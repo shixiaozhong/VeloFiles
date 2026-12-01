@@ -1,6 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Tree, type TreeItem } from "nsh/base";
-import { FileSystem } from "nsh-file-explorer-native";
+import { FileSystem, type DriveInfo } from "nsh-file-explorer-native";
 import { formatBytes, quickAccessIcon } from "../format";
 import {
   currentPath,
@@ -37,12 +37,19 @@ function SectionHeader(props: {
 export function Sidebar() {
   const favoritesOpen = signal(true);
   const drivesOpen = signal(true);
-  const treeOpen = signal(true);
 
-  // Lazy-loaded subdirectories for the folder tree, keyed by parent path.
+  // Lazy-loaded subdirectories for the drive folder tree, keyed by parent path.
   const subdirsByPath = signal<Record<string, { name: string; path: string }[]>>({});
   const expandedIds = signal<string[]>([]);
   const loadingPaths = new Set<string>();
+
+  const driveByPath = computed<Record<string, DriveInfo>>(() => {
+    const map: Record<string, DriveInfo> = {};
+    for (const d of drives()) {
+      map[d.path] = d;
+    }
+    return map;
+  });
 
   const loadChildren = async (dirPath: string) => {
     if (dirPath.endsWith(LOADING_SUFFIX)) return;
@@ -65,7 +72,6 @@ export function Sidebar() {
   const buildNode = (path: string, label: string, depth: number): TreeItem => {
     const loaded = subdirsByPath()[path];
     if (loaded === undefined) {
-      // Unloaded folder: provide a placeholder child so Tree shows an expand chevron.
       return {
         id: path,
         label,
@@ -85,14 +91,9 @@ export function Sidebar() {
     };
   };
 
-  const treeItems = computed<TreeItem[]>(() => {
-    const home = FileSystem.homeDir();
-    const roots: TreeItem[] = [buildNode(home, "Home", 0)];
-    for (const d of drives()) {
-      roots.push(buildNode(d.path, d.label, 0));
-    }
-    return roots;
-  });
+  const driveTreeItems = computed<TreeItem[]>(() =>
+    drives().map((d) => buildNode(d.path, d.label, 0)),
+  );
 
   const normalize = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
 
@@ -140,77 +141,20 @@ export function Sidebar() {
           </If>
         </View>
 
-        {/* Drives */}
-        <View class="gap-0.5">
+        {/* Drives (with expandable folder tree & storage usage) */}
+        <View class="flex-1 gap-0.5">
           <SectionHeader
             title="Drives"
             expanded={drivesOpen()}
             onToggle={() => drivesOpen.update((v) => !v)}
           />
           <If when={drivesOpen()}>
-            <View class="gap-1 pt-0.5">
-              <Each of={drives()} key={(d) => d.path}>
-                {(drive) => {
-                  const isSelected = () => normalize(currentPath()) === normalize(drive().path);
-                  const usedRatio = () => {
-                    const total = drive().totalBytes;
-                    const free = drive().freeBytes;
-                    if (!total || total <= 0) return 0;
-                    return Math.max(0, Math.min(1, (total - free) / total));
-                  };
-                  return (
-                    <BaseButton
-                      selected={isSelected()}
-                      accessibilityLabel={drive().label}
-                      onPress={() => navigate(drive().path)}
-                      class={`gap-1.5 rounded-(--radius) px-2.5 py-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
-                    >
-                      <View class="flex-row items-center gap-2.5">
-                        <Icon
-                          name="hard-drive"
-                          size={15}
-                          tone={isSelected() ? "primary" : "muted"}
-                        />
-                        <Text
-                          class={`flex-1 truncate text-sm ${
-                            isSelected()
-                              ? "font-medium text-foreground"
-                              : "text-sidebar-foreground"
-                          }`}
-                        >
-                          {drive().label}
-                        </Text>
-                      </View>
-                      <If when={drive().totalBytes > 0}>
-                        <View class="gap-1 ps-6">
-                          <ProgressBar value={usedRatio()} />
-                          <Text class="text-xs text-muted-foreground tabular-nums">
-                            {formatBytes(drive().freeBytes)} free of {formatBytes(drive().totalBytes)}
-                          </Text>
-                        </View>
-                      </If>
-                    </BaseButton>
-                  );
-                }}
-              </Each>
-            </View>
-          </If>
-        </View>
-
-        {/* Folder Tree */}
-        <View class="gap-0.5">
-          <SectionHeader
-            title="Folders"
-            expanded={treeOpen()}
-            onToggle={() => treeOpen.update((v) => !v)}
-          />
-          <If when={treeOpen()}>
             <Tree
-              items={treeItems()}
+              items={driveTreeItems()}
               expanded={expandedIds()}
               selected={currentPath()}
               reveal
-              accessibilityLabel="Folder tree"
+              accessibilityLabel="Drives and folders"
               onExpandedChange={({ expanded }) => expandedIds.set(expanded)}
               onExpand={({ id }) => void loadChildren(id)}
               onSelectedChange={({ selected }) => {
@@ -218,37 +162,59 @@ export function Sidebar() {
                   navigate(selected);
                 }
               }}
-              class="h-60 pt-0.5"
+              class="min-h-64 flex-1 pt-0.5"
               listClass="gap-0.5"
-              itemClass={`group h-7 flex-row items-center rounded-(--radius) px-1.5 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring disabled:opacity-60 ${MOTION_CLASSES.hoverWash}`}
-              renderItem={(entry) => (
-                <View
-                  class="flex-1 min-w-0 flex-row items-center gap-1.5"
-                  style={{ paddingLeft: entry.depth * 14 }}
-                >
-                  <View class="w-3.5 items-center justify-center">
-                    <If when={entry.folder}>
-                      <View class="transition-transform duration-150 group-aria-expanded:rotate-90">
-                        <Icon name="chevron-right" size={12} tone="muted" />
+              itemClass={`group min-h-7 rounded-(--radius) px-1.5 py-1 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring disabled:opacity-60 ${MOTION_CLASSES.hoverWash}`}
+              renderItem={(entry) => {
+                const drive = () => (entry.depth === 0 ? driveByPath()[entry.id] : undefined);
+                const usedRatio = () => {
+                  const d = drive();
+                  if (!d || d.totalBytes <= 0) return 0;
+                  return Math.max(0, Math.min(1, (d.totalBytes - d.freeBytes) / d.totalBytes));
+                };
+                return (
+                  <View
+                    class="flex-1 min-w-0 gap-1"
+                    style={{ paddingLeft: entry.depth * 14 }}
+                  >
+                    <View class="flex-row items-center gap-1.5">
+                      <View class="w-3.5 items-center justify-center">
+                        <If when={entry.folder}>
+                          <View class="transition-transform duration-150 group-aria-expanded:rotate-90">
+                            <Icon name="chevron-right" size={12} tone="muted" />
+                          </View>
+                        </If>
+                      </View>
+                      <If when={!entry.disabled}>
+                        <Icon
+                          name={entry.depth === 0 ? "hard-drive" : "folder"}
+                          size={entry.depth === 0 ? 15 : 14}
+                          tone={entry.depth === 0 ? "muted" : "folder"}
+                        />
+                      </If>
+                      <Text
+                        class={`flex-1 truncate ${
+                          entry.depth === 0
+                            ? "text-sm text-sidebar-foreground"
+                            : entry.disabled
+                              ? "text-xs text-muted-foreground"
+                              : "text-xs text-sidebar-foreground"
+                        }`}
+                      >
+                        {entry.label}
+                      </Text>
+                    </View>
+                    <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
+                      <View class="gap-0.5 ps-5 pe-1 pb-0.5">
+                        <ProgressBar value={usedRatio()} />
+                        <Text class="text-xs text-muted-foreground tabular-nums">
+                          {formatBytes(drive()!.freeBytes)} free of {formatBytes(drive()!.totalBytes)}
+                        </Text>
                       </View>
                     </If>
                   </View>
-                  <If when={!entry.disabled}>
-                    <Icon
-                      name={entry.depth === 0 && entry.label !== "Home" ? "hard-drive" : "folder"}
-                      size={14}
-                      tone={entry.depth === 0 && entry.label !== "Home" ? "muted" : "folder"}
-                    />
-                  </If>
-                  <Text
-                    class={`flex-1 truncate text-xs ${
-                      entry.disabled ? "text-muted-foreground" : "text-sidebar-foreground"
-                    }`}
-                  >
-                    {entry.label}
-                  </Text>
-                </View>
-              )}
+                );
+              }}
             />
           </If>
         </View>

@@ -7,7 +7,6 @@ test("renders Files-style explorer shell and lists current project files", async
   await app.waitFor("App.tsx");
   expect(app.texts()).toContain("Favorites");
   expect(app.texts()).toContain("Drives");
-  expect(app.texts()).toContain("Folders");
   expect(app.texts()).toContain("nsh.json");
   expect(app.texts()).toContain("Date modified");
   expect(app.texts()).toContain("Type");
