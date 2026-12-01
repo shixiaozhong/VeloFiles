@@ -1,5 +1,13 @@
-import { Scroll, Text, View } from "nsh";
-import { fileIconFor, folderTitleFromPath, formatBytes, formatDate, kindLabel } from "../format";
+import { Image, Scroll, signal, Text, View } from "nsh";
+import {
+  fileIconFor,
+  folderTitleFromPath,
+  formatBytes,
+  formatDate,
+  isPreviewableImage,
+  kindLabel,
+  pathToFileUrl,
+} from "../format";
 import {
   currentPath,
   openEntry,
@@ -25,6 +33,9 @@ function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
 }
 
 export function DetailsPane() {
+  const imageMeta = signal<Record<string, { width: number; height: number }>>({});
+  const imageFailed = signal<Record<string, boolean>>({});
+
   const folderCount = () => rawEntries().filter((e) => e.isDir).length;
   const fileCount = () => rawEntries().filter((e) => !e.isDir).length;
   const totalBytes = () =>
@@ -63,11 +74,36 @@ export function DetailsPane() {
           const extraCount = () => selectedEntries().length - 1;
           return (
             <View class="gap-4">
-              {/* Header icon & name */}
+              {/* Header icon / image thumbnail & name */}
               <View class="items-center gap-2 pt-2">
-                <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
-                  <Icon name={icon().name} size={34} tone={icon().tone} />
-                </View>
+                <If
+                  when={isPreviewableImage(entry()) && !imageFailed()[entry().path]}
+                  else={
+                    <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
+                      <Icon name={icon().name} size={34} tone={icon().tone} />
+                    </View>
+                  }
+                >
+                  <View
+                    testID="details-image-preview"
+                    class="h-44 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-background p-2"
+                  >
+                    <Image
+                      src={pathToFileUrl(entry().path)}
+                      onLoad={({ size }) => {
+                        const p = entry().path;
+                        if (size.width > 0 && size.height > 0) {
+                          imageMeta.update((m) => ({ ...m, [p]: size }));
+                        }
+                      }}
+                      onError={() => {
+                        const p = entry().path;
+                        imageFailed.update((m) => ({ ...m, [p]: true }));
+                      }}
+                      class="size-full object-contain"
+                    />
+                  </View>
+                </If>
                 <Text
                   class="select-text text-center text-sm font-semibold text-foreground"
                 >
@@ -93,6 +129,14 @@ export function DetailsPane() {
 
               {/* Metadata */}
               <View class="gap-3">
+                <If when={imageMeta()[entry().path]}>
+                  {(dims) => (
+                    <PropertyRow
+                      label="Dimensions"
+                      value={`${dims().width} × ${dims().height} px`}
+                    />
+                  )}
+                </If>
                 <If when={!entry().isDir}>
                   <PropertyRow label="Size" value={formatBytes(entry().size)} />
                 </If>

@@ -102,6 +102,30 @@ export function folderTitleFromPath(path: string): string {
   return parts[parts.length - 1] || clean;
 }
 
+const PREVIEWABLE_IMAGE_EXTS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "bmp",
+  "ico",
+]);
+
+export function isPreviewableImage(entry: FileEntry): boolean {
+  return !entry.isDir && PREVIEWABLE_IMAGE_EXTS.has(entry.extension.toLowerCase());
+}
+
+export function pathToFileUrl(path: string): string {
+  const normalized = path.replace(/\\/g, "/");
+  const encoded = normalized
+    .split("/")
+    .map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg)))
+    .join("/");
+  return encoded.startsWith("/") ? `file://${encoded}` : `file:///${encoded}`;
+}
+
 export function sortEntries(entries: FileEntry[], key: SortKey, dir: SortDir): FileEntry[] {
   const factor = dir === "asc" ? 1 : -1;
   return [...entries].sort((a, b) => {

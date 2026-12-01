@@ -1,7 +1,15 @@
-import { computed, List, Text, View } from "nsh";
+import { computed, Image, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { FileEntry } from "nsh-file-explorer-native";
-import { fileIconFor, formatBytes, formatDate, kindLabel, type SortKey } from "../format";
+import {
+  fileIconFor,
+  formatBytes,
+  formatDate,
+  isPreviewableImage,
+  kindLabel,
+  pathToFileUrl,
+  type SortKey,
+} from "../format";
 import {
   clipboard,
   confirmDelete,
@@ -38,6 +46,13 @@ import { FileSystem } from "nsh-file-explorer-native";
 
 // Lightweight double-press tracker (module-scoped, never per-row signal).
 let lastPress = { path: "", at: 0 };
+
+// Tracks image paths that failed thumbnail decode, keyed by path so recycled List cells stay accurate.
+const failedThumbnails = signal<Record<string, boolean>>({});
+function markThumbnailFailed(path: string) {
+  if (failedThumbnails()[path]) return;
+  failedThumbnails.update((m) => ({ ...m, [path]: true }));
+}
 
 function handleItemPress(entry: FileEntry) {
   const now = Date.now();
@@ -200,11 +215,29 @@ export function FileListView() {
                                             isCut(entry().path) ? "opacity-50" : ""
                                           } ${MOTION_CLASSES.hoverWash}`}
                                         >
-                                          <Icon
-                                            name={icon().name}
-                                            size={34}
-                                            tone={icon().tone}
-                                          />
+                                          <If
+                                            when={
+                                              isPreviewableImage(entry()) &&
+                                              !failedThumbnails()[entry().path]
+                                            }
+                                            else={
+                                              <View class="h-14 w-20 items-center justify-center">
+                                                <Icon
+                                                  name={icon().name}
+                                                  size={34}
+                                                  tone={icon().tone}
+                                                />
+                                              </View>
+                                            }
+                                          >
+                                            <View class="h-14 w-20 items-center justify-center overflow-hidden rounded-(--radius) border border-border bg-background">
+                                              <Image
+                                                src={pathToFileUrl(entry().path)}
+                                                onError={() => markThumbnailFailed(entry().path)}
+                                                class="size-full object-contain"
+                                              />
+                                            </View>
+                                          </If>
                                           <Text
                                             class="line-clamp-2 text-center text-xs text-foreground"
                                           >
