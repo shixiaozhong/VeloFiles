@@ -4,7 +4,9 @@ import {
   clipboard,
   confirmDelete,
   copySelected,
+  currentPath,
   cutSelected,
+  isFavorite,
   openNewFileDialog,
   openNewFolderDialog,
   openRenameDialog,
@@ -16,6 +18,7 @@ import {
   showHidden,
   sortDir,
   sortKey,
+  toggleFavorite,
   toggleShowHidden,
   viewMode,
 } from "../store";
@@ -188,6 +191,20 @@ export function CommandBar() {
             }}
           />
         </ToggleGroup>
+
+        <IconButton
+          icon={isFavorite(currentPath()) ? "pin-off" : "pin"}
+          size="xs"
+          iconTone={isFavorite(currentPath()) ? "primary" : "muted"}
+          accessibilityLabel={
+            isFavorite(currentPath()) ? "Unpin folder from Favorites" : "Pin folder to Favorites"
+          }
+          tooltip={
+            isFavorite(currentPath()) ? "Unpin from Favorites" : "Pin current folder to Favorites"
+          }
+          selected={isFavorite(currentPath())}
+          onPress={() => toggleFavorite(currentPath())}
+        />
 
         <IconButton
           icon={showHidden() ? "eye" : "eye-off"}

@@ -1,23 +1,64 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import type { ViewRef } from "nsh";
+import { computed, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Tree, type TreeItem } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
 import { formatBytes, quickAccessIcon } from "../format";
 import {
   currentPath,
+  customFavorites,
   drives,
   HOME_VIEW_PATH,
   isHomeView,
+  moveSidebarShortcut,
   navigate,
+  openNewTab,
   openSettings,
-  quickAccessItems,
+  quickGridItems,
+  removeFavorite,
   showHidden,
+  type FavoriteFolder,
+  type ShortcutZone,
 } from "../store";
-import { Icon, type IconTone, MOTION_CLASSES, ProgressBar, Separator } from "../ui";
+import {
+  ContextMenu,
+  Icon,
+  type IconTone,
+  MenuItem,
+  MenuSeparator,
+  MOTION_CLASSES,
+  ProgressBar,
+  Separator,
+} from "../ui";
 
 const LOADING_SUFFIX = "::__loading";
 
-function quickTone(id: string): IconTone {
+interface ActiveDrag {
+  zone: ShortcutZone;
+  item: FavoriteFolder;
+  x: number;
+  y: number;
+}
+
+interface DropTarget {
+  zone: ShortcutZone;
+  index: number;
+}
+
+interface MeasuredRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface MeasuredItemRect extends MeasuredRect {
+  zone: ShortcutZone;
+  index: number;
+  path: string;
+}
+
+function quickTone(id?: string): IconTone {
   switch (id) {
     case "desktop":
       return "primary";
@@ -32,8 +73,12 @@ function quickTone(id: string): IconTone {
     case "videos":
       return "destructive";
     default:
-      return "muted";
+      return "folder";
   }
+}
+
+function pointInRect(x: number, y: number, r: MeasuredRect): boolean {
+  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }
 
 function SectionHeader(props: {
@@ -58,10 +103,176 @@ function SectionHeader(props: {
 }
 
 export function Sidebar() {
+  const favoritesOpen = signal(true);
   const drivesOpen = signal(true);
   const subdirsByPath = signal<Record<string, { name: string; path: string }[]>>({});
   const expandedIds = signal<string[]>([]);
   const loadingPaths = new Set<string>();
+
+  // Drag-and-drop state for reordering within & between Icon Grid and Favorites
+  const dragState = signal<ActiveDrag | null>(null);
+  const dropTarget = signal<DropTarget | null>(null);
+  const itemRefs = new Map<string, ViewRef>();
+  let gridZoneRef: ViewRef | undefined;
+  let favZoneRef: ViewRef | undefined;
+  let measuredItems: MeasuredItemRect[] = [];
+  let measuredGridZone: MeasuredRect | null = null;
+  let measuredFavZone: MeasuredRect | null = null;
+
+  const normalize = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+  const refKey = (zone: ShortcutZone, path: string) => `${zone}::${normalize(path)}`;
+
+  const setItemRef = (zone: ShortcutZone, path: string, ref: ViewRef | undefined) => {
+    const key = refKey(zone, path);
+    if (ref) {
+      itemRefs.set(key, ref);
+    } else {
+      itemRefs.delete(key);
+    }
+  };
+
+  const captureMeasurements = async () => {
+    const gridList = quickGridItems();
+    const favList = customFavorites();
+    const nextItems: MeasuredItemRect[] = [];
+
+    const jobs: Promise<void>[] = [];
+    if (gridZoneRef) {
+      jobs.push(
+        gridZoneRef.measure().then((m) => {
+          measuredGridZone = m
+            ? {
+                x: m.pagePosition.x,
+                y: m.pagePosition.y,
+                w: m.bounds.size.width,
+                h: m.bounds.size.height,
+              }
+            : null;
+        }),
+      );
+    } else {
+      measuredGridZone = null;
+    }
+
+    if (favZoneRef) {
+      jobs.push(
+        favZoneRef.measure().then((m) => {
+          measuredFavZone = m
+            ? {
+                x: m.pagePosition.x,
+                y: m.pagePosition.y,
+                w: m.bounds.size.width,
+                h: m.bounds.size.height,
+              }
+            : null;
+        }),
+      );
+    } else {
+      measuredFavZone = null;
+    }
+
+    gridList.forEach((item, index) => {
+      const r = itemRefs.get(refKey("grid", item.path));
+      if (!r) return;
+      jobs.push(
+        r.measure().then((m) => {
+          if (m) {
+            nextItems.push({
+              zone: "grid",
+              index,
+              path: item.path,
+              x: m.pagePosition.x,
+              y: m.pagePosition.y,
+              w: m.bounds.size.width,
+              h: m.bounds.size.height,
+            });
+          }
+        }),
+      );
+    });
+
+    favList.forEach((item, index) => {
+      const r = itemRefs.get(refKey("favorites", item.path));
+      if (!r) return;
+      jobs.push(
+        r.measure().then((m) => {
+          if (m) {
+            nextItems.push({
+              zone: "favorites",
+              index,
+              path: item.path,
+              x: m.pagePosition.x,
+              y: m.pagePosition.y,
+              w: m.bounds.size.width,
+              h: m.bounds.size.height,
+            });
+          }
+        }),
+      );
+    });
+
+    await Promise.all(jobs);
+    measuredItems = nextItems;
+  };
+
+  const computeDropTarget = (x: number, y: number): DropTarget | null => {
+    for (const rect of measuredItems) {
+      if (pointInRect(x, y, rect)) {
+        return { zone: rect.zone, index: rect.index };
+      }
+    }
+    if (measuredGridZone && pointInRect(x, y, measuredGridZone)) {
+      return { zone: "grid", index: quickGridItems().length };
+    }
+    if (measuredFavZone && pointInRect(x, y, measuredFavZone)) {
+      return { zone: "favorites", index: customFavorites().length };
+    }
+    return null;
+  };
+
+  const startDrag = (zone: ShortcutZone, item: FavoriteFolder, pageX: number, pageY: number) => {
+    if (!favoritesOpen()) favoritesOpen.set(true);
+    dragState.set({ zone, item, x: pageX, y: pageY });
+    dropTarget.set(null);
+    // Defer one tick so empty drop zones mount before measuring
+    setTimeout(() => {
+      void captureMeasurements();
+    }, 0);
+  };
+
+  const updateDrag = (pageX: number, pageY: number) => {
+    const cur = dragState();
+    if (!cur) return;
+    dragState.set({ ...cur, x: pageX, y: pageY });
+    dropTarget.set(computeDropTarget(pageX, pageY));
+  };
+
+  const finishDrag = () => {
+    const cur = dragState();
+    const target = dropTarget();
+    dragState.set(null);
+    dropTarget.set(null);
+    measuredItems = [];
+    if (cur && target) {
+      moveSidebarShortcut(cur.zone, cur.item.path, target.zone, target.index);
+    }
+  };
+
+  const cancelDrag = () => {
+    dragState.set(null);
+    dropTarget.set(null);
+    measuredItems = [];
+  };
+
+  const isDraggingItem = (zone: ShortcutZone, path: string) => {
+    const cur = dragState();
+    return cur !== null && cur.zone === zone && normalize(cur.item.path) === normalize(path);
+  };
+
+  const isDropSlot = (zone: ShortcutZone, index: number) => {
+    const t = dropTarget();
+    return t !== null && t.zone === zone && t.index === index;
+  };
 
   const driveByPath = computed<Record<string, DriveInfo>>(() => {
     const map: Record<string, DriveInfo> = {};
@@ -132,14 +343,21 @@ export function Sidebar() {
     ];
   });
 
-  // Quick access 3x2 grid items (Desktop, Downloads, Documents, Pictures, Music, Videos)
-  const quickGrid = computed(() =>
-    quickAccessItems().filter((i) => i.id !== "home").slice(0, 6),
-  );
-  const quickRow1 = computed(() => quickGrid().slice(0, 3));
-  const quickRow2 = computed(() => quickGrid().slice(3, 6));
+  // Chunk quickGridItems into rows of 3 so any count (0..N) lays out cleanly
+  const gridRows = computed(() => {
+    const items = quickGridItems();
+    const rows: { rowIndex: number; items: { item: FavoriteFolder; index: number }[] }[] = [];
+    for (let i = 0; i < items.length; i += 3) {
+      rows.push({
+        rowIndex: i / 3,
+        items: items.slice(i, i + 3).map((item, offset) => ({ item, index: i + offset })),
+      });
+    }
+    return rows;
+  });
 
-  const normalize = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+  const showGridZone = () => quickGridItems().length > 0 || dragState()?.zone === "favorites";
+  const showFavZone = () => customFavorites().length > 0 || dragState()?.zone === "grid";
 
   return (
     <View class="flex-1 bg-sidebar">
@@ -167,51 +385,211 @@ export function Sidebar() {
           </Text>
         </BaseButton>
 
-        {/* Arke-style 3x2 Quick Access Icon Grid */}
-        <If when={quickGrid().length > 0}>
-          <View class="gap-1">
-            <View class="flex-row gap-1">
-              <Each of={quickRow1()} key={(item) => item.id}>
-                {(item) => {
-                  const active = () => normalize(currentPath()) === normalize(item().path);
-                  return (
-                    <BaseButton
-                      selected={active()}
-                      accessibilityLabel={item().label}
-                      onPress={() => navigate(item().path)}
-                      class={`flex-1 min-w-0 items-center justify-center gap-1 rounded-(--radius) py-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
-                    >
-                      <Icon name={quickAccessIcon(item().id)} size={18} tone={quickTone(item().id)} />
-                      <Text class="truncate text-xs text-sidebar-foreground">{item().label}</Text>
-                    </BaseButton>
-                  );
-                }}
+        {/* Draggable Quick Access Icon Grid (3 per row, interoperable with Favorites below) */}
+        <If when={showGridZone()}>
+          <View
+            ref={(r) => (gridZoneRef = r)}
+            testID="sidebar-quick-grid"
+            class={`gap-1 rounded-lg p-0.5 ${
+              dropTarget()?.zone === "grid" ? "bg-accent/35" : ""
+            }`}
+          >
+            <If
+              when={gridRows().length > 0}
+              else={
+                <View class="h-12 items-center justify-center rounded-(--radius) border border-dashed border-primary/50">
+                  <Text class="text-xs text-muted-foreground">Drop to pin as icon</Text>
+                </View>
+              }
+            >
+              <Each of={gridRows()} key={(row) => String(row.rowIndex)}>
+                {(row) => (
+                  <View class="flex-row gap-1">
+                    <Each of={row().items} key={(cell) => cell.item.path}>
+                      {(cell) => {
+                        const active = () =>
+                          normalize(currentPath()) === normalize(cell().item.path);
+                        const dragging = () => isDraggingItem("grid", cell().item.path);
+                        const targeted = () => isDropSlot("grid", cell().index);
+                        return (
+                          <View
+                            ref={(r) => setItemRef("grid", cell().item.path, r)}
+                            onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 6}
+                            onResponderGrant={(e) => {
+                              startDrag("grid", cell().item, e.pageX, e.pageY);
+                              return true;
+                            }}
+                            onResponderMove={(e) => updateDrag(e.pageX, e.pageY)}
+                            onResponderRelease={finishDrag}
+                            onResponderTerminate={cancelDrag}
+                            class={`flex-1 min-w-0 rounded-(--radius) ${
+                              dragging() ? "opacity-40" : ""
+                            } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
+                          >
+                            <ContextMenu
+                              trigger={
+                                <BaseButton
+                                  selected={active()}
+                                  accessibilityLabel={cell().item.label}
+                                  onPress={() => navigate(cell().item.path)}
+                                  class={`w-full items-center justify-center gap-1 rounded-(--radius) py-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+                                >
+                                  <Icon
+                                    name={quickAccessIcon(cell().item.id ?? "folder")}
+                                    size={18}
+                                    tone={quickTone(cell().item.id)}
+                                  />
+                                  <Text class="truncate text-xs text-sidebar-foreground">
+                                    {cell().item.label}
+                                  </Text>
+                                </BaseButton>
+                              }
+                            >
+                              <MenuItem
+                                label="Open"
+                                icon="folder"
+                                onSelect={() => navigate(cell().item.path)}
+                              />
+                              <MenuItem
+                                label="Open in new tab"
+                                icon="plus"
+                                onSelect={() => openNewTab(cell().item.path)}
+                              />
+                              <MenuSeparator />
+                              <MenuItem
+                                label="Move to Favorites list"
+                                icon="pin"
+                                onSelect={() =>
+                                  moveSidebarShortcut(
+                                    "grid",
+                                    cell().item.path,
+                                    "favorites",
+                                    customFavorites().length,
+                                  )
+                                }
+                              />
+                            </ContextMenu>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                )}
               </Each>
-            </View>
-            <If when={quickRow2().length > 0}>
-              <View class="flex-row gap-1">
-                <Each of={quickRow2()} key={(item) => item.id}>
-                  {(item) => {
-                    const active = () => normalize(currentPath()) === normalize(item().path);
-                    return (
-                      <BaseButton
-                        selected={active()}
-                        accessibilityLabel={item().label}
-                        onPress={() => navigate(item().path)}
-                        class={`flex-1 min-w-0 items-center justify-center gap-1 rounded-(--radius) py-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
-                      >
-                        <Icon name={quickAccessIcon(item().id)} size={18} tone={quickTone(item().id)} />
-                        <Text class="truncate text-xs text-sidebar-foreground">{item().label}</Text>
-                      </BaseButton>
-                    );
-                  }}
-                </Each>
-              </View>
             </If>
           </View>
         </If>
 
         <Separator class="my-0" />
+
+        {/* Draggable Favorites List (interoperable with Icon Grid above) */}
+        <If when={showFavZone()}>
+          <View
+            ref={(r) => (favZoneRef = r)}
+            class={`gap-0.5 rounded-lg p-0.5 ${
+              dropTarget()?.zone === "favorites" ? "bg-accent/35" : ""
+            }`}
+          >
+            <View class="flex-row items-center">
+              <SectionHeader
+                title="Favorites"
+                expanded={favoritesOpen()}
+                onToggle={() => favoritesOpen.update((v) => !v)}
+              />
+            </View>
+            <If when={favoritesOpen()}>
+              <If
+                when={customFavorites().length > 0}
+                else={
+                  <View class="h-9 items-center justify-center rounded-(--radius) border border-dashed border-primary/50 mt-0.5">
+                    <Text class="text-xs text-muted-foreground">Drop here for Favorites</Text>
+                  </View>
+                }
+              >
+                <View testID="sidebar-favorites" class="gap-0.5 pt-0.5">
+                  <Each
+                    of={customFavorites().map((item, index) => ({ item, index }))}
+                    key={(entry) => entry.item.path}
+                  >
+                    {(entry) => {
+                      const active = () =>
+                        normalize(currentPath()) === normalize(entry().item.path);
+                      const dragging = () => isDraggingItem("favorites", entry().item.path);
+                      const targeted = () => isDropSlot("favorites", entry().index);
+                      return (
+                        <View
+                          ref={(r) => setItemRef("favorites", entry().item.path, r)}
+                          onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 6}
+                          onResponderGrant={(e) => {
+                            startDrag("favorites", entry().item, e.pageX, e.pageY);
+                            return true;
+                          }}
+                          onResponderMove={(e) => updateDrag(e.pageX, e.pageY)}
+                          onResponderRelease={finishDrag}
+                          onResponderTerminate={cancelDrag}
+                          class={`rounded-(--radius) ${
+                            dragging() ? "opacity-40" : ""
+                          } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
+                        >
+                          <ContextMenu
+                            trigger={
+                              <BaseButton
+                                selected={active()}
+                                accessibilityLabel={`Favorite ${entry().item.label}`}
+                                onPress={() => navigate(entry().item.path)}
+                                class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+                              >
+                                <Icon
+                                  name={quickAccessIcon(entry().item.id ?? "folder")}
+                                  size={14}
+                                  tone={quickTone(entry().item.id)}
+                                />
+                                <Text class="flex-1 truncate text-xs text-sidebar-foreground">
+                                  {entry().item.label}
+                                </Text>
+                                <Icon name="pin" size={11} tone="muted" />
+                              </BaseButton>
+                            }
+                          >
+                            <MenuItem
+                              label="Open"
+                              icon="folder"
+                              onSelect={() => navigate(entry().item.path)}
+                            />
+                            <MenuItem
+                              label="Open in new tab"
+                              icon="plus"
+                              onSelect={() => openNewTab(entry().item.path)}
+                            />
+                            <MenuItem
+                              label="Move to Icon Grid"
+                              icon="layout-grid"
+                              onSelect={() =>
+                                moveSidebarShortcut(
+                                  "favorites",
+                                  entry().item.path,
+                                  "grid",
+                                  quickGridItems().length,
+                                )
+                              }
+                            />
+                            <MenuSeparator />
+                            <MenuItem
+                              label="Unpin from Favorites"
+                              icon="pin-off"
+                              onSelect={() => removeFavorite(entry().item.path)}
+                            />
+                          </ContextMenu>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </If>
+            </If>
+          </View>
+          <Separator class="my-0" />
+        </If>
 
         {/* This PC (user home + drives expandable folder tree) */}
         <View class="flex-1 gap-0.5">
@@ -298,6 +676,28 @@ export function Sidebar() {
           </If>
         </View>
       </Scroll>
+
+      {/* Floating drag preview ghost */}
+      <If when={dragState()}>
+        {(drag) => (
+          <Overlay
+            anchor={{ x: drag().x + 12, y: drag().y + 12 }}
+            placement="bottom"
+            align="start"
+          >
+            <View class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg">
+              <Icon
+                name={quickAccessIcon(drag().item.id ?? "folder")}
+                size={14}
+                tone={quickTone(drag().item.id)}
+              />
+              <Text class="text-xs font-medium text-popover-foreground">
+                {drag().item.label}
+              </Text>
+            </View>
+          </Overlay>
+        )}
+      </If>
 
       {/* Bottom Settings Footer (Arke style) */}
       <View class="border-t border-sidebar-border p-1.5">

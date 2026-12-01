@@ -18,6 +18,7 @@ import {
   copyToOtherPane,
   cutSelected,
   dualPaneEnabled,
+  isFavorite,
   isHomeView,
   moveToOtherPane,
   navigate,
@@ -38,6 +39,7 @@ import {
   sortDir,
   sortKey,
   toggleDualPane,
+  toggleFavorite,
   viewMode,
   type PaneId,
 } from "../store";
@@ -94,6 +96,15 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         shortcut="Space"
         onSelect={() => openQuickLook(props.entry())}
       />
+      <If when={props.entry().isDir}>
+        <MenuItem
+          label={
+            isFavorite(props.entry().path) ? "Unpin from Favorites" : "Pin to Favorites"
+          }
+          icon={isFavorite(props.entry().path) ? "pin-off" : "pin"}
+          onSelect={() => toggleFavorite(props.entry().path, props.entry().name)}
+        />
+      </If>
       <MenuSeparator />
       <MenuItem
         label={isCut() ? "Cut (in clipboard)" : "Cut"}

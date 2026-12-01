@@ -1,6 +1,8 @@
 // Persistent user preferences & UI layout toggles backed by NSH Storage.
 import { batch, setColorScheme, setTheme, signal, Storage } from "nsh";
-import type { SortDir, SortKey } from "../format";
+import { FileSystem } from "explorer-fs";
+import { OsShell } from "os-shell";
+import { folderTitleFromPath, type SortDir, type SortKey } from "../format";
 import {
   buildExplorerTheme,
   isAccentColor,
@@ -11,7 +13,16 @@ import {
 
 export type ViewMode = "details" | "grid" | "columns";
 export type IconStyle = "lucide" | "system";
+export type QuickAccessSyncMode = "off" | "auto";
 export type { AccentColor, ThemePreference };
+
+export interface FavoriteFolder {
+  id?: string;
+  path: string;
+  label: string;
+}
+
+export type ShortcutZone = "grid" | "favorites";
 
 const PREFS_KEY = "explorer.prefs.v1";
 
@@ -26,6 +37,16 @@ interface SavedPrefs {
   detailsWidth?: number;
   theme?: ThemePreference;
   accentColor?: AccentColor;
+  quickGrid?: FavoriteFolder[];
+  favorites?: FavoriteFolder[];
+  quickAccessSyncMode?: QuickAccessSyncMode;
+}
+
+function defaultQuickGrid(): FavoriteFolder[] {
+  return FileSystem.quickAccess()
+    .filter((i) => i.id !== "home")
+    .slice(0, 6)
+    .map((i) => ({ id: i.id, label: i.label, path: i.path }));
 }
 
 const _viewMode = signal<ViewMode>("details");
@@ -40,6 +61,83 @@ const _sidebarWidth = signal(224);
 const _detailsWidth = signal(268);
 const _themePref = signal<ThemePreference>("system");
 const _accentColor = signal<AccentColor>("blue");
+const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
+const _customFavorites = signal<FavoriteFolder[]>([]);
+const _quickAccessSyncMode = signal<QuickAccessSyncMode>("off");
+const _quickAccessSyncStatus = signal<string>("");
+const _quickAccessSyncing = signal(false);
+
+let qaWatchTimer: ReturnType<typeof setInterval> | null = null;
+let lastQaMtime = 0;
+
+function normalizeFavPath(path: string): string {
+  return path.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+function stopQuickAccessWatcher() {
+  if (qaWatchTimer !== null) {
+    clearInterval(qaWatchTimer);
+    qaWatchTimer = null;
+  }
+}
+
+function startQuickAccessWatcher() {
+  stopQuickAccessWatcher();
+  lastQaMtime = OsShell.windowsQuickAccessMtime();
+  qaWatchTimer = setInterval(() => {
+    if (_quickAccessSyncMode() !== "auto") {
+      stopQuickAccessWatcher();
+      return;
+    }
+    const nextMtime = OsShell.windowsQuickAccessMtime();
+    if (nextMtime > 0 && nextMtime !== lastQaMtime) {
+      lastQaMtime = nextMtime;
+      void syncWindowsQuickAccessNow();
+    }
+  }, 3000);
+}
+
+/** Reads Windows Quick Access pinned folders and imports them into local Storage favorites. */
+export async function syncWindowsQuickAccessNow(): Promise<number> {
+  if (_quickAccessSyncing()) return 0;
+  _quickAccessSyncing.set(true);
+  _quickAccessSyncStatus.set("Syncing…");
+  try {
+    const items = await OsShell.windowsQuickAccess();
+    const standardKeys = new Set(
+      FileSystem.quickAccess().map((i) => normalizeFavPath(i.path)),
+    );
+    const existingKeys = new Set([
+      ..._quickGridItems().map((f) => normalizeFavPath(f.path)),
+      ..._customFavorites().map((f) => normalizeFavPath(f.path)),
+    ]);
+
+    const toAdd: FavoriteFolder[] = [];
+    for (const item of items) {
+      const key = normalizeFavPath(item.path);
+      if (standardKeys.has(key) || existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      toAdd.push({ path: item.path, label: item.label });
+    }
+
+    if (toAdd.length > 0) {
+      _customFavorites.update((list) => [...list, ...toAdd]);
+      persistPrefs();
+      _quickAccessSyncStatus.set(
+        `Synced ${toAdd.length} new ${toAdd.length === 1 ? "folder" : "folders"}`,
+      );
+    } else {
+      _quickAccessSyncStatus.set("Up to date");
+    }
+    lastQaMtime = OsShell.windowsQuickAccessMtime();
+    return toAdd.length;
+  } catch (err) {
+    _quickAccessSyncStatus.set(`Sync failed: ${String(err)}`);
+    return 0;
+  } finally {
+    _quickAccessSyncing.set(false);
+  }
+}
 
 function applyAppearance(pref: ThemePreference, accent: AccentColor) {
   setTheme(buildExplorerTheme(pref, accent));
@@ -58,6 +156,9 @@ function persistPrefs() {
     detailsWidth: _detailsWidth(),
     theme: _themePref(),
     accentColor: _accentColor(),
+    quickGrid: _quickGridItems(),
+    favorites: _customFavorites(),
+    quickAccessSyncMode: _quickAccessSyncMode(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -95,9 +196,36 @@ void Storage.getItem(PREFS_KEY)
       if (isAccentColor(saved.accentColor)) {
         _accentColor.set(saved.accentColor);
       }
+      if (Array.isArray(saved.quickGrid)) {
+        const cleanGrid = saved.quickGrid.filter(
+          (f): f is FavoriteFolder =>
+            typeof f?.path === "string" &&
+            f.path.length > 0 &&
+            typeof f?.label === "string" &&
+            f.label.length > 0,
+        );
+        _quickGridItems.set(cleanGrid);
+      }
+      if (Array.isArray(saved.favorites)) {
+        const clean = saved.favorites.filter(
+          (f): f is FavoriteFolder =>
+            typeof f?.path === "string" &&
+            f.path.length > 0 &&
+            typeof f?.label === "string" &&
+            f.label.length > 0,
+        );
+        _customFavorites.set(clean);
+      }
+      if (saved.quickAccessSyncMode === "off" || saved.quickAccessSyncMode === "auto") {
+        _quickAccessSyncMode.set(saved.quickAccessSyncMode);
+      }
     });
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
       applyAppearance(_themePref(), _accentColor());
+    }
+    if (_quickAccessSyncMode() === "auto") {
+      void syncWindowsQuickAccessNow();
+      startQuickAccessWatcher();
     }
   })
   .catch(() => {});
@@ -114,6 +242,89 @@ export const sidebarWidth = () => _sidebarWidth();
 export const detailsWidth = () => _detailsWidth();
 export const themePref = () => _themePref();
 export const accentColor = () => _accentColor();
+export const quickGridItems = () => _quickGridItems();
+export const customFavorites = () => _customFavorites();
+export const quickAccessSyncMode = () => _quickAccessSyncMode();
+export const quickAccessSyncStatus = () => _quickAccessSyncStatus();
+export const quickAccessSyncing = () => _quickAccessSyncing();
+
+/** Moves or reorders a shortcut within or between the top Icon Grid and the Favorites list. */
+export function moveSidebarShortcut(
+  sourceZone: ShortcutZone,
+  sourcePath: string,
+  targetZone: ShortcutZone,
+  targetIndex: number,
+) {
+  const key = normalizeFavPath(sourcePath);
+  const srcList = sourceZone === "grid" ? [..._quickGridItems()] : [..._customFavorites()];
+  const srcIdx = srcList.findIndex((item) => normalizeFavPath(item.path) === key);
+  if (srcIdx === -1) return;
+
+  const [moved] = srcList.splice(srcIdx, 1);
+
+  if (sourceZone === targetZone) {
+    const clamped = Math.max(0, Math.min(targetIndex, srcList.length));
+    if (clamped === srcIdx) return;
+    srcList.splice(clamped, 0, moved);
+    if (sourceZone === "grid") {
+      _quickGridItems.set(srcList);
+    } else {
+      _customFavorites.set(srcList);
+    }
+  } else {
+    const dstList = targetZone === "grid" ? [..._quickGridItems()] : [..._customFavorites()];
+    const existingIdx = dstList.findIndex((item) => normalizeFavPath(item.path) === key);
+    if (existingIdx !== -1) dstList.splice(existingIdx, 1);
+    const clamped = Math.max(0, Math.min(targetIndex, dstList.length));
+    dstList.splice(clamped, 0, moved);
+    batch(() => {
+      if (sourceZone === "grid") {
+        _quickGridItems.set(srcList);
+        _customFavorites.set(dstList);
+      } else {
+        _customFavorites.set(srcList);
+        _quickGridItems.set(dstList);
+      }
+    });
+  }
+  persistPrefs();
+}
+
+export function setQuickAccessSyncMode(mode: QuickAccessSyncMode) {
+  _quickAccessSyncMode.set(mode);
+  persistPrefs();
+  if (mode === "auto") {
+    void syncWindowsQuickAccessNow();
+    startQuickAccessWatcher();
+  } else {
+    stopQuickAccessWatcher();
+    _quickAccessSyncStatus.set("");
+  }
+}
+
+export function isFavorite(path: string): boolean {
+  const key = normalizeFavPath(path);
+  return _customFavorites().some((f) => normalizeFavPath(f.path) === key);
+}
+
+export function toggleFavorite(path: string, label?: string): boolean {
+  const key = normalizeFavPath(path);
+  const exists = _customFavorites().some((f) => normalizeFavPath(f.path) === key);
+  if (exists) {
+    _customFavorites.update((list) => list.filter((f) => normalizeFavPath(f.path) !== key));
+  } else {
+    const title = label?.trim() || folderTitleFromPath(path);
+    _customFavorites.update((list) => [...list, { path, label: title }]);
+  }
+  persistPrefs();
+  return !exists;
+}
+
+export function removeFavorite(path: string) {
+  const key = normalizeFavPath(path);
+  _customFavorites.update((list) => list.filter((f) => normalizeFavPath(f.path) !== key));
+  persistPrefs();
+}
 
 export function setViewMode(mode: ViewMode) {
   _viewMode.set(mode);

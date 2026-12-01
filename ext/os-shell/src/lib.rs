@@ -6,11 +6,13 @@
 mod drives;
 mod icons;
 mod open;
+mod quick_access;
 mod trash;
 
 use nsh_core::prelude::*;
 
 pub use drives::DriveInfo;
+pub use quick_access::PinnedFolder;
 
 /// Exports the `os-shell` native module to TSX.
 #[native_module("os-shell")]
@@ -46,6 +48,17 @@ impl OsShell {
     pub fn open_external(path: String) -> Result<(), String> {
         open::open_external(&path)
     }
+
+    /// Reads pinned filesystem folders from Windows File Explorer's Quick Access namespace.
+    pub async fn windows_quick_access() -> Result<Vec<PinnedFolder>, String> {
+        quick_access::read_windows_quick_access()
+    }
+
+    /// Returns the last-modified timestamp (ms) of Windows Quick Access's Jump List file
+    /// for lightweight change detection, or `0` when unavailable.
+    pub fn windows_quick_access_mtime() -> f64 {
+        quick_access::quick_access_file_mtime_ms()
+    }
 }
 
 #[cfg(test)]
@@ -76,5 +89,15 @@ mod tests {
                     .starts_with("data:image/png;base64,iVBORw0KGgo")
             );
         }
+    }
+
+    #[test]
+    fn parses_quick_access_tsv_and_deduplicates() {
+        let raw = "3mf\tD:\\Work\\3mf\r\n3mf\tD:\\Work\\3mf\\\r\nUI\tF:\\Design\\UI\r\n";
+        let items = quick_access::parse_quick_access_output(raw);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "3mf");
+        assert_eq!(items[0].path, r"D:\Work\3mf");
+        assert_eq!(items[1].label, "UI");
     }
 }

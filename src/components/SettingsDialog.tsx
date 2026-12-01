@@ -4,11 +4,16 @@ import {
   accentColor,
   closeSettings,
   iconStyle,
+  quickAccessSyncing,
+  quickAccessSyncMode,
+  quickAccessSyncStatus,
   setAccentColor,
   setIconStyle,
+  setQuickAccessSyncMode,
   setThemePreference,
   settingsOpen,
   showHidden,
+  syncWindowsQuickAccessNow,
   themePref,
   toggleShowHidden,
   type IconStyle,
@@ -202,6 +207,46 @@ export function SettingsDialog() {
             trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
             thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
           />
+        </View>
+
+        <Separator class="my-0" />
+
+        {/* Windows Quick Access Sync: Off / Sync now / Auto sync */}
+        <View class="gap-2">
+          <View class="flex-row items-center justify-between gap-2">
+            <View class="flex-1 gap-0.5">
+              <Text class="text-sm font-medium text-foreground">
+                Windows Quick Access sync
+              </Text>
+              <Text class="text-xs text-muted-foreground">
+                Import pinned folders from Windows Explorer into your local Favorites.
+              </Text>
+            </View>
+            <If when={quickAccessSyncStatus().length > 0}>
+              <Text class="text-xs text-muted-foreground">{quickAccessSyncStatus()}</Text>
+            </If>
+          </View>
+          <View class="flex-row gap-1.5">
+            <OptionChip
+              label="Off"
+              selected={quickAccessSyncMode() === "off"}
+              onPress={() => setQuickAccessSyncMode("off")}
+            />
+            <BaseButton
+              accessibilityLabel="Sync Windows Quick Access now"
+              disabled={quickAccessSyncing()}
+              onPress={() => void syncWindowsQuickAccessNow()}
+              class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted active:bg-accent disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Icon name="refresh-cw" size={12} tone="muted" />
+              <Text class="truncate text-xs text-foreground">Sync now</Text>
+            </BaseButton>
+            <OptionChip
+              label="Auto sync"
+              selected={quickAccessSyncMode() === "auto"}
+              onPress={() => setQuickAccessSyncMode("auto")}
+            />
+          </View>
         </View>
       </View>
     </Dialog>

@@ -125,3 +125,15 @@ test("opens Quick Look preview via Spacebar on a focused Markdown file and close
   await app.keyboard.press("escape");
   await app.waitFor("id:quick-look-modal", { state: "gone" });
 });
+
+test("pins and unpins the current folder in Favorites", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.press("label:Pin folder to Favorites");
+  await app.waitFor("id:sidebar-favorites");
+  await app.waitFor("label:Favorite nsh-file-explorer");
+
+  await app.press("label:Unpin folder from Favorites");
+  await app.waitFor("id:sidebar-favorites", { state: "gone" });
+});
