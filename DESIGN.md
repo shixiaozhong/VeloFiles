@@ -51,6 +51,6 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 - `F2`: Rename selected item
 - `F5` / `Ctrl+R`: Refresh current directory
 - `Ctrl+C` / `Ctrl+X` / `Ctrl+V`: Copy / Cut / Paste selected items
-- `Delete`: Confirm delete selected items (`AlertDialog`)
+- `Delete` / `Shift+Delete`: Move selected items to Recycle Bin / Permanently delete (`AlertDialog`)
 - `Escape`: Dismiss active overlay, exit path editing, or clear search
 - Every icon-only button has an `accessibilityLabel` and `Tooltip`; all controls use `nsh/base` primitives with `focus-visible:` rings.

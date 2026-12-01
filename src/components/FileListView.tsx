@@ -90,11 +90,18 @@ function EntryContextMenuItems(props: { entry: () => FileEntry }) {
         onSelect={() => openRenameDialog(props.entry())}
       />
       <MenuItem
-        label="Delete…"
+        label="Move to Recycle Bin…"
         icon="trash-2"
         shortcut="Del"
         destructive
-        onSelect={() => void confirmDelete([props.entry()])}
+        onSelect={() => void confirmDelete([props.entry()], false)}
+      />
+      <MenuItem
+        label="Delete permanently…"
+        icon="trash-2"
+        shortcut="Shift+Del"
+        destructive
+        onSelect={() => void confirmDelete([props.entry()], true)}
       />
     </>
   );

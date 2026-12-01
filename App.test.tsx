@@ -50,3 +50,16 @@ test("opens a new tab and closes it", async () => {
   await app.press("label:Close nsh-file-explorer tab");
   await app.waitFor("label:Close nsh-file-explorer tab", { state: "gone" });
 });
+
+test("delete prompts to move to Recycle Bin by default", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("nsh.json");
+
+  await app.press("nsh.json");
+  app.onDialog((dialog) => {
+    expect(dialog.title).toContain("Recycle Bin");
+    return "Cancel";
+  });
+  await app.press("label:Move to Recycle Bin");
+  expect(app.dialogs().length).toBe(1);
+});

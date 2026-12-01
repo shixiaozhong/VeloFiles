@@ -324,6 +324,20 @@ impl FileSystem {
         Ok(dst.to_string_lossy().into_owned())
     }
 
+    /// Moves all files and folders in `paths` to the system Recycle Bin / Trash, returning the count moved.
+    pub fn trash_entries(paths: Vec<String>) -> Result<u32, String> {
+        let existing: Vec<String> = paths
+            .into_iter()
+            .filter(|p| Path::new(p).exists())
+            .collect();
+        if existing.is_empty() {
+            return Ok(0);
+        }
+        let count = existing.len() as u32;
+        move_to_trash(&existing)?;
+        Ok(count)
+    }
+
     /// Permanently deletes all files and folders in `paths`, returning the count removed.
     pub fn delete_entries(paths: Vec<String>) -> Result<u32, String> {
         let mut count = 0u32;
@@ -596,6 +610,109 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn format_double_null_utf16(paths: &[String]) -> Vec<u16> {
+    let mut buf = Vec::new();
+    for p in paths {
+        buf.extend(p.encode_utf16());
+        buf.push(0);
+    }
+    buf.push(0);
+    buf
+}
+
+#[cfg(windows)]
+fn move_to_trash(paths: &[String]) -> Result<(), String> {
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    #[cfg_attr(target_arch = "x86", repr(C, packed(1)))]
+    #[cfg_attr(not(target_arch = "x86"), repr(C))]
+    struct ShFileOpStructW {
+        hwnd: *mut std::ffi::c_void,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut std::ffi::c_void,
+        lpsz_progress_title: *const u16,
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHFileOperationW(lp_file_op: *mut ShFileOpStructW) -> i32;
+    }
+
+    // SHFileOperationW requires normalized backslashes and absolute paths.
+    let abs_paths: Vec<String> = paths
+        .iter()
+        .map(|p| {
+            let pb = PathBuf::from(p);
+            let abs = if pb.is_absolute() {
+                pb
+            } else {
+                std::env::current_dir().map(|d| d.join(&pb)).unwrap_or(pb)
+            };
+            abs.to_string_lossy().replace('/', "\\")
+        })
+        .collect();
+
+    let wide = format_double_null_utf16(&abs_paths);
+    let mut op = ShFileOpStructW {
+        hwnd: std::ptr::null_mut(),
+        w_func: FO_DELETE,
+        p_from: wide.as_ptr(),
+        p_to: std::ptr::null(),
+        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
+        f_any_operations_aborted: 0,
+        h_name_mappings: std::ptr::null_mut(),
+        lpsz_progress_title: std::ptr::null(),
+    };
+
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.f_any_operations_aborted != 0 {
+        return Err(format!("Could not move to Recycle Bin (error code {code})."));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn move_to_trash(paths: &[String]) -> Result<(), String> {
+    let trash_dir = {
+        let home = resolve_home_dir();
+        #[cfg(target_os = "macos")]
+        {
+            home.join(".Trash")
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            home.join(".local/share/Trash/files")
+        }
+    };
+    fs::create_dir_all(&trash_dir)
+        .map_err(|e| format!("Could not access Trash directory: {e}"))?;
+    for p in paths {
+        let src = Path::new(p);
+        let name = src
+            .file_name()
+            .ok_or_else(|| format!("Invalid path: {p}"))?;
+        let dst = unique_destination(&trash_dir, &name.to_string_lossy());
+        if fs::rename(src, &dst).is_err() {
+            copy_recursive(src, &dst)?;
+            if src.is_dir() {
+                fs::remove_dir_all(src)
+                    .map_err(|e| format!("Could not remove “{p}”: {e}"))?;
+            } else {
+                fs::remove_file(src).map_err(|e| format!("Could not remove “{p}”: {e}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn list_drives() -> Vec<DriveInfo> {
     #[link(name = "kernel32")]
@@ -756,5 +873,16 @@ mod tests {
         assert_eq!(classify_kind(false, "png"), FileKind::Image);
         assert_eq!(classify_kind(false, "zip"), FileKind::Archive);
         assert_eq!(classify_kind(false, "unknown"), FileKind::File);
+    }
+
+    #[test]
+    fn formats_double_null_utf16_for_shell_op() {
+        let buf = format_double_null_utf16(&["C:\\a".to_owned(), "C:\\b".to_owned()]);
+        assert_eq!(buf[buf.len() - 1], 0);
+        assert_eq!(buf[buf.len() - 2], 0);
+        assert_eq!(
+            FileSystem::trash_entries(vec!["Z:\\definitely_nonexistent_nsh_file".to_owned()]).unwrap(),
+            0
+        );
     }
 }

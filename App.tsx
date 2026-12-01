@@ -66,7 +66,8 @@ function App() {
       "mod+x": () => cutSelected(),
       "mod+v": () => pasteHere(),
       "mod+a": () => selectAll(),
-      delete: () => void confirmDelete(),
+      delete: () => void confirmDelete(undefined, false),
+      "shift+delete": () => void confirmDelete(undefined, true),
       enter: () => {
         if (activeDialog()) return;
         const entry = primarySelectedEntry();

@@ -454,28 +454,50 @@ export function pasteHere() {
   }
 }
 
-export async function confirmDelete(overrideEntries?: FileEntry[]) {
+export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
   const targets = overrideEntries ?? selectedEntries();
   if (targets.length === 0) return;
-  const title =
-    targets.length === 1
-      ? `Delete “${targets[0].name}”?`
-      : `Delete ${targets.length} items?`;
+
+  const isSingle = targets.length === 1;
+  const title = permanent
+    ? isSingle
+      ? `Delete “${targets[0].name}” permanently?`
+      : `Delete ${targets.length} items permanently?`
+    : isSingle
+      ? `Move “${targets[0].name}” to Recycle Bin?`
+      : `Move ${targets.length} items to Recycle Bin?`;
+
+  const description = permanent
+    ? "This permanently removes the selected items from disk and cannot be undone."
+    : "You can restore these items later from the Recycle Bin.";
+
+  const confirmLabel = permanent ? "Delete permanently" : "Move to Recycle Bin";
+
   const { action } = await AlertDialog.show({
     title,
-    description: "This permanently removes the selected items from disk and cannot be undone.",
+    description,
     actions: [
       { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "delete", label: "Delete", role: "destructive" },
+      { id: "delete", label: confirmLabel, role: "destructive" },
     ],
   });
   if (action !== "delete") return;
   try {
-    FileSystem.deleteEntries(targets.map((e) => e.path));
+    const paths = targets.map((e) => e.path);
+    if (permanent) {
+      FileSystem.deleteEntries(paths);
+    } else {
+      FileSystem.trashEntries(paths);
+    }
     batch(() => {
       clearSelection();
       refresh();
     });
+    showNotice(
+      permanent
+        ? `${targets.length} ${targets.length === 1 ? "item" : "items"} permanently deleted`
+        : `${targets.length} ${targets.length === 1 ? "item" : "items"} moved to Recycle Bin`,
+    );
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
   }

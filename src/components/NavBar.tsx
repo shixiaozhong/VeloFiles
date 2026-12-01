@@ -261,11 +261,12 @@ export function NavBar(props: {
             />
             <IconButton
               icon="trash-2"
-              accessibilityLabel="Delete"
+              accessibilityLabel="Move to Recycle Bin"
+              tooltip="Move to Recycle Bin"
               shortcut="Del"
               iconTone={hasSelection() ? "destructive" : "muted"}
               disabled={!hasSelection()}
-              onPress={() => void confirmDelete()}
+              onPress={() => void confirmDelete(undefined, false)}
             />
           </ToolbarGroup>
 
