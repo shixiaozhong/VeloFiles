@@ -1,0 +1,409 @@
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use crate::types::{DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TextPreview};
+
+pub fn resolve_home_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            return PathBuf::from(profile);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home);
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+pub fn quick_access() -> Vec<QuickAccessItem> {
+    let home = resolve_home_dir();
+    let mut items = vec![QuickAccessItem {
+        id: "home".to_owned(),
+        label: "Home".to_owned(),
+        path: home.to_string_lossy().into_owned(),
+    }];
+
+    let candidates = [
+        ("desktop", "Desktop", "Desktop"),
+        ("downloads", "Downloads", "Downloads"),
+        ("documents", "Documents", "Documents"),
+        ("pictures", "Pictures", "Pictures"),
+        ("music", "Music", "Music"),
+        ("videos", "Videos", "Videos"),
+    ];
+    for (id, label, sub) in candidates {
+        let p = home.join(sub);
+        if p.is_dir() {
+            items.push(QuickAccessItem {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                path: p.to_string_lossy().into_owned(),
+            });
+        }
+    }
+    items
+}
+
+pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
+    let target = PathBuf::from(path);
+    let read_dir =
+        fs::read_dir(&target).map_err(|e| format!("Could not open \"{path}\": {e}"))?;
+
+    let mut entries = Vec::new();
+    for item in read_dir.flatten() {
+        let entry_path = item.path();
+        let name = item.file_name().to_string_lossy().into_owned();
+        let meta = item.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let is_hidden = is_entry_hidden(&name, meta.as_ref());
+
+        if !show_hidden && is_hidden {
+            continue;
+        }
+
+        let size = if is_dir {
+            0.0
+        } else {
+            meta.as_ref().map(|m| m.len() as f64).unwrap_or(0.0)
+        };
+
+        let modified_ms = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.0);
+
+        let extension = if is_dir {
+            String::new()
+        } else {
+            entry_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default()
+        };
+
+        let kind = classify_kind(is_dir, &extension);
+
+        entries.push(FileEntry {
+            name,
+            path: entry_path.to_string_lossy().into_owned(),
+            is_dir,
+            is_hidden,
+            size,
+            modified_ms,
+            extension,
+            kind,
+        });
+    }
+
+    Ok(DirListing {
+        path: normalize_path(&target),
+        entries,
+    })
+}
+
+pub fn read_text_preview(path: &str, max_bytes: u32) -> Result<TextPreview, String> {
+    let target = PathBuf::from(path);
+    let meta = fs::metadata(&target).map_err(|e| format!("Cannot read file: {e}"))?;
+    if meta.is_dir() {
+        return Err("Path is a directory".to_owned());
+    }
+    let total_bytes = meta.len() as f64;
+    let limit = (max_bytes as usize).clamp(256, 128 * 1024);
+
+    let mut file = fs::File::open(&target).map_err(|e| format!("Cannot open file: {e}"))?;
+    let mut buf = vec![0u8; limit + 1];
+    let n = file.read(&mut buf).map_err(|e| format!("Read failed: {e}"))?;
+    let truncated = n > limit;
+    let slice = &buf[..n.min(limit)];
+
+    if slice.contains(&0) {
+        return Ok(TextPreview {
+            content: String::new(),
+            truncated: false,
+            is_binary: true,
+            total_bytes,
+        });
+    }
+
+    let content = String::from_utf8_lossy(slice).into_owned();
+    Ok(TextPreview {
+        content,
+        truncated,
+        is_binary: false,
+        total_bytes,
+    })
+}
+
+pub fn parent_dir(path: &str) -> Option<String> {
+    let p = Path::new(path);
+    p.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.to_string_lossy().into_owned())
+}
+
+pub fn split_path_segments(path: &str) -> Vec<PathSegment> {
+    let p = Path::new(path);
+    let mut segments = Vec::new();
+    let mut current = PathBuf::new();
+
+    for comp in p.components() {
+        match comp {
+            Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+            }
+            Component::RootDir => {
+                current.push(comp.as_os_str());
+                let full = current.to_string_lossy().into_owned();
+                let label = full.trim_end_matches(['\\', '/']).to_owned();
+                let display = if label.is_empty() { "/".to_owned() } else { label };
+                segments.push(PathSegment {
+                    label: display,
+                    path: full,
+                });
+            }
+            Component::Normal(part) => {
+                current.push(part);
+                segments.push(PathSegment {
+                    label: part.to_string_lossy().into_owned(),
+                    path: current.to_string_lossy().into_owned(),
+                });
+            }
+            Component::CurDir | Component::ParentDir => {}
+        }
+    }
+
+    if segments.is_empty() && !path.is_empty() {
+        segments.push(PathSegment {
+            label: path.to_owned(),
+            path: path.to_owned(),
+        });
+    }
+    segments
+}
+
+pub fn create_dir(parent: &str, name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    validate_entry_name(trimmed)?;
+    let target = Path::new(parent).join(trimmed);
+    if target.exists() {
+        return Err(format!("“{trimmed}” already exists."));
+    }
+    fs::create_dir(&target).map_err(|e| format!("Could not create folder: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+pub fn create_file(parent: &str, name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    validate_entry_name(trimmed)?;
+    let target = Path::new(parent).join(trimmed);
+    if target.exists() {
+        return Err(format!("“{trimmed}” already exists."));
+    }
+    fs::File::create(&target).map_err(|e| format!("Could not create file: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+pub fn rename_entry(path: &str, new_name: &str) -> Result<String, String> {
+    let trimmed = new_name.trim();
+    validate_entry_name(trimmed)?;
+    let src = Path::new(path);
+    let parent = src
+        .parent()
+        .ok_or_else(|| "Cannot rename a root directory.".to_owned())?;
+    let dst = parent.join(trimmed);
+    if dst == src {
+        return Ok(path.to_owned());
+    }
+    if dst.exists() {
+        return Err(format!("“{trimmed}” already exists."));
+    }
+    fs::rename(src, &dst).map_err(|e| format!("Could not rename: {e}"))?;
+    Ok(dst.to_string_lossy().into_owned())
+}
+
+pub fn delete_entries(paths: &[String]) -> Result<u32, String> {
+    let mut count = 0u32;
+    for p in paths {
+        let target = Path::new(p);
+        if !target.exists() {
+            continue;
+        }
+        if target.is_dir() {
+            fs::remove_dir_all(target).map_err(|e| format!("Could not delete “{p}”: {e}"))?;
+        } else {
+            fs::remove_file(target).map_err(|e| format!("Could not delete “{p}”: {e}"))?;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+pub fn copy_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
+    let dest = Path::new(dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Destination “{dest_dir}” is not a directory."));
+    }
+    let mut count = 0u32;
+    for src_str in sources {
+        let src = Path::new(src_str);
+        if !src.exists() {
+            continue;
+        }
+        let file_name = src
+            .file_name()
+            .ok_or_else(|| format!("Invalid source path: {src_str}"))?;
+        let dst = unique_destination(dest, &file_name.to_string_lossy());
+        copy_recursive(src, &dst)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+pub fn move_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
+    let dest = Path::new(dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Destination “{dest_dir}” is not a directory."));
+    }
+    let mut count = 0u32;
+    for src_str in sources {
+        let src = Path::new(src_str);
+        if !src.exists() {
+            continue;
+        }
+        let file_name = src
+            .file_name()
+            .ok_or_else(|| format!("Invalid source path: {src_str}"))?;
+        let dst = unique_destination(dest, &file_name.to_string_lossy());
+        if fs::rename(src, &dst).is_err() {
+            copy_recursive(src, &dst)?;
+            if src.is_dir() {
+                fs::remove_dir_all(src)
+                    .map_err(|e| format!("Could not remove source “{src_str}”: {e}"))?;
+            } else {
+                fs::remove_file(src)
+                    .map_err(|e| format!("Could not remove source “{src_str}”: {e}"))?;
+            }
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
+    if is_dir {
+        return FileKind::Folder;
+    }
+    match ext {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "heic" | "avif" => {
+            FileKind::Image
+        }
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "cc" | "cpp"
+        | "h" | "hpp" | "java" | "cs" | "swift" | "kt" | "rb" | "php" | "json" | "toml"
+        | "yaml" | "yml" | "xml" | "html" | "css" | "scss" | "sql" | "sh" | "ps1" | "bat"
+        | "cmd" | "lock" | "ini" | "cfg" => FileKind::Code,
+        "md" | "txt" | "pdf" | "doc" | "docx" | "rtf" | "odt" | "xls" | "xlsx" | "csv" | "ppt"
+        | "pptx" | "log" => FileKind::Document,
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" => FileKind::Archive,
+        "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" => FileKind::Audio,
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" => FileKind::Video,
+        "exe" | "msi" | "dll" | "so" | "dylib" | "app" | "bin" | "deb" | "rpm" => {
+            FileKind::Executable
+        }
+        _ => FileKind::File,
+    }
+}
+
+fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
+    let initial = dest_dir.join(name);
+    if !initial.exists() {
+        return initial;
+    }
+    let path = Path::new(name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let ext = path.extension().and_then(|e| e.to_str());
+
+    for n in 1..1000 {
+        let candidate_name = match ext {
+            Some(e) if !e.is_empty() => {
+                if n == 1 {
+                    format!("{stem} - Copy.{e}")
+                } else {
+                    format!("{stem} - Copy ({n}).{e}")
+                }
+            }
+            _ => {
+                if n == 1 {
+                    format!("{name} - Copy")
+                } else {
+                    format!("{name} - Copy ({n})")
+                }
+            }
+        };
+        let candidate = dest_dir.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dest_dir.join(format!("{name}_copy"))
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    if src.is_dir() {
+        fs::create_dir_all(dst).map_err(|e| format!("Could not create directory: {e}"))?;
+        let entries = fs::read_dir(src).map_err(|e| format!("Could not read directory: {e}"))?;
+        for entry in entries.flatten() {
+            let child_src = entry.path();
+            let child_dst = dst.join(entry.file_name());
+            copy_recursive(&child_src, &child_dst)?;
+        }
+    } else {
+        fs::copy(src, dst).map_err(|e| format!("Could not copy file: {e}"))?;
+    }
+    Ok(())
+}
+
+fn normalize_path(path: &Path) -> String {
+    let s = path.to_string_lossy().into_owned();
+    if s.len() > 3 && (s.ends_with('\\') || s.ends_with('/')) {
+        s.trim_end_matches(['\\', '/']).to_owned()
+    } else {
+        s
+    }
+}
+
+fn validate_entry_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("Name cannot be empty.".to_owned());
+    }
+    if name == "." || name == ".." {
+        return Err("Invalid name.".to_owned());
+    }
+    if name.contains(['/', '\\', '\0']) {
+        return Err("Name cannot contain path separators.".to_owned());
+    }
+    Ok(())
+}
+
+fn is_entry_hidden(name: &str, meta: Option<&fs::Metadata>) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Some(m) = meta {
+            if m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
+                return true;
+            }
+        }
+    }
+    let _ = meta;
+    false
+}

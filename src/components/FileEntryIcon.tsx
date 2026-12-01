@@ -1,5 +1,6 @@
 import { Image } from "nsh";
-import { FileSystem, type FileEntry } from "nsh-file-explorer-native";
+import type { FileEntry } from "explorer-fs";
+import { OsShell } from "os-shell";
 import { fileIconForEntry } from "../format";
 import { iconStyle } from "../store";
 import { Icon } from "../ui";
@@ -21,7 +22,7 @@ function resolveSystemIcon(entry: FileEntry): string | null {
   if (jsIconCache.has(key)) {
     return jsIconCache.get(key) ?? null;
   }
-  const uri = FileSystem.systemIcon(entry.path, entry.isDir, entry.extension);
+  const uri = OsShell.systemIcon(entry.path, entry.isDir, entry.extension);
   jsIconCache.set(key, uri);
   return uri;
 }

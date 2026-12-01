@@ -1,9 +1,10 @@
-import { colorScheme, setColorScheme, Text, View } from "nsh";
+import { colorScheme, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import {
   closeSettings,
   iconStyle,
   setIconStyle,
+  setThemePreference,
   settingsOpen,
   showHidden,
   toggleShowHidden,
@@ -85,7 +86,7 @@ export function SettingsDialog() {
             <BaseButton
               selected={!isDark()}
               accessibilityLabel="Light theme"
-              onPress={() => setColorScheme("light")}
+              onPress={() => setThemePreference("light")}
               class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                 !isDark()
                   ? "border-primary bg-accent"
@@ -100,7 +101,7 @@ export function SettingsDialog() {
             <BaseButton
               selected={isDark()}
               accessibilityLabel="Dark theme"
-              onPress={() => setColorScheme("dark")}
+              onPress={() => setThemePreference("dark")}
               class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                 isDark()
                   ? "border-primary bg-accent"

@@ -1,0 +1,245 @@
+// File operations, clipboard, dialogs, and transient status notices.
+import { batch, signal } from "nsh";
+import { AlertDialog } from "nsh/base";
+import { FileSystem, type FileEntry } from "explorer-fs";
+import { OsShell } from "os-shell";
+import { folderTitleFromPath } from "../format";
+import {
+  activePane,
+  bumpRefreshTick,
+  clearSelection,
+  dualPaneEnabled,
+  navigate,
+  paneState,
+  primarySelectedEntry,
+  refresh,
+  selectedEntries,
+  selectedPaths,
+  updatePane,
+  type PaneId,
+} from "./tabs";
+
+export interface ClipboardState {
+  mode: "copy" | "cut";
+  paths: string[];
+}
+
+export type ExplorerDialog =
+  | { kind: "newFolder" }
+  | { kind: "newFile" }
+  | { kind: "rename"; entry: FileEntry };
+
+export interface Notice {
+  message: string;
+  isError?: boolean;
+}
+
+const _clipboard = signal<ClipboardState | null>(null);
+const _dialog = signal<ExplorerDialog | null>(null);
+const _notice = signal<Notice | null>(null);
+
+let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+function showNotice(message: string, isError = false) {
+  if (noticeTimer) clearTimeout(noticeTimer);
+  _notice.set({ message, isError });
+  noticeTimer = setTimeout(() => {
+    _notice.set(null);
+    noticeTimer = null;
+  }, 4000);
+}
+
+export const clipboard = () => _clipboard();
+export const activeDialog = () => _dialog();
+export const notice = () => _notice();
+
+export function dismissNotice() {
+  _notice.set(null);
+}
+
+export function openNewFolderDialog() {
+  _dialog.set({ kind: "newFolder" });
+}
+
+export function openNewFileDialog() {
+  _dialog.set({ kind: "newFile" });
+}
+
+export function openRenameDialog(entry?: FileEntry) {
+  const target = entry ?? primarySelectedEntry();
+  if (!target) return;
+  _dialog.set({ kind: "rename", entry: target });
+}
+
+export function closeDialog() {
+  _dialog.set(null);
+}
+
+export function openEntry(entry: FileEntry, targetPane?: PaneId) {
+  if (entry.isDir) {
+    navigate(entry.path, targetPane);
+  } else {
+    try {
+      OsShell.openExternal(entry.path);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+}
+
+export function createFolder(name: string): string | null {
+  try {
+    const pane = activePane();
+    const created = FileSystem.createDir(paneState(pane).path, name);
+    batch(() => {
+      _dialog.set(null);
+      updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
+      bumpRefreshTick();
+    });
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export function createFile(name: string): string | null {
+  try {
+    const pane = activePane();
+    const created = FileSystem.createFile(paneState(pane).path, name);
+    batch(() => {
+      _dialog.set(null);
+      updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
+      bumpRefreshTick();
+    });
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export function renameEntry(entry: FileEntry, newName: string): string | null {
+  try {
+    const pane = activePane();
+    const renamed = FileSystem.renameEntry(entry.path, newName);
+    batch(() => {
+      _dialog.set(null);
+      updatePane(pane, (p) => ({ ...p, selectedPaths: [renamed] }));
+      bumpRefreshTick();
+    });
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export function copySelected(overridePaths?: string[]) {
+  const paths = overridePaths ?? selectedPaths();
+  if (paths.length === 0) return;
+  _clipboard.set({ mode: "copy", paths });
+  showNotice(paths.length === 1 ? "1 item copied" : `${paths.length} items copied`);
+}
+
+export function cutSelected(overridePaths?: string[]) {
+  const paths = overridePaths ?? selectedPaths();
+  if (paths.length === 0) return;
+  _clipboard.set({ mode: "cut", paths });
+  showNotice(paths.length === 1 ? "1 item cut" : `${paths.length} items cut`);
+}
+
+export function pasteHere(targetPane?: PaneId) {
+  const clip = _clipboard();
+  if (!clip || clip.paths.length === 0) return;
+  const dest = paneState(targetPane ?? activePane()).path;
+  try {
+    if (clip.mode === "copy") {
+      FileSystem.copyEntries(clip.paths, dest);
+    } else {
+      FileSystem.moveEntries(clip.paths, dest);
+      _clipboard.set(null);
+    }
+    refresh();
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function copyToOtherPane(sourcePane: PaneId, paths: string[]) {
+  if (!dualPaneEnabled() || paths.length === 0) return;
+  const other: PaneId = sourcePane === "left" ? "right" : "left";
+  const dest = paneState(other).path;
+  try {
+    FileSystem.copyEntries(paths, dest);
+    refresh();
+    showNotice(
+      `Copied ${paths.length} ${paths.length === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}`,
+    );
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function moveToOtherPane(sourcePane: PaneId, paths: string[]) {
+  if (!dualPaneEnabled() || paths.length === 0) return;
+  const other: PaneId = sourcePane === "left" ? "right" : "left";
+  const dest = paneState(other).path;
+  try {
+    FileSystem.moveEntries(paths, dest);
+    batch(() => {
+      clearSelection(sourcePane);
+      refresh();
+    });
+    showNotice(
+      `Moved ${paths.length} ${paths.length === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}`,
+    );
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
+  const targets = overrideEntries ?? selectedEntries();
+  if (targets.length === 0) return;
+
+  const isSingle = targets.length === 1;
+  const title = permanent
+    ? isSingle
+      ? `Delete “${targets[0].name}” permanently?`
+      : `Delete ${targets.length} items permanently?`
+    : isSingle
+      ? `Move “${targets[0].name}” to Recycle Bin?`
+      : `Move ${targets.length} items to Recycle Bin?`;
+
+  const description = permanent
+    ? "This permanently removes the selected items from disk and cannot be undone."
+    : "You can restore these items later from the Recycle Bin.";
+
+  const confirmLabel = permanent ? "Delete permanently" : "Move to Recycle Bin";
+
+  const { action } = await AlertDialog.show({
+    title,
+    description,
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "delete", label: confirmLabel, role: "destructive" },
+    ],
+  });
+  if (action !== "delete") return;
+  try {
+    const paths = targets.map((e) => e.path);
+    if (permanent) {
+      FileSystem.deleteEntries(paths);
+    } else {
+      OsShell.trashEntries(paths);
+    }
+    batch(() => {
+      clearSelection();
+      refresh();
+    });
+    showNotice(
+      permanent
+        ? `${targets.length} ${targets.length === 1 ? "item" : "items"} permanently deleted`
+        : `${targets.length} ${targets.length === 1 ? "item" : "items"} moved to Recycle Bin`,
+    );
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}

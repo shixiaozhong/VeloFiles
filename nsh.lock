@@ -2,10 +2,10 @@
   "version": 2,
   "packages": [
     {
-      "name": "nsh-file-explorer-native",
+      "name": "explorer-fs",
       "version": "0.1.0",
-      "path": "ext/nsh-file-explorer-native",
-      "module": "nsh-file-explorer-native"
+      "path": "ext/explorer-fs",
+      "module": "explorer-fs"
     },
     {
       "name": "nsh-icon",
@@ -28,6 +28,12 @@
       "dependencies": [
         "nsh-icon"
       ]
+    },
+    {
+      "name": "os-shell",
+      "version": "0.1.0",
+      "path": "ext/os-shell",
+      "module": "os-shell"
     }
   ]
 }

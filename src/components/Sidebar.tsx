@@ -1,6 +1,7 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Tree, type TreeItem } from "nsh/base";
-import { FileSystem, type DriveInfo } from "nsh-file-explorer-native";
+import { FileSystem } from "explorer-fs";
+import type { DriveInfo } from "os-shell";
 import { formatBytes, quickAccessIcon } from "../format";
 import {
   currentPath,

@@ -1,6 +1,6 @@
 import { computed, Image, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { FileSystem, type FileEntry } from "nsh-file-explorer-native";
+import { FileSystem, type FileEntry } from "explorer-fs";
 import {
   folderTitleFromPath,
   formatBytes,

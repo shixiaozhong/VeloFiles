@@ -1,0 +1,194 @@
+import { View } from "nsh";
+import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
+import {
+  clipboard,
+  confirmDelete,
+  copySelected,
+  cutSelected,
+  openNewFileDialog,
+  openNewFolderDialog,
+  openRenameDialog,
+  pasteHere,
+  selectedPaths,
+  setSort,
+  setSortDirection,
+  setViewMode,
+  showHidden,
+  sortDir,
+  sortKey,
+  toggleShowHidden,
+  viewMode,
+} from "../store";
+import {
+  Button,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  ToggleGroup,
+  ToggleIcon,
+} from "../ui";
+
+/** Compact Command Bar inside the main canvas when browsing a folder. */
+export function CommandBar() {
+  const hasSelection = () => selectedPaths().length > 0;
+  const hasSingleSelection = () => selectedPaths().length === 1;
+  const hasClipboard = () => (clipboard()?.paths.length ?? 0) > 0;
+
+  return (
+    <Toolbar
+      accessibilityLabel="File actions"
+      class="h-9 flex-row items-center justify-between gap-2 border-b border-border bg-card px-2.5"
+    >
+      <View class="flex-row items-center gap-1">
+        <Menu
+          trigger={
+            <Button
+              label="New"
+              icon="plus"
+              iconTone="primary"
+              trailingIcon="chevron-down"
+              variant="outline"
+              size="xs"
+              testID="new-menu-trigger"
+            />
+          }
+        >
+          <MenuItem
+            label="Folder…"
+            icon="folder-plus"
+            shortcut="Ctrl+Shift+N"
+            onSelect={openNewFolderDialog}
+          />
+          <MenuItem
+            label="Text file…"
+            icon="file-plus"
+            onSelect={openNewFileDialog}
+          />
+        </Menu>
+
+        <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+
+        <ToolbarGroup accessibilityLabel="Clipboard" class="flex-row items-center gap-0.5">
+          <IconButton
+            icon="scissors"
+            size="xs"
+            accessibilityLabel="Cut"
+            shortcut="Ctrl+X"
+            disabled={!hasSelection()}
+            onPress={() => cutSelected()}
+          />
+          <IconButton
+            icon="copy"
+            size="xs"
+            accessibilityLabel="Copy"
+            shortcut="Ctrl+C"
+            disabled={!hasSelection()}
+            onPress={() => copySelected()}
+          />
+          <IconButton
+            icon="clipboard-paste"
+            size="xs"
+            accessibilityLabel="Paste"
+            shortcut="Ctrl+V"
+            disabled={!hasClipboard()}
+            onPress={() => pasteHere()}
+          />
+          <IconButton
+            icon="pencil"
+            size="xs"
+            accessibilityLabel="Rename"
+            shortcut="F2"
+            disabled={!hasSingleSelection()}
+            onPress={() => openRenameDialog()}
+          />
+          <IconButton
+            icon="trash-2"
+            size="xs"
+            accessibilityLabel="Move to Recycle Bin"
+            tooltip="Move to Recycle Bin"
+            shortcut="Del"
+            iconTone={hasSelection() ? "destructive" : "muted"}
+            disabled={!hasSelection()}
+            onPress={() => void confirmDelete(undefined, false)}
+          />
+        </ToolbarGroup>
+
+        <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+
+        <Menu
+          trigger={
+            <Button
+              label="Sort"
+              icon="arrow-up-down"
+              trailingIcon="chevron-down"
+              variant="ghost"
+              size="xs"
+            />
+          }
+        >
+          <MenuItem
+            label="Name"
+            checked={sortKey() === "name"}
+            onSelect={() => setSort("name")}
+          />
+          <MenuItem
+            label="Date modified"
+            checked={sortKey() === "modified"}
+            onSelect={() => setSort("modified")}
+          />
+          <MenuItem
+            label="Type"
+            checked={sortKey() === "kind"}
+            onSelect={() => setSort("kind")}
+          />
+          <MenuItem
+            label="Size"
+            checked={sortKey() === "size"}
+            onSelect={() => setSort("size")}
+          />
+          <MenuSeparator />
+          <MenuItem
+            label="Ascending"
+            checked={sortDir() === "asc"}
+            onSelect={() => setSortDirection("asc")}
+          />
+          <MenuItem
+            label="Descending"
+            checked={sortDir() === "desc"}
+            onSelect={() => setSortDirection("desc")}
+          />
+        </Menu>
+      </View>
+
+      <View class="flex-row items-center gap-1.5">
+        <ToggleGroup>
+          <ToggleIcon
+            icon="list"
+            pressed={viewMode() === "details"}
+            accessibilityLabel="Details view"
+            onChange={(on) => {
+              if (on) setViewMode("details");
+            }}
+          />
+          <ToggleIcon
+            icon="layout-grid"
+            pressed={viewMode() === "grid"}
+            accessibilityLabel="Grid view"
+            onChange={(on) => {
+              if (on) setViewMode("grid");
+            }}
+          />
+        </ToggleGroup>
+
+        <IconButton
+          icon={showHidden() ? "eye" : "eye-off"}
+          size="xs"
+          accessibilityLabel={showHidden() ? "Hide hidden items" : "Show hidden items"}
+          selected={showHidden()}
+          onPress={toggleShowHidden}
+        />
+      </View>
+    </Toolbar>
+  );
+}

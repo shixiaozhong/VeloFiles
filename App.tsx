@@ -2,13 +2,15 @@ import type { InputRef } from "nsh";
 import { keymap, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { AddressBar } from "./src/components/AddressBar";
+import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
-import { AddressBar, CommandBar, TopTabTitleBar } from "./src/components/NavBar";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
+import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
 import {
   activeDialog,
   activeTabId,

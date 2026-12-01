@@ -1,4 +1,4 @@
-import type { FileEntry, FileKind } from "nsh-file-explorer-native";
+import type { FileEntry, FileKind } from "explorer-fs";
 import type { IconName, IconTone } from "./ui";
 
 export type SortKey = "name" | "modified" | "kind" | "size";

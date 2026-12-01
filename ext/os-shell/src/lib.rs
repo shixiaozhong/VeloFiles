@@ -1,0 +1,80 @@
+//! OS Shell integration nshm crate (`os-shell`).
+//!
+//! Exports [`OsShell`] to TSX for Recycle Bin / Trash, mounted drives & capacity,
+//! native Windows shell file icons, and launching files with default system apps.
+
+mod drives;
+mod icons;
+mod open;
+mod trash;
+
+use nsh_core::prelude::*;
+
+pub use drives::DriveInfo;
+
+/// Exports the `os-shell` native module to TSX.
+#[native_module("os-shell")]
+fn native(registry: &mut Registry) {
+    registry.module::<OsShell>();
+}
+
+/// Operating system shell integration helpers.
+#[module]
+pub struct OsShell;
+
+#[module]
+impl OsShell {
+    /// Lists mounted drives / root volumes with capacity and free space.
+    pub fn drives() -> Vec<DriveInfo> {
+        drives::list_drives()
+    }
+
+    /// Moves all files and folders in `paths` to the system Recycle Bin / Trash, returning the count moved.
+    pub fn trash_entries(paths: Vec<String>) -> Result<u32, String> {
+        trash::trash_entries(paths)
+    }
+
+    /// Returns a `data:image/png;base64,...` URI for the OS native shell icon of a file or folder.
+    ///
+    /// On Windows this queries `SHGetFileInfoW` and caches icons per extension (or per path for `.exe`/`.ico`/`.lnk`).
+    /// Returns `null` when unavailable.
+    pub fn system_icon(path: String, is_dir: bool, extension: String) -> Option<String> {
+        icons::extract_system_icon(&path, is_dir, &extension)
+    }
+
+    /// Opens `path` with the operating system's default application.
+    pub fn open_external(path: String) -> Result<(), String> {
+        open::open_external(&path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_double_null_utf16_for_shell_op() {
+        let buf = trash::format_double_null_utf16(&["C:\\a".to_owned(), "C:\\b".to_owned()]);
+        assert_eq!(buf[buf.len() - 1], 0);
+        assert_eq!(buf[buf.len() - 2], 0);
+        assert_eq!(
+            OsShell::trash_entries(vec!["Z:\\definitely_nonexistent_nsh_file".to_owned()]).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn encodes_png_and_extracts_windows_folder_icon() {
+        let uri = icons::encode_rgba_to_png_data_uri(2, 2, &[255u8; 16]);
+        assert!(uri.starts_with("data:image/png;base64,iVBORw0KGgo"));
+        #[cfg(windows)]
+        {
+            let icon = OsShell::system_icon("C:\\".to_owned(), true, String::new());
+            assert!(
+                icon.as_deref()
+                    .unwrap_or("")
+                    .starts_with("data:image/png;base64,iVBORw0KGgo")
+            );
+        }
+    }
+}
