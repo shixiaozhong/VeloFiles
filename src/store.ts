@@ -12,14 +12,22 @@ import {
 import { folderTitleFromPath, sortEntries, type SortDir, type SortKey } from "./format";
 
 export type ViewMode = "details" | "grid";
+export type PaneId = "left" | "right";
 
-export interface ExplorerTab {
-  id: string;
+export interface PaneState {
   path: string;
   history: string[];
   historyIndex: number;
   selectedPaths: string[];
   searchQuery: string;
+}
+
+export interface ExplorerTab {
+  id: string;
+  dualPane: boolean;
+  activePane: PaneId;
+  left: PaneState;
+  right: PaneState;
 }
 
 export interface ClipboardState {
@@ -37,15 +45,24 @@ export interface Notice {
   isError?: boolean;
 }
 
-let nextTabNumber = 1;
-function makeTab(initialPath: string): ExplorerTab {
+function makePane(initialPath: string): PaneState {
   return {
-    id: `tab-${nextTabNumber++}`,
     path: initialPath,
     history: [initialPath],
     historyIndex: 0,
     selectedPaths: [],
     searchQuery: "",
+  };
+}
+
+let nextTabNumber = 1;
+function makeTab(initialPath: string): ExplorerTab {
+  return {
+    id: `tab-${nextTabNumber++}`,
+    dualPane: false,
+    activePane: "left",
+    left: makePane(initialPath),
+    right: makePane(FileSystem.homeDir()),
   };
 }
 
@@ -86,11 +103,18 @@ export const activeTab = computed<ExplorerTab>(() => {
   const list = _tabs();
   return list.find((t) => t.id === id) ?? list[0];
 });
-export const currentPath = () => activeTab().path;
-export const searchQuery = () => activeTab().searchQuery;
-export const selectedPaths = () => activeTab().selectedPaths;
-export const canGoBack = () => activeTab().historyIndex > 0;
-export const canGoForward = () => activeTab().historyIndex < activeTab().history.length - 1;
+
+export const dualPaneEnabled = () => activeTab().dualPane;
+export const activePane = (): PaneId => (activeTab().dualPane ? activeTab().activePane : "left");
+export const paneState = (pane: PaneId): PaneState => activeTab()[pane];
+export const currentPaneState = (): PaneState => activeTab()[activePane()];
+
+export const currentPath = () => currentPaneState().path;
+export const searchQuery = () => currentPaneState().searchQuery;
+export const selectedPaths = () => currentPaneState().selectedPaths;
+export const canGoBack = () => currentPaneState().historyIndex > 0;
+export const canGoForward = () =>
+  currentPaneState().historyIndex < currentPaneState().history.length - 1;
 export const canGoUp = () => FileSystem.parentDir(currentPath()) !== null;
 
 export const viewMode = () => _viewMode();
@@ -109,31 +133,64 @@ export const drives = () => _drives();
 
 export const pathSegments = computed<PathSegment[]>(() => FileSystem.pathSegments(currentPath()));
 
-// Directory listing resource — automatically refetches on path, showHidden, or refreshTick changes.
-const _listing = resource(
+// Left pane directory listing resource
+const _leftListing = resource(
   () => ({
-    path: currentPath(),
+    path: activeTab().left.path,
     hidden: _showHidden(),
     tick: _refreshTick(),
   }),
   async (req) => FileSystem.listDir(req.path, req.hidden),
 );
 
-export const listingState = () => _listing.state();
-export const listingError = () => {
-  const err = _listing.error();
+// Right pane directory listing resource (only active while dualPane is enabled)
+const _rightListing = resource(
+  () =>
+    activeTab().dualPane
+      ? {
+          path: activeTab().right.path,
+          hidden: _showHidden(),
+          tick: _refreshTick(),
+        }
+      : undefined,
+  async (req) => FileSystem.listDir(req.path, req.hidden),
+);
+
+export function paneListingState(pane: PaneId) {
+  return pane === "left" ? _leftListing.state() : _rightListing.state();
+}
+
+export function paneListingError(pane: PaneId): string | null {
+  const err = pane === "left" ? _leftListing.error() : _rightListing.error();
   if (!err) return null;
   return err instanceof Error ? err.message : String(err);
-};
+}
 
-export const rawEntries = computed<FileEntry[]>(() => _listing()?.entries ?? []);
+const _leftRawEntries = computed<FileEntry[]>(() => _leftListing()?.entries ?? []);
+const _rightRawEntries = computed<FileEntry[]>(() => _rightListing()?.entries ?? []);
 
-export const visibleEntries = computed<FileEntry[]>(() => {
-  const q = searchQuery().trim().toLowerCase();
-  const list = rawEntries();
+const _leftVisibleEntries = computed<FileEntry[]>(() => {
+  const q = activeTab().left.searchQuery.trim().toLowerCase();
+  const list = _leftRawEntries();
   const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
   return sortEntries(filtered, _sortKey(), _sortDir());
 });
+
+const _rightVisibleEntries = computed<FileEntry[]>(() => {
+  const q = activeTab().right.searchQuery.trim().toLowerCase();
+  const list = _rightRawEntries();
+  const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
+  return sortEntries(filtered, _sortKey(), _sortDir());
+});
+
+export function paneVisibleEntries(pane: PaneId): FileEntry[] {
+  return pane === "left" ? _leftVisibleEntries() : _rightVisibleEntries();
+}
+
+export const listingState = () => paneListingState(activePane());
+export const listingError = () => paneListingError(activePane());
+export const rawEntries = () => (activePane() === "left" ? _leftRawEntries() : _rightRawEntries());
+export const visibleEntries = () => paneVisibleEntries(activePane());
 
 export const selectedEntries = computed<FileEntry[]>(() => {
   const set = new Set(selectedPaths());
@@ -152,7 +209,6 @@ const _preview = resource(
     if (!_detailsOpen()) return undefined;
     const entry = primarySelectedEntry();
     if (!entry || entry.isDir || entry.size === 0) return undefined;
-    // Skip obvious binary media/archives for text preview.
     if (
       entry.kind === "image" ||
       entry.kind === "audio" ||
@@ -170,29 +226,67 @@ const _preview = resource(
 export const textPreview = () => _preview();
 export const textPreviewState = () => _preview.state();
 
-// Tab helper
+// Tab & pane update helpers
 function updateActiveTab(updater: (tab: ExplorerTab) => ExplorerTab) {
   const id = activeTab().id;
   _tabs.update((list) => list.map((t) => (t.id === id ? updater(t) : t)));
 }
 
+function updatePane(pane: PaneId, updater: (state: PaneState) => PaneState) {
+  updateActiveTab((tab) => ({
+    ...tab,
+    [pane]: updater(tab[pane]),
+  }));
+}
+
+export function setActivePane(pane: PaneId) {
+  if (!activeTab().dualPane || activeTab().activePane === pane) return;
+  batch(() => {
+    _editingPath.set(false);
+    updateActiveTab((tab) => ({ ...tab, activePane: pane }));
+  });
+}
+
+export function toggleDualPane() {
+  if (!reduceMotion()) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }
+  updateActiveTab((tab) => {
+    const nextDual = !tab.dualPane;
+    return {
+      ...tab,
+      dualPane: nextDual,
+      activePane: nextDual ? tab.activePane : "left",
+      right: nextDual ? makePane(tab.left.path) : tab.right,
+    };
+  });
+}
+
 // Navigation & tab actions
-export function navigate(nextPath: string) {
+export function navigate(nextPath: string, targetPane?: PaneId) {
   const target = nextPath.trim();
   if (!target) return;
+  const pane = targetPane ?? activePane();
   batch(() => {
     _editingPath.set(false);
     updateActiveTab((tab) => {
-      if (tab.path === target) return tab;
-      const truncated = tab.history.slice(0, tab.historyIndex + 1);
+      const p = tab[pane];
+      if (p.path === target) {
+        return tab.dualPane ? { ...tab, activePane: pane } : tab;
+      }
+      const truncated = p.history.slice(0, p.historyIndex + 1);
       truncated.push(target);
       return {
         ...tab,
-        path: target,
-        history: truncated,
-        historyIndex: truncated.length - 1,
-        selectedPaths: [],
-        searchQuery: "",
+        activePane: tab.dualPane ? pane : "left",
+        [pane]: {
+          ...p,
+          path: target,
+          history: truncated,
+          historyIndex: truncated.length - 1,
+          selectedPaths: [],
+          searchQuery: "",
+        },
       };
     });
   });
@@ -200,11 +294,11 @@ export function navigate(nextPath: string) {
 
 export function goBack() {
   if (!canGoBack()) return;
-  updateActiveTab((tab) => {
-    const idx = tab.historyIndex - 1;
+  updatePane(activePane(), (p) => {
+    const idx = p.historyIndex - 1;
     return {
-      ...tab,
-      path: tab.history[idx],
+      ...p,
+      path: p.history[idx],
       historyIndex: idx,
       selectedPaths: [],
       searchQuery: "",
@@ -214,11 +308,11 @@ export function goBack() {
 
 export function goForward() {
   if (!canGoForward()) return;
-  updateActiveTab((tab) => {
-    const idx = tab.historyIndex + 1;
+  updatePane(activePane(), (p) => {
+    const idx = p.historyIndex + 1;
     return {
-      ...tab,
-      path: tab.history[idx],
+      ...p,
+      path: p.history[idx],
       historyIndex: idx,
       selectedPaths: [],
       searchQuery: "",
@@ -270,37 +364,46 @@ export function selectTab(id: string) {
 }
 
 export function tabTitle(tab: ExplorerTab): string {
-  return folderTitleFromPath(tab.path);
+  const active = tab.dualPane ? tab[tab.activePane] : tab.left;
+  return folderTitleFromPath(active.path);
 }
 
 // Selection & search
 export function setSearchQuery(query: string) {
-  updateActiveTab((tab) => ({ ...tab, searchQuery: query }));
+  updatePane(activePane(), (p) => ({ ...p, searchQuery: query }));
 }
 
-export function selectOnly(path: string) {
-  updateActiveTab((tab) => ({ ...tab, selectedPaths: [path] }));
+export function selectOnly(path: string, targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  updateActiveTab((tab) => ({
+    ...tab,
+    activePane: tab.dualPane ? pane : "left",
+    [pane]: { ...tab[pane], selectedPaths: [path] },
+  }));
 }
 
-export function toggleSelect(path: string) {
-  updateActiveTab((tab) => {
-    const exists = tab.selectedPaths.includes(path);
+export function toggleSelect(path: string, targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  updatePane(pane, (p) => {
+    const exists = p.selectedPaths.includes(path);
     return {
-      ...tab,
+      ...p,
       selectedPaths: exists
-        ? tab.selectedPaths.filter((p) => p !== path)
-        : [...tab.selectedPaths, path],
+        ? p.selectedPaths.filter((item) => item !== path)
+        : [...p.selectedPaths, path],
     };
   });
 }
 
-export function clearSelection() {
-  updateActiveTab((tab) => (tab.selectedPaths.length === 0 ? tab : { ...tab, selectedPaths: [] }));
+export function clearSelection(targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  updatePane(pane, (p) => (p.selectedPaths.length === 0 ? p : { ...p, selectedPaths: [] }));
 }
 
 export function selectAll() {
-  const all = visibleEntries().map((e) => e.path);
-  updateActiveTab((tab) => ({ ...tab, selectedPaths: all }));
+  const pane = activePane();
+  const all = paneVisibleEntries(pane).map((e) => e.path);
+  updatePane(pane, (p) => ({ ...p, selectedPaths: all }));
 }
 
 // View & layout actions
@@ -370,9 +473,9 @@ export function closeDialog() {
 }
 
 // File operations
-export function openEntry(entry: FileEntry) {
+export function openEntry(entry: FileEntry, targetPane?: PaneId) {
   if (entry.isDir) {
-    navigate(entry.path);
+    navigate(entry.path, targetPane);
   } else {
     try {
       FileSystem.openExternal(entry.path);
@@ -384,10 +487,11 @@ export function openEntry(entry: FileEntry) {
 
 export function createFolder(name: string): string | null {
   try {
-    const created = FileSystem.createDir(currentPath(), name);
+    const pane = activePane();
+    const created = FileSystem.createDir(paneState(pane).path, name);
     batch(() => {
       _dialog.set(null);
-      updateActiveTab((tab) => ({ ...tab, selectedPaths: [created] }));
+      updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
       _refreshTick.update((n) => n + 1);
     });
     return null;
@@ -398,10 +502,11 @@ export function createFolder(name: string): string | null {
 
 export function createFile(name: string): string | null {
   try {
-    const created = FileSystem.createFile(currentPath(), name);
+    const pane = activePane();
+    const created = FileSystem.createFile(paneState(pane).path, name);
     batch(() => {
       _dialog.set(null);
-      updateActiveTab((tab) => ({ ...tab, selectedPaths: [created] }));
+      updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
       _refreshTick.update((n) => n + 1);
     });
     return null;
@@ -412,10 +517,11 @@ export function createFile(name: string): string | null {
 
 export function renameEntry(entry: FileEntry, newName: string): string | null {
   try {
+    const pane = activePane();
     const renamed = FileSystem.renameEntry(entry.path, newName);
     batch(() => {
       _dialog.set(null);
-      updateActiveTab((tab) => ({ ...tab, selectedPaths: [renamed] }));
+      updatePane(pane, (p) => ({ ...p, selectedPaths: [renamed] }));
       _refreshTick.update((n) => n + 1);
     });
     return null;
@@ -438,17 +544,47 @@ export function cutSelected(overridePaths?: string[]) {
   showNotice(paths.length === 1 ? "1 item cut" : `${paths.length} items cut`);
 }
 
-export function pasteHere() {
+export function pasteHere(targetPane?: PaneId) {
   const clip = _clipboard();
   if (!clip || clip.paths.length === 0) return;
+  const dest = paneState(targetPane ?? activePane()).path;
   try {
     if (clip.mode === "copy") {
-      FileSystem.copyEntries(clip.paths, currentPath());
+      FileSystem.copyEntries(clip.paths, dest);
     } else {
-      FileSystem.moveEntries(clip.paths, currentPath());
+      FileSystem.moveEntries(clip.paths, dest);
       _clipboard.set(null);
     }
     refresh();
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function copyToOtherPane(sourcePane: PaneId, paths: string[]) {
+  if (!dualPaneEnabled() || paths.length === 0) return;
+  const other: PaneId = sourcePane === "left" ? "right" : "left";
+  const dest = paneState(other).path;
+  try {
+    FileSystem.copyEntries(paths, dest);
+    refresh();
+    showNotice(`Copied ${paths.length} ${paths.length === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}`);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function moveToOtherPane(sourcePane: PaneId, paths: string[]) {
+  if (!dualPaneEnabled() || paths.length === 0) return;
+  const other: PaneId = sourcePane === "left" ? "right" : "left";
+  const dest = paneState(other).path;
+  try {
+    FileSystem.moveEntries(paths, dest);
+    batch(() => {
+      clearSelection(sourcePane);
+      refresh();
+    });
+    showNotice(`Moved ${paths.length} ${paths.length === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}`);
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
   }

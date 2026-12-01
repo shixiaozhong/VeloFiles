@@ -1,8 +1,9 @@
 import { computed, Image, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import type { FileEntry } from "nsh-file-explorer-native";
+import { FileSystem, type FileEntry } from "nsh-file-explorer-native";
 import {
   fileIconFor,
+  folderTitleFromPath,
   formatBytes,
   formatDate,
   isPreviewableImage,
@@ -11,41 +12,47 @@ import {
   type SortKey,
 } from "../format";
 import {
+  activePane,
   clipboard,
   confirmDelete,
   copySelected,
+  copyToOtherPane,
   cutSelected,
-  listingError,
-  listingState,
+  dualPaneEnabled,
+  moveToOtherPane,
   navigate,
   openEntry,
   openNewFolderDialog,
   openRenameDialog,
+  paneListingError,
+  paneListingState,
+  paneState,
+  paneVisibleEntries,
   pasteHere,
   refresh,
-  searchQuery,
-  selectedPaths,
   selectOnly,
+  setActivePane,
   setSearchQuery,
   setSort,
   sortDir,
   sortKey,
+  toggleDualPane,
   viewMode,
-  visibleEntries,
+  type PaneId,
 } from "../store";
 import {
   Button,
   ContextMenu,
   EmptyState,
   Icon,
+  IconButton,
   MenuItem,
   MenuSeparator,
   MOTION_CLASSES,
 } from "../ui";
-import { FileSystem } from "nsh-file-explorer-native";
 
 // Lightweight double-press tracker (module-scoped, never per-row signal).
-let lastPress = { path: "", at: 0 };
+let lastPress = { pane: "" as string, path: "", at: 0 };
 
 // Tracks image paths that failed thumbnail decode, keyed by path so recycled List cells stay accurate.
 const failedThumbnails = signal<Record<string, boolean>>({});
@@ -54,18 +61,18 @@ function markThumbnailFailed(path: string) {
   failedThumbnails.update((m) => ({ ...m, [path]: true }));
 }
 
-function handleItemPress(entry: FileEntry) {
+function handleItemPress(pane: PaneId, entry: FileEntry) {
   const now = Date.now();
-  if (lastPress.path === entry.path && now - lastPress.at < 420) {
-    lastPress = { path: "", at: 0 };
-    openEntry(entry);
+  if (lastPress.pane === pane && lastPress.path === entry.path && now - lastPress.at < 420) {
+    lastPress = { pane: "", path: "", at: 0 };
+    openEntry(entry, pane);
   } else {
-    lastPress = { path: entry.path, at: now };
-    selectOnly(entry.path);
+    lastPress = { pane, path: entry.path, at: now };
+    selectOnly(entry.path, pane);
   }
 }
 
-function EntryContextMenuItems(props: { entry: () => FileEntry }) {
+function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) {
   const isCut = () => {
     const clip = clipboard();
     return clip?.mode === "cut" && clip.paths.includes(props.entry().path);
@@ -75,7 +82,7 @@ function EntryContextMenuItems(props: { entry: () => FileEntry }) {
       <MenuItem
         label={props.entry().isDir ? "Open" : "Open with default app"}
         icon={props.entry().isDir ? "folder" : "external-link"}
-        onSelect={() => openEntry(props.entry())}
+        onSelect={() => openEntry(props.entry(), props.pane)}
       />
       <MenuSeparator />
       <MenuItem
@@ -95,8 +102,21 @@ function EntryContextMenuItems(props: { entry: () => FileEntry }) {
         icon="clipboard-paste"
         shortcut="Ctrl+V"
         disabled={!clipboard()}
-        onSelect={pasteHere}
+        onSelect={() => pasteHere(props.pane)}
       />
+      <If when={dualPaneEnabled()}>
+        <MenuSeparator />
+        <MenuItem
+          label="Copy to other pane"
+          icon="copy"
+          onSelect={() => copyToOtherPane(props.pane, [props.entry().path])}
+        />
+        <MenuItem
+          label="Move to other pane"
+          icon="arrow-right"
+          onSelect={() => moveToOtherPane(props.pane, [props.entry().path])}
+        />
+      </If>
       <MenuSeparator />
       <MenuItem
         label="Rename…"
@@ -156,12 +176,17 @@ interface GridRowChunk {
   items: FileEntry[];
 }
 
-export function FileListView() {
+export function FileListView(props: { pane?: PaneId }) {
+  const pane = (): PaneId => props.pane ?? "left";
+  const state = () => paneState(pane());
+  const entries = () => paneVisibleEntries(pane());
+  const isActive = () => activePane() === pane();
+
   const gridChunks = computed<GridRowChunk[]>(() => {
-    const entries = visibleEntries();
+    const list = entries();
     const rows: GridRowChunk[] = [];
-    for (let i = 0; i < entries.length; i += GRID_COLUMNS) {
-      const slice = entries.slice(i, i + GRID_COLUMNS);
+    for (let i = 0; i < list.length; i += GRID_COLUMNS) {
+      const slice = list.slice(i, i + GRID_COLUMNS);
       rows.push({
         id: slice.map((e) => e.path).join("|"),
         items: slice,
@@ -170,22 +195,64 @@ export function FileListView() {
     return rows;
   });
 
-  const isSelected = (path: string) => selectedPaths().includes(path);
+  const isSelected = (path: string) => state().selectedPaths.includes(path);
   const isCut = (path: string) => {
     const clip = clipboard();
     return clip?.mode === "cut" && clip.paths.includes(path);
   };
 
   return (
-    <View class="flex-1 min-w-0 bg-card">
+    <View
+      testID={`pane-${pane()}`}
+      onPress={() => setActivePane(pane())}
+      class="flex-1 min-w-0 bg-card"
+    >
+      {/* Dual-pane header strip showing pane identity & active focus */}
+      <If when={dualPaneEnabled()}>
+        <View
+          class={`h-8 flex-row items-center justify-between gap-2 border-b border-border px-2.5 ${
+            isActive() ? "bg-accent/60" : "bg-background"
+          } ${MOTION_CLASSES.hoverWash}`}
+        >
+          <BaseButton
+            accessibilityLabel={`Focus ${pane()} pane: ${folderTitleFromPath(state().path)}`}
+            onPress={() => setActivePane(pane())}
+            class="flex-1 min-w-0 flex-row items-center gap-2 py-1"
+          >
+            <Icon
+              name="folder"
+              size={14}
+              tone={isActive() ? "primary" : "muted"}
+            />
+            <Text
+              class={`truncate text-xs ${
+                isActive() ? "font-semibold text-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {folderTitleFromPath(state().path)}
+            </Text>
+          </BaseButton>
+          <If when={pane() === "right"}>
+            <IconButton
+              icon="x"
+              size="xs"
+              accessibilityLabel="Close second pane"
+              tooltip="Close second pane"
+              onPress={toggleDualPane}
+              class="size-5"
+            />
+          </If>
+        </View>
+      </If>
+
       <If
-        when={listingError()}
+        when={paneListingError(pane())}
         else={
           <If
-            when={listingState() === "pending" && visibleEntries().length === 0}
+            when={paneListingState(pane()) === "pending" && entries().length === 0}
             else={
               <If
-                when={visibleEntries().length === 0}
+                when={entries().length === 0}
                 else={
                   <If
                     when={viewMode() === "details"}
@@ -210,7 +277,7 @@ export function FileListView() {
                                         <BaseButton
                                           selected={isSelected(entry().path)}
                                           accessibilityLabel={entry().name}
-                                          onPress={() => handleItemPress(entry())}
+                                          onPress={() => handleItemPress(pane(), entry())}
                                           class={`items-center justify-center gap-2 rounded-(--radius) border border-transparent px-2 py-3 hover:bg-muted active:bg-accent selected:border-primary/40 selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
                                             isCut(entry().path) ? "opacity-50" : ""
                                           } ${MOTION_CLASSES.hoverWash}`}
@@ -246,13 +313,12 @@ export function FileListView() {
                                         </BaseButton>
                                       }
                                     >
-                                      <EntryContextMenuItems entry={entry} />
+                                      <EntryContextMenuItems pane={pane()} entry={entry} />
                                     </ContextMenu>
                                   </View>
                                 );
                               }}
                             </Each>
-                            {/* Fill remaining columns on the last row so cards stay equal width */}
                             <If when={chunk().items.length < GRID_COLUMNS}>
                               <Each
                                 of={Array.from({
@@ -273,11 +339,13 @@ export function FileListView() {
                       <View class="flex-row items-center border-b border-border bg-card px-3">
                         <ColumnHeader label="Name" sortBy="name" class="flex-1 min-w-40" />
                         <ColumnHeader label="Date modified" sortBy="modified" class="w-32" />
-                        <ColumnHeader label="Type" sortBy="kind" class="w-24" />
+                        <If when={!dualPaneEnabled()}>
+                          <ColumnHeader label="Type" sortBy="kind" class="w-24" />
+                        </If>
                         <ColumnHeader label="Size" sortBy="size" alignEnd class="w-20" />
                       </View>
                       <List
-                        each={visibleEntries()}
+                        each={entries()}
                         keyExtractor={(entry) => entry.path}
                         estimatedItemSize={34}
                         class="flex-1"
@@ -291,7 +359,7 @@ export function FileListView() {
                                 <BaseButton
                                   selected={isSelected(entry().path)}
                                   accessibilityLabel={entry().name}
-                                  onPress={() => handleItemPress(entry())}
+                                  onPress={() => handleItemPress(pane(), entry())}
                                   class={`h-8 flex-row items-center rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
                                     isCut(entry().path) ? "opacity-50" : ""
                                   } ${MOTION_CLASSES.hoverWash}`}
@@ -304,31 +372,25 @@ export function FileListView() {
                                         tone={icon().tone}
                                       />
                                     </View>
-                                    <Text
-                                      class="flex-1 truncate text-sm text-foreground"
-                                    >
+                                    <Text class="flex-1 truncate text-sm text-foreground">
                                       {entry().name}
                                     </Text>
                                   </View>
-                                  <Text
-                                    class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums"
-                                  >
+                                  <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">
                                     {formatDate(entry().modifiedMs)}
                                   </Text>
-                                  <Text
-                                    class="w-24 truncate px-2 text-xs text-muted-foreground"
-                                  >
-                                    {kindLabel(entry())}
-                                  </Text>
-                                  <Text
-                                    class="w-20 truncate px-2 text-right text-xs text-muted-foreground tabular-nums"
-                                  >
+                                  <If when={!dualPaneEnabled()}>
+                                    <Text class="w-24 truncate px-2 text-xs text-muted-foreground">
+                                      {kindLabel(entry())}
+                                    </Text>
+                                  </If>
+                                  <Text class="w-20 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
                                     {entry().isDir ? "—" : formatBytes(entry().size)}
                                   </Text>
                                 </BaseButton>
                               }
                             >
-                              <EntryContextMenuItems entry={entry} />
+                              <EntryContextMenuItems pane={pane()} entry={entry} />
                             </ContextMenu>
                           );
                         }}
@@ -338,7 +400,7 @@ export function FileListView() {
                 }
               >
                 <If
-                  when={searchQuery().trim().length > 0}
+                  when={state().searchQuery.trim().length > 0}
                   else={
                     <EmptyState
                       icon="folder"
@@ -350,7 +412,10 @@ export function FileListView() {
                           icon="folder-plus"
                           variant="outline"
                           size="sm"
-                          onPress={openNewFolderDialog}
+                          onPress={() => {
+                            setActivePane(pane());
+                            openNewFolderDialog();
+                          }}
                         />
                       }
                     />
@@ -358,14 +423,17 @@ export function FileListView() {
                 >
                   <EmptyState
                     icon="search"
-                    title={`No items matching “${searchQuery().trim()}”`}
+                    title={`No items matching “${state().searchQuery.trim()}”`}
                     description="Try a different filter or clear the search box."
                     action={
                       <Button
                         label="Clear filter"
                         variant="outline"
                         size="sm"
-                        onPress={() => setSearchQuery("")}
+                        onPress={() => {
+                          setActivePane(pane());
+                          setSearchQuery("");
+                        }}
                       />
                     }
                   />
@@ -391,7 +459,7 @@ export function FileListView() {
                   label="Go Home"
                   variant="secondary"
                   size="sm"
-                  onPress={() => navigate(FileSystem.homeDir())}
+                  onPress={() => navigate(FileSystem.homeDir(), pane())}
                 />
               </View>
             }

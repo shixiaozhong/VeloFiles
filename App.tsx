@@ -19,6 +19,7 @@ import {
   cutSelected,
   detailsOpen,
   detailsWidth,
+  dualPaneEnabled,
   editingPath,
   goBack,
   goForward,
@@ -37,6 +38,7 @@ import {
   setSearchQuery,
   setSidebarWidth,
   sidebarWidth,
+  toggleDualPane,
 } from "./src/store";
 
 function App() {
@@ -57,6 +59,7 @@ function App() {
     },
     "mod+f": () => searchInput?.focus(),
     "mod+shift+n": () => openNewFolderDialog(),
+    "alt+shift+p": () => toggleDualPane(),
   });
 
   keymap.bind(
@@ -111,8 +114,12 @@ function App() {
           <Sidebar />
         </ResizablePanel>
 
-        <ResizablePanel minSize={360}>
-          <FileListView />
+        <ResizablePanel minSize={280}>
+          <FileListView pane="left" />
+        </ResizablePanel>
+
+        <ResizablePanel visible={dualPaneEnabled()} minSize={280}>
+          <FileListView pane="right" />
         </ResizablePanel>
 
         <ResizablePanel

@@ -64,3 +64,15 @@ test("delete prompts to move to Recycle Bin by default", async () => {
   await app.press("label:Move to Recycle Bin");
   expect(app.dialogs().length).toBe(1);
 });
+
+test("toggles Dual Pane mode on and off", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.press("label:Dual pane >> nth=0");
+  await app.waitFor("label:Close second pane");
+  await app.waitFor("id:pane-right");
+
+  await app.press("label:Close second pane");
+  await app.waitFor("label:Close second pane", { state: "gone" });
+});

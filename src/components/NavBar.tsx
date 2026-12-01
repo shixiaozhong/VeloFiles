@@ -11,6 +11,7 @@ import {
   currentPath,
   cutSelected,
   detailsOpen,
+  dualPaneEnabled,
   editingPath,
   goBack,
   goForward,
@@ -33,6 +34,7 @@ import {
   sortDir,
   sortKey,
   toggleDetailsPane,
+  toggleDualPane,
   toggleShowHidden,
   viewMode,
 } from "../store";
@@ -342,6 +344,15 @@ export function NavBar(props: {
             accessibilityLabel={showHidden() ? "Hide hidden items" : "Show hidden items"}
             selected={showHidden()}
             onPress={toggleShowHidden}
+          />
+
+          <IconButton
+            icon="columns-2"
+            accessibilityLabel="Dual pane"
+            tooltip={dualPaneEnabled() ? "Close dual pane" : "Dual pane"}
+            shortcut="Alt+Shift+P"
+            selected={dualPaneEnabled()}
+            onPress={toggleDualPane}
           />
 
           <IconButton

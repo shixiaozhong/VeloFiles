@@ -4,11 +4,13 @@ import {
   clipboard,
   detailsOpen,
   dismissNotice,
+  dualPaneEnabled,
   notice,
   rawEntries,
   selectedEntries,
   setViewMode,
   toggleDetailsPane,
+  toggleDualPane,
   viewMode,
   visibleEntries,
 } from "../store";
@@ -90,6 +92,13 @@ export function StatusBar() {
           accessibilityLabel="Grid view"
           selected={viewMode() === "grid"}
           onPress={() => setViewMode("grid")}
+        />
+        <IconButton
+          icon="columns-2"
+          size="xs"
+          accessibilityLabel="Dual pane"
+          selected={dualPaneEnabled()}
+          onPress={toggleDualPane}
         />
         <IconButton
           icon="panel-right"
