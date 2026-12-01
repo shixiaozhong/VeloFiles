@@ -1,11 +1,52 @@
-// `nsh test` runs this file in a headless runner it builds with the crate:
-// the count lives in Rust (`Counter`), its wording too (`Format.times`).
 import { expect, open, test } from "nsh/test";
 
-test("counts presses", async () => {
-  const app = await open("./App.tsx");
-  expect(app.texts()).toContain("Not pressed yet");
-  await app.press("Press me");
-  await app.press("Press me");
-  expect(app.texts()).toContain("Pressed twice");
+const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
+
+test("renders Files-style explorer shell and lists current project files", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  expect(app.texts()).toContain("Favorites");
+  expect(app.texts()).toContain("Drives");
+  expect(app.texts()).toContain("nsh.json");
+  expect(app.texts()).toContain("Date modified");
+  expect(app.texts()).toContain("Type");
+  expect(app.texts()).toContain("Size");
+});
+
+test("filters files in the current folder and switches view modes", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.type("id:search-input", "nsh.json");
+  await app.waitFor("README.md", { state: "gone" });
+  expect(app.texts()).toContain("nsh.json");
+
+  await app.press("label:Clear filter");
+  await app.waitFor("README.md");
+
+  // Toggle to Grid view and back to Details view
+  await app.press("label:Grid view >> nth=0");
+  expect(app.texts()).toContain("App.tsx");
+  await app.press("label:Details view >> nth=0");
+  expect(app.texts()).toContain("Date modified");
+});
+
+test("selects a file and inspects it in the details pane", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("nsh.json");
+
+  await app.press("nsh.json");
+  await app.press("label:Show details pane");
+  await app.waitFor("Preview");
+  expect(app.texts()).toContain("JSON File");
+});
+
+test("opens a new tab and closes it", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.press("label:New tab");
+  await app.waitFor("label:Close nsh-file-explorer tab");
+  await app.press("label:Close nsh-file-explorer tab");
+  await app.waitFor("label:Close nsh-file-explorer tab", { state: "gone" });
 });

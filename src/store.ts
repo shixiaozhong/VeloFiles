@@ -1,0 +1,482 @@
+// Central state store for NSH File Explorer.
+// Signals stay private; components read accessors and call named actions.
+import { batch, computed, LayoutAnimation, reduceMotion, resource, signal } from "nsh";
+import { AlertDialog } from "nsh/base";
+import {
+  FileSystem,
+  type DriveInfo,
+  type FileEntry,
+  type PathSegment,
+  type QuickAccessItem,
+} from "nsh-file-explorer-native";
+import { folderTitleFromPath, sortEntries, type SortDir, type SortKey } from "./format";
+
+export type ViewMode = "details" | "grid";
+
+export interface ExplorerTab {
+  id: string;
+  path: string;
+  history: string[];
+  historyIndex: number;
+  selectedPaths: string[];
+  searchQuery: string;
+}
+
+export interface ClipboardState {
+  mode: "copy" | "cut";
+  paths: string[];
+}
+
+export type ExplorerDialog =
+  | { kind: "newFolder" }
+  | { kind: "newFile" }
+  | { kind: "rename"; entry: FileEntry };
+
+export interface Notice {
+  message: string;
+  isError?: boolean;
+}
+
+let nextTabNumber = 1;
+function makeTab(initialPath: string): ExplorerTab {
+  return {
+    id: `tab-${nextTabNumber++}`,
+    path: initialPath,
+    history: [initialPath],
+    historyIndex: 0,
+    selectedPaths: [],
+    searchQuery: "",
+  };
+}
+
+const initialDir = FileSystem.currentDir();
+const _tabs = signal<ExplorerTab[]>([makeTab(initialDir)]);
+const _activeTabId = signal<string>(_tabs()[0].id);
+const _viewMode = signal<ViewMode>("details");
+const _sortKey = signal<SortKey>("name");
+const _sortDir = signal<SortDir>("asc");
+const _showHidden = signal(false);
+const _detailsOpen = signal(false);
+const _sidebarWidth = signal(216);
+const _detailsWidth = signal(268);
+const _clipboard = signal<ClipboardState | null>(null);
+const _dialog = signal<ExplorerDialog | null>(null);
+const _notice = signal<Notice | null>(null);
+const _editingPath = signal(false);
+const _refreshTick = signal(0);
+
+const _quickAccess = signal<QuickAccessItem[]>(FileSystem.quickAccess());
+const _drives = signal<DriveInfo[]>(FileSystem.drives());
+
+let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+function showNotice(message: string, isError = false) {
+  if (noticeTimer) clearTimeout(noticeTimer);
+  _notice.set({ message, isError });
+  noticeTimer = setTimeout(() => {
+    _notice.set(null);
+    noticeTimer = null;
+  }, 4000);
+}
+
+// Public read-only accessors
+export const tabs = () => _tabs();
+export const activeTabId = () => _activeTabId();
+export const activeTab = computed<ExplorerTab>(() => {
+  const id = _activeTabId();
+  const list = _tabs();
+  return list.find((t) => t.id === id) ?? list[0];
+});
+export const currentPath = () => activeTab().path;
+export const searchQuery = () => activeTab().searchQuery;
+export const selectedPaths = () => activeTab().selectedPaths;
+export const canGoBack = () => activeTab().historyIndex > 0;
+export const canGoForward = () => activeTab().historyIndex < activeTab().history.length - 1;
+export const canGoUp = () => FileSystem.parentDir(currentPath()) !== null;
+
+export const viewMode = () => _viewMode();
+export const sortKey = () => _sortKey();
+export const sortDir = () => _sortDir();
+export const showHidden = () => _showHidden();
+export const detailsOpen = () => _detailsOpen();
+export const sidebarWidth = () => _sidebarWidth();
+export const detailsWidth = () => _detailsWidth();
+export const clipboard = () => _clipboard();
+export const activeDialog = () => _dialog();
+export const notice = () => _notice();
+export const editingPath = () => _editingPath();
+export const quickAccessItems = () => _quickAccess();
+export const drives = () => _drives();
+
+export const pathSegments = computed<PathSegment[]>(() => FileSystem.pathSegments(currentPath()));
+
+// Directory listing resource — automatically refetches on path, showHidden, or refreshTick changes.
+const _listing = resource(
+  () => ({
+    path: currentPath(),
+    hidden: _showHidden(),
+    tick: _refreshTick(),
+  }),
+  async (req) => FileSystem.listDir(req.path, req.hidden),
+);
+
+export const listingState = () => _listing.state();
+export const listingError = () => {
+  const err = _listing.error();
+  if (!err) return null;
+  return err instanceof Error ? err.message : String(err);
+};
+
+export const rawEntries = computed<FileEntry[]>(() => _listing()?.entries ?? []);
+
+export const visibleEntries = computed<FileEntry[]>(() => {
+  const q = searchQuery().trim().toLowerCase();
+  const list = rawEntries();
+  const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
+  return sortEntries(filtered, _sortKey(), _sortDir());
+});
+
+export const selectedEntries = computed<FileEntry[]>(() => {
+  const set = new Set(selectedPaths());
+  if (set.size === 0) return [];
+  return visibleEntries().filter((e) => set.has(e.path));
+});
+
+export const primarySelectedEntry = computed<FileEntry | null>(() => {
+  const sel = selectedEntries();
+  return sel.length > 0 ? sel[0] : null;
+});
+
+// Preview resource for the currently selected file when the Details pane is open.
+const _preview = resource(
+  () => {
+    if (!_detailsOpen()) return undefined;
+    const entry = primarySelectedEntry();
+    if (!entry || entry.isDir || entry.size === 0) return undefined;
+    // Skip obvious binary media/archives for text preview.
+    if (
+      entry.kind === "image" ||
+      entry.kind === "audio" ||
+      entry.kind === "video" ||
+      entry.kind === "archive" ||
+      entry.kind === "executable"
+    ) {
+      return undefined;
+    }
+    return entry.path;
+  },
+  async (path) => FileSystem.readTextPreview(path, 8192),
+);
+
+export const textPreview = () => _preview();
+export const textPreviewState = () => _preview.state();
+
+// Tab helper
+function updateActiveTab(updater: (tab: ExplorerTab) => ExplorerTab) {
+  const id = activeTab().id;
+  _tabs.update((list) => list.map((t) => (t.id === id ? updater(t) : t)));
+}
+
+// Navigation & tab actions
+export function navigate(nextPath: string) {
+  const target = nextPath.trim();
+  if (!target) return;
+  batch(() => {
+    _editingPath.set(false);
+    updateActiveTab((tab) => {
+      if (tab.path === target) return tab;
+      const truncated = tab.history.slice(0, tab.historyIndex + 1);
+      truncated.push(target);
+      return {
+        ...tab,
+        path: target,
+        history: truncated,
+        historyIndex: truncated.length - 1,
+        selectedPaths: [],
+        searchQuery: "",
+      };
+    });
+  });
+}
+
+export function goBack() {
+  if (!canGoBack()) return;
+  updateActiveTab((tab) => {
+    const idx = tab.historyIndex - 1;
+    return {
+      ...tab,
+      path: tab.history[idx],
+      historyIndex: idx,
+      selectedPaths: [],
+      searchQuery: "",
+    };
+  });
+}
+
+export function goForward() {
+  if (!canGoForward()) return;
+  updateActiveTab((tab) => {
+    const idx = tab.historyIndex + 1;
+    return {
+      ...tab,
+      path: tab.history[idx],
+      historyIndex: idx,
+      selectedPaths: [],
+      searchQuery: "",
+    };
+  });
+}
+
+export function goUp() {
+  const parent = FileSystem.parentDir(currentPath());
+  if (parent) navigate(parent);
+}
+
+export function refresh() {
+  batch(() => {
+    _drives.set(FileSystem.drives());
+    _refreshTick.update((n) => n + 1);
+  });
+}
+
+export function openNewTab(path?: string) {
+  const tab = makeTab(path ?? FileSystem.homeDir());
+  batch(() => {
+    _tabs.update((list) => [...list, tab]);
+    _activeTabId.set(tab.id);
+    _editingPath.set(false);
+  });
+}
+
+export function closeTab(id: string) {
+  const list = _tabs();
+  if (list.length <= 1) return;
+  const idx = list.findIndex((t) => t.id === id);
+  if (idx === -1) return;
+  const nextList = list.filter((t) => t.id !== id);
+  batch(() => {
+    _tabs.set(nextList);
+    if (_activeTabId() === id) {
+      const fallback = nextList[Math.min(idx, nextList.length - 1)];
+      _activeTabId.set(fallback.id);
+    }
+  });
+}
+
+export function selectTab(id: string) {
+  batch(() => {
+    _activeTabId.set(id);
+    _editingPath.set(false);
+  });
+}
+
+export function tabTitle(tab: ExplorerTab): string {
+  return folderTitleFromPath(tab.path);
+}
+
+// Selection & search
+export function setSearchQuery(query: string) {
+  updateActiveTab((tab) => ({ ...tab, searchQuery: query }));
+}
+
+export function selectOnly(path: string) {
+  updateActiveTab((tab) => ({ ...tab, selectedPaths: [path] }));
+}
+
+export function toggleSelect(path: string) {
+  updateActiveTab((tab) => {
+    const exists = tab.selectedPaths.includes(path);
+    return {
+      ...tab,
+      selectedPaths: exists
+        ? tab.selectedPaths.filter((p) => p !== path)
+        : [...tab.selectedPaths, path],
+    };
+  });
+}
+
+export function clearSelection() {
+  updateActiveTab((tab) => (tab.selectedPaths.length === 0 ? tab : { ...tab, selectedPaths: [] }));
+}
+
+export function selectAll() {
+  const all = visibleEntries().map((e) => e.path);
+  updateActiveTab((tab) => ({ ...tab, selectedPaths: all }));
+}
+
+// View & layout actions
+export function setViewMode(mode: ViewMode) {
+  _viewMode.set(mode);
+}
+
+export function setSort(key: SortKey) {
+  batch(() => {
+    if (_sortKey() === key) {
+      _sortDir.update((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      _sortKey.set(key);
+      _sortDir.set("asc");
+    }
+  });
+}
+
+export function setSortDirection(dir: SortDir) {
+  _sortDir.set(dir);
+}
+
+export function toggleShowHidden() {
+  _showHidden.update((v) => !v);
+}
+
+export function toggleDetailsPane() {
+  if (!reduceMotion()) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }
+  _detailsOpen.update((v) => !v);
+}
+
+export function setSidebarWidth(w: number) {
+  _sidebarWidth.set(w);
+}
+
+export function setDetailsWidth(w: number) {
+  _detailsWidth.set(w);
+}
+
+export function setEditingPath(editing: boolean) {
+  _editingPath.set(editing);
+}
+
+export function dismissNotice() {
+  _notice.set(null);
+}
+
+// Dialog triggers
+export function openNewFolderDialog() {
+  _dialog.set({ kind: "newFolder" });
+}
+
+export function openNewFileDialog() {
+  _dialog.set({ kind: "newFile" });
+}
+
+export function openRenameDialog(entry?: FileEntry) {
+  const target = entry ?? primarySelectedEntry();
+  if (!target) return;
+  _dialog.set({ kind: "rename", entry: target });
+}
+
+export function closeDialog() {
+  _dialog.set(null);
+}
+
+// File operations
+export function openEntry(entry: FileEntry) {
+  if (entry.isDir) {
+    navigate(entry.path);
+  } else {
+    try {
+      FileSystem.openExternal(entry.path);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+}
+
+export function createFolder(name: string): string | null {
+  try {
+    const created = FileSystem.createDir(currentPath(), name);
+    batch(() => {
+      _dialog.set(null);
+      updateActiveTab((tab) => ({ ...tab, selectedPaths: [created] }));
+      _refreshTick.update((n) => n + 1);
+    });
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export function createFile(name: string): string | null {
+  try {
+    const created = FileSystem.createFile(currentPath(), name);
+    batch(() => {
+      _dialog.set(null);
+      updateActiveTab((tab) => ({ ...tab, selectedPaths: [created] }));
+      _refreshTick.update((n) => n + 1);
+    });
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export function renameEntry(entry: FileEntry, newName: string): string | null {
+  try {
+    const renamed = FileSystem.renameEntry(entry.path, newName);
+    batch(() => {
+      _dialog.set(null);
+      updateActiveTab((tab) => ({ ...tab, selectedPaths: [renamed] }));
+      _refreshTick.update((n) => n + 1);
+    });
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export function copySelected(overridePaths?: string[]) {
+  const paths = overridePaths ?? selectedPaths();
+  if (paths.length === 0) return;
+  _clipboard.set({ mode: "copy", paths });
+  showNotice(paths.length === 1 ? "1 item copied" : `${paths.length} items copied`);
+}
+
+export function cutSelected(overridePaths?: string[]) {
+  const paths = overridePaths ?? selectedPaths();
+  if (paths.length === 0) return;
+  _clipboard.set({ mode: "cut", paths });
+  showNotice(paths.length === 1 ? "1 item cut" : `${paths.length} items cut`);
+}
+
+export function pasteHere() {
+  const clip = _clipboard();
+  if (!clip || clip.paths.length === 0) return;
+  try {
+    if (clip.mode === "copy") {
+      FileSystem.copyEntries(clip.paths, currentPath());
+    } else {
+      FileSystem.moveEntries(clip.paths, currentPath());
+      _clipboard.set(null);
+    }
+    refresh();
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export async function confirmDelete(overrideEntries?: FileEntry[]) {
+  const targets = overrideEntries ?? selectedEntries();
+  if (targets.length === 0) return;
+  const title =
+    targets.length === 1
+      ? `Delete “${targets[0].name}”?`
+      : `Delete ${targets.length} items?`;
+  const { action } = await AlertDialog.show({
+    title,
+    description: "This permanently removes the selected items from disk and cannot be undone.",
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "delete", label: "Delete", role: "destructive" },
+    ],
+  });
+  if (action !== "delete") return;
+  try {
+    FileSystem.deleteEntries(targets.map((e) => e.path));
+    batch(() => {
+      clearSelection();
+      refresh();
+    });
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}

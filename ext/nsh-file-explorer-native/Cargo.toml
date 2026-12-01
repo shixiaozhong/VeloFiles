@@ -8,4 +8,3 @@ publish = false
 
 [dependencies]
 nsh-core = "0.7.2"
-nsh-base = "0.7.2"

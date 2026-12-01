@@ -1,0 +1,56 @@
+# NSH File Explorer — Design System & Motion Inventory
+
+## Visual Direction
+
+Inspired by Windows 11 **Files** (`files-community/Files`): a calm, native, high-clarity desktop file explorer built on Fluent-style neutral layered surfaces, crisp hairline borders, restrained accent color, and generous scanning lanes.
+
+- **Target platform family**: Desktop (Windows, macOS, Linux) and Web (desktop idiom). Compact pointer-and-keyboard density (28–32pt controls, 14–16pt icons, 32pt file rows, 40pt custom title/tab bar).
+- **Shell**: Custom `TitleBar` (`titleBar: { style: "hidden", height: 40 }`) carrying browser-style folder tabs + Command/Address bar + `ResizablePanelGroup` (Left Sidebar | Main File List/Grid | Collapsible Details Pane) + 28pt Status Bar.
+
+## Semantic Theme Tokens (`nsh.json`)
+
+All presentation colors resolve from semantic tokens in light and dark appearance:
+
+- **Surfaces**: `background` (window chrome / toolbar), `card` (main file canvas & details pane), `sidebar` (left navigation rail), `popover` (menus, dialogs, tooltips), `muted` (hover/subtle fills), `accent` (selection & hover highlight).
+- **Text**: `foreground` (primary labels & file names), `muted-foreground` (dates, sizes, types, paths, empty hints).
+- **Interactive**: `primary` / `primary-foreground` (default commit actions, drive usage fill, active tab indicator), `destructive` (delete confirmation & error states), `border` / `input` / `ring` (1px hairlines and outward focus ring).
+- **File semantic roles**: `folder` (warm amber folder glyph), `code` (cool indigo code glyph), `media` (emerald image/media glyph), `archive` (amber/orange archive glyph).
+- **Radii**: `radius` (6pt controls, menus, rows), `radius-lg` (8pt cards, dialogs, tabs).
+
+## Motion Tokens (`src/ui/motion.ts`)
+
+| Token | Duration | Usage |
+| --- | --- | --- |
+| `instant` | 120ms | Hover wash, border & color transitions |
+| `fast` | 180ms | Button press scale (0.97 / 0.95), toggle state, tab close |
+| `base` | 240ms | Menu/popover exit, selection & layout transitions |
+| `slow` | 360ms | Dialog/menu entrance |
+
+## Screen Motion Inventory
+
+| State Change | Tool & Tokens | Reduced Motion |
+| --- | --- | --- |
+| Toolbar / command button hover | CSS transition (`transition-colors duration-120 ease-out`) to `bg-muted` | Instant |
+| Toolbar / command button press | `transition-transform duration-150` + `active:scale-[0.97]` (icon button `0.95`) | `motion-reduce:active:scale-100` (no scale) |
+| Sidebar item & file row hover / press | `transition-colors duration-120` wash to `bg-muted` / `active:bg-accent`; rows do not scale | Instant |
+| Active tab switch | Surface color & elevation transition (`duration-150`) on tab pill | Instant |
+| Dropdown Menu & ContextMenu open / close | `popupStartingClass="opacity-0 scale-95 -translate-y-1"` + `popupEndingClass="opacity-0 scale-95"` with `transition duration-150` | Instant (`motion-reduce:transition-none`) |
+| Dialog (New Folder / New File / Rename) open / close | `Dialog` `animation="fade"` | Instant |
+| Details / Preview pane show / hide | `LayoutAnimation` (`base`, 240ms) triggered on user toggle | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
+| Drive usage bar fill | Static / `transition-all duration-200` on refresh | Instant |
+| File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories) | None |
+| Live / continuous indicator | None (directory listing is fast local I/O; brief text loading state if pending) | None |
+
+## Keyboard & Accessibility Contract
+
+- `Alt+Left` / `Alt+Right` / `Alt+Up`: Back / Forward / Up to parent directory
+- `Ctrl+T` / `Ctrl+W`: New tab / Close active tab
+- `Ctrl+L`: Focus address bar to edit path directly
+- `Ctrl+F`: Focus search/filter input
+- `Ctrl+Shift+N`: New folder dialog
+- `F2`: Rename selected item
+- `F5` / `Ctrl+R`: Refresh current directory
+- `Ctrl+C` / `Ctrl+X` / `Ctrl+V`: Copy / Cut / Paste selected items
+- `Delete`: Confirm delete selected items (`AlertDialog`)
+- `Escape`: Dismiss active overlay, exit path editing, or clear search
+- Every icon-only button has an `accessibilityLabel` and `Tooltip`; all controls use `nsh/base` primitives with `focus-visible:` rings.

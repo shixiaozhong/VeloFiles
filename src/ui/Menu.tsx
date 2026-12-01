@@ -1,0 +1,104 @@
+import type { JSX } from "nsh";
+import { Text, View } from "nsh";
+import {
+  ContextMenu as BaseContextMenu,
+  Menu as BaseMenu,
+  MenuItem as BaseMenuItem,
+  MenuSeparator as BaseMenuSeparator,
+} from "nsh/base";
+import { Icon, type IconName, type IconTone } from "./Icon";
+import { MOTION_CLASSES } from "./motion";
+
+export function Menu(props: {
+  trigger: JSX.Element;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  align?: "start" | "center" | "end";
+  placement?: "top" | "bottom" | "left" | "right";
+  children?: JSX.Element;
+}) {
+  return (
+    <BaseMenu
+      open={props.open}
+      onOpenChange={(e) => props.onOpenChange?.(e.open)}
+      align={props.align ?? "start"}
+      placement={props.placement ?? "bottom"}
+      offset={4}
+      popupClass={MOTION_CLASSES.popupSurface}
+      popupStartingClass={MOTION_CLASSES.popupStarting}
+      popupEndingClass={MOTION_CLASSES.popupEnding}
+      backdropClass="bg-black/30"
+      trigger={props.trigger}
+    >
+      {props.children}
+    </BaseMenu>
+  );
+}
+
+export function ContextMenu(props: {
+  trigger: JSX.Element;
+  disabled?: boolean;
+  children?: JSX.Element;
+}) {
+  return (
+    <BaseContextMenu
+      disabled={props.disabled}
+      offset={4}
+      popupClass={MOTION_CLASSES.popupSurface}
+      popupStartingClass={MOTION_CLASSES.popupStarting}
+      popupEndingClass={MOTION_CLASSES.popupEnding}
+      backdropClass="bg-black/30"
+      trigger={props.trigger}
+    >
+      {props.children}
+    </BaseContextMenu>
+  );
+}
+
+export function MenuItem(props: {
+  label: string;
+  icon?: IconName;
+  shortcut?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  destructive?: boolean;
+  onSelect?: () => void;
+}) {
+  const iconTone = (): IconTone => (props.destructive ? "destructive" : "muted");
+
+  return (
+    <BaseMenuItem
+      checked={props.checked}
+      disabled={props.disabled}
+      onSelect={props.onSelect}
+      class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-40 ${MOTION_CLASSES.hoverWash}`}
+    >
+      <View class="w-4 items-center justify-center">
+        <If
+          when={props.checked !== undefined}
+          else={
+            <If when={props.icon}>
+              {(name) => <Icon name={name()} size={14} tone={iconTone()} />}
+            </If>
+          }
+        >
+          <If when={props.checked}>
+            <Icon name="check" size={14} tone="primary" />
+          </If>
+        </If>
+      </View>
+      <Text
+        class={`flex-1 text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
+      >
+        {props.label}
+      </Text>
+      <If when={props.shortcut}>
+        {(sc) => <Text class="text-xs text-muted-foreground">{sc()}</Text>}
+      </If>
+    </BaseMenuItem>
+  );
+}
+
+export function MenuSeparator() {
+  return <BaseMenuSeparator class="my-1 h-px bg-border" />;
+}

@@ -1,0 +1,79 @@
+import type { InputRef, ViewRef } from "nsh";
+import { signal, Text, View } from "nsh";
+import { Input as BaseInput } from "nsh/base";
+
+export function Input(props: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+  onBlur?: () => void;
+  placeholder?: string;
+  accessibilityLabel?: string;
+  invalid?: boolean;
+  returnKeyType?: "next" | "done" | "search";
+  testID?: string;
+  class?: string;
+  ref?: (input: InputRef) => void;
+}) {
+  return (
+    <BaseInput
+      ref={props.ref}
+      value={props.value}
+      onChange={({ value }) => props.onChange(value)}
+      onSubmit={() => props.onSubmit?.()}
+      onBlur={props.onBlur}
+      placeholder={props.placeholder}
+      accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
+      accessibilityState={props.invalid ? { invalid: true } : undefined}
+      returnKeyType={props.returnKeyType}
+      testID={props.testID}
+      class={`h-8 rounded-(--radius) border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground ${
+        props.invalid ? "border-destructive" : "border-input focus:border-ring"
+      } ${props.class ?? ""}`}
+    />
+  );
+}
+
+export function Field(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string | null;
+  help?: string;
+  placeholder?: string;
+  returnKeyType?: "next" | "done";
+  onSubmit?: () => void;
+  testID?: string;
+  ref?: (input: InputRef) => void;
+}) {
+  const line = signal<ViewRef>();
+  const message = () => props.error ?? props.help;
+  return (
+    <View class="gap-1.5">
+      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+      <BaseInput
+        ref={props.ref}
+        value={props.value}
+        onChange={({ value }) => props.onChange(value)}
+        onSubmit={() => props.onSubmit?.()}
+        placeholder={props.placeholder}
+        accessibilityLabel={props.label}
+        accessibilityState={{ invalid: !!props.error }}
+        accessibilityDescribedBy={message() ? (line() ?? null) : null}
+        returnKeyType={props.returnKeyType}
+        testID={props.testID}
+        class={`h-8 rounded-(--radius) border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground ${
+          props.error ? "border-destructive" : "border-input focus:border-ring"
+        }`}
+      />
+      <If when={message()}>
+        <Text
+          ref={line}
+          class={`text-xs ${props.error ? "text-destructive" : "text-muted-foreground"}`}
+        >
+          {message()}
+        </Text>
+      </If>
+    </View>
+  );
+}
