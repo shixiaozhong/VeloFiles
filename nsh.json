@@ -1,0 +1,11 @@
+{
+  "name": "NSH File Explorer",
+  "id": "com.example.nshfileexplorer",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "nsh-file-explorer-native": {
+      "path": "ext/nsh-file-explorer-native"
+    }
+  }
+}
