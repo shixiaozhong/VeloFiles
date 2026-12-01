@@ -2,9 +2,11 @@
 //!
 //! Exports [`FileSystem`] to TSX under `nsh-file-explorer-native`.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use nsh_core::prelude::*;
@@ -412,6 +414,14 @@ impl FileSystem {
         Ok(count)
     }
 
+    /// Returns a `data:image/png;base64,...` URI for the OS native shell icon of a file or folder.
+    ///
+    /// On Windows this queries `SHGetFileInfoW` and caches icons per extension (or per path for `.exe`/`.ico`/`.lnk`).
+    /// Returns `null` when unavailable.
+    pub fn system_icon(path: String, is_dir: bool, extension: String) -> Option<String> {
+        extract_system_icon(&path, is_dir, &extension)
+    }
+
     /// Opens `path` with the operating system's default application.
     pub fn open_external(path: String) -> Result<(), String> {
         #[cfg(target_os = "windows")]
@@ -713,6 +723,377 @@ fn move_to_trash(paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn encode_rgba_to_png_data_uri(width: u32, height: u32, rgba: &[u8]) -> String {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in data {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn adler32(data: &[u8]) -> u32 {
+        let mut a = 1u32;
+        let mut b = 0u32;
+        for &byte in data {
+            a = (a + byte as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        (b << 16) | a
+    }
+
+    fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(tag);
+        out.extend_from_slice(payload);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    let stride = (width as usize) * 4;
+    let mut raw = Vec::with_capacity((stride + 1) * (height as usize));
+    for y in 0..(height as usize) {
+        raw.push(0u8); // Filter type 0 (None)
+        raw.extend_from_slice(&rgba[y * stride..(y + 1) * stride]);
+    }
+
+    // Wrap raw scanlines in valid uncompressed zlib stream (RFC 1950 + RFC 1951 stored blocks).
+    let mut zlib = Vec::with_capacity(raw.len() + 64);
+    zlib.push(0x78);
+    zlib.push(0x01);
+    let mut offset = 0;
+    while offset < raw.len() {
+        let chunk_len = (raw.len() - offset).min(65535);
+        let is_last = offset + chunk_len >= raw.len();
+        zlib.push(if is_last { 0x01 } else { 0x00 });
+        let len16 = chunk_len as u16;
+        zlib.extend_from_slice(&len16.to_le_bytes());
+        zlib.extend_from_slice(&(!len16).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + chunk_len]);
+        offset += chunk_len;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.push(8); // bit depth
+    ihdr.push(6); // color type RGBA
+    ihdr.push(0); // compression
+    ihdr.push(0); // filter
+    ihdr.push(0); // interlace
+    push_chunk(&mut png, b"IHDR", &ihdr);
+    push_chunk(&mut png, b"IDAT", &zlib);
+    push_chunk(&mut png, b"IEND", &[]);
+
+    format!("data:image/png;base64,{}", base64_encode(&png))
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if i + 1 < input.len() { TABLE[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
+        out.push(if i + 2 < input.len() { TABLE[(triple & 0x3F) as usize] as char } else { '=' });
+        i += 3;
+    }
+    out
+}
+
+#[cfg(windows)]
+fn extract_system_icon(path: &str, is_dir: bool, extension: &str) -> Option<String> {
+    let ext = extension.to_ascii_lowercase();
+    let per_file = !is_dir && matches!(ext.as_str(), "exe" | "ico" | "lnk" | "cur" | "scr");
+    let cache_key = if is_dir {
+        "__dir__".to_owned()
+    } else if per_file {
+        format!("file:{path}")
+    } else if ext.is_empty() {
+        "__file__".to_owned()
+    } else {
+        format!("ext:{ext}")
+    };
+
+    if let Ok(cache) = icon_cache().lock() {
+        if let Some(hit) = cache.get(&cache_key) {
+            return hit.clone();
+        }
+    }
+
+    let result = query_win32_icon(path, is_dir, &ext, per_file);
+    if let Ok(mut cache) = icon_cache().lock() {
+        cache.insert(cache_key, result.clone());
+    }
+    result
+}
+
+#[cfg(windows)]
+fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Option<String> {
+    const SHGFI_ICON: u32 = 0x0000_0100;
+    const SHGFI_LARGEICON: u32 = 0x0000_0000;
+    const SHGFI_USEFILEATTRIBUTES: u32 = 0x0000_0010;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
+    const DIB_RGB_COLORS: u32 = 0;
+    const BI_RGB: u32 = 0;
+
+    #[repr(C)]
+    struct ShFileInfoW {
+        h_icon: *mut std::ffi::c_void,
+        i_icon: i32,
+        dw_attributes: u32,
+        sz_display_name: [u16; 260],
+        sz_type_name: [u16; 80],
+    }
+
+    #[repr(C)]
+    struct IconInfo {
+        f_icon: i32,
+        x_hotspot: u32,
+        y_hotspot: u32,
+        hbm_mask: *mut std::ffi::c_void,
+        hbm_color: *mut std::ffi::c_void,
+    }
+
+    #[repr(C)]
+    struct Bitmap {
+        bm_type: i32,
+        bm_width: i32,
+        bm_height: i32,
+        bm_width_bytes: i32,
+        bm_planes: u16,
+        bm_bits_pixel: u16,
+        bm_bits: *mut std::ffi::c_void,
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut std::ffi::c_void, dw_co_init: u32) -> i32;
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHGetFileInfoW(
+            psz_path: *const u16,
+            dw_file_attributes: u32,
+            psfi: *mut ShFileInfoW,
+            cb_file_info: u32,
+            u_flags: u32,
+        ) -> usize;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetIconInfo(h_icon: *mut std::ffi::c_void, p_icon_info: *mut IconInfo) -> i32;
+        fn DestroyIcon(h_icon: *mut std::ffi::c_void) -> i32;
+        fn GetDC(h_wnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn ReleaseDC(h_wnd: *mut std::ffi::c_void, h_dc: *mut std::ffi::c_void) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetObjectW(h: *mut std::ffi::c_void, c: i32, pv: *mut std::ffi::c_void) -> i32;
+        fn GetDIBits(
+            hdc: *mut std::ffi::c_void,
+            hbm: *mut std::ffi::c_void,
+            start: u32,
+            c_lines: u32,
+            lpv_bits: *mut u8,
+            lpbmi: *mut BitmapInfoHeader,
+            usage: u32,
+        ) -> i32;
+        fn DeleteObject(ho: *mut std::ffi::c_void) -> i32;
+    }
+
+    // Ensure COM is initialized on the calling thread for full Shell icon handler fidelity.
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    unsafe {
+        let _ = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    }
+
+    let exists = Path::new(path).exists();
+    let (query_path, attrs, flags) = if exists && (per_file || !is_dir) {
+        (path.replace('/', "\\"), 0, SHGFI_ICON | SHGFI_LARGEICON)
+    } else if is_dir {
+        ("folder".to_owned(), FILE_ATTRIBUTE_DIRECTORY, SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES)
+    } else if !ext.is_empty() {
+        (format!("file.{ext}"), FILE_ATTRIBUTE_NORMAL, SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES)
+    } else {
+        ("file".to_owned(), FILE_ATTRIBUTE_NORMAL, SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES)
+    };
+
+    let wide: Vec<u16> = query_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut sfi: ShFileInfoW = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        SHGetFileInfoW(
+            wide.as_ptr(),
+            attrs,
+            &mut sfi,
+            std::mem::size_of::<ShFileInfoW>() as u32,
+            flags,
+        )
+    };
+    if ok == 0 || sfi.h_icon.is_null() {
+        return None;
+    }
+
+    let mut info: IconInfo = unsafe { std::mem::zeroed() };
+    let got_info = unsafe { GetIconInfo(sfi.h_icon, &mut info) };
+    unsafe { DestroyIcon(sfi.h_icon) };
+    if got_info == 0 || info.hbm_color.is_null() {
+        if !info.hbm_color.is_null() {
+            unsafe { DeleteObject(info.hbm_color) };
+        }
+        if !info.hbm_mask.is_null() {
+            unsafe { DeleteObject(info.hbm_mask) };
+        }
+        return None;
+    }
+
+    let mut bm: Bitmap = unsafe { std::mem::zeroed() };
+    let got_bm = unsafe {
+        GetObjectW(
+            info.hbm_color,
+            std::mem::size_of::<Bitmap>() as i32,
+            (&mut bm as *mut Bitmap).cast(),
+        )
+    };
+    let width = bm.bm_width.max(0) as u32;
+    let height = bm.bm_height.max(0) as u32;
+    if got_bm == 0 || width == 0 || height == 0 || width > 256 || height > 256 {
+        unsafe {
+            DeleteObject(info.hbm_color);
+            if !info.hbm_mask.is_null() {
+                DeleteObject(info.hbm_mask);
+            }
+        }
+        return None;
+    }
+
+    let mut header = BitmapInfoHeader {
+        bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+        bi_width: width as i32,
+        bi_height: -(height as i32), // top-down
+        bi_planes: 1,
+        bi_bit_count: 32,
+        bi_compression: BI_RGB,
+        bi_size_image: 0,
+        bi_x_pels_per_meter: 0,
+        bi_y_pels_per_meter: 0,
+        bi_clr_used: 0,
+        bi_clr_important: 0,
+    };
+
+    let pixel_bytes = (width as usize) * (height as usize) * 4;
+    let mut bgra = vec![0u8; pixel_bytes];
+    let hdc = unsafe { GetDC(std::ptr::null_mut()) };
+    let lines = unsafe {
+        GetDIBits(
+            hdc,
+            info.hbm_color,
+            0,
+            height,
+            bgra.as_mut_ptr(),
+            &mut header,
+            DIB_RGB_COLORS,
+        )
+    };
+
+    let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
+    if lines > 0 && !has_alpha && !info.hbm_mask.is_null() {
+        let mut mask = vec![0u8; pixel_bytes];
+        let mut mask_hdr = BitmapInfoHeader {
+            bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+            bi_width: width as i32,
+            bi_height: -(height as i32),
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: BI_RGB,
+            bi_size_image: 0,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        };
+        let mask_lines = unsafe {
+            GetDIBits(
+                hdc,
+                info.hbm_mask,
+                0,
+                height,
+                mask.as_mut_ptr(),
+                &mut mask_hdr,
+                DIB_RGB_COLORS,
+            )
+        };
+        if mask_lines > 0 {
+            for (px, m) in bgra.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                px[3] = if m[0] == 0 { 255 } else { 0 };
+            }
+        }
+    }
+
+    unsafe {
+        ReleaseDC(std::ptr::null_mut(), hdc);
+        DeleteObject(info.hbm_color);
+        if !info.hbm_mask.is_null() {
+            DeleteObject(info.hbm_mask);
+        }
+    }
+
+    if lines <= 0 {
+        return None;
+    }
+
+    // BGRA -> RGBA
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+
+    Some(encode_rgba_to_png_data_uri(width, height, &bgra))
+}
+
+#[cfg(not(windows))]
+fn extract_system_icon(_path: &str, _is_dir: bool, _extension: &str) -> Option<String> {
+    None
+}
+
 #[cfg(windows)]
 fn list_drives() -> Vec<DriveInfo> {
     #[link(name = "kernel32")]
@@ -884,5 +1265,16 @@ mod tests {
             FileSystem::trash_entries(vec!["Z:\\definitely_nonexistent_nsh_file".to_owned()]).unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn encodes_png_and_extracts_windows_folder_icon() {
+        let uri = encode_rgba_to_png_data_uri(2, 2, &[255u8; 16]);
+        assert!(uri.starts_with("data:image/png;base64,iVBORw0KGgo"));
+        #[cfg(windows)]
+        {
+            let icon = FileSystem::system_icon("C:\\".to_owned(), true, String::new());
+            assert!(icon.as_deref().unwrap_or("").starts_with("data:image/png;base64,iVBORw0KGgo"));
+        }
     }
 }

@@ -2,7 +2,6 @@ import { computed, Image, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "nsh-file-explorer-native";
 import {
-  fileIconFor,
   folderTitleFromPath,
   formatBytes,
   formatDate,
@@ -41,6 +40,7 @@ import {
   viewMode,
   type PaneId,
 } from "../store";
+import { FileEntryIcon } from "./FileEntryIcon";
 import { HomeView } from "./HomeView";
 import {
   Button,
@@ -273,56 +273,49 @@ export function FileListView(props: { pane?: PaneId }) {
                         {(chunk) => (
                           <View class="flex-row gap-2">
                             <Each of={chunk().items} key={(e) => e.path}>
-                              {(entry) => {
-                                const icon = () => fileIconFor(entry().kind);
-                                return (
-                                  <View class="flex-1 min-w-0">
-                                    <ContextMenu
-                                      trigger={
-                                        <BaseButton
-                                          selected={isSelected(entry().path)}
-                                          accessibilityLabel={entry().name}
-                                          onPress={() => handleItemPress(pane(), entry())}
-                                          class={`items-center justify-center gap-2 rounded-(--radius) border border-transparent px-2 py-3 hover:bg-muted active:bg-accent selected:border-primary/40 selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
-                                            isCut(entry().path) ? "opacity-50" : ""
-                                          } ${MOTION_CLASSES.hoverWash}`}
-                                        >
-                                          <If
-                                            when={
-                                              isPreviewableImage(entry()) &&
-                                              !failedThumbnails()[entry().path]
-                                            }
-                                            else={
-                                              <View class="h-14 w-20 items-center justify-center">
-                                                <Icon
-                                                  name={icon().name}
-                                                  size={34}
-                                                  tone={icon().tone}
-                                                />
-                                              </View>
-                                            }
-                                          >
-                                            <View class="h-14 w-20 items-center justify-center overflow-hidden rounded-(--radius) border border-border bg-background">
-                                              <Image
-                                                src={pathToFileUrl(entry().path)}
-                                                onError={() => markThumbnailFailed(entry().path)}
-                                                class="size-full object-contain"
-                                              />
+                              {(entry) => (
+                                <View class="flex-1 min-w-0">
+                                  <ContextMenu
+                                    trigger={
+                                      <BaseButton
+                                        selected={isSelected(entry().path)}
+                                        accessibilityLabel={entry().name}
+                                        onPress={() => handleItemPress(pane(), entry())}
+                                        class={`items-center justify-center gap-2 rounded-(--radius) border border-transparent px-2 py-3 hover:bg-muted active:bg-accent selected:border-primary/40 selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
+                                          isCut(entry().path) ? "opacity-50" : ""
+                                        } ${MOTION_CLASSES.hoverWash}`}
+                                      >
+                                        <If
+                                          when={
+                                            isPreviewableImage(entry()) &&
+                                            !failedThumbnails()[entry().path]
+                                          }
+                                          else={
+                                            <View class="h-14 w-20 items-center justify-center">
+                                              <FileEntryIcon entry={entry()} size={34} />
                                             </View>
-                                          </If>
-                                          <Text
-                                            class="line-clamp-2 text-center text-xs text-foreground"
-                                          >
-                                            {entry().name}
-                                          </Text>
-                                        </BaseButton>
-                                      }
-                                    >
-                                      <EntryContextMenuItems pane={pane()} entry={entry} />
-                                    </ContextMenu>
-                                  </View>
-                                );
-                              }}
+                                          }
+                                        >
+                                          <View class="h-14 w-20 items-center justify-center overflow-hidden rounded-(--radius) border border-border bg-background">
+                                            <Image
+                                              src={pathToFileUrl(entry().path)}
+                                              onError={() => markThumbnailFailed(entry().path)}
+                                              class="size-full object-contain"
+                                            />
+                                          </View>
+                                        </If>
+                                        <Text
+                                          class="line-clamp-2 text-center text-xs text-foreground"
+                                        >
+                                          {entry().name}
+                                        </Text>
+                                      </BaseButton>
+                                    }
+                                  >
+                                    <EntryContextMenuItems pane={pane()} entry={entry} />
+                                  </ContextMenu>
+                                </View>
+                              )}
                             </Each>
                             <If when={chunk().items.length < GRID_COLUMNS}>
                               <Each
@@ -356,49 +349,42 @@ export function FileListView(props: { pane?: PaneId }) {
                         class="flex-1"
                         contentClass="px-2 py-1 gap-0.5"
                       >
-                        {(entry) => {
-                          const icon = () => fileIconFor(entry().kind);
-                          return (
-                            <ContextMenu
-                              trigger={
-                                <BaseButton
-                                  selected={isSelected(entry().path)}
-                                  accessibilityLabel={entry().name}
-                                  onPress={() => handleItemPress(pane(), entry())}
-                                  class={`h-8 flex-row items-center rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
-                                    isCut(entry().path) ? "opacity-50" : ""
-                                  } ${MOTION_CLASSES.hoverWash}`}
-                                >
-                                  <View class="flex-1 min-w-40 flex-row items-center gap-2.5 pe-2">
-                                    <View class="w-4 items-center justify-center">
-                                      <Icon
-                                        name={icon().name}
-                                        size={16}
-                                        tone={icon().tone}
-                                      />
-                                    </View>
-                                    <Text class="flex-1 truncate text-sm text-foreground">
-                                      {entry().name}
-                                    </Text>
+                        {(entry) => (
+                          <ContextMenu
+                            trigger={
+                              <BaseButton
+                                selected={isSelected(entry().path)}
+                                accessibilityLabel={entry().name}
+                                onPress={() => handleItemPress(pane(), entry())}
+                                class={`h-8 flex-row items-center rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
+                                  isCut(entry().path) ? "opacity-50" : ""
+                                } ${MOTION_CLASSES.hoverWash}`}
+                              >
+                                <View class="flex-1 min-w-40 flex-row items-center gap-2.5 pe-2">
+                                  <View class="w-4 items-center justify-center">
+                                    <FileEntryIcon entry={entry()} size={16} />
                                   </View>
-                                  <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">
-                                    {formatDate(entry().modifiedMs)}
+                                  <Text class="flex-1 truncate text-sm text-foreground">
+                                    {entry().name}
                                   </Text>
-                                  <If when={!dualPaneEnabled()}>
-                                    <Text class="w-24 truncate px-2 text-xs text-muted-foreground">
-                                      {kindLabel(entry())}
-                                    </Text>
-                                  </If>
-                                  <Text class="w-20 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
-                                    {entry().isDir ? "—" : formatBytes(entry().size)}
+                                </View>
+                                <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">
+                                  {formatDate(entry().modifiedMs)}
+                                </Text>
+                                <If when={!dualPaneEnabled()}>
+                                  <Text class="w-24 truncate px-2 text-xs text-muted-foreground">
+                                    {kindLabel(entry())}
                                   </Text>
-                                </BaseButton>
-                              }
-                            >
-                              <EntryContextMenuItems pane={pane()} entry={entry} />
-                            </ContextMenu>
-                          );
-                        }}
+                                </If>
+                                <Text class="w-20 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
+                                  {entry().isDir ? "—" : formatBytes(entry().size)}
+                                </Text>
+                              </BaseButton>
+                            }
+                          >
+                            <EntryContextMenuItems pane={pane()} entry={entry} />
+                          </ContextMenu>
+                        )}
                       </List>
                     </View>
                   </If>

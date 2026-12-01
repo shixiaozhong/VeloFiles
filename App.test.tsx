@@ -76,3 +76,15 @@ test("toggles Dual Pane mode on and off", async () => {
   await app.press("label:Close second pane");
   await app.waitFor("label:Close second pane", { state: "gone" });
 });
+
+test("opens Settings and switches file icon style between Lucide and Windows System", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.press("label:Settings");
+  await app.waitFor("File icons");
+  await app.press("label:Windows System");
+  await app.press("label:Lucide (Default)");
+  await app.press("role:button[Done]");
+  await app.waitFor("File icons", { state: "gone" });
+});

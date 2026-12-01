@@ -13,6 +13,7 @@ import { folderTitleFromPath, sortEntries, type SortDir, type SortKey } from "./
 
 export type ViewMode = "details" | "grid";
 export type PaneId = "left" | "right";
+export type IconStyle = "lucide" | "system";
 
 /** Virtual path representing the Arke-style Home overview page. */
 export const HOME_VIEW_PATH = "home://";
@@ -79,6 +80,8 @@ const _viewMode = signal<ViewMode>("details");
 const _sortKey = signal<SortKey>("name");
 const _sortDir = signal<SortDir>("asc");
 const _showHidden = signal(false);
+const _iconStyle = signal<IconStyle>("lucide");
+const _settingsOpen = signal(false);
 const _sidebarOpen = signal(true);
 const _detailsOpen = signal(false);
 const _sidebarWidth = signal(224);
@@ -129,6 +132,8 @@ export const viewMode = () => _viewMode();
 export const sortKey = () => _sortKey();
 export const sortDir = () => _sortDir();
 export const showHidden = () => _showHidden();
+export const iconStyle = () => _iconStyle();
+export const settingsOpen = () => _settingsOpen();
 export const sidebarOpen = () => _sidebarOpen();
 export const detailsOpen = () => _detailsOpen();
 export const sidebarWidth = () => _sidebarWidth();
@@ -470,6 +475,18 @@ export function setSortDirection(dir: SortDir) {
 
 export function toggleShowHidden() {
   _showHidden.update((v) => !v);
+}
+
+export function setIconStyle(style: IconStyle) {
+  _iconStyle.set(style);
+}
+
+export function openSettings() {
+  _settingsOpen.set(true);
+}
+
+export function closeSettings() {
+  _settingsOpen.set(false);
 }
 
 export function toggleSidebar() {

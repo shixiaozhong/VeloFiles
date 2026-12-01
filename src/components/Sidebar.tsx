@@ -1,4 +1,4 @@
-import { colorScheme, computed, Scroll, setColorScheme, signal, Text, View } from "nsh";
+import { computed, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Tree, type TreeItem } from "nsh/base";
 import { FileSystem, type DriveInfo } from "nsh-file-explorer-native";
 import { formatBytes, quickAccessIcon } from "../format";
@@ -8,6 +8,7 @@ import {
   HOME_VIEW_PATH,
   isHomeView,
   navigate,
+  openSettings,
   quickAccessItems,
   showHidden,
 } from "../store";
@@ -138,7 +139,6 @@ export function Sidebar() {
   const quickRow2 = computed(() => quickGrid().slice(3, 6));
 
   const normalize = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
-  const isDark = () => colorScheme() === "dark";
 
   return (
     <View class="flex-1 bg-sidebar">
@@ -298,17 +298,15 @@ export function Sidebar() {
         </View>
       </Scroll>
 
-      {/* Bottom Appearance Footer (Arke Settings strip) */}
+      {/* Bottom Settings Footer (Arke style) */}
       <View class="border-t border-sidebar-border p-1.5">
         <BaseButton
-          accessibilityLabel={isDark() ? "Switch to light mode" : "Switch to dark mode"}
-          onPress={() => setColorScheme(isDark() ? "light" : "dark")}
+          accessibilityLabel="Settings"
+          onPress={openSettings}
           class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
         >
-          <Icon name={isDark() ? "sun" : "moon"} size={14} tone="muted" />
-          <Text class="text-xs text-muted-foreground">
-            {isDark() ? "Light mode" : "Dark mode"}
-          </Text>
+          <Icon name="settings" size={14} tone="muted" />
+          <Text class="text-xs text-muted-foreground">Settings</Text>
         </BaseButton>
       </View>
     </View>

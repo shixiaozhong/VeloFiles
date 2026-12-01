@@ -1,6 +1,5 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
 import {
-  fileIconFor,
   folderTitleFromPath,
   formatBytes,
   formatDate,
@@ -8,6 +7,7 @@ import {
   kindLabel,
   pathToFileUrl,
 } from "../format";
+import { FileEntryIcon } from "./FileEntryIcon";
 import {
   currentPath,
   openEntry,
@@ -70,7 +70,6 @@ export function DetailsPane() {
         }
       >
         {(entry) => {
-          const icon = () => fileIconFor(entry().kind);
           const extraCount = () => selectedEntries().length - 1;
           return (
             <View class="gap-4">
@@ -80,7 +79,7 @@ export function DetailsPane() {
                   when={isPreviewableImage(entry()) && !imageFailed()[entry().path]}
                   else={
                     <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
-                      <Icon name={icon().name} size={34} tone={icon().tone} />
+                      <FileEntryIcon entry={entry()} size={34} />
                     </View>
                   }
                 >

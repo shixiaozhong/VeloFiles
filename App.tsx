@@ -6,6 +6,7 @@ import { DetailsPane } from "./src/components/DetailsPane";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
 import { AddressBar, CommandBar, TopTabTitleBar } from "./src/components/NavBar";
+import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
 import {
@@ -160,6 +161,7 @@ function App() {
       </ResizablePanelGroup>
 
       <ExplorerDialogs />
+      <SettingsDialog />
     </View>
   );
 }

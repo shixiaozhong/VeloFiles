@@ -56,7 +56,7 @@ export function fileIconFor(kind: FileKind): { name: IconName; tone: IconTone } 
     case "folder":
       return { name: "folder", tone: "folder" };
     case "image":
-      return { name: "image", tone: "media" };
+      return { name: "file-image", tone: "media" };
     case "code":
       return { name: "file-code", tone: "code" };
     case "document":
@@ -64,13 +64,71 @@ export function fileIconFor(kind: FileKind): { name: IconName; tone: IconTone } 
     case "archive":
       return { name: "file-archive", tone: "archive" };
     case "audio":
-      return { name: "music", tone: "media" };
+      return { name: "file-audio", tone: "media" };
     case "video":
-      return { name: "film", tone: "media" };
+      return { name: "file-video", tone: "media" };
     case "executable":
       return { name: "terminal", tone: "muted" };
     default:
       return { name: "file", tone: "muted" };
+  }
+}
+
+/** Picks a specific Lucide file icon based on filename, extension, and semantic kind. */
+export function fileIconForEntry(entry: FileEntry): { name: IconName; tone: IconTone } {
+  if (entry.isDir) return { name: "folder", tone: "folder" };
+
+  const lowerName = entry.name.toLowerCase();
+  const ext = entry.extension.toLowerCase();
+
+  if (lowerName.startsWith(".git")) {
+    return { name: "git-branch", tone: "archive" };
+  }
+  if (ext === "lock" || lowerName.endsWith("-lock.json") || lowerName.endsWith("-lock.yaml")) {
+    return { name: "file-lock", tone: "muted" };
+  }
+  switch (ext) {
+    case "json":
+    case "jsonc":
+      return { name: "file-braces", tone: "warning" };
+    case "toml":
+    case "yaml":
+    case "yml":
+    case "ini":
+    case "cfg":
+    case "conf":
+    case "env":
+      return { name: "file-cog", tone: "muted" };
+    case "sh":
+    case "bash":
+    case "zsh":
+    case "ps1":
+    case "bat":
+    case "cmd":
+      return { name: "file-terminal", tone: "success" };
+    case "md":
+    case "mdx":
+      return { name: "book-open", tone: "primary" };
+    case "sql":
+    case "db":
+    case "sqlite":
+    case "sqlite3":
+      return { name: "database", tone: "code" };
+    case "csv":
+    case "tsv":
+    case "xls":
+    case "xlsx":
+      return { name: "file-spreadsheet", tone: "success" };
+    case "diff":
+    case "patch":
+      return { name: "file-diff", tone: "warning" };
+    case "ttf":
+    case "otf":
+    case "woff":
+    case "woff2":
+      return { name: "file-type", tone: "media" };
+    default:
+      return fileIconFor(entry.kind);
   }
 }
 

@@ -81,6 +81,8 @@
   "dependencies": {
     "nsh-file-explorer-native": {
       "path": "ext/nsh-file-explorer-native"
-    }
+    },
+    "nsh-icon": "^0.2.2",
+    "nsh-icon-lucide": "^0.2.2"
   }
 }
