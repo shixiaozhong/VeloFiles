@@ -94,6 +94,13 @@ export function StatusBar() {
           onPress={() => setViewMode("grid")}
         />
         <IconButton
+          icon="columns-3"
+          size="xs"
+          accessibilityLabel="Columns view"
+          selected={viewMode() === "columns"}
+          onPress={() => setViewMode("columns")}
+        />
+        <IconButton
           icon="columns-2"
           size="xs"
           accessibilityLabel="Dual pane"

@@ -13,6 +13,7 @@ import {
   CircleAlert,
   ClipboardPaste,
   Columns2,
+  Columns3,
   Copy,
   Database,
   Download,
@@ -99,6 +100,7 @@ export type IconName =
   | "list"
   | "layout-grid"
   | "columns-2"
+  | "columns-3"
   | "panel-left"
   | "panel-right"
   | "sun"
@@ -175,6 +177,7 @@ const ICONS: Record<IconName, string> = {
   list: List,
   "layout-grid": LayoutGrid,
   "columns-2": Columns2,
+  "columns-3": Columns3,
   "panel-left": PanelLeft,
   "panel-right": PanelRight,
   sun: Sun,

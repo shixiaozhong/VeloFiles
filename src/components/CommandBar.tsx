@@ -179,6 +179,14 @@ export function CommandBar() {
               if (on) setViewMode("grid");
             }}
           />
+          <ToggleIcon
+            icon="columns-3"
+            pressed={viewMode() === "columns"}
+            accessibilityLabel="Columns view"
+            onChange={(on) => {
+              if (on) setViewMode("columns");
+            }}
+          />
         </ToggleGroup>
 
         <IconButton

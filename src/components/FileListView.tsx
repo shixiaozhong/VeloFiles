@@ -41,6 +41,7 @@ import {
   viewMode,
   type PaneId,
 } from "../store";
+import { FileColumnsView } from "./FileColumnsView";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { HomeView } from "./HomeView";
 import {
@@ -266,10 +267,13 @@ export function FileListView(props: { pane?: PaneId }) {
               <If
                 when={entries().length === 0}
                 else={
-                  <If
-                    when={viewMode() === "details"}
-                    else={
-                      /* Grid View (virtualized rows of 4 cards) */
+                <If
+                  when={viewMode() === "columns" && !dualPaneEnabled()}
+                  else={
+                    <If
+                      when={viewMode() === "details" || dualPaneEnabled()}
+                      else={
+                        /* Grid View (virtualized rows of 4 cards) */
                       <List
                         each={gridChunks()}
                         keyExtractor={(chunk) => chunk.id}
@@ -395,6 +399,10 @@ export function FileListView(props: { pane?: PaneId }) {
                       </List>
                     </View>
                   </If>
+                  }
+                >
+                  <FileColumnsView pane={pane()} />
+                </If>
                 }
               >
                 <If

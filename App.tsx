@@ -154,7 +154,9 @@ function App() {
           maxSize={340}
           onResize={({ size }) => setSidebarWidth(size)}
         >
-          <Sidebar />
+          <If when={sidebarOpen()}>
+            <Sidebar />
+          </If>
         </ResizablePanel>
 
         <ResizablePanel minSize={420}>
@@ -186,7 +188,9 @@ function App() {
                 maxSize={380}
                 onResize={({ size }) => setDetailsWidth(size)}
               >
-                <DetailsPane />
+                <If when={detailsOpen()}>
+                  <DetailsPane />
+                </If>
               </ResizablePanel>
             </ResizablePanelGroup>
 

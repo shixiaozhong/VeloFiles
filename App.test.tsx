@@ -24,8 +24,11 @@ test("filters files in the current folder and switches view modes", async () => 
   await app.press("label:Clear filter");
   await app.waitFor("README.md");
 
-  // Toggle to Grid view and back to Details view
+  // Toggle to Grid view, Columns view, and back to Details view
   await app.press("label:Grid view >> nth=0");
+  expect(app.texts()).toContain("App.tsx");
+  await app.press("label:Columns view >> nth=0");
+  await app.waitFor("id:columns-view");
   expect(app.texts()).toContain("App.tsx");
   await app.press("label:Details view >> nth=0");
   expect(app.texts()).toContain("Date modified");
@@ -39,6 +42,22 @@ test("selects a file and inspects it in the details pane", async () => {
   await app.press("label:Show details pane");
   await app.waitFor("Preview");
   expect(app.texts()).toContain("JSON File");
+
+  await app.press("label:Hide details pane");
+  await app.waitFor("Preview", { state: "gone" });
+
+  // Also verify toggling details pane & left sidebar while in Columns view
+  await app.press("label:Columns view >> nth=0");
+  await app.waitFor("id:columns-view");
+  await app.press("label:Show details pane");
+  await app.waitFor("Preview");
+  await app.press("label:Hide details pane");
+  await app.waitFor("Preview", { state: "gone" });
+
+  await app.press("label:Hide sidebar");
+  await app.waitFor("This PC", { state: "gone" });
+  await app.press("label:Show sidebar");
+  await app.waitFor("This PC");
 });
 
 test("opens a new Home tab and closes it", async () => {

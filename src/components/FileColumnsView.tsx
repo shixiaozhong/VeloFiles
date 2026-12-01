@@ -1,0 +1,244 @@
+import type { ScrollRef } from "nsh";
+import { computed, effect, List, resource, Scroll, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { FileSystem, type FileEntry } from "explorer-fs";
+import { sortEntries } from "../format";
+import {
+  clipboard,
+  detailsOpen,
+  navigate,
+  openEntry,
+  paneState,
+  paneVisibleEntries,
+  selectOnly,
+  showHidden,
+  sidebarOpen,
+  sortDir,
+  sortKey,
+  type PaneId,
+} from "../store";
+import { Icon, MOTION_CLASSES } from "../ui";
+import { FileEntryIcon } from "./FileEntryIcon";
+
+let lastColPress = { path: "", at: 0 };
+
+function normalize(p: string): string {
+  return p.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+function AncestorColumn(props: {
+  pane: PaneId;
+  dirPath: string;
+  label: string;
+  activeChildPath: string;
+}) {
+  const listing = resource(
+    () => ({ path: props.dirPath, hidden: showHidden() }),
+    async (req) => FileSystem.listDir(req.path, req.hidden),
+  );
+
+  const sorted = computed<FileEntry[]>(() =>
+    sortEntries(listing()?.entries ?? [], sortKey(), sortDir()),
+  );
+
+  const isHighlighted = (entryPath: string) =>
+    normalize(entryPath) === normalize(props.activeChildPath);
+
+  return (
+    <View class="flex-1 min-w-56 border-r border-border bg-card">
+      <View class="h-8 flex-row items-center border-b border-border px-3">
+        <Text class="flex-1 truncate text-xs font-medium text-muted-foreground">
+          {props.label}
+        </Text>
+      </View>
+      <If
+        when={listing.state() === "pending" && sorted().length === 0}
+        else={
+          <List
+            each={sorted()}
+            keyExtractor={(e) => e.path}
+            estimatedItemSize={32}
+            class="flex-1"
+            contentClass="p-1.5 gap-0.5"
+          >
+            {(entry) => (
+              <BaseButton
+                selected={isHighlighted(entry().path)}
+                accessibilityLabel={entry().name}
+                onPress={() => {
+                  const item = entry();
+                  if (item.isDir) {
+                    navigate(item.path, props.pane);
+                  } else {
+                    navigate(props.dirPath, props.pane);
+                    selectOnly(item.path, props.pane);
+                  }
+                }}
+                class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+              >
+                <FileEntryIcon entry={entry()} size={15} />
+                <Text
+                  class={`flex-1 truncate text-xs ${
+                    isHighlighted(entry().path)
+                      ? "font-medium text-foreground"
+                      : "text-foreground"
+                  }`}
+                >
+                  {entry().name}
+                </Text>
+                <If when={entry().isDir}>
+                  <Icon name="chevron-right" size={12} tone="muted" />
+                </If>
+              </BaseButton>
+            )}
+          </List>
+        }
+      >
+        <View class="flex-1 items-center justify-center p-4">
+          <Text class="text-xs text-muted-foreground">Loading…</Text>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function ActiveColumn(props: { pane: PaneId; label: string }) {
+  const entries = () => paneVisibleEntries(props.pane);
+  const selected = () => paneState(props.pane).selectedPaths;
+  const isSelected = (path: string) => selected().includes(path);
+  const isCut = (path: string) => {
+    const clip = clipboard();
+    return clip?.mode === "cut" && clip.paths.includes(path);
+  };
+
+  const handlePress = (entry: FileEntry) => {
+    if (entry.isDir) {
+      navigate(entry.path, props.pane);
+      return;
+    }
+    const now = Date.now();
+    if (lastColPress.path === entry.path && now - lastColPress.at < 420) {
+      lastColPress = { path: "", at: 0 };
+      openEntry(entry, props.pane);
+    } else {
+      lastColPress = { path: entry.path, at: now };
+      selectOnly(entry.path, props.pane);
+    }
+  };
+
+  return (
+    <View class="flex-1 min-w-56 bg-card">
+      <View class="h-8 flex-row items-center justify-between border-b border-border px-3">
+        <Text class="flex-1 truncate text-xs font-semibold text-foreground">
+          {props.label}
+        </Text>
+        <Text class="text-xs text-muted-foreground tabular-nums">
+          {entries().length}
+        </Text>
+      </View>
+      <If
+        when={entries().length > 0}
+        else={
+          <View class="flex-1 items-center justify-center p-6">
+            <Text class="text-xs text-muted-foreground">Empty folder</Text>
+          </View>
+        }
+      >
+        <List
+          each={entries()}
+          keyExtractor={(e) => e.path}
+          estimatedItemSize={32}
+          class="flex-1"
+          contentClass="p-1.5 gap-0.5"
+        >
+          {(entry) => (
+            <BaseButton
+              selected={isSelected(entry().path)}
+              accessibilityLabel={entry().name}
+              onPress={() => handlePress(entry())}
+              class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
+                isCut(entry().path) ? "opacity-50" : ""
+              } ${MOTION_CLASSES.hoverWash}`}
+            >
+              <FileEntryIcon entry={entry()} size={15} />
+              <Text class="flex-1 truncate text-xs text-foreground">
+                {entry().name}
+              </Text>
+              <If when={entry().isDir}>
+                <Icon name="chevron-right" size={12} tone="muted" />
+              </If>
+            </BaseButton>
+          )}
+        </List>
+      </If>
+    </View>
+  );
+}
+
+/** Miller Columns view showing equal-width columns with auto-scroll to the active leaf column. */
+export function FileColumnsView(props: { pane: PaneId }) {
+  let scrollRef: ScrollRef | undefined;
+
+  const segments = computed(() => FileSystem.pathSegments(paneState(props.pane).path));
+
+  const visibleSegments = computed(() => {
+    const all = segments();
+    const limit = 8;
+    return all.length > limit ? all.slice(all.length - limit) : all;
+  });
+
+  const ancestorColumns = computed(() => {
+    const segs = visibleSegments();
+    if (segs.length <= 1) return [];
+    return segs.slice(0, segs.length - 1).map((seg, i) => ({
+      path: seg.path,
+      label: seg.label,
+      nextPath: segs[i + 1].path,
+    }));
+  });
+
+  const currentLabel = () => {
+    const segs = visibleSegments();
+    return segs.length > 0 ? segs[segs.length - 1].label : paneState(props.pane).path;
+  };
+
+  effect(() => {
+    paneState(props.pane).path;
+    detailsOpen();
+    sidebarOpen();
+    const scrollToEnd = () => {
+      scrollRef?.scrollTo({ x: 99999, y: 0, animated: false });
+    };
+    const t1 = setTimeout(scrollToEnd, 0);
+    const t2 = setTimeout(scrollToEnd, 60);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  });
+
+  return (
+    <View class="flex-1 min-w-0 overflow-hidden bg-card">
+      <Scroll
+        ref={(r) => (scrollRef = r)}
+        horizontal
+        testID="columns-view"
+        class="flex-1"
+        contentClass="flex-row min-h-full min-w-full"
+      >
+        <Each of={ancestorColumns()} key={(col) => col.path}>
+          {(col) => (
+            <AncestorColumn
+              pane={props.pane}
+              dirPath={col().path}
+              label={col().label}
+              activeChildPath={col().nextPath}
+            />
+          )}
+        </Each>
+
+        <ActiveColumn pane={props.pane} label={currentLabel()} />
+      </Scroll>
+    </View>
+  );
+}

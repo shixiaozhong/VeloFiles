@@ -1,8 +1,8 @@
 // Persistent user preferences & UI layout toggles backed by NSH Storage.
-import { batch, LayoutAnimation, reduceMotion, setColorScheme, signal, Storage } from "nsh";
+import { batch, setColorScheme, signal, Storage } from "nsh";
 import type { SortDir, SortKey } from "../format";
 
-export type ViewMode = "details" | "grid";
+export type ViewMode = "details" | "grid" | "columns";
 export type IconStyle = "lucide" | "system";
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -53,7 +53,9 @@ void Storage.getItem(PREFS_KEY)
     if (!raw) return;
     const saved = JSON.parse(raw) as SavedPrefs;
     batch(() => {
-      if (saved.viewMode === "details" || saved.viewMode === "grid") _viewMode.set(saved.viewMode);
+      if (saved.viewMode === "details" || saved.viewMode === "grid" || saved.viewMode === "columns") {
+        _viewMode.set(saved.viewMode);
+      }
       if (
         saved.sortKey === "name" ||
         saved.sortKey === "modified" ||
@@ -139,17 +141,11 @@ export function closeSettings() {
 }
 
 export function toggleSidebar() {
-  if (!reduceMotion()) {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-  }
   _sidebarOpen.update((v) => !v);
   persistPrefs();
 }
 
 export function toggleDetailsPane() {
-  if (!reduceMotion()) {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-  }
   _detailsOpen.update((v) => !v);
 }
 
