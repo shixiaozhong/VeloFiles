@@ -23,6 +23,7 @@ import {
   navigate,
   openEntry,
   openNewFolderDialog,
+  openQuickLook,
   openRenameDialog,
   paneListingError,
   paneListingState,
@@ -85,6 +86,12 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         label={props.entry().isDir ? "Open" : "Open with default app"}
         icon={props.entry().isDir ? "folder" : "external-link"}
         onSelect={() => openEntry(props.entry(), props.pane)}
+      />
+      <MenuItem
+        label="Quick Look"
+        icon="eye"
+        shortcut="Space"
+        onSelect={() => openQuickLook(props.entry())}
       />
       <MenuSeparator />
       <MenuItem

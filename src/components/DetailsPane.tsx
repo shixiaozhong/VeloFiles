@@ -11,6 +11,7 @@ import { FileEntryIcon } from "./FileEntryIcon";
 import {
   currentPath,
   openEntry,
+  openQuickLook,
   primarySelectedEntry,
   rawEntries,
   selectedEntries,
@@ -116,13 +117,24 @@ export function DetailsPane() {
                 </View>
               </View>
 
-              <Button
-                label={entry().isDir ? "Open folder" : "Open file"}
-                icon={entry().isDir ? "folder" : "external-link"}
-                variant="outline"
-                size="sm"
-                onPress={() => openEntry(entry())}
-              />
+              <View class="flex-row gap-2">
+                <Button
+                  label="Quick Look"
+                  icon="eye"
+                  variant="outline"
+                  size="sm"
+                  class="flex-1"
+                  onPress={() => openQuickLook(entry())}
+                />
+                <Button
+                  label="Open"
+                  icon={entry().isDir ? "folder" : "external-link"}
+                  variant="secondary"
+                  size="sm"
+                  class="flex-1"
+                  onPress={() => openEntry(entry())}
+                />
+              </View>
 
               <Separator />
 

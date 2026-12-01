@@ -7,6 +7,7 @@ import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
+import { QuickLookModal } from "./src/components/QuickLookModal";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
@@ -15,6 +16,9 @@ import {
   activeDialog,
   activeTabId,
   clearSelection,
+  closeDialog,
+  closeQuickLook,
+  closeSettings,
   closeTab,
   confirmDelete,
   copySelected,
@@ -34,6 +38,7 @@ import {
   openRenameDialog,
   pasteHere,
   primarySelectedEntry,
+  quickLookEntry,
   refresh,
   searchQuery,
   selectAll,
@@ -41,9 +46,12 @@ import {
   setEditingPath,
   setSearchQuery,
   setSidebarWidth,
+  settingsOpen,
   sidebarOpen,
   sidebarWidth,
+  stepQuickLook,
   toggleDualPane,
+  toggleQuickLook,
 } from "./src/store";
 
 function App() {
@@ -76,13 +84,25 @@ function App() {
       "mod+a": () => selectAll(),
       delete: () => void confirmDelete(undefined, false),
       "shift+delete": () => void confirmDelete(undefined, true),
+      left: () => {
+        if (quickLookEntry()) stepQuickLook(-1);
+      },
+      right: () => {
+        if (quickLookEntry()) stepQuickLook(1);
+      },
       enter: () => {
-        if (activeDialog()) return;
+        if (activeDialog() || settingsOpen() || quickLookEntry()) return;
         const entry = primarySelectedEntry();
         if (entry) openEntry(entry);
       },
       escape: () => {
-        if (editingPath()) {
+        if (quickLookEntry()) {
+          closeQuickLook();
+        } else if (activeDialog()) {
+          closeDialog();
+        } else if (settingsOpen()) {
+          closeSettings();
+        } else if (editingPath()) {
           setEditingPath(false);
         } else if (searchQuery()) {
           setSearchQuery("");
@@ -92,6 +112,19 @@ function App() {
       },
     },
     { when: "notEditing" },
+  );
+
+  // Space must take precedence over focused file-row Button activation so pressing Space
+  // toggles Quick Look instead of triggering row onPress / double-click openExternal.
+  keymap.bind(
+    "space",
+    () => {
+      if (activeDialog() || settingsOpen()) return;
+      if (quickLookEntry() || primarySelectedEntry()) {
+        toggleQuickLook();
+      }
+    },
+    { when: "notEditing", forFocus: true, overFocused: true },
   );
 
   return (
@@ -164,6 +197,7 @@ function App() {
 
       <ExplorerDialogs />
       <SettingsDialog />
+      <QuickLookModal />
     </View>
   );
 }

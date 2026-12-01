@@ -15,7 +15,9 @@ import {
   refresh,
   selectedEntries,
   selectedPaths,
+  selectOnly,
   updatePane,
+  visibleEntries,
   type PaneId,
 } from "./tabs";
 
@@ -36,6 +38,7 @@ export interface Notice {
 
 const _clipboard = signal<ClipboardState | null>(null);
 const _dialog = signal<ExplorerDialog | null>(null);
+const _quickLookEntry = signal<FileEntry | null>(null);
 const _notice = signal<Notice | null>(null);
 
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -50,7 +53,40 @@ function showNotice(message: string, isError = false) {
 
 export const clipboard = () => _clipboard();
 export const activeDialog = () => _dialog();
+export const quickLookEntry = () => _quickLookEntry();
 export const notice = () => _notice();
+
+export function openQuickLook(entry?: FileEntry) {
+  const target = entry ?? primarySelectedEntry();
+  if (!target) return;
+  _quickLookEntry.set(target);
+}
+
+export function closeQuickLook() {
+  _quickLookEntry.set(null);
+}
+
+export function toggleQuickLook() {
+  if (_quickLookEntry()) {
+    _quickLookEntry.set(null);
+  } else {
+    openQuickLook();
+  }
+}
+
+export function stepQuickLook(delta: -1 | 1) {
+  const current = _quickLookEntry();
+  if (!current) return;
+  const list = visibleEntries();
+  if (list.length <= 1) return;
+  const idx = list.findIndex((e) => e.path === current.path);
+  if (idx === -1) return;
+  const next = list[(idx + delta + list.length) % list.length];
+  batch(() => {
+    _quickLookEntry.set(next);
+    selectOnly(next.path);
+  });
+}
 
 export function dismissNotice() {
   _notice.set(null);

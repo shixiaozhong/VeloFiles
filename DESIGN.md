@@ -52,6 +52,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 - `F5` / `Ctrl+R`: Refresh current directory
 - `Ctrl+C` / `Ctrl+X` / `Ctrl+V`: Copy / Cut / Paste selected items
 - `Delete` / `Shift+Delete`: Move selected items to Recycle Bin / Permanently delete (`AlertDialog`)
+- `Space`: Toggle Quick Look preview overlay for selected item (`Left` / `Right` steps between items)
 - `Alt+Shift+P`: Toggle Dual Pane mode
 - `Escape`: Dismiss active overlay, exit path editing, or clear search
 - Every icon-only button has an `accessibilityLabel` and `Tooltip`; all controls use `nsh/base` primitives with `focus-visible:` rings.

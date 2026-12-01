@@ -88,3 +88,14 @@ test("opens Settings and switches file icon style between Lucide and Windows Sys
   await app.press("role:button[Done]");
   await app.waitFor("File icons", { state: "gone" });
 });
+
+test("opens Quick Look preview via Spacebar on a focused Markdown file and closes it", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("README.md");
+
+  await app.press("README.md");
+  await app.keyboard.press("space");
+  await app.waitFor("id:quick-look-modal");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:quick-look-modal", { state: "gone" });
+});
