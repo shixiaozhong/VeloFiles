@@ -5,10 +5,9 @@ import { Window } from "nsh/desktop";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
-import { NavBar } from "./src/components/NavBar";
+import { AddressBar, CommandBar, TopTabTitleBar } from "./src/components/NavBar";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
-import { TabTitleBar } from "./src/components/TabTitleBar";
 import {
   activeDialog,
   activeTabId,
@@ -16,6 +15,7 @@ import {
   closeTab,
   confirmDelete,
   copySelected,
+  currentPath,
   cutSelected,
   detailsOpen,
   detailsWidth,
@@ -24,6 +24,7 @@ import {
   goBack,
   goForward,
   goUp,
+  isHomeView,
   openEntry,
   openNewFolderDialog,
   openNewTab,
@@ -37,6 +38,7 @@ import {
   setEditingPath,
   setSearchQuery,
   setSidebarWidth,
+  sidebarOpen,
   sidebarWidth,
   toggleDualPane,
 } from "./src/store";
@@ -91,50 +93,72 @@ function App() {
 
   return (
     <View class="flex-1 bg-background">
-      <TabTitleBar />
-      <NavBar
+      {/* Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab */}
+      <TopTabTitleBar />
+
+      {/* Row 2: Back/Forward/Up/Refresh + Full-width Pill Breadcrumb/Search Bar + Pane Toggles */}
+      <AddressBar
         onPathInputRef={(r) => (pathInput = r)}
         onSearchInputRef={(r) => (searchInput = r)}
       />
 
+      {/* Main Shell: Sidebar | Content Canvas */}
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1 min-h-0"
         handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
         handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-        handleAccessibilityLabel="Resize pane"
+        handleAccessibilityLabel="Resize sidebar"
       >
         <ResizablePanel
           fixed
+          visible={sidebarOpen()}
           size={sidebarWidth()}
-          minSize={180}
+          minSize={196}
           maxSize={340}
           onResize={({ size }) => setSidebarWidth(size)}
         >
           <Sidebar />
         </ResizablePanel>
 
-        <ResizablePanel minSize={280}>
-          <FileListView pane="left" />
-        </ResizablePanel>
+        <ResizablePanel minSize={420}>
+          <View class="flex-1 min-w-0 bg-card">
+            <If when={!isHomeView(currentPath())}>
+              <CommandBar />
+            </If>
 
-        <ResizablePanel visible={dualPaneEnabled()} minSize={280}>
-          <FileListView pane="right" />
-        </ResizablePanel>
+            <ResizablePanelGroup
+              axis="horizontal"
+              class="flex-1 min-h-0"
+              handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
+              handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
+              handleAccessibilityLabel="Resize pane"
+            >
+              <ResizablePanel minSize={260}>
+                <FileListView pane="left" />
+              </ResizablePanel>
 
-        <ResizablePanel
-          fixed
-          visible={detailsOpen()}
-          size={detailsWidth()}
-          minSize={220}
-          maxSize={380}
-          onResize={({ size }) => setDetailsWidth(size)}
-        >
-          <DetailsPane />
+              <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
+                <FileListView pane="right" />
+              </ResizablePanel>
+
+              <ResizablePanel
+                fixed
+                visible={detailsOpen()}
+                size={detailsWidth()}
+                minSize={220}
+                maxSize={380}
+                onResize={({ size }) => setDetailsWidth(size)}
+              >
+                <DetailsPane />
+              </ResizablePanel>
+            </ResizablePanelGroup>
+
+            <StatusBar />
+          </View>
         </ResizablePanel>
       </ResizablePanelGroup>
 
-      <StatusBar />
       <ExplorerDialogs />
     </View>
   );

@@ -1,17 +1,38 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, computed, Scroll, setColorScheme, signal, Text, View } from "nsh";
 import { Button as BaseButton, Tree, type TreeItem } from "nsh/base";
 import { FileSystem, type DriveInfo } from "nsh-file-explorer-native";
 import { formatBytes, quickAccessIcon } from "../format";
 import {
   currentPath,
   drives,
+  HOME_VIEW_PATH,
+  isHomeView,
   navigate,
   quickAccessItems,
   showHidden,
 } from "../store";
-import { Icon, MOTION_CLASSES, ProgressBar } from "../ui";
+import { Icon, type IconTone, MOTION_CLASSES, ProgressBar, Separator } from "../ui";
 
 const LOADING_SUFFIX = "::__loading";
+
+function quickTone(id: string): IconTone {
+  switch (id) {
+    case "desktop":
+      return "primary";
+    case "downloads":
+      return "success";
+    case "documents":
+      return "code";
+    case "pictures":
+      return "archive";
+    case "music":
+      return "media";
+    case "videos":
+      return "destructive";
+    default:
+      return "muted";
+  }
+}
 
 function SectionHeader(props: {
   title: string;
@@ -22,7 +43,7 @@ function SectionHeader(props: {
     <BaseButton
       accessibilityLabel={`${props.title} section`}
       onPress={props.onToggle}
-      class={`h-7 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+      class={`h-7 flex-1 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
     >
       <Icon
         name={props.expanded ? "chevron-down" : "chevron-right"}
@@ -35,10 +56,7 @@ function SectionHeader(props: {
 }
 
 export function Sidebar() {
-  const favoritesOpen = signal(true);
   const drivesOpen = signal(true);
-
-  // Lazy-loaded subdirectories for the drive folder tree, keyed by parent path.
   const subdirsByPath = signal<Record<string, { name: string; path: string }[]>>({});
   const expandedIds = signal<string[]>([]);
   const loadingPaths = new Set<string>();
@@ -59,13 +77,25 @@ export function Sidebar() {
       const listing = await FileSystem.listDir(dirPath, showHidden());
       const dirs = listing.entries
         .filter((e) => e.isDir)
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }))
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+        )
         .map((e) => ({ name: e.name, path: e.path }));
       subdirsByPath.update((map) => ({ ...map, [dirPath]: dirs }));
     } catch {
       subdirsByPath.update((map) => ({ ...map, [dirPath]: [] }));
     } finally {
       loadingPaths.delete(dirPath);
+    }
+  };
+
+  const toggleExpand = (dirPath: string) => {
+    const currentlyOpen = expandedIds().includes(dirPath);
+    if (currentlyOpen) {
+      expandedIds.update((list) => list.filter((id) => id !== dirPath));
+    } else {
+      expandedIds.update((list) => [...list, dirPath]);
+      void loadChildren(dirPath);
     }
   };
 
@@ -91,72 +121,113 @@ export function Sidebar() {
     };
   };
 
-  const driveTreeItems = computed<TreeItem[]>(() =>
-    drives().map((d) => buildNode(d.path, d.label, 0)),
+  const thisPcItems = computed<TreeItem[]>(() => {
+    const home = FileSystem.homeDir();
+    const homeName = home.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Home";
+    return [
+      buildNode(home, homeName, 0),
+      ...drives().map((d) => buildNode(d.path, d.label, 0)),
+    ];
+  });
+
+  // Quick access 3x2 grid items (Desktop, Downloads, Documents, Pictures, Music, Videos)
+  const quickGrid = computed(() =>
+    quickAccessItems().filter((i) => i.id !== "home").slice(0, 6),
   );
+  const quickRow1 = computed(() => quickGrid().slice(0, 3));
+  const quickRow2 = computed(() => quickGrid().slice(3, 6));
 
   const normalize = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+  const isDark = () => colorScheme() === "dark";
 
   return (
     <View class="flex-1 bg-sidebar">
-      <Scroll class="flex-1" contentClass="p-2 gap-3">
-        {/* Favorites / Quick Access */}
-        <View class="gap-0.5">
-          <SectionHeader
-            title="Favorites"
-            expanded={favoritesOpen()}
-            onToggle={() => favoritesOpen.update((v) => !v)}
+      <Scroll class="flex-1" contentClass="p-2 gap-2.5">
+        {/* Arke-style Home pill button */}
+        <BaseButton
+          selected={isHomeView(currentPath())}
+          accessibilityLabel="Home"
+          onPress={() => navigate(HOME_VIEW_PATH)}
+          class={`h-9 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+        >
+          <Icon
+            name="home"
+            size={16}
+            tone={isHomeView(currentPath()) ? "primary" : "folder"}
           />
-          <If when={favoritesOpen()}>
-            <View class="gap-0.5 pt-0.5">
-              <Each of={quickAccessItems()} key={(item) => item.id}>
+          <Text
+            class={`text-sm ${
+              isHomeView(currentPath())
+                ? "font-semibold text-foreground"
+                : "text-sidebar-foreground"
+            }`}
+          >
+            Home
+          </Text>
+        </BaseButton>
+
+        {/* Arke-style 3x2 Quick Access Icon Grid */}
+        <If when={quickGrid().length > 0}>
+          <View class="gap-1">
+            <View class="flex-row gap-1">
+              <Each of={quickRow1()} key={(item) => item.id}>
                 {(item) => {
-                  const isSelected = () => normalize(currentPath()) === normalize(item().path);
+                  const active = () => normalize(currentPath()) === normalize(item().path);
                   return (
                     <BaseButton
-                      selected={isSelected()}
+                      selected={active()}
                       accessibilityLabel={item().label}
                       onPress={() => navigate(item().path)}
-                      class={`h-8 flex-row items-center gap-2.5 rounded-(--radius) px-2.5 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+                      class={`flex-1 min-w-0 items-center justify-center gap-1 rounded-(--radius) py-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
                     >
-                      <Icon
-                        name={quickAccessIcon(item().id)}
-                        size={15}
-                        tone={isSelected() ? "primary" : "muted"}
-                      />
-                      <Text
-                        class={`flex-1 truncate text-sm ${
-                          isSelected()
-                            ? "font-medium text-foreground"
-                            : "text-sidebar-foreground"
-                        }`}
-                      >
-                        {item().label}
-                      </Text>
+                      <Icon name={quickAccessIcon(item().id)} size={18} tone={quickTone(item().id)} />
+                      <Text class="truncate text-xs text-sidebar-foreground">{item().label}</Text>
                     </BaseButton>
                   );
                 }}
               </Each>
             </View>
-          </If>
-        </View>
+            <If when={quickRow2().length > 0}>
+              <View class="flex-row gap-1">
+                <Each of={quickRow2()} key={(item) => item.id}>
+                  {(item) => {
+                    const active = () => normalize(currentPath()) === normalize(item().path);
+                    return (
+                      <BaseButton
+                        selected={active()}
+                        accessibilityLabel={item().label}
+                        onPress={() => navigate(item().path)}
+                        class={`flex-1 min-w-0 items-center justify-center gap-1 rounded-(--radius) py-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+                      >
+                        <Icon name={quickAccessIcon(item().id)} size={18} tone={quickTone(item().id)} />
+                        <Text class="truncate text-xs text-sidebar-foreground">{item().label}</Text>
+                      </BaseButton>
+                    );
+                  }}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </If>
 
-        {/* Drives (with expandable folder tree & storage usage) */}
+        <Separator class="my-0" />
+
+        {/* This PC (user home + drives expandable folder tree) */}
         <View class="flex-1 gap-0.5">
-          <SectionHeader
-            title="Drives"
-            expanded={drivesOpen()}
-            onToggle={() => drivesOpen.update((v) => !v)}
-          />
+          <View class="flex-row items-center">
+            <SectionHeader
+              title="This PC"
+              expanded={drivesOpen()}
+              onToggle={() => drivesOpen.update((v) => !v)}
+            />
+          </View>
           <If when={drivesOpen()}>
             <Tree
-              items={driveTreeItems()}
+              items={thisPcItems()}
               expanded={expandedIds()}
               selected={currentPath()}
               reveal
               accessibilityLabel="Drives and folders"
-              onExpandedChange={({ expanded }) => expandedIds.set(expanded)}
-              onExpand={({ id }) => void loadChildren(id)}
               onSelectedChange={({ selected }) => {
                 if (!selected.endsWith(LOADING_SUFFIX)) {
                   navigate(selected);
@@ -167,6 +238,7 @@ export function Sidebar() {
               itemClass={`group min-h-7 rounded-(--radius) px-1.5 py-1 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring disabled:opacity-60 ${MOTION_CLASSES.hoverWash}`}
               renderItem={(entry) => {
                 const drive = () => (entry.depth === 0 ? driveByPath()[entry.id] : undefined);
+                const isExpanded = () => expandedIds().includes(entry.id);
                 const usedRatio = () => {
                   const d = drive();
                   if (!d || d.totalBytes <= 0) return 0;
@@ -178,38 +250,44 @@ export function Sidebar() {
                     style={{ paddingLeft: entry.depth * 14 }}
                   >
                     <View class="flex-row items-center gap-1.5">
-                      <View class="w-3.5 items-center justify-center">
+                      <View class="w-4 items-center justify-center">
                         <If when={entry.folder}>
-                          <View class="transition-transform duration-150 group-aria-expanded:rotate-90">
-                            <Icon name="chevron-right" size={12} tone="muted" />
-                          </View>
+                          <BaseButton
+                            accessibilityLabel={
+                              isExpanded() ? `Collapse ${entry.label}` : `Expand ${entry.label}`
+                            }
+                            onPress={() => toggleExpand(entry.id)}
+                            class="size-4 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-sidebar-ring"
+                          >
+                            <View class="transition-transform duration-150 group-aria-expanded:rotate-90">
+                              <Icon name="chevron-right" size={12} tone="muted" />
+                            </View>
+                          </BaseButton>
                         </If>
                       </View>
                       <If when={!entry.disabled}>
                         <Icon
-                          name={entry.depth === 0 ? "hard-drive" : "folder"}
-                          size={entry.depth === 0 ? 15 : 14}
-                          tone={entry.depth === 0 ? "muted" : "folder"}
+                          name={drive() ? "hard-drive" : "folder"}
+                          size={14}
+                          tone={drive() ? "primary" : "folder"}
                         />
                       </If>
                       <Text
-                        class={`flex-1 truncate ${
-                          entry.depth === 0
-                            ? "text-sm text-sidebar-foreground"
-                            : entry.disabled
-                              ? "text-xs text-muted-foreground"
-                              : "text-xs text-sidebar-foreground"
+                        class={`flex-1 truncate text-xs ${
+                          entry.disabled ? "text-muted-foreground" : "text-sidebar-foreground"
                         }`}
                       >
                         {entry.label}
                       </Text>
+                      <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
+                        <Text class="text-xs text-muted-foreground tabular-nums">
+                          {formatBytes(drive()!.freeBytes)}
+                        </Text>
+                      </If>
                     </View>
                     <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
-                      <View class="gap-0.5 ps-5 pe-1 pb-0.5">
-                        <ProgressBar value={usedRatio()} />
-                        <Text class="text-xs text-muted-foreground tabular-nums">
-                          {formatBytes(drive()!.freeBytes)} free of {formatBytes(drive()!.totalBytes)}
-                        </Text>
+                      <View class="ps-5 pe-0.5">
+                        <ProgressBar value={usedRatio()} class="h-1" />
                       </View>
                     </If>
                   </View>
@@ -219,6 +297,20 @@ export function Sidebar() {
           </If>
         </View>
       </Scroll>
+
+      {/* Bottom Appearance Footer (Arke Settings strip) */}
+      <View class="border-t border-sidebar-border p-1.5">
+        <BaseButton
+          accessibilityLabel={isDark() ? "Switch to light mode" : "Switch to dark mode"}
+          onPress={() => setColorScheme(isDark() ? "light" : "dark")}
+          class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+        >
+          <Icon name={isDark() ? "sun" : "moon"} size={14} tone="muted" />
+          <Text class="text-xs text-muted-foreground">
+            {isDark() ? "Light mode" : "Dark mode"}
+          </Text>
+        </BaseButton>
+      </View>
     </View>
   );
 }

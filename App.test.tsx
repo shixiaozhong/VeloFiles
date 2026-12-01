@@ -2,11 +2,11 @@ import { expect, open, test } from "nsh/test";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
-test("renders Files-style explorer shell and lists current project files", async () => {
+test("renders Arke-style explorer shell and lists current project files", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
-  expect(app.texts()).toContain("Favorites");
-  expect(app.texts()).toContain("Drives");
+  expect(app.texts()).toContain("Home");
+  expect(app.texts()).toContain("This PC");
   expect(app.texts()).toContain("nsh.json");
   expect(app.texts()).toContain("Date modified");
   expect(app.texts()).toContain("Type");
@@ -41,11 +41,12 @@ test("selects a file and inspects it in the details pane", async () => {
   expect(app.texts()).toContain("JSON File");
 });
 
-test("opens a new tab and closes it", async () => {
+test("opens a new Home tab and closes it", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
 
   await app.press("label:New tab");
+  await app.waitFor("Recent locations");
   await app.waitFor("label:Close nsh-file-explorer tab");
   await app.press("label:Close nsh-file-explorer tab");
   await app.waitFor("label:Close nsh-file-explorer tab", { state: "gone" });

@@ -19,6 +19,7 @@ import {
   copyToOtherPane,
   cutSelected,
   dualPaneEnabled,
+  isHomeView,
   moveToOtherPane,
   navigate,
   openEntry,
@@ -40,6 +41,7 @@ import {
   viewMode,
   type PaneId,
 } from "../store";
+import { HomeView } from "./HomeView";
 import {
   Button,
   ContextMenu,
@@ -246,7 +248,10 @@ export function FileListView(props: { pane?: PaneId }) {
       </If>
 
       <If
-        when={paneListingError(pane())}
+        when={isHomeView(state().path)}
+        else={
+          <If
+            when={paneListingError(pane())}
         else={
           <If
             when={paneListingState(pane()) === "pending" && entries().length === 0}
@@ -465,6 +470,10 @@ export function FileListView(props: { pane?: PaneId }) {
             }
           />
         )}
+          </If>
+        }
+      >
+        <HomeView pane={pane()} />
       </If>
     </View>
   );

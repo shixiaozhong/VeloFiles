@@ -14,6 +14,10 @@ import { folderTitleFromPath, sortEntries, type SortDir, type SortKey } from "./
 export type ViewMode = "details" | "grid";
 export type PaneId = "left" | "right";
 
+/** Virtual path representing the Arke-style Home overview page. */
+export const HOME_VIEW_PATH = "home://";
+export const isHomeView = (path: string) => path === HOME_VIEW_PATH;
+
 export interface PaneState {
   path: string;
   history: string[];
@@ -24,6 +28,7 @@ export interface PaneState {
 
 export interface ExplorerTab {
   id: string;
+  pinned: boolean;
   dualPane: boolean;
   activePane: PaneId;
   left: PaneState;
@@ -59,6 +64,7 @@ let nextTabNumber = 1;
 function makeTab(initialPath: string): ExplorerTab {
   return {
     id: `tab-${nextTabNumber++}`,
+    pinned: false,
     dualPane: false,
     activePane: "left",
     left: makePane(initialPath),
@@ -73,9 +79,11 @@ const _viewMode = signal<ViewMode>("details");
 const _sortKey = signal<SortKey>("name");
 const _sortDir = signal<SortDir>("asc");
 const _showHidden = signal(false);
+const _sidebarOpen = signal(true);
 const _detailsOpen = signal(false);
-const _sidebarWidth = signal(216);
+const _sidebarWidth = signal(224);
 const _detailsWidth = signal(268);
+const _recentPaths = signal<string[]>([initialDir]);
 const _clipboard = signal<ClipboardState | null>(null);
 const _dialog = signal<ExplorerDialog | null>(null);
 const _notice = signal<Notice | null>(null);
@@ -115,15 +123,17 @@ export const selectedPaths = () => currentPaneState().selectedPaths;
 export const canGoBack = () => currentPaneState().historyIndex > 0;
 export const canGoForward = () =>
   currentPaneState().historyIndex < currentPaneState().history.length - 1;
-export const canGoUp = () => FileSystem.parentDir(currentPath()) !== null;
+export const canGoUp = () => !isHomeView(currentPath()) && FileSystem.parentDir(currentPath()) !== null;
 
 export const viewMode = () => _viewMode();
 export const sortKey = () => _sortKey();
 export const sortDir = () => _sortDir();
 export const showHidden = () => _showHidden();
+export const sidebarOpen = () => _sidebarOpen();
 export const detailsOpen = () => _detailsOpen();
 export const sidebarWidth = () => _sidebarWidth();
 export const detailsWidth = () => _detailsWidth();
+export const recentPaths = () => _recentPaths();
 export const clipboard = () => _clipboard();
 export const activeDialog = () => _dialog();
 export const notice = () => _notice();
@@ -131,22 +141,27 @@ export const editingPath = () => _editingPath();
 export const quickAccessItems = () => _quickAccess();
 export const drives = () => _drives();
 
-export const pathSegments = computed<PathSegment[]>(() => FileSystem.pathSegments(currentPath()));
+export const pathSegments = computed<PathSegment[]>(() =>
+  isHomeView(currentPath()) ? [] : FileSystem.pathSegments(currentPath()),
+);
 
-// Left pane directory listing resource
+// Left pane directory listing resource (skipped when on the Home overview page)
 const _leftListing = resource(
-  () => ({
-    path: activeTab().left.path,
-    hidden: _showHidden(),
-    tick: _refreshTick(),
-  }),
+  () =>
+    isHomeView(activeTab().left.path)
+      ? undefined
+      : {
+          path: activeTab().left.path,
+          hidden: _showHidden(),
+          tick: _refreshTick(),
+        },
   async (req) => FileSystem.listDir(req.path, req.hidden),
 );
 
-// Right pane directory listing resource (only active while dualPane is enabled)
+// Right pane directory listing resource (only active while dualPane is enabled and not on Home)
 const _rightListing = resource(
   () =>
-    activeTab().dualPane
+    activeTab().dualPane && !isHomeView(activeTab().right.path)
       ? {
           path: activeTab().right.path,
           hidden: _showHidden(),
@@ -269,6 +284,9 @@ export function navigate(nextPath: string, targetPane?: PaneId) {
   const pane = targetPane ?? activePane();
   batch(() => {
     _editingPath.set(false);
+    if (!isHomeView(target)) {
+      _recentPaths.update((list) => [target, ...list.filter((p) => p !== target)].slice(0, 8));
+    }
     updateActiveTab((tab) => {
       const p = tab[pane];
       if (p.path === target) {
@@ -333,7 +351,7 @@ export function refresh() {
 }
 
 export function openNewTab(path?: string) {
-  const tab = makeTab(path ?? FileSystem.homeDir());
+  const tab = makeTab(path ?? HOME_VIEW_PATH);
   batch(() => {
     _tabs.update((list) => [...list, tab]);
     _activeTabId.set(tab.id);
@@ -363,9 +381,33 @@ export function selectTab(id: string) {
   });
 }
 
+export function togglePinTab(id: string) {
+  _tabs.update((list) =>
+    list.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)),
+  );
+}
+
+export function duplicateTab(id: string) {
+  const src = _tabs().find((t) => t.id === id);
+  if (!src) return;
+  const copy: ExplorerTab = {
+    id: `tab-${nextTabNumber++}`,
+    pinned: false,
+    dualPane: src.dualPane,
+    activePane: src.activePane,
+    left: makePane(src.left.path),
+    right: makePane(src.right.path),
+  };
+  batch(() => {
+    _tabs.update((list) => [...list, copy]);
+    _activeTabId.set(copy.id);
+    _editingPath.set(false);
+  });
+}
+
 export function tabTitle(tab: ExplorerTab): string {
   const active = tab.dualPane ? tab[tab.activePane] : tab.left;
-  return folderTitleFromPath(active.path);
+  return isHomeView(active.path) ? "Home" : folderTitleFromPath(active.path);
 }
 
 // Selection & search
@@ -428,6 +470,13 @@ export function setSortDirection(dir: SortDir) {
 
 export function toggleShowHidden() {
   _showHidden.update((v) => !v);
+}
+
+export function toggleSidebar() {
+  if (!reduceMotion()) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }
+  _sidebarOpen.update((v) => !v);
 }
 
 export function toggleDetailsPane() {
