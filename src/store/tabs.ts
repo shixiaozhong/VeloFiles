@@ -6,6 +6,7 @@ import {
   type PathSegment,
   type QuickAccessItem,
 } from "explorer-fs";
+import { FilePreview } from "file-preview";
 import { OsShell, type DriveInfo } from "os-shell";
 import { folderTitleFromPath, sortEntries } from "../format";
 import { detailsOpen, showHidden, sortDir, sortKey } from "./prefs";
@@ -182,7 +183,7 @@ const _preview = resource(
     }
     return entry.path;
   },
-  async (path) => FileSystem.readTextPreview(path, 8192),
+  async (path) => FilePreview.readText(path, 8192),
 );
 
 export const textPreview = () => _preview();

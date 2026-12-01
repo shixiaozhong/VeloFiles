@@ -84,6 +84,9 @@
     "explorer-fs": {
       "path": "ext/explorer-fs"
     },
+    "file-preview": {
+      "path": "ext/file-preview"
+    },
     "os-shell": {
       "path": "ext/os-shell"
     }

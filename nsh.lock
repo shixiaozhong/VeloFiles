@@ -8,6 +8,12 @@
       "module": "explorer-fs"
     },
     {
+      "name": "file-preview",
+      "version": "0.1.0",
+      "path": "ext/file-preview",
+      "module": "file-preview"
+    },
+    {
       "name": "nsh-icon",
       "version": "0.2.2",
       "source": "crates.io",

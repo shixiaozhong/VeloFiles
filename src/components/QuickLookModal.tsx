@@ -1,13 +1,7 @@
 import { Image, platform, resource, Scroll, signal, Text, View } from "nsh";
 import { Dialog as BaseDialog, TextView } from "nsh/base";
-import { FileSystem, type FileEntry } from "explorer-fs";
-import {
-  formatBytes,
-  formatDate,
-  isPreviewableImage,
-  kindLabel,
-  pathToFileUrl,
-} from "../format";
+import { FilePreview } from "file-preview";
+import { formatBytes, formatDate, kindLabel } from "../format";
 import {
   closeQuickLook,
   openEntry,
@@ -18,33 +12,13 @@ import {
 import { Badge, Button, IconButton } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
 
-function isMarkdown(entry: FileEntry): boolean {
-  const ext = entry.extension.toLowerCase();
-  return !entry.isDir && (ext === "md" || ext === "mdx");
-}
-
-function shouldLoadText(entry: FileEntry): boolean {
-  if (entry.isDir || entry.size === 0) return false;
-  if (isPreviewableImage(entry)) return false;
-  return (
-    entry.kind !== "audio" &&
-    entry.kind !== "video" &&
-    entry.kind !== "archive" &&
-    entry.kind !== "executable"
-  );
-}
-
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
 
-  const textRes = resource(
-    () => {
-      const entry = quickLookEntry();
-      if (!entry || !shouldLoadText(entry)) return undefined;
-      return entry.path;
-    },
-    async (path) => FileSystem.readTextPreview(path, 128 * 1024),
+  const previewRes = resource(
+    () => quickLookEntry()?.path,
+    async (path) => FilePreview.inspect(path, 128 * 1024),
   );
 
   const canStep = () => visibleEntries().length > 1;
@@ -74,6 +48,16 @@ export function QuickLookModal() {
                 <If when={!entry().isDir}>
                   <Text class="text-xs text-muted-foreground tabular-nums">
                     {formatBytes(entry().size)}
+                  </Text>
+                </If>
+                <If when={previewRes()?.mode === "directory"}>
+                  <Text class="text-xs text-muted-foreground tabular-nums">
+                    {previewRes()?.childCount ?? 0} items
+                  </Text>
+                </If>
+                <If when={(previewRes()?.lineCount ?? 0) > 0}>
+                  <Text class="text-xs text-muted-foreground tabular-nums">
+                    {previewRes()?.lineCount} lines
                   </Text>
                 </If>
                 <If when={imageDims()[entry().path]}>
@@ -129,99 +113,90 @@ export function QuickLookModal() {
             {/* Preview Body */}
             <View class="flex-1 min-h-0 bg-background">
               <If
-                when={isPreviewableImage(entry()) && !imageFailed()[entry().path]}
+                when={previewRes.state() === "pending" && !previewRes()}
                 else={
                   <If
-                    when={shouldLoadText(entry())}
+                    when={previewRes()?.mode === "image" && !imageFailed()[entry().path]}
                     else={
-                      /* Folder / Binary / Media summary card */
-                      <View class="flex-1 items-center justify-center gap-4 p-8">
-                        <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
-                          <FileEntryIcon entry={entry()} size={52} />
-                        </View>
-                        <View class="items-center gap-1">
-                          <Text class="text-base font-semibold text-foreground">
-                            {entry().name}
-                          </Text>
-                          <Text class="text-xs text-muted-foreground">
-                            {kindLabel(entry())}
-                            {!entry().isDir ? ` • ${formatBytes(entry().size)}` : ""}
-                            {` • Modified ${formatDate(entry().modifiedMs)}`}
-                          </Text>
-                          <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
-                            {entry().path}
-                          </Text>
-                        </View>
-                      </View>
+                      <If
+                        when={
+                          previewRes()?.mode === "markdown" ||
+                          previewRes()?.mode === "code" ||
+                          previewRes()?.mode === "text"
+                        }
+                        else={
+                          /* Folder / Binary / Media summary card */
+                          <View class="flex-1 items-center justify-center gap-4 p-8">
+                            <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
+                              <FileEntryIcon entry={entry()} size={52} />
+                            </View>
+                            <View class="items-center gap-1">
+                              <Text class="text-base font-semibold text-foreground">
+                                {entry().name}
+                              </Text>
+                              <Text class="text-xs text-muted-foreground">
+                                {kindLabel(entry())}
+                                {entry().isDir
+                                  ? ` • ${previewRes()?.childCount ?? 0} items`
+                                  : ` • ${formatBytes(entry().size)}`}
+                                {` • Modified ${formatDate(entry().modifiedMs)}`}
+                              </Text>
+                              <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
+                                {entry().path}
+                              </Text>
+                            </View>
+                          </View>
+                        }
+                      >
+                        {/* Markdown or Code / Plain Text */}
+                        <Scroll class="flex-1" contentClass="p-5">
+                          <If
+                            when={previewRes()?.mode === "markdown"}
+                            else={
+                              <View class="gap-2">
+                                <If when={previewRes()?.truncated}>
+                                  <Text class="text-xs text-muted-foreground">
+                                    Showing first 128 KB of {formatBytes(entry().size)}
+                                  </Text>
+                                </If>
+                                <Text class="select-text font-mono text-xs text-foreground">
+                                  {previewRes()?.content ?? ""}
+                                </Text>
+                              </View>
+                            }
+                          >
+                            <TextView
+                              markdown={previewRes()?.content ?? ""}
+                              selectable
+                              class="text-foreground"
+                            />
+                          </If>
+                        </Scroll>
+                      </If>
                     }
                   >
-                    {/* Markdown or Code / Plain Text */}
-                    <If
-                      when={textRes.state() === "pending" && !textRes()}
-                      else={
-                        <If
-                          when={textRes()?.isBinary}
-                          else={
-                            <Scroll class="flex-1" contentClass="p-5">
-                              <If
-                                when={isMarkdown(entry())}
-                                else={
-                                  <View class="gap-2">
-                                    <If when={textRes()?.truncated}>
-                                      <Text class="text-xs text-muted-foreground">
-                                        Showing first 128 KB of {formatBytes(entry().size)}
-                                      </Text>
-                                    </If>
-                                    <Text class="select-text font-mono text-xs text-foreground">
-                                      {textRes()?.content ?? ""}
-                                    </Text>
-                                  </View>
-                                }
-                              >
-                                <TextView
-                                  markdown={textRes()?.content ?? ""}
-                                  selectable
-                                  class="text-foreground"
-                                />
-                              </If>
-                            </Scroll>
+                    {/* Full-size Image Preview */}
+                    <View class="flex-1 items-center justify-center p-4">
+                      <Image
+                        src={previewRes()?.fileUrl ?? ""}
+                        onLoad={({ size }) => {
+                          const p = entry().path;
+                          if (size.width > 0 && size.height > 0) {
+                            imageDims.update((m) => ({ ...m, [p]: size }));
                           }
-                        >
-                          <View class="flex-1 items-center justify-center gap-2 p-8">
-                            <FileEntryIcon entry={entry()} size={48} />
-                            <Text class="text-sm font-medium text-foreground">
-                              Binary file — text preview unavailable
-                            </Text>
-                            <Text class="text-xs text-muted-foreground">
-                              Use Open to launch with your default application.
-                            </Text>
-                          </View>
-                        </If>
-                      }
-                    >
-                      <View class="flex-1 items-center justify-center">
-                        <Text class="text-sm text-muted-foreground">Loading preview…</Text>
-                      </View>
-                    </If>
+                        }}
+                        onError={() => {
+                          const p = entry().path;
+                          imageFailed.update((m) => ({ ...m, [p]: true }));
+                        }}
+                        class="size-full object-contain"
+                      />
+                    </View>
                   </If>
                 }
               >
-                {/* Full-size Image Preview */}
-                <View class="flex-1 items-center justify-center p-4">
-                  <Image
-                    src={pathToFileUrl(entry().path)}
-                    onLoad={({ size }) => {
-                      const p = entry().path;
-                      if (size.width > 0 && size.height > 0) {
-                        imageDims.update((m) => ({ ...m, [p]: size }));
-                      }
-                    }}
-                    onError={() => {
-                      const p = entry().path;
-                      imageFailed.update((m) => ({ ...m, [p]: true }));
-                    }}
-                    class="size-full object-contain"
-                  />
+                <View class="flex-1 items-center justify-center">
+                  <Text class="text-sm text-muted-foreground">Loading preview…</Text>
                 </View>
               </If>
             </View>

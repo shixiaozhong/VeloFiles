@@ -1,9 +1,8 @@
 use std::fs;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::types::{DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TextPreview};
+use crate::types::{DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem};
 
 pub fn resolve_home_dir() -> PathBuf {
     #[cfg(windows)]
@@ -104,39 +103,6 @@ pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
     Ok(DirListing {
         path: normalize_path(&target),
         entries,
-    })
-}
-
-pub fn read_text_preview(path: &str, max_bytes: u32) -> Result<TextPreview, String> {
-    let target = PathBuf::from(path);
-    let meta = fs::metadata(&target).map_err(|e| format!("Cannot read file: {e}"))?;
-    if meta.is_dir() {
-        return Err("Path is a directory".to_owned());
-    }
-    let total_bytes = meta.len() as f64;
-    let limit = (max_bytes as usize).clamp(256, 128 * 1024);
-
-    let mut file = fs::File::open(&target).map_err(|e| format!("Cannot open file: {e}"))?;
-    let mut buf = vec![0u8; limit + 1];
-    let n = file.read(&mut buf).map_err(|e| format!("Read failed: {e}"))?;
-    let truncated = n > limit;
-    let slice = &buf[..n.min(limit)];
-
-    if slice.contains(&0) {
-        return Ok(TextPreview {
-            content: String::new(),
-            truncated: false,
-            is_binary: true,
-            total_bytes,
-        });
-    }
-
-    let content = String::from_utf8_lossy(slice).into_owned();
-    Ok(TextPreview {
-        content,
-        truncated,
-        is_binary: false,
-        total_bytes,
     })
 }
 

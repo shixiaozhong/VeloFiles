@@ -1,6 +1,6 @@
 //! Cross-platform file system nshm crate (`explorer-fs`).
 //!
-//! Exports [`FileSystem`] to TSX for directory listing, text preview, path utilities,
+//! Exports [`FileSystem`] to TSX for directory listing, path utilities,
 //! and file/folder CRUD, copy, move, and permanent delete operations.
 
 mod ops;
@@ -9,7 +9,7 @@ mod types;
 use nsh_core::prelude::*;
 
 pub use types::{
-    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TextPreview,
+    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -45,11 +45,6 @@ impl FileSystem {
     /// Lists all files and folders inside `path`.
     pub async fn list_dir(path: String, show_hidden: bool) -> Result<DirListing, String> {
         ops::list_dir(&path, show_hidden)
-    }
-
-    /// Reads up to `max_bytes` of a file for quick text preview.
-    pub async fn read_text_preview(path: String, max_bytes: u32) -> Result<TextPreview, String> {
-        ops::read_text_preview(&path, max_bytes)
     }
 
     /// Returns the parent directory of `path`, or `null` when at a filesystem root.

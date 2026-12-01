@@ -72,16 +72,3 @@ pub struct QuickAccessItem {
     /// Absolute directory path.
     pub path: String,
 }
-
-/// Text preview returned for inspecting a file in the details pane.
-#[derive(Debug, Clone, PartialEq, JsObject)]
-pub struct TextPreview {
-    /// Preview text content (empty when binary).
-    pub content: String,
-    /// Whether the file was truncated to the requested byte limit.
-    pub truncated: bool,
-    /// Whether the file appears to contain binary data.
-    pub is_binary: bool,
-    /// Total file size in bytes.
-    pub total_bytes: f64,
-}
