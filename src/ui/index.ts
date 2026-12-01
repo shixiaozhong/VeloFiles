@@ -8,3 +8,10 @@ export { ContextMenu, Menu, MenuItem, MenuSeparator } from "./Menu";
 export { MOTION, MOTION_CLASSES } from "./motion";
 export { Badge, EmptyState, ProgressBar, Separator } from "./Primitives";
 export { ToggleGroup, ToggleIcon } from "./Toggle";
+export {
+  ACCENT_PRESETS,
+  buildExplorerTheme,
+  isAccentColor,
+  isThemePreference,
+} from "./themes";
+export type { AccentColor, AccentPreset, ThemePreference } from "./themes";

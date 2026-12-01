@@ -1,16 +1,40 @@
 import { colorScheme, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import {
+  accentColor,
   closeSettings,
   iconStyle,
+  setAccentColor,
   setIconStyle,
   setThemePreference,
   settingsOpen,
   showHidden,
+  themePref,
   toggleShowHidden,
   type IconStyle,
+  type ThemePreference,
 } from "../store";
-import { Button, Dialog, Icon, MOTION_CLASSES, Separator } from "../ui";
+import {
+  ACCENT_PRESETS,
+  Button,
+  Dialog,
+  Icon,
+  MOTION_CLASSES,
+  Separator,
+  type IconName,
+} from "../ui";
+
+const APPEARANCE_OPTIONS: {
+  id: ThemePreference;
+  label: string;
+  a11y: string;
+  icon: IconName;
+}[] = [
+  { id: "system", label: "System", a11y: "System theme", icon: "monitor" },
+  { id: "light", label: "Light", a11y: "Light theme", icon: "sun" },
+  { id: "dark", label: "Dark", a11y: "Dark theme", icon: "moon" },
+  { id: "dark-gray", label: "Dark Gray", a11y: "Dark Gray theme", icon: "contrast" },
+];
 
 function OptionChip(props: {
   label: string;
@@ -51,7 +75,7 @@ export function SettingsDialog() {
         if (!open) closeSettings();
       }}
       title="Settings"
-      description="Customize file icons, appearance, and browsing preferences."
+      description="Customize file icons, theme, accent color, and browsing preferences."
       footer={<Button label="Done" variant="primary" size="md" onPress={closeSettings} />}
     >
       <View class="gap-4">
@@ -79,40 +103,85 @@ export function SettingsDialog() {
 
         <Separator class="my-0" />
 
-        {/* Appearance */}
+        {/* Appearance: System / Light / Dark / Dark Gray */}
         <View class="gap-2">
           <Text class="text-sm font-medium text-foreground">Appearance</Text>
-          <View class="flex-row gap-2">
-            <BaseButton
-              selected={!isDark()}
-              accessibilityLabel="Light theme"
-              onPress={() => setThemePreference("light")}
-              class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                !isDark()
-                  ? "border-primary bg-accent"
-                  : "border-border bg-card hover:bg-muted"
-              } ${MOTION_CLASSES.hoverWash}`}
-            >
-              <Icon name="sun" size={14} tone={!isDark() ? "primary" : "muted"} />
-              <Text class={`text-xs ${!isDark() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
-                Light
-              </Text>
-            </BaseButton>
-            <BaseButton
-              selected={isDark()}
-              accessibilityLabel="Dark theme"
-              onPress={() => setThemePreference("dark")}
-              class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                isDark()
-                  ? "border-primary bg-accent"
-                  : "border-border bg-card hover:bg-muted"
-              } ${MOTION_CLASSES.hoverWash}`}
-            >
-              <Icon name="moon" size={14} tone={isDark() ? "primary" : "muted"} />
-              <Text class={`text-xs ${isDark() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
-                Dark
-              </Text>
-            </BaseButton>
+          <View class="flex-row gap-1.5">
+            <Each of={APPEARANCE_OPTIONS} key={(opt) => opt.id}>
+              {(opt) => {
+                const selected = () => themePref() === opt().id;
+                return (
+                  <BaseButton
+                    selected={selected()}
+                    accessibilityLabel={opt().a11y}
+                    onPress={() => setThemePreference(opt().id)}
+                    class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
+                      selected()
+                        ? "border-primary bg-accent"
+                        : "border-border bg-card hover:bg-muted"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Icon
+                      name={opt().icon}
+                      size={13}
+                      tone={selected() ? "primary" : "muted"}
+                    />
+                    <Text
+                      class={`truncate text-xs ${
+                        selected() ? "font-semibold text-foreground" : "text-muted-foreground"
+                      }`}
+                    >
+                      {opt().label}
+                    </Text>
+                  </BaseButton>
+                );
+              }}
+            </Each>
+          </View>
+        </View>
+
+        <Separator class="my-0" />
+
+        {/* Accent Color */}
+        <View class="gap-2">
+          <Text class="text-sm font-medium text-foreground">Accent color</Text>
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={ACCENT_PRESETS} key={(p) => p.id}>
+              {(preset) => {
+                const selected = () => accentColor() === preset().id;
+                return (
+                  <BaseButton
+                    selected={selected()}
+                    accessibilityLabel={`${preset().label} accent`}
+                    onPress={() => setAccentColor(preset().id)}
+                    class={`h-8 min-w-[31%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-2.5 focus-visible:outline-2 focus-visible:outline-ring ${
+                      selected()
+                        ? "border-primary bg-accent"
+                        : "border-border bg-card hover:bg-muted"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <View
+                      class="size-3.5 shrink-0 rounded-full border border-border/60"
+                      style={{
+                        backgroundColor: isDark()
+                          ? preset().swatchDark
+                          : preset().swatchLight,
+                      }}
+                    />
+                    <Text
+                      class={`flex-1 truncate text-xs ${
+                        selected() ? "font-semibold text-foreground" : "text-muted-foreground"
+                      }`}
+                    >
+                      {preset().label}
+                    </Text>
+                    <If when={selected()}>
+                      <Icon name="check" size={12} tone="primary" />
+                    </If>
+                  </BaseButton>
+                );
+              }}
+            </Each>
           </View>
         </View>
 

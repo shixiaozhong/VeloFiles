@@ -1,10 +1,17 @@
 // Persistent user preferences & UI layout toggles backed by NSH Storage.
-import { batch, setColorScheme, signal, Storage } from "nsh";
+import { batch, setColorScheme, setTheme, signal, Storage } from "nsh";
 import type { SortDir, SortKey } from "../format";
+import {
+  buildExplorerTheme,
+  isAccentColor,
+  isThemePreference,
+  type AccentColor,
+  type ThemePreference,
+} from "../ui";
 
 export type ViewMode = "details" | "grid" | "columns";
 export type IconStyle = "lucide" | "system";
-export type ThemePreference = "system" | "light" | "dark";
+export type { AccentColor, ThemePreference };
 
 const PREFS_KEY = "explorer.prefs.v1";
 
@@ -18,6 +25,7 @@ interface SavedPrefs {
   sidebarWidth?: number;
   detailsWidth?: number;
   theme?: ThemePreference;
+  accentColor?: AccentColor;
 }
 
 const _viewMode = signal<ViewMode>("details");
@@ -31,6 +39,12 @@ const _detailsOpen = signal(false);
 const _sidebarWidth = signal(224);
 const _detailsWidth = signal(268);
 const _themePref = signal<ThemePreference>("system");
+const _accentColor = signal<AccentColor>("blue");
+
+function applyAppearance(pref: ThemePreference, accent: AccentColor) {
+  setTheme(buildExplorerTheme(pref, accent));
+  setColorScheme(pref === "dark-gray" ? "dark" : pref);
+}
 
 function persistPrefs() {
   const payload: SavedPrefs = {
@@ -43,6 +57,7 @@ function persistPrefs() {
     sidebarWidth: _sidebarWidth(),
     detailsWidth: _detailsWidth(),
     theme: _themePref(),
+    accentColor: _accentColor(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -74,11 +89,16 @@ void Storage.getItem(PREFS_KEY)
       if (typeof saved.detailsWidth === "number" && saved.detailsWidth >= 200 && saved.detailsWidth <= 420) {
         _detailsWidth.set(saved.detailsWidth);
       }
-      if (saved.theme === "light" || saved.theme === "dark" || saved.theme === "system") {
+      if (isThemePreference(saved.theme)) {
         _themePref.set(saved.theme);
-        if (saved.theme !== "system") setColorScheme(saved.theme);
+      }
+      if (isAccentColor(saved.accentColor)) {
+        _accentColor.set(saved.accentColor);
       }
     });
+    if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
+      applyAppearance(_themePref(), _accentColor());
+    }
   })
   .catch(() => {});
 
@@ -93,6 +113,7 @@ export const detailsOpen = () => _detailsOpen();
 export const sidebarWidth = () => _sidebarWidth();
 export const detailsWidth = () => _detailsWidth();
 export const themePref = () => _themePref();
+export const accentColor = () => _accentColor();
 
 export function setViewMode(mode: ViewMode) {
   _viewMode.set(mode);
@@ -128,7 +149,13 @@ export function setIconStyle(style: IconStyle) {
 
 export function setThemePreference(pref: ThemePreference) {
   _themePref.set(pref);
-  setColorScheme(pref);
+  applyAppearance(pref, _accentColor());
+  persistPrefs();
+}
+
+export function setAccentColor(accent: AccentColor) {
+  _accentColor.set(accent);
+  applyAppearance(_themePref(), accent);
   persistPrefs();
 }
 

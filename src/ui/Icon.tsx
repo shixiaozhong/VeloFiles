@@ -14,6 +14,7 @@ import {
   ClipboardPaste,
   Columns2,
   Columns3,
+  Contrast,
   Copy,
   Database,
   Download,
@@ -105,6 +106,7 @@ export type IconName =
   | "panel-right"
   | "sun"
   | "moon"
+  | "contrast"
   | "folder"
   | "file"
   | "file-code"
@@ -182,6 +184,7 @@ const ICONS: Record<IconName, string> = {
   "panel-right": PanelRight,
   sun: Sun,
   moon: Moon,
+  contrast: Contrast,
   folder: Folder,
   file: File,
   "file-code": FileCode,
