@@ -77,18 +77,28 @@ fn probe_and_sync_service(eng: &SearchEngine) -> bool {
         return false;
     };
 
-    let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
-    // Release any redundant local fallback volumes once the background service is connected.
-    if guard.mode != "service" {
-        guard.volumes.clear();
+    let transitioned_to_service = {
+        let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
+        let newly_attached = guard.mode != "service";
+        if newly_attached {
+            guard.volumes.clear();
+        }
+        guard.mode = "service".to_owned();
+        guard.state = state;
+        guard.service_indexed_files = indexed_files;
+        guard.service_volumes = indexed_volumes;
+        guard.scan_ms = scan_ms;
+        guard.usn_watching = usn_watching;
+        guard.error = error;
+        newly_attached
+    };
+    if transitioned_to_service {
+        let epoch = eng.generation.load(Ordering::Acquire);
+        let gen_arc = Arc::clone(&eng.generation);
+        let _ = std::thread::Builder::new()
+            .name("nsh-service-heartbeat".to_owned())
+            .spawn(move || run_service_heartbeat_loop(gen_arc, epoch));
     }
-    guard.mode = "service".to_owned();
-    guard.state = state;
-    guard.service_indexed_files = indexed_files;
-    guard.service_volumes = indexed_volumes;
-    guard.scan_ms = scan_ms;
-    guard.usn_watching = usn_watching;
-    guard.error = error;
     true
 }
 
@@ -197,15 +207,19 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                 if generation.load(Ordering::Acquire) != epoch {
                     return;
                 }
-                let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
-                guard.volumes.clear();
-                guard.mode = "service".to_owned();
-                guard.state = state;
-                guard.service_indexed_files = indexed_files;
-                guard.service_volumes = indexed_volumes;
-                guard.scan_ms = scan_ms;
-                guard.usn_watching = usn_watching;
-                guard.error = error;
+                {
+                    let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
+                    guard.volumes.clear();
+                    guard.mode = "service".to_owned();
+                    guard.state = state;
+                    guard.service_indexed_files = indexed_files;
+                    guard.service_volumes = indexed_volumes;
+                    guard.scan_ms = scan_ms;
+                    guard.usn_watching = usn_watching;
+                    guard.error = error;
+                }
+                // Keep the on-demand background service awake while this UI process is running.
+                run_service_heartbeat_loop(generation, epoch);
                 return;
             }
 
@@ -328,6 +342,19 @@ pub fn hydrate_mru(entries: Vec<MruEntry>) {
         if !key.is_empty() && e.count > 0 {
             let slot = guard.mru.entry(key).or_insert(0);
             *slot = (*slot).max(e.count);
+        }
+    }
+}
+
+fn run_service_heartbeat_loop(generation: Arc<AtomicU64>, my_gen: u64) {
+    loop {
+        std::thread::sleep(Duration::from_secs(4));
+        if generation.load(Ordering::Acquire) != my_gen {
+            break;
+        }
+        if service_ipc::send_request(&PipeRequest::Heartbeat).is_err() {
+            // Service stopped or uninstalled; stop heartbeating until next start_index.
+            break;
         }
     }
 }

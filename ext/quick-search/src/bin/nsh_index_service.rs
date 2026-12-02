@@ -49,12 +49,25 @@ mod service_app {
         SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
         SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
     };
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     use windows::core::{PCWSTR, PWSTR};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    /// Release the in-memory index back to ~3-5 MB standby after 12s with no UI heartbeat.
+    const IDLE_STANDBY_MS: u64 = 12_000;
 
     static STOP_FLAG: AtomicBool = AtomicBool::new(false);
     static STATUS_HANDLE: std::sync::Mutex<Option<isize>> = std::sync::Mutex::new(None);
+
+    fn monotonic_ms(boot: Instant) -> u64 {
+        boot.elapsed().as_millis() as u64
+    }
+
+    fn trim_working_set() {
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
 
     struct ServiceCorpus {
         state: String,
@@ -67,7 +80,7 @@ mod service_app {
     impl Default for ServiceCorpus {
         fn default() -> Self {
             Self {
-                state: "indexing".to_owned(),
+                state: "standby".to_owned(),
                 volumes: Vec::new(),
                 scan_ms: 0.0,
                 usn_watching: false,
@@ -79,6 +92,8 @@ mod service_app {
     struct SharedService {
         corpus: Arc<RwLock<ServiceCorpus>>,
         epoch: Arc<AtomicU64>,
+        boot: Instant,
+        last_activity_ms: Arc<AtomicU64>,
     }
 
     impl SharedService {
@@ -86,7 +101,41 @@ mod service_app {
             Self {
                 corpus: Arc::new(RwLock::new(ServiceCorpus::default())),
                 epoch: Arc::new(AtomicU64::new(0)),
+                boot: Instant::now(),
+                last_activity_ms: Arc::new(AtomicU64::new(0)),
             }
+        }
+
+        fn touch_activity(&self) {
+            self.last_activity_ms
+                .store(monotonic_ms(self.boot), Ordering::Release);
+        }
+
+        fn wake_if_standby(&self) {
+            self.touch_activity();
+            let needs_wake = {
+                let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
+                guard.state == "standby"
+            };
+            if needs_wake {
+                self.trigger_scan(Vec::new());
+            }
+        }
+
+        fn enter_standby(&self) {
+            self.epoch.fetch_add(1, Ordering::AcqRel);
+            {
+                let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
+                if guard.state == "standby" && guard.volumes.is_empty() {
+                    return;
+                }
+                guard.volumes = Vec::new();
+                guard.state = "standby".to_owned();
+                guard.scan_ms = 0.0;
+                guard.usn_watching = false;
+                guard.error = None;
+            }
+            trim_working_set();
         }
 
         fn trigger_scan(&self, include_drives: Vec<String>) {
@@ -100,6 +149,8 @@ mod service_app {
 
             let corpus = Arc::clone(&self.corpus);
             let epoch = Arc::clone(&self.epoch);
+            let boot = self.boot;
+            let last_activity_ms = Arc::clone(&self.last_activity_ms);
 
             let _ = std::thread::Builder::new()
                 .name("svc-mft-scanner".to_owned())
@@ -153,6 +204,7 @@ mod service_app {
                             Some(errs.join("; "))
                         };
                     }
+                    last_activity_ms.store(monotonic_ms(boot), Ordering::Release);
 
                     // Spawn live ReadDirectoryChangesW watchers for non-NTFS fixed drives (e.g. ReFS Dev Drive).
                     for root in non_ntfs_roots {
@@ -209,7 +261,14 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest) -> PipeResponse {
             match req {
+                PipeRequest::Heartbeat => {
+                    self.wake_if_standby();
+                    PipeResponse::Ack {
+                        message: "ok".to_owned(),
+                    }
+                }
                 PipeRequest::Status => {
+                    self.wake_if_standby();
                     let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
                     let indexed_files: u32 = guard
                         .volumes
@@ -227,6 +286,7 @@ mod service_app {
                     }
                 }
                 PipeRequest::Rebuild { include_drives } => {
+                    self.touch_activity();
                     self.trigger_scan(include_drives);
                     PipeResponse::Ack {
                         message: "Rebuild triggered".to_owned(),
@@ -238,6 +298,7 @@ mod service_app {
                     current_dir,
                     limit,
                 } => {
+                    self.wake_if_standby();
                     let started = Instant::now();
                     let parsed = parse_query(&query, &scope);
                     let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
@@ -383,10 +444,43 @@ mod service_app {
         Ok(())
     }
 
-    /// Runs the Named Pipe server + NTFS MFT indexer until `STOP_FLAG` is set.
+    /// Runs the Named Pipe server + on-demand NTFS/ReFS indexer until `STOP_FLAG` is set.
+    ///
+    /// Starts in low-memory `"standby"` (~3-5 MB), wakes automatically when VeloFiles connects,
+    /// and releases all index memory back to standby 12s after the last UI heartbeat.
     pub fn run_server_loop() {
         let svc = Arc::new(SharedService::new());
-        svc.trigger_scan(Vec::new());
+        trim_working_set();
+
+        // Idle watchdog: releases index memory shortly after VeloFiles exits.
+        {
+            let svc_watch = Arc::clone(&svc);
+            let _ = std::thread::Builder::new()
+                .name("svc-idle-watchdog".to_owned())
+                .spawn(move || {
+                    while !STOP_FLAG.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_secs(3));
+                        if STOP_FLAG.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let is_active = {
+                            let guard = svc_watch
+                                .corpus
+                                .read()
+                                .unwrap_or_else(|e| e.into_inner());
+                            guard.state != "standby"
+                        };
+                        if !is_active {
+                            continue;
+                        }
+                        let now = monotonic_ms(svc_watch.boot);
+                        let last = svc_watch.last_activity_ms.load(Ordering::Acquire);
+                        if now.saturating_sub(last) >= IDLE_STANDBY_MS {
+                            svc_watch.enter_standby();
+                        }
+                    }
+                });
+        }
 
         let pipe_w = to_wide(PIPE_NAME);
         // Allow Authenticated Users (normal non-elevated desktop user) Read+Write,

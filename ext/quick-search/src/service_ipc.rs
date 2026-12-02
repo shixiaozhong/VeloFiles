@@ -16,6 +16,7 @@ pub const SERVICE_DISPLAY_NAME: &str = "NSH File Explorer Index Service";
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PipeRequest {
     Status,
+    Heartbeat,
     Rebuild {
         #[serde(default)]
         include_drives: Vec<String>,
