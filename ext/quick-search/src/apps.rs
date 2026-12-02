@@ -10,7 +10,6 @@ use crate::pinyin_util::{pinyin_full, pinyin_initials};
 #[derive(Debug, Clone)]
 pub struct AppRecord {
     pub name: Box<str>,
-    pub name_lower: Box<str>,
     pub keywords_lower: Box<str>,
     pub pinyin_init: Option<Box<str>>,
     pub pinyin_all: Option<Box<str>>,
@@ -85,7 +84,6 @@ fn make_app_record(
     };
     AppRecord {
         name: name.into(),
-        name_lower: name.to_lowercase().into_boxed_str(),
         keywords_lower: keywords.to_lowercase().into_boxed_str(),
         pinyin_init: pinyin_initials(&combined_for_pinyin),
         pinyin_all: pinyin_full(&combined_for_pinyin),

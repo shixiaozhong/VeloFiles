@@ -104,5 +104,6 @@ fn scan_single_root(root: &Path) -> VolumeIndex {
         }
     }
 
+    vol.shrink_to_fit();
     vol
 }

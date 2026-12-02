@@ -214,7 +214,7 @@ mod service_app {
                     let indexed_files: u32 = guard
                         .volumes
                         .iter()
-                        .map(|v| v.entries.iter().filter(|e| !e.deleted).count() as u32)
+                        .map(|v| v.live_count)
                         .sum();
                     let indexed_volumes = guard.volumes.iter().map(|v| v.root.clone()).collect();
                     PipeResponse::Status {
@@ -244,7 +244,7 @@ mod service_app {
                     let total_indexed: u32 = guard
                         .volumes
                         .iter()
-                        .map(|v| v.entries.iter().filter(|e| !e.deleted).count() as u32)
+                        .map(|v| v.live_count)
                         .sum();
                     let empty_mru: HashMap<String, u32> = HashMap::new();
                     let hits = search_volumes_raw(

@@ -11,7 +11,8 @@ use crate::apps::{self, AppRecord};
 use crate::elevation;
 use crate::fallback;
 use crate::matcher::{
-    ParsedQuery, QueryScope, ext_from_lower_name, matches_ext_filter, parse_query, score_candidate,
+    ParsedQuery, QueryScope, ext_from_name, find_ci, matches_ext_filter, parse_query,
+    score_candidate,
 };
 use crate::ntfs;
 use crate::service_ipc::{self, PipeRequest, PipeResponse};
@@ -123,11 +124,7 @@ pub fn status() -> IndexStatus {
     let (indexed_files, indexed_volumes) = if guard.mode == "service" {
         (guard.service_indexed_files, guard.service_volumes.clone())
     } else {
-        let count: u32 = guard
-            .volumes
-            .iter()
-            .map(|v| v.entries.iter().filter(|e| !e.deleted).count() as u32)
-            .sum();
+        let count: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
         let vols = guard.volumes.iter().map(|v| v.root.clone()).collect();
         (count, vols)
     };
@@ -394,11 +391,7 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
         if guard.mode == "service" {
             guard.service_indexed_files
         } else {
-            guard
-                .volumes
-                .iter()
-                .map(|v| v.entries.iter().filter(|e| !e.deleted).count() as u32)
-                .sum()
+            guard.volumes.iter().map(|v| v.live_count).sum()
         }
     };
 
@@ -501,7 +494,6 @@ fn search_apps(
         } else {
             let Some(s) = score_candidate(
                 &app.name,
-                &app.name_lower,
                 &app.keywords_lower,
                 app.pinyin_init.as_deref(),
                 app.pinyin_all.as_deref(),
@@ -660,17 +652,19 @@ fn scan_volume_slice(
 
     for (offset, rec) in vol.entries[start..end].iter().enumerate() {
         let idx = start + offset;
-        if rec.deleted {
+        if rec.is_deleted() {
             continue;
         }
-        if only_folders && !rec.is_dir {
+        let is_dir = rec.is_dir();
+        if only_folders && !is_dir {
             continue;
         }
-        if only_files && rec.is_dir {
+        if only_files && is_dir {
             continue;
         }
 
-        let ext = ext_from_lower_name(&rec.name_lower, rec.is_dir);
+        let name = vol.record_name(rec);
+        let ext = ext_from_name(name, is_dir);
         if !matches_ext_filter(ext, &parsed.ext_filters) {
             continue;
         }
@@ -682,22 +676,16 @@ fn scan_volume_slice(
                 .last()
                 .and_then(|t| t.rsplit(['\\', '/']).next())
                 .unwrap_or("");
-            if !last_tok.is_empty() && !rec.name_lower.contains(last_tok) {
+            if !last_tok.is_empty() && find_ci(name, last_tok).is_none() {
                 continue;
             }
             500
         } else {
-            let Some(s) = score_candidate(
-                &rec.name,
-                &rec.name_lower,
-                "",
-                rec.pinyin_init.as_deref(),
-                None,
-                &parsed.tokens,
-            ) else {
+            let pinyin = vol.record_pinyin(idx, rec);
+            let Some(s) = score_candidate(name, "", pinyin, None, &parsed.tokens) else {
                 continue;
             };
-            s + if rec.is_dir { 25 } else { 0 }
+            s + if is_dir { 25 } else { 0 }
         };
 
         if heap.len() < candidate_cap {
@@ -741,18 +729,20 @@ fn scan_volume_slice(
             }
         }
 
-        let ext = ext_from_lower_name(&rec.name_lower, rec.is_dir).to_owned();
+        let is_dir = rec.is_dir();
+        let name = vol.record_name(rec);
+        let ext = ext_from_name(name, is_dir).to_ascii_lowercase();
         let rank_adj = VolumeIndex::path_rank_adjustment(&full_path);
         let usage = mru_boost(mru, &full_path);
 
         hits.push(SearchHit {
             id: full_path.clone(),
-            kind: if rec.is_dir {
+            kind: if is_dir {
                 "folder".to_owned()
             } else {
                 "file".to_owned()
             },
-            name: rec.name.to_string(),
+            name: name.to_owned(),
             path: full_path,
             parent_dir,
             extension: ext,

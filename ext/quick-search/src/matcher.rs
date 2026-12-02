@@ -1,4 +1,5 @@
-//! Query parser and ultra-fast multi-token fuzzy, acronym, substring, and Chinese pinyin matcher.
+//! Query parser and ultra-fast zero-allocation multi-token fuzzy, acronym, substring,
+//! and Chinese pinyin matcher operating directly on arena-borrowed `&str` filenames.
 
 use crate::calc;
 
@@ -99,34 +100,99 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-/// Returns `true` when `ext_lower` passes the active extension filters (if any).
+/// Returns `true` when `ext` passes the active extension filters (case-insensitive, zero alloc).
 #[inline]
-pub fn matches_ext_filter(ext_lower: &str, filters: &[String]) -> bool {
+pub fn matches_ext_filter(ext: &str, filters: &[String]) -> bool {
     if filters.is_empty() {
         return true;
     }
-    filters.iter().any(|f| f == ext_lower)
+    filters.iter().any(|f| f.eq_ignore_ascii_case(ext))
 }
 
-/// Extracts lowercase extension slice from an already-lowercased filename without allocating.
+/// Extracts extension slice from a filename without allocating.
 #[inline]
-pub fn ext_from_lower_name(name_lower: &str, is_dir: bool) -> &str {
+pub fn ext_from_name(name: &str, is_dir: bool) -> &str {
     if is_dir {
         return "";
     }
-    match name_lower.rfind('.') {
-        Some(dot) if dot > 0 && dot + 1 < name_lower.len() => &name_lower[dot + 1..],
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && dot + 1 < name.len() => &name[dot + 1..],
         _ => "",
     }
 }
 
-/// Scores a single candidate name (plus optional keywords and precomputed pinyin) against all query tokens.
+/// Zero-allocation case-insensitive substring finder.
+///
+/// `tok` MUST already be lowercased.
+#[inline]
+pub fn find_ci(haystack: &str, tok: &str) -> Option<usize> {
+    if tok.is_empty() {
+        return Some(0);
+    }
+    if tok.len() > haystack.len() {
+        return None;
+    }
+    if tok.is_ascii() {
+        let h = haystack.as_bytes();
+        let t = tok.as_bytes();
+        let first_lo = t[0];
+        let first_hi = first_lo.to_ascii_uppercase();
+        let limit = h.len() - t.len();
+        let mut i = 0;
+        while i <= limit {
+            let b = h[i];
+            if b == first_lo || b == first_hi {
+                if h[i..i + t.len()].eq_ignore_ascii_case(t) {
+                    return Some(i);
+                }
+            }
+            i += 1;
+        }
+        None
+    } else {
+        // Direct UTF-8 match covers 100% of CJK/Chinese with zero allocation.
+        if let Some(pos) = haystack.find(tok) {
+            return Some(pos);
+        }
+        // Fallback only for non-ASCII Latin letters with case differences (e.g. accented chars).
+        if !haystack.is_ascii() {
+            return haystack.to_lowercase().find(tok);
+        }
+        None
+    }
+}
+
+#[inline]
+fn starts_with_ci(haystack: &str, tok: &str) -> bool {
+    if tok.len() > haystack.len() {
+        return false;
+    }
+    if tok.is_ascii() {
+        haystack.as_bytes()[..tok.len()].eq_ignore_ascii_case(tok.as_bytes())
+    } else {
+        haystack.starts_with(tok)
+    }
+}
+
+#[inline]
+fn eq_ci(haystack: &str, tok: &str) -> bool {
+    if haystack.len() != tok.len() {
+        return false;
+    }
+    if tok.is_ascii() {
+        haystack.eq_ignore_ascii_case(tok)
+    } else {
+        haystack == tok
+    }
+}
+
+/// Scores a single candidate filename (plus optional keywords and precomputed pinyin)
+/// against all lowercased query tokens with zero heap allocations on the hot path.
 ///
 /// Returns `None` if any token fails to match.
 #[inline]
 pub fn score_candidate(
     name: &str,
-    name_lower: &str,
     keywords_lower: &str,
     pinyin_init: Option<&str>,
     pinyin_all: Option<&str>,
@@ -138,14 +204,7 @@ pub fn score_candidate(
 
     let mut total = 0i32;
     for tok in tokens {
-        let s = score_single_token(
-            name,
-            name_lower,
-            keywords_lower,
-            pinyin_init,
-            pinyin_all,
-            tok,
-        )?;
+        let s = score_single_token(name, keywords_lower, pinyin_init, pinyin_all, tok)?;
         total += s;
     }
 
@@ -157,34 +216,29 @@ pub fn score_candidate(
 #[inline]
 fn score_single_token(
     name: &str,
-    name_lower: &str,
     keywords_lower: &str,
     pinyin_init: Option<&str>,
     pinyin_all: Option<&str>,
     tok: &str,
 ) -> Option<i32> {
     // 1. Exact filename or exact stem match
-    if name_lower == tok {
+    if eq_ci(name, tok) {
         return Some(1000);
     }
-    if let Some(dot) = name_lower.rfind('.') {
-        if dot > 0 && &name_lower[..dot] == tok {
+    if let Some(dot) = name.rfind('.') {
+        if dot > 0 && eq_ci(&name[..dot], tok) {
             return Some(960);
         }
     }
 
     // 2. Prefix match on filename
-    if name_lower.starts_with(tok) {
+    if starts_with_ci(name, tok) {
         return Some(820);
     }
 
     // 3. Contiguous substring match on filename (bonus if at word boundary)
-    if let Some(pos) = name_lower.find(tok) {
-        let boundary_bonus = if is_word_boundary(name_lower, pos) {
-            110
-        } else {
-            0
-        };
+    if let Some(pos) = find_ci(name, tok) {
+        let boundary_bonus = if is_word_boundary(name, pos) { 110 } else { 0 };
         let pos_penalty = (pos.min(40) as i32) * 3;
         return Some(620 + boundary_bonus - pos_penalty);
     }
@@ -221,7 +275,7 @@ fn score_single_token(
     // Skip scattered subsequence when the user typed an explicit filename with extension (contains `.`)
     // so queries like "Plater.cpp" do not match unrelated names like "StripDuplicateBenchmark.cpp".
     if tok.is_ascii() && !tok.contains('.') && tok.len() >= 2 && tok.len() <= 16 {
-        if let Some(score) = match_acronym_or_subseq(name, name_lower, tok) {
+        if let Some(score) = match_acronym_or_subseq(name, tok) {
             return Some(score);
         }
     }
@@ -240,17 +294,16 @@ fn is_word_boundary(s: &str, byte_idx: usize) -> bool {
     )
 }
 
-/// Fast ASCII CamelCase / word-initial acronym matcher (e.g. `"qlm"` -> `"QuickLookModal.tsx"`,
-/// `"vsc"` -> `"Visual Studio Code"`).
+/// Fast zero-allocation ASCII CamelCase / word-initial acronym matcher
+/// (e.g. `"qlm"` -> `"QuickLookModal.tsx"`, `"vs"` -> `"Visual Studio"`).
 ///
 /// Only matches word/CamelCase boundary initials (or tight consecutive runs starting at a boundary)
 /// so ordinary words like `"preset"` do not falsely match unrelated phrases like
 /// `"Strawberry Perl Release Notes"`.
-fn match_acronym_or_subseq(name: &str, name_lower: &str, tok: &str) -> Option<i32> {
+fn match_acronym_or_subseq(name: &str, tok: &str) -> Option<i32> {
     let t_bytes = tok.as_bytes();
-    let n_bytes = name_lower.as_bytes();
     let orig_bytes = name.as_bytes();
-    if t_bytes.len() > n_bytes.len() {
+    if t_bytes.len() > orig_bytes.len() {
         return None;
     }
 
@@ -260,18 +313,16 @@ fn match_acronym_or_subseq(name: &str, name_lower: &str, tok: &str) -> Option<i3
     let mut boundary_hits = 0usize;
     let mut adjacent_hits = 0usize;
 
-    for (ni, &nb) in n_bytes.iter().enumerate() {
-        if nb != t_bytes[ti] {
+    for (ni, &ob) in orig_bytes.iter().enumerate() {
+        if ob.to_ascii_lowercase() != t_bytes[ti] {
             continue;
         }
         let is_boundary = ni == 0
             || matches!(
-                n_bytes[ni - 1],
+                orig_bytes[ni - 1],
                 b' ' | b'_' | b'-' | b'.' | b'(' | b'['
             )
-            || (ni < orig_bytes.len()
-                && orig_bytes[ni].is_ascii_uppercase()
-                && !orig_bytes[ni - 1].is_ascii_uppercase());
+            || (ob.is_ascii_uppercase() && !orig_bytes[ni - 1].is_ascii_uppercase());
 
         let is_adjacent = prev_match.is_some_and(|p| ni == p + 1);
 
@@ -300,13 +351,13 @@ fn match_acronym_or_subseq(name: &str, name_lower: &str, tok: &str) -> Option<i3
         if ti == t_bytes.len() {
             // Leading full word-initial acronym (e.g. "vs" -> "Visual Studio", "bs" -> "Bambu Studio")
             // outranks a late trailing substring like "Developer PowerShell for VS".
+            let starts_at_zero =
+                orig_bytes.first().map(|b| b.to_ascii_lowercase()) == t_bytes.first().copied();
             if boundary_hits == t_bytes.len() {
-                let starts_at_zero = n_bytes.first() == t_bytes.first();
                 let bonus = if starts_at_zero { 300 } else { 180 };
                 return Some((score + bonus).max(120));
             }
             if boundary_hits >= 2 && (boundary_hits + adjacent_hits) >= t_bytes.len() {
-                let starts_at_zero = n_bytes.first() == t_bytes.first();
                 let bonus = if starts_at_zero { 120 } else { 0 };
                 return Some((score + bonus).max(100));
             }

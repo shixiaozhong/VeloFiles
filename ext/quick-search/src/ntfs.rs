@@ -235,11 +235,13 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
     let extra: usize = batches.iter().map(|b| b.len()).sum();
     vol.entries.reserve(extra);
     vol.frn_to_idx.reserve(extra);
+    vol.name_arena.reserve(extra.saturating_mul(20));
     for batch in batches {
         for (frn, parent_frn, name, is_dir) in batch {
             vol.upsert(frn, parent_frn, name, is_dir);
         }
     }
+    vol.shrink_to_fit();
 
     vol
 }
@@ -412,6 +414,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
         vol.dirs.reserve(32_768);
         vol.entries.reserve(262_144);
         vol.frn_to_idx.reserve(262_144);
+        vol.name_arena.reserve(6 * 1024 * 1024);
 
         if has_journal {
             vol.journal_id = journal.UsnJournalID;
@@ -493,6 +496,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
             let _ = CloseHandle(handle);
         }
 
+        vol.shrink_to_fit();
         Ok(vol)
     }
     #[cfg(not(windows))]

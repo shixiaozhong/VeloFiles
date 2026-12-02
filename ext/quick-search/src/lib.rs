@@ -165,7 +165,6 @@ mod tests {
     fn matches_acronyms_and_chinese_pinyin() {
         let qlm = score_candidate(
             "QuickLookModal.tsx",
-            "quicklookmodal.tsx",
             "",
             None,
             None,
@@ -176,7 +175,6 @@ mod tests {
         // Filename with dot should not loosely subsequence-match unrelated files.
         let noisy = score_candidate(
             "StripDuplicateBenchmark.cpp",
-            "stripduplicatebenchmark.cpp",
             "",
             None,
             None,
@@ -187,7 +185,6 @@ mod tests {
         // Ordinary word should not match scattered letters across unrelated words.
         let scattered = score_candidate(
             "Strawberry Perl Release Notes",
-            "strawberry perl release notes",
             "",
             None,
             None,
@@ -199,7 +196,6 @@ mod tests {
         for alias in ["vcode", "vscode", "vsc", "code"] {
             let hit = score_candidate(
                 "Visual Studio Code",
-                "visual studio code",
                 "",
                 None,
                 None,
@@ -210,18 +206,10 @@ mod tests {
 
         // Leading acronym ("vs" -> "Visual Studio") should outrank late trailing substring
         // ("Developer PowerShell for VS").
-        let vs_main = score_candidate(
-            "Visual Studio",
-            "visual studio",
-            "",
-            None,
-            None,
-            &["vs".to_owned()],
-        )
-        .expect("Visual Studio should match vs");
+        let vs_main = score_candidate("Visual Studio", "", None, None, &["vs".to_owned()])
+            .expect("Visual Studio should match vs");
         let vs_shell = score_candidate(
             "Developer PowerShell for VS",
-            "developer powershell for vs",
             "",
             None,
             None,
@@ -237,7 +225,6 @@ mod tests {
 
         let py_hit = score_candidate(
             "展会模型.stl",
-            "展会模型.stl",
             "",
             init.as_deref(),
             full.as_deref(),
@@ -248,18 +235,25 @@ mod tests {
 
     #[test]
     fn reconstructs_volume_paths_and_handles_deletes() {
+        use crate::volume::{DirNode, FileRecord};
+        // Guard against struct size regressions on 2M+ entry corpora.
+        assert_eq!(std::mem::size_of::<FileRecord>(), 16);
+        assert_eq!(std::mem::size_of::<DirNode>(), 16);
+
         let mut vol = VolumeIndex::new("F:\\".to_owned());
         vol.upsert(100, NTFS_ROOT_FRN, "repos".to_owned(), true);
         vol.upsert(101, 100, "nsh-file-explorer".to_owned(), true);
         vol.upsert(102, 101, "App.tsx".to_owned(), false);
+        assert_eq!(vol.live_count, 3);
 
-        let rec = &vol.entries[2];
-        let (full, parent) = vol.resolve_paths(rec).expect("path should resolve");
+        let rec = vol.entries[2];
+        let (full, parent) = vol.resolve_paths(&rec).expect("path should resolve");
         assert_eq!(full, r"F:\repos\nsh-file-explorer\App.tsx");
         assert_eq!(parent, r"F:\repos\nsh-file-explorer");
 
         vol.remove(102);
-        assert!(vol.entries[2].deleted);
+        assert!(vol.entries[2].is_deleted());
+        assert_eq!(vol.live_count, 2);
     }
 
     #[test]
