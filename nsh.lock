@@ -40,6 +40,12 @@
       "version": "0.1.0",
       "path": "ext/os-shell",
       "module": "os-shell"
+    },
+    {
+      "name": "quick-search",
+      "version": "0.1.0",
+      "path": "ext/quick-search",
+      "module": "quick-search"
     }
   ]
 }

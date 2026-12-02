@@ -153,3 +153,46 @@ test("opens Properties via Alt+Enter and computes SHA-256 hash", async () => {
   await app.keyboard.press("escape");
   await app.waitFor("id:properties-dialog", { state: "gone" });
 });
+
+test("opens Quick Launcher, searches apps, evaluates math, runs commands, and closes", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.press("label:Quick Launcher");
+  await app.waitFor("id:quick-launcher-modal");
+
+  // Search built-in Windows app
+  await app.type("id:launcher-search-input", "a: calc");
+  await app.waitFor("Calculator");
+
+  // Inline calculator expression
+  await app.press("label:Clear launcher query");
+  await app.type("id:launcher-search-input", "= 12 * 8");
+  await app.waitFor("= 96");
+
+  // Explorer command palette mode
+  await app.press("label:Clear launcher query");
+  await app.type("id:launcher-search-input", "> dual");
+  await app.waitFor("Toggle Dual Pane");
+
+  await app.keyboard.press("escape");
+  await app.waitFor("id:quick-launcher-modal", { state: "gone" });
+});
+
+test("toggles Quick Launcher add-on off and on in Settings", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  await app.waitFor("label:Quick Launcher");
+
+  await app.press("label:Settings");
+  await app.waitFor("Quick Launcher & Search");
+  await app.press("label:Enable Quick Launcher and Search");
+  await app.press("role:button[Done]");
+  await app.waitFor("label:Quick Launcher", { state: "gone" });
+
+  await app.press("label:Settings");
+  await app.waitFor("Quick Launcher & Search");
+  await app.press("label:Enable Quick Launcher and Search");
+  await app.press("role:button[Done]");
+  await app.waitFor("label:Quick Launcher");
+});

@@ -268,6 +268,36 @@ export function navigate(nextPath: string, targetPane?: PaneId) {
   });
 }
 
+/** Navigates to `parentDir` and selects `targetPath` inside the active pane. */
+export function navigateAndSelect(parentDir: string, targetPath: string) {
+  const dir = parentDir.trim();
+  if (!dir) return;
+  const pane = activePane();
+  batch(() => {
+    _editingPath.set(false);
+    if (!isHomeView(dir)) {
+      _recentPaths.update((list) => [dir, ...list.filter((p) => p !== dir)].slice(0, 8));
+    }
+    updateActiveTab((tab) => {
+      const p = tab[pane];
+      const sameDir = p.path.toLowerCase() === dir.toLowerCase();
+      const history = sameDir ? p.history : [...p.history.slice(0, p.historyIndex + 1), dir];
+      return {
+        ...tab,
+        activePane: tab.dualPane ? pane : "left",
+        [pane]: {
+          ...p,
+          path: dir,
+          history,
+          historyIndex: sameDir ? p.historyIndex : history.length - 1,
+          selectedPaths: [targetPath],
+          searchQuery: "",
+        },
+      };
+    });
+  });
+}
+
 export function goBack() {
   if (!canGoBack()) return;
   updatePane(activePane(), (p) => {

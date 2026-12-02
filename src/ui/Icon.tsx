@@ -1,11 +1,13 @@
 // Official NSH vector icon wrapper over `nsh-icon` + `nsh-icon-lucide`.
 import { Icon as NshIcon } from "nsh-icon";
 import {
+  AppWindow,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
   BookOpen,
+  Calculator,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,8 +16,10 @@ import {
   ClipboardPaste,
   Columns2,
   Columns3,
+  Command,
   Contrast,
   Copy,
+  CornerDownLeft,
   Database,
   Download,
   Ellipsis,
@@ -39,12 +43,14 @@ import {
   FileVideo,
   Film,
   Folder,
+  FolderOpen,
   FolderPlus,
   GitBranch,
   HardDrive,
   House,
   Image as ImageIcon,
   Info,
+  Keyboard,
   LayoutGrid,
   List,
   Monitor,
@@ -60,10 +66,13 @@ import {
   Scissors,
   Search,
   Settings,
+  Shield,
+  Star,
   Sun,
   Terminal,
   Trash2,
   X,
+  Zap,
 } from "nsh-icon-lucide";
 
 export type IconName =
@@ -129,7 +138,16 @@ export type IconName =
   | "alert-circle"
   | "pin"
   | "pin-off"
-  | "settings";
+  | "settings"
+  | "zap"
+  | "calculator"
+  | "shield"
+  | "command"
+  | "corner-down-left"
+  | "app-window"
+  | "folder-open"
+  | "keyboard"
+  | "star";
 
 export type IconTone =
   | "default"
@@ -208,6 +226,15 @@ const ICONS: Record<IconName, string> = {
   pin: Pin,
   "pin-off": PinOff,
   settings: Settings,
+  zap: Zap,
+  calculator: Calculator,
+  shield: Shield,
+  command: Command,
+  "corner-down-left": CornerDownLeft,
+  "app-window": AppWindow,
+  "folder-open": FolderOpen,
+  keyboard: Keyboard,
+  star: Star,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {

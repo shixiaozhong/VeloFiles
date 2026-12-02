@@ -15,7 +15,9 @@ import {
   HOME_VIEW_PATH,
   isHomeView,
   navigate,
+  openLauncher,
   pathSegments,
+  quickSearchEnabled,
   refresh,
   searchQuery,
   setEditingPath,
@@ -184,6 +186,16 @@ export function AddressBar(props: {
       </View>
 
       <View class="flex-row items-center gap-0.5">
+        <If when={quickSearchEnabled()}>
+          <IconButton
+            icon="zap"
+            iconTone="primary"
+            accessibilityLabel="Quick Launcher"
+            tooltip="Quick Launcher & Search"
+            shortcut="Ctrl+K"
+            onPress={() => openLauncher("all")}
+          />
+        </If>
         <IconButton
           icon="columns-2"
           accessibilityLabel="Dual pane"

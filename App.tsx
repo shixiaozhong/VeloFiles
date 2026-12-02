@@ -8,6 +8,7 @@ import { DetailsPane } from "./src/components/DetailsPane";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
+import { QuickLauncherModal } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
@@ -18,6 +19,7 @@ import {
   activeTabId,
   clearSelection,
   closeDialog,
+  closeLauncher,
   closeProperties,
   closeQuickLook,
   closeSettings,
@@ -34,6 +36,7 @@ import {
   goForward,
   goUp,
   isHomeView,
+  launcherOpen,
   openEntry,
   openNewFolderDialog,
   openNewTab,
@@ -43,6 +46,7 @@ import {
   primarySelectedEntry,
   propertiesEntry,
   quickLookEntry,
+  quickSearchEnabled,
   refresh,
   searchQuery,
   selectAll,
@@ -55,6 +59,7 @@ import {
   sidebarWidth,
   stepQuickLook,
   toggleDualPane,
+  toggleLauncher,
   toggleQuickLook,
 } from "./src/store";
 
@@ -75,6 +80,12 @@ function App() {
       setTimeout(() => pathInput?.focus(), 0);
     },
     "mod+f": () => searchInput?.focus(),
+    "mod+k": () => {
+      if (quickSearchEnabled()) toggleLauncher();
+    },
+    "alt+space": () => {
+      if (quickSearchEnabled()) toggleLauncher();
+    },
     "mod+shift+n": () => openNewFolderDialog(),
     "alt+shift+p": () => toggleDualPane(),
   });
@@ -95,16 +106,26 @@ function App() {
         if (quickLookEntry()) stepQuickLook(1);
       },
       enter: () => {
-        if (activeDialog() || settingsOpen() || quickLookEntry() || propertiesEntry()) return;
+        if (
+          activeDialog() ||
+          settingsOpen() ||
+          quickLookEntry() ||
+          propertiesEntry() ||
+          launcherOpen()
+        ) {
+          return;
+        }
         const entry = primarySelectedEntry();
         if (entry) openEntry(entry);
       },
       "alt+enter": () => {
-        if (activeDialog() || settingsOpen() || quickLookEntry()) return;
+        if (activeDialog() || settingsOpen() || quickLookEntry() || launcherOpen()) return;
         openProperties();
       },
       escape: () => {
-        if (quickLookEntry()) {
+        if (launcherOpen()) {
+          closeLauncher();
+        } else if (quickLookEntry()) {
           closeQuickLook();
         } else if (propertiesEntry()) {
           closeProperties();
@@ -129,7 +150,7 @@ function App() {
   keymap.bind(
     "space",
     () => {
-      if (activeDialog() || settingsOpen()) return;
+      if (activeDialog() || settingsOpen() || launcherOpen()) return;
       if (quickLookEntry() || primarySelectedEntry()) {
         toggleQuickLook();
       }
@@ -213,6 +234,7 @@ function App() {
       <PropertiesDialog />
       <SettingsDialog />
       <QuickLookModal />
+      <QuickLauncherModal />
     </View>
   );
 }

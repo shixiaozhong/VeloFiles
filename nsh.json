@@ -89,6 +89,9 @@
     },
     "os-shell": {
       "path": "ext/os-shell"
+    },
+    "quick-search": {
+      "path": "ext/quick-search"
     }
   }
 }

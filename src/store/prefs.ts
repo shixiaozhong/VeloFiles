@@ -14,6 +14,7 @@ import {
 export type ViewMode = "details" | "grid" | "columns";
 export type IconStyle = "lucide" | "system";
 export type QuickAccessSyncMode = "off" | "auto";
+export type GlobalHotkeyCombo = "alt+space" | "ctrl+shift+space" | "ctrl+alt+space" | "alt+q";
 export type { AccentColor, ThemePreference };
 
 export interface FavoriteFolder {
@@ -40,6 +41,9 @@ interface SavedPrefs {
   quickGrid?: FavoriteFolder[];
   favorites?: FavoriteFolder[];
   quickAccessSyncMode?: QuickAccessSyncMode;
+  quickSearchEnabled?: boolean;
+  globalHotkeyEnabled?: boolean;
+  globalHotkeyCombo?: GlobalHotkeyCombo;
 }
 
 function defaultQuickGrid(): FavoriteFolder[] {
@@ -66,6 +70,9 @@ const _customFavorites = signal<FavoriteFolder[]>([]);
 const _quickAccessSyncMode = signal<QuickAccessSyncMode>("off");
 const _quickAccessSyncStatus = signal<string>("");
 const _quickAccessSyncing = signal(false);
+const _quickSearchEnabled = signal(true);
+const _globalHotkeyEnabled = signal(false);
+const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
 
 let qaWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastQaMtime = 0;
@@ -159,6 +166,9 @@ function persistPrefs() {
     quickGrid: _quickGridItems(),
     favorites: _customFavorites(),
     quickAccessSyncMode: _quickAccessSyncMode(),
+    quickSearchEnabled: _quickSearchEnabled(),
+    globalHotkeyEnabled: _globalHotkeyEnabled(),
+    globalHotkeyCombo: _globalHotkeyCombo(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -219,6 +229,20 @@ void Storage.getItem(PREFS_KEY)
       if (saved.quickAccessSyncMode === "off" || saved.quickAccessSyncMode === "auto") {
         _quickAccessSyncMode.set(saved.quickAccessSyncMode);
       }
+      if (typeof saved.quickSearchEnabled === "boolean") {
+        _quickSearchEnabled.set(saved.quickSearchEnabled);
+      }
+      if (typeof saved.globalHotkeyEnabled === "boolean") {
+        _globalHotkeyEnabled.set(saved.globalHotkeyEnabled);
+      }
+      if (
+        saved.globalHotkeyCombo === "alt+space" ||
+        saved.globalHotkeyCombo === "ctrl+shift+space" ||
+        saved.globalHotkeyCombo === "ctrl+alt+space" ||
+        saved.globalHotkeyCombo === "alt+q"
+      ) {
+        _globalHotkeyCombo.set(saved.globalHotkeyCombo);
+      }
     });
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
       applyAppearance(_themePref(), _accentColor());
@@ -247,6 +271,9 @@ export const customFavorites = () => _customFavorites();
 export const quickAccessSyncMode = () => _quickAccessSyncMode();
 export const quickAccessSyncStatus = () => _quickAccessSyncStatus();
 export const quickAccessSyncing = () => _quickAccessSyncing();
+export const quickSearchEnabled = () => _quickSearchEnabled();
+export const globalHotkeyEnabled = () => _globalHotkeyEnabled();
+export const globalHotkeyCombo = () => _globalHotkeyCombo();
 
 /** Moves or reorders a shortcut within or between the top Icon Grid and the Favorites list. */
 export function moveSidebarShortcut(
@@ -394,5 +421,20 @@ export function setSidebarWidth(w: number) {
 
 export function setDetailsWidth(w: number) {
   _detailsWidth.set(w);
+  persistPrefs();
+}
+
+export function setQuickSearchEnabled(enabled: boolean) {
+  _quickSearchEnabled.set(enabled);
+  persistPrefs();
+}
+
+export function setGlobalHotkeyEnabled(enabled: boolean) {
+  _globalHotkeyEnabled.set(enabled);
+  persistPrefs();
+}
+
+export function setGlobalHotkeyCombo(combo: GlobalHotkeyCombo) {
+  _globalHotkeyCombo.set(combo);
   persistPrefs();
 }

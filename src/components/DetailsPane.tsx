@@ -14,6 +14,7 @@ import { Model3dViewer } from "./Model3dViewer";
 import {
   activeDialog,
   currentPath,
+  launcherOpen,
   openEntry,
   openQuickLook,
   primarySelectedEntry,
@@ -77,7 +78,13 @@ export function DetailsPane() {
 
   // Hide embedded WebView while a modal overlay is open to prevent Win32 WebView2 HWND airspace overlap.
   const anyModalOpen = () =>
-    Boolean(quickLookEntry() || settingsOpen() || propertiesEntry() || activeDialog());
+    Boolean(
+      quickLookEntry() ||
+        settingsOpen() ||
+        propertiesEntry() ||
+        activeDialog() ||
+        launcherOpen(),
+    );
 
   const previewImageSrc = (entry: FileEntry) => {
     if (isPreviewableImage(entry)) return pathToFileUrl(entry.path);
