@@ -1,75 +1,65 @@
-# NSH File Explorer
+# VeloFiles
 
-A TSX app extended with Rust. `App.tsx` is the app (split it into modules under `src/` as it grows), and its Rust lives
-in `ext/`: `ext/nsh-file-explorer-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
-path, whose `#[native_module("nsh-file-explorer-native")]` exports a component (`Badge`), a module (`Format`) and a class
-(`Counter`) that `App.tsx` imports from `nsh-file-explorer-native`.
+A fast, lightweight native Windows desktop file explorer built with **Native Shell (NSH)** and **Rust** (`nshm` crates), combining an Arke-inspired tabbed workspace, deep Spacebar Quick Look previews, and a Listary-style Quick Launcher backed by a low-memory NTFS MFT & ReFS background indexing service.
+
+## Highlights
+
+- **Arke-Inspired Tabbed Shell**
+  - Custom integrated TitleBar tabs with pinning, duplication, and a Home overview page
+  - Details table, Thumbnail Grid, Miller Columns, and side-by-side **Dual Pane** (`Alt+Shift+P`)
+  - Drag-and-drop Sidebar shortcut & Favorites reordering, plus opt-in Windows Quick Access sync (`Off` / `Sync now` / `Auto sync`)
+  - Full-page Arke-style **Settings** tab (`Ctrl+,`) with live `Find a setting` search, 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), 6 accent colors, and Lucide / Windows native shell icon toggle
+
+- **Spacebar Quick Look & Details Inspector**
+  - **Interactive 3D Models** (`.stl`, `.obj`, `.glb`, `.gltf`): pure-Rust parsers + watertight O(N) Vertex Clustering simplification + offline WebGL2 viewport (orbit/pan/zoom, wireframe, build plate grid) in both Quick Look and right-side Details Pane
+  - **Archives & `.3mf` Inspector**: collapsible folder tree preview, embedded `.3mf` thumbnail extraction, inline text/XML structure inspection, and native `Open` / `Open with…` launching
+  - **Native PDF Page Preview** via Windows WinRT `Windows.Data.Pdf.PdfDocument` with multi-page navigation
+  - **Syntax-Highlighted Code & Text** with line numbers & folding, **Markdown** with relative local image resolution, and **CSV/TSV** tabular preview
+  - Multi-format compress/extract (`.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.rar`) & Properties dialog (`Alt+Enter`) with on-demand SHA-256 hashing
+
+- **Listary-Style Quick Launcher & Full-Disk Search (`Ctrl+K` / `Alt+Space`)**
+  - **Zero-UAC Full-Disk Background Service (`nsh-index-service.exe`)**: one-time UAC install runs a `LocalSystem` Windows service that enumerates NTFS MFT (`FSCTL_ENUM_USN_DATA`) + live USN Journal (`FSCTL_READ_USN_JOURNAL`) AND parallel-indexes ReFS Dev Drives / exFAT with `ReadDirectoryChangesW`, serving queries over a local-only Named Pipe
+  - **Compact 16-Byte Arena Index**: ~190 MB RAM for 2.8M+ live-indexed files at 0% idle CPU, with multi-core chunked top-K scanning
+  - **Windows App Launcher**: indexes Start Menu, Desktop shortcuts, and built-in system tools with native Windows icons, MRU frequency ranking, Chinese pinyin initials/full matching, acronym matching (`vcode`, `vscode`, `vs`, `qlm`), prefixes (`a:`, `f:`, `d:`, `in:`, `ext:stl`, `>` commands), and inline calculator (`= (128 + 32) * 2`)
+  - Optional Windows **Global Wake Hotkey** (`Alt+Space`, `Ctrl+Shift+Space`, `Ctrl+Alt+Space`, `Alt+Q`)
+
+## Architecture
+
+VeloFiles uses NSH **Mixed Mode** (TSX reactive UI + 4 standalone Rust `nshm` crates):
 
 ```text
-App.tsx              the entry
-src/                 the app's TSX modules
-ext/                 the app's Rust: one nshm crate per directory
-└── nsh-file-explorer-native/
-    ├── Cargo.toml
-    └── src/lib.rs
-nsh.json             "dependencies": { "nsh-file-explorer-native": { "path": "ext/nsh-file-explorer-native" } }
+App.tsx                         Main window shell & global keymaps
+src/
+├── ui/                         Design system tokens, theme presets, styled controls
+├── store/                      Reactive state (tabs, prefs, file actions, launcher)
+└── components/                 TitleBar, Sidebar, AddressBar, FileListView, FileColumnsView,
+                                DetailsPane, QuickLookModal, Model3dViewer, QuickLauncherModal,
+                                PropertiesDialog, SettingsView
+ext/
+├── explorer-fs/                Directory listing, CRUD, copy/move, multi-format archives, SHA-256
+├── file-preview/               3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/3MF/CSV/MD preview
+├── os-shell/                   Drives, Recycle Bin, Win32 shell icons, Open With, Quick Access COM
+└── quick-search/               Quick Launcher engine, NTFS MFT/USN + ReFS indexer, pinyin matcher,
+                                global hotkey, and standalone `nsh-index-service` Windows service binary
 ```
 
-Add another crate with `cargo new --lib ext/<name>` and `nsh add --path ext/<name>`.
+## Development
 
-```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux, windows or gpui
-nsh check                    # type checks App.tsx against the declarations generated from it
-nsh test                     # App.test.tsx, headless (cargo test in ext/<crate> for the Rust); --target to run it on a platform
-nsh package --target web     # or ios, android, macos, linux, windows
-```
+Prerequisites: [NSH CLI](https://nsh.dev) (`nsh 0.7.2`) and Rust toolchain (`cargo`).
 
-`nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
-TSX edits are hot updates; Rust edits rebuild and restart the app. The first build writes the crate's TypeScript declarations into
-`.nsh/types/nsh-file-explorer-native.d.ts`, doc comments included.
+```powershell
+# Build the optional Windows background index service binary (for full-disk NTFS/ReFS search)
+cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin nsh-index-service
 
-A function or a member runs the way its Rust signature says: one that is not `async` runs inside the TSX call and
-returns its value (`Format.times(2)`, `counter.count`); an `async fn` returns a Promise and runs as a task with NSH's
-services; a module function taking `cx: &mut ModuleCx` reaches the platform in order with the UI and returns a Promise.
-Register more in `ext/nsh-file-explorer-native/src/lib.rs` with `registry.register::<…>()` (components), `registry.module::<…>()` and
-`registry.class::<…>()`.
+# Type-check Rust + TSX
+nsh check
 
-The `nsh` commands build the app's hosts with the nshm linked in, from the NSH crates its `Cargo.toml` depends on: crates.io's at the version of the
-`nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
+# Bundle app
+nsh build
 
-## A title bar of your own
+# Run all Rust unit tests + headless desktop UI tests
+nsh test
 
-The window keeps the system's title bar. To draw your own in its place (the window's background up to its top edge,
-your controls beside the window's), hide the system's and lay out a `TitleBar` row at the top: it moves the window
-and keeps its content clear of the window controls where it meets them, so a bar over each pane of a split view only
-steps aside on the pane at the window's edge.
-
-```tsx
-import { mount, Text, View } from "nsh";
-import { TitleBar } from "nsh/base";
-import { Window } from "nsh/desktop";
-
-mount(() => (
-  <Window id="main" titleBar={{ style: "hidden" }}>
-    <View class="flex-1">
-      <TitleBar class="h-11 border-b border-border">
-        <Text class="px-3 font-semibold">NSH File Explorer</Text>
-      </TitleBar>
-    </View>
-  </Window>
-));
-```
-
-Its own padding goes on a view inside it; see [TitleBar](https://nsh.dev/elements/title-bar).
-
-NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
-Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
-
-We recommend building with [huacnlee/cargo](https://github.com/huacnlee/cargo), the Cargo NSH is developed with: a
-drop-in fork that builds each dependency once for all your projects and Git worktrees and keeps its build directory
-under a size limit on its own, with nothing to configure. It builds under `~/.cargo/targets/` and still puts the
-binaries in `target/`; it replaces `~/.cargo/bin/cargo`, and its README says how to put rustup's back.
-
-```sh
-curl -fsSL https://huacnlee.github.io/cargo/install.sh | sh     # Windows: irm https://huacnlee.github.io/cargo/install.ps1 | iex
+# Launch desktop app
+nsh run
 ```

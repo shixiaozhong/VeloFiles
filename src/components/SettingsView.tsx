@@ -331,7 +331,7 @@ export function SettingsView() {
             <If when={showCard("appearance", "appearance theme dark light gray color mode")}>
               <SettingCard
                 title="Theme"
-                description="Choose how NSH File Explorer looks across windows and panes."
+                description="Choose how VeloFiles looks across windows and panes."
               >
                 <View class="flex-row gap-2">
                   <Each of={APPEARANCE_OPTIONS} key={(opt) => opt.id}>
@@ -585,7 +585,7 @@ export function SettingsView() {
                 <If when={quickSearchEnabled()}>
                   <SettingCard
                     title="Global wake hotkey"
-                    description="Bring NSH File Explorer to the front and open Quick Launcher from anywhere in Windows."
+                    description="Bring VeloFiles to the front and open Quick Launcher from anywhere in Windows."
                     right={
                       <Switch
                         checked={globalHotkeyEnabled()}
@@ -640,8 +640,8 @@ export function SettingsView() {
                 </SettingCard>
 
                 <SettingCard
-                  title="About NSH File Explorer"
-                  description="Native desktop file manager built with NSH + Rust (explorer-fs, file-preview, os-shell, quick-search)."
+                  title="About VeloFiles"
+                  description="Fast native Windows desktop file explorer built with NSH + Rust (explorer-fs, file-preview, os-shell, quick-search)."
                   right={<Badge label="v1.0.0" />}
                 />
               </View>

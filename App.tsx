@@ -250,7 +250,7 @@ function App() {
 mount(() => (
   <Window
     id="main"
-    title="NSH File Explorer"
+    title="VeloFiles"
     titleBar={{ style: "hidden", height: 40 }}
     minSize={{ width: 820, height: 520 }}
   >
