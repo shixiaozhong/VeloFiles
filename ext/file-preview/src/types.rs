@@ -5,6 +5,8 @@ use nsh_core::prelude::*;
 pub enum PreviewMode {
     /// Previewable raster image (png, jpg, jpeg, gif, webp, bmp, ico).
     Image,
+    /// Rendered PDF document preview (page-by-page).
+    Pdf,
     /// Markdown document (.md, .mdx) with resolved local relative image URLs.
     Markdown,
     /// Source code or structured config file.
@@ -75,8 +77,10 @@ pub struct FilePreviewResult {
     pub line_count: u32,
     /// Language hint for `Code` / `Markdown` (e.g. `"rust"`, `"typescript"`, `"json"`), empty otherwise.
     pub language: String,
-    /// Local `file://` URL for `Image` mode (empty otherwise).
+    /// Local `file://` URL for `Image` or `Pdf` (page 1) mode (empty otherwise).
     pub file_url: String,
+    /// Total page count for `Pdf` mode (0 otherwise).
+    pub pdf_page_count: u32,
     /// Direct entry count for `Directory` mode (0 otherwise).
     pub child_count: u32,
     /// Listed entries for `Archive` mode (empty otherwise).

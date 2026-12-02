@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::archive;
 use crate::markdown;
+use crate::pdf;
 use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, TextPreview};
 
@@ -110,6 +111,7 @@ fn empty_result(mode: PreviewMode, total_bytes: f64) -> FilePreviewResult {
         line_count: 0,
         language: String::new(),
         file_url: String::new(),
+        pdf_page_count: 0,
         child_count: 0,
         archive_entries: Vec::new(),
         archive_total_entries: 0,
@@ -185,6 +187,17 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
         let mut res = empty_result(PreviewMode::Image, total_bytes);
         res.file_url = path_to_file_url(path);
         return Ok(res);
+    }
+
+    // 1b. PDF documents (render page 1 via Windows WinRT PdfDocument)
+    if ext == "pdf" {
+        if let Ok(page) = pdf::render_pdf_page(target, 0, 1200) {
+            let mut res = empty_result(PreviewMode::Pdf, total_bytes);
+            res.file_url = page.image_url;
+            res.pdf_page_count = page.page_count;
+            return Ok(res);
+        }
+        return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
     // 2. Supported archive content listing (.zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst)

@@ -11,11 +11,15 @@
 mod archive;
 mod inspect;
 mod markdown;
+mod pdf;
 mod table;
 mod types;
 
+use std::path::Path;
+
 use nsh_core::prelude::*;
 
+pub use pdf::PdfPageResult;
 pub use types::{
     ArchiveEntryInfo, FilePreviewResult, PreviewMode, TablePreview, TextPreview,
 };
@@ -45,6 +49,15 @@ impl FilePreview {
     /// Returns `true` when `extension` is a raster image directly renderable by NSH `<Image>`.
     pub fn can_preview_image(extension: String) -> bool {
         inspect::is_previewable_image_ext(&extension)
+    }
+
+    /// Renders a specific zero-based page of a PDF file to a cached PNG and returns its URL.
+    pub async fn render_pdf_page(
+        path: String,
+        page_index: u32,
+        max_width: u32,
+    ) -> Result<PdfPageResult, String> {
+        pdf::render_pdf_page(Path::new(&path), page_index, max_width)
     }
 }
 

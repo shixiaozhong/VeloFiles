@@ -1,5 +1,5 @@
-import { Image, platform, resource, Scroll, signal, Text, View } from "nsh";
-import { Dialog as BaseDialog, TextView } from "nsh/base";
+import { effect, Image, platform, resource, Scroll, signal, Text, View } from "nsh";
+import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import { FilePreview, type ArchiveEntryInfo, type TablePreview } from "file-preview";
 import { formatBytes, formatDate, kindLabel } from "../format";
 import {
@@ -106,6 +106,79 @@ function TablePreviewBody(props: { table: TablePreview }) {
   );
 }
 
+function PdfPreviewBody(props: {
+  path: string;
+  initialUrl: string;
+  pageCount: number;
+}) {
+  const pageIndex = signal(0);
+
+  effect(() => {
+    props.path;
+    pageIndex.set(0);
+  });
+
+  const pageRes = resource(
+    () => {
+      const idx = pageIndex();
+      if (idx === 0) return undefined;
+      return { path: props.path, idx };
+    },
+    async (req) => FilePreview.renderPdfPage(req.path, req.idx, 1200),
+  );
+
+  const currentUrl = () => (pageIndex() === 0 ? props.initialUrl : pageRes()?.imageUrl ?? "");
+  const totalPages = () => Math.max(1, props.pageCount);
+  const canPrev = () => pageIndex() > 0;
+  const canNext = () => pageIndex() + 1 < totalPages();
+
+  return (
+    <View class="flex-1 min-h-0">
+      <If when={totalPages() > 1}>
+        <View class="h-9 flex-row items-center justify-center gap-3 border-b border-border bg-card px-4">
+          <Button
+            label="Prev"
+            icon="arrow-left"
+            variant="outline"
+            size="xs"
+            disabled={!canPrev()}
+            onPress={() => pageIndex.update((i) => Math.max(0, i - 1))}
+          />
+          <Text class="text-xs font-medium text-foreground tabular-nums">
+            Page {pageIndex() + 1} of {totalPages()}
+          </Text>
+          <Button
+            label="Next"
+            trailingIcon="arrow-right"
+            variant="outline"
+            size="xs"
+            disabled={!canNext()}
+            onPress={() => pageIndex.update((i) => Math.min(totalPages() - 1, i + 1))}
+          />
+        </View>
+      </If>
+
+      <View class="flex-1 min-h-0 items-center justify-center bg-muted/35 p-4">
+        <If
+          when={pageIndex() > 0 && pageRes.state() === "pending" && !currentUrl()}
+          else={
+            <If when={currentUrl().length > 0}>
+              <View class="size-full items-center justify-center">
+                <Image
+                  src={currentUrl()}
+                  class="size-full object-contain"
+                />
+              </View>
+            </If>
+          }
+        >
+          <Text class="text-sm text-muted-foreground">Rendering page {pageIndex() + 1}…</Text>
+        </If>
+      </View>
+    </View>
+  );
+}
+
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
@@ -126,54 +199,61 @@ export function QuickLookModal() {
       accessibilityLabel={quickLookEntry()?.name ?? "Quick Look"}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/35" : "bg-black/55"}
-      class="m-auto w-[840px] max-w-[92%] h-[600px] max-h-[86%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+      class="m-auto w-[860px] max-w-[92%] h-[620px] max-h-[88%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
     >
       <If when={quickLookEntry()}>
         {(entry) => (
           <View testID="quick-look-modal" class="flex-1 min-h-0">
             {/* Header bar */}
             <View class="h-12 flex-row items-center justify-between gap-3 border-b border-border bg-card px-4">
-              <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
-                <FileEntryIcon entry={entry()} size={18} />
-                <Text class="truncate text-sm font-semibold text-foreground">
+              <View class="flex-1 min-w-0 flex-row items-center gap-2 overflow-hidden">
+                <View class="shrink-0">
+                  <FileEntryIcon entry={entry()} size={18} />
+                </View>
+                <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
                   {entry().name}
                 </Text>
-                <Badge label={kindLabel(entry())} />
-                <If when={!entry().isDir}>
-                  <Text class="text-xs text-muted-foreground tabular-nums">
-                    {formatBytes(entry().size)}
-                  </Text>
-                </If>
-                <If when={previewRes()?.mode === "directory"}>
-                  <Text class="text-xs text-muted-foreground tabular-nums">
-                    {previewRes()?.childCount ?? 0} items
-                  </Text>
-                </If>
-                <If when={previewRes()?.mode === "archive"}>
-                  <Text class="text-xs text-muted-foreground tabular-nums">
-                    {previewRes()?.archiveTotalEntries ?? 0} entries
-                  </Text>
-                </If>
-                <If
-                  when={
-                    (previewRes()?.lineCount ?? 0) > 0 &&
-                    previewRes()?.mode !== "table"
-                  }
-                >
-                  <Text class="text-xs text-muted-foreground tabular-nums">
-                    {previewRes()?.lineCount} lines
-                  </Text>
-                </If>
-                <If when={imageDims()[entry().path]}>
-                  {(dims) => (
+                <View class="shrink-0 flex-row items-center gap-2">
+                  <Badge label={kindLabel(entry())} />
+                  <If when={!entry().isDir}>
                     <Text class="text-xs text-muted-foreground tabular-nums">
-                      {dims().width} × {dims().height} px
+                      {formatBytes(entry().size)}
                     </Text>
-                  )}
-                </If>
+                  </If>
+                  <If when={previewRes()?.mode === "directory"}>
+                    <Text class="text-xs text-muted-foreground tabular-nums">
+                      {previewRes()?.childCount ?? 0} items
+                    </Text>
+                  </If>
+                  <If when={previewRes()?.mode === "archive"}>
+                    <Text class="text-xs text-muted-foreground tabular-nums">
+                      {previewRes()?.archiveTotalEntries ?? 0} entries
+                    </Text>
+                  </If>
+                  <If when={previewRes()?.mode === "pdf" && (previewRes()?.pdfPageCount ?? 1) === 1}>
+                    <Text class="text-xs text-muted-foreground tabular-nums">1 page</Text>
+                  </If>
+                  <If
+                    when={
+                      (previewRes()?.lineCount ?? 0) > 0 &&
+                      previewRes()?.mode !== "table"
+                    }
+                  >
+                    <Text class="text-xs text-muted-foreground tabular-nums">
+                      {previewRes()?.lineCount} lines
+                    </Text>
+                  </If>
+                  <If when={imageDims()[entry().path]}>
+                    {(dims) => (
+                      <Text class="text-xs text-muted-foreground tabular-nums">
+                        {dims().width} × {dims().height} px
+                      </Text>
+                    )}
+                  </If>
+                </View>
               </View>
 
-              <View class="flex-row items-center gap-1">
+              <View class="shrink-0 flex-row items-center gap-1">
                 <If when={canStep()}>
                   <IconButton
                     icon="arrow-left"
@@ -223,76 +303,99 @@ export function QuickLookModal() {
                     when={previewRes()?.mode === "image" && !imageFailed()[entry().path]}
                     else={
                       <If
-                        when={previewRes()?.mode === "archive"}
+                        when={previewRes()?.mode === "pdf"}
                         else={
                           <If
-                            when={previewRes()?.mode === "table" && previewRes()?.table !== null}
+                            when={previewRes()?.mode === "archive"}
                             else={
                               <If
-                                when={
-                                  previewRes()?.mode === "markdown" ||
-                                  previewRes()?.mode === "code" ||
-                                  previewRes()?.mode === "text"
-                                }
+                                when={previewRes()?.mode === "table" && previewRes()?.table !== null}
                                 else={
-                                  /* Folder / Binary summary card */
-                                  <View class="flex-1 items-center justify-center gap-4 p-8">
-                                    <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
-                                      <FileEntryIcon entry={entry()} size={52} />
-                                    </View>
-                                    <View class="items-center gap-1">
-                                      <Text class="text-base font-semibold text-foreground">
-                                        {entry().name}
-                                      </Text>
-                                      <Text class="text-xs text-muted-foreground">
-                                        {kindLabel(entry())}
-                                        {entry().isDir
-                                          ? ` • ${previewRes()?.childCount ?? 0} items`
-                                          : ` • ${formatBytes(entry().size)}`}
-                                        {` • Modified ${formatDate(entry().modifiedMs)}`}
-                                      </Text>
-                                      <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
-                                        {entry().path}
-                                      </Text>
-                                    </View>
-                                  </View>
-                                }
-                              >
-                                {/* Markdown or Code / Plain Text */}
-                                <Scroll class="flex-1" contentClass="p-5">
                                   <If
-                                    when={previewRes()?.mode === "markdown"}
+                                    when={
+                                      previewRes()?.mode === "markdown" ||
+                                      previewRes()?.mode === "code" ||
+                                      previewRes()?.mode === "text"
+                                    }
                                     else={
-                                      <View class="gap-2">
-                                        <If when={previewRes()?.truncated}>
-                                          <Text class="text-xs text-muted-foreground">
-                                            Showing first 128 KB of {formatBytes(entry().size)}
+                                      /* Folder / Binary summary card */
+                                      <View class="flex-1 items-center justify-center gap-4 p-8">
+                                        <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
+                                          <FileEntryIcon entry={entry()} size={52} />
+                                        </View>
+                                        <View class="items-center gap-1">
+                                          <Text class="text-base font-semibold text-foreground">
+                                            {entry().name}
                                           </Text>
-                                        </If>
-                                        <Text class="select-text font-mono text-xs text-foreground">
-                                          {previewRes()?.content ?? ""}
-                                        </Text>
+                                          <Text class="text-xs text-muted-foreground">
+                                            {kindLabel(entry())}
+                                            {entry().isDir
+                                              ? ` • ${previewRes()?.childCount ?? 0} items`
+                                              : ` • ${formatBytes(entry().size)}`}
+                                            {` • Modified ${formatDate(entry().modifiedMs)}`}
+                                          </Text>
+                                          <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
+                                            {entry().path}
+                                          </Text>
+                                        </View>
                                       </View>
                                     }
                                   >
-                                    <TextView
-                                      markdown={previewRes()?.content ?? ""}
-                                      selectable
-                                      class="text-foreground"
-                                    />
+                                    {/* Markdown or Syntax-Highlighted Code / Text with Line Numbers */}
+                                    <If
+                                      when={previewRes()?.mode === "markdown"}
+                                      else={
+                                        <View class="flex-1 min-h-0">
+                                          <If when={previewRes()?.truncated}>
+                                            <View class="h-7 flex-row items-center border-b border-border bg-card px-4">
+                                              <Text class="text-xs text-muted-foreground">
+                                                Showing first 128 KB of {formatBytes(entry().size)}
+                                              </Text>
+                                            </View>
+                                          </If>
+                                          <Editor
+                                            value={previewRes()?.content ?? ""}
+                                            language={previewRes()?.language || entry().name}
+                                            readOnly
+                                            lineNumbers
+                                            folding
+                                            indentGuides
+                                            activeLine={false}
+                                            scrollBeyondLastLine={false}
+                                            fontSize={12.5}
+                                            lineHeight={19}
+                                            class="flex-1"
+                                          />
+                                        </View>
+                                      }
+                                    >
+                                      <Scroll class="flex-1" contentClass="p-5">
+                                        <TextView
+                                          markdown={previewRes()?.content ?? ""}
+                                          selectable
+                                          class="text-foreground"
+                                        />
+                                      </Scroll>
+                                    </If>
                                   </If>
-                                </Scroll>
+                                }
+                              >
+                                <TablePreviewBody table={previewRes()!.table!} />
                               </If>
                             }
                           >
-                            <TablePreviewBody table={previewRes()!.table!} />
+                            <ArchivePreviewBody
+                              entries={previewRes()?.archiveEntries ?? []}
+                              totalEntries={previewRes()?.archiveTotalEntries ?? 0}
+                              truncated={previewRes()?.truncated ?? false}
+                            />
                           </If>
                         }
                       >
-                        <ArchivePreviewBody
-                          entries={previewRes()?.archiveEntries ?? []}
-                          totalEntries={previewRes()?.archiveTotalEntries ?? 0}
-                          truncated={previewRes()?.truncated ?? false}
+                        <PdfPreviewBody
+                          path={entry().path}
+                          initialUrl={previewRes()?.fileUrl ?? ""}
+                          pageCount={previewRes()?.pdfPageCount ?? 1}
                         />
                       </If>
                     }
