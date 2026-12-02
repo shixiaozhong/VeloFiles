@@ -45,7 +45,7 @@ ext/
 
 ## Development
 
-Prerequisites: [NSH CLI](https://nsh.dev) (`nsh 0.7.2`) and Rust toolchain (`cargo`).
+Prerequisites: [NSH CLI](https://nsh.dev) (`nsh 0.8.0`) and Rust toolchain (`cargo`).
 
 ```powershell
 # Build the optional Windows background index service binary (for full-disk NTFS/ReFS search)

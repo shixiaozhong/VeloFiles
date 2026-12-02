@@ -11,7 +11,7 @@ name = "nsh-index-service"
 path = "src/bin/nsh_index_service.rs"
 
 [dependencies]
-nsh-core = "0.7.2"
+nsh-core = "0.8.0"
 pinyin = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
