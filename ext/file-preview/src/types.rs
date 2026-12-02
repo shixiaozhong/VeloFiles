@@ -5,16 +5,44 @@ use nsh_core::prelude::*;
 pub enum PreviewMode {
     /// Previewable raster image (png, jpg, jpeg, gif, webp, bmp, ico).
     Image,
-    /// Markdown document (.md, .mdx).
+    /// Markdown document (.md, .mdx) with resolved local relative image URLs.
     Markdown,
     /// Source code or structured config file.
     Code,
     /// Plain text file.
     Text,
-    /// Binary or unsupported media/archive/executable file.
+    /// Delimited table (.csv, .tsv).
+    Table,
+    /// Archive contents listing (.zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst).
+    Archive,
+    /// Unsupported or binary file summary.
     Binary,
     /// Directory summary.
     Directory,
+}
+
+/// A single entry inside a previewed archive.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ArchiveEntryInfo {
+    /// Relative path inside the archive.
+    pub name: String,
+    /// Whether this entry is a directory.
+    pub is_dir: bool,
+    /// Uncompressed size in bytes (0 for directories).
+    pub size: f64,
+}
+
+/// Parsed tabular preview for `.csv` / `.tsv` files.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct TablePreview {
+    /// Column headers (first row).
+    pub headers: Vec<String>,
+    /// Data rows (capped for fast rendering).
+    pub rows: Vec<Vec<String>>,
+    /// Total number of data rows in the read buffer.
+    pub total_rows: u32,
+    /// Whether rows or columns were truncated.
+    pub truncated: bool,
 }
 
 /// Lightweight text preview result (used by the inline Details pane).
@@ -37,7 +65,7 @@ pub struct TextPreview {
 pub struct FilePreviewResult {
     /// Selected preview rendering mode.
     pub mode: PreviewMode,
-    /// Text content for `Markdown`, `Code`, or `Text` modes (empty otherwise).
+    /// Text content for `Markdown`, `Code`, `Text`, or `Hex` modes (empty otherwise).
     pub content: String,
     /// Whether `content` was truncated to `max_bytes`.
     pub truncated: bool,
@@ -51,4 +79,10 @@ pub struct FilePreviewResult {
     pub file_url: String,
     /// Direct entry count for `Directory` mode (0 otherwise).
     pub child_count: u32,
+    /// Listed entries for `Archive` mode (empty otherwise).
+    pub archive_entries: Vec<ArchiveEntryInfo>,
+    /// Total entry count inside the archive (may exceed `archive_entries.len()`).
+    pub archive_total_entries: u32,
+    /// Parsed table data for `Table` mode (`null` otherwise).
+    pub table: Option<TablePreview>,
 }

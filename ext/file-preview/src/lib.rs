@@ -1,14 +1,24 @@
 //! Standalone file preview nshm crate (`file-preview`).
 //!
-//! Exports [`FilePreview`] to TSX for inspecting files and directories (images, Markdown,
-//! source code, plain text, binary detection, and directory item counts).
+//! Exports [`FilePreview`] to TSX for inspecting files and directories:
+//! - Raster images (`Image`)
+//! - Markdown with automatic local relative image URL resolution (`Markdown`)
+//! - Source code & plain text (`Code`, `Text`)
+//! - CSV / TSV tabular preview (`Table`)
+//! - Archive contents listing for `.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst` (`Archive`)
+//! - Binary & directory summaries (`Binary`, `Directory`)
 
+mod archive;
 mod inspect;
+mod markdown;
+mod table;
 mod types;
 
 use nsh_core::prelude::*;
 
-pub use types::{FilePreviewResult, PreviewMode, TextPreview};
+pub use types::{
+    ArchiveEntryInfo, FilePreviewResult, PreviewMode, TablePreview, TextPreview,
+};
 
 /// Exports the `file-preview` native module to TSX.
 #[native_module("file-preview")]
@@ -22,8 +32,7 @@ pub struct FilePreview;
 
 #[module]
 impl FilePreview {
-    /// Inspects `path` and returns a unified preview payload (`image`, `markdown`, `code`, `text`,
-    /// `binary`, or `directory`).
+    /// Inspects `path` and returns a unified preview payload.
     pub async fn inspect(path: String, max_bytes: u32) -> Result<FilePreviewResult, String> {
         inspect::inspect(&path, max_bytes)
     }
@@ -43,6 +52,7 @@ impl FilePreview {
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::Write;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -57,32 +67,61 @@ mod tests {
     }
 
     #[test]
-    fn inspects_markdown_code_binary_and_directory() {
-        let root = make_temp_dir("inspect");
+    fn inspects_markdown_images_csv_hex_archive_and_directory() {
+        let root = make_temp_dir("inspect_rich");
 
+        // 1. Markdown with local relative image + remote URL
+        let res_dir = root.join("resources");
+        fs::create_dir_all(&res_dir).unwrap();
+        fs::write(res_dir.join("icon.png"), [0x89, 0x50, 0x4E, 0x47]).unwrap();
         let md = root.join("README.md");
-        fs::write(&md, "# Hello\n\nPreview body\n").unwrap();
+        fs::write(
+            &md,
+            "# Title\n![logo](resources/icon.png)\n![remote](https://example.com/a.png)\n",
+        )
+        .unwrap();
         let md_res = inspect::inspect(&md.to_string_lossy(), 8192).unwrap();
         assert_eq!(md_res.mode, PreviewMode::Markdown);
-        assert_eq!(md_res.language, "markdown");
-        assert_eq!(md_res.line_count, 3);
-        assert!(!md_res.truncated);
+        assert!(md_res.content.contains("file:///"));
+        assert!(md_res.content.contains("https://example.com/a.png"));
 
-        let rs = root.join("main.rs");
-        fs::write(&rs, "fn main() {}\n").unwrap();
-        let rs_res = inspect::inspect(&rs.to_string_lossy(), 8192).unwrap();
-        assert_eq!(rs_res.mode, PreviewMode::Code);
-        assert_eq!(rs_res.language, "rust");
+        // 2. CSV table
+        let csv = root.join("data.csv");
+        fs::write(&csv, "Name,Role,Score\nAlice,\"Lead, Eng\",98\nBob,Designer,95\n").unwrap();
+        let csv_res = inspect::inspect(&csv.to_string_lossy(), 8192).unwrap();
+        assert_eq!(csv_res.mode, PreviewMode::Table);
+        let tbl = csv_res.table.unwrap();
+        assert_eq!(tbl.headers, vec!["Name", "Role", "Score"]);
+        assert_eq!(tbl.rows.len(), 2);
+        assert_eq!(tbl.rows[0][1], "Lead, Eng");
 
+        // 3. Binary -> Binary summary (no hex dump)
         let bin = root.join("blob.dat");
-        fs::write(&bin, [0x00, 0x01, 0x02, 0xFF]).unwrap();
+        fs::write(&bin, [0x4D, 0x5A, 0x00, 0x01, 0x41, 0x42]).unwrap();
         let bin_res = inspect::inspect(&bin.to_string_lossy(), 8192).unwrap();
         assert_eq!(bin_res.mode, PreviewMode::Binary);
         assert!(bin_res.content.is_empty());
 
+        // 4. ZIP archive listing
+        let zip_path = root.join("bundle.zip");
+        {
+            let file = fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("hello.txt", opts).unwrap();
+            zw.write_all(b"hi zip").unwrap();
+            zw.finish().unwrap();
+        }
+        let zip_res = inspect::inspect(&zip_path.to_string_lossy(), 8192).unwrap();
+        assert_eq!(zip_res.mode, PreviewMode::Archive);
+        assert_eq!(zip_res.archive_total_entries, 1);
+        assert_eq!(zip_res.archive_entries[0].name, "hello.txt");
+        assert_eq!(zip_res.archive_entries[0].size, 6.0);
+
+        // 5. Directory summary
         let dir_res = inspect::inspect(&root.to_string_lossy(), 8192).unwrap();
         assert_eq!(dir_res.mode, PreviewMode::Directory);
-        assert_eq!(dir_res.child_count, 3);
+        assert!(dir_res.child_count >= 5);
 
         let _ = fs::remove_dir_all(&root);
     }

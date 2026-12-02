@@ -2,7 +2,13 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use crate::archive;
+use crate::markdown;
+use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, TextPreview};
+
+const MAX_ARCHIVE_PREVIEW_ENTRIES: usize = 500;
+const MAX_TABLE_PREVIEW_ROWS: usize = 200;
 
 /// Returns `true` when `ext` (case-insensitive, with or without leading dot) is a raster image
 /// supported directly by NSH's `<Image>` renderer.
@@ -49,11 +55,11 @@ pub fn language_for_ext(ext: &str) -> &'static str {
     }
 }
 
-/// Returns `true` for extensions that should skip text decoding and render directly as binary.
+/// Returns `true` for extensions that should skip UTF-8 text decoding and go directly to Hex view.
 fn is_known_binary_ext(ext: &str) -> bool {
     matches!(
         ext,
-        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst"
+        "rar" | "gz"
             | "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus"
             | "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
             | "exe" | "msi" | "dll" | "so" | "dylib" | "app" | "bin" | "deb" | "rpm"
@@ -93,6 +99,22 @@ fn encode_uri_segment(seg: &str) -> String {
         }
     }
     out
+}
+
+fn empty_result(mode: PreviewMode, total_bytes: f64) -> FilePreviewResult {
+    FilePreviewResult {
+        mode,
+        content: String::new(),
+        truncated: false,
+        total_bytes,
+        line_count: 0,
+        language: String::new(),
+        file_url: String::new(),
+        child_count: 0,
+        archive_entries: Vec::new(),
+        archive_total_entries: 0,
+        table: None,
+    }
 }
 
 /// Reads up to `max_bytes` of a file as UTF-8 text, detecting binary data via NUL bytes.
@@ -146,16 +168,9 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
         let child_count = fs::read_dir(target)
             .map(|iter| iter.flatten().count() as u32)
             .unwrap_or(0);
-        return Ok(FilePreviewResult {
-            mode: PreviewMode::Directory,
-            content: String::new(),
-            truncated: false,
-            total_bytes: 0.0,
-            line_count: 0,
-            language: String::new(),
-            file_url: String::new(),
-            child_count,
-        });
+        let mut res = empty_result(PreviewMode::Directory, 0.0);
+        res.child_count = child_count;
+        return Ok(res);
     }
 
     let total_bytes = meta.len() as f64;
@@ -165,63 +180,70 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
 
+    // 1. Raster images
     if is_previewable_image_ext(&ext) {
-        return Ok(FilePreviewResult {
-            mode: PreviewMode::Image,
-            content: String::new(),
-            truncated: false,
-            total_bytes,
-            line_count: 0,
-            language: String::new(),
-            file_url: path_to_file_url(path),
-            child_count: 0,
-        });
+        let mut res = empty_result(PreviewMode::Image, total_bytes);
+        res.file_url = path_to_file_url(path);
+        return Ok(res);
     }
 
+    // 2. Supported archive content listing (.zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst)
+    if archive::is_previewable_archive(path) {
+        if let Ok((entries, total_entries)) =
+            archive::list_archive_entries(target, MAX_ARCHIVE_PREVIEW_ENTRIES)
+        {
+            let mut res = empty_result(PreviewMode::Archive, total_bytes);
+            res.truncated = (entries.len() as u32) < total_entries;
+            res.archive_entries = entries;
+            res.archive_total_entries = total_entries;
+            return Ok(res);
+        }
+    }
+
+    // 3. Known binary files -> clean summary card
     if is_known_binary_ext(&ext) {
-        return Ok(FilePreviewResult {
-            mode: PreviewMode::Binary,
-            content: String::new(),
-            truncated: false,
-            total_bytes,
-            line_count: 0,
-            language: String::new(),
-            file_url: String::new(),
-            child_count: 0,
-        });
+        return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
+    // 4. Text-based inspection
     let text = read_text(path, max_bytes)?;
     if text.is_binary {
-        return Ok(FilePreviewResult {
-            mode: PreviewMode::Binary,
-            content: String::new(),
-            truncated: false,
-            total_bytes,
-            line_count: 0,
-            language: String::new(),
-            file_url: String::new(),
-            child_count: 0,
-        });
+        return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
+    // 5. CSV / TSV structured table preview
+    if ext == "csv" || ext == "tsv" {
+        let delimiter = if ext == "tsv" { '\t' } else { ',' };
+        let parsed = table::parse_delimited_table(&text.content, delimiter, MAX_TABLE_PREVIEW_ROWS);
+        let mut res = empty_result(PreviewMode::Table, total_bytes);
+        res.truncated = text.truncated || parsed.truncated;
+        res.line_count = text.line_count;
+        res.table = Some(parsed);
+        return Ok(res);
+    }
+
+    // 6. Markdown with local relative image resolution
+    if ext == "md" || ext == "mdx" {
+        let resolved = markdown::resolve_relative_images(&text.content, target);
+        let mut res = empty_result(PreviewMode::Markdown, text.total_bytes);
+        res.content = resolved;
+        res.truncated = text.truncated;
+        res.line_count = text.line_count;
+        res.language = "markdown".to_owned();
+        return Ok(res);
+    }
+
+    // 7. Code or plain text
     let lang = language_for_ext(&ext);
-    let mode = if ext == "md" || ext == "mdx" {
-        PreviewMode::Markdown
-    } else if !lang.is_empty() {
+    let mode = if !lang.is_empty() {
         PreviewMode::Code
     } else {
         PreviewMode::Text
     };
-
-    Ok(FilePreviewResult {
-        mode,
-        content: text.content,
-        truncated: text.truncated,
-        total_bytes: text.total_bytes,
-        line_count: text.line_count,
-        language: lang.to_owned(),
-        file_url: String::new(),
-        child_count: 0,
-    })
+    let mut res = empty_result(mode, text.total_bytes);
+    res.content = text.content;
+    res.truncated = text.truncated;
+    res.line_count = text.line_count;
+    res.language = lang.to_owned();
+    Ok(res)
 }
