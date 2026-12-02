@@ -1,7 +1,7 @@
 // File operations, clipboard, dialogs, and transient status notices.
 import { batch, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
-import { FileSystem, type FileEntry } from "explorer-fs";
+import { FileSystem, type ArchiveFormat, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { folderTitleFromPath } from "../format";
 import {
@@ -29,7 +29,8 @@ export interface ClipboardState {
 export type ExplorerDialog =
   | { kind: "newFolder" }
   | { kind: "newFile" }
-  | { kind: "rename"; entry: FileEntry };
+  | { kind: "rename"; entry: FileEntry }
+  | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId };
 
 export interface Notice {
   message: string;
@@ -39,6 +40,7 @@ export interface Notice {
 const _clipboard = signal<ClipboardState | null>(null);
 const _dialog = signal<ExplorerDialog | null>(null);
 const _quickLookEntry = signal<FileEntry | null>(null);
+const _propertiesEntry = signal<FileEntry | null>(null);
 const _notice = signal<Notice | null>(null);
 
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -54,7 +56,18 @@ function showNotice(message: string, isError = false) {
 export const clipboard = () => _clipboard();
 export const activeDialog = () => _dialog();
 export const quickLookEntry = () => _quickLookEntry();
+export const propertiesEntry = () => _propertiesEntry();
 export const notice = () => _notice();
+
+export function openProperties(entry?: FileEntry) {
+  const target = entry ?? primarySelectedEntry();
+  if (!target) return;
+  _propertiesEntry.set(target);
+}
+
+export function closeProperties() {
+  _propertiesEntry.set(null);
+}
 
 export function openQuickLook(entry?: FileEntry) {
   const target = entry ?? primarySelectedEntry();
@@ -104,6 +117,17 @@ export function openRenameDialog(entry?: FileEntry) {
   const target = entry ?? primarySelectedEntry();
   if (!target) return;
   _dialog.set({ kind: "rename", entry: target });
+}
+
+export function openCompressDialog(overridePaths?: string[], pane?: PaneId) {
+  const p = pane ?? activePane();
+  const targets = overridePaths ?? selectedPaths();
+  if (targets.length === 0) return;
+  const defaultName =
+    targets.length === 1
+      ? folderTitleFromPath(targets[0]).replace(/\.[^.]+$/, "") || "Archive"
+      : "Archive";
+  _dialog.set({ kind: "compress", paths: targets, defaultName, pane: p });
 }
 
 export function closeDialog() {
@@ -274,6 +298,66 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
       permanent
         ? `${targets.length} ${targets.length === 1 ? "item" : "items"} permanently deleted`
         : `${targets.length} ${targets.length === 1 ? "item" : "items"} moved to Recycle Bin`,
+    );
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+
+export async function compressEntries(
+  format: ArchiveFormat,
+  overridePaths?: string[],
+  archiveName?: string,
+  pane?: PaneId,
+) {
+  const p = pane ?? activePane();
+  const targets = overridePaths ?? selectedPaths();
+  if (targets.length === 0) return;
+  const destDir = paneState(p).path;
+  const label = format === "sevenZ" ? "7z" : format === "tarGz" ? "TAR.GZ" : format === "tarXz" ? "TAR.XZ" : format.toUpperCase();
+  showNotice(`Compressing to ${label}…`);
+  try {
+    const outPath = await FileSystem.compressEntries(
+      targets,
+      destDir,
+      format,
+      archiveName ?? null,
+    );
+    batch(() => {
+      bumpRefreshTick();
+      selectOnly(outPath, p);
+    });
+    showNotice(`Created “${folderTitleFromPath(outPath)}”`);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export async function compressToZip(overridePaths?: string[], pane?: PaneId) {
+  await compressEntries("zip", overridePaths, undefined, pane);
+}
+
+export async function extractArchiveEntry(
+  entry: FileEntry,
+  intoSubfolder: boolean,
+  pane?: PaneId,
+) {
+  const p = pane ?? activePane();
+  const destDir = paneState(p).path;
+  showNotice(`Extracting “${entry.name}”…`);
+  try {
+    const outDir = await FileSystem.extractArchive(entry.path, destDir, intoSubfolder);
+    batch(() => {
+      bumpRefreshTick();
+      if (intoSubfolder) {
+        selectOnly(outDir, p);
+      }
+    });
+    showNotice(
+      intoSubfolder
+        ? `Extracted to “${folderTitleFromPath(outDir)}”`
+        : `Extracted “${entry.name}” here`,
     );
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);

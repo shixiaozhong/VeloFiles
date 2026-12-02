@@ -13,17 +13,21 @@ import {
 import {
   activePane,
   clipboard,
+  compressToZip,
   confirmDelete,
   copySelected,
   copyToOtherPane,
   cutSelected,
   dualPaneEnabled,
+  extractArchiveEntry,
   isFavorite,
   isHomeView,
   moveToOtherPane,
   navigate,
   openEntry,
+  openCompressDialog,
   openNewFolderDialog,
+  openProperties,
   openQuickLook,
   openRenameDialog,
   paneListingError,
@@ -140,6 +144,29 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
       </If>
       <MenuSeparator />
       <MenuItem
+        label="Compress to ZIP"
+        icon="file-archive"
+        onSelect={() => void compressToZip([props.entry().path], props.pane)}
+      />
+      <MenuItem
+        label="Compress as…"
+        icon="file-archive"
+        onSelect={() => openCompressDialog([props.entry().path], props.pane)}
+      />
+      <If when={!props.entry().isDir && FileSystem.isSupportedArchive(props.entry().path)}>
+        <MenuItem
+          label="Extract to folder"
+          icon="folder-plus"
+          onSelect={() => void extractArchiveEntry(props.entry(), true, props.pane)}
+        />
+        <MenuItem
+          label="Extract here"
+          icon="folder"
+          onSelect={() => void extractArchiveEntry(props.entry(), false, props.pane)}
+        />
+      </If>
+      <MenuSeparator />
+      <MenuItem
         label="Rename…"
         icon="pencil"
         shortcut="F2"
@@ -158,6 +185,13 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         shortcut="Shift+Del"
         destructive
         onSelect={() => void confirmDelete([props.entry()], true)}
+      />
+      <MenuSeparator />
+      <MenuItem
+        label="Properties"
+        icon="info"
+        shortcut="Alt+Enter"
+        onSelect={() => openProperties(props.entry())}
       />
     </>
   );

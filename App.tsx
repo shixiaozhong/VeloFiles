@@ -7,6 +7,7 @@ import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
+import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { Sidebar } from "./src/components/Sidebar";
@@ -17,6 +18,7 @@ import {
   activeTabId,
   clearSelection,
   closeDialog,
+  closeProperties,
   closeQuickLook,
   closeSettings,
   closeTab,
@@ -35,9 +37,11 @@ import {
   openEntry,
   openNewFolderDialog,
   openNewTab,
+  openProperties,
   openRenameDialog,
   pasteHere,
   primarySelectedEntry,
+  propertiesEntry,
   quickLookEntry,
   refresh,
   searchQuery,
@@ -91,13 +95,19 @@ function App() {
         if (quickLookEntry()) stepQuickLook(1);
       },
       enter: () => {
-        if (activeDialog() || settingsOpen() || quickLookEntry()) return;
+        if (activeDialog() || settingsOpen() || quickLookEntry() || propertiesEntry()) return;
         const entry = primarySelectedEntry();
         if (entry) openEntry(entry);
+      },
+      "alt+enter": () => {
+        if (activeDialog() || settingsOpen() || quickLookEntry()) return;
+        openProperties();
       },
       escape: () => {
         if (quickLookEntry()) {
           closeQuickLook();
+        } else if (propertiesEntry()) {
+          closeProperties();
         } else if (activeDialog()) {
           closeDialog();
         } else if (settingsOpen()) {
@@ -200,6 +210,7 @@ function App() {
       </ResizablePanelGroup>
 
       <ExplorerDialogs />
+      <PropertiesDialog />
       <SettingsDialog />
       <QuickLookModal />
     </View>

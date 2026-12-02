@@ -3,11 +3,15 @@
 //! Exports [`FileSystem`] to TSX for directory listing, path utilities,
 //! and file/folder CRUD, copy, move, and permanent delete operations.
 
+mod archive;
 mod ops;
+mod properties;
 mod types;
 
 use nsh_core::prelude::*;
 
+pub use archive::ArchiveFormat;
+pub use properties::EntryProperties;
 pub use types::{
     DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
 };
@@ -86,6 +90,48 @@ impl FileSystem {
     pub fn move_entries(sources: Vec<String>, dest_dir: String) -> Result<u32, String> {
         ops::move_entries(&sources, &dest_dir)
     }
+
+    /// Returns `true` when `path` has a supported archive extension (`.zip`, `.7z`, `.tar`,
+    /// `.tar.gz`/`.tgz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.gz`, `.rar`).
+    pub fn is_supported_archive(path: String) -> bool {
+        archive::is_supported_archive(&path)
+    }
+
+    /// Compresses `sources` into an archive of `format` (`zip`, `sevenZ`, `tar`, `tarGz`, `tarXz`)
+    /// inside `dest_dir`, returning the created archive path.
+    pub async fn compress_entries(
+        sources: Vec<String>,
+        dest_dir: String,
+        format: ArchiveFormat,
+        archive_name: Option<String>,
+    ) -> Result<String, String> {
+        archive::compress_entries(&sources, &dest_dir, format, archive_name.as_deref())
+    }
+
+    /// Compresses `sources` into a `.zip` file inside `dest_dir`, returning the created `.zip` path.
+    pub async fn compress_to_zip(sources: Vec<String>, dest_dir: String) -> Result<String, String> {
+        archive::compress_to_zip(&sources, &dest_dir)
+    }
+
+    /// Extracts an archive (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`) into `dest_dir`
+    /// (or into a new subfolder when `into_subfolder` is `true`).
+    pub async fn extract_archive(
+        archive_path: String,
+        dest_dir: String,
+        into_subfolder: bool,
+    ) -> Result<String, String> {
+        archive::extract_archive(&archive_path, &dest_dir, into_subfolder)
+    }
+
+    /// Inspects detailed properties (including recursive size/counts for folders).
+    pub async fn inspect_properties(path: String) -> Result<EntryProperties, String> {
+        properties::inspect_properties(&path)
+    }
+
+    /// Computes the lowercase hex SHA-256 digest of a file.
+    pub async fn compute_sha256(path: String) -> Result<String, String> {
+        properties::compute_sha256(&path)
+    }
 }
 
 #[cfg(test)]
@@ -162,5 +208,84 @@ mod tests {
         assert_eq!(ops::classify_kind(false, "png"), FileKind::Image);
         assert_eq!(ops::classify_kind(false, "zip"), FileKind::Archive);
         assert_eq!(ops::classify_kind(false, "unknown"), FileKind::File);
+    }
+
+    #[test]
+    fn zip_compress_extract_and_properties_work() {
+        let root = make_temp_dir("archive_props");
+        let src_dir = root.join("sample");
+        fs::create_dir_all(src_dir.join("nested")).unwrap();
+        let f1 = src_dir.join("hello.txt");
+        let f2 = src_dir.join("nested").join("note.md");
+        fs::write(&f1, b"hello").unwrap();
+        fs::write(&f2, b"world!").unwrap();
+
+        // Compress folder to ZIP
+        let zip_path = archive::compress_to_zip(
+            &[src_dir.to_string_lossy().into_owned()],
+            &root.to_string_lossy(),
+        )
+        .unwrap();
+        assert!(Path::new(&zip_path).is_file());
+        assert!(archive::is_supported_archive(&zip_path));
+        assert!(archive::is_supported_archive("backup.tar.gz"));
+        assert!(archive::is_supported_archive("data.7z"));
+        assert!(archive::is_supported_archive("pkg.rar"));
+
+        // Extract ZIP into subfolder
+        let out_dir = root.join("extracted");
+        fs::create_dir_all(&out_dir).unwrap();
+        let target = archive::extract_archive(&zip_path, &out_dir.to_string_lossy(), true).unwrap();
+        assert_eq!(
+            fs::read_to_string(Path::new(&target).join("sample").join("hello.txt")).unwrap(),
+            "hello"
+        );
+        assert_eq!(
+            fs::read_to_string(
+                Path::new(&target)
+                    .join("sample")
+                    .join("nested")
+                    .join("note.md")
+            )
+            .unwrap(),
+            "world!"
+        );
+
+        // Also test multi-format compress + extract (.7z, .tar.gz, .tar.xz)
+        for fmt in [
+            ArchiveFormat::SevenZ,
+            ArchiveFormat::Tar,
+            ArchiveFormat::TarGz,
+            ArchiveFormat::TarXz,
+        ] {
+            let arc = archive::compress_entries(
+                &[src_dir.to_string_lossy().into_owned()],
+                &root.to_string_lossy(),
+                fmt,
+                Some("multi_test"),
+            )
+            .unwrap();
+            assert!(Path::new(&arc).is_file());
+            let dest = archive::extract_archive(&arc, &out_dir.to_string_lossy(), true).unwrap();
+            assert_eq!(
+                fs::read_to_string(Path::new(&dest).join("sample").join("hello.txt")).unwrap(),
+                "hello"
+            );
+        }
+
+        // Properties & SHA-256
+        let props = properties::inspect_properties(&src_dir.to_string_lossy()).unwrap();
+        assert!(props.is_dir);
+        assert_eq!(props.file_count, 2);
+        assert_eq!(props.folder_count, 1);
+        assert_eq!(props.total_bytes, 11.0);
+
+        let sha = properties::compute_sha256(&f1.to_string_lossy()).unwrap();
+        assert_eq!(
+            sha,
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

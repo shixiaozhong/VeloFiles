@@ -137,3 +137,19 @@ test("pins and unpins the current folder in Favorites", async () => {
   await app.press("label:Unpin folder from Favorites");
   await app.waitFor("id:sidebar-favorites", { state: "gone" });
 });
+
+test("opens Properties via Alt+Enter and computes SHA-256 hash", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("nsh.json");
+
+  await app.press("nsh.json");
+  await app.keyboard.press("alt+enter");
+  await app.waitFor("id:properties-dialog");
+  await app.waitFor("Calculate SHA-256");
+
+  await app.press("role:button[Calculate SHA-256]");
+  await app.waitFor("id:properties-sha256");
+
+  await app.keyboard.press("escape");
+  await app.waitFor("id:properties-dialog", { state: "gone" });
+});

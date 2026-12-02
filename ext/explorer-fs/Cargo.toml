@@ -8,3 +8,11 @@ publish = false
 
 [dependencies]
 nsh-core = "0.7.2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+bzip2-rs = "0.1"
+lzma-rs = "0.3"
+ruzstd = "0.7"
+sevenz-rust = { version = "0.6", features = ["compress"] }
+sha2 = "0.10"
