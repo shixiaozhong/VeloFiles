@@ -1,5 +1,7 @@
 use nsh_core::prelude::*;
 
+use crate::model3d::Model3dPreview;
+
 /// High-level rendering mode for a previewed file system entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
 pub enum PreviewMode {
@@ -7,6 +9,8 @@ pub enum PreviewMode {
     Image,
     /// Rendered PDF document preview (page-by-page).
     Pdf,
+    /// Interactive 3D model preview (.stl, .obj, .3mf, .glb, .gltf).
+    Model3d,
     /// Markdown document (.md, .mdx) with resolved local relative image URLs.
     Markdown,
     /// Source code or structured config file.
@@ -89,4 +93,6 @@ pub struct FilePreviewResult {
     pub archive_total_entries: u32,
     /// Parsed table data for `Table` mode (`null` otherwise).
     pub table: Option<TablePreview>,
+    /// Parsed 3D geometry & metadata for `Model3d` mode (`null` otherwise).
+    pub model3d: Option<Model3dPreview>,
 }

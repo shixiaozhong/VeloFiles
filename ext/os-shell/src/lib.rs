@@ -49,6 +49,11 @@ impl OsShell {
         open::open_external(&path)
     }
 
+    /// Opens the OS native "Open with…" application chooser dialog for `path`.
+    pub fn open_with_dialog(path: String) -> Result<(), String> {
+        open::open_with_dialog(&path)
+    }
+
     /// Reads pinned filesystem folders from Windows File Explorer's Quick Access namespace.
     pub async fn windows_quick_access() -> Result<Vec<PinnedFolder>, String> {
         quick_access::read_windows_quick_access()

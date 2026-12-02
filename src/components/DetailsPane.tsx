@@ -1,4 +1,6 @@
-import { Image, Scroll, signal, Text, View } from "nsh";
+import { Image, resource, Scroll, signal, Text, View } from "nsh";
+import type { FileEntry } from "explorer-fs";
+import { FilePreview } from "file-preview";
 import {
   folderTitleFromPath,
   formatBytes,
@@ -8,17 +10,34 @@ import {
   pathToFileUrl,
 } from "../format";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { Model3dViewer } from "./Model3dViewer";
 import {
+  activeDialog,
   currentPath,
   openEntry,
   openQuickLook,
   primarySelectedEntry,
+  propertiesEntry,
+  quickLookEntry,
   rawEntries,
   selectedEntries,
+  settingsOpen,
   textPreview,
   textPreviewState,
 } from "../store";
 import { Badge, Button, Icon, Separator } from "../ui";
+
+function is3dModelEntry(entry: FileEntry): boolean {
+  if (entry.isDir) return false;
+  const ext = entry.extension.toLowerCase();
+  return ext === "stl" || ext === "obj" || ext === "glb" || ext === "gltf";
+}
+
+function fmtDim(v: number): string {
+  if (v >= 100) return v.toFixed(1);
+  if (v >= 10) return v.toFixed(2);
+  return v.toFixed(3);
+}
 
 function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
   return (
@@ -36,6 +55,37 @@ function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
 export function DetailsPane() {
   const imageMeta = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
+
+  const embeddedThumb = resource(
+    () => {
+      const entry = primarySelectedEntry();
+      if (!entry || entry.isDir) return undefined;
+      if (entry.extension.toLowerCase() === "3mf") return entry.path;
+      return undefined;
+    },
+    async (path) => FilePreview.thumbnailUrl(path),
+  );
+
+  const model3dRes = resource(
+    () => {
+      const entry = primarySelectedEntry();
+      if (!entry || !is3dModelEntry(entry)) return undefined;
+      return entry.path;
+    },
+    async (path) => FilePreview.inspect(path, 1024),
+  );
+
+  // Hide embedded WebView while a modal overlay is open to prevent Win32 WebView2 HWND airspace overlap.
+  const anyModalOpen = () =>
+    Boolean(quickLookEntry() || settingsOpen() || propertiesEntry() || activeDialog());
+
+  const previewImageSrc = (entry: FileEntry) => {
+    if (isPreviewableImage(entry)) return pathToFileUrl(entry.path);
+    if (!entry.isDir && entry.extension.toLowerCase() === "3mf") {
+      return embeddedThumb() ?? "";
+    }
+    return "";
+  };
 
   const folderCount = () => rawEntries().filter((e) => e.isDir).length;
   const fileCount = () => rawEntries().filter((e) => !e.isDir).length;
@@ -74,34 +124,61 @@ export function DetailsPane() {
           const extraCount = () => selectedEntries().length - 1;
           return (
             <View class="gap-4">
-              {/* Header icon / image thumbnail & name */}
+              {/* Header icon / 3D viewport / image thumbnail & name */}
               <View class="items-center gap-2 pt-2">
                 <If
-                  when={isPreviewableImage(entry()) && !imageFailed()[entry().path]}
+                  when={is3dModelEntry(entry())}
                   else={
-                    <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
-                      <FileEntryIcon entry={entry()} size={34} />
-                    </View>
+                    <If
+                      when={previewImageSrc(entry()).length > 0 && !imageFailed()[entry().path]}
+                      else={
+                        <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
+                          <FileEntryIcon entry={entry()} size={34} />
+                        </View>
+                      }
+                    >
+                      <View
+                        testID="details-image-preview"
+                        class="h-44 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-background p-2"
+                      >
+                        <Image
+                          src={previewImageSrc(entry())}
+                          onLoad={({ size }) => {
+                            const p = entry().path;
+                            if (size.width > 0 && size.height > 0) {
+                              imageMeta.update((m) => ({ ...m, [p]: size }));
+                            }
+                          }}
+                          onError={() => {
+                            const p = entry().path;
+                            imageFailed.update((m) => ({ ...m, [p]: true }));
+                          }}
+                          class="size-full object-contain"
+                        />
+                      </View>
+                    </If>
                   }
                 >
                   <View
-                    testID="details-image-preview"
-                    class="h-44 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-background p-2"
+                    testID="details-3d-preview"
+                    class="h-52 w-full overflow-hidden rounded-lg border border-border bg-background"
                   >
-                    <Image
-                      src={pathToFileUrl(entry().path)}
-                      onLoad={({ size }) => {
-                        const p = entry().path;
-                        if (size.width > 0 && size.height > 0) {
-                          imageMeta.update((m) => ({ ...m, [p]: size }));
-                        }
-                      }}
-                      onError={() => {
-                        const p = entry().path;
-                        imageFailed.update((m) => ({ ...m, [p]: true }));
-                      }}
-                      class="size-full object-contain"
-                    />
+                    <If
+                      when={model3dRes()?.model3d && !anyModalOpen()}
+                      else={
+                        <View class="flex-1 items-center justify-center p-4">
+                          <Text class="text-xs text-muted-foreground">
+                            {anyModalOpen()
+                              ? "3D preview paused"
+                              : model3dRes.state() === "pending"
+                                ? "Loading 3D preview…"
+                                : "3D preview unavailable"}
+                          </Text>
+                        </View>
+                      }
+                    >
+                      <Model3dViewer model={model3dRes()!.model3d!} compact />
+                    </If>
                   </View>
                 </If>
                 <Text
@@ -140,6 +217,20 @@ export function DetailsPane() {
 
               {/* Metadata */}
               <View class="gap-3">
+                <If when={model3dRes()?.model3d}>
+                  {(m) => (
+                    <>
+                      <PropertyRow
+                        label="Dimensions"
+                        value={`${fmtDim(m().sizeX)} × ${fmtDim(m().sizeY)} × ${fmtDim(m().sizeZ)} ${m().unit}`}
+                      />
+                      <PropertyRow
+                        label="Geometry"
+                        value={`${m().triangleCount.toLocaleString()} tris • ${m().vertexCount.toLocaleString()} verts`}
+                      />
+                    </>
+                  )}
+                </If>
                 <If when={imageMeta()[entry().path]}>
                   {(dims) => (
                     <PropertyRow

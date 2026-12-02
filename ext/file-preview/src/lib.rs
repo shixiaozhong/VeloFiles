@@ -11,6 +11,7 @@
 mod archive;
 mod inspect;
 mod markdown;
+mod model3d;
 mod pdf;
 mod table;
 mod types;
@@ -19,6 +20,7 @@ use std::path::Path;
 
 use nsh_core::prelude::*;
 
+pub use model3d::Model3dPreview;
 pub use pdf::PdfPageResult;
 pub use types::{
     ArchiveEntryInfo, FilePreviewResult, PreviewMode, TablePreview, TextPreview,
@@ -58,6 +60,29 @@ impl FilePreview {
         max_width: u32,
     ) -> Result<PdfPageResult, String> {
         pdf::render_pdf_page(Path::new(&path), page_index, max_width)
+    }
+
+    /// Inspects a single file inside an archive (`.3mf`, `.zip`, `.tar`, `.tar.gz`) for inline viewing.
+    pub async fn inspect_archive_entry(
+        archive_path: String,
+        entry_name: String,
+        max_bytes: u32,
+    ) -> Result<FilePreviewResult, String> {
+        archive::inspect_archive_entry(Path::new(&archive_path), &entry_name, max_bytes)
+    }
+
+    /// Extracts an embedded thumbnail URL (`file:///...`) from supported container files (e.g. `.3mf`).
+    pub async fn thumbnail_url(path: String) -> Option<String> {
+        archive::extract_3mf_thumbnail(Path::new(&path))
+    }
+
+    /// Extracts a single archive entry to a temporary file (preserving its filename & extension)
+    /// so it can be launched with an external application.
+    pub async fn extract_entry_to_temp(
+        archive_path: String,
+        entry_name: String,
+    ) -> Result<String, String> {
+        archive::extract_entry_to_temp(Path::new(&archive_path), &entry_name)
     }
 }
 
@@ -147,5 +172,126 @@ mod tests {
 
         let url = inspect::path_to_file_url(r"C:\Users\Demo User\pic #1.png");
         assert_eq!(url, "file:///C:/Users/Demo%20User/pic%20%231.png");
+    }
+
+    #[test]
+    fn inspects_stl_obj_and_3mf_models() {
+        let root = make_temp_dir("inspect_3d");
+
+        // 1. ASCII STL
+        let stl = root.join("tri.stl");
+        fs::write(
+            &stl,
+            "solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 20 5\nendloop\nendfacet\nendsolid test\n",
+        )
+        .unwrap();
+        let stl_res = inspect::inspect(&stl.to_string_lossy(), 8192).unwrap();
+        assert_eq!(stl_res.mode, PreviewMode::Model3d);
+        let m_stl = stl_res.model3d.unwrap();
+        assert_eq!(m_stl.format, "STL");
+        assert_eq!(m_stl.triangle_count, 1);
+        assert!((m_stl.size_x - 10.0).abs() < 1e-3);
+        assert!((m_stl.size_y - 20.0).abs() < 1e-3);
+        assert!((m_stl.size_z - 5.0).abs() < 1e-3);
+        assert!(!m_stl.mesh_base64.is_empty());
+
+        // 2. Wavefront OBJ
+        let obj = root.join("quad.obj");
+        fs::write(
+            &obj,
+            "v 0 0 0\nv 4 0 0\nv 4 6 0\nv 0 6 0\nf 1 2 3 4\n",
+        )
+        .unwrap();
+        let obj_res = inspect::inspect(&obj.to_string_lossy(), 8192).unwrap();
+        assert_eq!(obj_res.mode, PreviewMode::Model3d);
+        let m_obj = obj_res.model3d.unwrap();
+        assert_eq!(m_obj.format, "OBJ");
+        assert_eq!(m_obj.triangle_count, 2);
+
+        // 3. 3MF -> Archive mode (file list + inline XML inspection + embedded thumbnail)
+        let threemf = root.join("part.3mf");
+        {
+            let file = fs::File::create(&threemf).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("3D/3dmodel.model", opts).unwrap();
+            zw.write_all(b"<?xml version=\"1.0\"?><model unit=\"millimeter\"></model>")
+                .unwrap();
+            zw.start_file("Metadata/thumbnail.png", opts).unwrap();
+            zw.write_all(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+                .unwrap();
+            zw.finish().unwrap();
+        }
+        let m3_res = inspect::inspect(&threemf.to_string_lossy(), 8192).unwrap();
+        assert_eq!(m3_res.mode, PreviewMode::Archive);
+        assert_eq!(m3_res.archive_total_entries, 2);
+        assert!(m3_res.file_url.starts_with("file:///"));
+
+        let entry_xml =
+            archive::inspect_archive_entry(&threemf, "3D/3dmodel.model", 8192).unwrap();
+        assert_eq!(entry_xml.mode, PreviewMode::Code);
+        assert_eq!(entry_xml.language, "xml");
+        assert!(entry_xml.content.contains("<model"));
+
+        let entry_png =
+            archive::inspect_archive_entry(&threemf, "Metadata/thumbnail.png", 8192).unwrap();
+        assert_eq!(entry_png.mode, PreviewMode::Image);
+        assert!(entry_png.file_url.starts_with("file:///"));
+
+        // 4. Streaming structural summary for huge `.model` XML
+        let mut big_xml = String::from("<model>\n  <resources>\n    <object id=\"1\">\n      <mesh>\n        <vertices>\n");
+        for i in 0..100 {
+            big_xml.push_str(&format!("          <vertex x=\"{i}\" y=\"0\" z=\"0\"/>\n"));
+        }
+        big_xml.push_str("        </vertices>\n        <triangles>\n");
+        for i in 0..80 {
+            big_xml.push_str(&format!("          <triangle v1=\"0\" v2=\"1\" v3=\"{i}\"/>\n"));
+        }
+        big_xml.push_str("        </triangles>\n      </mesh>\n    </object>\n  </resources>\n  <build><item objectid=\"1\"/></build>\n</model>\n");
+
+        let (summarized, orig_lines) = archive::summarize_large_model_xml(
+            std::io::Cursor::new(big_xml.as_bytes()),
+            5,
+            64 * 1024,
+        );
+        assert_eq!(orig_lines, big_xml.lines().count() as u32);
+        assert!(summarized.contains("95 more <vertex> elements omitted (total 100)"));
+        assert!(summarized.contains("75 more <triangle> elements omitted (total 80)"));
+        assert!(summarized.contains("</vertices>"));
+        assert!(summarized.contains("<triangles>"));
+        assert!(summarized.contains("<build><item objectid=\"1\"/></build>"));
+        assert!(summarized.contains("</model>"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn simplifies_dense_mesh_without_dropping_bounds() {
+        // Build a 100x100 subdivided surface (20,000 triangles) and simplify to ~2,000 tris
+        let mut tris = Vec::with_capacity(20_000);
+        let n = 100;
+        let col = [0.3, 0.6, 0.9];
+        for y in 0..n {
+            for x in 0..n {
+                let p00 = [x as f32, y as f32, ((x as f32) * 0.1).sin() * 5.0];
+                let p10 = [(x + 1) as f32, y as f32, (((x + 1) as f32) * 0.1).sin() * 5.0];
+                let p01 = [x as f32, (y + 1) as f32, ((x as f32) * 0.1).sin() * 5.0];
+                let p11 = [
+                    (x + 1) as f32,
+                    (y + 1) as f32,
+                    (((x + 1) as f32) * 0.1).sin() * 5.0,
+                ];
+                tris.push(model3d::RawTriangle { a: p00, b: p10, c: p11, color: col });
+                tris.push(model3d::RawTriangle { a: p00, b: p11, c: p01, color: col });
+            }
+        }
+        let simplified = model3d::simplify_mesh(&tris, [0.0, 0.0, -5.0], [100.0, 100.0, 5.0], 2_000);
+        assert!(simplified.len() < tris.len() / 2);
+        assert!(simplified.len() > 500);
+        let max_x = simplified
+            .iter()
+            .flat_map(|t| [t.a[0], t.b[0], t.c[0]])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_x > 90.0);
     }
 }

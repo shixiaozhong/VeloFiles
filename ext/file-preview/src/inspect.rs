@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::archive;
 use crate::markdown;
+use crate::model3d;
 use crate::pdf;
 use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, TextPreview};
@@ -116,6 +117,7 @@ fn empty_result(mode: PreviewMode, total_bytes: f64) -> FilePreviewResult {
         archive_entries: Vec::new(),
         archive_total_entries: 0,
         table: None,
+        model3d: None,
     }
 }
 
@@ -200,7 +202,18 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
-    // 2. Supported archive content listing (.zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst)
+    // 1c. 3D models (.stl, .obj, .3mf, .glb, .gltf)
+    if model3d::is_supported_3d_ext(&ext) {
+        if let Ok(model) = model3d::inspect_3d(target, &ext) {
+            let mut res = empty_result(PreviewMode::Model3d, total_bytes);
+            res.file_url = model.thumbnail_url.clone();
+            res.model3d = Some(model);
+            return Ok(res);
+        }
+        return Ok(empty_result(PreviewMode::Binary, total_bytes));
+    }
+
+    // 2. Supported archive content listing (.zip, .3mf, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst)
     if archive::is_previewable_archive(path) {
         if let Ok((entries, total_entries)) =
             archive::list_archive_entries(target, MAX_ARCHIVE_PREVIEW_ENTRIES)
@@ -209,6 +222,9 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
             res.truncated = (entries.len() as u32) < total_entries;
             res.archive_entries = entries;
             res.archive_total_entries = total_entries;
+            if let Some(thumb) = archive::extract_3mf_thumbnail(target) {
+                res.file_url = thumb;
+            }
             return Ok(res);
         }
     }

@@ -1,6 +1,7 @@
 import { computed, Image, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
+import { OsShell } from "os-shell";
 import {
   folderTitleFromPath,
   formatBytes,
@@ -94,6 +95,13 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         icon={props.entry().isDir ? "folder" : "external-link"}
         onSelect={() => openEntry(props.entry(), props.pane)}
       />
+      <If when={!props.entry().isDir}>
+        <MenuItem
+          label="Open with…"
+          icon="settings"
+          onSelect={() => OsShell.openWithDialog(props.entry().path)}
+        />
+      </If>
       <MenuItem
         label="Quick Look"
         icon="eye"

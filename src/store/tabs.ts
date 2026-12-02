@@ -172,12 +172,19 @@ const _preview = resource(
     if (!detailsOpen()) return undefined;
     const entry = primarySelectedEntry();
     if (!entry || entry.isDir || entry.size === 0) return undefined;
+    const ext = entry.extension.toLowerCase();
     if (
       entry.kind === "image" ||
       entry.kind === "audio" ||
       entry.kind === "video" ||
       entry.kind === "archive" ||
-      entry.kind === "executable"
+      entry.kind === "executable" ||
+      ext === "3mf" ||
+      ext === "stl" ||
+      ext === "obj" ||
+      ext === "glb" ||
+      ext === "gltf" ||
+      ext === "pdf"
     ) {
       return undefined;
     }
