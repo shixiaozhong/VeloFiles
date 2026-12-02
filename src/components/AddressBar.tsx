@@ -14,6 +14,8 @@ import {
   goUp,
   HOME_VIEW_PATH,
   isHomeView,
+  isSettingsView,
+  isVirtualView,
   navigate,
   openLauncher,
   pathSegments,
@@ -38,12 +40,12 @@ export function AddressBar(props: {
   effect(() => {
     const p = currentPath();
     if (!editingPath()) {
-      pathDraft.set(isHomeView(p) ? "" : p);
+      pathDraft.set(isVirtualView(p) ? "" : p);
     }
   });
 
   const startPathEdit = () => {
-    pathDraft.set(isHomeView(currentPath()) ? "" : currentPath());
+    pathDraft.set(isVirtualView(currentPath()) ? "" : currentPath());
     setEditingPath(true);
     setTimeout(() => pathInput?.focus(), 0);
   };
@@ -106,7 +108,7 @@ export function AddressBar(props: {
             else={
               <View class="h-7 flex-row items-center overflow-hidden">
                 <If
-                  when={isHomeView(currentPath())}
+                  when={isVirtualView(currentPath())}
                   else={
                     <View class="flex-row items-center gap-0.5 overflow-hidden">
                       <Each of={pathSegments()} key={(seg) => seg.path}>
@@ -130,7 +132,9 @@ export function AddressBar(props: {
                     </View>
                   }
                 >
-                  <Text class="px-1 text-xs font-medium text-muted-foreground">Home</Text>
+                  <Text class="px-1 text-xs font-medium text-muted-foreground">
+                    {isSettingsView(currentPath()) ? "Settings" : "Home"}
+                  </Text>
                 </If>
                 <BaseButton
                   accessibilityLabel="Edit path"
@@ -158,7 +162,7 @@ export function AddressBar(props: {
           </If>
         </View>
 
-        <If when={!isHomeView(currentPath())}>
+        <If when={!isVirtualView(currentPath())}>
           <View class="h-4 w-px bg-border" />
           <View class="w-44 flex-row items-center gap-1.5 ps-1">
             <Icon name="search" size={13} tone="muted" />

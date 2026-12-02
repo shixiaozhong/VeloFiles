@@ -15,7 +15,11 @@ export type PaneId = "left" | "right";
 
 /** Virtual path representing the Home overview page. */
 export const HOME_VIEW_PATH = "home://";
+/** Virtual path representing the full-page Arke-style Settings tab. */
+export const SETTINGS_VIEW_PATH = "settings://";
 export const isHomeView = (path: string) => path === HOME_VIEW_PATH;
+export const isSettingsView = (path: string) => path === SETTINGS_VIEW_PATH;
+export const isVirtualView = (path: string) => isHomeView(path) || isSettingsView(path);
 
 export interface PaneState {
   path: string;
@@ -85,7 +89,8 @@ export const canGoBack = () => currentPaneState().historyIndex > 0;
 export const canGoForward = () =>
   currentPaneState().historyIndex < currentPaneState().history.length - 1;
 export const canGoUp = () =>
-  !isHomeView(currentPath()) && FileSystem.parentDir(currentPath()) !== null;
+  !isVirtualView(currentPath()) && FileSystem.parentDir(currentPath()) !== null;
+export const settingsOpen = () => isSettingsView(currentPath());
 
 export const recentPaths = () => _recentPaths();
 export const editingPath = () => _editingPath();
@@ -93,12 +98,12 @@ export const quickAccessItems = () => _quickAccess();
 export const drives = () => _drives();
 
 export const pathSegments = computed<PathSegment[]>(() =>
-  isHomeView(currentPath()) ? [] : FileSystem.pathSegments(currentPath()),
+  isVirtualView(currentPath()) ? [] : FileSystem.pathSegments(currentPath()),
 );
 
 const _leftListing = resource(
   () =>
-    isHomeView(activeTab().left.path)
+    isVirtualView(activeTab().left.path)
       ? undefined
       : {
           path: activeTab().left.path,
@@ -110,7 +115,7 @@ const _leftListing = resource(
 
 const _rightListing = resource(
   () =>
-    activeTab().dualPane && !isHomeView(activeTab().right.path)
+    activeTab().dualPane && !isVirtualView(activeTab().right.path)
       ? {
           path: activeTab().right.path,
           hidden: showHidden(),
@@ -242,7 +247,7 @@ export function navigate(nextPath: string, targetPane?: PaneId) {
   const pane = targetPane ?? activePane();
   batch(() => {
     _editingPath.set(false);
-    if (!isHomeView(target)) {
+    if (!isVirtualView(target)) {
       _recentPaths.update((list) => [target, ...list.filter((p) => p !== target)].slice(0, 8));
     }
     updateActiveTab((tab) => {
@@ -275,7 +280,7 @@ export function navigateAndSelect(parentDir: string, targetPath: string) {
   const pane = activePane();
   batch(() => {
     _editingPath.set(false);
-    if (!isHomeView(dir)) {
+    if (!isVirtualView(dir)) {
       _recentPaths.update((list) => [dir, ...list.filter((p) => p !== dir)].slice(0, 8));
     }
     updateActiveTab((tab) => {
@@ -347,6 +352,32 @@ export function openNewTab(path?: string) {
   });
 }
 
+/** Focuses an existing Settings tab if open, otherwise opens a new Settings tab. */
+export function openSettings() {
+  const existing = _tabs().find((t) =>
+    isSettingsView(t.dualPane ? t[t.activePane].path : t.left.path),
+  );
+  if (existing) {
+    selectTab(existing.id);
+    return;
+  }
+  openNewTab(SETTINGS_VIEW_PATH);
+}
+
+/** Closes the Settings tab when open (or navigates back to Home if it is the sole tab). */
+export function closeSettings() {
+  const cur = activeTab();
+  const active = cur.dualPane ? cur[cur.activePane] : cur.left;
+  if (!isSettingsView(active.path)) return;
+  if (_tabs().length > 1) {
+    closeTab(cur.id);
+  } else if (canGoBack()) {
+    goBack();
+  } else {
+    navigate(HOME_VIEW_PATH);
+  }
+}
+
 export function closeTab(id: string) {
   const list = _tabs();
   if (list.length <= 1) return;
@@ -395,6 +426,7 @@ export function duplicateTab(id: string) {
 
 export function tabTitle(tab: ExplorerTab): string {
   const active = tab.dualPane ? tab[tab.activePane] : tab.left;
+  if (isSettingsView(active.path)) return "Settings";
   return isHomeView(active.path) ? "Home" : folderTitleFromPath(active.path);
 }
 

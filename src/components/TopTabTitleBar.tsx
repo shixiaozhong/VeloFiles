@@ -6,6 +6,7 @@ import {
   duplicateTab,
   HOME_VIEW_PATH,
   isHomeView,
+  isSettingsView,
   openNewTab,
   selectTab,
   sidebarOpen,
@@ -44,8 +45,10 @@ export function TopTabTitleBar() {
               const isActive = () => tab().id === activeTabId();
               const canClose = () => tabs().length > 1;
               const title = () => tabTitle(tab());
-              const onHome = () =>
-                isHomeView(tab().dualPane ? tab()[tab().activePane].path : tab().left.path);
+              const activePath = () =>
+                tab().dualPane ? tab()[tab().activePane].path : tab().left.path;
+              const onHome = () => isHomeView(activePath());
+              const onSettings = () => isSettingsView(activePath());
 
               return (
                 <ContextMenu
@@ -65,9 +68,23 @@ export function TopTabTitleBar() {
                         class="flex-1 min-w-0 flex-row items-center gap-2 py-1 focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <Icon
-                          name={tab().dualPane ? "columns-2" : onHome() ? "home" : "folder"}
+                          name={
+                            onSettings()
+                              ? "settings"
+                              : tab().dualPane
+                                ? "columns-2"
+                                : onHome()
+                                  ? "home"
+                                  : "folder"
+                          }
                           size={14}
-                          tone={isActive() ? (onHome() ? "primary" : "folder") : "muted"}
+                          tone={
+                            isActive()
+                              ? onHome() || onSettings()
+                                ? "primary"
+                                : "folder"
+                              : "muted"
+                          }
                         />
                         <Text
                           class={`flex-1 truncate text-xs ${

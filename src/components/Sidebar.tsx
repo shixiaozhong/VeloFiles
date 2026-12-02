@@ -10,6 +10,7 @@ import {
   drives,
   HOME_VIEW_PATH,
   isHomeView,
+  isSettingsView,
   moveSidebarShortcut,
   navigate,
   openNewTab,
@@ -702,12 +703,29 @@ export function Sidebar() {
       {/* Bottom Settings Footer (Arke style) */}
       <View class="border-t border-sidebar-border p-1.5">
         <BaseButton
+          selected={isSettingsView(currentPath())}
           accessibilityLabel="Settings"
           onPress={openSettings}
-          class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+          class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-2 focus-visible:outline-sidebar-ring ${
+            isSettingsView(currentPath())
+              ? "bg-accent"
+              : "hover:bg-sidebar-accent active:bg-accent"
+          } ${MOTION_CLASSES.hoverWash}`}
         >
-          <Icon name="settings" size={14} tone="muted" />
-          <Text class="text-xs text-muted-foreground">Settings</Text>
+          <Icon
+            name="settings"
+            size={14}
+            tone={isSettingsView(currentPath()) ? "primary" : "muted"}
+          />
+          <Text
+            class={`text-xs ${
+              isSettingsView(currentPath())
+                ? "font-semibold text-foreground"
+                : "text-muted-foreground"
+            }`}
+          >
+            Settings
+          </Text>
         </BaseButton>
       </View>
     </View>

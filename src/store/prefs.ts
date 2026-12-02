@@ -58,7 +58,6 @@ const _sortKey = signal<SortKey>("name");
 const _sortDir = signal<SortDir>("asc");
 const _showHidden = signal(false);
 const _iconStyle = signal<IconStyle>("lucide");
-const _settingsOpen = signal(false);
 const _sidebarOpen = signal(true);
 const _detailsOpen = signal(false);
 const _sidebarWidth = signal(224);
@@ -259,7 +258,6 @@ export const sortKey = () => _sortKey();
 export const sortDir = () => _sortDir();
 export const showHidden = () => _showHidden();
 export const iconStyle = () => _iconStyle();
-export const settingsOpen = () => _settingsOpen();
 export const sidebarOpen = () => _sidebarOpen();
 export const detailsOpen = () => _detailsOpen();
 export const sidebarWidth = () => _sidebarWidth();
@@ -395,14 +393,6 @@ export function setAccentColor(accent: AccentColor) {
   _accentColor.set(accent);
   applyAppearance(_themePref(), accent);
   persistPrefs();
-}
-
-export function openSettings() {
-  _settingsOpen.set(true);
-}
-
-export function closeSettings() {
-  _settingsOpen.set(false);
 }
 
 export function toggleSidebar() {

@@ -10,7 +10,7 @@ import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLauncherModal } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
-import { SettingsDialog } from "./src/components/SettingsDialog";
+import { SettingsView } from "./src/components/SettingsView";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
@@ -22,7 +22,6 @@ import {
   closeLauncher,
   closeProperties,
   closeQuickLook,
-  closeSettings,
   closeTab,
   confirmDelete,
   copySelected,
@@ -35,13 +34,15 @@ import {
   goBack,
   goForward,
   goUp,
-  isHomeView,
+  isSettingsView,
+  isVirtualView,
   launcherOpen,
   openEntry,
   openNewFolderDialog,
   openNewTab,
   openProperties,
   openRenameDialog,
+  openSettings,
   pasteHere,
   primarySelectedEntry,
   propertiesEntry,
@@ -87,6 +88,7 @@ function App() {
       if (quickSearchEnabled()) toggleLauncher();
     },
     "mod+shift+n": () => openNewFolderDialog(),
+    "mod+,": () => openSettings(),
     "alt+shift+p": () => toggleDualPane(),
   });
 
@@ -131,8 +133,6 @@ function App() {
           closeProperties();
         } else if (activeDialog()) {
           closeDialog();
-        } else if (settingsOpen()) {
-          closeSettings();
         } else if (editingPath()) {
           setEditingPath(false);
         } else if (searchQuery()) {
@@ -192,47 +192,55 @@ function App() {
 
         <ResizablePanel minSize={420}>
           <View class="flex-1 min-w-0 bg-card">
-            <If when={!isHomeView(currentPath())}>
-              <CommandBar />
-            </If>
+            <If
+              when={isSettingsView(currentPath())}
+              else={
+                <View class="flex-1 min-h-0">
+                  <If when={!isVirtualView(currentPath())}>
+                    <CommandBar />
+                  </If>
 
-            <ResizablePanelGroup
-              axis="horizontal"
-              class="flex-1 min-h-0"
-              handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
-              handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-              handleAccessibilityLabel="Resize pane"
+                  <ResizablePanelGroup
+                    axis="horizontal"
+                    class="flex-1 min-h-0"
+                    handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
+                    handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
+                    handleAccessibilityLabel="Resize pane"
+                  >
+                    <ResizablePanel minSize={260}>
+                      <FileListView pane="left" />
+                    </ResizablePanel>
+
+                    <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
+                      <FileListView pane="right" />
+                    </ResizablePanel>
+
+                    <ResizablePanel
+                      fixed
+                      visible={detailsOpen()}
+                      size={detailsWidth()}
+                      minSize={220}
+                      maxSize={380}
+                      onResize={({ size }) => setDetailsWidth(size)}
+                    >
+                      <If when={detailsOpen()}>
+                        <DetailsPane />
+                      </If>
+                    </ResizablePanel>
+                  </ResizablePanelGroup>
+
+                  <StatusBar />
+                </View>
+              }
             >
-              <ResizablePanel minSize={260}>
-                <FileListView pane="left" />
-              </ResizablePanel>
-
-              <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
-                <FileListView pane="right" />
-              </ResizablePanel>
-
-              <ResizablePanel
-                fixed
-                visible={detailsOpen()}
-                size={detailsWidth()}
-                minSize={220}
-                maxSize={380}
-                onResize={({ size }) => setDetailsWidth(size)}
-              >
-                <If when={detailsOpen()}>
-                  <DetailsPane />
-                </If>
-              </ResizablePanel>
-            </ResizablePanelGroup>
-
-            <StatusBar />
+              <SettingsView />
+            </If>
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>
 
       <ExplorerDialogs />
       <PropertiesDialog />
-      <SettingsDialog />
       <QuickLookModal />
       <QuickLauncherModal />
     </View>

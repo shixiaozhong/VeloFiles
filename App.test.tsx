@@ -96,11 +96,12 @@ test("toggles Dual Pane mode on and off", async () => {
   await app.waitFor("label:Close second pane", { state: "gone" });
 });
 
-test("opens Settings and switches file icon style, theme, and accent color", async () => {
+test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
 
   await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
   await app.waitFor("File icons");
   await app.press("label:Windows System");
   await app.press("label:Lucide (Default)");
@@ -111,8 +112,14 @@ test("opens Settings and switches file icon style, theme, and accent color", asy
   await app.press("label:Light theme");
   await app.press("label:Blue accent");
 
-  await app.press("role:button[Done]");
-  await app.waitFor("File icons", { state: "gone" });
+  // Search across categories via "Find a setting"
+  await app.type("id:settings-search-input", "hidden");
+  await app.waitFor("Show hidden items");
+  await app.press("label:Clear setting search");
+
+  // Close the Settings tab cleanly
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
 });
 
 test("opens Quick Look preview via Spacebar on a focused Markdown file and closes it", async () => {
@@ -179,20 +186,20 @@ test("opens Quick Launcher, searches apps, evaluates math, runs commands, and cl
   await app.waitFor("id:quick-launcher-modal", { state: "gone" });
 });
 
-test("toggles Quick Launcher add-on off and on in Settings", async () => {
+test("toggles Quick Launcher add-on off and on in Settings tab", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
   await app.waitFor("label:Quick Launcher");
 
   await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.press("label:Quick Launcher settings");
   await app.waitFor("Quick Launcher & Search");
   await app.press("label:Enable Quick Launcher and Search");
-  await app.press("role:button[Done]");
   await app.waitFor("label:Quick Launcher", { state: "gone" });
 
-  await app.press("label:Settings");
-  await app.waitFor("Quick Launcher & Search");
   await app.press("label:Enable Quick Launcher and Search");
-  await app.press("role:button[Done]");
   await app.waitFor("label:Quick Launcher");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
 });

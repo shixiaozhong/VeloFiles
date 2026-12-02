@@ -7,7 +7,6 @@ import {
   customFavorites,
   globalHotkeyCombo,
   globalHotkeyEnabled,
-  openSettings,
   quickGridItems,
   quickSearchEnabled,
   setThemePreference,
@@ -22,6 +21,7 @@ import {
   navigate,
   navigateAndSelect,
   openNewTab,
+  openSettings,
   refresh,
   toggleDualPane,
 } from "./tabs";
