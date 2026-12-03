@@ -126,13 +126,22 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.waitFor("id:settings-view", { state: "gone" });
 });
 
-test("opens Quick Look preview via Spacebar on a focused Markdown file and closes it", async () => {
+test("opens Quick Look preview via Spacebar on Markdown and Code files with Wrap toggle", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("README.md");
 
   await app.press("README.md");
   await app.keyboard.press("space");
   await app.waitFor("id:quick-look-modal");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+  // Open a TSX code file in Quick Look and verify the new Editor softWrap toggle
+  await app.press("App.tsx");
+  await app.keyboard.press("space");
+  await app.waitFor("id:quick-look-modal");
+  await app.waitFor("role:button[Wrap]");
+  await app.press("role:button[Wrap]");
   await app.keyboard.press("escape");
   await app.waitFor("id:quick-look-modal", { state: "gone" });
 });

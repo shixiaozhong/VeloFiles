@@ -1,5 +1,14 @@
 import { computed, effect, Image, platform, resource, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Dialog as BaseDialog, Editor, TextView } from "nsh/base";
+import {
+  DataTable,
+  Dialog as BaseDialog,
+  Editor,
+  TextView,
+  Tree,
+  type DataTableColumn,
+  type DataTableSort,
+  type TreeItem,
+} from "nsh/base";
 import { FilePreview, type ArchiveEntryInfo, type TablePreview } from "file-preview";
 import { OsShell } from "os-shell";
 import { formatBytes, formatDate, kindLabel } from "../format";
@@ -34,48 +43,40 @@ function archiveEntryIcon(isDir: boolean, name: string): IconName {
   return "file";
 }
 
-interface ArchiveTreeNode {
+const TEXT_PREVIEW_LIMIT_BYTES = 512 * 1024;
+
+interface ArchiveNodeMeta {
   id: string;
   label: string;
   isDir: boolean;
   size: number;
   rawName: string;
-  children: ArchiveTreeNode[];
 }
 
-interface FlatTreeRow {
-  id: string;
-  label: string;
-  isDir: boolean;
-  size: number;
-  rawName: string;
-  depth: number;
-  expanded: boolean;
+interface ArchiveTreeBuild {
+  items: TreeItem[];
+  metaById: Map<string, ArchiveNodeMeta>;
 }
 
-function buildArchiveTree(entries: ArchiveEntryInfo[]): ArchiveTreeNode[] {
-  const roots: ArchiveTreeNode[] = [];
-  const dirMap = new Map<string, ArchiveTreeNode>();
+function buildArchiveTree(entries: ArchiveEntryInfo[]): ArchiveTreeBuild {
+  const roots: TreeItem[] = [];
+  const dirMap = new Map<string, TreeItem>();
+  const metaById = new Map<string, ArchiveNodeMeta>();
 
-  const ensureDir = (dirPath: string): ArchiveTreeNode => {
+  const ensureDir = (dirPath: string): TreeItem => {
     const existing = dirMap.get(dirPath);
     if (existing) return existing;
     const parts = dirPath.split("/");
     const label = parts[parts.length - 1];
-    const node: ArchiveTreeNode = {
-      id: `dir:${dirPath}`,
-      label,
-      isDir: true,
-      size: 0,
-      rawName: dirPath,
-      children: [],
-    };
+    const id = `dir:${dirPath}`;
+    const node: TreeItem = { id, label, children: [] };
     dirMap.set(dirPath, node);
+    metaById.set(id, { id, label, isDir: true, size: 0, rawName: dirPath });
     if (parts.length === 1) {
       roots.push(node);
     } else {
       const parent = ensureDir(parts.slice(0, -1).join("/"));
-      parent.children.push(node);
+      parent.children!.push(node);
     }
     return node;
   };
@@ -92,33 +93,30 @@ function buildArchiveTree(entries: ArchiveEntryInfo[]): ArchiveTreeNode[] {
     }
 
     const label = parts[parts.length - 1];
-    const fileNode: ArchiveTreeNode = {
-      id: `file:${entry.name}`,
-      label,
-      isDir: false,
-      size: entry.size,
-      rawName: entry.name,
-      children: [],
-    };
+    const id = `file:${entry.name}`;
+    const fileNode: TreeItem = { id, label };
+    metaById.set(id, { id, label, isDir: false, size: entry.size, rawName: entry.name });
     if (parts.length === 1) {
       roots.push(fileNode);
     } else {
       const parent = ensureDir(parts.slice(0, -1).join("/"));
-      parent.children.push(fileNode);
+      parent.children!.push(fileNode);
     }
   }
 
-  const sortNodes = (list: ArchiveTreeNode[]) => {
+  const sortNodes = (list: TreeItem[]) => {
     list.sort((a, b) => {
-      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      const aDir = Boolean(metaById.get(a.id)?.isDir);
+      const bDir = Boolean(metaById.get(b.id)?.isDir);
+      if (aDir !== bDir) return aDir ? -1 : 1;
       return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" });
     });
     for (const node of list) {
-      if (node.children.length > 0) sortNodes(node.children);
+      if (node.children && node.children.length > 0) sortNodes(node.children);
     }
   };
   sortNodes(roots);
-  return roots;
+  return { items: roots, metaById };
 }
 
 function ArchivePreviewBody(props: {
@@ -129,43 +127,18 @@ function ArchivePreviewBody(props: {
   truncated: boolean;
 }) {
   const selectedName = signal<string | null>(null);
-  const expandedDirs = signal<Record<string, boolean>>({});
+  const selectedTreeId = signal<string | null>(null);
+  const expandedIds = signal<string[]>([]);
+  const entryWrap = signal(false);
 
-  const tree = computed(() => buildArchiveTree(props.entries));
+  const treeData = computed(() => buildArchiveTree(props.entries));
 
   effect(() => {
     props.archivePath;
     selectedName.set(null);
-    expandedDirs.set({});
+    selectedTreeId.set(null);
+    expandedIds.set([]);
   });
-
-  const visibleRows = computed<FlatTreeRow[]>(() => {
-    const exp = expandedDirs();
-    const out: FlatTreeRow[] = [];
-    const walk = (nodes: ArchiveTreeNode[], depth: number) => {
-      for (const node of nodes) {
-        const isExpanded = Boolean(exp[node.id]);
-        out.push({
-          id: node.id,
-          label: node.label,
-          isDir: node.isDir,
-          size: node.size,
-          rawName: node.rawName,
-          depth,
-          expanded: isExpanded,
-        });
-        if (node.isDir && isExpanded) {
-          walk(node.children, depth + 1);
-        }
-      }
-    };
-    walk(tree(), 0);
-    return out;
-  });
-
-  const toggleDir = (id: string) => {
-    expandedDirs.update((map) => ({ ...map, [id]: !map[id] }));
-  };
 
   const entryRes = resource(
     () => {
@@ -173,7 +146,8 @@ function ArchivePreviewBody(props: {
       if (!name) return undefined;
       return { archivePath: props.archivePath, entryName: name };
     },
-    async (req) => FilePreview.inspectArchiveEntry(req.archivePath, req.entryName, 128 * 1024),
+    async (req) =>
+      FilePreview.inspectArchiveEntry(req.archivePath, req.entryName, TEXT_PREVIEW_LIMIT_BYTES),
   );
 
   const selectedItem = () => {
@@ -205,7 +179,7 @@ function ArchivePreviewBody(props: {
 
   return (
     <View class="flex-1 min-h-0 flex-row">
-      {/* Left pane: collapsible folder tree */}
+      {/* Left pane: virtualized native Tree with keyboard navigation & spring reveal */}
       <View class="w-72 shrink-0 min-h-0 border-r border-border bg-card">
         <View class="h-8 flex-row items-center justify-between border-b border-border px-3">
           <Text class="text-xs font-medium text-muted-foreground tabular-nums">
@@ -217,74 +191,86 @@ function ArchivePreviewBody(props: {
             </Text>
           </If>
         </View>
-        <Scroll class="flex-1" contentClass="p-1.5 gap-0.5">
-          <Each of={visibleRows()} key={(row) => row.id}>
-            {(row) => {
-              const active = () => !row().isDir && selectedName() === row().rawName;
-              const rowButton = (
-                <BaseButton
-                  selected={active()}
-                  accessibilityLabel={row().label}
-                  onPress={() => {
-                    if (row().isDir) {
-                      toggleDir(row().id);
-                    } else {
-                      openError.set("");
-                      selectedName.set(row().rawName);
-                    }
-                  }}
-                  class={`min-h-7 flex-row items-center gap-1.5 rounded-(--radius) px-2 py-1 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                  style={{ paddingLeft: 8 + row().depth * 14 }}
-                >
-                  <View class="w-3.5 shrink-0 items-center justify-center">
-                    <If when={row().isDir}>
-                      <Icon
-                        name={row().expanded ? "chevron-down" : "chevron-right"}
-                        size={12}
-                        tone="muted"
-                      />
-                    </If>
-                  </View>
-                  <Icon
-                    name={archiveEntryIcon(row().isDir, row().label)}
-                    size={14}
-                    tone={row().isDir ? "folder" : active() ? "primary" : "muted"}
-                  />
-                  <Text
-                    class={`flex-1 truncate text-xs ${
-                      row().isDir || active()
-                        ? "font-medium text-foreground"
-                        : "text-foreground"
-                    }`}
-                  >
-                    {row().label}
-                  </Text>
-                  <If when={!row().isDir}>
-                    <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {formatBytes(row().size)}
-                    </Text>
+        <Tree
+          items={treeData().items}
+          expanded={expandedIds()}
+          selected={selectedTreeId()}
+          reveal
+          accessibilityLabel="Archive contents tree"
+          onExpandedChange={({ expanded }) => expandedIds.set(expanded)}
+          onSelectedChange={({ selected }) => {
+            selectedTreeId.set(selected);
+            const meta = treeData().metaById.get(selected);
+            if (meta && !meta.isDir) {
+              openError.set("");
+              selectedName.set(meta.rawName);
+            }
+          }}
+          onAction={({ id }) => {
+            const meta = treeData().metaById.get(id);
+            if (meta && !meta.isDir) {
+              void openArchiveItemExternally(meta.rawName, false);
+            }
+          }}
+          class="flex-1"
+          listClass="p-1.5 gap-0.5"
+          itemClass={`group min-h-7 rounded-(--radius) hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+          renderItem={(node) => {
+            const meta = treeData().metaById.get(node.id);
+            const isDir = meta ? meta.isDir : node.folder;
+            const size = meta?.size ?? 0;
+            const rawName = meta?.rawName ?? node.label;
+            const isActive = () => !isDir && selectedName() === rawName;
+
+            const rowContent = (
+              <View
+                class="flex-1 flex-row items-center gap-1.5 pe-2 py-1"
+                style={{ paddingLeft: 8 + node.depth * 14 }}
+              >
+                <View class="w-3.5 shrink-0 items-center justify-center">
+                  <If when={isDir}>
+                    <View class="transition-transform group-aria-expanded:rotate-90">
+                      <Icon name="chevron-right" size={12} tone="muted" />
+                    </View>
                   </If>
-                </BaseButton>
-              );
-              return (
-                <If when={!row().isDir} else={rowButton}>
-                  <ContextMenu trigger={rowButton}>
-                    <MenuItem
-                      label="Open with default app"
-                      icon="external-link"
-                      onSelect={() => void openArchiveItemExternally(row().rawName, false)}
-                    />
-                    <MenuItem
-                      label="Open with…"
-                      icon="settings"
-                      onSelect={() => void openArchiveItemExternally(row().rawName, true)}
-                    />
-                  </ContextMenu>
+                </View>
+                <Icon
+                  name={archiveEntryIcon(isDir, node.label)}
+                  size={14}
+                  tone={isDir ? "folder" : isActive() ? "primary" : "muted"}
+                />
+                <Text
+                  class={`flex-1 truncate text-xs ${
+                    isDir || isActive() ? "font-medium text-foreground" : "text-foreground"
+                  }`}
+                >
+                  {node.label}
+                </Text>
+                <If when={!isDir}>
+                  <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {formatBytes(size)}
+                  </Text>
                 </If>
-              );
-            }}
-          </Each>
-        </Scroll>
+              </View>
+            );
+
+            if (isDir) return rowContent;
+            return (
+              <ContextMenu trigger={rowContent}>
+                <MenuItem
+                  label="Open with default app"
+                  icon="external-link"
+                  onSelect={() => void openArchiveItemExternally(rawName, false)}
+                />
+                <MenuItem
+                  label="Open with…"
+                  icon="settings"
+                  onSelect={() => void openArchiveItemExternally(rawName, true)}
+                />
+              </ContextMenu>
+            );
+          }}
+        />
       </View>
 
       {/* Right pane: selected entry viewer (or 3MF thumbnail overview) */}
@@ -337,8 +323,17 @@ function ArchivePreviewBody(props: {
                       label={
                         sel().name.toLowerCase().endsWith(".model")
                           ? "Structure summary"
-                          : "First 128 KB"
+                          : "First 512 KB"
                       }
+                    />
+                  </If>
+                  <If when={entryRes()?.mode === "code" || entryRes()?.mode === "text"}>
+                    <Button
+                      label="Wrap"
+                      variant="outline"
+                      size="xs"
+                      selected={entryWrap()}
+                      onPress={() => entryWrap.update((w) => !w)}
                     />
                   </If>
                   <Button
@@ -402,6 +397,7 @@ function ArchivePreviewBody(props: {
                                         language={entryRes()?.language || sel().name}
                                         readOnly
                                         lineNumbers
+                                        softWrap={entryWrap()}
                                         folding
                                         indentGuides
                                         activeLine={false}
@@ -458,6 +454,41 @@ function ArchivePreviewBody(props: {
 }
 
 function TablePreviewBody(props: { table: TablePreview }) {
+  const sort = signal<DataTableSort | null>(null);
+
+  effect(() => {
+    props.table;
+    sort.set(null);
+  });
+
+  const columns = computed<DataTableColumn[]>(() =>
+    props.table.headers.map((h, i) => ({
+      key: String(i),
+      title: h || `Col ${i + 1}`,
+      width: 140,
+      minWidth: 64,
+      maxWidth: 480,
+      sortable: true,
+      autoFit: true,
+      resizable: true,
+      movable: true,
+    })),
+  );
+
+  const sortedRows = computed<string[][]>(() => {
+    const s = sort();
+    const base = props.table.rows;
+    if (!s) return base;
+    const colIdx = Number(s.key);
+    if (!Number.isFinite(colIdx) || colIdx < 0) return base;
+    const factor = s.direction === "descending" ? -1 : 1;
+    return [...base].sort((a, b) => {
+      const av = a[colIdx] ?? "";
+      const bv = b[colIdx] ?? "";
+      return av.localeCompare(bv, undefined, { numeric: true, sensitivity: "base" }) * factor;
+    });
+  });
+
   return (
     <View class="flex-1 min-h-0">
       <View class="h-8 flex-row items-center justify-between border-b border-border bg-card px-4">
@@ -470,42 +501,37 @@ function TablePreviewBody(props: { table: TablePreview }) {
           </Text>
         </If>
       </View>
-      <Scroll horizontal class="flex-1" contentClass="min-w-full">
-        <Scroll class="flex-1" contentClass="min-w-full">
-          {/* Header row */}
-          <View class="flex-row border-b border-border bg-muted/60 px-2">
-            <Each of={props.table.headers.map((h, i) => ({ h, i }))} key={(c) => String(c.i)}>
-              {(col) => (
-                <View class="w-36 shrink-0 border-r border-border/50 px-2.5 py-2">
-                  <Text class="truncate text-xs font-semibold text-foreground">
-                    {col().h || `Col ${col().i + 1}`}
-                  </Text>
-                </View>
-              )}
-            </Each>
-          </View>
-          {/* Data rows */}
-          <Each of={props.table.rows.map((r, i) => ({ r, i }))} key={(row) => String(row.i)}>
-            {(row) => (
-              <View
-                class={`flex-row border-b border-border/40 px-2 ${
-                  row().i % 2 === 1 ? "bg-muted/25" : "bg-background"
-                }`}
-              >
-                <Each of={row().r.map((val, c) => ({ val, c }))} key={(cell) => String(cell.c)}>
-                  {(cell) => (
-                    <View class="w-36 shrink-0 border-r border-border/30 px-2.5 py-1.5">
-                      <Text class="select-text truncate text-xs text-foreground">
-                        {cell().val}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            )}
-          </Each>
-        </Scroll>
-      </Scroll>
+      <DataTable
+        columns={columns()}
+        data={sortedRows()}
+        sort={sort()}
+        onSortChange={(e) => sort.set(e.sort)}
+        stripe
+        rowHeader
+        cellSelectable
+        cellRangeSelectable
+        resizableColumns
+        movableColumns
+        rowHeight={28}
+        headerHeight={32}
+        fontSize={12}
+        accessibilityLabel="Table preview"
+        classes={{
+          root: "bg-background",
+          header: "border-b border-border bg-muted/60",
+          headerCell: "border-r border-border/50 px-2.5 text-xs font-semibold text-foreground",
+          row: "border-b border-border/40 bg-background",
+          rowOdd: "bg-muted/25",
+          rowHover: "bg-muted/50",
+          rowSelected: "bg-accent",
+          cell: "border-r border-border/30 px-2.5 text-xs text-foreground",
+          cellSelected: "bg-accent",
+          rowHeader: "border-r border-border/50 bg-card text-xs text-muted-foreground tabular-nums",
+          rowHeaderCorner: "border-r border-b border-border bg-muted/60",
+          resizeHandle: "bg-border hover:bg-primary",
+        }}
+        class="flex-1"
+      />
     </View>
   );
 }
@@ -586,10 +612,11 @@ function PdfPreviewBody(props: {
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
+  const codeWrap = signal(false);
 
   const previewRes = resource(
     () => quickLookEntry()?.path,
-    async (path) => FilePreview.inspect(path, 128 * 1024),
+    async (path) => FilePreview.inspect(path, TEXT_PREVIEW_LIMIT_BYTES),
   );
 
   const canStep = () => visibleEntries().length > 1;
@@ -676,8 +703,17 @@ export function QuickLookModal() {
                     onPress={() => stepQuickLook(1)}
                   />
                 </If>
-                <Button
-                  label="Open"
+                  <If when={previewRes()?.mode === "code" || previewRes()?.mode === "text"}>
+                    <Button
+                      label="Wrap"
+                      variant="outline"
+                      size="xs"
+                      selected={codeWrap()}
+                      onPress={() => codeWrap.update((w) => !w)}
+                    />
+                  </If>
+                  <Button
+                    label="Open"
                   icon={entry().isDir ? "folder" : "external-link"}
                   variant="outline"
                   size="sm"
@@ -759,7 +795,7 @@ export function QuickLookModal() {
                                               <If when={previewRes()?.truncated}>
                                                 <View class="h-7 flex-row items-center border-b border-border bg-card px-4">
                                                   <Text class="text-xs text-muted-foreground">
-                                                    Showing first 128 KB of{" "}
+                                                    Showing first 512 KB of{" "}
                                                     {formatBytes(entry().size)}
                                                   </Text>
                                                 </View>
@@ -769,6 +805,7 @@ export function QuickLookModal() {
                                                 language={previewRes()?.language || entry().name}
                                                 readOnly
                                                 lineNumbers
+                                                softWrap={codeWrap()}
                                                 folding
                                                 indentGuides
                                                 activeLine={false}
