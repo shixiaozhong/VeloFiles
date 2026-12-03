@@ -2,17 +2,15 @@
 //!
 //! Exports [`QuickSearch`] to TSX:
 //! - Windows NTFS MFT direct enumeration (`FSCTL_ENUM_USN_DATA`) with real-time USN Journal sync
-//!   when running elevated as Administrator, plus automatic non-elevated user-folder fallback.
+//!   via the background `NshIndexService` or when elevated, plus automatic non-elevated fallback.
 //! - Windows Start Menu, Desktop shortcut, and curated system tool launcher.
 //! - Multi-token fuzzy, acronym, extension (`ext:stl`), scope (`a:`, `f:`, `d:`, `in:`),
 //!   Chinese pinyin initials/full matching, and inline math calculator (`= 128 * 3`).
-//! - Optional system-wide Windows global hotkey (`RegisterHotKey`) that brings the app to foreground.
 
 mod apps;
 mod calc;
 mod elevation;
 mod fallback;
-mod hotkey;
 mod index;
 mod matcher;
 mod ntfs;
@@ -116,16 +114,6 @@ impl QuickSearch {
     /// Prompts via Windows UAC to stop and remove the `NshIndexService` background Windows service.
     pub fn uninstall_service() -> Result<(), String> {
         service_ipc::uninstall_service()
-    }
-
-    /// Registers or unregisters the optional Windows global hotkey (e.g. `"alt+space"`).
-    pub fn set_global_hotkey(enabled: bool, combo: String) -> Result<bool, String> {
-        hotkey::set_global_hotkey(enabled, &combo)
-    }
-
-    /// Returns the monotonically increasing trigger sequence incremented by the global hotkey.
-    pub fn poll_hotkey_seq() -> f64 {
-        hotkey::poll_hotkey_seq() as f64
     }
 }
 

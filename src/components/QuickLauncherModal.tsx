@@ -1,6 +1,6 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search modal.
-import type { InputRef, ScrollRef } from "nsh";
-import { cleanup, effect, Image, keymap, platform, Scroll, Text, View } from "nsh";
+import type { InputRef, ListRef } from "nsh";
+import { cleanup, effect, Image, keymap, List, platform, Text, View } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
 import { OsShell } from "os-shell";
 import {
@@ -142,7 +142,7 @@ const LIST_PAD = 6;
 
 export function QuickLauncherModal() {
   let queryInput: InputRef | undefined;
-  let resultsScroll: ScrollRef | undefined;
+  let resultsList: ListRef | undefined;
   let scrollTop = 0;
   let viewportHeight = 380;
 
@@ -161,17 +161,17 @@ export function QuickLauncherModal() {
     }
   });
 
-  // Keep the keyboard-selected row visible inside the scroll viewport.
+  // Keep the keyboard-selected row visible inside the virtualized list viewport.
   effect(() => {
     if (!launcherOpen()) return;
     const idx = launcherSelectedIndex();
     const len = launcherResults().length;
-    if (len === 0 || !resultsScroll) return;
+    if (len === 0 || !resultsList) return;
 
     if (idx === 0) {
       if (scrollTop !== 0) {
         scrollTop = 0;
-        resultsScroll.scrollTo({ y: 0, animated: false });
+        resultsList.scrollToOffset({ offset: 0, animated: false });
       }
       return;
     }
@@ -181,11 +181,9 @@ export function QuickLauncherModal() {
     const viewH = viewportHeight > 0 ? viewportHeight : 380;
 
     if (itemTop < scrollTop) {
-      scrollTop = Math.max(0, itemTop - LIST_PAD);
-      resultsScroll.scrollTo({ y: scrollTop, animated: false });
+      resultsList.scrollToIndex({ index: idx, viewPosition: 0, animated: false });
     } else if (itemBottom > scrollTop + viewH) {
-      scrollTop = Math.max(0, itemBottom - viewH + LIST_PAD);
-      resultsScroll.scrollTo({ y: scrollTop, animated: false });
+      resultsList.scrollToIndex({ index: idx, viewPosition: 1, animated: false });
     }
   });
 
@@ -313,95 +311,91 @@ export function QuickLauncherModal() {
           )}
         </If>
 
-        {/* Ranked Results List */}
-        <Scroll
-          ref={(r) => (resultsScroll = r)}
+        {/* Ranked Results List (virtualized so icon loading only runs for visible rows) */}
+        <List
+          ref={(r) => (resultsList = r)}
+          each={launcherResults()}
+          keyExtractor={(item) => item.id}
+          estimatedItemSize={ROW_STEP}
           onScroll={(e) => {
             scrollTop = e.offset.y;
             if (e.size.height > 0) viewportHeight = e.size.height;
           }}
-          class="max-h-[380px] min-h-[220px]"
+          empty={
+            <View class="items-center justify-center gap-1.5 py-12 px-4">
+              <Icon name="search" size={22} tone="muted" />
+              <Text class="text-sm font-medium text-foreground">
+                {indexStatus().state === "indexing"
+                  ? "Building search index…"
+                  : "No matching apps or files"}
+              </Text>
+              <Text class="text-center text-xs text-muted-foreground">
+                {indexStatus().mode === "fallback"
+                  ? "Currently searching User folders only. Click Install Service above (one-time UAC) for zero-UAC full-disk NTFS MFT search."
+                  : "Try a filename, Chinese pinyin initials (e.g. zhmx), ext:stl, a: apps, > commands, or = 2^10."}
+              </Text>
+            </View>
+          }
+          class="h-[380px]"
+          contentClass="p-1.5 gap-0.5"
         >
-          <View class="p-1.5 gap-0.5">
-            <If
-              when={launcherResults().length > 0}
-              else={
-                <View class="items-center justify-center gap-1.5 py-12 px-4">
-                  <Icon name="search" size={22} tone="muted" />
-                  <Text class="text-sm font-medium text-foreground">
-                    {indexStatus().state === "indexing"
-                      ? "Building search index…"
-                      : "No matching apps or files"}
-                  </Text>
-                  <Text class="text-center text-xs text-muted-foreground">
-                    {indexStatus().mode === "fallback"
-                      ? "Currently searching User folders only. Click Install Service above (one-time UAC) for zero-UAC full-disk NTFS MFT search."
-                      : "Try a filename, Chinese pinyin initials (e.g. zhmx), ext:stl, a: apps, > commands, or = 2^10."}
-                  </Text>
-                </View>
-              }
-            >
-              <Each of={launcherResults()} key={(item) => item.id}>
-                {(item, idx) => {
-                  const isSelected = () => idx() === launcherSelectedIndex();
-                  const canReveal = () =>
-                    item().kind === "file" ||
-                    (item().kind === "app" &&
-                      Boolean(item().path?.includes("\\") || item().path?.includes("/")));
+          {(item, idx) => {
+            const isSelected = () => idx() === launcherSelectedIndex();
+            const canReveal = () =>
+              item().kind === "file" ||
+              (item().kind === "app" &&
+                Boolean(item().path?.includes("\\") || item().path?.includes("/")));
 
-                  return (
-                    <View
-                      class={`h-[46px] flex-row items-center gap-2.5 rounded-lg border px-2.5 ${
+            return (
+              <View
+                class={`h-[46px] flex-row items-center gap-2.5 rounded-lg border px-2.5 ${
+                  isSelected()
+                    ? "border-primary/35 bg-accent"
+                    : "border-transparent bg-transparent hover:bg-muted/70"
+                } ${MOTION_CLASSES.hoverWash}`}
+              >
+                <BaseButton
+                  selected={isSelected()}
+                  accessibilityLabel={`${item().title}, ${item().badge}`}
+                  onPress={() => {
+                    setLauncherSelectedIndex(idx());
+                    item().run(false);
+                  }}
+                  class="flex-1 min-w-0 flex-row items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <LauncherItemIcon item={item()} />
+                  <View class="flex-1 min-w-0 gap-0.5">
+                    <Text
+                      class={`truncate text-sm ${
                         isSelected()
-                          ? "border-primary/35 bg-accent"
-                          : "border-transparent bg-transparent hover:bg-muted/70"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                          ? "font-semibold text-foreground"
+                          : "font-medium text-foreground"
+                      }`}
                     >
-                      <BaseButton
-                        selected={isSelected()}
-                        accessibilityLabel={`${item().title}, ${item().badge}`}
-                        onPress={() => {
-                          setLauncherSelectedIndex(idx());
-                          item().run(false);
-                        }}
-                        class="flex-1 min-w-0 flex-row items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <LauncherItemIcon item={item()} />
-                        <View class="flex-1 min-w-0 gap-0.5">
-                          <Text
-                            class={`truncate text-sm ${
-                              isSelected()
-                                ? "font-semibold text-foreground"
-                                : "font-medium text-foreground"
-                            }`}
-                          >
-                            {item().title}
-                          </Text>
-                          <Text class="truncate text-xs text-muted-foreground">
-                            {item().subtitle}
-                          </Text>
-                        </View>
-                      </BaseButton>
+                      {item().title}
+                    </Text>
+                    <Text class="truncate text-xs text-muted-foreground">
+                      {item().subtitle}
+                    </Text>
+                  </View>
+                </BaseButton>
 
-                      <View class="shrink-0 flex-row items-center gap-1.5">
-                        <If when={canReveal()}>
-                          <IconButton
-                            icon="folder-open"
-                            size="xs"
-                            accessibilityLabel={`Reveal ${item().title} in folder`}
-                            tooltip="Reveal in folder (Ctrl+Enter)"
-                            onPress={() => item().run(true)}
-                          />
-                        </If>
-                        <Badge label={item().badge} />
-                      </View>
-                    </View>
-                  );
-                }}
-              </Each>
-            </If>
-          </View>
-        </Scroll>
+                <View class="shrink-0 flex-row items-center gap-1.5">
+                  <If when={canReveal()}>
+                    <IconButton
+                      icon="folder-open"
+                      size="xs"
+                      accessibilityLabel={`Reveal ${item().title} in folder`}
+                      tooltip="Reveal in folder (Ctrl+Enter)"
+                      onPress={() => item().run(true)}
+                    />
+                  </If>
+                  <Badge label={item().badge} />
+                </View>
+              </View>
+            );
+          }}
+        </List>
 
         {/* Keyboard Hints & Query Timing Footer */}
         <View class="flex-row items-center justify-between gap-2 border-t border-border bg-card/70 px-3.5 py-2">

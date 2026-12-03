@@ -1,5 +1,6 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search store.
 import { batch, Clipboard, computed, signal, Storage } from "nsh";
+import { GlobalShortcut, isAvailable as desktopAvailable, Window } from "nsh/desktop";
 import { OsShell } from "os-shell";
 import { QuickSearch, type IndexStatus, type MruEntry } from "quick-search";
 import type { IconName } from "../ui";
@@ -58,8 +59,8 @@ const _indexVersion = signal(0);
 
 let mruCounts: Record<string, number> = {};
 let statusPollTimer: ReturnType<typeof setInterval> | null = null;
-let hotkeyPollTimer: ReturnType<typeof setInterval> | null = null;
-let lastHotkeySeq = QuickSearch.pollHotkeySeq();
+let activeGlobalShortcut: string | null = null;
+let hotkeySyncEpoch = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let queryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -109,23 +110,26 @@ function pollIndexUntilReady() {
   }, 300);
 }
 
-function stopHotkeyPoller() {
-  if (hotkeyPollTimer !== null) {
-    clearInterval(hotkeyPollTimer);
-    hotkeyPollTimer = null;
+function unregisterActiveGlobalShortcut() {
+  if (activeGlobalShortcut !== null) {
+    const combo = activeGlobalShortcut;
+    activeGlobalShortcut = null;
+    try {
+      GlobalShortcut.unregister(combo);
+    } catch {
+      // ignore teardown errors
+    }
   }
 }
 
-function startHotkeyPoller() {
-  stopHotkeyPoller();
-  lastHotkeySeq = QuickSearch.pollHotkeySeq();
-  hotkeyPollTimer = setInterval(() => {
-    const seq = QuickSearch.pollHotkeySeq();
-    if (seq !== lastHotkeySeq) {
-      lastHotkeySeq = seq;
-      openLauncher();
-    }
-  }, 120);
+function handleGlobalShortcutPress() {
+  const mainWin = Window.get("main");
+  if (mainWin?.state()?.focused && _launcherOpen()) {
+    closeLauncher();
+    return;
+  }
+  mainWin?.focus();
+  openLauncher();
 }
 
 function persistMru() {
@@ -169,15 +173,11 @@ export function syncQuickSearchLifecycle() {
 
   if (!enabled) {
     stopStatusPoller();
-    stopHotkeyPoller();
+    hotkeySyncEpoch += 1;
+    unregisterActiveGlobalShortcut();
     _launcherOpen.set(false);
     _globalHotkeyError.set(null);
     QuickSearch.stopIndex();
-    try {
-      QuickSearch.setGlobalHotkey(false, hkCombo);
-    } catch {
-      // ignore teardown errors
-    }
     _indexStatus.set(QuickSearch.status());
     return;
   }
@@ -191,31 +191,52 @@ export function syncQuickSearchLifecycle() {
     _indexStatus.set(current);
   }
 
-  // Sync optional Windows global hotkey.
+  // Sync optional desktop global shortcut via native `nsh/desktop` GlobalShortcut.
   if (hkEnabled) {
-    try {
-      const ok = QuickSearch.setGlobalHotkey(true, hkCombo);
-      _globalHotkeyError.set(null);
-      if (ok) startHotkeyPoller();
-    } catch (err) {
-      stopHotkeyPoller();
-      _globalHotkeyError.set(err instanceof Error ? err.message : String(err));
-    }
-  } else {
-    stopHotkeyPoller();
+    if (activeGlobalShortcut === hkCombo) return;
+    const epoch = ++hotkeySyncEpoch;
+    unregisterActiveGlobalShortcut();
     _globalHotkeyError.set(null);
-    try {
-      QuickSearch.setGlobalHotkey(false, hkCombo);
-    } catch {
-      // ignore teardown errors
-    }
+    if (!desktopAvailable) return;
+
+    void GlobalShortcut.register(hkCombo, handleGlobalShortcutPress)
+      .then((ok) => {
+        if (epoch !== hotkeySyncEpoch) {
+          if (ok) {
+            try {
+              GlobalShortcut.unregister(hkCombo);
+            } catch {
+              // ignore stale cleanup errors
+            }
+          }
+          return;
+        }
+        if (ok) {
+          activeGlobalShortcut = hkCombo;
+          _globalHotkeyError.set(null);
+        } else {
+          _globalHotkeyError.set(
+            `Could not register "${hkCombo}" — it may already be in use by another app.`,
+          );
+        }
+      })
+      .catch((err) => {
+        if (epoch === hotkeySyncEpoch) {
+          _globalHotkeyError.set(err instanceof Error ? err.message : String(err));
+        }
+      });
+  } else {
+    hotkeySyncEpoch += 1;
+    unregisterActiveGlobalShortcut();
+    _globalHotkeyError.set(null);
   }
 }
 
-/** Stops background pollers when the root component unmounts. */
+/** Stops background pollers & releases global shortcuts when the root component unmounts. */
 export function cleanupQuickSearchTimers() {
   stopStatusPoller();
-  stopHotkeyPoller();
+  hotkeySyncEpoch += 1;
+  unregisterActiveGlobalShortcut();
   clearQueryDebounce();
 }
 
