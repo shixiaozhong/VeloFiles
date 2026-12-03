@@ -83,7 +83,7 @@ function normalizeFavPath(path: string): string {
   return path.replace(/[\\/]+$/, "").toLowerCase();
 }
 
-function stopQuickAccessWatcher() {
+export function stopQuickAccessWatcher() {
   if (qaWatchTimer !== null) {
     clearInterval(qaWatchTimer);
     qaWatchTimer = null;

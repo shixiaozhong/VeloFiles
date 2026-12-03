@@ -50,6 +50,44 @@ const _activeTaskCount = signal(0);
 
 let systemClipboardSignatureAtInternalCopy = "";
 let progressErrorTimer: ReturnType<typeof setTimeout> | null = null;
+let confirmingQuit = false;
+
+/** Prompts before quitting if a background archive/file operation is still active. */
+export async function confirmQuitIfBusy(): Promise<boolean> {
+  if (_activeTaskCount() <= 0) return true;
+  if (confirmingQuit) return false;
+  confirmingQuit = true;
+  try {
+    const count = _activeTaskCount();
+    const { action } = await AlertDialog.show({
+      title: "File operation in progress",
+      description:
+        count === 1
+          ? "VeloFiles is currently processing an archive operation. Quitting now may leave incomplete files."
+          : `VeloFiles is currently running ${count} background file operations. Quitting now may leave incomplete files.`,
+      actions: [
+        { id: "stay", label: "Keep running", role: "cancel" },
+        { id: "quit", label: "Quit anyway", role: "destructive" },
+      ],
+    });
+    return action === "quit";
+  } finally {
+    confirmingQuit = false;
+  }
+}
+
+/** Clears taskbar progress timers on application shutdown. */
+export function cleanupActionResources() {
+  if (progressErrorTimer) {
+    clearTimeout(progressErrorTimer);
+    progressErrorTimer = null;
+  }
+  if (noticeTimer) {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+  }
+  Window.get("main")?.set({ progress: null });
+}
 
 function pathListSignature(paths: readonly string[]): string {
   return paths.map((p) => p.toLowerCase()).join("\0");

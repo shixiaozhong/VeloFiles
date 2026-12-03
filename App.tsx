@@ -18,6 +18,9 @@ import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
 import {
   activeDialog,
   activeTabId,
+  activeTaskCount,
+  cleanupActionResources,
+  cleanupQuickSearchTimers,
   clearSelection,
   closeDialog,
   closeLauncher,
@@ -25,6 +28,7 @@ import {
   closeQuickLook,
   closeTab,
   confirmDelete,
+  confirmQuitIfBusy,
   copySelected,
   currentPath,
   cutSelected,
@@ -62,6 +66,7 @@ import {
   sidebarOpen,
   sidebarWidth,
   stepQuickLook,
+  stopQuickAccessWatcher,
   toggleDualPane,
   toggleLauncher,
   toggleQuickLook,
@@ -102,9 +107,33 @@ function App() {
       .catch(() => {});
   });
 
+  const stopQuitRequest = Application.on("quitRequest", () => {
+    if (activeTaskCount() <= 0) {
+      Application.quit();
+      return;
+    }
+    void confirmQuitIfBusy().then((allowQuit) => {
+      if (allowQuit) {
+        Application.quit();
+      } else {
+        Application.cancelQuitRequest();
+      }
+    });
+  });
+
+  Application.setQuitRequestOptions({ system: true });
+
+  const stopQuit = Application.on("quit", () => {
+    cleanupQuickSearchTimers();
+    stopQuickAccessWatcher();
+    cleanupActionResources();
+  });
+
   cleanup(() => {
     stopReopen();
     stopSecondInstance();
+    stopQuitRequest();
+    stopQuit();
   });
 
   keymap.bind({
@@ -297,6 +326,16 @@ mount(() => (
     minSize={{ width: 820, height: 520 }}
     restoreBounds
     backdrop={windowBackdrop()}
+    closeOnPress={activeTaskCount() === 0}
+    onClosePress={() => {
+      if (activeTaskCount() <= 0) {
+        Window.get("main")?.close();
+        return;
+      }
+      void confirmQuitIfBusy().then((allowQuit) => {
+        if (allowQuit) Application.quit();
+      });
+    }}
     onFocusChange={({ focused }) => {
       if (focused) void refreshSystemClipboard();
     }}
