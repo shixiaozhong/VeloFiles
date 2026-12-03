@@ -54,6 +54,16 @@ impl OsShell {
         open::open_with_dialog(&path)
     }
 
+    /// Launches the system terminal rooted at `path` (or its parent folder if `path` is a file).
+    pub fn open_in_terminal(path: String) -> Result<(), String> {
+        open::open_in_terminal(&path)
+    }
+
+    /// Opens a file or folder in Visual Studio Code.
+    pub fn open_in_vs_code(path: String) -> Result<(), String> {
+        open::open_in_vscode(&path)
+    }
+
     /// Reads pinned filesystem folders from Windows File Explorer's Quick Access namespace.
     pub async fn windows_quick_access() -> Result<Vec<PinnedFolder>, String> {
         quick_access::read_windows_quick_access()

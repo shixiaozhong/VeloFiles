@@ -14,10 +14,13 @@ import {
 } from "../format";
 import {
   activePane,
+  canRedo,
+  canUndo,
   clearSelection,
   clipboard,
   compressToZip,
   confirmDelete,
+  copyPathsToClipboard,
   copySelected,
   copyToOtherPane,
   cutSelected,
@@ -33,8 +36,11 @@ import {
   keyboardZone,
   moveToOtherPane,
   navigate,
-  openEntry,
   openCompressDialog,
+  openEntry,
+  openInTerminal,
+  openInVsCode,
+  openNewFileDialog,
   openNewFolderDialog,
   openProperties,
   openQuickLook,
@@ -44,6 +50,8 @@ import {
   paneState,
   paneVisibleEntries,
   pasteHere,
+  redoLabel,
+  redoLastAction,
   refresh,
   selectionScrollSeq,
   selectOnly,
@@ -56,6 +64,8 @@ import {
   toggleDualPane,
   toggleFavorite,
   toggleSelect,
+  undoLabel,
+  undoLastAction,
   viewMode,
   type PaneId,
 } from "../store";
@@ -156,6 +166,23 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         shortcut="Space"
         onSelect={() => openQuickLook(props.entry())}
       />
+      <MenuSeparator />
+      <MenuItem
+        label="Open in Terminal"
+        icon="terminal"
+        onSelect={() => openInTerminal(props.entry().path)}
+      />
+      <MenuItem
+        label="Open in VS Code"
+        icon="file-code"
+        onSelect={() => openInVsCode(props.entry().path)}
+      />
+      <MenuItem
+        label={`Copy path${countSuffix()}`}
+        icon="copy"
+        shortcut="Ctrl+Shift+C"
+        onSelect={() => void copyPathsToClipboard(multiPaths())}
+      />
       <If when={props.entry().isDir}>
         <MenuItem
           label={
@@ -249,6 +276,72 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         shortcut="Alt+Enter"
         onSelect={() => openProperties(props.entry())}
       />
+    </>
+  );
+}
+
+function FolderBlankContextMenuItems(props: { pane: PaneId }) {
+  const folderPath = () => paneState(props.pane).path;
+  return (
+    <>
+      <MenuItem
+        label="New folder…"
+        icon="folder-plus"
+        shortcut="Ctrl+Shift+N"
+        onSelect={() => {
+          setActivePane(props.pane);
+          openNewFolderDialog();
+        }}
+      />
+      <MenuItem
+        label="New text file…"
+        icon="file-plus"
+        onSelect={() => {
+          setActivePane(props.pane);
+          openNewFileDialog();
+        }}
+      />
+      <MenuSeparator />
+      <MenuItem
+        label="Paste here"
+        icon="clipboard-paste"
+        shortcut="Ctrl+V"
+        disabled={!hasPasteableFiles()}
+        onSelect={() => void pasteHere(props.pane)}
+      />
+      <MenuItem
+        label={canUndo() ? `Undo ${undoLabel()}` : "Undo"}
+        icon="undo-2"
+        shortcut="Ctrl+Z"
+        disabled={!canUndo()}
+        onSelect={() => undoLastAction()}
+      />
+      <MenuItem
+        label={canRedo() ? `Redo ${redoLabel()}` : "Redo"}
+        icon="redo-2"
+        shortcut="Ctrl+Y"
+        disabled={!canRedo()}
+        onSelect={() => redoLastAction()}
+      />
+      <MenuSeparator />
+      <MenuItem
+        label="Open in Terminal"
+        icon="terminal"
+        onSelect={() => openInTerminal(folderPath())}
+      />
+      <MenuItem
+        label="Open in VS Code"
+        icon="file-code"
+        onSelect={() => openInVsCode(folderPath())}
+      />
+      <MenuItem
+        label="Copy folder path"
+        icon="copy"
+        shortcut="Ctrl+Shift+C"
+        onSelect={() => void copyPathsToClipboard([folderPath()])}
+      />
+      <MenuSeparator />
+      <MenuItem label="Refresh" icon="refresh-cw" shortcut="F5" onSelect={refresh} />
     </>
   );
 }
@@ -400,26 +493,30 @@ export function FileListView(props: { pane?: PaneId }) {
   };
 
   return (
-    <View
-      ref={(r) => (paneFocusRef = r)}
-      focusable
-      testID={`pane-${pane()}`}
-      onPress={() => {
-        setActivePane(pane());
-        clearSelection(pane());
-      }}
-      onFileDragEnter={() => {
-        if (!isVirtualView(state().path)) externalDropActive.set(true);
-      }}
-      onFileDragLeave={() => externalDropActive.set(false)}
-      onFileDrop={(e) => {
-        externalDropActive.set(false);
-        if (!isVirtualView(state().path)) {
-          importDroppedFiles(e.uris, state().path);
-        }
-      }}
-      class="relative flex-1 min-w-0 bg-card focus-visible:outline-none"
-    >
+    <ContextMenu
+      disabled={isVirtualView(state().path)}
+      class="flex-1 min-w-0"
+      trigger={
+        <View
+          ref={(r) => (paneFocusRef = r)}
+          focusable
+          testID={`pane-${pane()}`}
+          onPress={() => {
+            setActivePane(pane());
+            clearSelection(pane());
+          }}
+          onFileDragEnter={() => {
+            if (!isVirtualView(state().path)) externalDropActive.set(true);
+          }}
+          onFileDragLeave={() => externalDropActive.set(false)}
+          onFileDrop={(e) => {
+            externalDropActive.set(false);
+            if (!isVirtualView(state().path)) {
+              importDroppedFiles(e.uris, state().path);
+            }
+          }}
+          class="relative flex-1 min-w-0 bg-card focus-visible:outline-none"
+        >
       {/* Dual-pane header strip showing pane identity & active focus */}
       <If when={dualPaneEnabled()}>
         <View
@@ -732,6 +829,10 @@ export function FileListView(props: { pane?: PaneId }) {
           </View>
         </View>
       </If>
-    </View>
+        </View>
+      }
+    >
+      <FolderBlankContextMenuItems pane={pane()} />
+    </ContextMenu>
   );
 }

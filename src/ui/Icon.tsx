@@ -62,6 +62,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Redo2,
   RefreshCw,
   Scissors,
   Search,
@@ -71,6 +72,7 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Undo2,
   X,
   Zap,
 } from "nsh-icon-lucide";
@@ -147,7 +149,9 @@ export type IconName =
   | "app-window"
   | "folder-open"
   | "keyboard"
-  | "star";
+  | "star"
+  | "undo-2"
+  | "redo-2";
 
 export type IconTone =
   | "default"
@@ -235,6 +239,8 @@ const ICONS: Record<IconName, string> = {
   "folder-open": FolderOpen,
   keyboard: Keyboard,
   star: Star,
+  "undo-2": Undo2,
+  "redo-2": Redo2,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {

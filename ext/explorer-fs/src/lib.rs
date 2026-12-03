@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
+    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferPair,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -87,9 +87,30 @@ impl FileSystem {
         ops::copy_entries(&sources, &dest_dir)
     }
 
+    /// Copies each path in `sources` into `dest_dir`, returning exact `(from, to)` pairs for Undo/Redo.
+    pub fn copy_entries_detailed(
+        sources: Vec<String>,
+        dest_dir: String,
+    ) -> Result<Vec<TransferPair>, String> {
+        ops::copy_entries_detailed(&sources, &dest_dir)
+    }
+
     /// Moves each path in `sources` into `dest_dir`.
     pub fn move_entries(sources: Vec<String>, dest_dir: String) -> Result<u32, String> {
         ops::move_entries(&sources, &dest_dir)
+    }
+
+    /// Moves each path in `sources` into `dest_dir`, returning exact `(from, to)` pairs for Undo/Redo.
+    pub fn move_entries_detailed(
+        sources: Vec<String>,
+        dest_dir: String,
+    ) -> Result<Vec<TransferPair>, String> {
+        ops::move_entries_detailed(&sources, &dest_dir)
+    }
+
+    /// Moves `from` to the exact target path `to` (failing if `to` already exists).
+    pub fn move_exact(from: String, to: String) -> Result<(), String> {
+        ops::move_exact(&from, &to)
     }
 
     /// Returns `true` when `path` has a supported archive extension (`.zip`, `.7z`, `.tar`,
@@ -191,6 +212,18 @@ mod tests {
 
         let moved = FileSystem::move_entries(vec![renamed], sub.clone()).unwrap();
         assert_eq!(moved, 1);
+
+        // Detailed copy/move + exact undo/redo move
+        let sub_readme = Path::new(&sub).join("readme.md").to_string_lossy().into_owned();
+        let copy_pairs =
+            FileSystem::copy_entries_detailed(vec![sub_readme.clone()], root_str.clone()).unwrap();
+        assert_eq!(copy_pairs.len(), 1);
+        assert!(Path::new(&copy_pairs[0].to).is_file());
+
+        let exact_target = Path::new(&root).join("exact_renamed.md").to_string_lossy().into_owned();
+        FileSystem::move_exact(copy_pairs[0].to.clone(), exact_target.clone()).unwrap();
+        assert!(Path::new(&exact_target).is_file());
+        assert!(!Path::new(&copy_pairs[0].to).exists());
 
         let removed = FileSystem::delete_entries(vec![root_str]).unwrap();
         assert_eq!(removed, 1);

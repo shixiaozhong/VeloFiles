@@ -40,6 +40,13 @@ export interface Notice {
   isError?: boolean;
 }
 
+export type UndoRecord =
+  | { kind: "rename"; from: string; to: string; label: string }
+  | { kind: "move"; pairs: { from: string; to: string }[]; label: string }
+  | { kind: "copy"; created: string[]; sources: string[]; destDir: string; label: string };
+
+const MAX_UNDO_STACK = 50;
+
 const _clipboard = signal<ClipboardState | null>(null);
 const _systemClipboardFiles = signal<string[]>([]);
 const _dialog = signal<ExplorerDialog | null>(null);
@@ -47,6 +54,15 @@ const _quickLookEntry = signal<FileEntry | null>(null);
 const _propertiesEntry = signal<FileEntry | null>(null);
 const _notice = signal<Notice | null>(null);
 const _activeTaskCount = signal(0);
+const _undoStack = signal<UndoRecord[]>([]);
+const _redoStack = signal<UndoRecord[]>([]);
+
+function pushUndo(record: UndoRecord) {
+  batch(() => {
+    _undoStack.update((stack) => [...stack.slice(-(MAX_UNDO_STACK - 1)), record]);
+    _redoStack.set([]);
+  });
+}
 
 let systemClipboardSignatureAtInternalCopy = "";
 let progressErrorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -158,6 +174,158 @@ export const quickLookEntry = () => _quickLookEntry();
 export const propertiesEntry = () => _propertiesEntry();
 export const notice = () => _notice();
 export const activeTaskCount = () => _activeTaskCount();
+export const canUndo = () => _undoStack().length > 0;
+export const canRedo = () => _redoStack().length > 0;
+export const undoLabel = () => {
+  const s = _undoStack();
+  return s.length > 0 ? s[s.length - 1].label : "";
+};
+export const redoLabel = () => {
+  const s = _redoStack();
+  return s.length > 0 ? s[s.length - 1].label : "";
+};
+
+export function openInTerminal(targetPath?: string) {
+  const path = targetPath ?? paneState(activePane()).path;
+  if (!path || isVirtualView(path)) return;
+  try {
+    OsShell.openInTerminal(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function openInVsCode(targetPath?: string) {
+  const path = targetPath ?? primarySelectedEntry()?.path ?? paneState(activePane()).path;
+  if (!path || isVirtualView(path)) return;
+  try {
+    OsShell.openInVsCode(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export async function copyPathsToClipboard(overridePaths?: string[]) {
+  const paths =
+    overridePaths && overridePaths.length > 0
+      ? overridePaths
+      : selectedPaths().length > 0
+        ? selectedPaths()
+        : !isVirtualView(paneState(activePane()).path)
+          ? [paneState(activePane()).path]
+          : [];
+  if (paths.length === 0) return;
+  try {
+    await Clipboard.writeText(paths.join("\n"));
+    showNotice(
+      paths.length === 1
+        ? `Copied path “${folderTitleFromPath(paths[0])}”`
+        : `Copied ${paths.length} paths to clipboard`,
+    );
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+/** Reverses the most recent rename, move, or copy operation. */
+export function undoLastAction() {
+  const stack = _undoStack();
+  if (stack.length === 0) return;
+  const action = stack[stack.length - 1];
+  try {
+    if (action.kind === "rename") {
+      FileSystem.moveExact(action.to, action.from);
+      batch(() => {
+        _undoStack.set(stack.slice(0, -1));
+        _redoStack.update((r) => [...r.slice(-(MAX_UNDO_STACK - 1)), action]);
+        selectOnly(action.from);
+        refresh();
+      });
+      showNotice(`Undid ${action.label}`);
+      return;
+    }
+    if (action.kind === "move") {
+      for (let i = action.pairs.length - 1; i >= 0; i -= 1) {
+        const pair = action.pairs[i];
+        FileSystem.moveExact(pair.to, pair.from);
+      }
+      batch(() => {
+        _undoStack.set(stack.slice(0, -1));
+        _redoStack.update((r) => [...r.slice(-(MAX_UNDO_STACK - 1)), action]);
+        clearSelection();
+        refresh();
+      });
+      showNotice(`Undid ${action.label}`);
+      return;
+    }
+    if (action.kind === "copy") {
+      FileSystem.deleteEntries(action.created);
+      batch(() => {
+        _undoStack.set(stack.slice(0, -1));
+        _redoStack.update((r) => [...r.slice(-(MAX_UNDO_STACK - 1)), action]);
+        clearSelection();
+        refresh();
+      });
+      showNotice(`Undid ${action.label}`);
+    }
+  } catch (err) {
+    showNotice(
+      `Could not undo ${action.label}: ${err instanceof Error ? err.message : String(err)}`,
+      true,
+    );
+  }
+}
+
+/** Re-applies the most recently undone rename, move, or copy operation. */
+export function redoLastAction() {
+  const stack = _redoStack();
+  if (stack.length === 0) return;
+  const action = stack[stack.length - 1];
+  try {
+    if (action.kind === "rename") {
+      FileSystem.moveExact(action.from, action.to);
+      batch(() => {
+        _redoStack.set(stack.slice(0, -1));
+        _undoStack.update((u) => [...u.slice(-(MAX_UNDO_STACK - 1)), action]);
+        selectOnly(action.to);
+        refresh();
+      });
+      showNotice(`Redid ${action.label}`);
+      return;
+    }
+    if (action.kind === "move") {
+      for (const pair of action.pairs) {
+        FileSystem.moveExact(pair.from, pair.to);
+      }
+      batch(() => {
+        _redoStack.set(stack.slice(0, -1));
+        _undoStack.update((u) => [...u.slice(-(MAX_UNDO_STACK - 1)), action]);
+        clearSelection();
+        refresh();
+      });
+      showNotice(`Redid ${action.label}`);
+      return;
+    }
+    if (action.kind === "copy") {
+      const pairs = FileSystem.copyEntriesDetailed(action.sources, action.destDir);
+      const updated: UndoRecord = {
+        ...action,
+        created: pairs.map((p) => p.to),
+      };
+      batch(() => {
+        _redoStack.set(stack.slice(0, -1));
+        _undoStack.update((u) => [...u.slice(-(MAX_UNDO_STACK - 1)), updated]);
+        refresh();
+      });
+      showNotice(`Redid ${action.label}`);
+    }
+  } catch (err) {
+    showNotice(
+      `Could not redo ${action.label}: ${err instanceof Error ? err.message : String(err)}`,
+      true,
+    );
+  }
+}
 
 export function openProperties(entry?: FileEntry) {
   const target = entry ?? primarySelectedEntry();
@@ -280,9 +448,22 @@ export function renameEntry(entry: FileEntry, newName: string): string | null {
   try {
     const pane = activePane();
     const renamed = FileSystem.renameEntry(entry.path, newName);
+    if (renamed !== entry.path) {
+      pushUndo({
+        kind: "rename",
+        from: entry.path,
+        to: renamed,
+        label: `rename “${entry.name}” → “${folderTitleFromPath(renamed)}”`,
+      });
+    }
     batch(() => {
       _dialog.set(null);
-      updatePane(pane, (p) => ({ ...p, selectedPaths: [renamed] }));
+      updatePane(pane, (p) => ({
+        ...p,
+        selectedPaths: [renamed],
+        selectionAnchor: renamed,
+        selectionFocus: renamed,
+      }));
       bumpRefreshTick();
     });
     return null;
@@ -311,23 +492,57 @@ export async function pasteHere(targetPane?: PaneId) {
   const dest = paneState(targetPane ?? activePane()).path;
   if (!dest || isVirtualView(dest)) return;
 
-  const sysPaths = await refreshSystemClipboard();
   const clip = _clipboard();
 
   try {
     if (clip && clip.paths.length > 0) {
       if (clip.mode === "copy") {
-        FileSystem.copyEntries(clip.paths, dest);
+        const pairs = FileSystem.copyEntriesDetailed(clip.paths, dest);
+        if (pairs.length > 0) {
+          pushUndo({
+            kind: "copy",
+            created: pairs.map((p) => p.to),
+            sources: clip.paths.slice(),
+            destDir: dest,
+            label:
+              pairs.length === 1
+                ? `copy “${folderTitleFromPath(pairs[0].to)}”`
+                : `copy ${pairs.length} items`,
+          });
+        }
       } else {
-        FileSystem.moveEntries(clip.paths, dest);
+        const pairs = FileSystem.moveEntriesDetailed(clip.paths, dest);
+        if (pairs.length > 0) {
+          pushUndo({
+            kind: "move",
+            pairs: pairs.map((p) => ({ from: p.from, to: p.to })),
+            label:
+              pairs.length === 1
+                ? `move “${folderTitleFromPath(pairs[0].to)}”`
+                : `move ${pairs.length} items`,
+          });
+        }
         _clipboard.set(null);
       }
       refresh();
       return;
     }
 
+    const sysPaths = await refreshSystemClipboard();
     if (sysPaths.length > 0) {
-      FileSystem.copyEntries(sysPaths, dest);
+      const pairs = FileSystem.copyEntriesDetailed(sysPaths, dest);
+      if (pairs.length > 0) {
+        pushUndo({
+          kind: "copy",
+          created: pairs.map((p) => p.to),
+          sources: sysPaths.slice(),
+          destDir: dest,
+          label:
+            pairs.length === 1
+              ? `paste “${folderTitleFromPath(pairs[0].to)}”`
+              : `paste ${pairs.length} items`,
+        });
+      }
       refresh();
       showNotice(
         `Pasted ${sysPaths.length} ${sysPaths.length === 1 ? "item" : "items"} from system clipboard`,
@@ -343,7 +558,19 @@ export function copyToOtherPane(sourcePane: PaneId, paths: string[]) {
   const other: PaneId = sourcePane === "left" ? "right" : "left";
   const dest = paneState(other).path;
   try {
-    FileSystem.copyEntries(paths, dest);
+    const pairs = FileSystem.copyEntriesDetailed(paths, dest);
+    if (pairs.length > 0) {
+      pushUndo({
+        kind: "copy",
+        created: pairs.map((p) => p.to),
+        sources: paths.slice(),
+        destDir: dest,
+        label:
+          pairs.length === 1
+            ? `copy “${folderTitleFromPath(pairs[0].to)}”`
+            : `copy ${pairs.length} items`,
+      });
+    }
     refresh();
     showNotice(
       `Copied ${paths.length} ${paths.length === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}`,
@@ -358,7 +585,17 @@ export function moveToOtherPane(sourcePane: PaneId, paths: string[]) {
   const other: PaneId = sourcePane === "left" ? "right" : "left";
   const dest = paneState(other).path;
   try {
-    FileSystem.moveEntries(paths, dest);
+    const pairs = FileSystem.moveEntriesDetailed(paths, dest);
+    if (pairs.length > 0) {
+      pushUndo({
+        kind: "move",
+        pairs: pairs.map((p) => ({ from: p.from, to: p.to })),
+        label:
+          pairs.length === 1
+            ? `move “${folderTitleFromPath(pairs[0].to)}”`
+            : `move ${pairs.length} items`,
+      });
+    }
     batch(() => {
       clearSelection(sourcePane);
       refresh();
@@ -385,7 +622,19 @@ export function importDroppedFiles(uris: readonly string[], destDir: string) {
   if (paths.length === 0) return;
 
   try {
-    FileSystem.copyEntries(paths, destDir);
+    const pairs = FileSystem.copyEntriesDetailed(paths, destDir);
+    if (pairs.length > 0) {
+      pushUndo({
+        kind: "copy",
+        created: pairs.map((p) => p.to),
+        sources: paths.slice(),
+        destDir,
+        label:
+          pairs.length === 1
+            ? `drop “${folderTitleFromPath(pairs[0].to)}”`
+            : `drop ${pairs.length} items`,
+      });
+    }
     refresh();
     showNotice(
       `Copied ${paths.length} ${paths.length === 1 ? "item" : "items"} to ${folderTitleFromPath(destDir)}`,

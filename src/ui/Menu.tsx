@@ -38,12 +38,14 @@ export function Menu(props: {
 export function ContextMenu(props: {
   trigger: JSX.Element;
   disabled?: boolean;
+  class?: string;
   children?: JSX.Element;
 }) {
   return (
     <BaseContextMenu
       disabled={props.disabled}
       offset={4}
+      class={props.class}
       popupClass={MOTION_CLASSES.popupSurface}
       popupStartingClass={MOTION_CLASSES.popupStarting}
       popupEndingClass={MOTION_CLASSES.popupEnding}

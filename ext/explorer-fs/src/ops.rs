@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::types::{DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem};
+use crate::types::{DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferPair};
 
 pub fn resolve_home_dir() -> PathBuf {
     #[cfg(windows)]
@@ -211,11 +211,15 @@ pub fn delete_entries(paths: &[String]) -> Result<u32, String> {
 }
 
 pub fn copy_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
+    Ok(copy_entries_detailed(sources, dest_dir)?.len() as u32)
+}
+
+pub fn copy_entries_detailed(sources: &[String], dest_dir: &str) -> Result<Vec<TransferPair>, String> {
     let dest = Path::new(dest_dir);
     if !dest.is_dir() {
         return Err(format!("Destination “{dest_dir}” is not a directory."));
     }
-    let mut count = 0u32;
+    let mut pairs = Vec::new();
     for src_str in sources {
         let src = Path::new(src_str);
         if !src.exists() {
@@ -226,17 +230,24 @@ pub fn copy_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
             .ok_or_else(|| format!("Invalid source path: {src_str}"))?;
         let dst = unique_destination(dest, &file_name.to_string_lossy());
         copy_recursive(src, &dst)?;
-        count += 1;
+        pairs.push(TransferPair {
+            from: src_str.clone(),
+            to: dst.to_string_lossy().into_owned(),
+        });
     }
-    Ok(count)
+    Ok(pairs)
 }
 
 pub fn move_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
+    Ok(move_entries_detailed(sources, dest_dir)?.len() as u32)
+}
+
+pub fn move_entries_detailed(sources: &[String], dest_dir: &str) -> Result<Vec<TransferPair>, String> {
     let dest = Path::new(dest_dir);
     if !dest.is_dir() {
         return Err(format!("Destination “{dest_dir}” is not a directory."));
     }
-    let mut count = 0u32;
+    let mut pairs = Vec::new();
     for src_str in sources {
         let src = Path::new(src_str);
         if !src.exists() {
@@ -246,19 +257,49 @@ pub fn move_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
             .file_name()
             .ok_or_else(|| format!("Invalid source path: {src_str}"))?;
         let dst = unique_destination(dest, &file_name.to_string_lossy());
-        if fs::rename(src, &dst).is_err() {
-            copy_recursive(src, &dst)?;
-            if src.is_dir() {
-                fs::remove_dir_all(src)
-                    .map_err(|e| format!("Could not remove source “{src_str}”: {e}"))?;
-            } else {
-                fs::remove_file(src)
-                    .map_err(|e| format!("Could not remove source “{src_str}”: {e}"))?;
-            }
-        }
-        count += 1;
+        move_path_impl(src, &dst)?;
+        pairs.push(TransferPair {
+            from: src_str.clone(),
+            to: dst.to_string_lossy().into_owned(),
+        });
     }
-    Ok(count)
+    Ok(pairs)
+}
+
+/// Moves `from` to the exact destination path `to` (failing if `to` already exists).
+/// Used by Undo/Redo to restore exact original names and locations safely.
+pub fn move_exact(from: &str, to: &str) -> Result<(), String> {
+    let src = Path::new(from);
+    if !src.exists() {
+        return Err(format!("“{from}” no longer exists."));
+    }
+    let dst = Path::new(to);
+    if src == dst {
+        return Ok(());
+    }
+    if dst.exists() {
+        return Err(format!("Destination “{to}” already exists."));
+    }
+    if let Some(parent) = dst.parent()
+        && !parent.is_dir()
+    {
+        return Err(format!("Destination folder “{}” does not exist.", parent.display()));
+    }
+    move_path_impl(src, dst)
+}
+
+fn move_path_impl(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::rename(src, dst).is_err() {
+        copy_recursive(src, dst)?;
+        if src.is_dir() {
+            fs::remove_dir_all(src)
+                .map_err(|e| format!("Could not remove source “{}”: {e}", src.display()))?;
+        } else {
+            fs::remove_file(src)
+                .map_err(|e| format!("Could not remove source “{}”: {e}", src.display()))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {

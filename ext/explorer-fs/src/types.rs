@@ -72,3 +72,12 @@ pub struct QuickAccessItem {
     /// Absolute directory path.
     pub path: String,
 }
+
+/// Source and created/moved destination path for one copied or moved entry.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct TransferPair {
+    /// Original path before the operation.
+    pub from: String,
+    /// Resulting destination path after the operation.
+    pub to: String,
+}

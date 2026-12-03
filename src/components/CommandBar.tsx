@@ -1,6 +1,8 @@
 import { View } from "nsh";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
 import {
+  canRedo,
+  canUndo,
   confirmDelete,
   copySelected,
   currentPath,
@@ -11,6 +13,8 @@ import {
   openNewFolderDialog,
   openRenameDialog,
   pasteHere,
+  redoLabel,
+  redoLastAction,
   selectedPaths,
   setSort,
   setSortDirection,
@@ -20,6 +24,8 @@ import {
   sortKey,
   toggleFavorite,
   toggleShowHidden,
+  undoLabel,
+  undoLastAction,
   viewMode,
 } from "../store";
 import {
@@ -114,6 +120,29 @@ export function CommandBar() {
             iconTone={hasSelection() ? "destructive" : "muted"}
             disabled={!hasSelection()}
             onPress={() => void confirmDelete(undefined, false)}
+          />
+        </ToolbarGroup>
+
+        <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+
+        <ToolbarGroup accessibilityLabel="History" class="flex-row items-center gap-0.5">
+          <IconButton
+            icon="undo-2"
+            size="xs"
+            accessibilityLabel="Undo"
+            tooltip={canUndo() ? `Undo ${undoLabel()}` : "Undo"}
+            shortcut="Ctrl+Z"
+            disabled={!canUndo()}
+            onPress={() => undoLastAction()}
+          />
+          <IconButton
+            icon="redo-2"
+            size="xs"
+            accessibilityLabel="Redo"
+            tooltip={canRedo() ? `Redo ${redoLabel()}` : "Redo"}
+            shortcut="Ctrl+Y"
+            disabled={!canRedo()}
+            onPress={() => redoLastAction()}
           />
         </ToolbarGroup>
 

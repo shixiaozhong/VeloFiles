@@ -321,3 +321,58 @@ test("auto-refreshes open folder when files are created or deleted externally", 
     }
   }
 });
+
+test("supports Ctrl+Z / Ctrl+Y undo and redo for rename and copy", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  const tempBase = `${FileSystem.currentDir()}\\.nsh`;
+  const undoDir = FileSystem.createDir(tempBase, `undo-test-${Date.now()}`);
+  FileSystem.createFile(undoDir, "alpha.txt");
+
+  try {
+    await app.keyboard.press("mod+l");
+    await app.waitFor("id:path-input");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:path-input", undoDir);
+    await app.keyboard.press("enter");
+    await app.waitFor("alpha.txt");
+
+    // Select alpha.txt and rename it to beta.txt via F2 dialog
+    await app.press("label:alpha.txt");
+    await app.waitFor("1 selected");
+    await app.keyboard.press("f2");
+    await app.waitFor("id:dialog-name-input");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:dialog-name-input", "beta.txt");
+    await app.press("id:dialog-submit");
+    await app.waitFor("beta.txt");
+
+    // Ctrl+Z undoes rename back to alpha.txt; Ctrl+Y redoes back to beta.txt
+    await app.keyboard.press("mod+z");
+    await app.waitFor("alpha.txt");
+    await app.keyboard.press("mod+y");
+    await app.waitFor("beta.txt");
+
+    // Copy & Paste creates "beta - Copy.txt"; Ctrl+Z deletes the copy; Ctrl+Y recreates it
+    await app.press("label:beta.txt");
+    await app.keyboard.press("mod+c");
+    await app.keyboard.press("mod+v");
+    await app.waitFor("beta - Copy.txt");
+
+    await app.keyboard.press("mod+z");
+    await app.waitFor("beta - Copy.txt", { state: "gone" });
+
+    await app.keyboard.press("mod+y");
+    await app.waitFor("beta - Copy.txt");
+  } finally {
+    FileSystem.stopAllWatchers();
+    try {
+      FileSystem.deleteEntries([undoDir]);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+});

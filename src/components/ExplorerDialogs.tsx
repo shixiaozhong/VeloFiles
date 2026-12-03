@@ -1,3 +1,4 @@
+import type { InputRef } from "nsh";
 import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { ArchiveFormat } from "explorer-fs";
@@ -23,6 +24,7 @@ export function ExplorerDialogs() {
   const name = signal("");
   const format = signal<ArchiveFormat>("zip");
   const error = signal<string | null>(null);
+  let nameInput: InputRef | undefined;
 
   effect(() => {
     const dlg = activeDialog();
@@ -41,6 +43,7 @@ export function ExplorerDialogs() {
     } else {
       name.set("untitled.txt");
     }
+    setTimeout(() => nameInput?.focus(), 0);
   });
 
   const title = () => {
@@ -97,12 +100,19 @@ export function ExplorerDialogs() {
       footer={
         <>
           <Button label="Cancel" variant="secondary" size="md" onPress={closeDialog} />
-          <Button label={commitLabel()} variant="primary" size="md" onPress={submit} />
+          <Button
+            label={commitLabel()}
+            variant="primary"
+            size="md"
+            testID="dialog-submit"
+            onPress={submit}
+          />
         </>
       }
     >
       <View class="gap-3">
         <Field
+          ref={(r) => (nameInput = r)}
           label={activeDialog()?.kind === "compress" ? "Archive name" : "Name"}
           value={name()}
           onChange={(v) => {
