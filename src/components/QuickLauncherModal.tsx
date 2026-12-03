@@ -215,7 +215,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             value={launcherQuery()}
             onChange={setLauncherQuery}
             onSubmit={() => activateLauncherItem(false)}
-            placeholder="Search apps, files (pinyin & fuzzy), ext:stl, > commands, = 12*8…"
+            placeholder="Search apps, files (pinyin & fuzzy), ext:stl, tag:red, > commands, = 12*8…"
             accessibilityLabel="Quick launcher search"
             returnKeyType="search"
             testID="launcher-search-input"

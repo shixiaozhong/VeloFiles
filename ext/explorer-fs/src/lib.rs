@@ -52,6 +52,11 @@ impl FileSystem {
         ops::list_dir(&path, show_hidden)
     }
 
+    /// Returns `FileEntry` metadata for each existing path in `paths` (used by Tag virtual views).
+    pub async fn stat_entries(paths: Vec<String>) -> Vec<FileEntry> {
+        ops::stat_entries(&paths)
+    }
+
     /// Returns the parent directory of `path`, or `null` when at a filesystem root.
     pub fn parent_dir(path: String) -> Option<String> {
         ops::parent_dir(&path)

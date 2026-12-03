@@ -17,6 +17,7 @@ import {
   canRedo,
   canUndo,
   clearSelection,
+  clearTagsOnPaths,
   clipboard,
   compressToZip,
   confirmDelete,
@@ -27,11 +28,15 @@ import {
   dualPaneEnabled,
   editingPath,
   extractArchiveEntry,
+  fileTagsEnabled,
   focusPaneSeq,
   hasPasteableFiles,
+  hasTag,
   importDroppedFiles,
   isFavorite,
   isHomeView,
+  isNonDirectoryPath,
+  isTagView,
   isVirtualView,
   keyboardZone,
   moveToOtherPane,
@@ -61,9 +66,14 @@ import {
   setSort,
   sortDir,
   sortKey,
+  TAG_COLORS,
+  tagColorFromPath,
+  tagDef,
+  tagsForPath,
   toggleDualPane,
   toggleFavorite,
   toggleSelect,
+  toggleTagOnPaths,
   undoLabel,
   undoLastAction,
   viewMode,
@@ -80,8 +90,27 @@ import {
   IconButton,
   MenuItem,
   MenuSeparator,
+  MenuSub,
   MOTION_CLASSES,
 } from "../ui";
+
+function TagDots(props: { path: string }) {
+  const colors = () => (fileTagsEnabled() ? tagsForPath(props.path) : []);
+  return (
+    <If when={colors().length > 0}>
+      <View class="shrink-0 flex-row items-center gap-1">
+        <Each of={colors()} key={(c) => c}>
+          {(color) => (
+            <View
+              style={{ backgroundColor: tagDef(color()).hex }}
+              class="size-2 rounded-full"
+            />
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+}
 
 // Lightweight double-press tracker (module-scoped, never per-row signal).
 let lastPress = { pane: "" as string, path: "", at: 0 };
@@ -183,6 +212,27 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         shortcut="Ctrl+Shift+C"
         onSelect={() => void copyPathsToClipboard(multiPaths())}
       />
+      <If when={fileTagsEnabled()}>
+        <MenuSub label={`Tags${countSuffix()}`} icon="tag">
+          <Each of={TAG_COLORS} key={(t) => t.id}>
+            {(tag) => (
+              <MenuItem
+                label={tag().label}
+                dotColor={tag().hex}
+                checked={hasTag(props.entry().path, tag().id)}
+                onSelect={() => toggleTagOnPaths(multiPaths(), tag().id)}
+              />
+            )}
+          </Each>
+          <MenuSeparator />
+          <MenuItem
+            label="Clear tags"
+            icon="x"
+            disabled={tagsForPath(props.entry().path).length === 0 && multiPaths().length === 1}
+            onSelect={() => clearTagsOnPaths(multiPaths())}
+          />
+        </MenuSub>
+      </If>
       <If when={props.entry().isDir}>
         <MenuItem
           label={
@@ -494,7 +544,7 @@ export function FileListView(props: { pane?: PaneId }) {
 
   return (
     <ContextMenu
-      disabled={isVirtualView(state().path)}
+      disabled={isNonDirectoryPath(state().path)}
       class="flex-1 min-w-0"
       trigger={
         <View
@@ -506,12 +556,12 @@ export function FileListView(props: { pane?: PaneId }) {
             clearSelection(pane());
           }}
           onFileDragEnter={() => {
-            if (!isVirtualView(state().path)) externalDropActive.set(true);
+            if (!isNonDirectoryPath(state().path)) externalDropActive.set(true);
           }}
           onFileDragLeave={() => externalDropActive.set(false)}
           onFileDrop={(e) => {
             externalDropActive.set(false);
-            if (!isVirtualView(state().path)) {
+            if (!isNonDirectoryPath(state().path)) {
               importDroppedFiles(e.uris, state().path);
             }
           }}
@@ -634,11 +684,14 @@ export function FileListView(props: { pane?: PaneId }) {
                                             />
                                           </View>
                                         </If>
-                                        <Text
-                                          class="line-clamp-2 text-center text-xs text-foreground"
-                                        >
-                                          {entry().name}
-                                        </Text>
+                                        <View class="flex-row items-center justify-center gap-1 max-w-full">
+                                          <TagDots path={entry().path} />
+                                          <Text
+                                            class="line-clamp-2 text-center text-xs text-foreground"
+                                          >
+                                            {entry().name}
+                                          </Text>
+                                        </View>
                                       </View>
                                     }
                                   >
@@ -716,6 +769,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                   <Text class="flex-1 truncate text-sm text-foreground">
                                     {entry().name}
                                   </Text>
+                                  <TagDots path={entry().path} />
                                 </View>
                                 <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">
                                   {formatDate(entry().modifiedMs)}
@@ -746,23 +800,34 @@ export function FileListView(props: { pane?: PaneId }) {
                 <If
                   when={state().searchQuery.trim().length > 0}
                   else={
-                    <EmptyState
-                      icon="folder"
-                      title="This folder is empty"
-                      description="Create a new folder or paste files here."
-                      action={
-                        <Button
-                          label="New folder…"
-                          icon="folder-plus"
-                          variant="outline"
-                          size="sm"
-                          onPress={() => {
-                            setActivePane(pane());
-                            openNewFolderDialog();
-                          }}
+                    <If
+                      when={isTagView(state().path)}
+                      else={
+                        <EmptyState
+                          icon="folder"
+                          title="This folder is empty"
+                          description="Create a new folder or paste files here."
+                          action={
+                            <Button
+                              label="New folder…"
+                              icon="folder-plus"
+                              variant="outline"
+                              size="sm"
+                              onPress={() => {
+                                setActivePane(pane());
+                                openNewFolderDialog();
+                              }}
+                            />
+                          }
                         />
                       }
-                    />
+                    >
+                      <EmptyState
+                        icon="tag"
+                        title={`No ${tagDef(tagColorFromPath(state().path) ?? "red").label}-tagged items`}
+                        description="Right-click any file or folder and choose Tags to label it."
+                      />
+                    </If>
                   }
                 >
                   <EmptyState

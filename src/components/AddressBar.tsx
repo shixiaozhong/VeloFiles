@@ -15,6 +15,7 @@ import {
   HOME_VIEW_PATH,
   isHomeView,
   isSettingsView,
+  isTagView,
   isVirtualView,
   navigate,
   openLauncher,
@@ -24,6 +25,8 @@ import {
   searchQuery,
   setEditingPath,
   setSearchQuery,
+  tagColorFromPath,
+  tagDef,
   toggleDetailsPane,
   toggleDualPane,
 } from "../store";
@@ -108,7 +111,7 @@ export function AddressBar(props: {
             else={
               <View class="h-7 flex-row items-center overflow-hidden">
                 <If
-                  when={isVirtualView(currentPath())}
+                  when={isVirtualView(currentPath()) || isTagView(currentPath())}
                   else={
                     <View class="flex-row items-center gap-0.5 overflow-hidden">
                       <Each of={pathSegments()} key={(seg) => seg.path}>
@@ -132,9 +135,26 @@ export function AddressBar(props: {
                     </View>
                   }
                 >
-                  <Text class="px-1 text-xs font-medium text-muted-foreground">
-                    {isSettingsView(currentPath()) ? "Settings" : "Home"}
-                  </Text>
+                  <If
+                    when={tagColorFromPath(currentPath())}
+                    else={
+                      <Text class="px-1 text-xs font-medium text-muted-foreground">
+                        {isSettingsView(currentPath()) ? "Settings" : "Home"}
+                      </Text>
+                    }
+                  >
+                    {(color) => (
+                      <View class="flex-row items-center gap-1.5 px-1.5">
+                        <View
+                          style={{ backgroundColor: tagDef(color()).hex }}
+                          class="size-2.5 rounded-full"
+                        />
+                        <Text class="text-xs font-medium text-foreground">
+                          {tagDef(color()).label} Tag
+                        </Text>
+                      </View>
+                    )}
+                  </If>
                 </If>
                 <BaseButton
                   accessibilityLabel="Edit path"

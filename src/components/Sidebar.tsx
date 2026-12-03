@@ -9,6 +9,7 @@ import {
   currentPath,
   customFavorites,
   drives,
+  fileTagsEnabled,
   HOME_VIEW_PATH,
   importDroppedFiles,
   isHomeView,
@@ -27,6 +28,9 @@ import {
   setKeyboardZone,
   settingsOpen,
   showHidden,
+  TAG_COLORS,
+  tagCounts,
+  tagViewPath,
   windowBackdrop,
   type FavoriteFolder,
   type ShortcutZone,
@@ -217,6 +221,7 @@ function SidebarTreeEnterKey(props: { getSelected: () => string }) {
 
 export function Sidebar() {
   const favoritesOpen = signal(true);
+  const favTab = signal<"favorites" | "tags">("favorites");
   const drivesOpen = signal(true);
   const subdirsByPath = signal<Record<string, { name: string; path: string }[]>>({});
   const expandedIds = signal<string[]>([]);
@@ -485,8 +490,14 @@ export function Sidebar() {
   const extDragOverSidebar = signal(false);
 
   const showGridZone = () => quickGridItems().length > 0 || dragState()?.zone === "favorites";
+  const activeFavTab = () => (fileTagsEnabled() ? favTab() : "favorites");
+  const totalTaggedCount = () => {
+    const counts = tagCounts();
+    return TAG_COLORS.reduce((sum, t) => sum + counts[t.id], 0);
+  };
   const showFavZone = () =>
     customFavorites().length > 0 ||
+    fileTagsEnabled() ||
     dragState()?.zone === "grid" ||
     extDropFavorites() ||
     extDragOverSidebar();
@@ -669,14 +680,18 @@ export function Sidebar() {
 
         <Separator class="my-0" />
 
-        {/* Draggable Favorites List (interoperable with Icon Grid above & OS folder drops) */}
+        {/* Draggable Favorites / Tags Tabbed Section */}
         <If when={showFavZone()}>
           <View
             ref={(r) => (favZoneRef = r)}
-            onFileDragEnter={() => extDropFavorites.set(true)}
+            onFileDragEnter={() => {
+              extDropFavorites.set(true);
+              if (favTab() === "tags") favTab.set("favorites");
+            }}
             onFileDragLeave={() => extDropFavorites.set(false)}
             onFileDrop={(e) => {
               extDropFavorites.set(false);
+              favTab.set("favorites");
               void pinDroppedFolders(e.uris);
             }}
             class={`gap-0.5 rounded-lg p-0.5 ${
@@ -685,22 +700,106 @@ export function Sidebar() {
                 : ""
             }`}
           >
-            <View class="flex-row items-center">
-              <SectionHeader
-                title="Favorites"
-                expanded={favoritesOpen()}
-                onToggle={() => favoritesOpen.update((v) => !v)}
-              />
-            </View>
+            <If
+              when={fileTagsEnabled()}
+              else={
+                <View class="flex-row items-center">
+                  <SectionHeader
+                    title="Favorites"
+                    expanded={favoritesOpen()}
+                    onToggle={() => favoritesOpen.update((v) => !v)}
+                  />
+                </View>
+              }
+            >
+              <View class="h-7 flex-row items-center gap-1 px-1">
+                <BaseButton
+                  accessibilityLabel="Toggle Favorites and Tags section"
+                  onPress={() => favoritesOpen.update((v) => !v)}
+                  class={`size-5 items-center justify-center rounded-sm hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                >
+                  <Icon
+                    name={favoritesOpen() ? "chevron-down" : "chevron-right"}
+                    size={12}
+                    tone="muted"
+                  />
+                </BaseButton>
+                <View class="flex-1 flex-row items-center gap-0.5 rounded-(--radius) bg-muted/50 p-0.5">
+                  <BaseButton
+                    selected={activeFavTab() === "favorites"}
+                    accessibilityLabel="Favorites tab"
+                    onPress={() => {
+                      favTab.set("favorites");
+                      favoritesOpen.set(true);
+                    }}
+                    class={`h-5 flex-1 items-center justify-center rounded-sm px-1.5 focus-visible:outline-none ${
+                      activeFavTab() === "favorites"
+                        ? "bg-card shadow-2xs"
+                        : "hover:bg-sidebar-accent"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Text
+                      class={`text-xs ${
+                        activeFavTab() === "favorites"
+                          ? "font-semibold text-foreground"
+                          : "font-medium text-muted-foreground"
+                      }`}
+                    >
+                      Favorites
+                    </Text>
+                  </BaseButton>
+                  <BaseButton
+                    selected={activeFavTab() === "tags"}
+                    accessibilityLabel="Tags tab"
+                    onPress={() => {
+                      favTab.set("tags");
+                      favoritesOpen.set(true);
+                    }}
+                    class={`h-5 flex-1 flex-row items-center justify-center gap-1 rounded-sm px-1.5 focus-visible:outline-none ${
+                      activeFavTab() === "tags"
+                        ? "bg-card shadow-2xs"
+                        : "hover:bg-sidebar-accent"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Text
+                      class={`text-xs ${
+                        activeFavTab() === "tags"
+                          ? "font-semibold text-foreground"
+                          : "font-medium text-muted-foreground"
+                      }`}
+                    >
+                      Tags
+                    </Text>
+                    <If when={totalTaggedCount() > 0}>
+                      <Text class="text-[10px] text-muted-foreground tabular-nums">
+                        {totalTaggedCount()}
+                      </Text>
+                    </If>
+                  </BaseButton>
+                </View>
+              </View>
+            </If>
             <If when={favoritesOpen()}>
               <If
-                when={customFavorites().length > 0}
+                when={activeFavTab() === "tags"}
                 else={
-                  <View class="h-9 items-center justify-center rounded-(--radius) border border-dashed border-primary/50 mt-0.5">
-                    <Text class="text-xs text-muted-foreground">Drop here for Favorites</Text>
-                  </View>
-                }
-              >
+                  <If
+                    when={customFavorites().length > 0}
+                    else={
+                      <If
+                        when={dragState() !== null || extDropFavorites()}
+                        else={
+                          <View class="h-7 flex-row items-center px-2">
+                            <Text class="text-xs text-muted-foreground">No pinned folders yet</Text>
+                          </View>
+                        }
+                      >
+                        <View class="h-9 items-center justify-center rounded-(--radius) border border-dashed border-primary/50 mt-0.5">
+                          <Text class="text-xs text-muted-foreground">Drop here for Favorites</Text>
+                        </View>
+                      </If>
+                    }
+                  >
                 <View testID="sidebar-favorites" class="gap-0.5 pt-0.5">
                   <Each
                     of={customFavorites().map((item, index) => ({ item, index }))}
@@ -798,6 +897,43 @@ export function Sidebar() {
                             />
                           </ContextMenu>
                         </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </If>
+                }
+              >
+                <View testID="sidebar-tags" class="gap-0.5 pt-0.5">
+                  <Each of={TAG_COLORS} key={(t) => t.id}>
+                    {(tag) => {
+                      const viewPath = () => tagViewPath(tag().id);
+                      const active = () => currentPath() === viewPath();
+                      const count = () => tagCounts()[tag().id];
+                      return (
+                        <BaseButton
+                          selected={active()}
+                          accessibilityLabel={`Tag ${tag().label}`}
+                          onPress={() => navigate(viewPath())}
+                          class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
+                            active()
+                              ? "bg-accent"
+                              : "hover:bg-sidebar-accent active:bg-accent"
+                          } ${MOTION_CLASSES.hoverWash}`}
+                        >
+                          <View
+                            style={{ backgroundColor: tag().hex }}
+                            class="size-2.5 shrink-0 rounded-full"
+                          />
+                          <Text class="flex-1 truncate text-xs text-sidebar-foreground">
+                            {tag().label}
+                          </Text>
+                          <If when={count() > 0}>
+                            <Text class="text-xs text-muted-foreground tabular-nums">
+                              {count()}
+                            </Text>
+                          </If>
+                        </BaseButton>
                       );
                     }}
                   </Each>

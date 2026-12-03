@@ -106,6 +106,50 @@ pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
     })
 }
 
+/// Returns `FileEntry` metadata for each existing path in `paths` (silently skipping missing ones).
+pub fn stat_entries(paths: &[String]) -> Vec<FileEntry> {
+    let mut entries = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let p = Path::new(raw);
+        let Ok(meta) = fs::metadata(p) else {
+            continue;
+        };
+        let Some(name_os) = p.file_name() else {
+            continue;
+        };
+        let name = name_os.to_string_lossy().into_owned();
+        let is_dir = meta.is_dir();
+        let is_hidden = is_entry_hidden(&name, Some(&meta));
+        let size = if is_dir { 0.0 } else { meta.len() as f64 };
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.0);
+        let extension = if is_dir {
+            String::new()
+        } else {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default()
+        };
+        let kind = classify_kind(is_dir, &extension);
+        entries.push(FileEntry {
+            name,
+            path: p.to_string_lossy().into_owned(),
+            is_dir,
+            is_hidden,
+            size,
+            modified_ms,
+            extension,
+            kind,
+        });
+    }
+    entries
+}
+
 pub fn parent_dir(path: &str) -> Option<String> {
     let p = Path::new(path);
     p.parent()

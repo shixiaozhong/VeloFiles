@@ -48,6 +48,7 @@ interface SavedPrefs {
   globalHotkeyCombo?: GlobalHotkeyCombo;
   floatingLauncher?: boolean;
   minimizeToTray?: boolean;
+  fileTagsEnabled?: boolean;
 }
 
 function defaultQuickGrid(): FavoriteFolder[] {
@@ -79,6 +80,7 @@ const _globalHotkeyEnabled = signal(false);
 const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
 const _floatingLauncher = signal(true);
 const _minimizeToTray = signal(false);
+const _fileTagsEnabled = signal(true);
 
 let qaWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastQaMtime = 0;
@@ -178,6 +180,7 @@ function persistPrefs() {
     globalHotkeyCombo: _globalHotkeyCombo(),
     floatingLauncher: _floatingLauncher(),
     minimizeToTray: _minimizeToTray(),
+    fileTagsEnabled: _fileTagsEnabled(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -265,6 +268,9 @@ void Storage.getItem(PREFS_KEY)
       if (typeof saved.minimizeToTray === "boolean") {
         _minimizeToTray.set(saved.minimizeToTray);
       }
+      if (typeof saved.fileTagsEnabled === "boolean") {
+        _fileTagsEnabled.set(saved.fileTagsEnabled);
+      }
     });
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
       applyAppearance(_themePref(), _accentColor());
@@ -298,6 +304,7 @@ export const globalHotkeyEnabled = () => _globalHotkeyEnabled();
 export const globalHotkeyCombo = () => _globalHotkeyCombo();
 export const floatingLauncher = () => _floatingLauncher();
 export const minimizeToTray = () => _minimizeToTray();
+export const fileTagsEnabled = () => _fileTagsEnabled();
 
 /** Moves or reorders a shortcut within or between the top Icon Grid and the Favorites list. */
 export function moveSidebarShortcut(
@@ -467,5 +474,10 @@ export function setFloatingLauncher(enabled: boolean) {
 
 export function setMinimizeToTray(enabled: boolean) {
   _minimizeToTray.set(enabled);
+  persistPrefs();
+}
+
+export function setFileTagsEnabled(enabled: boolean) {
+  _fileTagsEnabled.set(enabled);
   persistPrefs();
 }

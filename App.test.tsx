@@ -418,3 +418,49 @@ test("previews audio and video files in Quick Look with native players", async (
     }
   }
 });
+
+test("assigns colored file tags, filters via Sidebar Tags view, and searches tag:red in Launcher", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  // Select App.tsx and assign the Red tag via the CommandBar tag menu
+  await app.press("label:App.tsx");
+  expect(app.texts().some((t) => t.startsWith("1 selected"))).toBe(true);
+  await app.press("label:Assign tags");
+  await app.waitFor("Clear tags");
+  await app.press("label:Red");
+
+  // Switch to the Tags tab inside Favorites and open the Red Tag view -> App.tsx must appear
+  await app.press("label:Tags tab");
+  await app.waitFor("label:Tag Red");
+  await app.press("label:Tag Red");
+  await app.waitFor("Red Tag");
+  await app.waitFor("App.tsx");
+
+  // Quick Launcher tag:red query should also surface App.tsx
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:launcher-search-input");
+  await app.type("id:launcher-search-input", "tag:red");
+  await app.waitFor("Open Red Tag view");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:launcher-search-input", { state: "gone" });
+
+  // Clear the Red tag -> Red Tag view becomes empty
+  await app.press("label:App.tsx");
+  await app.press("label:Assign tags");
+  await app.waitFor("Clear tags");
+  await app.press("label:Clear tags");
+  await app.waitFor("No Red-tagged items");
+
+  // Toggling Colored file tags off in Settings hides the Tags tab cleanly
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.press("label:Files and folders settings");
+  await app.waitFor("Colored file tags");
+  await app.press("label:Enable colored file tags");
+  await app.waitFor("label:Tags tab", { state: "gone" });
+  await app.press("label:Enable colored file tags");
+  await app.waitFor("label:Tags tab");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+});

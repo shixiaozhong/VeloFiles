@@ -75,6 +75,7 @@ import {
   Shield,
   Star,
   Sun,
+  Tag,
   Terminal,
   Trash2,
   Undo2,
@@ -165,7 +166,8 @@ export type IconName =
   | "volume-x"
   | "repeat"
   | "rotate-ccw"
-  | "rotate-cw";
+  | "rotate-cw"
+  | "tag";
 
 export type IconTone =
   | "default"
@@ -262,6 +264,7 @@ const ICONS: Record<IconName, string> = {
   repeat: Repeat,
   "rotate-ccw": RotateCcw,
   "rotate-cw": RotateCw,
+  tag: Tag,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {

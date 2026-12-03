@@ -2,6 +2,7 @@
 import { batch, computed, LayoutAnimation, reduceMotion, resource, signal } from "nsh";
 import {
   FileSystem,
+  type DirListing,
   type FileEntry,
   type PathSegment,
   type QuickAccessItem,
@@ -10,6 +11,7 @@ import { FilePreview } from "file-preview";
 import { OsShell, type DriveInfo } from "os-shell";
 import { folderTitleFromPath, sortEntries } from "../format";
 import { detailsOpen, showHidden, sortDir, sortKey } from "./prefs";
+import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor, tagsVersion } from "./tags";
 
 export type PaneId = "left" | "right";
 export type KeyboardZone = "files" | "sidebar-grid" | "sidebar-favorites" | "sidebar-tree";
@@ -21,6 +23,7 @@ export const SETTINGS_VIEW_PATH = "settings://";
 export const isHomeView = (path: string) => path === HOME_VIEW_PATH;
 export const isSettingsView = (path: string) => path === SETTINGS_VIEW_PATH;
 export const isVirtualView = (path: string) => isHomeView(path) || isSettingsView(path);
+export const isNonDirectoryPath = (path: string) => isVirtualView(path) || isTagView(path);
 
 export interface PaneState {
   path: string;
@@ -98,7 +101,7 @@ export const canGoBack = () => currentPaneState().historyIndex > 0;
 export const canGoForward = () =>
   currentPaneState().historyIndex < currentPaneState().history.length - 1;
 export const canGoUp = () =>
-  !isVirtualView(currentPath()) && FileSystem.parentDir(currentPath()) !== null;
+  !isNonDirectoryPath(currentPath()) && FileSystem.parentDir(currentPath()) !== null;
 export const settingsOpen = () => isSettingsView(currentPath());
 
 export const recentPaths = () => _recentPaths();
@@ -107,8 +110,17 @@ export const quickAccessItems = () => _quickAccess();
 export const drives = () => _drives();
 
 export const pathSegments = computed<PathSegment[]>(() =>
-  isVirtualView(currentPath()) ? [] : FileSystem.pathSegments(currentPath()),
+  isNonDirectoryPath(currentPath()) ? [] : FileSystem.pathSegments(currentPath()),
 );
+
+async function loadPaneListing(path: string, hidden: boolean): Promise<DirListing> {
+  const tagColor = tagColorFromPath(path);
+  if (tagColor) {
+    const entries = await FileSystem.statEntries(taggedPathsForColor(tagColor));
+    return { path, entries };
+  }
+  return FileSystem.listDir(path, hidden);
+}
 
 const _leftListing = resource(
   () =>
@@ -118,8 +130,9 @@ const _leftListing = resource(
           path: activeTab().left.path,
           hidden: showHidden(),
           tick: _leftRefreshTick(),
+          tagVer: isTagView(activeTab().left.path) ? tagsVersion() : 0,
         },
-  async (req) => FileSystem.listDir(req.path, req.hidden),
+  async (req) => loadPaneListing(req.path, req.hidden),
 );
 
 const _rightListing = resource(
@@ -129,9 +142,10 @@ const _rightListing = resource(
           path: activeTab().right.path,
           hidden: showHidden(),
           tick: _rightRefreshTick(),
+          tagVer: isTagView(activeTab().right.path) ? tagsVersion() : 0,
         }
       : undefined,
-  async (req) => FileSystem.listDir(req.path, req.hidden),
+  async (req) => loadPaneListing(req.path, req.hidden),
 );
 
 export function paneListingState(pane: PaneId) {
@@ -277,10 +291,10 @@ export function syncDirWatchers(paused = false) {
 
   const tab = activeTab();
   const paths: string[] = [];
-  if (!isVirtualView(tab.left.path)) {
+  if (!isNonDirectoryPath(tab.left.path)) {
     paths.push(tab.left.path);
   }
-  if (tab.dualPane && !isVirtualView(tab.right.path)) {
+  if (tab.dualPane && !isNonDirectoryPath(tab.right.path)) {
     paths.push(tab.right.path);
   }
 
@@ -353,7 +367,7 @@ export function navigate(
   const pane = targetPane ?? activePane();
   batch(() => {
     _editingPath.set(false);
-    if (!isVirtualView(target)) {
+    if (!isNonDirectoryPath(target)) {
       _recentPaths.update((list) => [target, ...list.filter((p) => p !== target)].slice(0, 8));
     }
     updateActiveTab((tab) => {
@@ -564,6 +578,8 @@ export function duplicateTab(id: string) {
 export function tabTitle(tab: ExplorerTab): string {
   const active = tab.dualPane ? tab[tab.activePane] : tab.left;
   if (isSettingsView(active.path)) return "Settings";
+  const tagColor = tagColorFromPath(active.path);
+  if (tagColor) return `${tagDef(tagColor).label} Tag`;
   return isHomeView(active.path) ? "Home" : folderTitleFromPath(active.path);
 }
 

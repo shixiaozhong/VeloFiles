@@ -6,6 +6,7 @@ import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import type { SortDir, SortKey } from "../format";
 import {
   accentColor,
+  fileTagsEnabled,
   floatingLauncher,
   globalHotkeyCombo,
   globalHotkeyEnabled,
@@ -20,6 +21,7 @@ import {
   quickSearchEnabled,
   rebuildSearchIndex,
   setAccentColor,
+  setFileTagsEnabled,
   setFloatingLauncher,
   setGlobalHotkeyCombo,
   setGlobalHotkeyEnabled,
@@ -260,6 +262,7 @@ export function SettingsView() {
     showCard("files", "show hidden items dotfiles system folders") ||
     showCard("files", "default view mode details grid columns miller sorting") ||
     showCard("files", "windows quick access sync pinned favorites") ||
+    showCard("files", "colored file tags finder color labels sidebar") ||
     showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login") ||
     showCard("shortcuts", "keyboard shortcuts keybindings about version");
 
@@ -492,6 +495,22 @@ export function SettingsView() {
                     checked={showHidden()}
                     onChange={() => toggleShowHidden()}
                     accessibilityLabel="Show hidden items"
+                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                  />
+                }
+              />
+            </If>
+
+            <If when={showCard("files", "file tags colored labels finder sidebar red blue")}>
+              <SettingCard
+                title="Colored file tags"
+                description="Show the Tags tab inside Favorites, color dots on tagged items, context menu tagging, and tag:red search."
+                right={
+                  <Switch
+                    checked={fileTagsEnabled()}
+                    onChange={({ checked }) => setFileTagsEnabled(checked)}
+                    accessibilityLabel="Enable colored file tags"
                     trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />

@@ -6,11 +6,13 @@ import { FileSystem, type ArchiveFormat, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { isFavorite, toggleFavorite } from "./prefs";
+import { migrateTagsOnMove } from "./tags";
 import {
   activePane,
   bumpRefreshTick,
   clearSelection,
   dualPaneEnabled,
+  isNonDirectoryPath,
   isVirtualView,
   navigate,
   paneState,
@@ -235,6 +237,7 @@ export function undoLastAction() {
   try {
     if (action.kind === "rename") {
       FileSystem.moveExact(action.to, action.from);
+      migrateTagsOnMove(action.to, action.from);
       batch(() => {
         _undoStack.set(stack.slice(0, -1));
         _redoStack.update((r) => [...r.slice(-(MAX_UNDO_STACK - 1)), action]);
@@ -248,6 +251,7 @@ export function undoLastAction() {
       for (let i = action.pairs.length - 1; i >= 0; i -= 1) {
         const pair = action.pairs[i];
         FileSystem.moveExact(pair.to, pair.from);
+        migrateTagsOnMove(pair.to, pair.from);
       }
       batch(() => {
         _undoStack.set(stack.slice(0, -1));
@@ -284,6 +288,7 @@ export function redoLastAction() {
   try {
     if (action.kind === "rename") {
       FileSystem.moveExact(action.from, action.to);
+      migrateTagsOnMove(action.from, action.to);
       batch(() => {
         _redoStack.set(stack.slice(0, -1));
         _undoStack.update((u) => [...u.slice(-(MAX_UNDO_STACK - 1)), action]);
@@ -296,6 +301,7 @@ export function redoLastAction() {
     if (action.kind === "move") {
       for (const pair of action.pairs) {
         FileSystem.moveExact(pair.from, pair.to);
+        migrateTagsOnMove(pair.from, pair.to);
       }
       batch(() => {
         _redoStack.set(stack.slice(0, -1));
@@ -449,6 +455,7 @@ export function renameEntry(entry: FileEntry, newName: string): string | null {
     const pane = activePane();
     const renamed = FileSystem.renameEntry(entry.path, newName);
     if (renamed !== entry.path) {
+      migrateTagsOnMove(entry.path, renamed);
       pushUndo({
         kind: "rename",
         from: entry.path,
@@ -490,7 +497,7 @@ export function cutSelected(overridePaths?: string[]) {
 
 export async function pasteHere(targetPane?: PaneId) {
   const dest = paneState(targetPane ?? activePane()).path;
-  if (!dest || isVirtualView(dest)) return;
+  if (!dest || isNonDirectoryPath(dest)) return;
 
   const clip = _clipboard();
 
@@ -617,7 +624,7 @@ function isSameOrAncestor(sourcePath: string, destDir: string): boolean {
 
 /** Copies externally dragged local files (`onFileDrop` URIs) into `destDir`. */
 export function importDroppedFiles(uris: readonly string[], destDir: string) {
-  if (!destDir || isVirtualView(destDir)) return;
+  if (!destDir || isNonDirectoryPath(destDir)) return;
   const paths = fileUrlsToPaths(uris).filter((p) => !isSameOrAncestor(p, destDir));
   if (paths.length === 0) return;
 

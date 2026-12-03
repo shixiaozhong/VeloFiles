@@ -3,12 +3,16 @@ import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
 import {
   canRedo,
   canUndo,
+  clearTagsOnPaths,
   confirmDelete,
   copySelected,
   currentPath,
   cutSelected,
+  fileTagsEnabled,
   hasPasteableFiles,
+  hasTag,
   isFavorite,
+  isTagView,
   openNewFileDialog,
   openNewFolderDialog,
   openRenameDialog,
@@ -22,8 +26,10 @@ import {
   showHidden,
   sortDir,
   sortKey,
+  TAG_COLORS,
   toggleFavorite,
   toggleShowHidden,
+  toggleTagOnPaths,
   undoLabel,
   undoLastAction,
   viewMode,
@@ -42,7 +48,8 @@ import {
 export function CommandBar() {
   const hasSelection = () => selectedPaths().length > 0;
   const hasSingleSelection = () => selectedPaths().length === 1;
-  const hasClipboard = () => hasPasteableFiles();
+  const hasClipboard = () => hasPasteableFiles() && !isTagView(currentPath());
+  const inTagView = () => isTagView(currentPath());
 
   return (
     <Toolbar
@@ -50,33 +57,35 @@ export function CommandBar() {
       class="h-9 flex-row items-center justify-between gap-2 border-b border-border bg-card px-2.5"
     >
       <View class="flex-row items-center gap-1">
-        <Menu
-          trigger={
-            <Button
-              label="New"
-              icon="plus"
-              iconTone="primary"
-              trailingIcon="chevron-down"
-              variant="outline"
-              size="xs"
-              testID="new-menu-trigger"
+        <If when={!inTagView()}>
+          <Menu
+            trigger={
+              <Button
+                label="New"
+                icon="plus"
+                iconTone="primary"
+                trailingIcon="chevron-down"
+                variant="outline"
+                size="xs"
+                testID="new-menu-trigger"
+              />
+            }
+          >
+            <MenuItem
+              label="Folder…"
+              icon="folder-plus"
+              shortcut="Ctrl+Shift+N"
+              onSelect={openNewFolderDialog}
             />
-          }
-        >
-          <MenuItem
-            label="Folder…"
-            icon="folder-plus"
-            shortcut="Ctrl+Shift+N"
-            onSelect={openNewFolderDialog}
-          />
-          <MenuItem
-            label="Text file…"
-            icon="file-plus"
-            onSelect={openNewFileDialog}
-          />
-        </Menu>
+            <MenuItem
+              label="Text file…"
+              icon="file-plus"
+              onSelect={openNewFileDialog}
+            />
+          </Menu>
 
-        <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+          <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+        </If>
 
         <ToolbarGroup accessibilityLabel="Clipboard" class="flex-row items-center gap-0.5">
           <IconButton
@@ -121,6 +130,38 @@ export function CommandBar() {
             disabled={!hasSelection()}
             onPress={() => void confirmDelete(undefined, false)}
           />
+          <If when={fileTagsEnabled()}>
+            <Menu
+              trigger={
+                <IconButton
+                  icon="tag"
+                  size="xs"
+                  accessibilityLabel="Assign tags"
+                  tooltip="Assign tags"
+                  disabled={!hasSelection()}
+                />
+              }
+            >
+              <Each of={TAG_COLORS} key={(t) => t.id}>
+                {(tag) => (
+                  <MenuItem
+                    label={tag().label}
+                    dotColor={tag().hex}
+                    checked={
+                      hasSelection() && selectedPaths().every((p) => hasTag(p, tag().id))
+                    }
+                    onSelect={() => toggleTagOnPaths(selectedPaths(), tag().id)}
+                  />
+                )}
+              </Each>
+              <MenuSeparator />
+              <MenuItem
+                label="Clear tags"
+                icon="x"
+                onSelect={() => clearTagsOnPaths(selectedPaths())}
+              />
+            </Menu>
+          </If>
         </ToolbarGroup>
 
         <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />

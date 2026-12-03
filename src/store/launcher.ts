@@ -1,11 +1,15 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search store.
 import { batch, Clipboard, computed, signal, Storage } from "nsh";
 import { GlobalShortcut, isAvailable as desktopAvailable, Window } from "nsh/desktop";
+import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { QuickSearch, type IndexStatus, type MruEntry } from "quick-search";
+import { folderTitleFromPath } from "../format";
 import type { IconName } from "../ui";
+import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
 import {
   customFavorites,
+  fileTagsEnabled,
   floatingLauncher,
   globalHotkeyCombo,
   globalHotkeyEnabled,
@@ -472,6 +476,87 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     return { items, elapsedMs: 0, totalIndexed: _indexStatus().indexedFiles };
   }
 
+  // 1b. Tag query mode: `tag:` or `tag:red` (with optional extra filter text, e.g. `tag:red report`).
+  if (fileTagsEnabled() && trimmed.toLowerCase().startsWith("tag:")) {
+    void tagsVersion();
+    const afterPrefix = trimmed.slice(4).trim();
+    const parts = afterPrefix.split(/\s+/).filter(Boolean);
+    const firstTok = (parts[0] ?? "").toLowerCase();
+    const exactColor = isTagColor(firstTok) ? firstTok : null;
+    const filterText = exactColor ? parts.slice(1).join(" ") : afterPrefix;
+
+    const records = allTaggedRecords();
+    const tagHits: LauncherItem[] = [];
+
+    if (exactColor) {
+      const def = tagDef(exactColor);
+      tagHits.push({
+        id: `tag-view:${exactColor}`,
+        kind: "folder",
+        title: `Open ${def.label} Tag view`,
+        subtitle: `Show all items tagged ${def.label} in VeloFiles`,
+        badge: `${def.label} Tag`,
+        icon: "tag",
+        score: 2000,
+        run: () => {
+          closeLauncher();
+          focusMainWindow();
+          navigate(tagViewPath(exactColor));
+        },
+      });
+    }
+
+    for (const rec of records) {
+      if (exactColor && !rec.tags.includes(exactColor)) continue;
+      const name = folderTitleFromPath(rec.path);
+      const parentDir = FileSystem.parentDir(rec.path) ?? rec.path;
+      const matched = filterText
+        ? scoreSimpleText(`${name} ${rec.path} ${rec.tags.join(" ")}`, filterText)
+        : 600;
+      if (matched < 0) continue;
+
+      const dotIdx = name.lastIndexOf(".");
+      const ext = dotIdx > 0 ? name.slice(dotIdx + 1).toLowerCase() : "";
+      const tagBadge = rec.tags.map((c) => tagDef(c).label).join(" · ");
+
+      tagHits.push({
+        id: `tagged:${rec.path}`,
+        kind: ext ? "file" : "folder",
+        title: name,
+        subtitle: parentDir,
+        path: rec.path,
+        parentDir,
+        extension: ext,
+        badge: tagBadge,
+        icon: ext ? fileIconForExtension(ext, false) : "folder",
+        score: matched + 500,
+        run: (reveal = false) => {
+          trackUsage(rec.path);
+          closeLauncher();
+          focusMainWindow();
+          if (reveal) {
+            navigateAndSelect(parentDir, rec.path);
+          } else {
+            void FileSystem.inspectProperties(rec.path)
+              .then((info) => {
+                if (info.isDir) {
+                  navigate(info.path);
+                } else {
+                  OsShell.openExternal(info.path);
+                }
+              })
+              .catch(() => {
+                navigateAndSelect(parentDir, rec.path);
+              });
+          }
+        },
+      });
+    }
+
+    tagHits.sort((a, b) => b.score - a.score);
+    return { items: tagHits.slice(0, 50), elapsedMs: 0, totalIndexed: records.length };
+  }
+
   // 2. For a single ASCII character in `all` scope (e.g. typing the first letter "p"),
   // query only Apps + Favorites instantaneously instead of scanning 2.8M disk entries.
   // Single CJK characters (e.g. "展") still search files immediately.
@@ -681,6 +766,7 @@ export function setLauncherQuery(q: string) {
     trimmed.length === 0 ||
     trimmed.startsWith(">") ||
     trimmed.startsWith("=") ||
+    trimmed.toLowerCase().startsWith("tag:") ||
     _launcherScope() === "apps" ||
     (_launcherScope() === "all" && isSingleAsciiChar(trimmed));
 
