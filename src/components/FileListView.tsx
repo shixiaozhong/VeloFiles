@@ -22,8 +22,10 @@ import {
   dualPaneEnabled,
   extractArchiveEntry,
   hasPasteableFiles,
+  importDroppedFiles,
   isFavorite,
   isHomeView,
+  isVirtualView,
   moveToOtherPane,
   navigate,
   openEntry,
@@ -259,6 +261,8 @@ export function FileListView(props: { pane?: PaneId }) {
     return rows;
   });
 
+  const externalDropActive = signal(false);
+
   const isSelected = (path: string) => state().selectedPaths.includes(path);
   const isCut = (path: string) => {
     const clip = clipboard();
@@ -269,7 +273,17 @@ export function FileListView(props: { pane?: PaneId }) {
     <View
       testID={`pane-${pane()}`}
       onPress={() => setActivePane(pane())}
-      class="flex-1 min-w-0 bg-card"
+      onFileDragEnter={() => {
+        if (!isVirtualView(state().path)) externalDropActive.set(true);
+      }}
+      onFileDragLeave={() => externalDropActive.set(false)}
+      onFileDrop={(e) => {
+        externalDropActive.set(false);
+        if (!isVirtualView(state().path)) {
+          importDroppedFiles(e.uris, state().path);
+        }
+      }}
+      class="relative flex-1 min-w-0 bg-card"
     >
       {/* Dual-pane header strip showing pane identity & active focus */}
       <If when={dualPaneEnabled()}>
@@ -529,6 +543,21 @@ export function FileListView(props: { pane?: PaneId }) {
         }
       >
         <HomeView pane={pane()} />
+      </If>
+
+      {/* External OS file drop target highlight */}
+      <If when={externalDropActive() && !isVirtualView(state().path)}>
+        <View
+          style={{ pointerEvents: "none" }}
+          class="absolute inset-2 z-20 items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10"
+        >
+          <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
+            <Icon name="folder-plus" size={16} tone="primary" />
+            <Text class="text-xs font-semibold text-foreground">
+              Drop to copy into {folderTitleFromPath(state().path)}
+            </Text>
+          </View>
+        </View>
       </If>
     </View>
   );

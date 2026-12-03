@@ -9,12 +9,14 @@ import {
   customFavorites,
   drives,
   HOME_VIEW_PATH,
+  importDroppedFiles,
   isHomeView,
   isSettingsView,
   moveSidebarShortcut,
   navigate,
   openNewTab,
   openSettings,
+  pinDroppedFolders,
   quickGridItems,
   removeFavorite,
   showHidden,
@@ -358,11 +360,24 @@ export function Sidebar() {
     return rows;
   });
 
+  const extDropFolder = signal<string | null>(null);
+  const extDropFavorites = signal(false);
+  const extDragOverSidebar = signal(false);
+
   const showGridZone = () => quickGridItems().length > 0 || dragState()?.zone === "favorites";
-  const showFavZone = () => customFavorites().length > 0 || dragState()?.zone === "grid";
+  const showFavZone = () =>
+    customFavorites().length > 0 ||
+    dragState()?.zone === "grid" ||
+    extDropFavorites() ||
+    extDragOverSidebar();
 
   return (
-    <View class={windowBackdrop() !== "none" ? "flex-1 bg-sidebar/45" : "flex-1 bg-sidebar"}>
+    <View
+      onFileDragEnter={() => extDragOverSidebar.set(true)}
+      onFileDragLeave={() => extDragOverSidebar.set(false)}
+      onFileDrop={() => extDragOverSidebar.set(false)}
+      class={windowBackdrop() !== "none" ? "flex-1 bg-sidebar/45" : "flex-1 bg-sidebar"}
+    >
       <Scroll class="flex-1" contentClass="p-2 gap-2.5">
         {/* Arke-style Home pill button */}
         <BaseButton
@@ -412,7 +427,9 @@ export function Sidebar() {
                         const active = () =>
                           normalize(currentPath()) === normalize(cell().item.path);
                         const dragging = () => isDraggingItem("grid", cell().item.path);
-                        const targeted = () => isDropSlot("grid", cell().index);
+                        const targeted = () =>
+                          isDropSlot("grid", cell().index) ||
+                          extDropFolder() === cell().item.path;
                         return (
                           <View
                             ref={(r) => setItemRef("grid", cell().item.path, r)}
@@ -424,6 +441,14 @@ export function Sidebar() {
                             onResponderMove={(e) => updateDrag(e.pageX, e.pageY)}
                             onResponderRelease={finishDrag}
                             onResponderTerminate={cancelDrag}
+                            onFileDragEnter={() => extDropFolder.set(cell().item.path)}
+                            onFileDragLeave={() => {
+                              if (extDropFolder() === cell().item.path) extDropFolder.set(null);
+                            }}
+                            onFileDrop={(e) => {
+                              extDropFolder.set(null);
+                              importDroppedFiles(e.uris, cell().item.path);
+                            }}
                             class={`flex-1 min-w-0 rounded-(--radius) ${
                               dragging() ? "opacity-40" : ""
                             } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
@@ -484,12 +509,20 @@ export function Sidebar() {
 
         <Separator class="my-0" />
 
-        {/* Draggable Favorites List (interoperable with Icon Grid above) */}
+        {/* Draggable Favorites List (interoperable with Icon Grid above & OS folder drops) */}
         <If when={showFavZone()}>
           <View
             ref={(r) => (favZoneRef = r)}
+            onFileDragEnter={() => extDropFavorites.set(true)}
+            onFileDragLeave={() => extDropFavorites.set(false)}
+            onFileDrop={(e) => {
+              extDropFavorites.set(false);
+              void pinDroppedFolders(e.uris);
+            }}
             class={`gap-0.5 rounded-lg p-0.5 ${
-              dropTarget()?.zone === "favorites" ? "bg-accent/35" : ""
+              dropTarget()?.zone === "favorites" || extDropFavorites()
+                ? "border border-dashed border-primary/60 bg-accent/35"
+                : ""
             }`}
           >
             <View class="flex-row items-center">
@@ -517,7 +550,9 @@ export function Sidebar() {
                       const active = () =>
                         normalize(currentPath()) === normalize(entry().item.path);
                       const dragging = () => isDraggingItem("favorites", entry().item.path);
-                      const targeted = () => isDropSlot("favorites", entry().index);
+                      const targeted = () =>
+                        isDropSlot("favorites", entry().index) ||
+                        extDropFolder() === entry().item.path;
                       return (
                         <View
                           ref={(r) => setItemRef("favorites", entry().item.path, r)}
@@ -529,6 +564,14 @@ export function Sidebar() {
                           onResponderMove={(e) => updateDrag(e.pageX, e.pageY)}
                           onResponderRelease={finishDrag}
                           onResponderTerminate={cancelDrag}
+                          onFileDragEnter={() => extDropFolder.set(entry().item.path)}
+                          onFileDragLeave={() => {
+                            if (extDropFolder() === entry().item.path) extDropFolder.set(null);
+                          }}
+                          onFileDrop={(e) => {
+                            extDropFolder.set(null);
+                            importDroppedFiles(e.uris, entry().item.path);
+                          }}
                           class={`rounded-(--radius) ${
                             dragging() ? "opacity-40" : ""
                           } ${targeted() ? "border border-primary bg-accent/60" : ""}`}

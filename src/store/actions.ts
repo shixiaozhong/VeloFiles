@@ -5,6 +5,7 @@ import { Window } from "nsh/desktop";
 import { FileSystem, type ArchiveFormat, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
+import { isFavorite, toggleFavorite } from "./prefs";
 import {
   activePane,
   bumpRefreshTick,
@@ -329,6 +330,68 @@ export function moveToOtherPane(sourcePane: PaneId, paths: string[]) {
     );
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+function isSameOrAncestor(sourcePath: string, destDir: string): boolean {
+  const src = sourcePath.replace(/[\\/]+$/, "").toLowerCase();
+  const dst = destDir.replace(/[\\/]+$/, "").toLowerCase();
+  if (!src || !dst) return false;
+  return src === dst || dst.startsWith(`${src}\\`) || dst.startsWith(`${src}/`);
+}
+
+/** Copies externally dragged local files (`onFileDrop` URIs) into `destDir`. */
+export function importDroppedFiles(uris: readonly string[], destDir: string) {
+  if (!destDir || isVirtualView(destDir)) return;
+  const paths = fileUrlsToPaths(uris).filter((p) => !isSameOrAncestor(p, destDir));
+  if (paths.length === 0) return;
+
+  try {
+    FileSystem.copyEntries(paths, destDir);
+    refresh();
+    showNotice(
+      `Copied ${paths.length} ${paths.length === 1 ? "item" : "items"} to ${folderTitleFromPath(destDir)}`,
+    );
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+/** Pins externally dragged folders onto the Sidebar Favorites section. */
+export async function pinDroppedFolders(uris: readonly string[]) {
+  const paths = fileUrlsToPaths(uris);
+  if (paths.length === 0) return;
+
+  let pinnedCount = 0;
+  let alreadyPinned = 0;
+  let skippedNonDir = 0;
+
+  for (const p of paths) {
+    try {
+      const info = await FileSystem.inspectProperties(p);
+      if (!info.isDir) {
+        skippedNonDir += 1;
+        continue;
+      }
+      if (isFavorite(info.path)) {
+        alreadyPinned += 1;
+      } else {
+        toggleFavorite(info.path, info.name);
+        pinnedCount += 1;
+      }
+    } catch {
+      skippedNonDir += 1;
+    }
+  }
+
+  if (pinnedCount > 0) {
+    showNotice(
+      `Pinned ${pinnedCount} ${pinnedCount === 1 ? "folder" : "folders"} to Favorites`,
+    );
+  } else if (alreadyPinned > 0) {
+    showNotice("Folder is already pinned to Favorites");
+  } else if (skippedNonDir > 0) {
+    showNotice("Only folders can be pinned to Favorites", true);
   }
 }
 
