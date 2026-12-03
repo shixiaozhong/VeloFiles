@@ -1,15 +1,18 @@
-import type { ScrollRef } from "nsh";
+import type { ListRef, ScrollRef } from "nsh";
 import { computed, effect, List, resource, Scroll, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { sortEntries } from "../format";
 import {
+  activePane,
+  clearSelection,
   clipboard,
   detailsOpen,
   navigate,
   openEntry,
   paneState,
   paneVisibleEntries,
+  selectionScrollSeq,
   selectOnly,
   showHidden,
   sidebarOpen,
@@ -110,6 +113,18 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
     const clip = clipboard();
     return clip?.mode === "cut" && clip.paths.includes(path);
   };
+  let listRef: ListRef | undefined;
+
+  effect(() => {
+    const seq = selectionScrollSeq();
+    if (seq === 0 || activePane() !== props.pane || !listRef) return;
+    const focusPath = paneState(props.pane).selectionFocus;
+    if (!focusPath) return;
+    const idx = entries().findIndex((e) => e.path === focusPath);
+    if (idx !== -1) {
+      listRef.scrollToIndex({ index: idx, animated: false });
+    }
+  });
 
   const handlePress = (entry: FileEntry) => {
     if (entry.isDir) {
@@ -145,9 +160,11 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
         }
       >
         <List
+          ref={(r) => (listRef = r)}
           each={entries()}
           keyExtractor={(e) => e.path}
           estimatedItemSize={32}
+          onPress={() => clearSelection(props.pane)}
           class="flex-1"
           contentClass="p-1.5 gap-0.5"
         >

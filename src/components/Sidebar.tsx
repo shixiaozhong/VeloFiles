@@ -1,10 +1,11 @@
 import type { ViewRef } from "nsh";
-import { computed, Overlay, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Tree, type TreeItem } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
 import { formatBytes, quickAccessIcon } from "../format";
 import {
+  activeDialog,
   currentPath,
   customFavorites,
   drives,
@@ -12,13 +13,19 @@ import {
   importDroppedFiles,
   isHomeView,
   isSettingsView,
+  keyboardZone,
+  launcherOpen,
   moveSidebarShortcut,
   navigate,
   openNewTab,
   openSettings,
   pinDroppedFolders,
+  propertiesEntry,
   quickGridItems,
+  quickLookEntry,
   removeFavorite,
+  setKeyboardZone,
+  settingsOpen,
   showHidden,
   windowBackdrop,
   type FavoriteFolder,
@@ -106,12 +113,125 @@ function SectionHeader(props: {
   );
 }
 
+function SidebarShortcutsKeymap(props: {
+  focusedPath: () => string | null;
+  setFocusedPath: (path: string | null) => void;
+}) {
+  const norm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+
+  const stepList = (items: FavoriteFolder[], delta: number) => {
+    if (items.length === 0) return;
+    const anchor = props.focusedPath() ?? currentPath();
+    const cur = norm(anchor);
+    const idx = items.findIndex((item) => norm(item.path) === cur);
+    const nextIdx =
+      idx === -1
+        ? delta >= 0
+          ? 0
+          : items.length - 1
+        : Math.max(0, Math.min(items.length - 1, idx + delta));
+    const target = items[nextIdx];
+    if (target) props.setFocusedPath(target.path);
+  };
+
+  const jumpToEdge = (items: FavoriteFolder[], edge: "first" | "last") => {
+    if (items.length === 0) return;
+    const target = edge === "first" ? items[0] : items[items.length - 1];
+    if (target) props.setFocusedPath(target.path);
+  };
+
+  const openFocused = () => {
+    const target = props.focusedPath();
+    if (target) {
+      navigate(target, undefined, { keepZone: true });
+    }
+  };
+
+  keymap.bind(
+    {
+      up: () => {
+        if (keyboardZone() === "sidebar-favorites") {
+          stepList(customFavorites(), -1);
+        } else if (keyboardZone() === "sidebar-grid") {
+          stepList(quickGridItems(), -3);
+        }
+      },
+      down: () => {
+        if (keyboardZone() === "sidebar-favorites") {
+          stepList(customFavorites(), 1);
+        } else if (keyboardZone() === "sidebar-grid") {
+          stepList(quickGridItems(), 3);
+        }
+      },
+      left: () => {
+        if (keyboardZone() === "sidebar-grid") {
+          stepList(quickGridItems(), -1);
+        }
+      },
+      right: () => {
+        if (keyboardZone() === "sidebar-grid") {
+          stepList(quickGridItems(), 1);
+        }
+      },
+    },
+    { when: "notEditing", repeat: true, overFocused: true },
+  );
+
+  keymap.bind(
+    {
+      home: () => {
+        if (keyboardZone() === "sidebar-favorites") {
+          jumpToEdge(customFavorites(), "first");
+        } else if (keyboardZone() === "sidebar-grid") {
+          jumpToEdge(quickGridItems(), "first");
+        }
+      },
+      end: () => {
+        if (keyboardZone() === "sidebar-favorites") {
+          jumpToEdge(customFavorites(), "last");
+        } else if (keyboardZone() === "sidebar-grid") {
+          jumpToEdge(quickGridItems(), "last");
+        }
+      },
+      enter: () => openFocused(),
+    },
+    { when: "notEditing", forFocus: true, overFocused: true },
+  );
+
+  return null;
+}
+
+function SidebarTreeEnterKey(props: { getSelected: () => string }) {
+  keymap.bind(
+    "enter",
+    () => {
+      const target = props.getSelected();
+      if (target && !target.endsWith(LOADING_SUFFIX)) {
+        navigate(target, undefined, { keepZone: true });
+      }
+    },
+    { when: "notEditing", forFocus: true, overFocused: true },
+  );
+  return null;
+}
+
 export function Sidebar() {
   const favoritesOpen = signal(true);
   const drivesOpen = signal(true);
   const subdirsByPath = signal<Record<string, { name: string; path: string }[]>>({});
   const expandedIds = signal<string[]>([]);
+  const focusedShortcutPath = signal<string | null>(null);
+  const treeSelectedId = signal<string>(currentPath());
+  let treePointerClickAt = 0;
   const loadingPaths = new Set<string>();
+
+  // Keep This PC tree selection aligned with currentPath when navigating from outside the tree.
+  effect(() => {
+    const path = currentPath();
+    if (keyboardZone() !== "sidebar-tree") {
+      treeSelectedId.set(path);
+    }
+  });
 
   // Drag-and-drop state for reordering within & between Icon Grid and Favorites
   const dragState = signal<ActiveDrag | null>(null);
@@ -371,6 +491,25 @@ export function Sidebar() {
     extDropFavorites() ||
     extDragOverSidebar();
 
+  const sidebarOverlaysIdle = () =>
+    !activeDialog() &&
+    !settingsOpen() &&
+    !quickLookEntry() &&
+    !propertiesEntry() &&
+    !launcherOpen();
+
+  const sidebarShortcutKeysActive = () =>
+    sidebarOverlaysIdle() &&
+    (keyboardZone() === "sidebar-favorites" || keyboardZone() === "sidebar-grid");
+
+  const sidebarTreeEnterActive = () =>
+    sidebarOverlaysIdle() && keyboardZone() === "sidebar-tree";
+
+  const isShortcutCursor = (zone: "sidebar-favorites" | "sidebar-grid", path: string) =>
+    keyboardZone() === zone &&
+    focusedShortcutPath() !== null &&
+    normalize(focusedShortcutPath()!) === normalize(path);
+
   return (
     <View
       onFileDragEnter={() => extDragOverSidebar.set(true)}
@@ -378,6 +517,15 @@ export function Sidebar() {
       onFileDrop={() => extDragOverSidebar.set(false)}
       class={windowBackdrop() !== "none" ? "flex-1 bg-sidebar/45" : "flex-1 bg-sidebar"}
     >
+      <If when={sidebarShortcutKeysActive()}>
+        <SidebarShortcutsKeymap
+          focusedPath={() => focusedShortcutPath()}
+          setFocusedPath={(p) => focusedShortcutPath.set(p)}
+        />
+      </If>
+      <If when={sidebarTreeEnterActive()}>
+        <SidebarTreeEnterKey getSelected={() => treeSelectedId()} />
+      </If>
       <Scroll class="flex-1" contentClass="p-2 gap-2.5">
         {/* Arke-style Home pill button */}
         <BaseButton
@@ -458,8 +606,20 @@ export function Sidebar() {
                                 <BaseButton
                                   selected={active()}
                                   accessibilityLabel={cell().item.label}
-                                  onPress={() => navigate(cell().item.path)}
-                                  class={`w-full items-center justify-center gap-1 rounded-(--radius) py-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+                                  onPress={() => {
+                                    focusedShortcutPath.set(cell().item.path);
+                                    setKeyboardZone("sidebar-grid");
+                                    navigate(cell().item.path, undefined, { keepZone: true });
+                                  }}
+                                  class={`w-full items-center justify-center gap-1 rounded-(--radius) border py-2 focus-visible:outline-none ${
+                                    active()
+                                      ? isShortcutCursor("sidebar-grid", cell().item.path)
+                                        ? "border-primary/70 bg-accent"
+                                        : "border-transparent bg-accent"
+                                      : isShortcutCursor("sidebar-grid", cell().item.path)
+                                        ? "border-primary/70 bg-sidebar-accent"
+                                        : "border-transparent hover:bg-sidebar-accent active:bg-accent"
+                                  } ${MOTION_CLASSES.hoverWash}`}
                                 >
                                   <Icon
                                     name={quickAccessIcon(cell().item.id ?? "folder")}
@@ -581,8 +741,20 @@ export function Sidebar() {
                               <BaseButton
                                 selected={active()}
                                 accessibilityLabel={`Favorite ${entry().item.label}`}
-                                onPress={() => navigate(entry().item.path)}
-                                class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+                                onPress={() => {
+                                  focusedShortcutPath.set(entry().item.path);
+                                  setKeyboardZone("sidebar-favorites");
+                                  navigate(entry().item.path, undefined, { keepZone: true });
+                                }}
+                                class={`h-7 flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
+                                  active()
+                                    ? isShortcutCursor("sidebar-favorites", entry().item.path)
+                                      ? "border-primary/70 bg-accent"
+                                      : "border-transparent bg-accent"
+                                    : isShortcutCursor("sidebar-favorites", entry().item.path)
+                                      ? "border-primary/70 bg-sidebar-accent"
+                                      : "border-transparent hover:bg-sidebar-accent active:bg-accent"
+                                } ${MOTION_CLASSES.hoverWash}`}
                               >
                                 <Icon
                                   name={quickAccessIcon(entry().item.id ?? "folder")}
@@ -649,12 +821,25 @@ export function Sidebar() {
             <Tree
               items={thisPcItems()}
               expanded={expandedIds()}
-              selected={currentPath()}
+              selected={treeSelectedId()}
               reveal
               accessibilityLabel="Drives and folders"
+              onMouseUp={() => {
+                treePointerClickAt = Date.now();
+              }}
+              onExpandedChange={({ expanded }) => expandedIds.set(expanded)}
+              onExpand={({ id }) => {
+                if (!id.endsWith(LOADING_SUFFIX)) {
+                  void loadChildren(id);
+                }
+              }}
               onSelectedChange={({ selected }) => {
-                if (!selected.endsWith(LOADING_SUFFIX)) {
-                  navigate(selected);
+                if (selected.endsWith(LOADING_SUFFIX)) return;
+                treeSelectedId.set(selected);
+                setKeyboardZone("sidebar-tree");
+                // Mouse click opens immediately; arrow keys only move highlight until Enter.
+                if (Date.now() - treePointerClickAt < 150) {
+                  navigate(selected, undefined, { keepZone: true });
                 }
               }}
               class="min-h-64 flex-1 pt-0.5"

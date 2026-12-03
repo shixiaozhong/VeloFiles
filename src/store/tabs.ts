@@ -12,6 +12,7 @@ import { folderTitleFromPath, sortEntries } from "../format";
 import { detailsOpen, showHidden, sortDir, sortKey } from "./prefs";
 
 export type PaneId = "left" | "right";
+export type KeyboardZone = "files" | "sidebar-grid" | "sidebar-favorites" | "sidebar-tree";
 
 /** Virtual path representing the Home overview page. */
 export const HOME_VIEW_PATH = "home://";
@@ -26,6 +27,8 @@ export interface PaneState {
   history: string[];
   historyIndex: number;
   selectedPaths: string[];
+  selectionAnchor: string | null;
+  selectionFocus: string | null;
   searchQuery: string;
 }
 
@@ -44,6 +47,8 @@ function makePane(initialPath: string): PaneState {
     history: [initialPath],
     historyIndex: 0,
     selectedPaths: [],
+    selectionAnchor: null,
+    selectionFocus: null,
     searchQuery: "",
   };
 }
@@ -63,6 +68,9 @@ function makeTab(initialPath: string): ExplorerTab {
 const initialDir = FileSystem.currentDir();
 const _tabs = signal<ExplorerTab[]>([makeTab(initialDir)]);
 const _activeTabId = signal<string>(_tabs()[0].id);
+const _selectionScrollSeq = signal(0);
+const _focusPaneSeq = signal(0);
+const _keyboardZone = signal<KeyboardZone>("files");
 const _recentPaths = signal<string[]>([initialDir]);
 const _editingPath = signal(false);
 const _refreshTick = signal(0);
@@ -169,8 +177,25 @@ export const selectedEntries = computed<FileEntry[]>(() => {
 
 export const primarySelectedEntry = computed<FileEntry | null>(() => {
   const sel = selectedEntries();
-  return sel.length > 0 ? sel[0] : null;
+  if (sel.length === 0) return null;
+  const focus = paneState(activePane()).selectionFocus;
+  if (focus) {
+    const focused = sel.find((e) => e.path === focus);
+    if (focused) return focused;
+  }
+  return sel[0];
 });
+
+export const selectionScrollSeq = () => _selectionScrollSeq();
+export const focusPaneSeq = () => _focusPaneSeq();
+export const keyboardZone = () => _keyboardZone();
+export function setKeyboardZone(zone: KeyboardZone) {
+  _keyboardZone.set(zone);
+}
+export function requestPaneFocus() {
+  _keyboardZone.set("files");
+  _focusPaneSeq.update((n) => n + 1);
+}
 
 const _preview = resource(
   () => {
@@ -219,6 +244,7 @@ export function bumpRefreshTick() {
 }
 
 export function setActivePane(pane: PaneId) {
+  _keyboardZone.set("files");
   if (!activeTab().dualPane || activeTab().activePane === pane) return;
   batch(() => {
     _editingPath.set(false);
@@ -241,7 +267,11 @@ export function toggleDualPane() {
   });
 }
 
-export function navigate(nextPath: string, targetPane?: PaneId) {
+export function navigate(
+  nextPath: string,
+  targetPane?: PaneId,
+  options?: { keepZone?: boolean },
+) {
   const target = nextPath.trim();
   if (!target) return;
   const pane = targetPane ?? activePane();
@@ -266,10 +296,16 @@ export function navigate(nextPath: string, targetPane?: PaneId) {
           history: truncated,
           historyIndex: truncated.length - 1,
           selectedPaths: [],
+          selectionAnchor: null,
+          selectionFocus: null,
           searchQuery: "",
         },
       };
     });
+    if (!options?.keepZone && !isVirtualView(target)) {
+      _keyboardZone.set("files");
+      _focusPaneSeq.update((n) => n + 1);
+    }
   });
 }
 
@@ -296,38 +332,62 @@ export function navigateAndSelect(parentDir: string, targetPath: string) {
           history,
           historyIndex: sameDir ? p.historyIndex : history.length - 1,
           selectedPaths: [targetPath],
+          selectionAnchor: targetPath,
+          selectionFocus: targetPath,
           searchQuery: "",
         },
       };
     });
+    _selectionScrollSeq.update((n) => n + 1);
+    if (!isVirtualView(dir)) {
+      _focusPaneSeq.update((n) => n + 1);
+    }
   });
 }
 
 export function goBack() {
   if (!canGoBack()) return;
-  updatePane(activePane(), (p) => {
-    const idx = p.historyIndex - 1;
-    return {
-      ...p,
-      path: p.history[idx],
-      historyIndex: idx,
-      selectedPaths: [],
-      searchQuery: "",
-    };
+  batch(() => {
+    let nextPath = "";
+    updatePane(activePane(), (p) => {
+      const idx = p.historyIndex - 1;
+      nextPath = p.history[idx];
+      return {
+        ...p,
+        path: nextPath,
+        historyIndex: idx,
+        selectedPaths: [],
+        selectionAnchor: null,
+        selectionFocus: null,
+        searchQuery: "",
+      };
+    });
+    if (!isVirtualView(nextPath)) {
+      _focusPaneSeq.update((n) => n + 1);
+    }
   });
 }
 
 export function goForward() {
   if (!canGoForward()) return;
-  updatePane(activePane(), (p) => {
-    const idx = p.historyIndex + 1;
-    return {
-      ...p,
-      path: p.history[idx],
-      historyIndex: idx,
-      selectedPaths: [],
-      searchQuery: "",
-    };
+  batch(() => {
+    let nextPath = "";
+    updatePane(activePane(), (p) => {
+      const idx = p.historyIndex + 1;
+      nextPath = p.history[idx];
+      return {
+        ...p,
+        path: nextPath,
+        historyIndex: idx,
+        selectedPaths: [],
+        selectionAnchor: null,
+        selectionFocus: null,
+        searchQuery: "",
+      };
+    });
+    if (!isVirtualView(nextPath)) {
+      _focusPaneSeq.update((n) => n + 1);
+    }
   });
 }
 
@@ -436,35 +496,154 @@ export function setSearchQuery(query: string) {
 
 export function selectOnly(path: string, targetPane?: PaneId) {
   const pane = targetPane ?? activePane();
-  updateActiveTab((tab) => ({
-    ...tab,
-    activePane: tab.dualPane ? pane : "left",
-    [pane]: { ...tab[pane], selectedPaths: [path] },
-  }));
+  batch(() => {
+    _keyboardZone.set("files");
+    updateActiveTab((tab) => ({
+      ...tab,
+      activePane: tab.dualPane ? pane : "left",
+      [pane]: {
+        ...tab[pane],
+        selectedPaths: [path],
+        selectionAnchor: path,
+        selectionFocus: path,
+      },
+    }));
+  });
 }
 
 export function toggleSelect(path: string, targetPane?: PaneId) {
   const pane = targetPane ?? activePane();
-  updatePane(pane, (p) => {
-    const exists = p.selectedPaths.includes(path);
-    return {
-      ...p,
-      selectedPaths: exists
+  batch(() => {
+    _keyboardZone.set("files");
+    updateActiveTab((tab) => {
+      const p = tab[pane];
+      const exists = p.selectedPaths.includes(path);
+      const nextPaths = exists
         ? p.selectedPaths.filter((item) => item !== path)
-        : [...p.selectedPaths, path],
-    };
+        : [...p.selectedPaths, path];
+      const nextFocus = exists ? (nextPaths[nextPaths.length - 1] ?? null) : path;
+      return {
+        ...tab,
+        activePane: tab.dualPane ? pane : "left",
+        [pane]: {
+          ...p,
+          selectedPaths: nextPaths,
+          selectionAnchor: exists ? (p.selectionAnchor === path ? nextFocus : p.selectionAnchor) : path,
+          selectionFocus: nextFocus,
+        },
+      };
+    });
+  });
+}
+
+/** Selects a contiguous range from the anchor item to `targetPath` (Shift+Click / Shift+Arrow). */
+export function selectRange(targetPath: string, targetPane?: PaneId, additive = false) {
+  const pane = targetPane ?? activePane();
+  const list = paneVisibleEntries(pane);
+  const p = paneState(pane);
+  const targetIdx = list.findIndex((e) => e.path === targetPath);
+  if (targetIdx === -1) {
+    selectOnly(targetPath, pane);
+    return;
+  }
+
+  const anchorPath = p.selectionAnchor ?? p.selectedPaths[0] ?? null;
+  const anchorIdx = anchorPath ? list.findIndex((e) => e.path === anchorPath) : -1;
+  if (anchorIdx === -1) {
+    selectOnly(targetPath, pane);
+    return;
+  }
+
+  const lo = Math.min(anchorIdx, targetIdx);
+  const hi = Math.max(anchorIdx, targetIdx);
+  const rangePaths = list.slice(lo, hi + 1).map((e) => e.path);
+
+  let nextPaths = rangePaths;
+  if (additive && p.selectedPaths.length > 0) {
+    const merged = new Set(p.selectedPaths);
+    for (const item of rangePaths) merged.add(item);
+    nextPaths = Array.from(merged);
+  }
+
+  batch(() => {
+    _keyboardZone.set("files");
+    updateActiveTab((tab) => ({
+      ...tab,
+      activePane: tab.dualPane ? pane : "left",
+      [pane]: {
+        ...tab[pane],
+        selectedPaths: nextPaths,
+        selectionAnchor: anchorPath,
+        selectionFocus: targetPath,
+      },
+    }));
+  });
+}
+
+/** Moves the active selection cursor by `delta` entries (Arrow keys), optionally extending range. */
+export function moveSelection(delta: number, extend = false, targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  const list = paneVisibleEntries(pane);
+  if (list.length === 0) return;
+
+  const p = paneState(pane);
+  const focusPath = p.selectionFocus ?? p.selectedPaths[p.selectedPaths.length - 1] ?? null;
+  const curIdx = focusPath ? list.findIndex((e) => e.path === focusPath) : -1;
+
+  let nextIdx: number;
+  if (curIdx === -1) {
+    nextIdx = delta >= 0 ? 0 : list.length - 1;
+  } else {
+    nextIdx = Math.max(0, Math.min(list.length - 1, curIdx + delta));
+  }
+
+  const target = list[nextIdx];
+  if (!target) return;
+
+  batch(() => {
+    if (extend) {
+      selectRange(target.path, pane, false);
+    } else {
+      selectOnly(target.path, pane);
+    }
+    _selectionScrollSeq.update((n) => n + 1);
+  });
+}
+
+/** Jumps selection to the first or last visible entry (Home / End). */
+export function selectEdge(edge: "first" | "last", extend = false, targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  const list = paneVisibleEntries(pane);
+  if (list.length === 0) return;
+  const target = edge === "first" ? list[0] : list[list.length - 1];
+  batch(() => {
+    if (extend) {
+      selectRange(target.path, pane, false);
+    } else {
+      selectOnly(target.path, pane);
+    }
+    _selectionScrollSeq.update((n) => n + 1);
   });
 }
 
 export function clearSelection(targetPane?: PaneId) {
   const pane = targetPane ?? activePane();
-  updatePane(pane, (p) => (p.selectedPaths.length === 0 ? p : { ...p, selectedPaths: [] }));
+  updatePane(pane, (p) =>
+    p.selectedPaths.length === 0 && !p.selectionAnchor && !p.selectionFocus
+      ? p
+      : { ...p, selectedPaths: [], selectionAnchor: null, selectionFocus: null },
+  );
 }
 
 export function selectAll() {
   const pane = activePane();
   const all = paneVisibleEntries(pane).map((e) => e.path);
-  updatePane(pane, (p) => ({ ...p, selectedPaths: all }));
+  updatePane(pane, (p) => ({
+    ...p,
+    selectedPaths: all,
+    selectionAnchor: all[0] ?? null,
+    selectionFocus: all[all.length - 1] ?? null,
+  }));
 }
 
 export function setEditingPath(editing: boolean) {

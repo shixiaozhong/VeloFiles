@@ -139,7 +139,9 @@ const SHORTCUT_ROWS: { keys: string; action: string }[] = [
   { keys: "Ctrl+L / Ctrl+F", action: "Edit folder path / Filter current folder" },
   { keys: "Ctrl+,", action: "Open Settings tab" },
   { keys: "F2 / Del / Shift+Del", action: "Rename / Move to Recycle Bin / Permanent delete" },
-  { keys: "Alt+Left / Right / Up", action: "Navigate Back / Forward / Parent folder" },
+  { keys: "Ctrl+Click / Shift+Click", action: "Toggle or range-select multiple items" },
+  { keys: "↑ / ↓ / Shift+↑↓ / Home / End", action: "Navigate and range-select items by keyboard" },
+  { keys: "Alt+Left / Right / Up / Backspace", action: "Navigate Back / Forward / Parent folder" },
   { keys: "F5 / Ctrl+R", action: "Refresh current folder and mounted drives" },
 ];
 

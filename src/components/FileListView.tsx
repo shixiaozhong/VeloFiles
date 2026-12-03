@@ -1,4 +1,5 @@
-import { computed, Image, List, signal, Text, View } from "nsh";
+import type { ListRef, PressEvent, ViewRef } from "nsh";
+import { cleanup, computed, effect, Image, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -13,6 +14,7 @@ import {
 } from "../format";
 import {
   activePane,
+  clearSelection,
   clipboard,
   compressToZip,
   confirmDelete,
@@ -20,12 +22,15 @@ import {
   copyToOtherPane,
   cutSelected,
   dualPaneEnabled,
+  editingPath,
   extractArchiveEntry,
+  focusPaneSeq,
   hasPasteableFiles,
   importDroppedFiles,
   isFavorite,
   isHomeView,
   isVirtualView,
+  keyboardZone,
   moveToOtherPane,
   navigate,
   openEntry,
@@ -40,7 +45,9 @@ import {
   paneVisibleEntries,
   pasteHere,
   refresh,
+  selectionScrollSeq,
   selectOnly,
+  selectRange,
   setActivePane,
   setSearchQuery,
   setSort,
@@ -48,6 +55,7 @@ import {
   sortKey,
   toggleDualPane,
   toggleFavorite,
+  toggleSelect,
   viewMode,
   type PaneId,
 } from "../store";
@@ -75,9 +83,29 @@ function markThumbnailFailed(path: string) {
   failedThumbnails.update((m) => ({ ...m, [path]: true }));
 }
 
-function handleItemPress(pane: PaneId, entry: FileEntry) {
+function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) {
+  const mods = e?.modifiers;
+  const isCtrl = Boolean(mods?.control || mods?.platform);
+  const isShift = Boolean(mods?.shift);
+
+  if (isShift) {
+    lastPress = { pane: "", path: "", at: 0 };
+    selectRange(entry.path, pane, isCtrl);
+    return;
+  }
+
+  if (isCtrl) {
+    lastPress = { pane: "", path: "", at: 0 };
+    toggleSelect(entry.path, pane);
+    return;
+  }
+
   const now = Date.now();
-  if (lastPress.pane === pane && lastPress.path === entry.path && now - lastPress.at < 420) {
+  const isDoubleClick =
+    (e?.clickCount ?? 0) >= 2 ||
+    (lastPress.pane === pane && lastPress.path === entry.path && now - lastPress.at < 420);
+
+  if (isDoubleClick) {
     lastPress = { pane: "", path: "", at: 0 };
     openEntry(entry, pane);
   } else {
@@ -90,6 +118,23 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
   const isCut = () => {
     const clip = clipboard();
     return clip?.mode === "cut" && clip.paths.includes(props.entry().path);
+  };
+  const multiPaths = () => {
+    const selected = paneState(props.pane).selectedPaths;
+    if (selected.length > 1 && selected.includes(props.entry().path)) {
+      return selected;
+    }
+    return [props.entry().path];
+  };
+  const multiEntries = () => {
+    const paths = multiPaths();
+    if (paths.length <= 1) return [props.entry()];
+    const set = new Set(paths);
+    return paneVisibleEntries(props.pane).filter((e) => set.has(e.path));
+  };
+  const countSuffix = () => {
+    const n = multiPaths().length;
+    return n > 1 ? ` (${n} items)` : "";
   };
   return (
     <>
@@ -122,16 +167,16 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
       </If>
       <MenuSeparator />
       <MenuItem
-        label={isCut() ? "Cut (in clipboard)" : "Cut"}
+        label={isCut() ? "Cut (in clipboard)" : `Cut${countSuffix()}`}
         icon="scissors"
         shortcut="Ctrl+X"
-        onSelect={() => cutSelected([props.entry().path])}
+        onSelect={() => cutSelected(multiPaths())}
       />
       <MenuItem
-        label="Copy"
+        label={`Copy${countSuffix()}`}
         icon="copy"
         shortcut="Ctrl+C"
-        onSelect={() => copySelected([props.entry().path])}
+        onSelect={() => copySelected(multiPaths())}
       />
       <MenuItem
         label="Paste here"
@@ -143,26 +188,26 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
       <If when={dualPaneEnabled()}>
         <MenuSeparator />
         <MenuItem
-          label="Copy to other pane"
+          label={`Copy to other pane${countSuffix()}`}
           icon="copy"
-          onSelect={() => copyToOtherPane(props.pane, [props.entry().path])}
+          onSelect={() => copyToOtherPane(props.pane, multiPaths())}
         />
         <MenuItem
-          label="Move to other pane"
+          label={`Move to other pane${countSuffix()}`}
           icon="arrow-right"
-          onSelect={() => moveToOtherPane(props.pane, [props.entry().path])}
+          onSelect={() => moveToOtherPane(props.pane, multiPaths())}
         />
       </If>
       <MenuSeparator />
       <MenuItem
-        label="Compress to ZIP"
+        label={`Compress to ZIP${countSuffix()}`}
         icon="file-archive"
-        onSelect={() => void compressToZip([props.entry().path], props.pane)}
+        onSelect={() => void compressToZip(multiPaths(), props.pane)}
       />
       <MenuItem
-        label="Compress as…"
+        label={`Compress as…${countSuffix()}`}
         icon="file-archive"
-        onSelect={() => openCompressDialog([props.entry().path], props.pane)}
+        onSelect={() => openCompressDialog(multiPaths(), props.pane)}
       />
       <If when={!props.entry().isDir && FileSystem.isSupportedArchive(props.entry().path)}>
         <MenuItem
@@ -184,18 +229,18 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         onSelect={() => openRenameDialog(props.entry())}
       />
       <MenuItem
-        label="Move to Recycle Bin…"
+        label={`Move to Recycle Bin…${countSuffix()}`}
         icon="trash-2"
         shortcut="Del"
         destructive
-        onSelect={() => void confirmDelete([props.entry()], false)}
+        onSelect={() => void confirmDelete(multiEntries(), false)}
       />
       <MenuItem
-        label="Delete permanently…"
+        label={`Delete permanently…${countSuffix()}`}
         icon="trash-2"
         shortcut="Shift+Del"
         destructive
-        onSelect={() => void confirmDelete([props.entry()], true)}
+        onSelect={() => void confirmDelete(multiEntries(), true)}
       />
       <MenuSeparator />
       <MenuItem
@@ -262,8 +307,93 @@ export function FileListView(props: { pane?: PaneId }) {
   });
 
   const externalDropActive = signal(false);
+  let paneFocusRef: ViewRef | undefined;
+  let detailsListRef: ListRef | undefined;
+  let gridListRef: ListRef | undefined;
+  let detailsScrollTop = 0;
+  let detailsViewportH = 520;
+  let gridScrollTop = 0;
+  let gridViewportH = 520;
+  let focusTimer: ReturnType<typeof setTimeout> | undefined;
+
+  cleanup(() => {
+    if (focusTimer !== undefined) {
+      clearTimeout(focusTimer);
+      focusTimer = undefined;
+    }
+  });
+
+  // Reset tracked scroll offsets whenever this pane navigates to a different folder.
+  effect(() => {
+    void state().path;
+    detailsScrollTop = 0;
+    gridScrollTop = 0;
+  });
+
+  // Move keyboard focus into the active file pane after navigation (e.g. from Home or AddressBar)
+  // while keyboardZone is "files", without stealing focus when navigating inside Sidebar.
+  effect(() => {
+    const seq = focusPaneSeq();
+    if (
+      seq === 0 ||
+      !isActive() ||
+      keyboardZone() !== "files" ||
+      isVirtualView(state().path) ||
+      editingPath()
+    ) {
+      return;
+    }
+    if (focusTimer !== undefined) clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = undefined;
+      if (
+        isActive() &&
+        keyboardZone() === "files" &&
+        !isVirtualView(state().path) &&
+        !editingPath()
+      ) {
+        paneFocusRef?.focus();
+      }
+    }, 0);
+  });
+
+  // Keep keyboard-selected row visible inside the active pane's virtualized list.
+  effect(() => {
+    const seq = selectionScrollSeq();
+    if (seq === 0 || !isActive()) return;
+    const focusPath = state().selectionFocus;
+    if (!focusPath) return;
+    const idx = entries().findIndex((e) => e.path === focusPath);
+    if (idx === -1) return;
+
+    const isDetails = viewMode() === "details" || dualPaneEnabled();
+    if (isDetails && detailsListRef) {
+      const rowStep = 34;
+      const top = idx * rowStep;
+      const bottom = top + rowStep;
+      const viewH = detailsViewportH > 0 ? detailsViewportH : 520;
+      if (top < detailsScrollTop) {
+        detailsListRef.scrollToIndex({ index: idx, viewPosition: 0, animated: false });
+      } else if (bottom > detailsScrollTop + viewH) {
+        detailsListRef.scrollToIndex({ index: idx, viewPosition: 1, animated: false });
+      }
+    } else if (!isDetails && viewMode() === "grid" && gridListRef) {
+      const rowIdx = Math.floor(idx / GRID_COLUMNS);
+      const rowStep = 116;
+      const top = rowIdx * rowStep;
+      const bottom = top + rowStep;
+      const viewH = gridViewportH > 0 ? gridViewportH : 520;
+      if (top < gridScrollTop) {
+        gridListRef.scrollToIndex({ index: rowIdx, viewPosition: 0, animated: false });
+      } else if (bottom > gridScrollTop + viewH) {
+        gridListRef.scrollToIndex({ index: rowIdx, viewPosition: 1, animated: false });
+      }
+    }
+  });
 
   const isSelected = (path: string) => state().selectedPaths.includes(path);
+  const isFocusCursor = (path: string) =>
+    state().selectedPaths.length > 1 && state().selectionFocus === path;
   const isCut = (path: string) => {
     const clip = clipboard();
     return clip?.mode === "cut" && clip.paths.includes(path);
@@ -271,8 +401,13 @@ export function FileListView(props: { pane?: PaneId }) {
 
   return (
     <View
+      ref={(r) => (paneFocusRef = r)}
+      focusable
       testID={`pane-${pane()}`}
-      onPress={() => setActivePane(pane())}
+      onPress={() => {
+        setActivePane(pane());
+        clearSelection(pane());
+      }}
       onFileDragEnter={() => {
         if (!isVirtualView(state().path)) externalDropActive.set(true);
       }}
@@ -283,7 +418,7 @@ export function FileListView(props: { pane?: PaneId }) {
           importDroppedFiles(e.uris, state().path);
         }
       }}
-      class="relative flex-1 min-w-0 bg-card"
+      class="relative flex-1 min-w-0 bg-card focus-visible:outline-none"
     >
       {/* Dual-pane header strip showing pane identity & active focus */}
       <If when={dualPaneEnabled()}>
@@ -343,9 +478,19 @@ export function FileListView(props: { pane?: PaneId }) {
                       else={
                         /* Grid View (virtualized rows of 4 cards) */
                       <List
+                        ref={(r) => (gridListRef = r)}
+                        testID={`pane-${pane()}-grid`}
                         each={gridChunks()}
                         keyExtractor={(chunk) => chunk.id}
                         estimatedItemSize={116}
+                        onPress={() => {
+                          setActivePane(pane());
+                          clearSelection(pane());
+                        }}
+                        onScroll={(e) => {
+                          gridScrollTop = e.offset.y;
+                          if (e.size.height > 0) gridViewportH = e.size.height;
+                        }}
                         class="flex-1"
                         contentClass="p-3 gap-2"
                       >
@@ -356,11 +501,20 @@ export function FileListView(props: { pane?: PaneId }) {
                                 <View class="flex-1 min-w-0">
                                   <ContextMenu
                                     trigger={
-                                      <BaseButton
-                                        selected={isSelected(entry().path)}
+                                      <View
+                                        accessible
+                                        focusable
+                                        role="option"
                                         accessibilityLabel={entry().name}
-                                        onPress={() => handleItemPress(pane(), entry())}
-                                        class={`items-center justify-center gap-2 rounded-(--radius) border border-transparent px-2 py-3 hover:bg-muted active:bg-accent selected:border-primary/40 selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
+                                        accessibilityState={{ selected: isSelected(entry().path) }}
+                                        onPress={(e) => handleItemPress(pane(), entry(), e)}
+                                        class={`items-center justify-center gap-2 rounded-(--radius) border px-2 py-3 focus-visible:outline-none ${
+                                          isSelected(entry().path)
+                                            ? isFocusCursor(entry().path)
+                                              ? "border-primary bg-accent"
+                                              : "border-primary/40 bg-accent"
+                                            : "border-transparent hover:bg-muted active:bg-accent"
+                                        } ${
                                           isCut(entry().path) ? "opacity-50" : ""
                                         } ${MOTION_CLASSES.hoverWash}`}
                                       >
@@ -388,7 +542,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                         >
                                           {entry().name}
                                         </Text>
-                                      </BaseButton>
+                                      </View>
                                     }
                                   >
                                     <EntryContextMenuItems pane={pane()} entry={entry} />
@@ -422,20 +576,39 @@ export function FileListView(props: { pane?: PaneId }) {
                         <ColumnHeader label="Size" sortBy="size" alignEnd class="w-20" />
                       </View>
                       <List
+                        ref={(r) => (detailsListRef = r)}
+                        testID={`pane-${pane()}-list`}
                         each={entries()}
                         keyExtractor={(entry) => entry.path}
                         estimatedItemSize={34}
+                        onPress={() => {
+                          setActivePane(pane());
+                          clearSelection(pane());
+                        }}
+                        onScroll={(e) => {
+                          detailsScrollTop = e.offset.y;
+                          if (e.size.height > 0) detailsViewportH = e.size.height;
+                        }}
                         class="flex-1"
                         contentClass="px-2 py-1 gap-0.5"
                       >
                         {(entry) => (
                           <ContextMenu
                             trigger={
-                              <BaseButton
-                                selected={isSelected(entry().path)}
+                              <View
+                                accessible
+                                focusable
+                                role="option"
                                 accessibilityLabel={entry().name}
-                                onPress={() => handleItemPress(pane(), entry())}
-                                class={`h-8 flex-row items-center rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
+                                accessibilityState={{ selected: isSelected(entry().path) }}
+                                onPress={(e) => handleItemPress(pane(), entry(), e)}
+                                class={`h-8 flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
+                                  isSelected(entry().path)
+                                    ? isFocusCursor(entry().path)
+                                      ? "border-primary/60 bg-accent"
+                                      : "border-transparent bg-accent"
+                                    : "border-transparent hover:bg-muted active:bg-accent"
+                                } ${
                                   isCut(entry().path) ? "opacity-50" : ""
                                 } ${MOTION_CLASSES.hoverWash}`}
                               >
@@ -458,7 +631,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                 <Text class="w-20 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
                                   {entry().isDir ? "—" : formatBytes(entry().size)}
                                 </Text>
-                              </BaseButton>
+                              </View>
                             }
                           >
                             <EntryContextMenuItems pane={pane()} entry={entry} />

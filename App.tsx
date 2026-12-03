@@ -42,8 +42,10 @@ import {
   goUp,
   isSettingsView,
   isVirtualView,
+  keyboardZone,
   launcherOpen,
   minimizeToTray,
+  moveSelection,
   navigateAndSelect,
   openEntry,
   openLauncher,
@@ -61,6 +63,7 @@ import {
   refreshSystemClipboard,
   searchQuery,
   selectAll,
+  selectEdge,
   setDetailsWidth,
   setEditingPath,
   setSearchQuery,
@@ -74,6 +77,7 @@ import {
   toggleDualPane,
   toggleLauncher,
   toggleQuickLook,
+  viewMode,
   windowBackdrop,
 } from "./src/store";
 
@@ -83,6 +87,83 @@ function resolveLaunchTarget(rawArg: string, cwd: string): string {
   if (/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed)) return trimmed;
   if (!cwd) return trimmed;
   return `${cwd.replace(/[\\/]+$/, "")}\\${trimmed}`;
+}
+
+/** Active only while browsing a real folder; auto-unbinds when dialogs, Settings, Home, or Quick Look open. */
+function FileListKeymap() {
+  const isGridMode = () => viewMode() === "grid" && !dualPaneEnabled();
+  const isColumnsMode = () => viewMode() === "columns" && !dualPaneEnabled();
+
+  keymap.bind(
+    {
+      up: () => moveSelection(isGridMode() ? -4 : -1, false),
+      down: () => moveSelection(isGridMode() ? 4 : 1, false),
+      "shift+up": () => moveSelection(isGridMode() ? -4 : -1, true),
+      "shift+down": () => moveSelection(isGridMode() ? 4 : 1, true),
+    },
+    { when: "notEditing", repeat: true, overFocused: true },
+  );
+
+  keymap.bind(
+    {
+      left: () => {
+        if (isGridMode()) {
+          moveSelection(-1, false);
+        } else if (isColumnsMode()) {
+          goUp();
+        }
+      },
+      right: () => {
+        if (isGridMode()) {
+          moveSelection(1, false);
+        } else if (isColumnsMode()) {
+          const entry = primarySelectedEntry();
+          if (entry?.isDir) openEntry(entry);
+        }
+      },
+      "shift+left": () => {
+        if (isGridMode()) moveSelection(-1, true);
+      },
+      "shift+right": () => {
+        if (isGridMode()) moveSelection(1, true);
+      },
+      home: () => selectEdge("first", false),
+      end: () => selectEdge("last", false),
+      "shift+home": () => selectEdge("first", true),
+      "shift+end": () => selectEdge("last", true),
+      backspace: () => goUp(),
+    },
+    { when: "notEditing", overFocused: true },
+  );
+
+  return (
+    <If when={primarySelectedEntry() !== null}>
+      <SelectedEntryOpenKey />
+    </If>
+  );
+}
+
+/** Active only when at least one file/folder is selected in the file list so Enter opens it instead of re-clicking a focused row. */
+function SelectedEntryOpenKey() {
+  keymap.bind(
+    "enter",
+    () => {
+      const entry = primarySelectedEntry();
+      if (entry) openEntry(entry);
+    },
+    { when: "notEditing", forFocus: true, overFocused: true },
+  );
+  return null;
+}
+
+/** Active only while Quick Look can toggle (open or an entry is selected). */
+function QuickLookSpaceKey() {
+  keymap.bind(
+    "space",
+    () => toggleQuickLook(),
+    { when: "notEditing", forFocus: true, overFocused: true },
+  );
+  return null;
 }
 
 function App() {
@@ -113,6 +194,21 @@ function App() {
     "alt+shift+p": () => toggleDualPane(),
   });
 
+  const canNavigateFileList = () =>
+    !activeDialog() &&
+    !settingsOpen() &&
+    !quickLookEntry() &&
+    !propertiesEntry() &&
+    !launcherOpen() &&
+    !isVirtualView(currentPath()) &&
+    keyboardZone() === "files";
+
+  const canToggleQuickLook = () =>
+    !activeDialog() &&
+    !settingsOpen() &&
+    !launcherOpen() &&
+    (quickLookEntry() !== null || primarySelectedEntry() !== null);
+
   keymap.bind(
     {
       f2: () => openRenameDialog(),
@@ -127,19 +223,6 @@ function App() {
       },
       right: () => {
         if (quickLookEntry()) stepQuickLook(1);
-      },
-      enter: () => {
-        if (
-          activeDialog() ||
-          settingsOpen() ||
-          quickLookEntry() ||
-          propertiesEntry() ||
-          launcherOpen()
-        ) {
-          return;
-        }
-        const entry = primarySelectedEntry();
-        if (entry) openEntry(entry);
       },
       "alt+enter": () => {
         if (activeDialog() || settingsOpen() || quickLookEntry() || launcherOpen()) return;
@@ -166,23 +249,16 @@ function App() {
     { when: "notEditing" },
   );
 
-  // Space must take precedence over focused file-row Button activation so pressing Space
-  // toggles Quick Look instead of triggering row onPress / double-click openExternal.
-  keymap.bind(
-    "space",
-    () => {
-      if (activeDialog() || settingsOpen() || launcherOpen()) return;
-      if (quickLookEntry() || primarySelectedEntry()) {
-        toggleQuickLook();
-      }
-    },
-    { when: "notEditing", forFocus: true, overFocused: true },
-  );
-
   const hasBackdrop = () => windowBackdrop() !== "none";
 
   return (
     <View class={hasBackdrop() ? "flex-1 bg-background/65" : "flex-1 bg-background"}>
+      <If when={canNavigateFileList()}>
+        <FileListKeymap />
+      </If>
+      <If when={canToggleQuickLook()}>
+        <QuickLookSpaceKey />
+      </If>
       {/* Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab */}
       <TopTabTitleBar />
 
