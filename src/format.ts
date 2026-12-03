@@ -184,6 +184,66 @@ export function pathToFileUrl(path: string): string {
   return encoded.startsWith("/") ? `file://${encoded}` : `file:///${encoded}`;
 }
 
+/** Converts a `file:` URL (from `Clipboard.readFiles()` or `onFileDrop`) to a local filesystem path. */
+export function fileUrlToPath(uri: string): string | null {
+  const trimmed = uri.trim();
+  if (!trimmed) return null;
+  if (!/^file:/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  let rest = trimmed.replace(/^file:/i, "");
+  let uncHost = "";
+
+  if (rest.startsWith("///")) {
+    rest = rest.slice(3);
+  } else if (rest.startsWith("//")) {
+    const withoutSlashes = rest.slice(2);
+    const slashIdx = withoutSlashes.indexOf("/");
+    if (slashIdx === -1) return null;
+    const host = withoutSlashes.slice(0, slashIdx);
+    const pathPart = withoutSlashes.slice(slashIdx + 1);
+    if (host.toLowerCase() === "localhost") {
+      rest = pathPart;
+    } else {
+      uncHost = host;
+      rest = pathPart;
+    }
+  } else {
+    rest = rest.replace(/^\/+/, "");
+  }
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rest);
+  } catch {
+    decoded = rest;
+  }
+
+  if (uncHost) {
+    return `\\\\${uncHost}\\${decoded.replace(/\//g, "\\")}`;
+  }
+  if (/^[A-Za-z]:/.test(decoded)) {
+    return decoded.replace(/\//g, "\\");
+  }
+  return decoded.startsWith("/") ? decoded : `/${decoded}`;
+}
+
+/** Deduplicates and converts a list of `file:` URLs into valid local paths. */
+export function fileUrlsToPaths(uris: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const uri of uris) {
+    const p = fileUrlToPath(uri);
+    if (!p) continue;
+    const key = p.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
 export function sortEntries(entries: FileEntry[], key: SortKey, dir: SortDir): FileEntry[] {
   const factor = dir === "asc" ? 1 : -1;
   return [...entries].sort((a, b) => {

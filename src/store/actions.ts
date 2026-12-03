@@ -1,15 +1,16 @@
 // File operations, clipboard, dialogs, and transient status notices.
-import { batch, signal } from "nsh";
+import { batch, Clipboard, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { FileSystem, type ArchiveFormat, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
-import { folderTitleFromPath } from "../format";
+import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import {
   activePane,
   bumpRefreshTick,
   clearSelection,
   dualPaneEnabled,
+  isVirtualView,
   navigate,
   paneState,
   primarySelectedEntry,
@@ -39,13 +40,36 @@ export interface Notice {
 }
 
 const _clipboard = signal<ClipboardState | null>(null);
+const _systemClipboardFiles = signal<string[]>([]);
 const _dialog = signal<ExplorerDialog | null>(null);
 const _quickLookEntry = signal<FileEntry | null>(null);
 const _propertiesEntry = signal<FileEntry | null>(null);
 const _notice = signal<Notice | null>(null);
 const _activeTaskCount = signal(0);
 
+let systemClipboardSignatureAtInternalCopy = "";
 let progressErrorTimer: ReturnType<typeof setTimeout> | null = null;
+
+function pathListSignature(paths: readonly string[]): string {
+  return paths.map((p) => p.toLowerCase()).join("\0");
+}
+
+/** Reads local files currently copied in the OS clipboard (e.g. from Windows Explorer). */
+export async function refreshSystemClipboard(): Promise<string[]> {
+  try {
+    const uris = await Clipboard.readFiles();
+    const paths = fileUrlsToPaths(uris);
+    _systemClipboardFiles.set(paths);
+    // If the user copied different files externally, let system clipboard supersede internal copy/cut.
+    const sig = pathListSignature(paths);
+    if (paths.length > 0 && _clipboard() && sig !== systemClipboardSignatureAtInternalCopy) {
+      _clipboard.set(null);
+    }
+    return paths;
+  } catch {
+    return _systemClipboardFiles();
+  }
+}
 
 function beginBackgroundTask() {
   if (progressErrorTimer) {
@@ -87,6 +111,9 @@ function showNotice(message: string, isError = false) {
 }
 
 export const clipboard = () => _clipboard();
+export const systemClipboardFiles = () => _systemClipboardFiles();
+export const hasPasteableFiles = () =>
+  (_clipboard()?.paths.length ?? 0) > 0 || _systemClipboardFiles().length > 0;
 export const activeDialog = () => _dialog();
 export const quickLookEntry = () => _quickLookEntry();
 export const propertiesEntry = () => _propertiesEntry();
@@ -228,6 +255,7 @@ export function renameEntry(entry: FileEntry, newName: string): string | null {
 export function copySelected(overridePaths?: string[]) {
   const paths = overridePaths ?? selectedPaths();
   if (paths.length === 0) return;
+  systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
   _clipboard.set({ mode: "copy", paths });
   showNotice(paths.length === 1 ? "1 item copied" : `${paths.length} items copied`);
 }
@@ -235,22 +263,37 @@ export function copySelected(overridePaths?: string[]) {
 export function cutSelected(overridePaths?: string[]) {
   const paths = overridePaths ?? selectedPaths();
   if (paths.length === 0) return;
+  systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
   _clipboard.set({ mode: "cut", paths });
   showNotice(paths.length === 1 ? "1 item cut" : `${paths.length} items cut`);
 }
 
-export function pasteHere(targetPane?: PaneId) {
-  const clip = _clipboard();
-  if (!clip || clip.paths.length === 0) return;
+export async function pasteHere(targetPane?: PaneId) {
   const dest = paneState(targetPane ?? activePane()).path;
+  if (!dest || isVirtualView(dest)) return;
+
+  const sysPaths = await refreshSystemClipboard();
+  const clip = _clipboard();
+
   try {
-    if (clip.mode === "copy") {
-      FileSystem.copyEntries(clip.paths, dest);
-    } else {
-      FileSystem.moveEntries(clip.paths, dest);
-      _clipboard.set(null);
+    if (clip && clip.paths.length > 0) {
+      if (clip.mode === "copy") {
+        FileSystem.copyEntries(clip.paths, dest);
+      } else {
+        FileSystem.moveEntries(clip.paths, dest);
+        _clipboard.set(null);
+      }
+      refresh();
+      return;
     }
-    refresh();
+
+    if (sysPaths.length > 0) {
+      FileSystem.copyEntries(sysPaths, dest);
+      refresh();
+      showNotice(
+        `Pasted ${sysPaths.length} ${sysPaths.length === 1 ? "item" : "items"} from system clipboard`,
+      );
+    }
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
   }

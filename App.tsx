@@ -51,6 +51,7 @@ import {
   quickLookEntry,
   quickSearchEnabled,
   refresh,
+  refreshSystemClipboard,
   searchQuery,
   selectAll,
   setDetailsWidth,
@@ -135,7 +136,7 @@ function App() {
       f2: () => openRenameDialog(),
       "mod+c": () => copySelected(),
       "mod+x": () => cutSelected(),
-      "mod+v": () => pasteHere(),
+      "mod+v": () => void pasteHere(),
       "mod+a": () => selectAll(),
       delete: () => void confirmDelete(undefined, false),
       "shift+delete": () => void confirmDelete(undefined, true),
@@ -296,6 +297,9 @@ mount(() => (
     minSize={{ width: 820, height: 520 }}
     restoreBounds
     backdrop={windowBackdrop()}
+    onFocusChange={({ focused }) => {
+      if (focused) void refreshSystemClipboard();
+    }}
   >
     <App />
   </Window>

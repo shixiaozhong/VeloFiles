@@ -1,11 +1,11 @@
 import { View } from "nsh";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
 import {
-  clipboard,
   confirmDelete,
   copySelected,
   currentPath,
   cutSelected,
+  hasPasteableFiles,
   isFavorite,
   openNewFileDialog,
   openNewFolderDialog,
@@ -36,7 +36,7 @@ import {
 export function CommandBar() {
   const hasSelection = () => selectedPaths().length > 0;
   const hasSingleSelection = () => selectedPaths().length === 1;
-  const hasClipboard = () => (clipboard()?.paths.length ?? 0) > 0;
+  const hasClipboard = () => hasPasteableFiles();
 
   return (
     <Toolbar
@@ -95,7 +95,7 @@ export function CommandBar() {
             accessibilityLabel="Paste"
             shortcut="Ctrl+V"
             disabled={!hasClipboard()}
-            onPress={() => pasteHere()}
+            onPress={() => void pasteHere()}
           />
           <IconButton
             icon="pencil"

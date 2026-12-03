@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { fileUrlsToPaths, fileUrlToPath } from "./src/format";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
@@ -205,4 +206,20 @@ test("toggles Quick Launcher add-on off and on in Settings tab", async () => {
   await app.waitFor("label:Quick Launcher");
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
+});
+
+test("decodes file: URLs for Windows paths, Chinese filenames, and UNC shares", () => {
+  expect(fileUrlToPath("file:///C:/Users/Test%20User/%E6%96%87%E6%A1%A3.txt")).toBe(
+    "C:\\Users\\Test User\\文档.txt",
+  );
+  expect(fileUrlToPath("file://fileserver/share/models/benchy%20v2.stl")).toBe(
+    "\\\\fileserver\\share\\models\\benchy v2.stl",
+  );
+  expect(
+    fileUrlsToPaths([
+      "file:///F:/repos/nsh-file-explorer/App.tsx",
+      "file:///f:/repos/nsh-file-explorer/App.tsx",
+      "",
+    ]),
+  ).toEqual(["F:\\repos\\nsh-file-explorer\\App.tsx"]);
 });

@@ -21,6 +21,7 @@ import {
   cutSelected,
   dualPaneEnabled,
   extractArchiveEntry,
+  hasPasteableFiles,
   isFavorite,
   isHomeView,
   moveToOtherPane,
@@ -134,8 +135,8 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         label="Paste here"
         icon="clipboard-paste"
         shortcut="Ctrl+V"
-        disabled={!clipboard()}
-        onSelect={() => pasteHere(props.pane)}
+        disabled={!hasPasteableFiles()}
+        onSelect={() => void pasteHere(props.pane)}
       />
       <If when={dualPaneEnabled()}>
         <MenuSeparator />
