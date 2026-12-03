@@ -22,6 +22,24 @@ pub fn is_previewable_image_ext(ext: &str) -> bool {
     )
 }
 
+/// Returns `true` when `ext` is a video format handled by NSH `<Video>`.
+pub fn is_previewable_video_ext(ext: &str) -> bool {
+    let clean = ext.trim_start_matches('.').to_ascii_lowercase();
+    matches!(
+        clean.as_str(),
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
+    )
+}
+
+/// Returns `true` when `ext` is an audio format handled by NSH `AudioPlayer`.
+pub fn is_previewable_audio_ext(ext: &str) -> bool {
+    let clean = ext.trim_start_matches('.').to_ascii_lowercase();
+    matches!(
+        clean.as_str(),
+        "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" | "wma"
+    )
+}
+
 /// Maps a lowercase extension to a human-readable code/markup language identifier.
 pub fn language_for_ext(ext: &str) -> &'static str {
     match ext {
@@ -187,6 +205,18 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
     // 1. Raster images
     if is_previewable_image_ext(&ext) {
         let mut res = empty_result(PreviewMode::Image, total_bytes);
+        res.file_url = path_to_file_url(path);
+        return Ok(res);
+    }
+
+    // 1a. Native video & audio media
+    if is_previewable_video_ext(&ext) {
+        let mut res = empty_result(PreviewMode::Video, total_bytes);
+        res.file_url = path_to_file_url(path);
+        return Ok(res);
+    }
+    if is_previewable_audio_ext(&ext) {
+        let mut res = empty_result(PreviewMode::Audio, total_bytes);
         res.file_url = path_to_file_url(path);
         return Ok(res);
     }

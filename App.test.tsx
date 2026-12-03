@@ -376,3 +376,45 @@ test("supports Ctrl+Z / Ctrl+Y undo and redo for rename and copy", async () => {
     }
   }
 });
+
+test("previews audio and video files in Quick Look with native players", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  const tempBase = `${FileSystem.currentDir()}\\.nsh`;
+  const mediaDir = FileSystem.createDir(tempBase, `media-ql-${Date.now()}`);
+  FileSystem.createFile(mediaDir, "demo.mp3");
+  FileSystem.createFile(mediaDir, "demo.mp4");
+
+  try {
+    await app.keyboard.press("mod+l");
+    await app.waitFor("id:path-input");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:path-input", mediaDir);
+    await app.keyboard.press("enter");
+    await app.waitFor("demo.mp3");
+
+    // Preview audio via Spacebar
+    await app.press("label:demo.mp3");
+    await app.keyboard.press("space");
+    await app.waitFor("id:audio-preview");
+    await app.waitFor("id:audio-play-toggle");
+
+    // Step right to demo.mp4 -> switches cleanly to Video player
+    await app.keyboard.press("right");
+    await app.waitFor("id:video-preview");
+    await app.waitFor("1×");
+
+    // Escape closes Quick Look cleanly
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.stopAllWatchers();
+    try {
+      FileSystem.deleteEntries([mediaDir]);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+});

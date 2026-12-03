@@ -7,6 +7,10 @@ use crate::model3d::Model3dPreview;
 pub enum PreviewMode {
     /// Previewable raster image (png, jpg, jpeg, gif, webp, bmp, ico).
     Image,
+    /// Native video playback preview (.mp4, .mkv, .mov, .avi, .webm, .wmv, .m4v).
+    Video,
+    /// Native audio playback preview (.mp3, .wav, .flac, .aac, .m4a, .ogg, .opus, .wma).
+    Audio,
     /// Rendered PDF document preview (page-by-page).
     Pdf,
     /// Interactive 3D model preview (.stl, .obj, .3mf, .glb, .gltf).

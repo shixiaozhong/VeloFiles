@@ -132,7 +132,7 @@ const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: string; a11y: str
 
 const SHORTCUT_ROWS: { keys: string; action: string }[] = [
   { keys: "Ctrl+K / Alt+Space", action: "Open Quick Launcher & full-disk search" },
-  { keys: "Space", action: "Quick Look preview (3D, PDF, Markdown, Code, Archive)" },
+  { keys: "Space", action: "Quick Look preview (3D, PDF, Video, Audio, Markdown, Code, Archive)" },
   { keys: "Alt+Enter", action: "Open Properties & SHA-256 checksum" },
   { keys: "Alt+Shift+P", action: "Toggle Dual Pane split view" },
   { keys: "Ctrl+T / Ctrl+W", action: "Open new tab / Close active tab" },

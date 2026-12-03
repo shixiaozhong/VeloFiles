@@ -159,6 +159,19 @@ mod tests {
         // 5. Directory summary
         let dir_res = inspect::inspect(&root.to_string_lossy(), 8192).unwrap();
         assert_eq!(dir_res.mode, PreviewMode::Directory);
+
+        // 6. Audio & Video classification
+        let audio = root.join("track.mp3");
+        fs::write(&audio, [0x49, 0x44, 0x33]).unwrap();
+        let audio_res = inspect::inspect(&audio.to_string_lossy(), 8192).unwrap();
+        assert_eq!(audio_res.mode, PreviewMode::Audio);
+        assert!(audio_res.file_url.starts_with("file:///"));
+
+        let video = root.join("clip.mp4");
+        fs::write(&video, [0x00, 0x00, 0x00, 0x18]).unwrap();
+        let video_res = inspect::inspect(&video.to_string_lossy(), 8192).unwrap();
+        assert_eq!(video_res.mode, PreviewMode::Video);
+        assert!(video_res.file_url.starts_with("file:///"));
         assert!(dir_res.child_count >= 5);
 
         let _ = fs::remove_dir_all(&root);

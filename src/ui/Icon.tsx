@@ -58,12 +58,17 @@ import {
   Music,
   PanelLeft,
   PanelRight,
+  Pause,
   Pencil,
   Pin,
   PinOff,
+  Play,
   Plus,
   Redo2,
   RefreshCw,
+  Repeat,
+  RotateCcw,
+  RotateCw,
   Scissors,
   Search,
   Settings,
@@ -73,6 +78,8 @@ import {
   Terminal,
   Trash2,
   Undo2,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from "nsh-icon-lucide";
@@ -151,7 +158,14 @@ export type IconName =
   | "keyboard"
   | "star"
   | "undo-2"
-  | "redo-2";
+  | "redo-2"
+  | "play"
+  | "pause"
+  | "volume-2"
+  | "volume-x"
+  | "repeat"
+  | "rotate-ccw"
+  | "rotate-cw";
 
 export type IconTone =
   | "default"
@@ -241,6 +255,13 @@ const ICONS: Record<IconName, string> = {
   star: Star,
   "undo-2": Undo2,
   "redo-2": Redo2,
+  play: Play,
+  pause: Pause,
+  "volume-2": Volume2,
+  "volume-x": VolumeX,
+  repeat: Repeat,
+  "rotate-ccw": RotateCcw,
+  "rotate-cw": RotateCw,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {
