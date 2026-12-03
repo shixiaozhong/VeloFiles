@@ -46,6 +46,8 @@ interface SavedPrefs {
   quickSearchEnabled?: boolean;
   globalHotkeyEnabled?: boolean;
   globalHotkeyCombo?: GlobalHotkeyCombo;
+  floatingLauncher?: boolean;
+  minimizeToTray?: boolean;
 }
 
 function defaultQuickGrid(): FavoriteFolder[] {
@@ -75,6 +77,8 @@ const _quickAccessSyncing = signal(false);
 const _quickSearchEnabled = signal(true);
 const _globalHotkeyEnabled = signal(false);
 const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
+const _floatingLauncher = signal(true);
+const _minimizeToTray = signal(false);
 
 let qaWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastQaMtime = 0;
@@ -172,6 +176,8 @@ function persistPrefs() {
     quickSearchEnabled: _quickSearchEnabled(),
     globalHotkeyEnabled: _globalHotkeyEnabled(),
     globalHotkeyCombo: _globalHotkeyCombo(),
+    floatingLauncher: _floatingLauncher(),
+    minimizeToTray: _minimizeToTray(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -253,6 +259,12 @@ void Storage.getItem(PREFS_KEY)
       ) {
         _globalHotkeyCombo.set(saved.globalHotkeyCombo);
       }
+      if (typeof saved.floatingLauncher === "boolean") {
+        _floatingLauncher.set(saved.floatingLauncher);
+      }
+      if (typeof saved.minimizeToTray === "boolean") {
+        _minimizeToTray.set(saved.minimizeToTray);
+      }
     });
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
       applyAppearance(_themePref(), _accentColor());
@@ -284,6 +296,8 @@ export const quickAccessSyncing = () => _quickAccessSyncing();
 export const quickSearchEnabled = () => _quickSearchEnabled();
 export const globalHotkeyEnabled = () => _globalHotkeyEnabled();
 export const globalHotkeyCombo = () => _globalHotkeyCombo();
+export const floatingLauncher = () => _floatingLauncher();
+export const minimizeToTray = () => _minimizeToTray();
 
 /** Moves or reorders a shortcut within or between the top Icon Grid and the Favorites list. */
 export function moveSidebarShortcut(
@@ -443,5 +457,15 @@ export function setGlobalHotkeyEnabled(enabled: boolean) {
 
 export function setGlobalHotkeyCombo(combo: GlobalHotkeyCombo) {
   _globalHotkeyCombo.set(combo);
+  persistPrefs();
+}
+
+export function setFloatingLauncher(enabled: boolean) {
+  _floatingLauncher.set(enabled);
+  persistPrefs();
+}
+
+export function setMinimizeToTray(enabled: boolean) {
+  _minimizeToTray.set(enabled);
   persistPrefs();
 }

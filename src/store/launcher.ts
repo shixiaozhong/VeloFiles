@@ -6,6 +6,7 @@ import { QuickSearch, type IndexStatus, type MruEntry } from "quick-search";
 import type { IconName } from "../ui";
 import {
   customFavorites,
+  floatingLauncher,
   globalHotkeyCombo,
   globalHotkeyEnabled,
   quickGridItems,
@@ -122,7 +123,19 @@ function unregisterActiveGlobalShortcut() {
   }
 }
 
+function focusMainWindow() {
+  Window.get("main")?.focus();
+}
+
 function handleGlobalShortcutPress() {
+  if (desktopAvailable && floatingLauncher()) {
+    if (_launcherOpen()) {
+      closeLauncher();
+    } else {
+      openLauncher();
+    }
+    return;
+  }
   const mainWin = Window.get("main");
   if (mainWin?.state()?.focused && _launcherOpen()) {
     closeLauncher();
@@ -450,6 +463,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
         score: sc + 200,
         run: () => {
           closeLauncher();
+          focusMainWindow();
           cmd.action();
         },
       });
@@ -506,6 +520,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
           if (reveal && (hit.path.includes("\\") || hit.path.includes("/"))) {
             const slash = Math.max(hit.path.lastIndexOf("\\"), hit.path.lastIndexOf("/"));
             if (slash > 0) {
+              focusMainWindow();
               navigateAndSelect(hit.path.slice(0, slash), hit.path);
               return;
             }
@@ -516,8 +531,10 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
             showNotice(err instanceof Error ? err.message : String(err));
           }
         } else if (isFolder) {
+          focusMainWindow();
           navigate(hit.path);
         } else if (reveal) {
+          focusMainWindow();
           navigateAndSelect(hit.parentDir, hit.path);
         } else {
           try {
@@ -549,6 +566,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
           run: () => {
             trackUsage(fav.path);
             closeLauncher();
+            focusMainWindow();
             navigate(fav.path);
           },
         });
@@ -567,6 +585,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
             run: () => {
               trackUsage(fav.path);
               closeLauncher();
+              focusMainWindow();
               navigate(fav.path);
             },
           });
@@ -590,6 +609,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
             score: sc - 40,
             run: () => {
               closeLauncher();
+              focusMainWindow();
               cmd.action();
             },
           });

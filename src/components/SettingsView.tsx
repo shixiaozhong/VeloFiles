@@ -2,24 +2,29 @@
 import type { JSX } from "nsh";
 import { colorScheme, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
+import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import type { SortDir, SortKey } from "../format";
 import {
   accentColor,
+  floatingLauncher,
   globalHotkeyCombo,
   globalHotkeyEnabled,
   globalHotkeyError,
   iconStyle,
   indexStatus,
   installIndexService,
+  minimizeToTray,
   quickAccessSyncing,
   quickAccessSyncMode,
   quickAccessSyncStatus,
   quickSearchEnabled,
   rebuildSearchIndex,
   setAccentColor,
+  setFloatingLauncher,
   setGlobalHotkeyCombo,
   setGlobalHotkeyEnabled,
   setIconStyle,
+  setMinimizeToTray,
   setQuickAccessSyncMode,
   setQuickSearchEnabled,
   setSort,
@@ -204,6 +209,34 @@ function matchesFilter(query: string, keywords: string): boolean {
 export function SettingsView() {
   const activeSection = signal<SettingsSectionId>("appearance");
   const filterQuery = signal("");
+  const launchAtLogin = signal(false);
+  const launchAtLoginBusy = signal(false);
+  const launchAtLoginNote = signal<string | null>(null);
+
+  if (desktopAvailable) {
+    void Application.launchAtLogin()
+      .then((enabled) => launchAtLogin.set(enabled))
+      .catch(() => {});
+  }
+
+  const toggleLaunchAtLogin = async (next: boolean) => {
+    if (launchAtLoginBusy()) return;
+    launchAtLoginBusy.set(true);
+    launchAtLoginNote.set(null);
+    try {
+      await Application.setLaunchAtLogin(next);
+      launchAtLogin.set(next);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      launchAtLoginNote.set(
+        msg.includes("UNAVAILABLE") || msg.includes("unavailable")
+          ? "Launch at login is available in packaged release builds."
+          : msg,
+      );
+    } finally {
+      launchAtLoginBusy.set(false);
+    }
+  };
 
   const isDark = () => colorScheme() === "dark";
   const isSearching = () => filterQuery().trim().length > 0;
@@ -223,7 +256,7 @@ export function SettingsView() {
     showCard("files", "show hidden items dotfiles system folders") ||
     showCard("files", "default view mode details grid columns miller sorting") ||
     showCard("files", "windows quick access sync pinned favorites") ||
-    showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey") ||
+    showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login") ||
     showCard("shortcuts", "keyboard shortcuts keybindings about version");
 
   const pickIcons = (style: IconStyle) => setIconStyle(style);
@@ -551,7 +584,7 @@ export function SettingsView() {
             </If>
 
             {/* === Quick Launcher & Search Cards === */}
-            <If when={showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey")}>
+            <If when={showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login")}>
               <View class="gap-4">
                 <SettingCard
                   title="Quick Launcher & Search"
@@ -614,8 +647,26 @@ export function SettingsView() {
 
                 <If when={quickSearchEnabled()}>
                   <SettingCard
+                    title="Floating launcher window"
+                    description="Open Quick Launcher as a standalone borderless popup above any app without bringing up the main Explorer window."
+                    right={
+                      <Switch
+                        checked={floatingLauncher()}
+                        onChange={(e) => setFloatingLauncher(e.checked)}
+                        accessibilityLabel="Use floating launcher window"
+                        trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                        thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                      />
+                    }
+                  />
+
+                  <SettingCard
                     title="Global wake hotkey"
-                    description="Bring VeloFiles to the front and open Quick Launcher from anywhere in Windows."
+                    description={
+                      floatingLauncher()
+                        ? "Pop up the floating Quick Launcher from anywhere in Windows."
+                        : "Bring VeloFiles to the front and open Quick Launcher from anywhere in Windows."
+                    }
                     right={
                       <Switch
                         checked={globalHotkeyEnabled()}
@@ -644,6 +695,43 @@ export function SettingsView() {
                           {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
                         </If>
                       </View>
+                    </If>
+                  </SettingCard>
+                </If>
+
+                <SettingCard
+                  title="Minimize to system tray"
+                  description="Hide VeloFiles to the Windows notification area when closing the window so global hotkeys stay ready."
+                  right={
+                    <Switch
+                      checked={minimizeToTray()}
+                      onChange={(e) => setMinimizeToTray(e.checked)}
+                      accessibilityLabel="Minimize to system tray on close"
+                      trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                      thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                    />
+                  }
+                />
+
+                <If when={desktopAvailable}>
+                  <SettingCard
+                    title="Launch at login"
+                    description="Start VeloFiles automatically when you sign in to Windows."
+                    right={
+                      <Switch
+                        checked={launchAtLogin()}
+                        disabled={launchAtLoginBusy()}
+                        onChange={(e) => void toggleLaunchAtLogin(e.checked)}
+                        accessibilityLabel="Launch VeloFiles at login"
+                        trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                        thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                      />
+                    }
+                  >
+                    <If when={launchAtLoginNote()}>
+                      {(note) => (
+                        <Text class="text-xs text-muted-foreground">{note()}</Text>
+                      )}
                     </If>
                   </SettingCard>
                 </If>

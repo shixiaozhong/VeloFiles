@@ -174,12 +174,13 @@ test("opens Properties via Alt+Enter and computes SHA-256 hash", async () => {
   await app.waitFor("id:properties-dialog", { state: "gone" });
 });
 
-test("opens Quick Launcher, searches apps, evaluates math, runs commands, and closes", async () => {
+test("opens Quick Launcher in a floating popup window, searches apps, evaluates math, runs commands, and closes", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
 
   await app.press("label:Quick Launcher");
   await app.waitFor("id:quick-launcher-modal");
+  expect(app.windowIds()).toContain("launcher");
 
   // Search built-in Windows app
   await app.type("id:launcher-search-input", "a: calc");
@@ -197,9 +198,10 @@ test("opens Quick Launcher, searches apps, evaluates math, runs commands, and cl
 
   await app.keyboard.press("escape");
   await app.waitFor("id:quick-launcher-modal", { state: "gone" });
+  expect(app.windowIds()).not.toContain("launcher");
 });
 
-test("toggles Quick Launcher add-on off and on in Settings tab", async () => {
+test("toggles Quick Launcher add-on, floating window, and tray settings in Settings tab", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
   await app.waitFor("label:Quick Launcher");
@@ -208,6 +210,15 @@ test("toggles Quick Launcher add-on off and on in Settings tab", async () => {
   await app.waitFor("id:settings-view");
   await app.press("label:Quick Launcher settings");
   await app.waitFor("Quick Launcher & Search");
+  await app.waitFor("Floating launcher window");
+  await app.waitFor("Minimize to system tray");
+
+  // Toggle floating window & tray switches cleanly
+  await app.press("label:Use floating launcher window");
+  await app.press("label:Use floating launcher window");
+  await app.press("label:Minimize to system tray on close");
+  await app.press("label:Minimize to system tray on close");
+
   await app.press("label:Enable Quick Launcher and Search");
   await app.waitFor("label:Quick Launcher", { state: "gone" });
 

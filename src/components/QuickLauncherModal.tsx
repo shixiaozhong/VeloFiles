@@ -1,13 +1,14 @@
-// Listary-style Quick Launcher & ultra-fast NTFS MFT file search modal.
+// Listary-style Quick Launcher & ultra-fast NTFS MFT file search panel/window.
 import type { InputRef, ListRef } from "nsh";
-import { cleanup, effect, Image, keymap, List, platform, Text, View } from "nsh";
+import { effect, Image, keymap, List, platform, Text, View } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
+import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
 import {
   activateLauncherItem,
-  cleanupQuickSearchTimers,
   closeLauncher,
   cycleLauncherScope,
+  floatingLauncher,
   iconStyle,
   indexStatus,
   installIndexService,
@@ -23,7 +24,6 @@ import {
   setLauncherQuery,
   setLauncherScope,
   setLauncherSelectedIndex,
-  syncQuickSearchLifecycle,
   type LauncherItem,
   type LauncherScope,
 } from "../store";
@@ -140,19 +140,11 @@ const ROW_HEIGHT = 46;
 const ROW_STEP = 48; // 46px row + 2px gap-0.5
 const LIST_PAD = 6;
 
-export function QuickLauncherModal() {
+export function QuickLauncherPanel(props: { standalone?: boolean }) {
   let queryInput: InputRef | undefined;
   let resultsList: ListRef | undefined;
   let scrollTop = 0;
   let viewportHeight = 380;
-
-  effect(() => {
-    syncQuickSearchLifecycle();
-  });
-
-  cleanup(() => {
-    cleanupQuickSearchTimers();
-  });
 
   effect(() => {
     if (launcherOpen()) {
@@ -206,19 +198,15 @@ export function QuickLauncherModal() {
   };
 
   return (
-    <BaseDialog
-      open={launcherOpen()}
-      onOpenChange={(e) => {
-        if (!e.open) closeLauncher();
-      }}
-      accessibilityLabel="Quick Launcher and File Search"
-      animation="fade"
-      backdropClass={platform.desktop ? "bg-black/30" : "bg-black/45"}
-      class="m-auto w-[680px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+    <View
+      testID="quick-launcher-modal"
+      class={
+        props.standalone
+          ? "flex-1 flex-col overflow-hidden rounded-xl border border-border bg-popover/92"
+          : "flex-col"
+      }
     >
-      <If when={launcherOpen()}>
-        <View testID="quick-launcher-modal" class="flex-col">
-          <LauncherKeys />
+      <LauncherKeys />
         {/* Top Omnibox Input */}
         <View class="flex-row items-center gap-2.5 border-b border-border px-3.5 py-3">
           <Icon name="zap" size={18} tone="primary" />
@@ -407,6 +395,25 @@ export function QuickLauncherModal() {
           </Text>
         </View>
       </View>
+  );
+}
+
+/** In-window modal fallback used when floating popup window mode is turned off. */
+export function QuickLauncherModal() {
+  const showModal = () => (!desktopAvailable || !floatingLauncher()) && launcherOpen();
+  return (
+    <BaseDialog
+      open={showModal()}
+      onOpenChange={(e) => {
+        if (!e.open) closeLauncher();
+      }}
+      accessibilityLabel="Quick Launcher and File Search"
+      animation="fade"
+      backdropClass={platform.desktop ? "bg-black/30" : "bg-black/45"}
+      class="m-auto w-[680px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+    >
+      <If when={showModal()}>
+        <QuickLauncherPanel />
       </If>
     </BaseDialog>
   );

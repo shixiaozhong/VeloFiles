@@ -1,7 +1,7 @@
 import type { InputRef } from "nsh";
-import { cleanup, keymap, mount, View } from "nsh";
+import { cleanup, effect, keymap, lifecycle, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { Application, Window } from "nsh/desktop";
+import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
 import { AddressBar } from "./src/components/AddressBar";
 import { CommandBar } from "./src/components/CommandBar";
@@ -9,7 +9,7 @@ import { DetailsPane } from "./src/components/DetailsPane";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
-import { QuickLauncherModal } from "./src/components/QuickLauncherModal";
+import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { SettingsView } from "./src/components/SettingsView";
 import { Sidebar } from "./src/components/Sidebar";
@@ -36,14 +36,17 @@ import {
   detailsWidth,
   dualPaneEnabled,
   editingPath,
+  floatingLauncher,
   goBack,
   goForward,
   goUp,
   isSettingsView,
   isVirtualView,
   launcherOpen,
+  minimizeToTray,
   navigateAndSelect,
   openEntry,
+  openLauncher,
   openNewFolderDialog,
   openNewTab,
   openProperties,
@@ -67,6 +70,7 @@ import {
   sidebarWidth,
   stepQuickLook,
   stopQuickAccessWatcher,
+  syncQuickSearchLifecycle,
   toggleDualPane,
   toggleLauncher,
   toggleQuickLook,
@@ -84,57 +88,6 @@ function resolveLaunchTarget(rawArg: string, cwd: string): string {
 function App() {
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
-
-  const stopReopen = Application.on("reopen", () => {
-    Window.get("main")?.focus();
-  });
-
-  const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
-    Window.get("main")?.focus();
-    const rawTarget = args.find((arg) => arg.trim().length > 0 && !arg.startsWith("-"));
-    if (!rawTarget) return;
-    const candidate = resolveLaunchTarget(rawTarget, cwd);
-    if (!candidate) return;
-    void FileSystem.inspectProperties(candidate)
-      .then((info) => {
-        if (info.isDir) {
-          openNewTab(info.path);
-        } else if (info.parentPath) {
-          openNewTab(info.parentPath);
-          navigateAndSelect(info.parentPath, info.path);
-        }
-      })
-      .catch(() => {});
-  });
-
-  const stopQuitRequest = Application.on("quitRequest", () => {
-    if (activeTaskCount() <= 0) {
-      Application.quit();
-      return;
-    }
-    void confirmQuitIfBusy().then((allowQuit) => {
-      if (allowQuit) {
-        Application.quit();
-      } else {
-        Application.cancelQuitRequest();
-      }
-    });
-  });
-
-  Application.setQuitRequestOptions({ system: true });
-
-  const stopQuit = Application.on("quit", () => {
-    cleanupQuickSearchTimers();
-    stopQuickAccessWatcher();
-    cleanupActionResources();
-  });
-
-  cleanup(() => {
-    stopReopen();
-    stopSecondInstance();
-    stopQuitRequest();
-    stopQuit();
-  });
 
   keymap.bind({
     "alt+left": () => goBack(),
@@ -317,29 +270,169 @@ function App() {
   );
 }
 
-mount(() => (
-  <Window
-    id="main"
-    title="VeloFiles"
-    titleBar={{ style: "hidden", height: 40 }}
-    defaultSize={{ width: 1220, height: 780 }}
-    minSize={{ width: 820, height: 520 }}
-    restoreBounds
-    backdrop={windowBackdrop()}
-    closeOnPress={activeTaskCount() === 0}
-    onClosePress={() => {
-      if (activeTaskCount() <= 0) {
-        Window.get("main")?.close();
-        return;
+function Root() {
+  const showMainWindow = () => {
+    Window.get("main")?.focus();
+  };
+
+  const requestAppQuit = () => {
+    if (activeTaskCount() <= 0) {
+      Application.quit();
+      return;
+    }
+    showMainWindow();
+    void confirmQuitIfBusy().then((allowQuit) => {
+      if (allowQuit) {
+        Application.quit();
+      } else {
+        Application.cancelQuitRequest();
       }
-      void confirmQuitIfBusy().then((allowQuit) => {
-        if (allowQuit) Application.quit();
-      });
-    }}
-    onFocusChange={({ focused }) => {
-      if (focused) void refreshSystemClipboard();
-    }}
-  >
-    <App />
-  </Window>
-));
+    });
+  };
+
+  // Refresh OS clipboard file state when returning to VeloFiles from an external app (e.g. Windows Explorer).
+  let prevLifecycle = lifecycle();
+  effect(() => {
+    const cur = lifecycle();
+    if (prevLifecycle !== "active" && cur === "active") {
+      void refreshSystemClipboard();
+    }
+    prevLifecycle = cur;
+  });
+
+  // Keep search index & global hotkey synced even if main window is hidden in tray.
+  effect(() => {
+    syncQuickSearchLifecycle();
+  });
+
+  // Sync quit mode and system tray icon with "Minimize to system tray" preference.
+  effect(() => {
+    const stayInTray = minimizeToTray();
+    const hasLauncher = quickSearchEnabled();
+    Application.setQuitMode(stayInTray ? "explicit" : "platform");
+    if (!stayInTray) {
+      Tray.set(null);
+      return;
+    }
+    Tray.set({
+      tooltip: "VeloFiles",
+      onClick: () => showMainWindow(),
+      menu: [
+        { label: "Open VeloFiles", onSelect: () => showMainWindow() },
+        hasLauncher && {
+          label: "Quick Launcher",
+          shortcut: "alt+space",
+          onSelect: () => openLauncher(),
+        },
+        { type: "separator" },
+        {
+          label: "Settings…",
+          onSelect: () => {
+            showMainWindow();
+            openSettings();
+          },
+        },
+        { type: "separator" },
+        { label: "Quit VeloFiles", onSelect: () => requestAppQuit() },
+      ],
+    });
+  });
+
+  const stopReopen = Application.on("reopen", () => {
+    showMainWindow();
+  });
+
+  const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
+    showMainWindow();
+    const rawTarget = args.find((arg) => arg.trim().length > 0 && !arg.startsWith("-"));
+    if (!rawTarget) return;
+    const candidate = resolveLaunchTarget(rawTarget, cwd);
+    if (!candidate) return;
+    void FileSystem.inspectProperties(candidate)
+      .then((info) => {
+        if (info.isDir) {
+          openNewTab(info.path);
+        } else if (info.parentPath) {
+          openNewTab(info.parentPath);
+          navigateAndSelect(info.parentPath, info.path);
+        }
+      })
+      .catch(() => {});
+  });
+
+  const stopQuitRequest = Application.on("quitRequest", () => {
+    requestAppQuit();
+  });
+
+  Application.setQuitRequestOptions({ system: true });
+
+  const stopQuit = Application.on("quit", () => {
+    Tray.set(null);
+    cleanupQuickSearchTimers();
+    stopQuickAccessWatcher();
+    cleanupActionResources();
+  });
+
+  cleanup(() => {
+    Tray.set(null);
+    cleanupQuickSearchTimers();
+    stopReopen();
+    stopSecondInstance();
+    stopQuitRequest();
+    stopQuit();
+  });
+
+  return (
+    <>
+      <Window
+        id="main"
+        title="VeloFiles"
+        titleBar={{ style: "hidden", height: 40 }}
+        defaultSize={{ width: 1220, height: 780 }}
+        minSize={{ width: 820, height: 520 }}
+        restoreBounds
+        backdrop={windowBackdrop()}
+        closeOnPress={!minimizeToTray() && activeTaskCount() === 0}
+        onClosePress={() => {
+          if (minimizeToTray()) {
+            Window.get("main")?.hide();
+            return;
+          }
+          if (activeTaskCount() <= 0) {
+            Window.get("main")?.close();
+            return;
+          }
+          void confirmQuitIfBusy().then((allowQuit) => {
+            if (allowQuit) Application.quit();
+          });
+        }}
+      >
+        <App />
+      </Window>
+
+      <Window
+        id="launcher"
+        title="VeloFiles Quick Launcher"
+        open={desktopAvailable && quickSearchEnabled() && floatingLauncher() && launcherOpen()}
+        kind="popup"
+        frame="none"
+        level="floating"
+        taskbar={false}
+        transparent
+        backdrop="popover"
+        shadow
+        closeOnEscape
+        closeOnBlur
+        defaultSize={{ width: 680, height: 530 }}
+        defaultPosition="center"
+        onOpenChange={(e) => {
+          if (!e.open) closeLauncher();
+        }}
+      >
+        <QuickLauncherPanel standalone />
+      </Window>
+    </>
+  );
+}
+
+mount(() => <Root />);
