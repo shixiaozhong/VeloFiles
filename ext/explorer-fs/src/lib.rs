@@ -7,6 +7,7 @@ mod archive;
 mod ops;
 mod properties;
 mod types;
+mod watch;
 
 use nsh_core::prelude::*;
 
@@ -131,6 +132,21 @@ impl FileSystem {
     /// Computes the lowercase hex SHA-256 digest of a file.
     pub async fn compute_sha256(path: String) -> Result<String, String> {
         properties::compute_sha256(&path)
+    }
+
+    /// Watches `paths` for live filesystem changes (create, rename, delete, modify).
+    pub fn set_watched_dirs(paths: Vec<String>) {
+        watch::set_watched_dirs(paths);
+    }
+
+    /// Drains and returns normalized paths of watched directories that changed since the last call.
+    pub fn take_dir_changes() -> Vec<String> {
+        watch::take_dir_changes()
+    }
+
+    /// Stops all active directory watchers and releases their OS handles.
+    pub fn stop_all_watchers() {
+        watch::stop_all_watchers();
     }
 }
 
@@ -287,5 +303,38 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn watches_directory_changes_and_releases_handle_on_stop() {
+        let dir = make_temp_dir("watch");
+        let dir_str = dir.to_string_lossy().into_owned();
+        let expected_key = dir_str.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+
+        FileSystem::stop_all_watchers();
+        let _ = FileSystem::take_dir_changes();
+        FileSystem::set_watched_dirs(vec![dir_str.clone()]);
+
+        // Give the watcher thread a brief moment to arm ReadDirectoryChangesW.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+
+        let probe = dir.join("live_probe.txt");
+        fs::write(&probe, "hello live watch").unwrap();
+
+        let mut detected = false;
+        for _ in 0..30 {
+            let changes = FileSystem::take_dir_changes();
+            if changes.iter().any(|c| c == &expected_key) {
+                detected = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(detected, "expected ReadDirectoryChangesW to detect file creation");
+
+        // Stopping watchers must release the directory handle immediately so removal succeeds.
+        FileSystem::stop_all_watchers();
+        fs::remove_dir_all(&dir).expect("watched directory handle should be released on stop");
     }
 }

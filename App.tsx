@@ -19,6 +19,7 @@ import {
   activeDialog,
   activeTabId,
   activeTaskCount,
+  bumpRefreshTick,
   cleanupActionResources,
   cleanupQuickSearchTimers,
   clearSelection,
@@ -72,7 +73,9 @@ import {
   sidebarOpen,
   sidebarWidth,
   stepQuickLook,
+  stopDirWatchers,
   stopQuickAccessWatcher,
+  syncDirWatchers,
   syncQuickSearchLifecycle,
   toggleDualPane,
   toggleLauncher,
@@ -366,14 +369,22 @@ function Root() {
     });
   };
 
-  // Refresh OS clipboard file state when returning to VeloFiles from an external app (e.g. Windows Explorer).
+  // Refresh OS clipboard file state (and folder listings after waking from background/tray) on return.
   let prevLifecycle = lifecycle();
   effect(() => {
     const cur = lifecycle();
     if (prevLifecycle !== "active" && cur === "active") {
       void refreshSystemClipboard();
+      if (prevLifecycle === "background") {
+        bumpRefreshTick();
+      }
     }
     prevLifecycle = cur;
+  });
+
+  // Watch open pane folder(s) via ReadDirectoryChangesW for live auto-refresh.
+  effect(() => {
+    syncDirWatchers(lifecycle() === "background");
   });
 
   // Keep search index & global hotkey synced even if main window is hidden in tray.
@@ -444,6 +455,7 @@ function Root() {
 
   const stopQuit = Application.on("quit", () => {
     Tray.set(null);
+    stopDirWatchers();
     cleanupQuickSearchTimers();
     stopQuickAccessWatcher();
     cleanupActionResources();
@@ -451,6 +463,7 @@ function Root() {
 
   cleanup(() => {
     Tray.set(null);
+    stopDirWatchers();
     cleanupQuickSearchTimers();
     stopReopen();
     stopSecondInstance();

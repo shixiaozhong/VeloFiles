@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { FileSystem } from "explorer-fs";
 import { fileUrlsToPaths, fileUrlToPath } from "./src/format";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
@@ -284,4 +285,39 @@ test("supports keyboard arrow navigation and Shift range multi-selection", async
   // Backspace returns to parent folder
   await app.keyboard.press("backspace");
   await app.waitFor("App.tsx");
+});
+
+test("auto-refreshes open folder when files are created or deleted externally", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  const tempBase = `${FileSystem.currentDir()}\\.nsh`;
+  const watchDirName = `live-watch-test-${Date.now()}`;
+  const watchDir = FileSystem.createDir(tempBase, watchDirName);
+
+  try {
+    // Navigate into the fresh temp folder via the address bar
+    await app.keyboard.press("mod+l");
+    await app.waitFor("id:path-input");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:path-input", watchDir);
+    await app.keyboard.press("enter");
+    await app.waitFor("This folder is empty");
+
+    // Externally create a file: ReadDirectoryChangesW should auto-refresh the list without F5
+    const createdPath = FileSystem.createFile(watchDir, "external-live.txt");
+    await app.waitFor("external-live.txt", { timeout: 3000 });
+
+    // Externally delete the file: list should auto-refresh back to empty
+    FileSystem.deleteEntries([createdPath]);
+    await app.waitFor("external-live.txt", { state: "gone", timeout: 3000 });
+  } finally {
+    FileSystem.stopAllWatchers();
+    try {
+      FileSystem.deleteEntries([watchDir]);
+    } catch {
+      // Ignore cleanup errors if already removed
+    }
+  }
 });

@@ -73,7 +73,8 @@ const _focusPaneSeq = signal(0);
 const _keyboardZone = signal<KeyboardZone>("files");
 const _recentPaths = signal<string[]>([initialDir]);
 const _editingPath = signal(false);
-const _refreshTick = signal(0);
+const _leftRefreshTick = signal(0);
+const _rightRefreshTick = signal(0);
 const _quickAccess = signal<QuickAccessItem[]>(FileSystem.quickAccess());
 const _drives = signal<DriveInfo[]>(OsShell.drives());
 
@@ -116,7 +117,7 @@ const _leftListing = resource(
       : {
           path: activeTab().left.path,
           hidden: showHidden(),
-          tick: _refreshTick(),
+          tick: _leftRefreshTick(),
         },
   async (req) => FileSystem.listDir(req.path, req.hidden),
 );
@@ -127,7 +128,7 @@ const _rightListing = resource(
       ? {
           path: activeTab().right.path,
           hidden: showHidden(),
-          tick: _refreshTick(),
+          tick: _rightRefreshTick(),
         }
       : undefined,
   async (req) => FileSystem.listDir(req.path, req.hidden),
@@ -240,7 +241,82 @@ export function updatePane(pane: PaneId, updater: (state: PaneState) => PaneStat
 }
 
 export function bumpRefreshTick() {
-  _refreshTick.update((n) => n + 1);
+  batch(() => {
+    _leftRefreshTick.update((n) => n + 1);
+    _rightRefreshTick.update((n) => n + 1);
+  });
+}
+
+function normalizeWatchKey(path: string): string {
+  const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
+  if (trimmed.length <= 3) return trimmed;
+  return trimmed.replace(/\\+$/, "");
+}
+
+let dirWatchTimer: ReturnType<typeof setInterval> | null = null;
+let lastWatchedKeySignature = "";
+
+/** Stops all active OS directory watchers and clears the poll interval. */
+export function stopDirWatchers() {
+  if (dirWatchTimer !== null) {
+    clearInterval(dirWatchTimer);
+    dirWatchTimer = null;
+  }
+  lastWatchedKeySignature = "";
+  FileSystem.stopAllWatchers();
+}
+
+/** Syncs OS directory watchers (`ReadDirectoryChangesW`) with the active tab's visible pane(s). */
+export function syncDirWatchers(paused = false) {
+  if (paused) {
+    if (lastWatchedKeySignature !== "" || dirWatchTimer !== null) {
+      stopDirWatchers();
+    }
+    return;
+  }
+
+  const tab = activeTab();
+  const paths: string[] = [];
+  if (!isVirtualView(tab.left.path)) {
+    paths.push(tab.left.path);
+  }
+  if (tab.dualPane && !isVirtualView(tab.right.path)) {
+    paths.push(tab.right.path);
+  }
+
+  const sig = paths.map(normalizeWatchKey).join("|");
+  if (sig !== lastWatchedKeySignature) {
+    lastWatchedKeySignature = sig;
+    FileSystem.setWatchedDirs(paths);
+  }
+
+  if (paths.length === 0) {
+    if (dirWatchTimer !== null) {
+      clearInterval(dirWatchTimer);
+      dirWatchTimer = null;
+    }
+    return;
+  }
+
+  if (dirWatchTimer === null) {
+    dirWatchTimer = setInterval(() => {
+      const changed = FileSystem.takeDirChanges();
+      if (changed.length === 0) return;
+      const dirty = new Set(changed);
+      const cur = activeTab();
+      const leftDirty =
+        !isVirtualView(cur.left.path) && dirty.has(normalizeWatchKey(cur.left.path));
+      const rightDirty =
+        cur.dualPane &&
+        !isVirtualView(cur.right.path) &&
+        dirty.has(normalizeWatchKey(cur.right.path));
+      if (!leftDirty && !rightDirty) return;
+      batch(() => {
+        if (leftDirty) _leftRefreshTick.update((n) => n + 1);
+        if (rightDirty) _rightRefreshTick.update((n) => n + 1);
+      });
+    }, 250);
+  }
 }
 
 export function setActivePane(pane: PaneId) {
@@ -399,7 +475,8 @@ export function goUp() {
 export function refresh() {
   batch(() => {
     _drives.set(OsShell.drives());
-    _refreshTick.update((n) => n + 1);
+    _leftRefreshTick.update((n) => n + 1);
+    _rightRefreshTick.update((n) => n + 1);
   });
 }
 
