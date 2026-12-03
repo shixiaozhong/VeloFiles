@@ -140,6 +140,7 @@ const SHORTCUT_ROWS: { keys: string; action: string }[] = [
   { keys: "Ctrl+T / Ctrl+W", action: "Open new tab / Close active tab" },
   { keys: "Ctrl+L / Ctrl+F", action: "Edit folder path / Filter current folder" },
   { keys: "Ctrl+,", action: "Open Settings tab" },
+  { keys: "Ctrl+`", action: "Open current folder in Windows Terminal" },
   { keys: "F2 / Del / Shift+Del", action: "Rename / Move to Recycle Bin / Permanent delete" },
   { keys: "Ctrl+Shift+C", action: "Copy full path of selected item(s) or current folder" },
   { keys: "Ctrl+Z / Ctrl+Y", action: "Undo / Redo file rename, move, and copy" },

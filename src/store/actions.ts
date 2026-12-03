@@ -189,7 +189,7 @@ export const redoLabel = () => {
 
 export function openInTerminal(targetPath?: string) {
   const path = targetPath ?? paneState(activePane()).path;
-  if (!path || isVirtualView(path)) return;
+  if (!path || isNonDirectoryPath(path)) return;
   try {
     OsShell.openInTerminal(path);
   } catch (err) {
@@ -199,7 +199,7 @@ export function openInTerminal(targetPath?: string) {
 
 export function openInVsCode(targetPath?: string) {
   const path = targetPath ?? primarySelectedEntry()?.path ?? paneState(activePane()).path;
-  if (!path || isVirtualView(path)) return;
+  if (!path || isNonDirectoryPath(path)) return;
   try {
     OsShell.openInVsCode(path);
   } catch (err) {

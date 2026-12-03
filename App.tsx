@@ -50,6 +50,7 @@ import {
   moveSelection,
   navigateAndSelect,
   openEntry,
+  openInTerminal,
   openLauncher,
   openNewFolderDialog,
   openNewTab,
@@ -197,6 +198,7 @@ function App() {
     },
     "mod+shift+n": () => openNewFolderDialog(),
     "mod+,": () => openSettings(),
+    "mod+`": () => openInTerminal(),
     "alt+shift+p": () => toggleDualPane(),
   });
 
