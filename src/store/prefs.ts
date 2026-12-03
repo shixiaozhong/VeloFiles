@@ -15,6 +15,7 @@ export type ViewMode = "details" | "grid" | "columns";
 export type IconStyle = "lucide" | "system";
 export type QuickAccessSyncMode = "off" | "auto";
 export type GlobalHotkeyCombo = "alt+space" | "ctrl+shift+space" | "ctrl+alt+space" | "alt+q";
+export type WindowBackdropPreference = "none" | "window" | "sidebar";
 export type { AccentColor, ThemePreference };
 
 export interface FavoriteFolder {
@@ -38,6 +39,7 @@ interface SavedPrefs {
   detailsWidth?: number;
   theme?: ThemePreference;
   accentColor?: AccentColor;
+  windowBackdrop?: WindowBackdropPreference;
   quickGrid?: FavoriteFolder[];
   favorites?: FavoriteFolder[];
   quickAccessSyncMode?: QuickAccessSyncMode;
@@ -64,6 +66,7 @@ const _sidebarWidth = signal(224);
 const _detailsWidth = signal(268);
 const _themePref = signal<ThemePreference>("system");
 const _accentColor = signal<AccentColor>("blue");
+const _windowBackdrop = signal<WindowBackdropPreference>("window");
 const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
 const _customFavorites = signal<FavoriteFolder[]>([]);
 const _quickAccessSyncMode = signal<QuickAccessSyncMode>("off");
@@ -162,6 +165,7 @@ function persistPrefs() {
     detailsWidth: _detailsWidth(),
     theme: _themePref(),
     accentColor: _accentColor(),
+    windowBackdrop: _windowBackdrop(),
     quickGrid: _quickGridItems(),
     favorites: _customFavorites(),
     quickAccessSyncMode: _quickAccessSyncMode(),
@@ -204,6 +208,13 @@ void Storage.getItem(PREFS_KEY)
       }
       if (isAccentColor(saved.accentColor)) {
         _accentColor.set(saved.accentColor);
+      }
+      if (
+        saved.windowBackdrop === "none" ||
+        saved.windowBackdrop === "window" ||
+        saved.windowBackdrop === "sidebar"
+      ) {
+        _windowBackdrop.set(saved.windowBackdrop);
       }
       if (Array.isArray(saved.quickGrid)) {
         const cleanGrid = saved.quickGrid.filter(
@@ -264,6 +275,7 @@ export const sidebarWidth = () => _sidebarWidth();
 export const detailsWidth = () => _detailsWidth();
 export const themePref = () => _themePref();
 export const accentColor = () => _accentColor();
+export const windowBackdrop = () => _windowBackdrop();
 export const quickGridItems = () => _quickGridItems();
 export const customFavorites = () => _customFavorites();
 export const quickAccessSyncMode = () => _quickAccessSyncMode();
@@ -392,6 +404,11 @@ export function setThemePreference(pref: ThemePreference) {
 export function setAccentColor(accent: AccentColor) {
   _accentColor.set(accent);
   applyAppearance(_themePref(), accent);
+  persistPrefs();
+}
+
+export function setWindowBackdrop(backdrop: WindowBackdropPreference) {
+  _windowBackdrop.set(backdrop);
   persistPrefs();
 }
 

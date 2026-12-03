@@ -18,6 +18,7 @@ import {
   quickGridItems,
   removeFavorite,
   showHidden,
+  windowBackdrop,
   type FavoriteFolder,
   type ShortcutZone,
 } from "../store";
@@ -361,7 +362,7 @@ export function Sidebar() {
   const showFavZone = () => customFavorites().length > 0 || dragState()?.zone === "grid";
 
   return (
-    <View class="flex-1 bg-sidebar">
+    <View class={windowBackdrop() !== "none" ? "flex-1 bg-sidebar/45" : "flex-1 bg-sidebar"}>
       <Scroll class="flex-1" contentClass="p-2 gap-2.5">
         {/* Arke-style Home pill button */}
         <BaseButton

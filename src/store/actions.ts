@@ -1,6 +1,7 @@
 // File operations, clipboard, dialogs, and transient status notices.
 import { batch, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
+import { Window } from "nsh/desktop";
 import { FileSystem, type ArchiveFormat, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { folderTitleFromPath } from "../format";
@@ -42,6 +43,38 @@ const _dialog = signal<ExplorerDialog | null>(null);
 const _quickLookEntry = signal<FileEntry | null>(null);
 const _propertiesEntry = signal<FileEntry | null>(null);
 const _notice = signal<Notice | null>(null);
+const _activeTaskCount = signal(0);
+
+let progressErrorTimer: ReturnType<typeof setTimeout> | null = null;
+
+function beginBackgroundTask() {
+  if (progressErrorTimer) {
+    clearTimeout(progressErrorTimer);
+    progressErrorTimer = null;
+  }
+  _activeTaskCount.update((c) => c + 1);
+  Window.get("main")?.set({ progress: { state: "indeterminate" } });
+}
+
+function endBackgroundTask(failed: boolean) {
+  const remaining = Math.max(0, _activeTaskCount() - 1);
+  _activeTaskCount.set(remaining);
+  if (remaining > 0) return;
+
+  const mainWin = Window.get("main");
+  if (!mainWin) return;
+  if (failed) {
+    mainWin.set({ progress: { value: 1, state: "error" } });
+    progressErrorTimer = setTimeout(() => {
+      if (_activeTaskCount() === 0) {
+        Window.get("main")?.set({ progress: null });
+      }
+      progressErrorTimer = null;
+    }, 2500);
+  } else {
+    mainWin.set({ progress: null });
+  }
+}
 
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 function showNotice(message: string, isError = false) {
@@ -58,6 +91,7 @@ export const activeDialog = () => _dialog();
 export const quickLookEntry = () => _quickLookEntry();
 export const propertiesEntry = () => _propertiesEntry();
 export const notice = () => _notice();
+export const activeTaskCount = () => _activeTaskCount();
 
 export function openProperties(entry?: FileEntry) {
   const target = entry ?? primarySelectedEntry();
@@ -317,6 +351,8 @@ export async function compressEntries(
   const destDir = paneState(p).path;
   const label = format === "sevenZ" ? "7z" : format === "tarGz" ? "TAR.GZ" : format === "tarXz" ? "TAR.XZ" : format.toUpperCase();
   showNotice(`Compressing to ${label}…`);
+  beginBackgroundTask();
+  let failed = false;
   try {
     const outPath = await FileSystem.compressEntries(
       targets,
@@ -330,7 +366,10 @@ export async function compressEntries(
     });
     showNotice(`Created “${folderTitleFromPath(outPath)}”`);
   } catch (err) {
+    failed = true;
     showNotice(err instanceof Error ? err.message : String(err), true);
+  } finally {
+    endBackgroundTask(failed);
   }
 }
 
@@ -346,6 +385,8 @@ export async function extractArchiveEntry(
   const p = pane ?? activePane();
   const destDir = paneState(p).path;
   showNotice(`Extracting “${entry.name}”…`);
+  beginBackgroundTask();
+  let failed = false;
   try {
     const outDir = await FileSystem.extractArchive(entry.path, destDir, intoSubfolder);
     batch(() => {
@@ -360,6 +401,9 @@ export async function extractArchiveEntry(
         : `Extracted “${entry.name}” here`,
     );
   } catch (err) {
+    failed = true;
     showNotice(err instanceof Error ? err.message : String(err), true);
+  } finally {
+    endBackgroundTask(failed);
   }
 }

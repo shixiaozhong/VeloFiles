@@ -14,6 +14,7 @@ import {
   tabTitle,
   togglePinTab,
   toggleSidebar,
+  windowBackdrop,
 } from "../store";
 import {
   ContextMenu,
@@ -27,7 +28,7 @@ import {
 /** Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab button. */
 export function TopTabTitleBar() {
   return (
-    <TitleBar class="h-10 bg-background">
+    <TitleBar class={windowBackdrop() !== "none" ? "h-10 bg-transparent" : "h-10 bg-background"}>
       {/* Inner container holds our own padding so TitleBar's native window-control inset stays intact */}
       <View class="flex-1 flex-row items-end gap-1.5 px-2 pt-1.5">
         <View class="pb-1">

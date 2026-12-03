@@ -106,9 +106,12 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.press("label:Windows System");
   await app.press("label:Lucide (Default)");
 
-  // Switch appearance preset & accent color
+  // Switch appearance preset, accent color, & window material
   await app.press("label:Dark Gray theme");
   await app.press("label:Purple accent");
+  await app.press("label:Solid window material");
+  await app.press("label:Mica Alt window material");
+  await app.press("label:Mica window material");
   await app.press("label:Light theme");
   await app.press("label:Blue accent");
 

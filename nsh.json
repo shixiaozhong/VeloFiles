@@ -3,6 +3,7 @@
   "id": "com.example.nshfileexplorer",
   "version": "1.0.0",
   "build": 1,
+  "singleInstance": true,
   "theme": {
     "cssVars": {
       "theme": {

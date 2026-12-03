@@ -1,7 +1,8 @@
 import type { InputRef } from "nsh";
-import { keymap, mount, View } from "nsh";
+import { cleanup, keymap, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { Application, Window } from "nsh/desktop";
+import { FileSystem } from "explorer-fs";
 import { AddressBar } from "./src/components/AddressBar";
 import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
@@ -37,6 +38,7 @@ import {
   isSettingsView,
   isVirtualView,
   launcherOpen,
+  navigateAndSelect,
   openEntry,
   openNewFolderDialog,
   openNewTab,
@@ -62,11 +64,47 @@ import {
   toggleDualPane,
   toggleLauncher,
   toggleQuickLook,
+  windowBackdrop,
 } from "./src/store";
+
+function resolveLaunchTarget(rawArg: string, cwd: string): string {
+  const trimmed = rawArg.trim().replace(/^"(.*)"$/, "$1");
+  if (!trimmed) return "";
+  if (/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed)) return trimmed;
+  if (!cwd) return trimmed;
+  return `${cwd.replace(/[\\/]+$/, "")}\\${trimmed}`;
+}
 
 function App() {
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
+
+  const stopReopen = Application.on("reopen", () => {
+    Window.get("main")?.focus();
+  });
+
+  const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
+    Window.get("main")?.focus();
+    const rawTarget = args.find((arg) => arg.trim().length > 0 && !arg.startsWith("-"));
+    if (!rawTarget) return;
+    const candidate = resolveLaunchTarget(rawTarget, cwd);
+    if (!candidate) return;
+    void FileSystem.inspectProperties(candidate)
+      .then((info) => {
+        if (info.isDir) {
+          openNewTab(info.path);
+        } else if (info.parentPath) {
+          openNewTab(info.parentPath);
+          navigateAndSelect(info.parentPath, info.path);
+        }
+      })
+      .catch(() => {});
+  });
+
+  cleanup(() => {
+    stopReopen();
+    stopSecondInstance();
+  });
 
   keymap.bind({
     "alt+left": () => goBack(),
@@ -158,8 +196,10 @@ function App() {
     { when: "notEditing", forFocus: true, overFocused: true },
   );
 
+  const hasBackdrop = () => windowBackdrop() !== "none";
+
   return (
-    <View class="flex-1 bg-background">
+    <View class={hasBackdrop() ? "flex-1 bg-background/65" : "flex-1 bg-background"}>
       {/* Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab */}
       <TopTabTitleBar />
 
@@ -191,7 +231,7 @@ function App() {
         </ResizablePanel>
 
         <ResizablePanel minSize={420}>
-          <View class="flex-1 min-w-0 bg-card">
+          <View class={hasBackdrop() ? "flex-1 min-w-0 bg-card/90" : "flex-1 min-w-0 bg-card"}>
             <If
               when={isSettingsView(currentPath())}
               else={
@@ -252,7 +292,10 @@ mount(() => (
     id="main"
     title="VeloFiles"
     titleBar={{ style: "hidden", height: 40 }}
+    defaultSize={{ width: 1220, height: 780 }}
     minSize={{ width: 820, height: 520 }}
+    restoreBounds
+    backdrop={windowBackdrop()}
   >
     <App />
   </Window>

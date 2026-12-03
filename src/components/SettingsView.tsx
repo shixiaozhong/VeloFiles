@@ -26,6 +26,7 @@ import {
   setSortDirection,
   setThemePreference,
   setViewMode,
+  setWindowBackdrop,
   showHidden,
   sortDir,
   sortKey,
@@ -34,10 +35,12 @@ import {
   toggleShowHidden,
   uninstallIndexService,
   viewMode,
+  windowBackdrop,
   type GlobalHotkeyCombo,
   type IconStyle,
   type ThemePreference,
   type ViewMode,
+  type WindowBackdropPreference,
 } from "../store";
 import {
   ACCENT_PRESETS,
@@ -114,6 +117,12 @@ const HOTKEY_OPTIONS: { id: GlobalHotkeyCombo; label: string }[] = [
   { id: "ctrl+shift+space", label: "Ctrl+Shift+Space" },
   { id: "ctrl+alt+space", label: "Ctrl+Alt+Space" },
   { id: "alt+q", label: "Alt+Q" },
+];
+
+const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: string; a11y: string }[] = [
+  { id: "window", label: "Mica", a11y: "Mica window material" },
+  { id: "sidebar", label: "Mica Alt", a11y: "Mica Alt window material" },
+  { id: "none", label: "Solid", a11y: "Solid window material" },
 ];
 
 const SHORTCUT_ROWS: { keys: string; action: string }[] = [
@@ -209,6 +218,7 @@ export function SettingsView() {
   const anyVisibleCard = () =>
     showCard("appearance", "appearance theme dark light gray color mode") ||
     showCard("appearance", "accent color swatch blue purple green orange rose slate") ||
+    showCard("appearance", "window material backdrop mica translucent solid") ||
     showCard("appearance", "file icons lucide windows system native") ||
     showCard("files", "show hidden items dotfiles system folders") ||
     showCard("files", "default view mode details grid columns miller sorting") ||
@@ -390,6 +400,26 @@ export function SettingsView() {
                         </BaseButton>
                       );
                     }}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
+            <If when={showCard("appearance", "window material backdrop mica translucent solid")}>
+              <SettingCard
+                title="Window material"
+                description="Blend desktop wallpaper softly through the title bar and sidebar on Windows 11."
+              >
+                <View class="flex-row gap-2">
+                  <Each of={BACKDROP_OPTIONS} key={(opt) => opt.id}>
+                    {(opt) => (
+                      <OptionChip
+                        label={opt().label}
+                        a11y={opt().a11y}
+                        selected={windowBackdrop() === opt().id}
+                        onPress={() => setWindowBackdrop(opt().id)}
+                      />
+                    )}
                   </Each>
                 </View>
               </SettingCard>
