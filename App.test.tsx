@@ -706,9 +706,18 @@ test("analyzes folder disk space in a DiskTree tab, drills into subfolders, and 
     await app.press(`label:DiskTree · ${rootName}`);
     await app.waitFor("label:App.tsx");
 
-    // Step back up to root, then switch to Largest files tab -> App.tsx must lead
-    await app.press("label:Up to parent scanned folder");
+    // Verify DiskTree keyboard shortcuts: Backspace / Alt+Up return to parent folder, F5 rescans
+    await app.keyboard.press("backspace");
     await app.waitFor("label:Drill into beta");
+    await app.press("label:Drill into alpha");
+    await app.waitFor("label:App.tsx");
+    await app.keyboard.press("alt+up");
+    await app.waitFor("label:Drill into beta");
+    await app.keyboard.press("f5");
+    await app.waitFor("label:Drill into alpha");
+    await app.waitFor("label:Drill into beta");
+
+    // Switch to Largest files tab -> App.tsx must lead
     await app.press("label:DiskTree Largest files tab");
     await app.waitFor("label:App.tsx");
 

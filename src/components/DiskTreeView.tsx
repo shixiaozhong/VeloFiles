@@ -4,6 +4,7 @@ import {
   cleanup,
   computed,
   effect,
+  keymap,
   List,
   type ListRef,
   Scroll,
@@ -26,6 +27,7 @@ import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { formatBytes } from "../format";
 import {
+  activeDialog,
   closeDiskTree,
   copyPathsToClipboard,
   diskTreeApparentSize,
@@ -35,8 +37,11 @@ import {
   diskTreeSort,
   diskTreeWorkerPreset,
   getDiskTreeSession,
+  launcherOpen,
   openInTerminal,
   openNewTab,
+  propertiesEntry,
+  quickLookEntry,
   releaseDiskTreeSession,
   resolveDiskTreeWorkers,
   revealPathInExplorer,
@@ -190,6 +195,24 @@ function itemIcon(isDir: boolean, category: string): IconName {
   }
 }
 
+function DiskTreeKeymap(props: {
+  onGoParent: () => void;
+  onRescan: () => void;
+  onOpenTerminal: () => void;
+}) {
+  keymap.bind(
+    {
+      backspace: () => props.onGoParent(),
+      "alt+up": () => props.onGoParent(),
+      f5: () => props.onRescan(),
+      "mod+r": () => props.onRescan(),
+      "mod+`": () => props.onOpenTerminal(),
+    },
+    { when: "notEditing", overFocused: true },
+  );
+  return null;
+}
+
 export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const cpuCount = DiskTree.cpuCount();
   let activeTabKey: string | null = null;
@@ -206,6 +229,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const nodeView = signal<DiskNodeView | null>(null);
   const listTab = signal<"items" | "largest">("items");
   const hoveredIndex = signal<number | null>(null);
+  const contextRow = signal<EnrichedTreemapItem | null>(null);
   const statusMsg = signal<string | null>(null);
   const busyTrash = signal(false);
 
@@ -245,6 +269,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         focusedPath.set(view.path);
         nodeView.set(view);
         hoveredIndex.set(null);
+        contextRow.set(null);
       });
       itemsListRef?.scrollToOffset({ offset: 0, animated: false });
       largestListRef?.scrollToOffset({ offset: 0, animated: false });
@@ -296,6 +321,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       nodeView.set(null);
       focusedPath.set(root);
       hoveredIndex.set(null);
+      contextRow.set(null);
       statusMsg.set(null);
     });
     try {
@@ -417,6 +443,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     activeTabKey = null;
     nodeView.set(null);
     progress.set(null);
+    contextRow.set(null);
   });
 
   const drillTo = (targetPath: string) => {
@@ -545,6 +572,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   };
 
   const canStepUp = () => (nodeView()?.breadcrumbs.length ?? 0) > 1;
+  const canUseDiskTreeKeys = () =>
+    !activeDialog() && !launcherOpen() && !quickLookEntry() && !propertiesEntry();
   const maxChildWeight = () => {
     const list = nodeView()?.children ?? [];
     const isFiles = diskTreeMetric() === "files";
@@ -571,6 +600,13 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
 
   return (
     <View testID="disk-tree-view" class="flex-1 min-h-0 bg-card">
+      <If when={canUseDiskTreeKeys()}>
+        <DiskTreeKeymap
+          onGoParent={goParentNode}
+          onRescan={triggerRescan}
+          onOpenTerminal={() => openInTerminal(focusedPath())}
+        />
+      </If>
       {/* Top Header & Breadcrumbs */}
       <View class="h-11 shrink-0 flex-row items-center justify-between gap-2 border-b border-border bg-card px-3">
         <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
@@ -579,6 +615,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             size="xs"
             accessibilityLabel="Up to parent scanned folder"
             tooltip="Parent folder"
+            shortcut="Backspace"
             disabled={!canStepUp()}
             onPress={goParentNode}
           />
@@ -642,6 +679,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             icon="refresh-cw"
             variant="outline"
             size="xs"
+            tooltip="Rescan folder"
+            shortcut="F5"
             onPress={triggerRescan}
           />
           <Button
@@ -1103,75 +1142,193 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 >
                   <Each of={[treemapTreeKey()]} key={(k) => k}>
                     {() => (
-                      <Plot
-                        data={treemapRows()}
-                        colorScale={{
-                          type: "ordinal",
-                          domain: PALETTE_DOMAIN,
-                          range: PALETTE_RANGE,
+                      <ContextMenu
+                        class="flex-1 min-h-0"
+                        onOpenChange={(open) => {
+                          if (open) contextRow.set(hoveredRow());
                         }}
-                        accessibilityLabel={`Disk usage treemap for ${focusedPath()}`}
-                        onHoverChange={({ index }) => hoveredIndex.set(index)}
-                        onMouseUp={(e) => {
-                          if (e.button === "left") {
-                            const row = hoveredRow();
-                            if (row?.drillPath) drillTo(row.drillPath);
-                          }
-                        }}
-                        tooltipPlacement="pointer"
-                        tooltipOffset={8}
-                        tooltipContent={
-                          <If when={hoveredRow()}>
-                            {(row) => (
-                              <View class="max-w-72 gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-md">
-                                <Text class="truncate text-xs font-semibold text-popover-foreground">
-                                  {row().name}
-                                </Text>
-                                <If when={row().parentName}>
-                                  <Text class="truncate text-[11px] text-muted-foreground">
-                                    in {row().parentName}
-                                  </Text>
-                                </If>
-                                <Text class="text-xs text-muted-foreground tabular-nums">
-                                  {formatBytes(row().totalBytes)} ·{" "}
-                                  {row().fileCount.toLocaleString()} files ·{" "}
-                                  {formatRelativeAge(row().modifiedSecs, Math.floor(Date.now() / 1000))}
-                                </Text>
-                                <If when={row().drillPath}>
-                                  <Text class="text-[11px] text-primary">
-                                    Click to open {row().isDir ? row().name : row().parentName || row().name}
-                                  </Text>
-                                </If>
-                              </View>
-                            )}
-                          </If>
+                        trigger={
+                          <Plot
+                            data={treemapRows()}
+                            colorScale={{
+                              type: "ordinal",
+                              domain: PALETTE_DOMAIN,
+                              range: PALETTE_RANGE,
+                            }}
+                            accessibilityLabel={`Disk usage treemap for ${focusedPath()}`}
+                            onHoverChange={({ index }) => hoveredIndex.set(index)}
+                            onMouseUp={(e) => {
+                              if (e.button === "left") {
+                                const row = hoveredRow();
+                                if (row?.drillPath) drillTo(row.drillPath);
+                              }
+                            }}
+                            tooltipPlacement="pointer"
+                            tooltipOffset={8}
+                            tooltipContent={
+                              <If when={hoveredRow()}>
+                                {(row) => (
+                                  <View class="max-w-72 gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-md">
+                                    <Text class="truncate text-xs font-semibold text-popover-foreground">
+                                      {row().name}
+                                    </Text>
+                                    <If when={row().parentName}>
+                                      <Text class="truncate text-[11px] text-muted-foreground">
+                                        in {row().parentName}
+                                      </Text>
+                                    </If>
+                                    <Text class="text-xs text-muted-foreground tabular-nums">
+                                      {formatBytes(row().totalBytes)} ·{" "}
+                                      {row().fileCount.toLocaleString()} files ·{" "}
+                                      {formatRelativeAge(row().modifiedSecs, Math.floor(Date.now() / 1000))}
+                                    </Text>
+                                    <If when={row().drillPath}>
+                                      <Text class="text-[11px] text-primary">
+                                        Click to open {row().isDir ? row().name : row().parentName || row().name}
+                                      </Text>
+                                    </If>
+                                  </View>
+                                )}
+                              </If>
+                            }
+                            class="flex-1 min-h-0 rounded-lg border border-border bg-card/40"
+                          >
+                            <Treemap
+                              id="id"
+                              parent="parent"
+                              value="value"
+                              color="colorKey"
+                              label="name"
+                              valueLabel={(_d, v) =>
+                                diskTreeMetric() === "files"
+                                  ? `${Math.round(v).toLocaleString()} files`
+                                  : formatBytes(v)
+                              }
+                              groupLabel="groupHeader"
+                              paddingInner={diskTreeDepth() >= 3 ? [5, 3, 1] : [5, 2]}
+                              paddingOuter={diskTreeDepth() >= 3 ? [4, 3, 1] : [4, 2]}
+                              paddingTop={diskTreeDepth() >= 3 ? [22, 22, 0] : [22, 0]}
+                              cornerRadii={4}
+                              inactiveOpacity={0.38}
+                              groupClass="fill-muted/85 stroke-border"
+                              labelClass="p-1.5 text-xs font-medium text-foreground data-dark:text-white"
+                              valueLabelClass="text-[11px] opacity-80"
+                              groupLabelClass="px-2 py-0.5 text-xs font-semibold text-foreground"
+                              hoverClass="rounded-sm outline-2 outline-foreground"
+                            />
+                          </Plot>
                         }
-                        class="flex-1 min-h-0 rounded-lg border border-border bg-card/40"
                       >
-                        <Treemap
-                          id="id"
-                          parent="parent"
-                          value="value"
-                          color="colorKey"
-                          label="name"
-                          valueLabel={(_d, v) =>
-                            diskTreeMetric() === "files"
-                              ? `${Math.round(v).toLocaleString()} files`
-                              : formatBytes(v)
+                        <If
+                          when={contextRow()}
+                          else={
+                            <>
+                              <If when={canStepUp()}>
+                                <MenuItem
+                                  label="Up to parent folder"
+                                  icon="arrow-up"
+                                  shortcut="Backspace"
+                                  onSelect={goParentNode}
+                                />
+                              </If>
+                              <MenuItem
+                                label="Open folder in VeloFiles"
+                                icon="external-link"
+                                onSelect={() => openNewTab(focusedPath())}
+                              />
+                              <MenuItem
+                                label="Open folder in Terminal"
+                                icon="terminal"
+                                shortcut="Ctrl+`"
+                                onSelect={() => openInTerminal(focusedPath())}
+                              />
+                              <MenuItem
+                                label="Copy folder path"
+                                icon="copy"
+                                onSelect={() => void copyPathsToClipboard([focusedPath()])}
+                              />
+                              <MenuSeparator />
+                              <MenuItem
+                                label="Rescan"
+                                icon="refresh-cw"
+                                shortcut="F5"
+                                onSelect={triggerRescan}
+                              />
+                            </>
                           }
-                          groupLabel="groupHeader"
-                          paddingInner={diskTreeDepth() >= 3 ? [5, 3, 1] : [5, 2]}
-                          paddingOuter={diskTreeDepth() >= 3 ? [4, 3, 1] : [4, 2]}
-                          paddingTop={diskTreeDepth() >= 3 ? [22, 22, 0] : [22, 0]}
-                          cornerRadii={4}
-                          inactiveOpacity={0.38}
-                          groupClass="fill-muted/85 stroke-border"
-                          labelClass="p-1.5 text-xs font-medium text-foreground data-dark:text-white"
-                          valueLabelClass="text-[11px] opacity-80"
-                          groupLabelClass="px-2 py-0.5 text-xs font-semibold text-foreground"
-                          hoverClass="rounded-sm outline-2 outline-foreground"
-                        />
-                      </Plot>
+                        >
+                          {(row) => (
+                            <If
+                              when={!row().isOther}
+                              else={
+                                <>
+                                  <If when={row().drillPath}>
+                                    <MenuItem
+                                      label={`Drill into “${row().parentName || "folder"}”`}
+                                      icon="folder-open"
+                                      onSelect={() => drillTo(row().drillPath)}
+                                    />
+                                  </If>
+                                  <MenuItem
+                                    label="Open folder in VeloFiles"
+                                    icon="external-link"
+                                    onSelect={() => openNewTab(row().path || focusedPath())}
+                                  />
+                                  <MenuItem
+                                    label="Open folder in Terminal"
+                                    icon="terminal"
+                                    onSelect={() => openInTerminal(row().path || focusedPath())}
+                                  />
+                                  <MenuItem
+                                    label="Rescan"
+                                    icon="refresh-cw"
+                                    shortcut="F5"
+                                    onSelect={triggerRescan}
+                                  />
+                                </>
+                              }
+                            >
+                              <>
+                                <If when={row().drillPath}>
+                                  <MenuItem
+                                    label={`Drill into “${row().isDir ? row().name : row().parentName || "folder"}”`}
+                                    icon="folder-open"
+                                    onSelect={() => drillTo(row().drillPath)}
+                                  />
+                                </If>
+                                <MenuItem
+                                  label="Reveal in VeloFiles"
+                                  icon="external-link"
+                                  onSelect={() => void revealPathInExplorer(row().path)}
+                                />
+                                <MenuItem
+                                  label="Open in Terminal"
+                                  icon="terminal"
+                                  onSelect={() =>
+                                    openInTerminal(
+                                      row().isDir
+                                        ? row().path
+                                        : (FileSystem.parentDir(row().path) ?? focusedPath()),
+                                    )
+                                  }
+                                />
+                                <MenuItem
+                                  label="Copy path"
+                                  icon="copy"
+                                  onSelect={() => void copyPathsToClipboard([row().path])}
+                                />
+                                <MenuSeparator />
+                                <MenuItem
+                                  label="Move to Recycle Bin"
+                                  icon="trash-2"
+                                  destructive
+                                  onSelect={() => trashFromAnalyzer(row().path, row().name)}
+                                />
+                              </>
+                            </If>
+                          )}
+                        </If>
+                      </ContextMenu>
                     )}
                   </Each>
                 </If>

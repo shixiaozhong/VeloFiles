@@ -39,12 +39,14 @@ export function Menu(props: {
 export function ContextMenu(props: {
   trigger: JSX.Element;
   disabled?: boolean;
+  onOpenChange?: (open: boolean) => void;
   class?: string;
   children?: JSX.Element;
 }) {
   return (
     <BaseContextMenu
       disabled={props.disabled}
+      onOpenChange={(e) => props.onOpenChange?.(e.open)}
       offset={4}
       class={props.class}
       popupClass={MOTION_CLASSES.popupSurface}
