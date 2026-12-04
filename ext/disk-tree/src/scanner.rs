@@ -9,7 +9,7 @@ use std::time::{Instant, UNIX_EPOCH};
 use crate::tree::{DiskArena, classify_category};
 use crate::types::{DiskNodeView, ScanProgress};
 
-const MAX_RETAINED_SCANS: usize = 8;
+const MAX_RETAINED_SCANS: usize = 6;
 
 /// Returns the logical CPU core count on the host machine.
 pub fn cpu_count() -> u32 {
@@ -18,11 +18,22 @@ pub fn cpu_count() -> u32 {
         .unwrap_or(4)
 }
 
+#[cfg(windows)]
+fn compact_process_heap() {
+    unsafe {
+        let heap = GetProcessHeap();
+        if !heap.is_null() {
+            let _ = HeapCompact(heap, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn compact_process_heap() {}
+
 struct ScannedEntry {
     name: String,
-    path_str: String,
-    path_buf: PathBuf,
-    is_dir: bool,
+    path_buf: Option<PathBuf>,
     size: u64,
     category: &'static str,
     modified_secs: u64,
@@ -106,6 +117,8 @@ fn file_modified_secs(meta: &fs::Metadata) -> u64 {
 unsafe extern "system" {
     fn GetCompressedFileSizeW(lpFileName: *const u16, lpFileSizeHigh: *mut u32) -> u32;
     fn GetLastError() -> u32;
+    fn GetProcessHeap() -> *mut std::ffi::c_void;
+    fn HeapCompact(h_heap: *mut std::ffi::c_void, dw_flags: u32) -> usize;
 }
 
 fn measure_file_size(path: &Path, meta: &fs::Metadata, apparent_size: bool) -> u64 {
@@ -189,14 +202,11 @@ fn read_directory_entries(
             continue;
         }
         let modified_secs = file_modified_secs(&meta);
-        let path_str = child_path.to_string_lossy().into_owned();
         if meta.is_dir() {
             job.scanned_dirs.fetch_add(1, Ordering::Relaxed);
             entries.push(ScannedEntry {
                 name,
-                path_str,
-                path_buf: child_path,
-                is_dir: true,
+                path_buf: Some(child_path),
                 size: 0,
                 category: "folder",
                 modified_secs,
@@ -213,9 +223,7 @@ fn read_directory_entries(
             job.scanned_bytes.fetch_add(size, Ordering::Relaxed);
             entries.push(ScannedEntry {
                 name,
-                path_str,
-                path_buf: child_path,
-                is_dir: false,
+                path_buf: None,
                 size,
                 category,
                 modified_secs,
@@ -227,10 +235,14 @@ fn read_directory_entries(
 }
 
 fn finish_job(job: &ScanJob, lifecycle: ScanLifecycle, arena: Option<DiskArena>) {
-    if let Some(a) = arena
-        && let Ok(mut guard) = job.arena.lock()
-    {
-        *guard = Some(a);
+    if !job.cancel.load(Ordering::Acquire) {
+        if let Some(a) = arena
+            && let Ok(mut guard) = job.arena.lock()
+        {
+            *guard = Some(a);
+        }
+    } else if let Ok(mut guard) = job.arena.lock() {
+        *guard = None;
     }
     if let Ok(mut ms) = job.finished_ms.lock()
         && ms.is_none()
@@ -332,17 +344,17 @@ fn run_scan_worker(
                     && let Ok(mut arena) = a_lock.lock()
                 {
                     for item in entries {
+                        let is_dir = item.path_buf.is_some();
                         let node_id = arena.add_node(
                             dir_id,
-                            item.name,
-                            item.path_str,
-                            item.is_dir,
+                            &item.name,
+                            is_dir,
                             item.size,
                             item.category,
                             item.modified_secs,
                         );
-                        if item.is_dir {
-                            subdirs.push((node_id, item.path_buf));
+                        if let Some(pb) = item.path_buf {
+                            subdirs.push((node_id, pb));
                         }
                     }
                 }
@@ -369,7 +381,12 @@ fn run_scan_worker(
     }
 
     if job.cancel.load(Ordering::Acquire) {
+        if let Ok(mut arena) = arena_lock.lock() {
+            *arena = DiskArena::new("");
+        }
+        drop(arena_lock);
         finish_job(&job, ScanLifecycle::Cancelled, None);
+        compact_process_heap();
         return;
     }
 
@@ -381,10 +398,12 @@ fn run_scan_worker(
         );
         return;
     };
-    let mut completed = std::mem::replace(&mut *arena, DiskArena::new(&job.root_path));
+    let mut completed = std::mem::replace(&mut *arena, DiskArena::new(""));
     drop(arena);
+    drop(arena_lock);
     completed.finalize();
     finish_job(&job, ScanLifecycle::Done, Some(completed));
+    compact_process_heap();
 }
 
 fn prune_finished_jobs(map: &mut HashMap<u32, Arc<ScanJob>>) {
@@ -452,23 +471,57 @@ pub fn start_scan(
     Ok(scan_id)
 }
 
-/// Cancels an active scan job.
+/// Cancels an active scan job and immediately frees any buffered arena memory.
 pub fn cancel_scan(scan_id: u32) {
-    if let Ok(map) = registry().lock()
-        && let Some(job) = map.get(&scan_id)
-    {
+    let job = registry()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&scan_id).cloned());
+    if let Some(job) = job {
         job.cancel.store(true, Ordering::Release);
+        if let Ok(mut guard) = job.arena.lock() {
+            *guard = None;
+        }
+        drop(job);
+        compact_process_heap();
     }
 }
 
-/// Cancels and drops all active or completed scan jobs.
-pub fn cancel_all() {
-    if let Ok(mut map) = registry().lock() {
-        for job in map.values() {
-            job.cancel.store(true, Ordering::Release);
+/// Cancels, removes from registry, and frees all memory for a specific scan job.
+pub fn release_scan(scan_id: u32) {
+    let removed = registry().lock().ok().and_then(|mut map| map.remove(&scan_id));
+    if let Some(job) = removed {
+        job.cancel.store(true, Ordering::Release);
+        if let Ok(mut guard) = job.arena.lock() {
+            *guard = None;
         }
-        map.clear();
+        drop(job);
+        compact_process_heap();
     }
+}
+
+/// Cancels, clears from registry, and frees all active or completed scan jobs.
+pub fn cancel_all() {
+    let jobs: Vec<Arc<ScanJob>> = registry()
+        .lock()
+        .map(|mut map| map.drain().map(|(_, j)| j).collect())
+        .unwrap_or_default();
+    if jobs.is_empty() {
+        return;
+    }
+    for job in &jobs {
+        job.cancel.store(true, Ordering::Release);
+        if let Ok(mut guard) = job.arena.lock() {
+            *guard = None;
+        }
+    }
+    drop(jobs);
+    compact_process_heap();
+}
+
+#[cfg(test)]
+pub fn active_scan_count() -> usize {
+    registry().lock().map(|m| m.len()).unwrap_or(0)
 }
 
 /// Polls current progress and totals for a scan job.

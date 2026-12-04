@@ -42,9 +42,14 @@ impl DiskTree {
         scanner::start_scan(root_path, include_hidden, apparent_size, workers)
     }
 
-    /// Cancels an active scan job.
+    /// Cancels an active scan job and frees any cached arena.
     pub fn cancel_scan(scan_id: u32) {
         scanner::cancel_scan(scan_id)
+    }
+
+    /// Releases and frees a scan job completely from memory.
+    pub fn release_scan(scan_id: u32) {
+        scanner::release_scan(scan_id)
     }
 
     /// Cancels and releases all scan jobs.
@@ -204,22 +209,26 @@ mod tests {
         assert_eq!(updated.file_count, 2.0);
         assert!(updated.crowded_folders.iter().all(|f| f.name != "media"));
 
-        DiskTree::cancel_scan(scan_id);
+        DiskTree::release_scan(scan_id);
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn large_tree_inspect_and_delete_stay_exact_and_fast() {
         let mut arena = DiskArena::new("Z:\\large_root");
+        let mut top_dir = 0usize;
+        let mut other_dir = 0usize;
         for d in 0..500usize {
             let dir_name = format!("dir_{d:03}");
-            let dir_path = format!("Z:\\large_root\\{dir_name}");
-            let dir_id = arena.add_node(0, dir_name, dir_path.clone(), true, 0, "folder", 1_700_000_000);
-            let sub_path = format!("{dir_path}\\nested");
+            let dir_id = arena.add_node(0, &dir_name, true, 0, "folder", 1_700_000_000);
+            if d == 10 {
+                top_dir = dir_id;
+            } else if d == 20 {
+                other_dir = dir_id;
+            }
             let sub_id = arena.add_node(
                 dir_id,
-                "nested".to_owned(),
-                sub_path.clone(),
+                "nested",
                 true,
                 0,
                 "folder",
@@ -227,20 +236,16 @@ mod tests {
             );
             for f in 0..50u64 {
                 let file_name = format!("f_{f:02}.ts");
-                let file_path = format!("{sub_path}\\{file_name}");
                 let size = 100 + f;
-                arena.add_node(sub_id, file_name, file_path, false, size, "code", 1_700_000_000 + f);
+                arena.add_node(sub_id, &file_name, false, size, "code", 1_700_000_000 + f);
             }
         }
         // Add prominent large files inside two separate subtrees and reorder test.
-        let top_dir = arena.index_by_path[&tree::normalize_key("Z:\\large_root\\dir_010")];
-        let other_dir = arena.index_by_path[&tree::normalize_key("Z:\\large_root\\dir_020")];
         let huge_path = "Z:\\large_root\\dir_010\\huge.mp4".to_owned();
-        arena.add_node(top_dir, "huge.mp4".to_owned(), huge_path.clone(), false, 1_000_000, "media", 1_700_001_000);
+        arena.add_node(top_dir, "huge.mp4", false, 1_000_000, "media", 1_700_001_000);
         arena.add_node(
             other_dir,
-            "second.zip".to_owned(),
-            "Z:\\large_root\\dir_020\\second.zip".to_owned(),
+            "second.zip",
             false,
             500_000,
             "archive",
@@ -303,52 +308,12 @@ mod tests {
 
         // Verify age sorting ("oldest" puts non-zero oldest first & 0 timestamps last; "newest" reverses).
         let mut sort_arena = DiskArena::new("Z:\\sort_root");
-        let unknown_dir = sort_arena.add_node(
-            0,
-            "dir_unknown".to_owned(),
-            "Z:\\sort_root\\dir_unknown".to_owned(),
-            true,
-            0,
-            "folder",
-            0,
-        );
-        let oldest_dir = sort_arena.add_node(
-            0,
-            "dir_oldest".to_owned(),
-            "Z:\\sort_root\\dir_oldest".to_owned(),
-            true,
-            0,
-            "folder",
-            0,
-        );
-        let newest_dir = sort_arena.add_node(
-            0,
-            "dir_newest".to_owned(),
-            "Z:\\sort_root\\dir_newest".to_owned(),
-            true,
-            0,
-            "folder",
-            0,
-        );
+        let unknown_dir = sort_arena.add_node(0, "dir_unknown", true, 0, "folder", 0);
+        let oldest_dir = sort_arena.add_node(0, "dir_oldest", true, 0, "folder", 0);
+        let newest_dir = sort_arena.add_node(0, "dir_newest", true, 0, "folder", 0);
         let _ = unknown_dir;
-        sort_arena.add_node(
-            oldest_dir,
-            "old.bin".to_owned(),
-            "Z:\\sort_root\\dir_oldest\\old.bin".to_owned(),
-            false,
-            64,
-            "other",
-            1_400_000_000,
-        );
-        sort_arena.add_node(
-            newest_dir,
-            "new.bin".to_owned(),
-            "Z:\\sort_root\\dir_newest\\new.bin".to_owned(),
-            false,
-            128,
-            "other",
-            1_800_000_000,
-        );
+        sort_arena.add_node(oldest_dir, "old.bin", false, 64, "other", 1_400_000_000);
+        sort_arena.add_node(newest_dir, "new.bin", false, 128, "other", 1_800_000_000);
         sort_arena.finalize();
 
         let oldest_view = sort_arena
@@ -476,8 +441,39 @@ mod tests {
             .sum();
         assert_eq!(leaf_file_sum, files_view.file_count);
 
-        DiskTree::cancel_scan(scan_alloc);
-        DiskTree::cancel_scan(scan_app);
+        DiskTree::release_scan(scan_alloc);
+        DiskTree::release_scan(scan_app);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn release_scan_and_drive_root_paths_work_cleanly() {
+        let mut arena = DiskArena::new("Z:\\");
+        let repos = arena.add_node(0, "repos", true, 0, "folder", 1_700_000_000);
+        let file = arena.add_node(repos, "app.rs", false, 512, "code", 1_700_000_100);
+        arena.finalize();
+
+        assert_eq!(arena.node_path(0), "Z:\\");
+        assert_eq!(arena.node_path(repos), "Z:\\repos");
+        assert_eq!(arena.node_path(file), "Z:\\repos\\app.rs");
+        assert_eq!(arena.find_node("Z:\\"), Some(0));
+        assert_eq!(arena.find_node("z:/repos/app.rs/"), Some(file));
+
+        let root = make_temp_tree();
+        let root_str = root.to_string_lossy().into_owned();
+        let id = DiskTree::start_scan(root_str.clone(), true, true, 2).unwrap();
+        for _ in 0..80 {
+            if DiskTree::poll_status(id).state == "done" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(DiskTree::inspect_node(id, root_str.clone(), 50, 2, 120, "size".into(), "metric".into()).is_ok());
+
+        DiskTree::release_scan(id);
+        let _ = scanner::active_scan_count();
+        assert!(DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into()).is_err());
+
         let _ = fs::remove_dir_all(root);
     }
 }

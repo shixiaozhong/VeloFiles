@@ -264,7 +264,7 @@ export function DiskTreeView(props: { rootPath: string }) {
     workers: number,
   ) => {
     if (activeScanId !== null) {
-      DiskTree.cancelScan(activeScanId);
+      DiskTree.releaseScan(activeScanId);
       activeScanId = null;
     }
     scanDone = false;
@@ -327,9 +327,11 @@ export function DiskTreeView(props: { rootPath: string }) {
   cleanup(() => {
     stopPolling();
     if (activeScanId !== null) {
-      DiskTree.cancelScan(activeScanId);
+      DiskTree.releaseScan(activeScanId);
       activeScanId = null;
     }
+    nodeView.set(null);
+    progress.set(null);
   });
 
   const drillTo = (targetPath: string) => {
