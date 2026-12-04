@@ -1,9 +1,64 @@
+use std::borrow::Cow;
 use std::collections::BinaryHeap;
 use std::path::Path;
 
 use crate::types::{
-    CategoryBreakdown, DiskBreadcrumb, DiskChildItem, DiskNodeView, LargestFileItem, TreemapItem,
+    CategoryBreakdown, CrowdedFolderItem, DiskBreadcrumb, DiskChildItem, DiskNodeView,
+    LargestFileItem, TreemapItem,
 };
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum InspectMetric {
+    Size,
+    Files,
+}
+
+impl InspectMetric {
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "files" => Self::Files,
+            _ => Self::Size,
+        }
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum InspectSort {
+    Metric,
+    Oldest,
+    Newest,
+}
+
+impl InspectSort {
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "oldest" => Self::Oldest,
+            "newest" => Self::Newest,
+            _ => Self::Metric,
+        }
+    }
+}
+
+fn node_weight(n: &ArenaNode, metric: InspectMetric) -> u64 {
+    match metric {
+        InspectMetric::Files => n.file_count,
+        InspectMetric::Size => n.total_size,
+    }
+}
+
+fn rank_top_ids(
+    children: &[usize],
+    limit: usize,
+    cmp: impl Fn(&usize, &usize) -> std::cmp::Ordering,
+) -> Vec<usize> {
+    let mut indices = children.to_vec();
+    if indices.len() > limit && limit > 0 {
+        indices.select_nth_unstable_by(limit, &cmp);
+        indices.truncate(limit);
+    }
+    indices.sort_by(cmp);
+    indices
+}
 
 const CATEGORY_COUNT: usize = 6;
 const CATEGORY_KEYS: [&str; CATEGORY_COUNT] =
@@ -28,7 +83,10 @@ pub struct ArenaNode {
     pub own_size: u64,
     pub total_size: u64,
     pub max_file_size: u64,
+    pub modified_secs: u64,
     pub file_count: u64,
+    pub direct_files: u64,
+    pub max_direct_files: u64,
     pub dir_count: u64,
     pub category: &'static str,
     pub cat_bytes: [u64; CATEGORY_COUNT],
@@ -125,7 +183,10 @@ impl DiskArena {
             own_size: 0,
             total_size: 0,
             max_file_size: 0,
+            modified_secs: 0,
             file_count: 0,
+            direct_files: 0,
+            max_direct_files: 0,
             dir_count: 0,
             category: "folder",
             cat_bytes: [0; CATEGORY_COUNT],
@@ -149,6 +210,7 @@ impl DiskArena {
         is_dir: bool,
         own_size: u64,
         category: &'static str,
+        modified_secs: u64,
     ) -> usize {
         let id = self.nodes.len();
         let key = normalize_key(&path);
@@ -168,7 +230,10 @@ impl DiskArena {
             own_size,
             total_size: if is_dir { 0 } else { own_size },
             max_file_size: if is_dir { 0 } else { own_size },
+            modified_secs,
             file_count: if is_dir { 0 } else { 1 },
+            direct_files: 0,
+            max_direct_files: 0,
             dir_count: 0,
             category: resolved_cat,
             cat_bytes,
@@ -200,8 +265,11 @@ impl DiskArena {
             let child_len = self.nodes[id].children.len();
             let mut sum_bytes = 0u64;
             let mut sum_files = 0u64;
+            let mut direct_files = 0u64;
+            let mut max_child_direct = 0u64;
             let mut sum_dirs = 0u64;
             let mut max_file = 0u64;
+            let mut max_mtime = self.nodes[id].modified_secs;
             let mut cat_bytes = [0u64; CATEGORY_COUNT];
             let mut cat_counts = [0u64; CATEGORY_COUNT];
             for k in 0..child_len {
@@ -213,7 +281,13 @@ impl DiskArena {
                 sum_bytes = sum_bytes.saturating_add(child.total_size);
                 sum_files = sum_files.saturating_add(child.file_count);
                 sum_dirs = sum_dirs.saturating_add(child.dir_count + u64::from(child.is_dir));
+                if child.is_dir {
+                    max_child_direct = max_child_direct.max(child.max_direct_files);
+                } else {
+                    direct_files = direct_files.saturating_add(1);
+                }
                 max_file = max_file.max(child.max_file_size);
+                max_mtime = max_mtime.max(child.modified_secs);
                 for c in 0..CATEGORY_COUNT {
                     cat_bytes[c] = cat_bytes[c].saturating_add(child.cat_bytes[c]);
                     cat_counts[c] = cat_counts[c].saturating_add(child.cat_counts[c]);
@@ -222,8 +296,11 @@ impl DiskArena {
             let node = &mut self.nodes[id];
             node.total_size = sum_bytes;
             node.file_count = sum_files;
+            node.direct_files = direct_files;
+            node.max_direct_files = direct_files.max(max_child_direct);
             node.dir_count = sum_dirs;
             node.max_file_size = max_file;
+            node.modified_secs = max_mtime;
             node.cat_bytes = cat_bytes;
             node.cat_counts = cat_counts;
         }
@@ -260,6 +337,12 @@ impl DiskArena {
         let delta_cat_counts = self.nodes[idx].cat_counts;
         let mut removed_max = self.nodes[idx].max_file_size;
         let parent_opt = self.nodes[idx].parent;
+        let removed_is_file = !self.nodes[idx].is_dir;
+        let mut removed_max_direct = if removed_is_file {
+            parent_opt.map(|p| self.nodes[p].direct_files).unwrap_or(0)
+        } else {
+            self.nodes[idx].max_direct_files
+        };
 
         // Mark subtree removed iteratively.
         let mut stack = vec![idx];
@@ -274,9 +357,13 @@ impl DiskArena {
 
         if let Some(pid) = parent_opt {
             self.nodes[pid].children.retain(|&c| c != idx);
+            if removed_is_file {
+                self.nodes[pid].direct_files = self.nodes[pid].direct_files.saturating_sub(1);
+            }
         }
 
         let mut maybe_recompute_max = removed_max > 0;
+        let mut maybe_recompute_direct = removed_max_direct > 0;
         let mut reposition_child: Option<usize> = None;
         let mut anc = parent_opt;
         while let Some(a) = anc {
@@ -307,6 +394,25 @@ impl DiskArena {
                 }
             } else {
                 maybe_recompute_max = false;
+            }
+
+            if maybe_recompute_direct && self.nodes[a].max_direct_files == removed_max_direct {
+                let child_max = self.nodes[a]
+                    .children
+                    .iter()
+                    .filter(|&&c| !self.nodes[c].removed && self.nodes[c].is_dir)
+                    .map(|&c| self.nodes[c].max_direct_files)
+                    .max()
+                    .unwrap_or(0);
+                let new_max = self.nodes[a].direct_files.max(child_max);
+                if new_max == self.nodes[a].max_direct_files {
+                    maybe_recompute_direct = false;
+                } else {
+                    removed_max_direct = self.nodes[a].max_direct_files;
+                    self.nodes[a].max_direct_files = new_max;
+                }
+            } else {
+                maybe_recompute_direct = false;
             }
 
             if delta_bytes > 0
@@ -343,7 +449,11 @@ impl DiskArena {
         max_children: u32,
         treemap_depth: u32,
         treemap_limit: u32,
+        metric: &str,
+        sort_by: &str,
     ) -> Result<DiskNodeView, String> {
+        let metric_kind = InspectMetric::parse(metric);
+        let sort_kind = InspectSort::parse(sort_by);
         let node_id = if node_path.trim().is_empty() {
             0
         } else {
@@ -358,9 +468,11 @@ impl DiskArena {
             }
         };
 
-        let root_total = self.nodes[0].total_size;
+        let root_node = &self.nodes[0];
+        let root_total = root_node.total_size;
+        let root_weight = node_weight(root_node, metric_kind);
         let node = &self.nodes[node_id];
-        let node_total = node.total_size;
+        let node_weight_val = node_weight(node, metric_kind);
 
         // Build breadcrumbs from root down to `node_id`.
         let mut chain = Vec::new();
@@ -382,15 +494,48 @@ impl DiskArena {
             })
             .collect();
 
-        // Build ranked direct children without scanning/allocating the entire child slice.
+        // Build ranked direct children ordered by the requested sort and metric.
         let total_children_count = u32::try_from(node.children.len()).unwrap_or(u32::MAX);
-        let limit = max_children.clamp(1, 500) as usize;
-        let children = node
-            .children
+        let limit = (max_children.clamp(1, 500) as usize).min(node.children.len());
+        let top_child_ids: Cow<'_, [usize]> = match (sort_kind, metric_kind) {
+            (InspectSort::Metric, InspectMetric::Size) => Cow::Borrowed(&node.children[..limit]),
+            (InspectSort::Metric, InspectMetric::Files) => Cow::Owned(rank_top_ids(
+                &node.children,
+                limit,
+                |&a, &b| {
+                    let na = &self.nodes[a];
+                    let nb = &self.nodes[b];
+                    nb.file_count
+                        .cmp(&na.file_count)
+                        .then_with(|| nb.total_size.cmp(&na.total_size))
+                        .then_with(|| na.name.cmp(&nb.name))
+                },
+            )),
+            (InspectSort::Oldest, _) => Cow::Owned(rank_top_ids(&node.children, limit, |&a, &b| {
+                let na = &self.nodes[a];
+                let nb = &self.nodes[b];
+                // Push entries without a timestamp (`0`) to the end of oldest-first results.
+                (na.modified_secs == 0)
+                    .cmp(&(nb.modified_secs == 0))
+                    .then_with(|| na.modified_secs.cmp(&nb.modified_secs))
+                    .then_with(|| nb.total_size.cmp(&na.total_size))
+                    .then_with(|| na.name.cmp(&nb.name))
+            })),
+            (InspectSort::Newest, _) => Cow::Owned(rank_top_ids(&node.children, limit, |&a, &b| {
+                let na = &self.nodes[a];
+                let nb = &self.nodes[b];
+                nb.modified_secs
+                    .cmp(&na.modified_secs)
+                    .then_with(|| nb.total_size.cmp(&na.total_size))
+                    .then_with(|| na.name.cmp(&nb.name))
+            })),
+        };
+
+        let children = top_child_ids
             .iter()
-            .take(limit)
             .map(|&cid| {
                 let c = &self.nodes[cid];
+                let w = node_weight(c, metric_kind);
                 DiskChildItem {
                     path: c.path.clone(),
                     name: c.name.clone(),
@@ -398,29 +543,32 @@ impl DiskArena {
                     size: c.total_size as f64,
                     file_count: c.file_count as f64,
                     dir_count: c.dir_count as f64,
-                    share_of_parent: if node_total > 0 {
-                        c.total_size as f64 / node_total as f64
+                    share_of_parent: if node_weight_val > 0 {
+                        w as f64 / node_weight_val as f64
                     } else {
                         0.0
                     },
-                    share_of_root: if root_total > 0 {
-                        c.total_size as f64 / root_total as f64
+                    share_of_root: if root_weight > 0 {
+                        w as f64 / root_weight as f64
                     } else {
                         0.0
                     },
                     category: c.category.to_owned(),
+                    modified_secs: c.modified_secs as f64,
                 }
             })
             .collect();
 
         let treemap_nodes = self.build_treemap_nodes(
             node_id,
-            treemap_depth.clamp(1, 2),
+            treemap_depth.clamp(1, 3),
             treemap_limit.clamp(10, 300) as usize,
+            metric_kind,
         );
 
         let categories = self.build_categories(node_id);
         let largest_files = self.collect_largest_files(node_id, 25);
+        let crowded_folders = self.collect_crowded_folders(node_id, 25);
 
         Ok(DiskNodeView {
             scan_id,
@@ -440,7 +588,30 @@ impl DiskArena {
             treemap_nodes,
             categories,
             largest_files,
+            crowded_folders,
         })
+    }
+
+    fn ordered_nonzero_children(&self, parent_id: usize, metric: InspectMetric) -> Cow<'_, [usize]> {
+        let ch = &self.nodes[parent_id].children;
+        if metric != InspectMetric::Files {
+            let len = ch.partition_point(|&cid| self.nodes[cid].total_size > 0);
+            return Cow::Borrowed(&ch[..len]);
+        }
+        let mut items: Vec<usize> = ch
+            .iter()
+            .copied()
+            .filter(|&cid| !self.nodes[cid].removed && self.nodes[cid].file_count > 0)
+            .collect();
+        items.sort_by(|&a, &b| {
+            let na = &self.nodes[a];
+            let nb = &self.nodes[b];
+            nb.file_count
+                .cmp(&na.file_count)
+                .then_with(|| nb.total_size.cmp(&na.total_size))
+                .then_with(|| na.name.cmp(&nb.name))
+        });
+        Cow::Owned(items)
     }
 
     fn build_treemap_nodes(
@@ -448,51 +619,52 @@ impl DiskArena {
         focused_id: usize,
         depth: u32,
         max_rows: usize,
+        metric: InspectMetric,
     ) -> Vec<TreemapItem> {
+        const MAX_TREEMAP_GROUPS: usize = 6;
+        const MAX_SUB_GROUPS: usize = 3;
+
         let focused = &self.nodes[focused_id];
-        let non_zero_len = focused
-            .children
-            .partition_point(|&cid| self.nodes[cid].total_size > 0);
-        if non_zero_len == 0 {
+        let focused_weight = node_weight(focused, metric);
+        let top_children = self.ordered_nonzero_children(focused_id, metric);
+        if top_children.is_empty() || focused_weight == 0 {
             return Vec::new();
         }
 
-        const MAX_TREEMAP_GROUPS: usize = 6;
         let focused_path = &focused.path;
-        let min_group_bytes = ((focused.total_size as u128 * 6).div_ceil(100)) as u64;
-        let top_cap = 18usize.min(non_zero_len);
+        let min_group_weight = ((focused_weight as u128 * 6).div_ceil(100)) as u64;
+        let min_sub_group_weight = ((focused_weight as u128 * 10).div_ceil(100)) as u64;
+        let top_cap = 18usize.min(top_children.len());
         let mut out = Vec::with_capacity(max_rows.min(128));
         let mut expanded_groups = 0usize;
         let mut emitted_top_count = 0usize;
         let mut emitted_top_bytes = 0u64;
         let mut emitted_top_files = 0u64;
 
-        for &cid in &focused.children[..top_cap] {
+        for &cid in &top_children[..top_cap] {
             if out.len() >= max_rows.saturating_sub(2) {
-                // Fold remaining children into the top-level other bucket below.
                 break;
             }
             let child = &self.nodes[cid];
-            if child.removed || child.total_size == 0 {
+            let child_weight = node_weight(child, metric);
+            if child.removed || child_weight == 0 {
                 continue;
             }
             let allow_group = child.is_dir
                 && depth >= 2
                 && expanded_groups < MAX_TREEMAP_GROUPS
-                && child.total_size >= min_group_bytes;
-            let sub_non_zero_len = if allow_group {
-                child
-                    .children
-                    .partition_point(|&gid| self.nodes[gid].total_size > 0)
+                && child_weight >= min_group_weight;
+            let sub_children = if allow_group {
+                self.ordered_nonzero_children(cid, metric)
             } else {
-                0
+                Cow::Borrowed(&[][..])
             };
 
             emitted_top_count += 1;
             emitted_top_bytes = emitted_top_bytes.saturating_add(child.total_size);
             emitted_top_files = emitted_top_files.saturating_add(child.file_count);
 
-            if sub_non_zero_len > 0 && out.len() + 2 <= max_rows {
+            if !sub_children.is_empty() && out.len() + 2 <= max_rows {
                 expanded_groups += 1;
                 out.push(TreemapItem {
                     id: child.path.clone(),
@@ -500,64 +672,166 @@ impl DiskArena {
                     name: child.name.clone(),
                     path: child.path.clone(),
                     drill_path: child.path.clone(),
-                    value: child.total_size as f64,
+                    value: child_weight as f64,
                     total_bytes: child.total_size as f64,
                     is_dir: true,
                     category: "folder".to_owned(),
                     file_count: child.file_count as f64,
                     is_other: false,
+                    modified_secs: child.modified_secs as f64,
                 });
 
-                let max_sub = 8usize.min(sub_non_zero_len);
+                let max_sub = 8usize.min(sub_children.len());
                 let remaining_budget = max_rows.saturating_sub(out.len()).saturating_sub(1);
                 let sub_take = max_sub.min(remaining_budget.max(1));
-                let mut sub_sum = 0u64;
+                let mut sub_bytes_sum = 0u64;
                 let mut sub_files_sum = 0u64;
                 let mut sub_taken = 0usize;
+                let mut expanded_sub_groups = 0usize;
 
-                for &gid in &child.children[..sub_take] {
+                for &gid in &sub_children[..sub_take] {
+                    if out.len() >= max_rows.saturating_sub(2) {
+                        break;
+                    }
                     let grand = &self.nodes[gid];
-                    if grand.removed || grand.total_size == 0 {
+                    let grand_weight = node_weight(grand, metric);
+                    if grand.removed || grand_weight == 0 {
                         continue;
                     }
-                    sub_sum = sub_sum.saturating_add(grand.total_size);
+                    let allow_sub_group = grand.is_dir
+                        && depth >= 3
+                        && expanded_sub_groups < MAX_SUB_GROUPS
+                        && grand_weight >= min_sub_group_weight;
+                    let great_children = if allow_sub_group {
+                        self.ordered_nonzero_children(gid, metric)
+                    } else {
+                        Cow::Borrowed(&[][..])
+                    };
+
+                    sub_bytes_sum = sub_bytes_sum.saturating_add(grand.total_size);
                     sub_files_sum = sub_files_sum.saturating_add(grand.file_count);
                     sub_taken += 1;
-                    out.push(TreemapItem {
-                        id: grand.path.clone(),
-                        parent: child.path.clone(),
-                        name: grand.name.clone(),
-                        path: grand.path.clone(),
-                        drill_path: if grand.is_dir {
-                            grand.path.clone()
-                        } else {
-                            child.path.clone()
-                        },
-                        value: grand.total_size as f64,
-                        total_bytes: grand.total_size as f64,
-                        is_dir: grand.is_dir,
-                        category: grand.category.to_owned(),
-                        file_count: grand.file_count as f64,
-                        is_other: false,
-                    });
+
+                    let rem_for_grand = max_rows.saturating_sub(out.len()).saturating_sub(2);
+                    if !great_children.is_empty() && rem_for_grand >= 2 {
+                        expanded_sub_groups += 1;
+                        out.push(TreemapItem {
+                            id: grand.path.clone(),
+                            parent: child.path.clone(),
+                            name: grand.name.clone(),
+                            path: grand.path.clone(),
+                            drill_path: grand.path.clone(),
+                            value: grand_weight as f64,
+                            total_bytes: grand.total_size as f64,
+                            is_dir: true,
+                            category: "folder".to_owned(),
+                            file_count: grand.file_count as f64,
+                            is_other: false,
+                            modified_secs: grand.modified_secs as f64,
+                        });
+
+                        let great_take = 6usize
+                            .min(great_children.len())
+                            .min(max_rows.saturating_sub(out.len()).saturating_sub(2).max(1));
+                        let mut great_bytes_sum = 0u64;
+                        let mut great_files_sum = 0u64;
+                        let mut great_taken = 0usize;
+
+                        for &ggid in &great_children[..great_take] {
+                            let great = &self.nodes[ggid];
+                            let great_weight = node_weight(great, metric);
+                            if great.removed || great_weight == 0 {
+                                continue;
+                            }
+                            great_bytes_sum = great_bytes_sum.saturating_add(great.total_size);
+                            great_files_sum = great_files_sum.saturating_add(great.file_count);
+                            great_taken += 1;
+                            out.push(TreemapItem {
+                                id: great.path.clone(),
+                                parent: grand.path.clone(),
+                                name: great.name.clone(),
+                                path: great.path.clone(),
+                                drill_path: if great.is_dir {
+                                    great.path.clone()
+                                } else {
+                                    grand.path.clone()
+                                },
+                                value: great_weight as f64,
+                                total_bytes: great.total_size as f64,
+                                is_dir: great.is_dir,
+                                category: great.category.to_owned(),
+                                file_count: great.file_count as f64,
+                                is_other: false,
+                                modified_secs: great.modified_secs as f64,
+                            });
+                        }
+
+                        let great_rem_bytes = grand.total_size.saturating_sub(great_bytes_sum);
+                        let great_rem_files = grand.file_count.saturating_sub(great_files_sum);
+                        let great_rem_weight = match metric {
+                            InspectMetric::Files => great_rem_files,
+                            InspectMetric::Size => great_rem_bytes,
+                        };
+                        let great_rem_count = great_children.len().saturating_sub(great_taken);
+                        if great_rem_weight > 0 && great_rem_count > 0 {
+                            out.push(TreemapItem {
+                                id: format!("{}::__other", grand.path),
+                                parent: grand.path.clone(),
+                                name: format!("Other ({great_rem_count} items)"),
+                                path: grand.path.clone(),
+                                drill_path: grand.path.clone(),
+                                value: great_rem_weight as f64,
+                                total_bytes: great_rem_bytes as f64,
+                                is_dir: true,
+                                category: "other".to_owned(),
+                                file_count: great_rem_files as f64,
+                                is_other: true,
+                                modified_secs: grand.modified_secs as f64,
+                            });
+                        }
+                    } else {
+                        out.push(TreemapItem {
+                            id: grand.path.clone(),
+                            parent: child.path.clone(),
+                            name: grand.name.clone(),
+                            path: grand.path.clone(),
+                            drill_path: if grand.is_dir {
+                                grand.path.clone()
+                            } else {
+                                child.path.clone()
+                            },
+                            value: grand_weight as f64,
+                            total_bytes: grand.total_size as f64,
+                            is_dir: grand.is_dir,
+                            category: grand.category.to_owned(),
+                            file_count: grand.file_count as f64,
+                            is_other: false,
+                            modified_secs: grand.modified_secs as f64,
+                        });
+                    }
                 }
 
-                let rem_bytes = child.total_size.saturating_sub(sub_sum);
-                let rem_count = sub_non_zero_len.saturating_sub(sub_taken);
-                if rem_bytes > 0 && rem_count > 0 {
-                    let other_files = child.file_count.saturating_sub(sub_files_sum);
+                let rem_bytes = child.total_size.saturating_sub(sub_bytes_sum);
+                let rem_files = child.file_count.saturating_sub(sub_files_sum);
+                let rem_weight = match metric {
+                    InspectMetric::Files => rem_files,
+                    InspectMetric::Size => rem_bytes,
+                };
+                let rem_count = sub_children.len().saturating_sub(sub_taken);
+                if rem_weight > 0 && rem_count > 0 {
                     out.push(TreemapItem {
                         id: format!("{}::__other", child.path),
                         parent: child.path.clone(),
                         name: format!("Other ({rem_count} items)"),
                         path: child.path.clone(),
                         drill_path: child.path.clone(),
-                        value: rem_bytes as f64,
+                        value: rem_weight as f64,
                         total_bytes: rem_bytes as f64,
                         is_dir: true,
                         category: "other".to_owned(),
-                        file_count: other_files as f64,
+                        file_count: rem_files as f64,
                         is_other: true,
+                        modified_secs: child.modified_secs as f64,
                     });
                 }
             } else {
@@ -571,33 +845,39 @@ impl DiskArena {
                     } else {
                         String::new()
                     },
-                    value: child.total_size as f64,
+                    value: child_weight as f64,
                     total_bytes: child.total_size as f64,
                     is_dir: child.is_dir,
                     category: child.category.to_owned(),
                     file_count: child.file_count as f64,
                     is_other: false,
+                    modified_secs: child.modified_secs as f64,
                 });
             }
         }
 
         // Summarize any omitted top-level siblings in O(1) using pre-aggregated node totals.
         let omitted_bytes = focused.total_size.saturating_sub(emitted_top_bytes);
-        let omitted_count = non_zero_len.saturating_sub(emitted_top_count);
         let omitted_files = focused.file_count.saturating_sub(emitted_top_files);
-        if omitted_bytes > 0 && omitted_count > 0 {
+        let omitted_weight = match metric {
+            InspectMetric::Files => omitted_files,
+            InspectMetric::Size => omitted_bytes,
+        };
+        let omitted_count = top_children.len().saturating_sub(emitted_top_count);
+        if omitted_weight > 0 && omitted_count > 0 {
             out.push(TreemapItem {
                 id: format!("{focused_path}::__other_root"),
                 parent: String::new(),
                 name: format!("Other ({omitted_count} items)"),
                 path: focused_path.clone(),
                 drill_path: String::new(),
-                value: omitted_bytes as f64,
+                value: omitted_weight as f64,
                 total_bytes: omitted_bytes as f64,
                 is_dir: false,
                 category: "other".to_owned(),
                 file_count: omitted_files as f64,
                 is_other: true,
+                modified_secs: focused.modified_secs as f64,
             });
         }
 
@@ -696,6 +976,74 @@ impl DiskArena {
                     parent_path,
                     size: f.own_size as f64,
                     category: f.category.to_owned(),
+                    modified_secs: f.modified_secs as f64,
+                }
+            })
+            .collect()
+    }
+
+    fn collect_crowded_folders(&self, root_id: usize, limit: usize) -> Vec<CrowdedFolderItem> {
+        let root = &self.nodes[root_id];
+        if root.removed || root.max_direct_files == 0 || limit == 0 {
+            return Vec::new();
+        }
+
+        let mut heap: BinaryHeap<(u64, bool, usize)> = BinaryHeap::with_capacity(64);
+        for &cid in &root.children {
+            let c = &self.nodes[cid];
+            if c.is_dir && !c.removed && c.max_direct_files > 0 {
+                heap.push((c.max_direct_files, false, cid));
+            }
+        }
+
+        let mut top_ids: Vec<usize> = Vec::with_capacity(limit);
+        while top_ids.len() < limit
+            && let Some((_, is_emit, id)) = heap.pop()
+        {
+            if is_emit {
+                top_ids.push(id);
+                continue;
+            }
+            let node = &self.nodes[id];
+            if node.removed {
+                continue;
+            }
+            if node.direct_files > 0 {
+                heap.push((node.direct_files, true, id));
+            }
+            for &cid in &node.children {
+                let c = &self.nodes[cid];
+                if c.is_dir && !c.removed && c.max_direct_files > 0 {
+                    heap.push((c.max_direct_files, false, cid));
+                }
+            }
+        }
+
+        top_ids.sort_by(|&a, &b| {
+            let na = &self.nodes[a];
+            let nb = &self.nodes[b];
+            nb.direct_files
+                .cmp(&na.direct_files)
+                .then_with(|| nb.total_size.cmp(&na.total_size))
+                .then_with(|| na.name.cmp(&nb.name))
+        });
+
+        top_ids
+            .into_iter()
+            .map(|id| {
+                let d = &self.nodes[id];
+                let parent_path = d
+                    .parent
+                    .map(|pid| self.nodes[pid].path.clone())
+                    .unwrap_or_default();
+                CrowdedFolderItem {
+                    path: d.path.clone(),
+                    name: d.name.clone(),
+                    parent_path,
+                    direct_files: d.direct_files as f64,
+                    total_files: d.file_count as f64,
+                    size: d.total_size as f64,
+                    modified_secs: d.modified_secs as f64,
                 }
             })
             .collect()

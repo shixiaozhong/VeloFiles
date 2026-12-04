@@ -9,6 +9,7 @@ import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
 import {
   customFavorites,
+  diskTreeEnabled,
   fileTagsEnabled,
   floatingLauncher,
   globalHotkeyCombo,
@@ -387,6 +388,7 @@ const EXPLORER_COMMANDS: CommandDef[] = [
     subtitle: "Scan current folder storage usage with interactive Treemap",
     keywords: "disk space analyzer wiztree disktree treemap storage size",
     icon: "chart-pie",
+    when: () => diskTreeEnabled(),
     action: () => openDiskTree(),
   },
   {

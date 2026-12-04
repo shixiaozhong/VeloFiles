@@ -8,6 +8,7 @@ import {
   activeDialog,
   currentPath,
   customFavorites,
+  diskTreeEnabled,
   drives,
   fileTagsEnabled,
   HOME_VIEW_PATH,
@@ -1155,11 +1156,13 @@ export function Sidebar() {
                           icon="plus"
                           onSelect={() => openNewTab(row().id)}
                         />
-                        <MenuItem
-                          label="Analyze space (DiskTree)"
-                          icon="chart-pie"
-                          onSelect={() => openDiskTree(row().id)}
-                        />
+                        <If when={diskTreeEnabled()}>
+                          <MenuItem
+                            label="Analyze space (DiskTree)"
+                            icon="chart-pie"
+                            onSelect={() => openDiskTree(row().id)}
+                          />
+                        </If>
                         <If when={row().folder}>
                           <MenuItem
                             label={isExpanded() ? "Collapse" : "Expand"}

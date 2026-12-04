@@ -3,6 +3,7 @@ import { Button as BaseButton } from "nsh/base";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
 import {
   customFavorites,
+  diskTreeEnabled,
   drives,
   navigate,
   openDiskTree,
@@ -175,12 +176,14 @@ export function HomeView(props: { pane: PaneId }) {
                     icon="plus"
                     onSelect={() => openNewTab(drive().path)}
                   />
-                  <MenuSeparator />
-                  <MenuItem
-                    label="Analyze space (DiskTree)"
-                    icon="chart-pie"
-                    onSelect={() => openDiskTree(drive().path)}
-                  />
+                  <If when={diskTreeEnabled()}>
+                    <MenuSeparator />
+                    <MenuItem
+                      label="Analyze space (DiskTree)"
+                      icon="chart-pie"
+                      onSelect={() => openDiskTree(drive().path)}
+                    />
+                  </If>
                 </ContextMenu>
               );
             }}

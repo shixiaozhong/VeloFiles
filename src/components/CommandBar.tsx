@@ -8,6 +8,7 @@ import {
   copySelected,
   currentPath,
   cutSelected,
+  diskTreeEnabled,
   fileTagsEnabled,
   hasPasteableFiles,
   hasTag,
@@ -263,13 +264,15 @@ export function CommandBar() {
           />
         </ToggleGroup>
 
-        <IconButton
-          icon="chart-pie"
-          size="xs"
-          accessibilityLabel="Analyze folder space"
-          tooltip="Analyze space (DiskTree)"
-          onPress={() => openDiskTree(currentPath())}
-        />
+        <If when={diskTreeEnabled()}>
+          <IconButton
+            icon="chart-pie"
+            size="xs"
+            accessibilityLabel="Analyze folder space"
+            tooltip="Analyze space (DiskTree)"
+            onPress={() => openDiskTree(currentPath())}
+          />
+        </If>
 
         <IconButton
           icon={isFavorite(currentPath()) ? "pin-off" : "pin"}

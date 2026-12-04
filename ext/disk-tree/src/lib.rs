@@ -11,8 +11,8 @@ mod types;
 use nsh_core::prelude::*;
 
 pub use types::{
-    CategoryBreakdown, DiskBreadcrumb, DiskChildItem, DiskNodeView, LargestFileItem, ScanProgress,
-    TreemapItem,
+    CategoryBreakdown, CrowdedFolderItem, DiskBreadcrumb, DiskChildItem, DiskNodeView,
+    LargestFileItem, ScanProgress, TreemapItem,
 };
 
 /// Exports the `disk-tree` native module to TSX.
@@ -27,9 +27,19 @@ pub struct DiskTree;
 
 #[module]
 impl DiskTree {
+    /// Returns the host machine's logical CPU thread count.
+    pub fn cpu_count() -> u32 {
+        scanner::cpu_count()
+    }
+
     /// Starts an asynchronous scan rooted at `root_path` and returns its `scan_id`.
-    pub fn start_scan(root_path: String) -> Result<u32, String> {
-        scanner::start_scan(root_path)
+    pub fn start_scan(
+        root_path: String,
+        include_hidden: bool,
+        apparent_size: bool,
+        workers: u32,
+    ) -> Result<u32, String> {
+        scanner::start_scan(root_path, include_hidden, apparent_size, workers)
     }
 
     /// Cancels an active scan job.
@@ -55,8 +65,18 @@ impl DiskTree {
         max_children: u32,
         treemap_depth: u32,
         treemap_limit: u32,
+        metric: String,
+        sort_by: String,
     ) -> Result<DiskNodeView, String> {
-        scanner::inspect_node(scan_id, node_path, max_children, treemap_depth, treemap_limit)
+        scanner::inspect_node(
+            scan_id,
+            node_path,
+            max_children,
+            treemap_depth,
+            treemap_limit,
+            metric,
+            sort_by,
+        )
     }
 
     /// Removes `target_path` from the in-memory tree after deletion and updates ancestor totals.
@@ -96,7 +116,7 @@ mod tests {
     fn scans_aggregates_drills_and_updates_on_delete() {
         let root = make_temp_tree();
         let root_str = root.to_string_lossy().into_owned();
-        let scan_id = DiskTree::start_scan(root_str.clone()).unwrap();
+        let scan_id = DiskTree::start_scan(root_str.clone(), true, true, 2).unwrap();
 
         let mut done = false;
         for _ in 0..80 {
@@ -110,7 +130,16 @@ mod tests {
         }
         assert!(done, "expected scan to complete");
 
-        let view = DiskTree::inspect_node(scan_id, root_str.clone(), 100, 2, 120).unwrap();
+        let view = DiskTree::inspect_node(
+            scan_id,
+            root_str.clone(),
+            100,
+            2,
+            120,
+            "size".to_owned(),
+            "metric".to_owned(),
+        )
+        .unwrap();
         assert_eq!(view.total_bytes, 2948.0);
         assert_eq!(view.file_count, 3.0);
         assert_eq!(view.dir_count, 4.0);
@@ -145,18 +174,37 @@ mod tests {
 
         // Drill into `src` subfolder -> verify breadcrumbs
         let src_path = root.join("src").to_string_lossy().into_owned();
-        let src_view = DiskTree::inspect_node(scan_id, src_path, 100, 2, 120).unwrap();
+        let src_view = DiskTree::inspect_node(
+            scan_id,
+            src_path,
+            100,
+            2,
+            120,
+            "size".to_owned(),
+            "metric".to_owned(),
+        )
+        .unwrap();
         assert_eq!(src_view.breadcrumbs.len(), 2);
         assert_eq!(src_view.total_bytes, 900.0);
 
         // Remove `media/clip.mp4` incrementally and re-check totals
         let clip_path = root.join("media").join("clip.mp4").to_string_lossy().into_owned();
         assert!(DiskTree::remove_path(scan_id, clip_path));
-        let updated = DiskTree::inspect_node(scan_id, root_str, 100, 2, 120).unwrap();
+        let updated = DiskTree::inspect_node(
+            scan_id,
+            root_str,
+            100,
+            2,
+            120,
+            "size".to_owned(),
+            "metric".to_owned(),
+        )
+        .unwrap();
         assert_eq!(updated.total_bytes, 900.0);
         assert_eq!(updated.file_count, 2.0);
+        assert!(updated.crowded_folders.iter().all(|f| f.name != "media"));
 
-        DiskTree::cancel_all();
+        DiskTree::cancel_scan(scan_id);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -166,21 +214,29 @@ mod tests {
         for d in 0..500usize {
             let dir_name = format!("dir_{d:03}");
             let dir_path = format!("Z:\\large_root\\{dir_name}");
-            let dir_id = arena.add_node(0, dir_name, dir_path.clone(), true, 0, "folder");
+            let dir_id = arena.add_node(0, dir_name, dir_path.clone(), true, 0, "folder", 1_700_000_000);
             let sub_path = format!("{dir_path}\\nested");
-            let sub_id = arena.add_node(dir_id, "nested".to_owned(), sub_path.clone(), true, 0, "folder");
+            let sub_id = arena.add_node(
+                dir_id,
+                "nested".to_owned(),
+                sub_path.clone(),
+                true,
+                0,
+                "folder",
+                1_700_000_000,
+            );
             for f in 0..50u64 {
                 let file_name = format!("f_{f:02}.ts");
                 let file_path = format!("{sub_path}\\{file_name}");
                 let size = 100 + f;
-                arena.add_node(sub_id, file_name, file_path, false, size, "code");
+                arena.add_node(sub_id, file_name, file_path, false, size, "code", 1_700_000_000 + f);
             }
         }
         // Add prominent large files inside two separate subtrees and reorder test.
         let top_dir = arena.index_by_path[&tree::normalize_key("Z:\\large_root\\dir_010")];
         let other_dir = arena.index_by_path[&tree::normalize_key("Z:\\large_root\\dir_020")];
         let huge_path = "Z:\\large_root\\dir_010\\huge.mp4".to_owned();
-        arena.add_node(top_dir, "huge.mp4".to_owned(), huge_path.clone(), false, 1_000_000, "media");
+        arena.add_node(top_dir, "huge.mp4".to_owned(), huge_path.clone(), false, 1_000_000, "media", 1_700_001_000);
         arena.add_node(
             other_dir,
             "second.zip".to_owned(),
@@ -188,15 +244,16 @@ mod tests {
             false,
             500_000,
             "archive",
+            1_700_000_500,
         );
         arena.finalize();
 
         let started = std::time::Instant::now();
         let root_view = arena
-            .inspect_node(1, "Z:\\large_root", 150, 2, 120)
+            .inspect_node(1, "Z:\\large_root", 150, 2, 120, "size", "metric")
             .unwrap();
         let drill_view = arena
-            .inspect_node(1, "Z:\\large_root\\dir_010", 150, 2, 120)
+            .inspect_node(1, "Z:\\large_root\\dir_010", 150, 2, 120, "size", "metric")
             .unwrap();
         let inspect_elapsed = started.elapsed();
 
@@ -238,10 +295,189 @@ mod tests {
 
         assert!(arena.remove_path(&huge_path));
         let after_delete = arena
-            .inspect_node(1, "Z:\\large_root", 150, 2, 120)
+            .inspect_node(1, "Z:\\large_root", 150, 2, 120, "size", "metric")
             .unwrap();
         assert_eq!(after_delete.children[0].name, "dir_020");
         assert_eq!(after_delete.largest_files[0].name, "second.zip");
         assert!(!after_delete.categories.iter().any(|c| c.category == "media"));
+
+        // Verify age sorting ("oldest" puts non-zero oldest first & 0 timestamps last; "newest" reverses).
+        let mut sort_arena = DiskArena::new("Z:\\sort_root");
+        let unknown_dir = sort_arena.add_node(
+            0,
+            "dir_unknown".to_owned(),
+            "Z:\\sort_root\\dir_unknown".to_owned(),
+            true,
+            0,
+            "folder",
+            0,
+        );
+        let oldest_dir = sort_arena.add_node(
+            0,
+            "dir_oldest".to_owned(),
+            "Z:\\sort_root\\dir_oldest".to_owned(),
+            true,
+            0,
+            "folder",
+            0,
+        );
+        let newest_dir = sort_arena.add_node(
+            0,
+            "dir_newest".to_owned(),
+            "Z:\\sort_root\\dir_newest".to_owned(),
+            true,
+            0,
+            "folder",
+            0,
+        );
+        let _ = unknown_dir;
+        sort_arena.add_node(
+            oldest_dir,
+            "old.bin".to_owned(),
+            "Z:\\sort_root\\dir_oldest\\old.bin".to_owned(),
+            false,
+            64,
+            "other",
+            1_400_000_000,
+        );
+        sort_arena.add_node(
+            newest_dir,
+            "new.bin".to_owned(),
+            "Z:\\sort_root\\dir_newest\\new.bin".to_owned(),
+            false,
+            128,
+            "other",
+            1_800_000_000,
+        );
+        sort_arena.finalize();
+
+        let oldest_view = sort_arena
+            .inspect_node(2, "Z:\\sort_root", 50, 2, 120, "size", "oldest")
+            .unwrap();
+        let oldest_names: Vec<&str> = oldest_view.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(oldest_names, vec!["dir_oldest", "dir_newest", "dir_unknown"]);
+
+        let newest_view = sort_arena
+            .inspect_node(2, "Z:\\sort_root", 50, 2, 120, "size", "newest")
+            .unwrap();
+        let newest_names: Vec<&str> = newest_view.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(newest_names, vec!["dir_newest", "dir_oldest", "dir_unknown"]);
+    }
+
+    #[test]
+    fn respects_hidden_apparent_size_files_metric_and_depth_3() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_dt_opts_{nanos}"));
+        let many_dir = root.join("many_small").join("sub").join("deep");
+        let big_dir = root.join("single_big");
+        let hidden_dir = root.join(".hidden_cfg");
+        fs::create_dir_all(&many_dir).unwrap();
+        fs::create_dir_all(&big_dir).unwrap();
+        fs::create_dir_all(&hidden_dir).unwrap();
+
+        for i in 0..8 {
+            fs::write(many_dir.join(format!("s{i}.txt")), vec![b'a'; 100]).unwrap();
+        }
+        fs::write(big_dir.join("huge.bin"), vec![b'b'; 20_000]).unwrap();
+        fs::write(hidden_dir.join("secret.dat"), vec![b'c'; 300]).unwrap();
+
+        let root_str = root.to_string_lossy().into_owned();
+        let wait_scan = |id: u32| {
+            for _ in 0..100 {
+                let p = DiskTree::poll_status(id);
+                if p.state == "done" {
+                    return;
+                }
+                assert_ne!(p.state, "error", "unexpected scan error: {:?}", p.error);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("scan timed out");
+        };
+
+        // 1) Hidden excluded + allocated (cluster) size + Size metric
+        let scan_alloc = DiskTree::start_scan(root_str.clone(), false, false, 2).unwrap();
+        wait_scan(scan_alloc);
+        let alloc_view = DiskTree::inspect_node(
+            scan_alloc,
+            root_str.clone(),
+            100,
+            3,
+            120,
+            "size".to_owned(),
+            "metric".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(alloc_view.children.len(), 2);
+        assert_eq!(alloc_view.children[0].name, "many_small"); // 8 * 4096 = 32768 > 20480 (5 * 4096)
+        assert!(alloc_view.children[0].modified_secs > 0.0);
+
+        // Depth 3 leaf sum preserves exact total bytes
+        let groups_d3: std::collections::HashSet<&str> = alloc_view
+            .treemap_nodes
+            .iter()
+            .filter(|t| !t.parent.is_empty())
+            .map(|t| t.parent.as_str())
+            .collect();
+        let sum_d3: f64 = alloc_view
+            .treemap_nodes
+            .iter()
+            .filter(|t| !groups_d3.contains(t.id.as_str()))
+            .map(|t| t.value)
+            .sum();
+        assert_eq!(sum_d3, alloc_view.total_bytes);
+
+        // 2) Hidden included + apparent size + Files metric
+        let scan_app = DiskTree::start_scan(root_str.clone(), true, true, 2).unwrap();
+        wait_scan(scan_app);
+        let app_size = DiskTree::inspect_node(
+            scan_app,
+            root_str.clone(),
+            100,
+            2,
+            120,
+            "size".to_owned(),
+            "metric".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(app_size.total_bytes, 20_000.0 + 800.0 + 300.0);
+        assert_eq!(app_size.children.len(), 3);
+        assert_eq!(app_size.children[0].name, "single_big");
+        assert_eq!(app_size.children[2].name, ".hidden_cfg");
+        assert_eq!(app_size.children[2].size, 300.0);
+
+        let files_view = DiskTree::inspect_node(
+            scan_app,
+            root_str,
+            100,
+            3,
+            120,
+            "files".to_owned(),
+            "metric".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(files_view.children[0].name, "many_small");
+        assert_eq!(files_view.children[0].file_count, 8.0);
+        assert_eq!(files_view.crowded_folders[0].name, "deep");
+        assert_eq!(files_view.crowded_folders[0].direct_files, 8.0);
+        let groups_files: std::collections::HashSet<&str> = files_view
+            .treemap_nodes
+            .iter()
+            .filter(|t| !t.parent.is_empty())
+            .map(|t| t.parent.as_str())
+            .collect();
+        let leaf_file_sum: f64 = files_view
+            .treemap_nodes
+            .iter()
+            .filter(|t| !groups_files.contains(t.id.as_str()))
+            .map(|t| t.value)
+            .sum();
+        assert_eq!(leaf_file_sum, files_view.file_count);
+
+        DiskTree::cancel_scan(scan_alloc);
+        DiskTree::cancel_scan(scan_app);
+        let _ = fs::remove_dir_all(root);
     }
 }

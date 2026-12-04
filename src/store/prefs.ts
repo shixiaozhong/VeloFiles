@@ -16,7 +16,24 @@ export type IconStyle = "lucide" | "system";
 export type QuickAccessSyncMode = "off" | "auto";
 export type GlobalHotkeyCombo = "alt+space" | "ctrl+shift+space" | "ctrl+alt+space" | "alt+q";
 export type WindowBackdropPreference = "none" | "window" | "sidebar";
+export type DiskTreeMetric = "size" | "files";
+export type DiskTreeSort = "metric" | "oldest" | "newest";
+export type DiskTreeWorkerPreset = "miser" | "balanced" | "aggressive" | "max";
 export type { AccentColor, ThemePreference };
+
+export function resolveDiskTreeWorkers(preset: DiskTreeWorkerPreset, cpus: number): number {
+  const c = Math.max(1, Math.floor(cpus));
+  switch (preset) {
+    case "miser":
+      return c >= 4 ? Math.max(2, Math.min(4, Math.floor(c / 8))) : 1;
+    case "balanced":
+      return Math.max(2, Math.min(c, Math.floor(c / 4)));
+    case "aggressive":
+      return Math.max(2, Math.min(c, Math.floor(c / 2)));
+    case "max":
+      return c;
+  }
+}
 
 export interface FavoriteFolder {
   id?: string;
@@ -49,6 +66,13 @@ interface SavedPrefs {
   floatingLauncher?: boolean;
   minimizeToTray?: boolean;
   fileTagsEnabled?: boolean;
+  diskTreeEnabled?: boolean;
+  diskTreeMetric?: DiskTreeMetric | "age";
+  diskTreeSort?: DiskTreeSort;
+  diskTreeShowHidden?: boolean;
+  diskTreeApparentSize?: boolean;
+  diskTreeDepth?: number;
+  diskTreeWorkerPreset?: DiskTreeWorkerPreset;
 }
 
 function defaultQuickGrid(): FavoriteFolder[] {
@@ -81,6 +105,13 @@ const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
 const _floatingLauncher = signal(true);
 const _minimizeToTray = signal(false);
 const _fileTagsEnabled = signal(true);
+const _diskTreeEnabled = signal(false);
+const _diskTreeMetric = signal<DiskTreeMetric>("size");
+const _diskTreeSort = signal<DiskTreeSort>("metric");
+const _diskTreeShowHidden = signal(true);
+const _diskTreeApparentSize = signal(false);
+const _diskTreeDepth = signal(2);
+const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
 
 let qaWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastQaMtime = 0;
@@ -181,6 +212,13 @@ function persistPrefs() {
     floatingLauncher: _floatingLauncher(),
     minimizeToTray: _minimizeToTray(),
     fileTagsEnabled: _fileTagsEnabled(),
+    diskTreeEnabled: _diskTreeEnabled(),
+    diskTreeMetric: _diskTreeMetric(),
+    diskTreeSort: _diskTreeSort(),
+    diskTreeShowHidden: _diskTreeShowHidden(),
+    diskTreeApparentSize: _diskTreeApparentSize(),
+    diskTreeDepth: _diskTreeDepth(),
+    diskTreeWorkerPreset: _diskTreeWorkerPreset(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -271,6 +309,39 @@ void Storage.getItem(PREFS_KEY)
       if (typeof saved.fileTagsEnabled === "boolean") {
         _fileTagsEnabled.set(saved.fileTagsEnabled);
       }
+      if (typeof saved.diskTreeEnabled === "boolean") {
+        _diskTreeEnabled.set(saved.diskTreeEnabled);
+      }
+      if (saved.diskTreeMetric === "size" || saved.diskTreeMetric === "files") {
+        _diskTreeMetric.set(saved.diskTreeMetric);
+      } else if (saved.diskTreeMetric === "age") {
+        _diskTreeMetric.set("size");
+        _diskTreeSort.set("oldest");
+      }
+      if (
+        saved.diskTreeSort === "metric" ||
+        saved.diskTreeSort === "oldest" ||
+        saved.diskTreeSort === "newest"
+      ) {
+        _diskTreeSort.set(saved.diskTreeSort);
+      }
+      if (typeof saved.diskTreeShowHidden === "boolean") {
+        _diskTreeShowHidden.set(saved.diskTreeShowHidden);
+      }
+      if (typeof saved.diskTreeApparentSize === "boolean") {
+        _diskTreeApparentSize.set(saved.diskTreeApparentSize);
+      }
+      if (typeof saved.diskTreeDepth === "number" && saved.diskTreeDepth >= 1 && saved.diskTreeDepth <= 3) {
+        _diskTreeDepth.set(Math.round(saved.diskTreeDepth));
+      }
+      if (
+        saved.diskTreeWorkerPreset === "miser" ||
+        saved.diskTreeWorkerPreset === "balanced" ||
+        saved.diskTreeWorkerPreset === "aggressive" ||
+        saved.diskTreeWorkerPreset === "max"
+      ) {
+        _diskTreeWorkerPreset.set(saved.diskTreeWorkerPreset);
+      }
     });
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
       applyAppearance(_themePref(), _accentColor());
@@ -305,6 +376,13 @@ export const globalHotkeyCombo = () => _globalHotkeyCombo();
 export const floatingLauncher = () => _floatingLauncher();
 export const minimizeToTray = () => _minimizeToTray();
 export const fileTagsEnabled = () => _fileTagsEnabled();
+export const diskTreeEnabled = () => _diskTreeEnabled();
+export const diskTreeMetric = () => _diskTreeMetric();
+export const diskTreeSort = () => _diskTreeSort();
+export const diskTreeShowHidden = () => _diskTreeShowHidden();
+export const diskTreeApparentSize = () => _diskTreeApparentSize();
+export const diskTreeDepth = () => _diskTreeDepth();
+export const diskTreeWorkerPreset = () => _diskTreeWorkerPreset();
 
 /** Moves or reorders a shortcut within or between the top Icon Grid and the Favorites list. */
 export function moveSidebarShortcut(
@@ -479,5 +557,40 @@ export function setMinimizeToTray(enabled: boolean) {
 
 export function setFileTagsEnabled(enabled: boolean) {
   _fileTagsEnabled.set(enabled);
+  persistPrefs();
+}
+
+export function setDiskTreeEnabled(enabled: boolean) {
+  _diskTreeEnabled.set(enabled);
+  persistPrefs();
+}
+
+export function setDiskTreeMetric(metric: DiskTreeMetric) {
+  _diskTreeMetric.set(metric);
+  persistPrefs();
+}
+
+export function setDiskTreeSort(sort: DiskTreeSort) {
+  _diskTreeSort.set(sort);
+  persistPrefs();
+}
+
+export function setDiskTreeShowHidden(showHidden: boolean) {
+  _diskTreeShowHidden.set(showHidden);
+  persistPrefs();
+}
+
+export function setDiskTreeApparentSize(apparentSize: boolean) {
+  _diskTreeApparentSize.set(apparentSize);
+  persistPrefs();
+}
+
+export function setDiskTreeDepth(depth: number) {
+  _diskTreeDepth.set(Math.max(1, Math.min(3, Math.round(depth))));
+  persistPrefs();
+}
+
+export function setDiskTreeWorkerPreset(preset: DiskTreeWorkerPreset) {
+  _diskTreeWorkerPreset.set(preset);
   persistPrefs();
 }

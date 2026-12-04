@@ -4,12 +4,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
-use std::time::Instant;
+use std::time::{Instant, UNIX_EPOCH};
 
 use crate::tree::{DiskArena, classify_category};
 use crate::types::{DiskNodeView, ScanProgress};
 
 const MAX_RETAINED_SCANS: usize = 8;
+
+/// Returns the logical CPU core count on the host machine.
+pub fn cpu_count() -> u32 {
+    thread::available_parallelism()
+        .map(|n| u32::try_from(n.get()).unwrap_or(u32::MAX).max(1))
+        .unwrap_or(4)
+}
 
 struct ScannedEntry {
     name: String,
@@ -18,6 +25,7 @@ struct ScannedEntry {
     is_dir: bool,
     size: u64,
     category: &'static str,
+    modified_secs: u64,
 }
 
 struct WorkQueue {
@@ -68,7 +76,89 @@ fn is_reparse_point(meta: &fs::Metadata) -> bool {
     }
 }
 
-fn read_directory_entries(dir_path: &Path, job: &ScanJob) -> (Vec<ScannedEntry>, u64) {
+fn is_hidden(name: &str, meta: &fs::Metadata) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x0002;
+        (meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+fn file_modified_secs(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCompressedFileSizeW(lpFileName: *const u16, lpFileSizeHigh: *mut u32) -> u32;
+    fn GetLastError() -> u32;
+}
+
+fn measure_file_size(path: &Path, meta: &fs::Metadata, apparent_size: bool) -> u64 {
+    if apparent_size {
+        return meta.len();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::fs::MetadataExt;
+
+        const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0200;
+        const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x0800;
+        const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+        const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+        let attrs = meta.file_attributes();
+        if (attrs & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0 {
+            return 0;
+        }
+        let len = meta.len();
+        if len == 0 {
+            return 0;
+        }
+        if (attrs & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED)) != 0 {
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+            let mut high: u32 = 0;
+            let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+            if low != u32::MAX || unsafe { GetLastError() } == 0 {
+                return (u64::from(high) << 32) | u64::from(low);
+            }
+        }
+        len.div_ceil(4096) * 4096
+    }
+    #[cfg(all(unix, not(windows)))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = path;
+        meta.blocks().saturating_mul(512)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = path;
+        meta.len()
+    }
+}
+
+fn read_directory_entries(
+    dir_path: &Path,
+    job: &ScanJob,
+    include_hidden: bool,
+    apparent_size: bool,
+) -> (Vec<ScannedEntry>, u64) {
     let mut entries = Vec::new();
     let mut local_errors = 0u64;
 
@@ -95,6 +185,10 @@ fn read_directory_entries(dir_path: &Path, job: &ScanJob) -> (Vec<ScannedEntry>,
         if meta.file_type().is_symlink() || is_reparse_point(&meta) {
             continue;
         }
+        if !include_hidden && is_hidden(&name, &meta) {
+            continue;
+        }
+        let modified_secs = file_modified_secs(&meta);
         let path_str = child_path.to_string_lossy().into_owned();
         if meta.is_dir() {
             job.scanned_dirs.fetch_add(1, Ordering::Relaxed);
@@ -105,9 +199,10 @@ fn read_directory_entries(dir_path: &Path, job: &ScanJob) -> (Vec<ScannedEntry>,
                 is_dir: true,
                 size: 0,
                 category: "folder",
+                modified_secs,
             });
         } else {
-            let size = meta.len();
+            let size = measure_file_size(&child_path, &meta, apparent_size);
             let ext = child_path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -123,6 +218,7 @@ fn read_directory_entries(dir_path: &Path, job: &ScanJob) -> (Vec<ScannedEntry>,
                 is_dir: false,
                 size,
                 category,
+                modified_secs,
             });
         }
     }
@@ -146,7 +242,13 @@ fn finish_job(job: &ScanJob, lifecycle: ScanLifecycle, arena: Option<DiskArena>)
     }
 }
 
-fn run_scan_worker(job: Arc<ScanJob>, root: PathBuf) {
+fn run_scan_worker(
+    job: Arc<ScanJob>,
+    root: PathBuf,
+    include_hidden: bool,
+    apparent_size: bool,
+    workers: u32,
+) {
     let root_meta = match fs::symlink_metadata(&root) {
         Ok(m) => m,
         Err(e) => {
@@ -167,9 +269,12 @@ fn run_scan_worker(job: Arc<ScanJob>, root: PathBuf) {
         return;
     }
 
-    let worker_count = thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 8))
-        .unwrap_or(4);
+    let max_cpus = cpu_count().max(1);
+    let worker_count = if workers == 0 {
+        (max_cpus / 4).clamp(2, 4) as usize
+    } else {
+        workers.clamp(1, max_cpus) as usize
+    };
 
     let shared_q = Arc::new((
         Mutex::new(WorkQueue {
@@ -216,7 +321,8 @@ fn run_scan_worker(job: Arc<ScanJob>, root: PathBuf) {
                     }
                 };
 
-                let (entries, errors) = read_directory_entries(&dir_path, &j);
+                let (entries, errors) =
+                    read_directory_entries(&dir_path, &j, include_hidden, apparent_size);
                 if errors > 0 {
                     j.skipped_errors.fetch_add(errors, Ordering::Relaxed);
                 }
@@ -233,6 +339,7 @@ fn run_scan_worker(job: Arc<ScanJob>, root: PathBuf) {
                             item.is_dir,
                             item.size,
                             item.category,
+                            item.modified_secs,
                         );
                         if item.is_dir {
                             subdirs.push((node_id, item.path_buf));
@@ -305,7 +412,12 @@ fn prune_finished_jobs(map: &mut HashMap<u32, Arc<ScanJob>>) {
 }
 
 /// Starts an asynchronous multi-threaded directory space scan rooted at `root_path`.
-pub fn start_scan(root_path: String) -> Result<u32, String> {
+pub fn start_scan(
+    root_path: String,
+    include_hidden: bool,
+    apparent_size: bool,
+    workers: u32,
+) -> Result<u32, String> {
     let trimmed = root_path.trim();
     if trimmed.is_empty() {
         return Err("Root path cannot be empty.".to_owned());
@@ -334,7 +446,7 @@ pub fn start_scan(root_path: String) -> Result<u32, String> {
     }
 
     thread::spawn(move || {
-        run_scan_worker(job, root_buf);
+        run_scan_worker(job, root_buf, include_hidden, apparent_size, workers);
     });
 
     Ok(scan_id)
@@ -415,6 +527,8 @@ pub fn inspect_node(
     max_children: u32,
     treemap_depth: u32,
     treemap_limit: u32,
+    metric: String,
+    sort_by: String,
 ) -> Result<DiskNodeView, String> {
     let job = registry()
         .lock()
@@ -437,6 +551,8 @@ pub fn inspect_node(
         max_children,
         treemap_depth,
         treemap_limit,
+        &metric,
+        &sort_by,
     )
 }
 

@@ -55,6 +55,8 @@ pub struct DiskChildItem {
     pub share_of_root: f64,
     /// File/folder category (`"folder"`, `"media"`, `"code"`, `"archive"`, `"document"`, `"app"`, `"other"`).
     pub category: String,
+    /// Last modification timestamp in Unix epoch seconds (`0` if unavailable).
+    pub modified_secs: f64,
 }
 
 /// Flattened hierarchical node shaped for `nsh/base/plot`'s `<Treemap>`.
@@ -82,6 +84,8 @@ pub struct TreemapItem {
     pub file_count: f64,
     /// True for synthetic `"Other (N items)"` aggregation buckets.
     pub is_other: bool,
+    /// Last modification timestamp in Unix epoch seconds (`0` if unavailable).
+    pub modified_secs: f64,
 }
 
 /// File-type storage breakdown within the focused directory subtree.
@@ -112,6 +116,27 @@ pub struct LargestFileItem {
     pub size: f64,
     /// File category.
     pub category: String,
+    /// Last modification timestamp in Unix epoch seconds (`0` if unavailable).
+    pub modified_secs: f64,
+}
+
+/// Top subfolder containing the highest number of direct files inside the focused subtree.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct CrowdedFolderItem {
+    /// Full directory path.
+    pub path: String,
+    /// Folder name.
+    pub name: String,
+    /// Direct parent directory path.
+    pub parent_path: String,
+    /// Count of files directly inside this directory.
+    pub direct_files: f64,
+    /// Total recursive files inside this directory subtree.
+    pub total_files: f64,
+    /// Total recursive bytes inside this directory subtree.
+    pub size: f64,
+    /// Last modification timestamp in Unix epoch seconds (`0` if unavailable).
+    pub modified_secs: f64,
 }
 
 /// Full drill-down inspection snapshot for a scanned directory node.
@@ -143,4 +168,6 @@ pub struct DiskNodeView {
     pub categories: Vec<CategoryBreakdown>,
     /// Largest individual files under the focused subtree.
     pub largest_files: Vec<LargestFileItem>,
+    /// Subfolders with the highest direct file count under the focused subtree.
+    pub crowded_folders: Vec<CrowdedFolderItem>,
 }

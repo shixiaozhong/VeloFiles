@@ -3,9 +3,18 @@ import type { JSX } from "nsh";
 import { colorScheme, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
+import { DiskTree } from "disk-tree";
 import type { SortDir, SortKey } from "../format";
 import {
   accentColor,
+  closeAllDiskTreeTabs,
+  diskTreeApparentSize,
+  diskTreeDepth,
+  diskTreeEnabled,
+  diskTreeMetric,
+  diskTreeShowHidden,
+  diskTreeSort,
+  diskTreeWorkerPreset,
   fileTagsEnabled,
   floatingLauncher,
   globalHotkeyCombo,
@@ -20,7 +29,15 @@ import {
   quickAccessSyncStatus,
   quickSearchEnabled,
   rebuildSearchIndex,
+  resolveDiskTreeWorkers,
   setAccentColor,
+  setDiskTreeApparentSize,
+  setDiskTreeDepth,
+  setDiskTreeEnabled,
+  setDiskTreeMetric,
+  setDiskTreeShowHidden,
+  setDiskTreeSort,
+  setDiskTreeWorkerPreset,
   setFileTagsEnabled,
   setFloatingLauncher,
   setGlobalHotkeyCombo,
@@ -43,6 +60,9 @@ import {
   uninstallIndexService,
   viewMode,
   windowBackdrop,
+  type DiskTreeMetric,
+  type DiskTreeSort,
+  type DiskTreeWorkerPreset,
   type GlobalHotkeyCombo,
   type IconStyle,
   type ThemePreference,
@@ -60,7 +80,10 @@ import {
   type IconName,
 } from "../ui";
 
-type SettingsSectionId = "appearance" | "files" | "launcher" | "shortcuts";
+type SettingsSectionId = "appearance" | "files" | "launcher" | "disktree" | "shortcuts";
+
+const DISK_TREE_KEYWORDS =
+  "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery";
 
 const SECTIONS: {
   id: SettingsSectionId;
@@ -87,11 +110,35 @@ const SECTIONS: {
     description: "Listary-style app launcher, NTFS/ReFS background index service, and global hotkey.",
   },
   {
+    id: "disktree",
+    label: "Disk Space Analyzer",
+    icon: "chart-pie",
+    description: "DiskTree-style treemap analyzer, default metric, scan depth, and worker threads.",
+  },
+  {
     id: "shortcuts",
     label: "Shortcuts",
     icon: "keyboard",
     description: "Keyboard shortcut reference and application information.",
   },
+];
+
+const DISK_TREE_METRIC_OPTIONS: { id: DiskTreeMetric; label: string }[] = [
+  { id: "size", label: "Size" },
+  { id: "files", label: "Files" },
+];
+
+const DISK_TREE_SORT_OPTIONS: { id: DiskTreeSort; label: string }[] = [
+  { id: "metric", label: "Largest" },
+  { id: "oldest", label: "Oldest first" },
+  { id: "newest", label: "Newest first" },
+];
+
+const DISK_TREE_WORKER_PRESETS: { id: DiskTreeWorkerPreset; label: string }[] = [
+  { id: "miser", label: "Miser" },
+  { id: "balanced", label: "Balanced" },
+  { id: "aggressive", label: "Aggressive" },
+  { id: "max", label: "Drain My Battery" },
 ];
 
 const APPEARANCE_OPTIONS: {
@@ -246,6 +293,7 @@ export function SettingsView() {
   };
 
   const isDark = () => colorScheme() === "dark";
+  const cpuCount = DiskTree.cpuCount();
   const isSearching = () => filterQuery().trim().length > 0;
   const currentSectionMeta = () =>
     SECTIONS.find((s) => s.id === activeSection()) ?? SECTIONS[0];
@@ -265,6 +313,7 @@ export function SettingsView() {
     showCard("files", "windows quick access sync pinned favorites") ||
     showCard("files", "colored file tags finder color labels sidebar") ||
     showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login") ||
+    showCard("disktree", DISK_TREE_KEYWORDS) ||
     showCard("shortcuts", "keyboard shortcuts keybindings about version");
 
   const pickIcons = (style: IconStyle) => setIconStyle(style);
@@ -762,6 +811,194 @@ export function SettingsView() {
               </View>
             </If>
 
+            {/* === Disk Space Analyzer (DiskTree) Cards === */}
+            <If when={showCard("disktree", DISK_TREE_KEYWORDS)}>
+              <View class="gap-4">
+                <SettingCard
+                  title="Disk Space Analyzer (DiskTree)"
+                  description="Analyze folder and drive disk space with an interactive squarified Treemap."
+                  right={
+                    <Switch
+                      checked={diskTreeEnabled()}
+                      onChange={({ checked }) => {
+                        setDiskTreeEnabled(checked);
+                        if (!checked) closeAllDiskTreeTabs();
+                      }}
+                      accessibilityLabel="Enable Disk Space Analyzer"
+                      trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                      thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                    />
+                  }
+                />
+
+                <If when={diskTreeEnabled()}>
+                  <SettingCard
+                    title="Default view metric"
+                    description="Measure rectangles by allocated/apparent bytes or file count, and choose the default sort order."
+                  >
+                    <View class="gap-3">
+                      <View class="gap-1.5">
+                        <Text class="text-xs font-medium text-muted-foreground">Metric</Text>
+                        <View class="flex-row gap-2">
+                          <Each of={DISK_TREE_METRIC_OPTIONS} key={(opt) => opt.id}>
+                            {(opt) => (
+                              <OptionChip
+                                label={opt().label}
+                                a11y={`DiskTree default metric ${opt().label}`}
+                                selected={diskTreeMetric() === opt().id}
+                                onPress={() => setDiskTreeMetric(opt().id)}
+                              />
+                            )}
+                          </Each>
+                        </View>
+                      </View>
+
+                      <Separator class="my-0" />
+
+                      <View class="gap-1.5">
+                        <Text class="text-xs font-medium text-muted-foreground">Sort by</Text>
+                        <View class="flex-row gap-2">
+                          <Each of={DISK_TREE_SORT_OPTIONS} key={(opt) => opt.id}>
+                            {(opt) => {
+                              const label = () =>
+                                opt().id === "metric"
+                                  ? diskTreeMetric() === "files"
+                                    ? "Most files"
+                                    : "Largest"
+                                  : opt().label;
+                              return (
+                                <OptionChip
+                                  label={label()}
+                                  a11y={`DiskTree default sort ${label()}`}
+                                  selected={diskTreeSort() === opt().id}
+                                  onPress={() => setDiskTreeSort(opt().id)}
+                                />
+                              );
+                            }}
+                          </Each>
+                        </View>
+                      </View>
+                    </View>
+                  </SettingCard>
+
+                  <SettingCard
+                    title="Scan scope & sizing"
+                    description="Control hidden items and logical vs. allocated on-disk byte measurement."
+                  >
+                    <View class="gap-3">
+                      <View class="flex-row items-center justify-between gap-4">
+                        <View class="flex-1 min-w-0 gap-0.5">
+                          <Text class="text-xs font-medium text-foreground">
+                            Include hidden files
+                          </Text>
+                          <Text class="text-xs text-muted-foreground">
+                            Include dotfiles and hidden system items during disk scans.
+                          </Text>
+                        </View>
+                        <Switch
+                          checked={diskTreeShowHidden()}
+                          onChange={({ checked }) => setDiskTreeShowHidden(checked)}
+                          accessibilityLabel="DiskTree include hidden files"
+                          trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                          thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                        />
+                      </View>
+
+                      <Separator class="my-0" />
+
+                      <View class="flex-row items-center justify-between gap-4">
+                        <View class="flex-1 min-w-0 gap-0.5">
+                          <Text class="text-xs font-medium text-foreground">Apparent size</Text>
+                          <Text class="text-xs text-muted-foreground">
+                            Show logical file length instead of allocated on-disk clusters.
+                          </Text>
+                        </View>
+                        <Switch
+                          checked={diskTreeApparentSize()}
+                          onChange={({ checked }) => setDiskTreeApparentSize(checked)}
+                          accessibilityLabel="DiskTree apparent size"
+                          trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                          thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                        />
+                      </View>
+                    </View>
+                  </SettingCard>
+
+                  <SettingCard
+                    title="Treemap depth"
+                    description="Maximum nested folder hierarchy rendered inside the Treemap view."
+                  >
+                    <View class="flex-row gap-2">
+                      <Each of={[1, 2, 3]} key={(d) => String(d)}>
+                        {(d) => (
+                          <OptionChip
+                            label={`Depth ${d()}`}
+                            a11y={`DiskTree depth ${d()}`}
+                            selected={diskTreeDepth() === d()}
+                            onPress={() => setDiskTreeDepth(d())}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </SettingCard>
+
+                  <SettingCard
+                    title="Scan workers"
+                    description="Worker thread concurrency used while traversing folders."
+                    right={<Badge label={`${cpuCount} CPUs`} />}
+                  >
+                    <View class="gap-1.5">
+                      <Each of={DISK_TREE_WORKER_PRESETS} key={(p) => p.id}>
+                        {(preset) => {
+                          const workers = () => resolveDiskTreeWorkers(preset().id, cpuCount);
+                          const fillWidth = (): `${number}%` =>
+                            `${Math.max(8, Math.round((workers() / Math.max(1, cpuCount)) * 100))}%`;
+                          const selected = () => diskTreeWorkerPreset() === preset().id;
+                          return (
+                            <BaseButton
+                              selected={selected()}
+                              accessibilityLabel={`DiskTree workers ${preset().label}`}
+                              onPress={() => setDiskTreeWorkerPreset(preset().id)}
+                              class={`h-9 flex-row items-center gap-3 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
+                                selected()
+                                  ? "border-primary bg-accent"
+                                  : "border-border bg-card hover:bg-muted"
+                              } ${MOTION_CLASSES.hoverWash}`}
+                            >
+                              <Icon
+                                name="check"
+                                size={13}
+                                tone={selected() ? "primary" : "muted"}
+                                class={selected() ? "opacity-100" : "opacity-0"}
+                              />
+                              <Text
+                                class={`w-36 truncate text-xs ${
+                                  selected()
+                                    ? "font-semibold text-foreground"
+                                    : "font-medium text-foreground"
+                                }`}
+                              >
+                                {preset().label}
+                              </Text>
+                              <View class="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                                <View
+                                  style={{ width: fillWidth() }}
+                                  class="h-full rounded-full bg-primary"
+                                />
+                              </View>
+                              <Text class="w-20 text-right text-xs text-muted-foreground tabular-nums">
+                                {workers()} {workers() === 1 ? "worker" : "workers"}
+                              </Text>
+                            </BaseButton>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </SettingCard>
+                </If>
+              </View>
+            </If>
+
             {/* === Shortcuts & About Cards === */}
             <If when={showCard("shortcuts", "keyboard shortcuts keybindings about version")}>
               <View class="gap-4">
@@ -783,7 +1020,7 @@ export function SettingsView() {
 
                 <SettingCard
                   title="About VeloFiles"
-                  description="Fast native Windows desktop file explorer built with NSH + Rust (explorer-fs, file-preview, os-shell, quick-search)."
+                  description="Fast native Windows desktop file explorer built with NSH + Rust (explorer-fs, file-preview, os-shell, quick-search, disk-tree)."
                   right={<Badge label="v1.0.0" />}
                 />
               </View>

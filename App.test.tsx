@@ -631,6 +631,21 @@ test("cutting a folder preserves nested tags at the collision-resolved destinati
 test("analyzes folder disk space in a DiskTree tab, drills into subfolders, and lists largest files", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
+  // Feature is disabled by default until opted-in via Settings.
+  await app.waitFor("label:Analyze folder space", { state: "gone" });
+
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.press("label:Disk Space Analyzer settings");
+  await app.waitFor("Disk Space Analyzer (DiskTree)");
+  await app.press("label:Enable Disk Space Analyzer");
+  await app.waitFor("Depth 3");
+  await app.waitFor("Drain My Battery");
+  await app.waitFor("label:DiskTree apparent size");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+  await app.waitFor("label:Analyze folder space");
+
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(curDir + "\\.nsh", "disktree-e2e-" + Date.now());
   try {
@@ -647,6 +662,23 @@ test("analyzes folder disk space in a DiskTree tab, drills into subfolders, and 
     await app.waitFor("id:disk-tree-treemap");
     await app.waitFor("label:Drill into alpha");
     await app.waitFor("label:Drill into beta");
+    await app.waitFor("Depth 2");
+
+    // Switch metric modes (Size / Files), Most files tab, Age sort menu, and Treemap depth cleanly
+    await app.waitFor("label:DiskTree Age mode", { state: "gone" });
+    await app.press("label:DiskTree Files mode");
+    await app.waitFor("2 files");
+    await app.press("label:DiskTree Most files tab");
+    await app.waitFor("label:alpha");
+    await app.press("label:DiskTree Items tab");
+    await app.press("label:DiskTree sort order");
+    await app.press("label:Oldest first (Age)");
+    await app.waitFor("< 7d");
+    await app.press("label:DiskTree sort order");
+    await app.press("label:Most files (Default)");
+    await app.press("label:DiskTree Size mode");
+    await app.press("label:Increase Treemap depth");
+    await app.waitFor("Depth 3");
 
     // Drill down into `alpha` -> see App.tsx and nsh.json
     await app.press("label:Drill into alpha");

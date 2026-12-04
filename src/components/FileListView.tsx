@@ -25,6 +25,7 @@ import {
   copySelected,
   copyToOtherPane,
   cutSelected,
+  diskTreeEnabled,
   dualPaneEnabled,
   editingPath,
   extractArchiveEntry,
@@ -242,11 +243,13 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
           icon={isFavorite(props.entry().path) ? "pin-off" : "pin"}
           onSelect={() => toggleFavorite(props.entry().path, props.entry().name)}
         />
-        <MenuItem
-          label="Analyze space (DiskTree)"
-          icon="chart-pie"
-          onSelect={() => openDiskTree(props.entry().path)}
-        />
+        <If when={diskTreeEnabled()}>
+          <MenuItem
+            label="Analyze space (DiskTree)"
+            icon="chart-pie"
+            onSelect={() => openDiskTree(props.entry().path)}
+          />
+        </If>
       </If>
       <MenuSeparator />
       <MenuItem
@@ -396,11 +399,13 @@ function FolderBlankContextMenuItems(props: { pane: PaneId }) {
         shortcut="Ctrl+Shift+C"
         onSelect={() => void copyPathsToClipboard([folderPath()])}
       />
-      <MenuItem
-        label="Analyze folder space (DiskTree)"
-        icon="chart-pie"
-        onSelect={() => openDiskTree(folderPath())}
-      />
+      <If when={diskTreeEnabled()}>
+        <MenuItem
+          label="Analyze folder space (DiskTree)"
+          icon="chart-pie"
+          onSelect={() => openDiskTree(folderPath())}
+        />
+      </If>
       <MenuSeparator />
       <MenuItem label="Refresh" icon="refresh-cw" shortcut="F5" onSelect={refresh} />
     </>

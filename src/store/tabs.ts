@@ -8,8 +8,9 @@ import {
   type QuickAccessItem,
 } from "explorer-fs";
 import { OsShell, type DriveInfo } from "os-shell";
+import { DiskTree } from "disk-tree";
 import { folderTitleFromPath, sortEntries } from "../format";
-import { showHidden, sortDir, sortKey } from "./prefs";
+import { diskTreeEnabled, showHidden, sortDir, sortKey } from "./prefs";
 import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor, tagsVersion } from "./tags";
 
 export type PaneId = "left" | "right";
@@ -436,6 +437,7 @@ export function closeSettings() {
 
 /** Focuses an existing DiskTree tab for `targetPath` or opens one in a new tab. */
 export function openDiskTree(targetPath?: string) {
+  if (!diskTreeEnabled()) return;
   const candidate = (targetPath ?? currentPath()).trim();
   const root =
     candidate && !isNonDirectoryPath(candidate) ? candidate : FileSystem.currentDir();
@@ -463,6 +465,37 @@ export function closeDiskTree() {
   } else {
     navigate(HOME_VIEW_PATH);
   }
+}
+
+/** Cancels active DiskTree scans and closes any open DiskTree tabs (e.g. when disabled in Settings). */
+export function closeAllDiskTreeTabs() {
+  DiskTree.cancelAll();
+  const list = _tabs();
+  const hasAny = list.some((t) => {
+    const active = t.dualPane ? t[t.activePane] : t.left;
+    return isDiskTreeView(active.path);
+  });
+  if (!hasAny) return;
+  const remaining = list.filter((t) => {
+    const active = t.dualPane ? t[t.activePane] : t.left;
+    return !isDiskTreeView(active.path);
+  });
+  batch(() => {
+    if (remaining.length === 0) {
+      const first = list[0];
+      const resetTab: ExplorerTab = {
+        ...first,
+        [first.activePane]: makePane(HOME_VIEW_PATH),
+      };
+      _tabs.set([resetTab]);
+      _activeTabId.set(resetTab.id);
+    } else {
+      _tabs.set(remaining);
+      if (!remaining.some((t) => t.id === _activeTabId())) {
+        _activeTabId.set(remaining[0].id);
+      }
+    }
+  });
 }
 
 export function closeTab(id: string) {
