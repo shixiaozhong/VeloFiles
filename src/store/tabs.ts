@@ -7,10 +7,9 @@ import {
   type PathSegment,
   type QuickAccessItem,
 } from "explorer-fs";
-import { FilePreview } from "file-preview";
 import { OsShell, type DriveInfo } from "os-shell";
 import { folderTitleFromPath, sortEntries } from "../format";
-import { detailsOpen, showHidden, sortDir, sortKey } from "./prefs";
+import { showHidden, sortDir, sortKey } from "./prefs";
 import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor, tagsVersion } from "./tags";
 
 export type PaneId = "left" | "right";
@@ -212,35 +211,6 @@ export function requestPaneFocus() {
   _focusPaneSeq.update((n) => n + 1);
 }
 
-const _preview = resource(
-  () => {
-    if (!detailsOpen()) return undefined;
-    const entry = primarySelectedEntry();
-    if (!entry || entry.isDir || entry.size === 0) return undefined;
-    const ext = entry.extension.toLowerCase();
-    if (
-      entry.kind === "image" ||
-      entry.kind === "audio" ||
-      entry.kind === "video" ||
-      entry.kind === "archive" ||
-      entry.kind === "executable" ||
-      ext === "3mf" ||
-      ext === "stl" ||
-      ext === "obj" ||
-      ext === "glb" ||
-      ext === "gltf" ||
-      ext === "pdf"
-    ) {
-      return undefined;
-    }
-    return entry.path;
-  },
-  async (path) => FilePreview.readText(path, 8192),
-);
-
-export const textPreview = () => _preview();
-export const textPreviewState = () => _preview.state();
-
 // Internal mutators shared with actions.ts
 export function updateActiveTab(updater: (tab: ExplorerTab) => ExplorerTab) {
   const id = activeTab().id;
@@ -254,83 +224,11 @@ export function updatePane(pane: PaneId, updater: (state: PaneState) => PaneStat
   }));
 }
 
-export function bumpRefreshTick() {
+export function bumpRefreshTick(pane?: PaneId) {
   batch(() => {
-    _leftRefreshTick.update((n) => n + 1);
-    _rightRefreshTick.update((n) => n + 1);
+    if (pane !== "right") _leftRefreshTick.update((n) => n + 1);
+    if (pane !== "left") _rightRefreshTick.update((n) => n + 1);
   });
-}
-
-function normalizeWatchKey(path: string): string {
-  const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
-  if (trimmed.length <= 3) return trimmed;
-  return trimmed.replace(/\\+$/, "");
-}
-
-let dirWatchTimer: ReturnType<typeof setInterval> | null = null;
-let lastWatchedKeySignature = "";
-
-/** Stops all active OS directory watchers and clears the poll interval. */
-export function stopDirWatchers() {
-  if (dirWatchTimer !== null) {
-    clearInterval(dirWatchTimer);
-    dirWatchTimer = null;
-  }
-  lastWatchedKeySignature = "";
-  FileSystem.stopAllWatchers();
-}
-
-/** Syncs OS directory watchers (`ReadDirectoryChangesW`) with the active tab's visible pane(s). */
-export function syncDirWatchers(paused = false) {
-  if (paused) {
-    if (lastWatchedKeySignature !== "" || dirWatchTimer !== null) {
-      stopDirWatchers();
-    }
-    return;
-  }
-
-  const tab = activeTab();
-  const paths: string[] = [];
-  if (!isNonDirectoryPath(tab.left.path)) {
-    paths.push(tab.left.path);
-  }
-  if (tab.dualPane && !isNonDirectoryPath(tab.right.path)) {
-    paths.push(tab.right.path);
-  }
-
-  const sig = paths.map(normalizeWatchKey).join("|");
-  if (sig !== lastWatchedKeySignature) {
-    lastWatchedKeySignature = sig;
-    FileSystem.setWatchedDirs(paths);
-  }
-
-  if (paths.length === 0) {
-    if (dirWatchTimer !== null) {
-      clearInterval(dirWatchTimer);
-      dirWatchTimer = null;
-    }
-    return;
-  }
-
-  if (dirWatchTimer === null) {
-    dirWatchTimer = setInterval(() => {
-      const changed = FileSystem.takeDirChanges();
-      if (changed.length === 0) return;
-      const dirty = new Set(changed);
-      const cur = activeTab();
-      const leftDirty =
-        !isVirtualView(cur.left.path) && dirty.has(normalizeWatchKey(cur.left.path));
-      const rightDirty =
-        cur.dualPane &&
-        !isVirtualView(cur.right.path) &&
-        dirty.has(normalizeWatchKey(cur.right.path));
-      if (!leftDirty && !rightDirty) return;
-      batch(() => {
-        if (leftDirty) _leftRefreshTick.update((n) => n + 1);
-        if (rightDirty) _rightRefreshTick.update((n) => n + 1);
-      });
-    }, 250);
-  }
 }
 
 export function setActivePane(pane: PaneId) {
@@ -489,8 +387,7 @@ export function goUp() {
 export function refresh() {
   batch(() => {
     _drives.set(OsShell.drives());
-    _leftRefreshTick.update((n) => n + 1);
-    _rightRefreshTick.update((n) => n + 1);
+    bumpRefreshTick();
   });
 }
 
@@ -717,6 +614,28 @@ export function selectEdge(edge: "first" | "last", extend = false, targetPane?: 
     }
     _selectionScrollSeq.update((n) => n + 1);
   });
+}
+
+/** Drop only entries actually moved from a pane, retaining selections that can be retried. */
+export function removePathsFromSelection(paths: string[]) {
+  const moved = new Set(paths.map((path) => path.toLowerCase()));
+  const retained = (path: string) => !moved.has(path.toLowerCase());
+  function prune(pane: PaneState): PaneState {
+    const selectedPaths = pane.selectedPaths.filter(retained);
+    if (selectedPaths.length === pane.selectedPaths.length) return pane;
+    const fallback = selectedPaths[0] ?? null;
+    return {
+      ...pane,
+      selectedPaths,
+      selectionFocus: pane.selectionFocus && retained(pane.selectionFocus) ? pane.selectionFocus : fallback,
+      selectionAnchor: pane.selectionAnchor && retained(pane.selectionAnchor) ? pane.selectionAnchor : fallback,
+    };
+  }
+  _tabs.update((tabs) => tabs.map((tab) => {
+    const left = prune(tab.left);
+    const right = prune(tab.right);
+    return left === tab.left && right === tab.right ? tab : { ...tab, left, right };
+  }));
 }
 
 export function clearSelection(targetPane?: PaneId) {

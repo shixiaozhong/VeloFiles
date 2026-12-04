@@ -2,7 +2,10 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::types::{DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferPair};
+use crate::types::{
+    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind, TransferPair,
+    TransferResult,
+};
 
 pub fn resolve_home_dir() -> PathBuf {
     #[cfg(windows)]
@@ -258,56 +261,89 @@ pub fn copy_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
     Ok(copy_entries_detailed(sources, dest_dir)?.len() as u32)
 }
 
-pub fn copy_entries_detailed(sources: &[String], dest_dir: &str) -> Result<Vec<TransferPair>, String> {
-    let dest = Path::new(dest_dir);
-    if !dest.is_dir() {
-        return Err(format!("Destination “{dest_dir}” is not a directory."));
-    }
-    let mut pairs = Vec::new();
-    for src_str in sources {
-        let src = Path::new(src_str);
-        if !src.exists() {
-            continue;
-        }
-        let file_name = src
-            .file_name()
-            .ok_or_else(|| format!("Invalid source path: {src_str}"))?;
-        let dst = unique_destination(dest, &file_name.to_string_lossy());
-        copy_recursive(src, &dst)?;
-        pairs.push(TransferPair {
-            from: src_str.clone(),
-            to: dst.to_string_lossy().into_owned(),
-        });
-    }
-    Ok(pairs)
+pub fn copy_entries_detailed(
+    sources: &[String],
+    dest_dir: &str,
+) -> Result<Vec<TransferPair>, String> {
+    legacy_transfer(sources, dest_dir, TransferKind::Copy)
 }
 
 pub fn move_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
     Ok(move_entries_detailed(sources, dest_dir)?.len() as u32)
 }
 
-pub fn move_entries_detailed(sources: &[String], dest_dir: &str) -> Result<Vec<TransferPair>, String> {
+pub fn move_entries_detailed(
+    sources: &[String],
+    dest_dir: &str,
+) -> Result<Vec<TransferPair>, String> {
+    legacy_transfer(sources, dest_dir, TransferKind::Move)
+}
+
+// Older count/pair APIs skip missing sources and surface the first error.
+fn legacy_transfer(
+    sources: &[String],
+    dest_dir: &str,
+    kind: TransferKind,
+) -> Result<Vec<TransferPair>, String> {
     let dest = Path::new(dest_dir);
     if !dest.is_dir() {
         return Err(format!("Destination “{dest_dir}” is not a directory."));
     }
-    let mut pairs = Vec::new();
-    for src_str in sources {
-        let src = Path::new(src_str);
-        if !src.exists() {
-            continue;
-        }
-        let file_name = src
-            .file_name()
-            .ok_or_else(|| format!("Invalid source path: {src_str}"))?;
-        let dst = unique_destination(dest, &file_name.to_string_lossy());
-        move_path_impl(src, &dst)?;
-        pairs.push(TransferPair {
-            from: src_str.clone(),
-            to: dst.to_string_lossy().into_owned(),
-        });
+    sources
+        .iter()
+        .filter(|p| Path::new(p).exists())
+        .map(|source| transfer_one(source, dest, kind))
+        .collect()
+}
+
+pub fn transfer_entries(sources: &[String], dest_dir: &str, kind: TransferKind) -> TransferResult {
+    let mut completed = Vec::new();
+    let dest = Path::new(dest_dir);
+    if !dest.is_dir() {
+        return TransferResult {
+            completed,
+            error: Some(format!("Destination “{dest_dir}” is not a directory.")),
+        };
     }
-    Ok(pairs)
+    for source in sources {
+        match transfer_one(source, dest, kind) {
+            Ok(pair) => completed.push(pair),
+            Err(reason) => {
+                return TransferResult {
+                    completed,
+                    error: Some(format!("“{source}”: {reason}")),
+                };
+            }
+        }
+    }
+    TransferResult {
+        completed,
+        error: None,
+    }
+}
+
+fn transfer_one(source: &str, dest: &Path, kind: TransferKind) -> Result<TransferPair, String> {
+    let src = Path::new(source);
+    let metadata = fs::metadata(src).map_err(|e| e.to_string())?;
+    let name = src
+        .file_name()
+        .ok_or_else(|| format!("Invalid source path: {source}"))?;
+    if metadata.is_dir() {
+        let parent = dest.canonicalize().map_err(|e| e.to_string())?;
+        let original = src.canonicalize().map_err(|e| e.to_string())?;
+        if parent.starts_with(original) {
+            return Err("Cannot transfer a folder into itself.".to_owned());
+        }
+    }
+    let dst = unique_destination(dest, &name.to_string_lossy());
+    match kind {
+        TransferKind::Copy => copy_recursive(src, &dst)?,
+        TransferKind::Move => move_path_impl(src, &dst)?,
+    }
+    Ok(TransferPair {
+        from: source.to_owned(),
+        to: dst.to_string_lossy().into_owned(),
+    })
 }
 
 /// Moves `from` to the exact destination path `to` (failing if `to` already exists).
@@ -333,17 +369,24 @@ pub fn move_exact(from: &str, to: &str) -> Result<(), String> {
 }
 
 fn move_path_impl(src: &Path, dst: &Path) -> Result<(), String> {
-    if fs::rename(src, dst).is_err() {
-        copy_recursive(src, dst)?;
-        if src.is_dir() {
-            fs::remove_dir_all(src)
-                .map_err(|e| format!("Could not remove source “{}”: {e}", src.display()))?;
-        } else {
-            fs::remove_file(src)
-                .map_err(|e| format!("Could not remove source “{}”: {e}", src.display()))?;
-        }
+    match fs::rename(src, dst) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+        Err(e) => return Err(format!("Could not move “{}”: {e}", src.display())),
     }
-    Ok(())
+    copy_recursive(src, dst)?;
+    let removed = if src.is_dir() {
+        fs::remove_dir_all(src)
+    } else {
+        fs::remove_file(src)
+    };
+    removed.map_err(|e| {
+        format!(
+            "Copied to “{}”, but could not finish removing “{}”: {e}",
+            dst.display(),
+            src.display()
+        )
+    })
 }
 
 pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
@@ -379,7 +422,7 @@ fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
     let ext = path.extension().and_then(|e| e.to_str());
 
-    for n in 1..1000 {
+    for n in 1u64.. {
         let candidate_name = match ext {
             Some(e) if !e.is_empty() => {
                 if n == 1 {
@@ -401,22 +444,45 @@ fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
             return candidate;
         }
     }
-    dest_dir.join(format!("{name}_copy"))
+    unreachable!("exhausted available copy names")
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    // Reserve a new destination before writing so cleanup only touches our own output.
     if src.is_dir() {
-        fs::create_dir_all(dst).map_err(|e| format!("Could not create directory: {e}"))?;
-        let entries = fs::read_dir(src).map_err(|e| format!("Could not read directory: {e}"))?;
-        for entry in entries.flatten() {
-            let child_src = entry.path();
-            let child_dst = dst.join(entry.file_name());
-            copy_recursive(&child_src, &child_dst)?;
+        fs::create_dir(dst).map_err(|e| format!("Could not create directory: {e}"))?;
+        let copied = (|| {
+            let entries = fs::read_dir(src).map_err(|e| e.to_string())?;
+            for entry in entries {
+                let child = entry.map_err(|e| e.to_string())?;
+                copy_recursive(&child.path(), &dst.join(child.file_name()))?;
+            }
+            Ok(())
+        })();
+        if let Err(err) = copied {
+            if let Err(cleanup) = fs::remove_dir_all(dst) {
+                return Err(format!(
+                    "{err} (also failed to clean up incomplete copy at “{}”: {cleanup})",
+                    dst.display()
+                ));
+            }
+            return Err(err);
         }
+        Ok(())
     } else {
-        fs::copy(src, dst).map_err(|e| format!("Could not copy file: {e}"))?;
+        fs::File::create_new(dst).map_err(|e| format!("Could not create file: {e}"))?;
+        if let Err(e) = fs::copy(src, dst) {
+            let base = format!("Could not copy file: {e}");
+            if let Err(cleanup) = fs::remove_file(dst) {
+                return Err(format!(
+                    "{base} (also failed to clean up incomplete copy at “{}”: {cleanup})",
+                    dst.display()
+                ));
+            }
+            return Err(base);
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn normalize_path(path: &Path) -> String {

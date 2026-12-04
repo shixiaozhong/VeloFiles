@@ -1,4 +1,5 @@
 // Finder-style colored file tags persisted in NSH Storage.
+import type { TransferPair } from "explorer-fs";
 import { batch, computed, signal, Storage } from "nsh";
 
 export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
@@ -142,17 +143,40 @@ export function clearTagsOnPaths(paths: readonly string[]) {
   persistTags(next);
 }
 
-/** Keeps tags attached when an entry is renamed or moved. */
-export function migrateTagsOnMove(fromPath: string, toPath: string) {
-  const fromKey = normalizeTagKey(fromPath);
-  const toKey = normalizeTagKey(toPath);
-  if (!fromKey || !toKey || fromKey === toKey) return;
-  const cur = _tagMap();
-  const existing = cur[fromKey];
-  if (!existing) return;
-  const next: Record<string, TagEntryRecord> = { ...cur };
-  delete next[fromKey];
-  next[toKey] = { path: toPath, tags: existing.tags };
+/** Relocate direct and descendant tags using the paths actually returned by the filesystem. */
+export function migrateMovedTags(pairs: TransferPair[]) {
+  const moves = new Map(pairs.map((pair) => [normalizeTagKey(pair.from), pair.to]));
+  const current = _tagMap();
+  const relocated: { oldKey: string; newKey: string; record: TagEntryRecord }[] = [];
+
+  for (const [key, record] of Object.entries(current)) {
+    const original = record.path.replace(/\//g, "\\").replace(/\\+$/, "");
+    let ancestor = original;
+    let destination = moves.get(key);
+    while (ancestor && !destination) {
+      const separator = ancestor.lastIndexOf("\\");
+      ancestor = separator < 0 ? "" : ancestor.slice(0, separator);
+      destination = moves.get(normalizeTagKey(ancestor));
+    }
+    if (!destination) continue;
+
+    const cleanDest = destination.replace(/\//g, "\\").replace(/\\+$/, "");
+    const path = cleanDest + original.slice(ancestor.length);
+    const newKey = normalizeTagKey(path);
+    if (newKey === key && path === record.path) continue;
+    relocated.push({ oldKey: key, newKey, record: { path, tags: record.tags } });
+  }
+
+  if (relocated.length === 0) return;
+
+  const next: Record<string, TagEntryRecord> = { ...current };
+  for (const item of relocated) {
+    delete next[item.oldKey];
+  }
+  for (const item of relocated) {
+    next[item.newKey] = item.record;
+  }
+
   batch(() => {
     _tagMap.set(next);
     _tagsVersion.update((v) => v + 1);

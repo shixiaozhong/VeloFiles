@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferPair,
+    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind, TransferPair, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -111,6 +111,15 @@ impl FileSystem {
         dest_dir: String,
     ) -> Result<Vec<TransferPair>, String> {
         ops::move_entries_detailed(&sources, &dest_dir)
+    }
+
+    /// Copies or moves entries, reporting completed paths even if a later entry fails.
+    pub fn transfer_entries(
+        sources: Vec<String>,
+        dest_dir: String,
+        kind: TransferKind,
+    ) -> TransferResult {
+        ops::transfer_entries(&sources, &dest_dir, kind)
     }
 
     /// Moves `from` to the exact target path `to` (failing if `to` already exists).
@@ -233,6 +242,39 @@ mod tests {
         let removed = FileSystem::delete_entries(vec![root_str]).unwrap();
         assert_eq!(removed, 1);
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn transfers_report_the_completed_prefix_and_collision_resolved_names() {
+        for kind in [TransferKind::Copy, TransferKind::Move] {
+            let root = make_temp_dir("partial_transfer");
+            let dest = root.join("destination");
+            fs::create_dir(&dest).unwrap();
+            let path = |name: &str| root.join(name).to_string_lossy().into_owned();
+            let sources = vec![path("first.txt"), path("missing"), path("last.txt")];
+            fs::write(&sources[0], "first").unwrap();
+            fs::write(&sources[2], "last").unwrap();
+            fs::write(dest.join("first.txt"), "existing").unwrap();
+
+            let result = FileSystem::transfer_entries(sources.clone(), path("destination"), kind);
+            assert!(result.error.unwrap().contains("missing"));
+            assert_eq!(result.completed.len(), 1);
+            let pair = &result.completed[0];
+            assert_eq!(pair.from, sources[0]);
+            assert_eq!(Path::new(&pair.to), dest.join("first - Copy.txt"));
+            assert_eq!(fs::read_to_string(&pair.to).unwrap(), "first");
+            assert_eq!(
+                fs::read_to_string(dest.join("first.txt")).unwrap(),
+                "existing"
+            );
+            assert_eq!(
+                Path::new(&sources[0]).exists(),
+                matches!(kind, TransferKind::Copy)
+            );
+            assert!(Path::new(&sources[2]).exists());
+            assert!(!dest.join("last.txt").exists());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

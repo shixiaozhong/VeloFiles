@@ -81,3 +81,21 @@ pub struct TransferPair {
     /// Resulting destination path after the operation.
     pub to: String,
 }
+
+/// Operation to apply to the selected entries.
+#[derive(Clone, Copy, PropEnum)]
+pub enum TransferKind {
+    /// Create copies in the destination.
+    Copy,
+    /// Relocate the original entries.
+    Move,
+}
+
+/// Outcome up to and including the first failed source.
+#[derive(JsObject)]
+pub struct TransferResult {
+    /// Successfully transferred entries, in input order, with resolved destination names.
+    pub completed: Vec<TransferPair>,
+    /// First failure, including its source path, if the batch stopped early.
+    pub error: Option<String>,
+}

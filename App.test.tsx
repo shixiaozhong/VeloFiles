@@ -464,3 +464,165 @@ test("assigns colored file tags, filters via Sidebar Tags view, and searches tag
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
 });
+
+async function enterFolder(app: Awaited<ReturnType<typeof open>>, path: string) {
+  await app.keyboard.press("mod+l");
+  await app.waitFor("id:path-input");
+  await app.keyboard.press("mod+a");
+  await app.keyboard.press("backspace");
+  await app.type("id:path-input", path);
+  await app.keyboard.press("enter");
+}
+
+test("moves tags to the other pane and restores their paths on undo and redo", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "tag-transfer-" + Date.now());
+  try {
+    const source = FileSystem.createDir(root, "source");
+    const dest = FileSystem.createDir(root, "destination");
+    const file = FileSystem.createFile(source, "tagged.txt");
+    const moved = dest + "\\tagged.txt";
+    const tagPaths = () => Object.keys(JSON.parse(app.storage()["explorer.tags.v1"] ?? "{}"));
+    await enterFolder(app, dest);
+    await app.waitFor("This folder is empty");
+    await app.press("label:Dual pane >> nth=0");
+    await app.waitFor("id:pane-right");
+    await enterFolder(app, source);
+    await app.waitFor("label:tagged.txt");
+    await app.press("label:tagged.txt");
+    await app.press("label:Assign tags");
+    await app.press("label:Red");
+    await app.waitUntil(() => tagPaths().includes(file.toLowerCase()));
+
+    await app.rightClick("label:tagged.txt");
+    await app.press("label:Move to other pane");
+    await app.waitUntil(() => tagPaths().includes(moved.toLowerCase()));
+    expect(tagPaths().includes(file.toLowerCase())).toBe(false);
+    expect((await FileSystem.listDir(dest, true)).entries.length).toBe(1);
+    await app.keyboard.press("mod+z");
+    await app.waitUntil(() => tagPaths().includes(file.toLowerCase()));
+    expect((await FileSystem.listDir(dest, true)).entries.length).toBe(0);
+    await app.keyboard.press("mod+y");
+    await app.waitUntil(() => tagPaths().includes(moved.toLowerCase()));
+    expect((await FileSystem.listDir(source, true)).entries.length).toBe(0);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("partially completed cut can be undone, redone and retried for remaining files", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "partial-transfer-" + Date.now());
+  try {
+    const source = FileSystem.createDir(root, "source");
+    const dest = FileSystem.createDir(root, "destination");
+    FileSystem.createFile(source, "a.txt");
+    const missing = FileSystem.createFile(source, "b.txt");
+    await enterFolder(app, source);
+    await app.waitFor("label:b.txt");
+    await app.press("label:a.txt");
+    await app.keyboard.press("mod+a");
+    await app.waitFor("2 selected");
+    await app.keyboard.press("mod+x");
+    await enterFolder(app, dest);
+    await app.waitFor("This folder is empty");
+    FileSystem.deleteEntries([missing]);
+    await app.keyboard.press("mod+v");
+    await app.waitFor("label:a.txt");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("Moved 1 of 2")));
+    await app.keyboard.press("mod+z");
+    await app.waitFor("This folder is empty");
+    expect((await FileSystem.listDir(source, true)).entries[0].name).toBe("a.txt");
+    await app.keyboard.press("mod+y");
+    await app.waitFor("label:a.txt");
+
+    FileSystem.createFile(source, "b.txt");
+    await app.keyboard.press("mod+v");
+    await app.waitFor("label:b.txt");
+    expect((await FileSystem.listDir(dest, true)).entries.length).toBe(2);
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:b.txt", { state: "gone" });
+    expect((await FileSystem.listDir(dest, true)).entries[0].name).toBe("a.txt");
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("retries a partially blocked move undo without replaying files already restored", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "partial-undo-" + Date.now());
+  try {
+    const source = FileSystem.createDir(root, "source");
+    const dest = FileSystem.createDir(root, "destination");
+    FileSystem.createFile(source, "a.txt");
+    FileSystem.createFile(source, "b.txt");
+    await enterFolder(app, source);
+    await app.waitFor("label:b.txt");
+    await app.press("label:a.txt");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("mod+x");
+    await enterFolder(app, dest);
+    await app.waitFor("This folder is empty");
+    await app.keyboard.press("mod+v");
+    await app.waitFor("label:b.txt");
+
+    // b is restored first. A new a at the source prevents the second restore.
+    const conflict = FileSystem.createFile(source, "a.txt");
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:b.txt", { state: "gone" });
+    expect((await FileSystem.listDir(dest, true)).entries[0].name).toBe("a.txt");
+    expect((await FileSystem.listDir(source, true)).entries.length).toBe(2);
+    FileSystem.deleteEntries([conflict]);
+    await app.keyboard.press("mod+z");
+    await app.waitFor("This folder is empty");
+    await app.keyboard.press("mod+y");
+    await app.waitFor("label:a.txt");
+    await app.keyboard.press("mod+y");
+    await app.waitFor("label:b.txt");
+    expect((await FileSystem.listDir(source, true)).entries.length).toBe(0);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("cutting a folder preserves nested tags at the collision-resolved destination", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "folder-tags-" + Date.now());
+  try {
+    const source = FileSystem.createDir(root, "source");
+    const folder = FileSystem.createDir(source, "docs");
+    const file = FileSystem.createFile(folder, "notes.txt");
+    const dest = FileSystem.createDir(root, "destination");
+    FileSystem.createDir(dest, "docs");
+    const tagPaths = () => Object.keys(JSON.parse(app.storage()["explorer.tags.v1"] ?? "{}"));
+    await enterFolder(app, folder);
+    await app.waitFor("label:notes.txt");
+    await app.press("label:notes.txt");
+    await app.press("label:Assign tags");
+    await app.press("label:Red");
+    await app.waitUntil(() => tagPaths().includes(file.toLowerCase()));
+    await enterFolder(app, source);
+    await app.waitFor("label:docs");
+    await app.press("label:docs");
+    await app.keyboard.press("mod+x");
+    await enterFolder(app, dest);
+    await app.keyboard.press("mod+v");
+    await app.waitFor("label:docs - Copy");
+    const moved = (dest + "\\docs - Copy\\notes.txt").toLowerCase();
+    await app.waitUntil(() => tagPaths().includes(moved));
+    expect(tagPaths().includes(file.toLowerCase())).toBe(false);
+    await app.keyboard.press("mod+z");
+    await app.waitUntil(() => tagPaths().includes(file.toLowerCase()));
+    expect(tagPaths().includes(moved)).toBe(false);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});

@@ -23,8 +23,6 @@ import {
   rawEntries,
   selectedEntries,
   settingsOpen,
-  textPreview,
-  textPreviewState,
 } from "../store";
 import { Badge, Button, Icon, Separator } from "../ui";
 
@@ -56,6 +54,28 @@ function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
 export function DetailsPane() {
   const imageMeta = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
+
+  const textPreview = resource(
+    () => {
+      const entry = primarySelectedEntry();
+      if (!entry || entry.isDir || entry.size === 0) return undefined;
+      const ext = entry.extension.toLowerCase();
+      if (
+        entry.kind === "image" ||
+        entry.kind === "audio" ||
+        entry.kind === "video" ||
+        entry.kind === "archive" ||
+        entry.kind === "executable" ||
+        ext === "3mf" ||
+        is3dModelEntry(entry) ||
+        ext === "pdf"
+      ) {
+        return undefined;
+      }
+      return entry.path;
+    },
+    async (path) => FilePreview.readText(path, 8192),
+  );
 
   const embeddedThumb = resource(
     () => {
@@ -254,7 +274,7 @@ export function DetailsPane() {
               </View>
 
               {/* Quick text preview for code/document files */}
-              <If when={!entry().isDir && (textPreview() || textPreviewState() === "pending")}>
+              <If when={!entry().isDir && (textPreview() || textPreview.state() === "pending")}>
                 <View class="gap-2">
                   <Separator />
                   <View class="flex-row items-center justify-between">
@@ -264,7 +284,7 @@ export function DetailsPane() {
                     </If>
                   </View>
                   <If
-                    when={textPreviewState() === "pending" && !textPreview()}
+                    when={textPreview.state() === "pending" && !textPreview()}
                     else={
                       <If
                         when={textPreview()?.isBinary}
