@@ -1,6 +1,6 @@
 import type { ViewRef } from "nsh";
 import { computed, effect, keymap, Overlay, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Tree, type TreeItem } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
 import { formatBytes, quickAccessIcon } from "../format";
@@ -205,17 +205,89 @@ function SidebarShortcutsKeymap(props: {
   return null;
 }
 
-function SidebarTreeEnterKey(props: { getSelected: () => string }) {
+interface VisibleTreeRow {
+  id: string;
+  label: string;
+  depth: number;
+  parentId: string | null;
+  folder: boolean;
+  disabled?: boolean;
+}
+
+function SidebarTreeKeymap(props: {
+  rows: () => VisibleTreeRow[];
+  getSelected: () => string;
+  setSelected: (id: string) => void;
+  isExpanded: (id: string) => boolean;
+  setExpanded: (id: string, open: boolean) => void;
+}) {
+  const navigable = () => props.rows().filter((r) => !r.disabled);
+
+  const step = (delta: number) => {
+    const list = navigable();
+    if (list.length === 0) return;
+    const cur = props.getSelected().replace(/[\\/]+$/, "").toLowerCase();
+    const idx = list.findIndex((r) => r.id.replace(/[\\/]+$/, "").toLowerCase() === cur);
+    const next = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
+    props.setSelected(list[next].id);
+  };
+
+  const jump = (edge: "first" | "last") => {
+    const list = navigable();
+    if (list.length === 0) return;
+    props.setSelected(edge === "first" ? list[0].id : list[list.length - 1].id);
+  };
+
+  const currentRow = () => {
+    const cur = props.getSelected().replace(/[\\/]+$/, "").toLowerCase();
+    return navigable().find((r) => r.id.replace(/[\\/]+$/, "").toLowerCase() === cur) ?? null;
+  };
+
   keymap.bind(
-    "enter",
-    () => {
-      const target = props.getSelected();
-      if (target && !target.endsWith(LOADING_SUFFIX)) {
-        navigate(target, undefined, { keepZone: true });
-      }
+    {
+      up: () => step(-1),
+      down: () => step(1),
+    },
+    { when: "notEditing", repeat: true, overFocused: true },
+  );
+
+  keymap.bind(
+    {
+      home: () => jump("first"),
+      end: () => jump("last"),
+      right: () => {
+        const row = currentRow();
+        if (!row) return;
+        if (row.folder && !props.isExpanded(row.id)) {
+          props.setExpanded(row.id, true);
+        } else if (row.folder) {
+          const list = navigable();
+          const idx = list.findIndex((r) => r.id === row.id);
+          const child = idx >= 0 ? list[idx + 1] : undefined;
+          if (child && child.parentId === row.id) {
+            props.setSelected(child.id);
+          }
+        }
+      },
+      left: () => {
+        const row = currentRow();
+        if (!row) return;
+        if (row.folder && props.isExpanded(row.id)) {
+          props.setExpanded(row.id, false);
+        } else if (row.parentId) {
+          props.setSelected(row.parentId);
+        }
+      },
+      enter: () => {
+        const target = props.getSelected();
+        if (target && !target.endsWith(LOADING_SUFFIX)) {
+          navigate(target, undefined, { keepZone: true });
+        }
+      },
     },
     { when: "notEditing", forFocus: true, overFocused: true },
   );
+
   return null;
 }
 
@@ -227,7 +299,6 @@ export function Sidebar() {
   const expandedIds = signal<string[]>([]);
   const focusedShortcutPath = signal<string | null>(null);
   const treeSelectedId = signal<string>(currentPath());
-  let treePointerClickAt = 0;
   const loadingPaths = new Set<string>();
 
   // Keep This PC tree selection aligned with currentPath when navigating from outside the tree.
@@ -431,45 +502,53 @@ export function Sidebar() {
     }
   };
 
-  const toggleExpand = (dirPath: string) => {
+  const setExpanded = (dirPath: string, open: boolean) => {
     const currentlyOpen = expandedIds().includes(dirPath);
-    if (currentlyOpen) {
-      expandedIds.update((list) => list.filter((id) => id !== dirPath));
-    } else {
+    if (open && !currentlyOpen) {
       expandedIds.update((list) => [...list, dirPath]);
       void loadChildren(dirPath);
+    } else if (!open && currentlyOpen) {
+      expandedIds.update((list) => list.filter((id) => id !== dirPath));
     }
   };
 
-  const buildNode = (path: string, label: string, depth: number): TreeItem => {
-    const loaded = subdirsByPath()[path];
-    if (loaded === undefined) {
-      return {
-        id: path,
-        label,
-        children:
-          depth < 8
-            ? [{ id: `${path}${LOADING_SUFFIX}`, label: "Loading…", disabled: true }]
-            : undefined,
-      };
-    }
-    return {
-      id: path,
-      label,
-      children:
-        loaded.length > 0 && depth < 8
-          ? loaded.map((child) => buildNode(child.path, child.name, depth + 1))
-          : undefined,
+  const toggleExpand = (dirPath: string) => {
+    setExpanded(dirPath, !expandedIds().includes(dirPath));
+  };
+
+  const visibleTreeRows = computed<VisibleTreeRow[]>(() => {
+    const expandedSet = new Set(expandedIds());
+    const subdirs = subdirsByPath();
+    const out: VisibleTreeRow[] = [];
+
+    const visit = (path: string, label: string, depth: number, parentId: string | null) => {
+      const loaded = subdirs[path];
+      const hasChildren = depth < 8 && (loaded === undefined || loaded.length > 0);
+      out.push({ id: path, label, depth, parentId, folder: hasChildren });
+      if (!hasChildren || !expandedSet.has(path)) return;
+      if (loaded === undefined) {
+        out.push({
+          id: `${path}${LOADING_SUFFIX}`,
+          label: "Loading…",
+          depth: depth + 1,
+          parentId: path,
+          folder: false,
+          disabled: true,
+        });
+        return;
+      }
+      for (const child of loaded) {
+        visit(child.path, child.name, depth + 1, path);
+      }
     };
-  };
 
-  const thisPcItems = computed<TreeItem[]>(() => {
     const home = FileSystem.homeDir();
     const homeName = home.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Home";
-    return [
-      buildNode(home, homeName, 0),
-      ...drives().map((d) => buildNode(d.path, d.label, 0)),
-    ];
+    visit(home, homeName, 0, null);
+    for (const d of drives()) {
+      visit(d.path, d.label, 0, null);
+    }
+    return out;
   });
 
   // Chunk quickGridItems into rows of 3 so any count (0..N) lays out cleanly
@@ -535,7 +614,13 @@ export function Sidebar() {
         />
       </If>
       <If when={sidebarTreeEnterActive()}>
-        <SidebarTreeEnterKey getSelected={() => treeSelectedId()} />
+        <SidebarTreeKeymap
+          rows={() => visibleTreeRows()}
+          getSelected={() => treeSelectedId()}
+          setSelected={(id) => treeSelectedId.set(id)}
+          isExpanded={(id) => expandedIds().includes(id)}
+          setExpanded={setExpanded}
+        />
       </If>
       <Scroll class="flex-1" contentClass="p-2 gap-2.5">
         {/* Arke-style Home pill button */}
@@ -954,91 +1039,134 @@ export function Sidebar() {
             />
           </View>
           <If when={drivesOpen()}>
-            <Tree
-              items={thisPcItems()}
-              expanded={expandedIds()}
-              selected={treeSelectedId()}
-              reveal
-              accessibilityLabel="Drives and folders"
-              onMouseUp={() => {
-                treePointerClickAt = Date.now();
-              }}
-              onExpandedChange={({ expanded }) => expandedIds.set(expanded)}
-              onExpand={({ id }) => {
-                if (!id.endsWith(LOADING_SUFFIX)) {
-                  void loadChildren(id);
-                }
-              }}
-              onSelectedChange={({ selected }) => {
-                if (selected.endsWith(LOADING_SUFFIX)) return;
-                treeSelectedId.set(selected);
-                setKeyboardZone("sidebar-tree");
-                // Mouse click opens immediately; arrow keys only move highlight until Enter.
-                if (Date.now() - treePointerClickAt < 150) {
-                  navigate(selected, undefined, { keepZone: true });
-                }
-              }}
-              class="min-h-64 flex-1 pt-0.5"
-              listClass="gap-0.5"
-              itemClass={`group min-h-7 rounded-(--radius) px-1.5 py-1 hover:bg-sidebar-accent active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring disabled:opacity-60 ${MOTION_CLASSES.hoverWash}`}
-              renderItem={(entry) => {
-                const drive = () => (entry.depth === 0 ? driveByPath()[entry.id] : undefined);
-                const isExpanded = () => expandedIds().includes(entry.id);
-                const usedRatio = () => {
-                  const d = drive();
-                  if (!d || d.totalBytes <= 0) return 0;
-                  return Math.max(0, Math.min(1, (d.totalBytes - d.freeBytes) / d.totalBytes));
-                };
-                return (
-                  <View
-                    class="flex-1 min-w-0 gap-1"
-                    style={{ paddingLeft: entry.depth * 14 }}
-                  >
-                    <View class="flex-row items-center gap-1.5">
-                      <View class="w-4 items-center justify-center">
-                        <If when={entry.folder}>
-                          <BaseButton
-                            accessibilityLabel={
-                              isExpanded() ? `Collapse ${entry.label}` : `Expand ${entry.label}`
-                            }
-                            onPress={() => toggleExpand(entry.id)}
-                            class="size-4 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-sidebar-ring"
+            <View testID="sidebar-this-pc" class="gap-0.5 pt-0.5">
+              <Each of={visibleTreeRows()} key={(row) => row.id}>
+                {(row) => {
+                  const drive = () => (row().depth === 0 ? driveByPath()[row().id] : undefined);
+                  const isExpanded = () => expandedIds().includes(row().id);
+                  const active = () => normalize(currentPath()) === normalize(row().id);
+                  const cursor = () =>
+                    keyboardZone() === "sidebar-tree" &&
+                    normalize(treeSelectedId()) === normalize(row().id);
+                  const usedRatio = () => {
+                    const d = drive();
+                    if (!d || d.totalBytes <= 0) return 0;
+                    return Math.max(0, Math.min(1, (d.totalBytes - d.freeBytes) / d.totalBytes));
+                  };
+                  return (
+                    <If
+                      when={!row().disabled}
+                      else={
+                        <View
+                          style={{ paddingLeft: row().depth * 14 + 26 }}
+                          class="h-6 flex-row items-center px-1.5"
+                        >
+                          <Text class="truncate text-xs text-muted-foreground">
+                            {row().label}
+                          </Text>
+                        </View>
+                      }
+                    >
+                      <ContextMenu
+                        trigger={
+                          <View
+                            style={{ paddingLeft: row().depth * 14 }}
+                            onFileDragEnter={() => extDropFolder.set(row().id)}
+                            onFileDragLeave={() => {
+                              if (extDropFolder() === row().id) extDropFolder.set(null);
+                            }}
+                            onFileDrop={(e) => {
+                              extDropFolder.set(null);
+                              importDroppedFiles(e.uris, row().id);
+                            }}
+                            class={`min-h-7 flex-row items-center rounded-(--radius) border px-1.5 py-1 ${
+                              extDropFolder() === row().id
+                                ? "border-primary bg-accent/60"
+                                : active()
+                                  ? cursor()
+                                    ? "border-primary/70 bg-accent"
+                                    : "border-transparent bg-accent"
+                                  : cursor()
+                                    ? "border-primary/70 bg-sidebar-accent"
+                                    : "border-transparent hover:bg-sidebar-accent active:bg-accent"
+                            } ${MOTION_CLASSES.hoverWash}`}
                           >
-                            <View class="transition-transform duration-150 group-aria-expanded:rotate-90">
-                              <Icon name="chevron-right" size={12} tone="muted" />
+                            <View class="w-4 shrink-0 items-center justify-center self-start pt-0.5">
+                              <If when={row().folder}>
+                                <BaseButton
+                                  accessibilityLabel={
+                                    isExpanded()
+                                      ? `Collapse ${row().label}`
+                                      : `Expand ${row().label}`
+                                  }
+                                  onPress={() => toggleExpand(row().id)}
+                                  class="size-4 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline-none"
+                                >
+                                  <Icon
+                                    name={isExpanded() ? "chevron-down" : "chevron-right"}
+                                    size={12}
+                                    tone="muted"
+                                  />
+                                </BaseButton>
+                              </If>
                             </View>
-                          </BaseButton>
-                        </If>
-                      </View>
-                      <If when={!entry.disabled}>
-                        <Icon
-                          name={drive() ? "hard-drive" : "folder"}
-                          size={14}
-                          tone={drive() ? "primary" : "folder"}
-                        />
-                      </If>
-                      <Text
-                        class={`flex-1 truncate text-xs ${
-                          entry.disabled ? "text-muted-foreground" : "text-sidebar-foreground"
-                        }`}
+                            <BaseButton
+                              selected={active()}
+                              accessibilityLabel={row().label}
+                              onPress={() => {
+                                treeSelectedId.set(row().id);
+                                setKeyboardZone("sidebar-tree");
+                                navigate(row().id, undefined, { keepZone: true });
+                              }}
+                              class="flex-1 min-w-0 gap-1 ps-1 focus-visible:outline-none"
+                            >
+                              <View class="flex-row items-center gap-1.5">
+                                <Icon
+                                  name={drive() ? "hard-drive" : "folder"}
+                                  size={14}
+                                  tone={drive() ? "primary" : "folder"}
+                                />
+                                <Text class="flex-1 truncate text-xs text-sidebar-foreground">
+                                  {row().label}
+                                </Text>
+                                <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
+                                  <Text class="text-xs text-muted-foreground tabular-nums">
+                                    {formatBytes(drive()!.freeBytes)}
+                                  </Text>
+                                </If>
+                              </View>
+                              <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
+                                <View class="pe-0.5">
+                                  <ProgressBar value={usedRatio()} class="h-1" />
+                                </View>
+                              </If>
+                            </BaseButton>
+                          </View>
+                        }
                       >
-                        {entry.label}
-                      </Text>
-                      <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
-                        <Text class="text-xs text-muted-foreground tabular-nums">
-                          {formatBytes(drive()!.freeBytes)}
-                        </Text>
-                      </If>
-                    </View>
-                    <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
-                      <View class="ps-5 pe-0.5">
-                        <ProgressBar value={usedRatio()} class="h-1" />
-                      </View>
+                        <MenuItem
+                          label="Open"
+                          icon="folder"
+                          onSelect={() => navigate(row().id)}
+                        />
+                        <MenuItem
+                          label="Open in new tab"
+                          icon="plus"
+                          onSelect={() => openNewTab(row().id)}
+                        />
+                        <If when={row().folder}>
+                          <MenuItem
+                            label={isExpanded() ? "Collapse" : "Expand"}
+                            icon={isExpanded() ? "chevron-down" : "chevron-right"}
+                            onSelect={() => toggleExpand(row().id)}
+                          />
+                        </If>
+                      </ContextMenu>
                     </If>
-                  </View>
-                );
-              }}
-            />
+                  );
+                }}
+              </Each>
+            </View>
           </If>
         </View>
       </Scroll>
