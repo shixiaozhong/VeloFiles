@@ -1,10 +1,11 @@
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::path::Path;
 
 use crate::types::{
     CategoryBreakdown, CrowdedFolderItem, DiskBreadcrumb, DiskChildItem, DiskNodeView,
-    LargestFileItem, TreemapItem,
+    DiskSearchResult, LargestFileItem, TreemapItem,
 };
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -53,6 +54,31 @@ fn category_index(category: &str) -> u8 {
         "app" => 4,
         _ => 5,
     }
+}
+
+fn parse_category_filter(category: &str) -> Option<u8> {
+    match category.trim().to_ascii_lowercase().as_str() {
+        "media" => Some(0),
+        "code" => Some(1),
+        "archive" => Some(2),
+        "document" => Some(3),
+        "app" => Some(4),
+        "other" => Some(5),
+        _ => None,
+    }
+}
+
+#[inline]
+fn name_contains_ci(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let nb = needle_lower.as_bytes();
+        let hb = haystack.as_bytes();
+        return hb.len() >= nb.len() && hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb));
+    }
+    haystack.to_lowercase().contains(needle_lower)
 }
 
 pub fn classify_category(ext: &str) -> &'static str {
@@ -1362,5 +1388,110 @@ impl DiskArena {
                 }
             })
             .collect()
+    }
+
+    /// Searches files under `node_path` filtered by optional `query` and/or `category`.
+    pub fn search_files(
+        &self,
+        node_path: &str,
+        query: &str,
+        category: &str,
+        limit: usize,
+    ) -> Result<DiskSearchResult, String> {
+        let root_id = self
+            .find_node(node_path)
+            .ok_or_else(|| format!("Scanned path not found: {node_path}"))?;
+        if self.nodes[root_id].removed {
+            return Err(format!("Scanned path not found: {node_path}"));
+        }
+
+        let clean_query = query.trim().trim_start_matches('*').trim();
+        let needle = clean_query.to_lowercase();
+        let cat_slot = parse_category_filter(category);
+        let cap = limit.clamp(1, 200);
+
+        let mut total_matches = 0u64;
+        let mut total_bytes = 0u64;
+        let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::with_capacity(cap.min(64) + 1);
+        let mut stack: Vec<(usize, bool)> = Vec::with_capacity(64);
+        stack.push((root_id, false));
+
+        while let Some((id, ancestor_matched)) = stack.pop() {
+            let node = &self.nodes[id];
+            if node.removed {
+                continue;
+            }
+            if node.dir_idx != u32::MAX {
+                let d_idx = node.dir_idx as usize;
+                if let Some(slot) = cat_slot
+                    && self.dirs[d_idx].cat_counts[slot as usize] == 0
+                {
+                    continue;
+                }
+                let dir_matched = ancestor_matched
+                    || (!needle.is_empty()
+                        && id != root_id
+                        && name_contains_ci(self.node_name(id), &needle));
+                for &cid in self.dir_children(d_idx) {
+                    stack.push((cid as usize, dir_matched));
+                }
+            } else {
+                if let Some(slot) = cat_slot
+                    && node.cat_idx != slot
+                {
+                    continue;
+                }
+                if !needle.is_empty()
+                    && !ancestor_matched
+                    && !name_contains_ci(self.node_name(id), &needle)
+                {
+                    continue;
+                }
+                total_matches = total_matches.saturating_add(1);
+                total_bytes = total_bytes.saturating_add(node.size);
+                if heap.len() < cap {
+                    heap.push(Reverse((node.size, id)));
+                } else if let Some(&Reverse((min_sz, min_id))) = heap.peek()
+                    && (node.size > min_sz || (node.size == min_sz && id < min_id))
+                {
+                    heap.pop();
+                    heap.push(Reverse((node.size, id)));
+                }
+            }
+        }
+
+        let mut winners: Vec<usize> = heap.into_iter().map(|Reverse((_, id))| id).collect();
+        winners.sort_by(|&a, &b| {
+            self.nodes[b]
+                .size
+                .cmp(&self.nodes[a].size)
+                .then_with(|| self.node_name(a).cmp(self.node_name(b)))
+        });
+
+        let items = winners
+            .into_iter()
+            .map(|id| {
+                let f = &self.nodes[id];
+                let parent_path = if f.parent != u32::MAX {
+                    self.node_path(f.parent as usize)
+                } else {
+                    String::new()
+                };
+                LargestFileItem {
+                    path: self.node_path(id),
+                    name: self.node_name(id).to_owned(),
+                    parent_path,
+                    size: f.size as f64,
+                    category: self.node_category(id).to_owned(),
+                    modified_secs: f.modified_secs as f64,
+                }
+            })
+            .collect();
+
+        Ok(DiskSearchResult {
+            items,
+            total_matches: total_matches as f64,
+            total_bytes: total_bytes as f64,
+        })
     }
 }

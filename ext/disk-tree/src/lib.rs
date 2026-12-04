@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 
 pub use types::{
     CategoryBreakdown, CrowdedFolderItem, DiskBreadcrumb, DiskChildItem, DiskNodeView,
-    LargestFileItem, ScanProgress, TreemapItem,
+    DiskSearchResult, LargestFileItem, ScanProgress, TreemapItem,
 };
 
 /// Exports the `disk-tree` native module to TSX.
@@ -82,6 +82,17 @@ impl DiskTree {
             metric,
             sort_by,
         )
+    }
+
+    /// Searches matching files under `node_path` within `scan_id` filtered by `query` and/or `category`.
+    pub fn search_files(
+        scan_id: u32,
+        node_path: String,
+        query: String,
+        category: String,
+        limit: u32,
+    ) -> Result<DiskSearchResult, String> {
+        scanner::search_files(scan_id, node_path, query, category, limit)
     }
 
     /// Removes `target_path` from the in-memory tree after deletion and updates ancestor totals.
@@ -505,5 +516,54 @@ mod tests {
         assert!(DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into()).is_err());
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn searches_files_by_category_extension_and_ancestor_folder() {
+        let mut arena = DiskArena::new("Z:\\search_root");
+        let dir_a = arena.add_node(0, "dir_010", true, 0, "folder", 1_700_000_000);
+        let dir_b = arena.add_node(0, "assets", true, 0, "folder", 1_700_000_000);
+        arena.add_node(dir_a, "main.ts", false, 400, "code", 1_700_000_010);
+        arena.add_node(dir_a, "lib.ts", false, 200, "code", 1_700_000_020);
+        arena.add_node(dir_a, "bundle.zip", false, 800, "archive", 1_700_000_030);
+        arena.add_node(dir_b, "hero.mp4", false, 1500, "media", 1_700_000_040);
+        arena.add_node(dir_b, "notes.txt", false, 100, "document", 1_700_000_050);
+        arena.finalize();
+
+        let media = arena
+            .search_files("Z:\\search_root", "", "media", 20)
+            .unwrap();
+        assert_eq!(media.total_matches, 1.0);
+        assert_eq!(media.total_bytes, 1500.0);
+        assert_eq!(media.items[0].name, "hero.mp4");
+
+        let ts_files = arena
+            .search_files("Z:\\search_root", "*.ts", "", 20)
+            .unwrap();
+        assert_eq!(ts_files.total_matches, 2.0);
+        assert_eq!(ts_files.total_bytes, 600.0);
+        assert_eq!(ts_files.items[0].name, "main.ts");
+        assert_eq!(ts_files.items[1].name, "lib.ts");
+
+        let dir_match = arena
+            .search_files("Z:\\search_root", "dir_010", "", 20)
+            .unwrap();
+        assert_eq!(dir_match.total_matches, 3.0);
+        assert_eq!(dir_match.total_bytes, 1400.0);
+        assert_eq!(dir_match.items[0].name, "bundle.zip");
+
+        let combo = arena
+            .search_files("Z:\\search_root", "dir_010", "code", 20)
+            .unwrap();
+        assert_eq!(combo.total_matches, 2.0);
+        assert_eq!(combo.total_bytes, 600.0);
+
+        assert!(arena.remove_path("Z:\\search_root\\dir_010\\main.ts"));
+        let after_del = arena
+            .search_files("Z:\\search_root", "", "code", 20)
+            .unwrap();
+        assert_eq!(after_del.total_matches, 1.0);
+        assert_eq!(after_del.total_bytes, 200.0);
+        assert_eq!(after_del.items[0].name, "lib.ts");
     }
 }

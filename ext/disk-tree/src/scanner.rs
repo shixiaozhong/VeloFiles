@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Instant, UNIX_EPOCH};
 
 use crate::tree::{DiskArena, classify_category};
-use crate::types::{DiskNodeView, ScanProgress};
+use crate::types::{DiskNodeView, DiskSearchResult, ScanProgress};
 
 const MAX_RETAINED_SCANS: usize = 6;
 
@@ -607,6 +607,32 @@ pub fn inspect_node(
         &metric,
         &sort_by,
     )
+}
+
+/// Searches matching files inside a completed scan subtree filtered by query and/or category.
+pub fn search_files(
+    scan_id: u32,
+    node_path: String,
+    query: String,
+    category: String,
+    limit: u32,
+) -> Result<DiskSearchResult, String> {
+    let job = registry()
+        .lock()
+        .map_err(|_| "Scan registry lock poisoned".to_owned())?
+        .get(&scan_id)
+        .cloned()
+        .ok_or_else(|| "Scan session was not found.".to_owned())?;
+
+    let arena_guard = job
+        .arena
+        .lock()
+        .map_err(|_| "Scan tree lock poisoned".to_owned())?;
+    let arena = arena_guard
+        .as_ref()
+        .ok_or_else(|| "Scan results are not ready yet.".to_owned())?;
+
+    arena.search_files(&node_path, &query, &category, limit as usize)
 }
 
 /// Removes a deleted file or directory from the cached scan tree without rescanning the disk.

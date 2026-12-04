@@ -6,19 +6,26 @@ import {
   effect,
   keymap,
   List,
+  type InputRef,
   type ListRef,
   Scroll,
   signal,
   Text,
   View,
 } from "nsh";
-import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import {
+  Button as BaseButton,
+  Input as BaseInput,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "nsh/base";
 import { Plot, Treemap } from "nsh/base/plot";
 import {
   DiskTree,
   type CrowdedFolderItem,
   type DiskChildItem,
   type DiskNodeView,
+  type DiskSearchResult,
   type LargestFileItem,
   type ScanProgress,
   type TreemapItem,
@@ -199,6 +206,7 @@ function DiskTreeKeymap(props: {
   onGoParent: () => void;
   onRescan: () => void;
   onOpenTerminal: () => void;
+  onFocusFilter: () => void;
 }) {
   keymap.bind(
     {
@@ -207,6 +215,7 @@ function DiskTreeKeymap(props: {
       f5: () => props.onRescan(),
       "mod+r": () => props.onRescan(),
       "mod+`": () => props.onOpenTerminal(),
+      "mod+f": () => props.onFocusFilter(),
     },
     { when: "notEditing", overFocused: true },
   );
@@ -223,17 +232,24 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   let liveSort: DiskTreeSort = diskTreeSort();
   let liveDepth: number = diskTreeDepth();
   let liveWorkers: number = resolveDiskTreeWorkers(diskTreeWorkerPreset(), cpuCount);
+  let liveFilterQuery = "";
+  let liveCategory: string | null = null;
 
   const progress = signal<ScanProgress | null>(null);
   const focusedPath = signal(props.rootPath);
   const nodeView = signal<DiskNodeView | null>(null);
   const listTab = signal<"items" | "largest">("items");
+  const filterQuery = signal("");
+  const selectedCategory = signal<string | null>(null);
+  const searchResult = signal<DiskSearchResult | null>(null);
   const hoveredIndex = signal<number | null>(null);
   const contextRow = signal<EnrichedTreemapItem | null>(null);
   const statusMsg = signal<string | null>(null);
   const busyTrash = signal(false);
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let filterTimer: ReturnType<typeof setTimeout> | null = null;
+  let filterInputRef: InputRef | undefined;
   let itemsListRef: ListRef | undefined;
   let largestListRef: ListRef | undefined;
   let crowdedListRef: ListRef | undefined;
@@ -242,6 +258,93 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     if (pollTimer !== null) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+  };
+
+  const clearFilterTimer = () => {
+    if (filterTimer !== null) {
+      clearTimeout(filterTimer);
+      filterTimer = null;
+    }
+  };
+
+  const isFilterActive = () =>
+    filterQuery().trim().length > 0 || selectedCategory() !== null;
+
+  const runFilterSearch = (
+    id: number,
+    targetPath: string,
+    query: string,
+    category: string | null,
+  ) => {
+    if (query.trim().length === 0 && category === null) {
+      searchResult.set(null);
+      return;
+    }
+    try {
+      const res = DiskTree.searchFiles(id, targetPath, query, category ?? "", 100);
+      if (activeScanId === id) {
+        searchResult.set(res);
+      }
+    } catch (err) {
+      statusMsg.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const setFilterQueryValue = (next: string) => {
+    liveFilterQuery = next;
+    filterQuery.set(next);
+    if (activeTabKey) {
+      updateDiskTreeSession(activeTabKey, { filterQuery: next });
+    }
+    clearFilterTimer();
+    const id = activeScanId;
+    if (next.trim().length === 0 && liveCategory === null) {
+      searchResult.set(null);
+      return;
+    }
+    if (id === null || !scanDone) return;
+    if (next.trim().length === 0) {
+      runFilterSearch(id, lastInspectedPath ?? props.rootPath, "", liveCategory);
+      return;
+    }
+    filterTimer = setTimeout(() => {
+      filterTimer = null;
+      if (activeScanId === id && scanDone) {
+        runFilterSearch(id, lastInspectedPath ?? props.rootPath, liveFilterQuery, liveCategory);
+      }
+    }, 100);
+  };
+
+  const toggleCategoryFilter = (cat: string) => {
+    const next = liveCategory === cat ? null : cat;
+    liveCategory = next;
+    selectedCategory.set(next);
+    if (activeTabKey) {
+      updateDiskTreeSession(activeTabKey, { selectedCategory: next });
+    }
+    clearFilterTimer();
+    if (activeScanId !== null && scanDone) {
+      runFilterSearch(
+        activeScanId,
+        lastInspectedPath ?? props.rootPath,
+        liveFilterQuery,
+        next,
+      );
+    }
+  };
+
+  const clearFilters = () => {
+    clearFilterTimer();
+    liveFilterQuery = "";
+    liveCategory = null;
+    batch(() => {
+      filterQuery.set("");
+      selectedCategory.set(null);
+      searchResult.set(null);
+    });
+    if (activeTabKey) {
+      updateDiskTreeSession(activeTabKey, { filterQuery: "", selectedCategory: null });
     }
   };
 
@@ -274,6 +377,11 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       itemsListRef?.scrollToOffset({ offset: 0, animated: false });
       largestListRef?.scrollToOffset({ offset: 0, animated: false });
       crowdedListRef?.scrollToOffset({ offset: 0, animated: false });
+      if (liveFilterQuery.trim().length > 0 || liveCategory !== null) {
+        runFilterSearch(id, view.path, liveFilterQuery, liveCategory);
+      } else {
+        searchResult.set(null);
+      }
     } catch (err) {
       statusMsg.set(err instanceof Error ? err.message : String(err));
     }
@@ -309,17 +417,25 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     apparentSize: boolean,
     workers: number,
     initialListTab: "items" | "largest" = "items",
+    initialFilterQuery = "",
+    initialCategory: string | null = null,
   ) => {
     releaseDiskTreeSession(tabId);
     activeTabKey = tabId;
     activeScanId = null;
     scanDone = false;
     lastInspectedPath = null;
+    liveFilterQuery = initialFilterQuery;
+    liveCategory = initialCategory;
     stopPolling();
+    clearFilterTimer();
     batch(() => {
       progress.set(null);
       nodeView.set(null);
       focusedPath.set(root);
+      filterQuery.set(initialFilterQuery);
+      selectedCategory.set(initialCategory);
+      searchResult.set(null);
       hoveredIndex.set(null);
       contextRow.set(null);
       statusMsg.set(null);
@@ -334,6 +450,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         apparentSize,
         focusedPath: root,
         listTab: initialListTab,
+        filterQuery: initialFilterQuery,
+        selectedCategory: initialCategory,
       });
       const snap = pollOnce(scanId, root);
       if (snap?.state === "scanning") {
@@ -354,6 +472,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     workers: number,
   ) => {
     stopPolling();
+    clearFilterTimer();
     activeTabKey = tabId;
     scanDone = false;
     lastInspectedPath = null;
@@ -368,8 +487,13 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       const snap = DiskTree.pollStatus(existing.scanId);
       if (!(snap.state === "error" && !snap.rootPath)) {
         activeScanId = existing.scanId;
+        liveFilterQuery = existing.filterQuery;
+        liveCategory = existing.selectedCategory;
         batch(() => {
           listTab.set(existing.listTab);
+          filterQuery.set(existing.filterQuery);
+          selectedCategory.set(existing.selectedCategory);
+          searchResult.set(null);
           progress.set(snap);
           hoveredIndex.set(null);
           statusMsg.set(null);
@@ -397,7 +521,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     }
 
     listTab.set("items");
-    startNewScan(tabId, root, includeHidden, apparentSize, workers, "items");
+    startNewScan(tabId, root, includeHidden, apparentSize, workers, "items", "", null);
   };
 
   const triggerRescan = () => {
@@ -408,6 +532,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       diskTreeApparentSize(),
       liveWorkers,
       listTab(),
+      liveFilterQuery,
+      liveCategory,
     );
   };
 
@@ -439,10 +565,14 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
 
   cleanup(() => {
     stopPolling();
+    clearFilterTimer();
     activeScanId = null;
     activeTabKey = null;
+    liveFilterQuery = "";
+    liveCategory = null;
     nodeView.set(null);
     progress.set(null);
+    searchResult.set(null);
     contextRow.set(null);
   });
 
@@ -593,6 +723,10 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     const first = nodeView()?.largestFiles[0];
     return first && first.size > 0 ? first.size : 1;
   };
+  const maxSearchResultSize = () => {
+    const first = searchResult()?.items[0];
+    return first && first.size > 0 ? first.size : 1;
+  };
   const maxCrowdedDirectFiles = () => {
     const first = nodeView()?.crowdedFolders[0];
     return first && first.directFiles > 0 ? first.directFiles : 1;
@@ -605,6 +739,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           onGoParent={goParentNode}
           onRescan={triggerRescan}
           onOpenTerminal={() => openInTerminal(focusedPath())}
+          onFocusFilter={() => filterInputRef?.focus()}
         />
       </If>
       {/* Top Header & Breadcrumbs */}
@@ -972,9 +1107,35 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 </View>
               </View>
 
+              <View class="h-9 shrink-0 flex-row items-center gap-1.5 border-b border-border px-2.5">
+                <Icon name="search" size={13} tone="muted" />
+                <BaseInput
+                  ref={(r) => (filterInputRef = r)}
+                  testID="disk-tree-filter-input"
+                  accessibilityLabel="Filter DiskTree files"
+                  placeholder="Filter name or .ext…"
+                  returnKeyType="search"
+                  value={filterQuery()}
+                  onChange={({ value }) => setFilterQueryValue(value)}
+                  class="flex-1 h-7 bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                />
+                <If when={isFilterActive()}>
+                  <IconButton
+                    icon="x"
+                    size="xs"
+                    accessibilityLabel="Clear DiskTree filter"
+                    tooltip="Clear filter"
+                    onPress={clearFilters}
+                  />
+                </If>
+              </View>
+
               <View class="flex-1 min-h-0">
                 <If
-                  when={listTab() === "items"}
+                  when={isFilterActive()}
+                  else={
+                    <If
+                      when={listTab() === "items"}
                   else={
                     <If
                       when={diskTreeMetric() === "files"}
@@ -1119,8 +1280,78 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                           />
                         );
                       }}
-                    </List>
+                      </List>
+                    </If>
                   </If>
+                  }
+                >
+                  <View class="flex-1 min-h-0">
+                    <View class="h-7 shrink-0 flex-row items-center justify-between gap-2 border-b border-border bg-muted/35 px-2.5">
+                      <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
+                        {(searchResult()?.totalMatches ?? 0).toLocaleString()}{" "}
+                        {(searchResult()?.totalMatches ?? 0) === 1 ? "match" : "matches"} ·{" "}
+                        {formatBytes(searchResult()?.totalBytes ?? 0)}
+                      </Text>
+                      <View class="flex-row items-center gap-1.5">
+                        <If when={selectedCategory()}>
+                          {(cat) => (
+                            <View class="rounded-sm bg-accent px-1.5 py-0.5">
+                              <Text class="text-[11px] font-medium text-foreground capitalize">
+                                {cat()}
+                              </Text>
+                            </View>
+                          )}
+                        </If>
+                        <BaseButton
+                          accessibilityLabel="Reset DiskTree filters"
+                          onPress={clearFilters}
+                          class="rounded-sm px-1.5 py-0.5 hover:bg-muted focus-visible:outline-none"
+                        >
+                          <Text class="text-[11px] text-primary">Clear</Text>
+                        </BaseButton>
+                      </View>
+                    </View>
+                    <If
+                      when={(searchResult()?.items.length ?? 0) > 0}
+                      else={
+                        <View class="flex-1 gap-2 py-8 items-center justify-center">
+                          <Text class="text-xs text-muted-foreground">No matching files</Text>
+                          <Button
+                            label="Clear filter"
+                            variant="outline"
+                            size="xs"
+                            onPress={clearFilters}
+                          />
+                        </View>
+                      }
+                    >
+                      <List
+                        each={searchResult()?.items ?? []}
+                        keyExtractor={(f) => f.path}
+                        estimatedItemSize={54}
+                        class="flex-1 min-h-0"
+                        contentClass="p-2 gap-1"
+                      >
+                        {(file) => {
+                          const barWidth = (): `${number}%` =>
+                            `${Math.max(4, Math.round((file().size / maxSearchResultSize()) * 100))}%`;
+                          const barColor = () =>
+                            CATEGORY_HEX[file().category] ?? CATEGORY_HEX.other;
+                          return (
+                            <DiskLargestRow
+                              file={file()}
+                              barWidth={barWidth()}
+                              barColor={barColor()}
+                              onReveal={() => void revealPathInExplorer(file().path)}
+                              onOpenTerminal={() => openInTerminal(file().parentPath)}
+                              onCopyPath={() => void copyPathsToClipboard([file().path])}
+                              onTrash={() => trashFromAnalyzer(file().path, file().name)}
+                            />
+                          );
+                        }}
+                      </List>
+                    </If>
+                  </View>
                 </If>
               </View>
             </View>
@@ -1339,20 +1570,44 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 <If
                   when={isAgeSort()}
                   else={
-                    <View class="flex-row items-center gap-3 overflow-hidden">
+                    <View class="flex-row items-center gap-1.5 overflow-hidden">
                       <Each
                         of={(nodeView()?.categories ?? []).slice(0, 5)}
                         key={(cat) => cat.category}
                       >
-                        {(cat) => (
-                          <View class="flex-row items-center gap-1.5 shrink-0">
-                            <Icon name={itemIcon(false, cat().category)} size={12} tone="muted" />
-                            <Text class="text-xs text-foreground">{cat().label}</Text>
-                            <Text class="text-xs text-muted-foreground tabular-nums">
-                              {(cat().share * 100).toFixed(0)}%
-                            </Text>
-                          </View>
-                        )}
+                        {(cat) => {
+                          const isSelected = () => selectedCategory() === cat().category;
+                          return (
+                            <BaseButton
+                              selected={isSelected()}
+                              accessibilityLabel={`Filter ${cat().label} category`}
+                              onPress={() => toggleCategoryFilter(cat().category)}
+                              class={`h-6 shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
+                                isSelected()
+                                  ? "border-primary/40 bg-accent"
+                                  : "border-transparent hover:bg-muted"
+                              } ${MOTION_CLASSES.hoverWash}`}
+                            >
+                              <Icon
+                                name={itemIcon(false, cat().category)}
+                                size={12}
+                                tone={isSelected() ? "primary" : "muted"}
+                              />
+                              <Text
+                                class={`text-xs ${
+                                  isSelected()
+                                    ? "font-semibold text-foreground"
+                                    : "text-foreground"
+                                }`}
+                              >
+                                {cat().label}
+                              </Text>
+                              <Text class="text-xs text-muted-foreground tabular-nums">
+                                {(cat().share * 100).toFixed(0)}%
+                              </Text>
+                            </BaseButton>
+                          );
+                        }}
                       </Each>
                     </View>
                   }

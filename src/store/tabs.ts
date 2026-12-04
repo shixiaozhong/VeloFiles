@@ -40,6 +40,8 @@ export interface DiskTreeTabSession {
   apparentSize: boolean;
   focusedPath: string;
   listTab: "items" | "largest";
+  filterQuery: string;
+  selectedCategory: string | null;
 }
 
 const _diskTreeSessions = new Map<string, DiskTreeTabSession>();
@@ -84,7 +86,9 @@ export function setDiskTreeSession(tabId: string, session: DiskTreeTabSession): 
 
 export function updateDiskTreeSession(
   tabId: string,
-  patch: Partial<Pick<DiskTreeTabSession, "focusedPath" | "listTab">>,
+  patch: Partial<
+    Pick<DiskTreeTabSession, "focusedPath" | "listTab" | "filterQuery" | "selectedCategory">
+  >,
 ): void {
   const cur = _diskTreeSessions.get(tabId);
   if (!cur) return;

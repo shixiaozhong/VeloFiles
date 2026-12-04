@@ -168,6 +168,17 @@ pub struct DiskNodeView {
     pub categories: Vec<CategoryBreakdown>,
     /// Largest individual files under the focused subtree.
     pub largest_files: Vec<LargestFileItem>,
-    /// Subfolders with the highest direct file count under the focused subtree.
+    /// Large subfolders with the highest direct file count under the focused subtree.
     pub crowded_folders: Vec<CrowdedFolderItem>,
+}
+
+/// Result of filtering and searching files inside a scanned subtree.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DiskSearchResult {
+    /// Matching top files sorted largest-first up to the requested limit.
+    pub items: Vec<LargestFileItem>,
+    /// Total count of all matching files under the focused subtree before limit truncation.
+    pub total_matches: f64,
+    /// Cumulative bytes across all matching files under the focused subtree.
+    pub total_bytes: f64,
 }

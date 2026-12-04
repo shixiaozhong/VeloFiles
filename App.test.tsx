@@ -717,6 +717,20 @@ test("analyzes folder disk space in a DiskTree tab, drills into subfolders, and 
     await app.waitFor("label:Drill into alpha");
     await app.waitFor("label:Drill into beta");
 
+    // Verify category pill filtering & subtree file search
+    await app.press("label:Filter Documents category");
+    await app.waitFor("label:README.md");
+    await app.waitFor("1 match · 8.00 KB");
+    await app.press("label:Filter Documents category");
+    await app.waitFor("label:Drill into alpha");
+
+    await app.type("id:disk-tree-filter-input", ".json");
+    await app.waitFor("label:nsh.json");
+    await app.waitFor("1 match · 4.00 KB");
+    await app.press("label:Clear DiskTree filter");
+    await app.waitFor("label:Drill into alpha");
+    await app.waitFor("label:Drill into beta");
+
     // Switch to Largest files tab -> App.tsx must lead
     await app.press("label:DiskTree Largest files tab");
     await app.waitFor("label:App.tsx");
