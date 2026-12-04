@@ -2,7 +2,14 @@
 import { batch, Clipboard, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { FileSystem, type ArchiveFormat, type FileEntry, type TransferPair, type TransferKind } from "explorer-fs";
+import {
+  FileSystem,
+  type ArchiveFormat,
+  type ConflictPolicy,
+  type FileEntry,
+  type TransferKind,
+  type TransferPair,
+} from "explorer-fs";
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { isFavorite, toggleFavorite } from "./prefs";
@@ -39,6 +46,7 @@ export type ExplorerDialog =
   | { kind: "newFolder" }
   | { kind: "newFile" }
   | { kind: "rename"; entry: FileEntry }
+  | { kind: "batchRename"; entries: FileEntry[] }
   | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId };
 
 export interface Notice {
@@ -52,6 +60,17 @@ export interface UndoRecord {
   label: string;
 }
 
+export type ConflictChoice = "overwrite" | "skip" | "keepBoth" | "cancel";
+
+export interface TransferConflictPrompt {
+  kind: TransferKind;
+  destDir: string;
+  source: FileEntry;
+  existing: FileEntry;
+  conflictIndex: number;
+  totalConflicts: number;
+}
+
 const MAX_UNDO_STACK = 50;
 
 const _clipboard = signal<ClipboardState | null>(null);
@@ -63,6 +82,8 @@ const _notice = signal<Notice | null>(null);
 const _activeTaskCount = signal(0);
 const _undoStack = signal<UndoRecord[]>([]);
 const _redoStack = signal<UndoRecord[]>([]);
+const _conflictPrompt = signal<TransferConflictPrompt | null>(null);
+let conflictResolver: ((res: { choice: ConflictChoice; applyAll: boolean }) => void) | null = null;
 
 function pushUndo(record: UndoRecord) {
   batch(() => {
@@ -101,6 +122,7 @@ export async function confirmQuitIfBusy(): Promise<boolean> {
 
 /** Clears taskbar progress timers on application shutdown. */
 export function cleanupActionResources() {
+  cancelConflictPrompt();
   if (progressErrorTimer) {
     clearTimeout(progressErrorTimer);
     progressErrorTimer = null;
@@ -173,6 +195,7 @@ function showNotice(message: string, isError = false) {
 }
 
 export const clipboard = () => _clipboard();
+export const conflictPrompt = () => _conflictPrompt();
 export const systemClipboardFiles = () => _systemClipboardFiles();
 export const hasPasteableFiles = () =>
   (_clipboard()?.paths.length ?? 0) > 0 || _systemClipboardFiles().length > 0;
@@ -261,19 +284,38 @@ function replayHistory(direction: "undo" | "redo") {
   if (!action) return;
 
   const pending = undo ? action.pairs.slice().reverse() : action.pairs;
-  const completed: TransferPair[] = [];
+  let completed: TransferPair[] = [];
+  let remaining: TransferPair[] = [];
   let failure: string | null = null;
-  for (const pair of pending) {
+
+  if (action.kind === "rename") {
     try {
-      completed.push(replayPair(action.kind, pair, undo));
+      const renameInputs = pending.map((pair) => ({
+        from: undo ? pair.to : pair.from,
+        toName: folderTitleFromPath(undo ? pair.from : pair.to),
+      }));
+      const executed = executeTwoPhaseRenames(renameInputs);
+      completed = undo
+        ? executed.map((ex) => ({ from: ex.to, to: ex.from }))
+        : executed;
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err);
-      break;
+    }
+  } else {
+    for (const pair of pending) {
+      try {
+        completed.push(replayPair(action.kind, pair, undo));
+      } catch (err) {
+        failure = err instanceof Error ? err.message : String(err);
+        break;
+      }
+    }
+    if (completed.length > 0) {
+      remaining = pending.slice(completed.length);
     }
   }
 
   if (completed.length > 0) {
-    const remaining = pending.slice(completed.length);
     if (undo) {
       completed.reverse();
       remaining.reverse();
@@ -294,7 +336,13 @@ function replayHistory(direction: "undo" | "redo") {
         removePathsFromSelection(completed.map((pair) => undo ? pair.to : pair.from));
       }
       if (action.kind === "rename") {
-        selectOnly(undo ? completed[0].from : completed[0].to);
+        const nextPaths = completed.map((pair) => (undo ? pair.from : pair.to));
+        updatePane(activePane(), (p) => ({
+          ...p,
+          selectedPaths: nextPaths,
+          selectionAnchor: nextPaths[0] ?? null,
+          selectionFocus: nextPaths[0] ?? null,
+        }));
       }
       bumpRefreshTick();
     });
@@ -319,7 +367,10 @@ function historyRecord(kind: UndoRecord["kind"], pairs: TransferPair[]): UndoRec
   const first = pairs[0];
   let label = `${kind} ${pairs.length} items`;
   if (kind === "rename") {
-    label = `rename “${folderTitleFromPath(first.from)}” → “${folderTitleFromPath(first.to)}”`;
+    label =
+      pairs.length === 1
+        ? `rename “${folderTitleFromPath(first.from)}” → “${folderTitleFromPath(first.to)}”`
+        : `batch rename ${pairs.length} items`;
   } else if (pairs.length === 1) {
     label = `${kind} “${folderTitleFromPath(first.to)}”`;
   }
@@ -381,9 +432,27 @@ export function openNewFileDialog() {
 }
 
 export function openRenameDialog(entry?: FileEntry) {
-  const target = entry ?? primarySelectedEntry();
-  if (!target) return;
-  _dialog.set({ kind: "rename", entry: target });
+  if (!entry) {
+    const sel = selectedEntries();
+    if (sel.length >= 2) {
+      _dialog.set({ kind: "batchRename", entries: sel });
+      return;
+    }
+    const target = primarySelectedEntry();
+    if (!target) return;
+    _dialog.set({ kind: "rename", entry: target });
+    return;
+  }
+  _dialog.set({ kind: "rename", entry });
+}
+
+export function openBatchRenameDialog(entries?: FileEntry[]) {
+  const targets = entries ?? selectedEntries();
+  if (targets.length >= 2) {
+    _dialog.set({ kind: "batchRename", entries: targets });
+  } else if (targets.length === 1) {
+    _dialog.set({ kind: "rename", entry: targets[0] });
+  }
 }
 
 export function openCompressDialog(overridePaths?: string[], pane?: PaneId) {
@@ -443,6 +512,108 @@ export function createFile(name: string): string | null {
   }
 }
 
+let batchTempSeq = 1;
+
+function executeTwoPhaseRenames(items: { from: string; toName: string }[]): TransferPair[] {
+  if (items.length === 0) return [];
+  const staged: { originalFrom: string; tempPath: string; toName: string }[] = [];
+  const stamp = Date.now();
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const { from, toName } = items[i];
+      const tempName = `.velofiles_batch_tmp_${stamp}_${i}_${batchTempSeq++}`;
+      const tempPath = FileSystem.renameEntry(from, tempName);
+      staged.push({ originalFrom: from, tempPath, toName });
+    }
+  } catch (err) {
+    for (let i = staged.length - 1; i >= 0; i--) {
+      const s = staged[i];
+      try {
+        FileSystem.renameEntry(s.tempPath, folderTitleFromPath(s.originalFrom));
+      } catch {
+        // Best-effort rollback
+      }
+    }
+    throw err;
+  }
+
+  const finished: { originalFrom: string; tempPath: string; finalPath: string }[] = [];
+  try {
+    for (const s of staged) {
+      const finalPath = FileSystem.renameEntry(s.tempPath, s.toName);
+      finished.push({ originalFrom: s.originalFrom, tempPath: s.tempPath, finalPath });
+    }
+    return finished.map((f) => ({ from: f.originalFrom, to: f.finalPath }));
+  } catch (err) {
+    for (let i = finished.length - 1; i >= 0; i--) {
+      const f = finished[i];
+      try {
+        f.tempPath = FileSystem.renameEntry(
+          f.finalPath,
+          `.velofiles_batch_rb_${stamp}_${i}_${batchTempSeq++}`,
+        );
+      } catch {
+        try {
+          FileSystem.renameEntry(f.finalPath, folderTitleFromPath(f.originalFrom));
+          f.tempPath = "";
+        } catch {
+          // Best-effort rollback
+        }
+      }
+    }
+    for (let i = staged.length - 1; i >= finished.length; i--) {
+      const s = staged[i];
+      try {
+        FileSystem.renameEntry(s.tempPath, folderTitleFromPath(s.originalFrom));
+      } catch {
+        // Best-effort rollback
+      }
+    }
+    for (let i = finished.length - 1; i >= 0; i--) {
+      const f = finished[i];
+      if (!f.tempPath) continue;
+      try {
+        FileSystem.renameEntry(f.tempPath, folderTitleFromPath(f.originalFrom));
+      } catch {
+        // Best-effort rollback
+      }
+    }
+    throw err;
+  }
+}
+
+export function batchRenameEntries(renames: { entry: FileEntry; newName: string }[]): string | null {
+  const changing = renames.filter((r) => r.entry.name !== r.newName);
+  if (changing.length === 0) {
+    _dialog.set(null);
+    return null;
+  }
+  try {
+    const pane = activePane();
+    const pairs = executeTwoPhaseRenames(
+      changing.map((r) => ({ from: r.entry.path, toName: r.newName })),
+    );
+    const pairMap = new Map(pairs.map((p) => [p.from.toLowerCase(), p.to]));
+    const nextPaths = renames.map((r) => pairMap.get(r.entry.path.toLowerCase()) ?? r.entry.path);
+    migrateMovedTags(pairs);
+    pushUndo(historyRecord("rename", pairs));
+    batch(() => {
+      _dialog.set(null);
+      updatePane(pane, (p) => ({
+        ...p,
+        selectedPaths: nextPaths,
+        selectionAnchor: nextPaths[0] ?? null,
+        selectionFocus: nextPaths[0] ?? null,
+      }));
+      bumpRefreshTick();
+    });
+    showNotice(`Renamed ${pairs.length} ${pairs.length === 1 ? "item" : "items"}`);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
 export function renameEntry(entry: FileEntry, newName: string): string | null {
   try {
     const pane = activePane();
@@ -484,28 +655,195 @@ export function cutSelected(overridePaths?: string[]) {
   showNotice(paths.length === 1 ? "1 item cut" : `${paths.length} items cut`);
 }
 
-function transferEntries(kind: TransferKind, paths: string[], dest: string): TransferPair[] {
-  if (!paths.length || !dest || isNonDirectoryPath(dest)) return [];
-  const result = FileSystem.transferEntries(paths, dest, kind);
-  const completed = result.completed;
+export function resolveConflictPrompt(choice: ConflictChoice, applyAll = false) {
+  const resolve = conflictResolver;
+  conflictResolver = null;
+  _conflictPrompt.set(null);
+  resolve?.({ choice, applyAll });
+}
+
+export function cancelConflictPrompt() {
+  resolveConflictPrompt("cancel", false);
+}
+
+function askConflictResolution(
+  prompt: TransferConflictPrompt,
+): Promise<{ choice: ConflictChoice; applyAll: boolean }> {
+  return new Promise((resolve) => {
+    conflictResolver = resolve;
+    _conflictPrompt.set(prompt);
+  });
+}
+
+function normalizeDirKey(path: string): string {
+  return path.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+function joinDestPath(destDir: string, name: string): string {
+  const sep = destDir.includes("/") && !destDir.includes("\\") ? "/" : "\\";
+  return `${destDir.replace(/[\\/]+$/, "")}${sep}${name}`;
+}
+
+interface TransferBatchOutcome {
+  completed: TransferPair[];
+  processedCount: number;
+  cancelled: boolean;
+  error: string | null;
+}
+
+async function transferEntries(
+  kind: TransferKind,
+  paths: string[],
+  dest: string,
+): Promise<TransferBatchOutcome> {
+  if (!paths.length || !dest || isNonDirectoryPath(dest)) {
+    return { completed: [], processedCount: 0, cancelled: false, error: null };
+  }
+  if (_conflictPrompt()) {
+    showNotice("Finish the current conflict dialog first", true);
+    return { completed: [], processedCount: 0, cancelled: false, error: null };
+  }
+
+  const destKey = normalizeDirKey(dest);
+  const probePaths = new Set<string>();
+  const expectedDestByIndex: (string | null)[] = paths.map((src) => {
+    probePaths.add(src);
+    const parent = FileSystem.parentDir(src) ?? "";
+    if (normalizeDirKey(parent) === destKey) return null;
+    const dstPath = joinDestPath(dest, folderTitleFromPath(src));
+    probePaths.add(dstPath);
+    return dstPath;
+  });
+
+  const stats = await FileSystem.statEntries(Array.from(probePaths));
+  const statByPath = new Map<string, FileEntry>();
+  for (const entry of stats) {
+    statByPath.set(entry.path.toLowerCase(), entry);
+  }
+
+  let totalConflicts = 0;
+  for (let i = 0; i < paths.length; i++) {
+    const dstPath = expectedDestByIndex[i];
+    if (!dstPath) continue;
+    if (statByPath.has(paths[i].toLowerCase()) && statByPath.has(dstPath.toLowerCase())) {
+      totalConflicts += 1;
+    }
+  }
+
+  const completed: TransferPair[] = [];
+  const undoablePairs: TransferPair[] = [];
+  let overwrittenCount = 0;
+  let skippedCount = 0;
+  let processedCount = 0;
+  let error: string | null = null;
+  let cancelled = false;
+  let applyAllPolicy: ConflictPolicy | null = null;
+  let seenConflicts = 0;
+
+  for (let i = 0; i < paths.length; i++) {
+    const src = paths[i];
+    const dstPath = expectedDestByIndex[i];
+    const sameDir = dstPath === null;
+
+    if (sameDir && kind === "move") {
+      skippedCount += 1;
+      processedCount = i + 1;
+      continue;
+    }
+
+    let policy: ConflictPolicy = "keepBoth";
+    let wasOverwritten = false;
+
+    if (!sameDir && dstPath) {
+      const srcEntry = statByPath.get(src.toLowerCase());
+      const existingEntry = statByPath.get(dstPath.toLowerCase());
+      if (srcEntry && existingEntry) {
+        seenConflicts += 1;
+        if (applyAllPolicy) {
+          policy = applyAllPolicy;
+        } else {
+          const res = await askConflictResolution({
+            kind,
+            destDir: dest,
+            source: srcEntry,
+            existing: existingEntry,
+            conflictIndex: seenConflicts,
+            totalConflicts,
+          });
+          if (res.choice === "cancel") {
+            cancelled = true;
+            break;
+          }
+          policy = res.choice;
+          if (res.applyAll) {
+            applyAllPolicy = policy;
+          }
+        }
+      }
+      if (policy === "skip") {
+        skippedCount += 1;
+        processedCount = i + 1;
+        continue;
+      }
+      if (policy === "overwrite") {
+        wasOverwritten = true;
+      }
+    }
+
+    try {
+      const pair = FileSystem.transferEntryWithPolicy(src, dest, kind, policy);
+      if (pair) {
+        completed.push(pair);
+        if (wasOverwritten) {
+          overwrittenCount += 1;
+        } else {
+          undoablePairs.push(pair);
+        }
+      } else {
+        skippedCount += 1;
+      }
+      processedCount = i + 1;
+    } catch (err) {
+      error = `“${src}”: ${err instanceof Error ? err.message : String(err)}`;
+      break;
+    }
+  }
+
   if (completed.length > 0) {
     batch(() => {
       if (kind === "move") {
         migrateMovedTags(completed);
         removePathsFromSelection(completed.map((pair) => pair.from));
       }
-      pushUndo(historyRecord(kind, completed));
+      if (undoablePairs.length > 0) {
+        pushUndo(historyRecord(kind, undoablePairs));
+      }
       bumpRefreshTick();
     });
   }
+
   const verb = kind === "copy" ? "Copied" : "Moved";
-  if (result.error) {
-    showNotice(`${verb} ${completed.length} of ${paths.length} items. ${result.error}`, true);
-  } else {
-    const count = completed.length;
-    showNotice(`${verb} ${count} ${count === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}`);
+  if (error) {
+    showNotice(`${verb} ${completed.length} of ${paths.length} items. ${error}`, true);
+  } else if (cancelled) {
+    showNotice(
+      completed.length > 0
+        ? `${verb} ${completed.length} ${completed.length === 1 ? "item" : "items"} before cancelling`
+        : "Transfer cancelled",
+    );
+  } else if (completed.length === 0 && skippedCount > 0) {
+    showNotice(`Skipped ${skippedCount} ${skippedCount === 1 ? "item" : "items"}`);
+  } else if (completed.length > 0) {
+    const details: string[] = [];
+    if (overwrittenCount > 0) details.push(`${overwrittenCount} replaced`);
+    if (skippedCount > 0) details.push(`${skippedCount} skipped`);
+    const suffix = details.length > 0 ? ` (${details.join(", ")})` : "";
+    showNotice(
+      `${verb} ${completed.length} ${completed.length === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}${suffix}`,
+    );
   }
-  return completed;
+
+  return { completed, processedCount, cancelled, error };
 }
 
 export async function pasteHere(targetPane?: PaneId) {
@@ -513,13 +851,13 @@ export async function pasteHere(targetPane?: PaneId) {
   if (!dest || isNonDirectoryPath(dest)) return;
   const clip = _clipboard();
   if (!clip) {
-    transferEntries("copy", await refreshSystemClipboard(), dest);
+    await transferEntries("copy", await refreshSystemClipboard(), dest);
     return;
   }
   const kind = clip.mode === "cut" ? "move" : "copy";
-  const completed = transferEntries(kind, clip.paths, dest);
-  if (clip.mode === "cut" && completed.length > 0) {
-    const remaining = clip.paths.slice(completed.length);
+  const result = await transferEntries(kind, clip.paths, dest);
+  if (clip.mode === "cut" && result.processedCount > 0) {
+    const remaining = clip.paths.slice(result.processedCount);
     _clipboard.set(remaining.length ? { mode: "cut", paths: remaining } : null);
   }
 }
@@ -527,7 +865,7 @@ export async function pasteHere(targetPane?: PaneId) {
 function transferToOtherPane(kind: TransferKind, sourcePane: PaneId, paths: string[]) {
   if (!dualPaneEnabled()) return;
   const dest = paneState(sourcePane === "left" ? "right" : "left").path;
-  transferEntries(kind, paths, dest);
+  void transferEntries(kind, paths, dest);
 }
 
 export function copyToOtherPane(sourcePane: PaneId, paths: string[]) {
@@ -549,7 +887,7 @@ function isSameOrAncestor(sourcePath: string, destDir: string): boolean {
 export function importDroppedFiles(uris: readonly string[], destDir: string) {
   if (!destDir || isNonDirectoryPath(destDir)) return;
   const paths = fileUrlsToPaths(uris).filter((p) => !isSameOrAncestor(p, destDir));
-  transferEntries("copy", paths, destDir);
+  void transferEntries("copy", paths, destDir);
 }
 
 /** Pins externally dragged folders onto the Sidebar Favorites section. */

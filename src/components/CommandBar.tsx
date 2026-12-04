@@ -49,7 +49,6 @@ import {
 /** Compact Command Bar inside the main canvas when browsing a folder. */
 export function CommandBar() {
   const hasSelection = () => selectedPaths().length > 0;
-  const hasSingleSelection = () => selectedPaths().length === 1;
   const hasClipboard = () => hasPasteableFiles() && !isTagView(currentPath());
   const inTagView = () => isTagView(currentPath());
 
@@ -118,8 +117,9 @@ export function CommandBar() {
             icon="pencil"
             size="xs"
             accessibilityLabel="Rename"
+            tooltip={selectedPaths().length > 1 ? "Batch rename" : "Rename"}
             shortcut="F2"
-            disabled={!hasSingleSelection()}
+            disabled={!hasSelection()}
             onPress={() => openRenameDialog()}
           />
           <IconButton

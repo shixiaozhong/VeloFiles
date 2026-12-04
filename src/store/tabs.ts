@@ -1,5 +1,5 @@
 // Tabs, dual-pane state, directory listing resources, selection, and navigation.
-import { batch, computed, LayoutAnimation, reduceMotion, resource, signal } from "nsh";
+import { batch, computed, LayoutAnimation, reduceMotion, resource, signal, Storage } from "nsh";
 import {
   FileSystem,
   type DirListing,
@@ -10,7 +10,7 @@ import {
 import { OsShell, type DriveInfo } from "os-shell";
 import { DiskTree } from "disk-tree";
 import { folderTitleFromPath, sortEntries } from "../format";
-import { diskTreeEnabled, showHidden, sortDir, sortKey } from "./prefs";
+import { diskTreeEnabled, prefsHydrated, restoreTabsOnStartup, showHidden, sortDir, sortKey } from "./prefs";
 import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor, tagsVersion } from "./tags";
 
 export type PaneId = "left" | "right";
@@ -153,6 +153,179 @@ function makeTab(initialPath: string): ExplorerTab {
 const initialDir = FileSystem.currentDir();
 const _tabs = signal<ExplorerTab[]>([makeTab(initialDir)]);
 const _activeTabId = signal<string>(_tabs()[0].id);
+
+const TAB_SESSION_KEY = "explorer.session.v1";
+const MAX_CLOSED_TABS = 20;
+
+interface SavedTabSnapshot {
+  pinned: boolean;
+  dualPane: boolean;
+  activePane: PaneId;
+  leftPath: string;
+  rightPath: string;
+}
+
+interface SavedTabSession {
+  activeIndex: number;
+  tabs: SavedTabSnapshot[];
+}
+
+interface ClosedTabEntry extends SavedTabSnapshot {
+  index: number;
+}
+
+const _closedTabs = signal<ClosedTabEntry[]>([]);
+export const canReopenClosedTab = () => _closedTabs().length > 0;
+export const closedTabCount = () => _closedTabs().length;
+
+let userMutatedTabs = false;
+let sessionPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function snapshotTab(tab: ExplorerTab): SavedTabSnapshot {
+  return {
+    pinned: tab.pinned,
+    dualPane: tab.dualPane,
+    activePane: tab.activePane,
+    leftPath: tab.left.path,
+    rightPath: tab.right.path,
+  };
+}
+
+function isTransientPath(path: string): boolean {
+  return isSettingsView(path) || isDiskTreeView(path);
+}
+
+function buildSavedSessionPayload(): SavedTabSession | null {
+  const list = _tabs();
+  const curId = _activeTabId();
+  const kept: SavedTabSnapshot[] = [];
+  let activeIndex = 0;
+
+  for (const tab of list) {
+    const activePath = tab.dualPane ? tab[tab.activePane].path : tab.left.path;
+    if (isTransientPath(activePath)) continue;
+    if (tab.id === curId) activeIndex = kept.length;
+    const snap = snapshotTab(tab);
+    kept.push({
+      ...snap,
+      leftPath: isTransientPath(snap.leftPath) ? HOME_VIEW_PATH : snap.leftPath,
+      rightPath: isTransientPath(snap.rightPath) ? HOME_VIEW_PATH : snap.rightPath,
+    });
+  }
+
+  if (kept.length === 0) return null;
+  return { activeIndex, tabs: kept };
+}
+
+function writeTabSessionNow() {
+  if (!restoreTabsOnStartup()) {
+    void Storage.removeItem(TAB_SESSION_KEY).catch(() => {});
+    return;
+  }
+  const payload = buildSavedSessionPayload();
+  if (!payload) return;
+  void Storage.setItem(TAB_SESSION_KEY, JSON.stringify(payload)).catch(() => {});
+}
+
+function schedulePersistTabSession() {
+  userMutatedTabs = true;
+  if (sessionPersistTimer !== null) {
+    clearTimeout(sessionPersistTimer);
+    sessionPersistTimer = null;
+  }
+  if (!restoreTabsOnStartup()) {
+    void Storage.removeItem(TAB_SESSION_KEY).catch(() => {});
+    return;
+  }
+  sessionPersistTimer = setTimeout(() => {
+    sessionPersistTimer = null;
+    writeTabSessionNow();
+  }, 150);
+}
+
+export function stopTabSessionTimer() {
+  if (sessionPersistTimer !== null) {
+    clearTimeout(sessionPersistTimer);
+    sessionPersistTimer = null;
+  }
+}
+
+export function flushTabSession() {
+  stopTabSessionTimer();
+  if (userMutatedTabs || !restoreTabsOnStartup()) {
+    writeTabSessionNow();
+  }
+}
+
+async function hydrateTabSession(): Promise<void> {
+  try {
+    const [, raw] = await Promise.all([prefsHydrated, Storage.getItem(TAB_SESSION_KEY)]);
+    if (!raw || !restoreTabsOnStartup() || userMutatedTabs) return;
+    const parsed = JSON.parse(raw) as Partial<SavedTabSession>;
+    if (!Array.isArray(parsed?.tabs) || parsed.tabs.length === 0) return;
+
+    const realPathSet = new Set<string>();
+    for (const snap of parsed.tabs) {
+      if (typeof snap?.leftPath === "string" && snap.leftPath.trim() && !isNonDirectoryPath(snap.leftPath)) {
+        realPathSet.add(snap.leftPath);
+      }
+      if (snap?.dualPane && typeof snap.rightPath === "string" && snap.rightPath.trim() && !isNonDirectoryPath(snap.rightPath)) {
+        realPathSet.add(snap.rightPath);
+      }
+    }
+
+    const validDirs = new Set<string>();
+    if (realPathSet.size > 0) {
+      const existing = await FileSystem.statEntries(Array.from(realPathSet));
+      for (const entry of existing) {
+        if (entry.isDir) validDirs.add(entry.path.toLowerCase());
+      }
+    }
+
+    if (userMutatedTabs || !restoreTabsOnStartup()) return;
+
+    const resolveRestoredPath = (p: unknown): string | null => {
+      if (typeof p !== "string" || !p.trim()) return null;
+      if (isTransientPath(p)) return null;
+      if (isHomeView(p) || isTagView(p)) return p;
+      return validDirs.has(p.toLowerCase()) ? p : null;
+    };
+
+    const targetIdx = typeof parsed.activeIndex === "number" ? parsed.activeIndex : 0;
+    const restored: ExplorerTab[] = [];
+    let restoredActiveIdx = 0;
+
+    parsed.tabs.forEach((s, idx) => {
+      const leftPath = resolveRestoredPath(s?.leftPath);
+      const rightPath = s?.dualPane ? resolveRestoredPath(s.rightPath) : null;
+      const primaryLeft = leftPath ?? rightPath;
+      if (!primaryLeft) return;
+
+      const hasRight = Boolean(s?.dualPane && leftPath && rightPath);
+      const tab: ExplorerTab = {
+        id: `tab-${nextTabNumber++}`,
+        pinned: Boolean(s?.pinned),
+        dualPane: hasRight,
+        activePane: hasRight && s?.activePane === "right" ? "right" : "left",
+        left: makePane(primaryLeft),
+        right: makePane(hasRight && rightPath ? rightPath : FileSystem.homeDir()),
+      };
+      if (idx === targetIdx) restoredActiveIdx = restored.length;
+      restored.push(tab);
+    });
+
+    if (restored.length > 0) {
+      batch(() => {
+        _tabs.set(restored);
+        _activeTabId.set(restored[restoredActiveIdx].id);
+      });
+    }
+  } catch {
+    // Ignore corrupt or unavailable saved session data.
+  }
+}
+
+void hydrateTabSession();
 const _selectionScrollSeq = signal(0);
 const _focusPaneSeq = signal(0);
 const _keyboardZone = signal<KeyboardZone>("files");
@@ -322,6 +495,7 @@ export function setActivePane(pane: PaneId) {
     _editingPath.set(false);
     updateActiveTab((tab) => ({ ...tab, activePane: pane }));
   });
+  schedulePersistTabSession();
 }
 
 export function toggleDualPane() {
@@ -337,6 +511,7 @@ export function toggleDualPane() {
       right: nextDual ? makePane(tab.left.path) : tab.right,
     };
   });
+  schedulePersistTabSession();
 }
 
 export function navigate(
@@ -379,6 +554,7 @@ export function navigate(
       _focusPaneSeq.update((n) => n + 1);
     }
   });
+  schedulePersistTabSession();
 }
 
 /** Navigates to `parentDir` and selects `targetPath` inside the active pane. */
@@ -415,6 +591,7 @@ export function navigateAndSelect(parentDir: string, targetPath: string) {
       _focusPaneSeq.update((n) => n + 1);
     }
   });
+  schedulePersistTabSession();
 }
 
 export function goBack() {
@@ -438,6 +615,7 @@ export function goBack() {
       _focusPaneSeq.update((n) => n + 1);
     }
   });
+  schedulePersistTabSession();
 }
 
 export function goForward() {
@@ -461,6 +639,7 @@ export function goForward() {
       _focusPaneSeq.update((n) => n + 1);
     }
   });
+  schedulePersistTabSession();
 }
 
 export function goUp() {
@@ -482,6 +661,7 @@ export function openNewTab(path?: string) {
     _activeTabId.set(tab.id);
     _editingPath.set(false);
   });
+  schedulePersistTabSession();
 }
 
 /** Focuses an existing Settings tab if open, otherwise opens a new Settings tab. */
@@ -571,6 +751,7 @@ export function closeAllDiskTreeTabs() {
       }
     }
   });
+  schedulePersistTabSession();
 }
 
 export function closeTab(id: string) {
@@ -578,8 +759,14 @@ export function closeTab(id: string) {
   if (list.length <= 1) return;
   const idx = list.findIndex((t) => t.id === id);
   if (idx === -1) return;
+  const closed = list[idx];
   const nextList = list.filter((t) => t.id !== id);
   batch(() => {
+    if (closed.dualPane || !isSettingsView(closed.left.path)) {
+      _closedTabs.update((stack) =>
+        [...stack, { ...snapshotTab(closed), index: idx }].slice(-MAX_CLOSED_TABS),
+      );
+    }
     _tabs.set(nextList);
     if (_activeTabId() === id) {
       const fallback = nextList[Math.min(idx, nextList.length - 1)];
@@ -587,6 +774,39 @@ export function closeTab(id: string) {
     }
   });
   pruneDiskTreeSessions(nextList);
+  schedulePersistTabSession();
+}
+
+export function reopenClosedTab() {
+  const stack = _closedTabs();
+  if (stack.length === 0) return;
+  const entry = stack[stack.length - 1];
+  const resolvePath = (p: string): string => {
+    if (isDiskTreeView(p) && !diskTreeEnabled()) {
+      return diskTreeTargetFromPath(p) ?? HOME_VIEW_PATH;
+    }
+    return p;
+  };
+  const leftPath = resolvePath(entry.leftPath);
+  const rightPath = resolvePath(entry.rightPath);
+  const restoredTab: ExplorerTab = {
+    id: `tab-${nextTabNumber++}`,
+    pinned: entry.pinned,
+    dualPane: entry.dualPane,
+    activePane: entry.activePane,
+    left: makePane(leftPath),
+    right: makePane(rightPath),
+  };
+  const currentList = _tabs();
+  const insertAt = Math.max(0, Math.min(entry.index, currentList.length));
+  const nextList = [...currentList.slice(0, insertAt), restoredTab, ...currentList.slice(insertAt)];
+  batch(() => {
+    _closedTabs.set(stack.slice(0, -1));
+    _tabs.set(nextList);
+    _activeTabId.set(restoredTab.id);
+    _editingPath.set(false);
+  });
+  schedulePersistTabSession();
 }
 
 export function selectTab(id: string) {
@@ -594,12 +814,14 @@ export function selectTab(id: string) {
     _activeTabId.set(id);
     _editingPath.set(false);
   });
+  schedulePersistTabSession();
 }
 
 export function togglePinTab(id: string) {
   _tabs.update((list) =>
     list.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)),
   );
+  schedulePersistTabSession();
 }
 
 export function duplicateTab(id: string) {
@@ -618,6 +840,7 @@ export function duplicateTab(id: string) {
     _activeTabId.set(copy.id);
     _editingPath.set(false);
   });
+  schedulePersistTabSession();
 }
 
 export function tabTitle(tab: ExplorerTab): string {

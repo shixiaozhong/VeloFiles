@@ -42,6 +42,7 @@ import {
   keyboardZone,
   moveToOtherPane,
   navigate,
+  openBatchRenameDialog,
   openCompressDialog,
   openDiskTree,
   openEntry,
@@ -309,10 +310,14 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
       </If>
       <MenuSeparator />
       <MenuItem
-        label="Rename…"
+        label={multiEntries().length > 1 ? `Batch rename…${countSuffix()}` : "Rename…"}
         icon="pencil"
         shortcut="F2"
-        onSelect={() => openRenameDialog(props.entry())}
+        onSelect={() =>
+          multiEntries().length > 1
+            ? openBatchRenameDialog(multiEntries())
+            : openRenameDialog(props.entry())
+        }
       />
       <MenuItem
         label={`Move to Recycle Bin…${countSuffix()}`}

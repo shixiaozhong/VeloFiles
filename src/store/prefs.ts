@@ -65,6 +65,7 @@ interface SavedPrefs {
   globalHotkeyCombo?: GlobalHotkeyCombo;
   floatingLauncher?: boolean;
   minimizeToTray?: boolean;
+  restoreTabsOnStartup?: boolean;
   fileTagsEnabled?: boolean;
   diskTreeEnabled?: boolean;
   diskTreeMetric?: DiskTreeMetric | "age";
@@ -104,6 +105,7 @@ const _globalHotkeyEnabled = signal(false);
 const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
 const _floatingLauncher = signal(true);
 const _minimizeToTray = signal(false);
+const _restoreTabsOnStartup = signal(true);
 const _fileTagsEnabled = signal(true);
 const _diskTreeEnabled = signal(false);
 const _diskTreeMetric = signal<DiskTreeMetric>("size");
@@ -211,6 +213,7 @@ function persistPrefs() {
     globalHotkeyCombo: _globalHotkeyCombo(),
     floatingLauncher: _floatingLauncher(),
     minimizeToTray: _minimizeToTray(),
+    restoreTabsOnStartup: _restoreTabsOnStartup(),
     fileTagsEnabled: _fileTagsEnabled(),
     diskTreeEnabled: _diskTreeEnabled(),
     diskTreeMetric: _diskTreeMetric(),
@@ -224,7 +227,7 @@ function persistPrefs() {
 }
 
 // Hydrate preferences once on startup.
-void Storage.getItem(PREFS_KEY)
+export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
   .then((raw) => {
     if (!raw) return;
     const saved = JSON.parse(raw) as SavedPrefs;
@@ -306,6 +309,9 @@ void Storage.getItem(PREFS_KEY)
       if (typeof saved.minimizeToTray === "boolean") {
         _minimizeToTray.set(saved.minimizeToTray);
       }
+      if (typeof saved.restoreTabsOnStartup === "boolean") {
+        _restoreTabsOnStartup.set(saved.restoreTabsOnStartup);
+      }
       if (typeof saved.fileTagsEnabled === "boolean") {
         _fileTagsEnabled.set(saved.fileTagsEnabled);
       }
@@ -375,6 +381,7 @@ export const globalHotkeyEnabled = () => _globalHotkeyEnabled();
 export const globalHotkeyCombo = () => _globalHotkeyCombo();
 export const floatingLauncher = () => _floatingLauncher();
 export const minimizeToTray = () => _minimizeToTray();
+export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
 export const fileTagsEnabled = () => _fileTagsEnabled();
 export const diskTreeEnabled = () => _diskTreeEnabled();
 export const diskTreeMetric = () => _diskTreeMetric();
@@ -552,6 +559,11 @@ export function setFloatingLauncher(enabled: boolean) {
 
 export function setMinimizeToTray(enabled: boolean) {
   _minimizeToTray.set(enabled);
+  persistPrefs();
+}
+
+export function setRestoreTabsOnStartup(enabled: boolean) {
+  _restoreTabsOnStartup.set(enabled);
   persistPrefs();
 }
 

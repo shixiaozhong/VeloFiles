@@ -7,6 +7,8 @@ export function Dialog(props: {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  class?: string;
+  testID?: string;
   children?: JSX.Element;
   footer?: JSX.Element;
 }) {
@@ -16,9 +18,10 @@ export function Dialog(props: {
       onOpenChange={(e) => props.onOpenChange(e.open)}
       accessibilityLabel={props.title}
       accessibilityDescription={props.description}
+      testID={props.testID}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/25" : "bg-black/45"}
-      class="m-auto w-[400px] max-w-full gap-4 rounded-lg border border-border bg-popover p-5 shadow-xl"
+      class={`m-auto ${props.class ?? "w-[400px]"} max-w-full gap-4 rounded-lg border border-border bg-popover p-5 shadow-xl`}
     >
       <View class="gap-1">
         <Text role="header" class="text-base font-semibold text-popover-foreground">

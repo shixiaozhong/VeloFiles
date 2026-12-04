@@ -23,6 +23,7 @@ import {
   toggleSidebar,
 } from "./prefs";
 import {
+  canReopenClosedTab,
   currentPath,
   HOME_VIEW_PATH,
   navigate,
@@ -31,6 +32,7 @@ import {
   openNewTab,
   openSettings,
   refresh,
+  reopenClosedTab,
   toggleDualPane,
 } from "./tabs";
 
@@ -277,6 +279,15 @@ const EXPLORER_COMMANDS: CommandDef[] = [
     keywords: "tab home new",
     icon: "plus",
     action: () => openNewTab(HOME_VIEW_PATH),
+  },
+  {
+    id: "cmd:reopen-tab",
+    title: "Reopen Closed Tab",
+    subtitle: "Restore the most recently closed tab (Ctrl+Shift+T)",
+    keywords: "reopen closed tab undo restore",
+    icon: "rotate-ccw",
+    when: () => canReopenClosedTab(),
+    action: () => reopenClosedTab(),
   },
   {
     id: "cmd:dual-pane",

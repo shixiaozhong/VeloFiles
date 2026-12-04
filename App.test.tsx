@@ -1,6 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { DiskTree } from "disk-tree";
-import { FileSystem } from "explorer-fs";
+import { FileSystem, type FileEntry } from "explorer-fs";
+import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
 import { fileUrlsToPaths, fileUrlToPath } from "./src/format";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
@@ -615,6 +616,8 @@ test("cutting a folder preserves nested tags at the collision-resolved destinati
     await app.keyboard.press("mod+x");
     await enterFolder(app, dest);
     await app.keyboard.press("mod+v");
+    await app.waitFor("id:transfer-conflict-dialog");
+    await app.press("id:conflict-keep-both");
     await app.waitFor("label:docs - Copy");
     const moved = (dest + "\\docs - Copy\\notes.txt").toLowerCase();
     await app.waitUntil(() => tagPaths().includes(moved));
@@ -739,6 +742,309 @@ test("analyzes folder disk space in a DiskTree tab, drills into subfolders, and 
     await app.waitFor("id:disk-tree-view", { state: "gone" });
   } finally {
     DiskTree.cancelAll();
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("reopens closed tabs with Ctrl+Shift+T, toggles startup restore in Settings, and restores saved session", async () => {
+  const curDir = FileSystem.currentDir();
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  // Open two folder tabs (`src` then `ext`), close both, and reopen LIFO with Ctrl+Shift+T
+  await app.press("label:New tab");
+  await app.waitFor("Recent locations");
+  await enterFolder(app, curDir + "\\src");
+  await app.waitFor("label:store");
+
+  await app.press("label:New tab");
+  await app.waitFor("Recent locations");
+  await enterFolder(app, curDir + "\\ext");
+  await app.waitFor("label:disk-tree");
+
+  await app.press("label:Close ext tab");
+  await app.waitFor("label:store");
+
+  await app.press("label:Close src tab");
+  await app.waitFor("App.tsx");
+
+  await app.keyboard.press("mod+shift+t");
+  await app.waitFor("label:store");
+
+  await app.keyboard.press("mod+shift+t");
+  await app.waitFor("label:disk-tree");
+
+  // Search for "restore tabs" in Settings and toggle the switch cleanly
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.type("id:settings-search-input", "restore tabs");
+  await app.waitFor("Restore tabs on startup");
+  await app.press("label:Restore tabs on startup");
+  await app.press("label:Restore tabs on startup");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+
+  // Verify saved tab session hydration on startup
+  const savedApp = await open("./App.tsx", {
+    ...DESKTOP,
+    storage: {
+      "explorer.session.v1": JSON.stringify({
+        activeIndex: 1,
+        tabs: [
+          {
+            pinned: true,
+            dualPane: false,
+            activePane: "left",
+            leftPath: curDir,
+            rightPath: curDir,
+          },
+          {
+            pinned: false,
+            dualPane: false,
+            activePane: "left",
+            leftPath: curDir + "\\src",
+            rightPath: curDir,
+          },
+        ],
+      }),
+    },
+  });
+  await savedApp.waitFor("label:store");
+  await savedApp.waitFor("label:Unpin nsh-file-explorer tab");
+});
+
+test("resolves copy and move name conflicts with Overwrite, Skip, Keep both, and Apply to all", async () => {
+  const curDir = FileSystem.currentDir();
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(curDir + "\\.nsh", "conflict-e2e-" + Date.now());
+  try {
+    const src = FileSystem.createDir(root, "source");
+    const dst = FileSystem.createDir(root, "dest");
+
+    const makeNonEmpty = (dir: string, name: string) => {
+      const copied = FileSystem.transferEntries([curDir + "\\nsh.json"], dir, "copy");
+      return FileSystem.renameEntry(copied.completed[0].to, name);
+    };
+
+    makeNonEmpty(src, "a.txt");
+    makeNonEmpty(src, "b.txt");
+    makeNonEmpty(src, "c.txt");
+    makeNonEmpty(src, "d.txt");
+    FileSystem.createFile(dst, "a.txt");
+    FileSystem.createFile(dst, "b.txt");
+    FileSystem.createFile(dst, "c.txt");
+
+    const nonEmptySize = (await FileSystem.inspectProperties(curDir + "\\nsh.json")).totalBytes;
+
+    await enterFolder(app, src);
+    await app.waitFor("label:d.txt");
+    await app.press("label:a.txt");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("mod+c");
+
+    await enterFolder(app, dst);
+    await app.waitFor("label:c.txt");
+    await app.keyboard.press("mod+v");
+
+    await app.waitFor("id:transfer-conflict-dialog");
+    await app.waitFor("Destination already has “a.txt”");
+    await app.press("id:conflict-overwrite");
+
+    await app.waitFor("Destination already has “b.txt”");
+    await app.press("id:conflict-skip");
+
+    await app.waitFor("Destination already has “c.txt”");
+    await app.press("id:conflict-keep-both");
+
+    await app.waitFor("id:transfer-conflict-dialog", { state: "gone" });
+    await app.waitFor("label:d.txt");
+    await app.waitFor("label:c - Copy.txt");
+
+    const dstEntries = new Map(
+      (await FileSystem.listDir(dst, true)).entries.map((e) => [e.name, e.size]),
+    );
+    expect(dstEntries.get("a.txt")).toBe(nonEmptySize);
+    expect(dstEntries.get("b.txt")).toBe(0);
+    expect(dstEntries.get("c.txt")).toBe(0);
+    expect(dstEntries.get("c - Copy.txt")).toBe(nonEmptySize);
+    expect(dstEntries.get("d.txt")).toBe(nonEmptySize);
+
+    const batchSrc = FileSystem.createDir(root, "batch-src");
+    makeNonEmpty(batchSrc, "x.txt");
+    makeNonEmpty(batchSrc, "y.txt");
+    FileSystem.createFile(dst, "x.txt");
+    FileSystem.createFile(dst, "y.txt");
+
+    await enterFolder(app, batchSrc);
+    await app.waitFor("label:y.txt");
+    await app.press("label:x.txt");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("mod+x");
+
+    await enterFolder(app, dst);
+    await app.waitFor("label:y.txt");
+    await app.keyboard.press("mod+v");
+
+    await app.waitFor("id:transfer-conflict-dialog");
+    await app.waitFor("Conflict 1 of 2");
+    await app.press("label:Apply to all remaining conflicts");
+    await app.press("id:conflict-overwrite");
+    await app.waitFor("id:transfer-conflict-dialog", { state: "gone" });
+
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("Moved 2 items")),
+    );
+    expect((await FileSystem.listDir(batchSrc, true)).entries.length).toBe(0);
+    const afterBatch = new Map(
+      (await FileSystem.listDir(dst, true)).entries.map((e) => [e.name, e.size]),
+    );
+    expect(afterBatch.get("x.txt")).toBe(nonEmptySize);
+    expect(afterBatch.get("y.txt")).toBe(nonEmptySize);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("computes batch rename previews for replace, affix, numbering, case, and conflict detection", () => {
+  const mk = (name: string): FileEntry => ({
+    name,
+    path: `C:\\tmp\\${name}`,
+    isDir: false,
+    isHidden: false,
+    size: 10,
+    modifiedMs: 1,
+    extension: name.includes(".") ? name.split(".").pop() ?? "" : "",
+    kind: "document",
+  });
+  const sample = [mk("Report_Alpha.txt"), mk("Report_Beta.txt")];
+
+  const replaced = computeBatchRenamePlan(sample, {
+    ...DEFAULT_BATCH_RENAME_OPTIONS,
+    mode: "replace",
+    find: "Report",
+    replace: "Summary",
+  });
+  expect(replaced.errorCount).toBe(0);
+  expect(replaced.changedCount).toBe(2);
+  expect(replaced.items.map((i) => i.nextName)).toEqual([
+    "Summary_Alpha.txt",
+    "Summary_Beta.txt",
+  ]);
+
+  const affixed = computeBatchRenamePlan(sample, {
+    ...DEFAULT_BATCH_RENAME_OPTIONS,
+    mode: "affix",
+    prefix: "2026_",
+    suffix: "_v2",
+  });
+  expect(affixed.items.map((i) => i.nextName)).toEqual([
+    "2026_Report_Alpha_v2.txt",
+    "2026_Report_Beta_v2.txt",
+  ]);
+
+  const numbered = computeBatchRenamePlan(sample, {
+    ...DEFAULT_BATCH_RENAME_OPTIONS,
+    mode: "number",
+    baseName: "Doc",
+    startNumber: 5,
+    padDigits: 3,
+    separator: "-",
+  });
+  expect(numbered.items.map((i) => i.nextName)).toEqual(["Doc-005.txt", "Doc-006.txt"]);
+
+  const cased = computeBatchRenamePlan(sample, {
+    ...DEFAULT_BATCH_RENAME_OPTIONS,
+    mode: "case",
+    caseTransform: "kebab",
+    newExtension: "md",
+  });
+  expect(cased.items.map((i) => i.nextName)).toEqual(["report-alpha.md", "report-beta.md"]);
+
+  // Intra-batch duplicate detection & invalid filename detection
+  const duplicate = computeBatchRenamePlan(sample, {
+    ...DEFAULT_BATCH_RENAME_OPTIONS,
+    mode: "affix",
+    prefix: "",
+    suffix: "",
+    find: "",
+  });
+  expect(duplicate.changedCount).toBe(0);
+
+  const dupReplace = computeBatchRenamePlan([mk("a_1.txt"), mk("b_1.txt")], {
+    ...DEFAULT_BATCH_RENAME_OPTIONS,
+    mode: "replace",
+    find: "a_",
+    replace: "b_",
+  });
+  expect(dupReplace.errorCount).toBe(2);
+  expect(dupReplace.items[0].status).toBe("conflict");
+
+  const invalid = computeBatchRenamePlan(sample, {
+    ...DEFAULT_BATCH_RENAME_OPTIONS,
+    mode: "affix",
+    prefix: "bad:",
+    suffix: "",
+  });
+  expect(invalid.errorCount).toBe(2);
+  expect(invalid.items[0].status).toBe("invalid");
+});
+
+test("batch renames multiple selected files with F2, live preview, and Ctrl+Z / Ctrl+Y undo", async () => {
+  const curDir = FileSystem.currentDir();
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(curDir + "\\.nsh", "batch-rename-e2e-" + Date.now());
+  try {
+    FileSystem.createFile(root, "IMG_01.txt");
+    FileSystem.createFile(root, "IMG_02.txt");
+    FileSystem.createFile(root, "IMG_03.txt");
+
+    await enterFolder(app, root);
+    await app.waitFor("label:IMG_03.txt");
+
+    await app.press("label:IMG_01.txt");
+    await app.keyboard.press("mod+a");
+    await app.waitFor("3 selected");
+    await app.keyboard.press("f2");
+
+    await app.waitFor("id:batch-rename-dialog");
+    await app.waitFor("Batch rename 3 items");
+
+    await app.type("id:batch-find-input", "IMG_");
+    await app.type("id:batch-replace-input", "Photo_");
+    await app.waitFor("Photo_01.txt");
+    await app.waitFor("Photo_02.txt");
+    await app.waitFor("Photo_03.txt");
+
+    await app.press("id:batch-rename-submit");
+    await app.waitFor("id:batch-rename-dialog", { state: "gone" });
+    await app.waitFor("label:Photo_01.txt");
+    await app.waitFor("label:Photo_03.txt");
+
+    // Ctrl+Z undoes all 3 renames together; Ctrl+Y redoes all 3 together
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:IMG_01.txt");
+    await app.waitFor("label:IMG_03.txt");
+
+    await app.keyboard.press("mod+y");
+    await app.waitFor("label:Photo_01.txt");
+    await app.waitFor("label:Photo_03.txt");
+
+    // Reopen via F2 (all 3 remain selected after undo/redo), switch to Numbering mode
+    await app.keyboard.press("f2");
+    await app.waitFor("id:batch-rename-dialog");
+    await app.press("id:batch-mode-number");
+    await app.type("id:batch-base-input", "Trip");
+    await app.waitFor("Trip_01.txt");
+    await app.waitFor("Trip_03.txt");
+    await app.press("id:batch-rename-submit");
+    await app.waitFor("id:batch-rename-dialog", { state: "gone" });
+    await app.waitFor("label:Trip_01.txt");
+    await app.waitFor("label:Trip_03.txt");
+  } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);
   }

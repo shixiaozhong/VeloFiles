@@ -91,6 +91,17 @@ pub enum TransferKind {
     Move,
 }
 
+/// How to resolve a destination name collision during copy or move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum ConflictPolicy {
+    /// Automatically pick a unique name (`name - Copy`) when the destination exists.
+    KeepBoth,
+    /// Replace the existing destination entry with the incoming entry.
+    Overwrite,
+    /// Skip transferring this entry when the destination already exists.
+    Skip,
+}
+
 /// Outcome up to and including the first failed source.
 #[derive(JsObject)]
 pub struct TransferResult {

@@ -4,6 +4,7 @@ import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
 import { AddressBar } from "./src/components/AddressBar";
+import { BatchRenameDialog } from "./src/components/BatchRenameDialog";
 import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { DiskTreeView } from "./src/components/DiskTreeView";
@@ -16,11 +17,13 @@ import { SettingsView } from "./src/components/SettingsView";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
+import { TransferConflictDialog } from "./src/components/TransferConflictDialog";
 import {
   activeDialog,
   activeTabId,
   activeTaskCount,
   bumpRefreshTick,
+  cancelConflictPrompt,
   cleanupActionResources,
   cleanupDiskTreeScans,
   cleanupQuickSearchTimers,
@@ -32,6 +35,7 @@ import {
   closeTab,
   confirmDelete,
   confirmQuitIfBusy,
+  conflictPrompt,
   copyPathsToClipboard,
   copySelected,
   currentPath,
@@ -42,6 +46,7 @@ import {
   dualPaneEnabled,
   editingPath,
   floatingLauncher,
+  flushTabSession,
   goBack,
   goForward,
   goUp,
@@ -69,6 +74,7 @@ import {
   redoLastAction,
   refresh,
   refreshSystemClipboard,
+  reopenClosedTab,
   searchQuery,
   selectAll,
   selectEdge,
@@ -82,6 +88,7 @@ import {
   stepQuickLook,
   stopDirWatchers,
   stopQuickAccessWatcher,
+  stopTabSessionTimer,
   syncDirWatchers,
   syncQuickSearchLifecycle,
   toggleDualPane,
@@ -188,6 +195,7 @@ function App() {
     f5: () => refresh(),
     "mod+r": () => refresh(),
     "mod+t": () => openNewTab(),
+    "mod+shift+t": () => reopenClosedTab(),
     "mod+w": () => closeTab(activeTabId()),
     "mod+l": () => {
       setEditingPath(true);
@@ -208,6 +216,7 @@ function App() {
 
   const canNavigateFileList = () =>
     !activeDialog() &&
+    !conflictPrompt() &&
     !settingsOpen() &&
     !quickLookEntry() &&
     !propertiesEntry() &&
@@ -217,6 +226,7 @@ function App() {
 
   const canToggleQuickLook = () =>
     !activeDialog() &&
+    !conflictPrompt() &&
     !settingsOpen() &&
     !launcherOpen() &&
     (quickLookEntry() !== null || primarySelectedEntry() !== null);
@@ -241,7 +251,15 @@ function App() {
         if (quickLookEntry()) stepQuickLook(1);
       },
       "alt+enter": () => {
-        if (activeDialog() || settingsOpen() || quickLookEntry() || launcherOpen()) return;
+        if (
+          activeDialog() ||
+          conflictPrompt() ||
+          settingsOpen() ||
+          quickLookEntry() ||
+          launcherOpen()
+        ) {
+          return;
+        }
         openProperties();
       },
       escape: () => {
@@ -251,6 +269,8 @@ function App() {
           closeQuickLook();
         } else if (propertiesEntry()) {
           closeProperties();
+        } else if (conflictPrompt()) {
+          cancelConflictPrompt();
         } else if (activeDialog()) {
           closeDialog();
         } else if (editingPath()) {
@@ -362,6 +382,8 @@ function App() {
       </ResizablePanelGroup>
 
       <ExplorerDialogs />
+      <BatchRenameDialog />
+      <TransferConflictDialog />
       <PropertiesDialog />
       <QuickLookModal />
       <QuickLauncherModal />
@@ -475,6 +497,7 @@ function Root() {
 
   const stopQuit = Application.on("quit", () => {
     Tray.set(null);
+    flushTabSession();
     stopDirWatchers();
     cleanupQuickSearchTimers();
     stopQuickAccessWatcher();
@@ -484,6 +507,7 @@ function Root() {
 
   cleanup(() => {
     Tray.set(null);
+    stopTabSessionTimer();
     stopDirWatchers();
     cleanupQuickSearchTimers();
     cleanupDiskTreeScans();

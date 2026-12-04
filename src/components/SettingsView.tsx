@@ -17,6 +17,7 @@ import {
   diskTreeWorkerPreset,
   fileTagsEnabled,
   floatingLauncher,
+  flushTabSession,
   globalHotkeyCombo,
   globalHotkeyEnabled,
   globalHotkeyError,
@@ -30,6 +31,7 @@ import {
   quickSearchEnabled,
   rebuildSearchIndex,
   resolveDiskTreeWorkers,
+  restoreTabsOnStartup,
   setAccentColor,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
@@ -46,6 +48,7 @@ import {
   setMinimizeToTray,
   setQuickAccessSyncMode,
   setQuickSearchEnabled,
+  setRestoreTabsOnStartup,
   setSort,
   setSortDirection,
   setThemePreference,
@@ -184,11 +187,11 @@ const SHORTCUT_ROWS: { keys: string; action: string }[] = [
   { keys: "Space", action: "Quick Look preview (3D, PDF, Video, Audio, Markdown, Code, Archive)" },
   { keys: "Alt+Enter", action: "Open Properties & SHA-256 checksum" },
   { keys: "Alt+Shift+P", action: "Toggle Dual Pane split view" },
-  { keys: "Ctrl+T / Ctrl+W", action: "Open new tab / Close active tab" },
+  { keys: "Ctrl+T / Ctrl+W / Ctrl+Shift+T", action: "Open new tab / Close active tab / Reopen closed tab" },
   { keys: "Ctrl+L / Ctrl+F", action: "Edit folder path / Filter current folder" },
   { keys: "Ctrl+,", action: "Open Settings tab" },
   { keys: "Ctrl+`", action: "Open current folder in Windows Terminal" },
-  { keys: "F2 / Del / Shift+Del", action: "Rename / Move to Recycle Bin / Permanent delete" },
+  { keys: "F2 / Del / Shift+Del", action: "Rename (or Batch rename 2+ items) / Move to Recycle Bin / Permanent delete" },
   { keys: "Ctrl+Shift+C", action: "Copy full path of selected item(s) or current folder" },
   { keys: "Ctrl+Z / Ctrl+Y", action: "Undo / Redo file rename, move, and copy" },
   { keys: "Ctrl+Click / Shift+Click", action: "Toggle or range-select multiple items" },
@@ -312,6 +315,7 @@ export function SettingsView() {
     showCard("files", "default view mode details grid columns miller sorting") ||
     showCard("files", "windows quick access sync pinned favorites") ||
     showCard("files", "colored file tags finder color labels sidebar") ||
+    showCard("files", "restore tabs session startup reopen closed tabs") ||
     showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login") ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
     showCard("shortcuts", "keyboard shortcuts keybindings about version");
@@ -620,6 +624,25 @@ export function SettingsView() {
                   </View>
                 </View>
               </SettingCard>
+            </If>
+
+            <If when={showCard("files", "restore tabs session startup reopen closed tabs")}>
+              <SettingCard
+                title="Restore tabs on startup"
+                description="Reopen your previously open folder tabs and split panes when VeloFiles launches."
+                right={
+                  <Switch
+                    checked={restoreTabsOnStartup()}
+                    onChange={({ checked }) => {
+                      setRestoreTabsOnStartup(checked);
+                      flushTabSession();
+                    }}
+                    accessibilityLabel="Restore tabs on startup"
+                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                  />
+                }
+              />
             </If>
 
             <If when={showCard("files", "windows quick access sync pinned favorites")}>

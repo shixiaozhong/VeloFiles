@@ -14,7 +14,8 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind, TransferPair, TransferResult,
+    ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind,
+    TransferPair, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -120,6 +121,17 @@ impl FileSystem {
         kind: TransferKind,
     ) -> TransferResult {
         ops::transfer_entries(&sources, &dest_dir, kind)
+    }
+
+    /// Transfers a single entry into `dest_dir` using an explicit `ConflictPolicy` (`keepBoth`, `overwrite`, `skip`).
+    /// Returns `null` when skipped due to a conflict, or the completed `TransferPair`.
+    pub fn transfer_entry_with_policy(
+        source: String,
+        dest_dir: String,
+        kind: TransferKind,
+        policy: ConflictPolicy,
+    ) -> Result<Option<TransferPair>, String> {
+        ops::transfer_entry_with_policy(&source, &dest_dir, kind, policy)
     }
 
     /// Moves `from` to the exact target path `to` (failing if `to` already exists).
@@ -273,6 +285,92 @@ mod tests {
             );
             assert!(Path::new(&sources[2]).exists());
             assert!(!dest.join("last.txt").exists());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn transfer_entry_with_policy_handles_overwrite_skip_and_keep_both() {
+        for kind in [TransferKind::Copy, TransferKind::Move] {
+            let root = make_temp_dir("conflict_policy");
+            let src_dir = root.join("src");
+            let dst_dir = root.join("dst");
+            fs::create_dir_all(&src_dir).unwrap();
+            fs::create_dir_all(&dst_dir).unwrap();
+            let dst_str = dst_dir.to_string_lossy().into_owned();
+
+            // 1. Skip preserves existing file & keeps source intact
+            let skip_src = src_dir.join("skip.txt");
+            let skip_dst = dst_dir.join("skip.txt");
+            fs::write(&skip_src, "incoming").unwrap();
+            fs::write(&skip_dst, "existing").unwrap();
+            let skipped = FileSystem::transfer_entry_with_policy(
+                skip_src.to_string_lossy().into_owned(),
+                dst_str.clone(),
+                kind,
+                ConflictPolicy::Skip,
+            )
+            .unwrap();
+            assert!(skipped.is_none());
+            assert_eq!(fs::read_to_string(&skip_dst).unwrap(), "existing");
+            assert!(skip_src.exists());
+
+            // 2. KeepBoth preserves existing and creates "keep - Copy.txt"
+            let keep_src = src_dir.join("keep.txt");
+            let keep_dst = dst_dir.join("keep.txt");
+            fs::write(&keep_src, "incoming-keep").unwrap();
+            fs::write(&keep_dst, "existing-keep").unwrap();
+            let kept = FileSystem::transfer_entry_with_policy(
+                keep_src.to_string_lossy().into_owned(),
+                dst_str.clone(),
+                kind,
+                ConflictPolicy::KeepBoth,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(Path::new(&kept.to), dst_dir.join("keep - Copy.txt"));
+            assert_eq!(fs::read_to_string(&keep_dst).unwrap(), "existing-keep");
+            assert_eq!(fs::read_to_string(&kept.to).unwrap(), "incoming-keep");
+            assert_eq!(keep_src.exists(), matches!(kind, TransferKind::Copy));
+
+            // 3. Overwrite replaces both files and folders cleanly with no leftover temp backup
+            let ow_src = src_dir.join("replace.txt");
+            let ow_dst = dst_dir.join("replace.txt");
+            fs::write(&ow_src, "new-content").unwrap();
+            fs::write(&ow_dst, "old-content").unwrap();
+            let replaced = FileSystem::transfer_entry_with_policy(
+                ow_src.to_string_lossy().into_owned(),
+                dst_str.clone(),
+                kind,
+                ConflictPolicy::Overwrite,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(Path::new(&replaced.to), ow_dst);
+            assert_eq!(fs::read_to_string(&ow_dst).unwrap(), "new-content");
+            assert_eq!(ow_src.exists(), matches!(kind, TransferKind::Copy));
+
+            let folder_src = src_dir.join("bundle");
+            let folder_dst = dst_dir.join("bundle");
+            fs::create_dir_all(&folder_src).unwrap();
+            fs::create_dir_all(&folder_dst).unwrap();
+            fs::write(folder_src.join("fresh.txt"), "1").unwrap();
+            fs::write(folder_dst.join("stale.txt"), "0").unwrap();
+            FileSystem::transfer_entry_with_policy(
+                folder_src.to_string_lossy().into_owned(),
+                dst_str.clone(),
+                kind,
+                ConflictPolicy::Overwrite,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(folder_dst.join("fresh.txt").is_file());
+            assert!(!folder_dst.join("stale.txt").exists());
+            for entry in fs::read_dir(&dst_dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                assert!(!name.starts_with(".velofiles_replace_tmp_"), "temp backup leaked: {name}");
+            }
+
             fs::remove_dir_all(root).unwrap();
         }
     }

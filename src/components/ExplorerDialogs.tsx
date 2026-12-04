@@ -26,8 +26,13 @@ export function ExplorerDialogs() {
   const error = signal<string | null>(null);
   let nameInput: InputRef | undefined;
 
-  effect(() => {
+  const singleDialog = () => {
     const dlg = activeDialog();
+    return dlg && dlg.kind !== "batchRename" ? dlg : null;
+  };
+
+  effect(() => {
+    const dlg = singleDialog();
     error.set(null);
     if (!dlg) {
       name.set("");
@@ -47,7 +52,7 @@ export function ExplorerDialogs() {
   });
 
   const title = () => {
-    const dlg = activeDialog();
+    const dlg = singleDialog();
     if (!dlg) return "";
     if (dlg.kind === "newFolder") return "New folder";
     if (dlg.kind === "newFile") return "New file";
@@ -56,7 +61,7 @@ export function ExplorerDialogs() {
   };
 
   const commitLabel = () => {
-    const dlg = activeDialog();
+    const dlg = singleDialog();
     if (!dlg) return "Create";
     if (dlg.kind === "rename") return "Rename";
     if (dlg.kind === "compress") return "Compress";
@@ -64,7 +69,7 @@ export function ExplorerDialogs() {
   };
 
   const submit = () => {
-    const dlg = activeDialog();
+    const dlg = singleDialog();
     if (!dlg) return;
     const trimmed = name().trim();
     if (!trimmed) {
@@ -92,7 +97,7 @@ export function ExplorerDialogs() {
 
   return (
     <Dialog
-      open={activeDialog() !== null}
+      open={singleDialog() !== null}
       onOpenChange={(open) => {
         if (!open) closeDialog();
       }}
@@ -113,7 +118,7 @@ export function ExplorerDialogs() {
       <View class="gap-3">
         <Field
           ref={(r) => (nameInput = r)}
-          label={activeDialog()?.kind === "compress" ? "Archive name" : "Name"}
+          label={singleDialog()?.kind === "compress" ? "Archive name" : "Name"}
           value={name()}
           onChange={(v) => {
             name.set(v);
@@ -125,7 +130,7 @@ export function ExplorerDialogs() {
           testID="dialog-name-input"
         />
 
-        <If when={activeDialog()?.kind === "compress"}>
+        <If when={singleDialog()?.kind === "compress"}>
           <View class="gap-1.5">
             <Text class="text-xs font-medium text-muted-foreground">Format</Text>
             <View class="flex-row flex-wrap gap-1.5">

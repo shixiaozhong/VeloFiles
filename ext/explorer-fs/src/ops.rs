@@ -1,10 +1,11 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::types::{
-    DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind, TransferPair,
-    TransferResult,
+    ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind,
+    TransferPair, TransferResult,
 };
 
 pub fn resolve_home_dir() -> PathBuf {
@@ -344,6 +345,116 @@ fn transfer_one(source: &str, dest: &Path, kind: TransferKind) -> Result<Transfe
         from: source.to_owned(),
         to: dst.to_string_lossy().into_owned(),
     })
+}
+
+static TEMP_REPLACE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn unique_temp_backup(dest_dir: &Path) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    loop {
+        let seq = TEMP_REPLACE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = dest_dir.join(format!(".velofiles_replace_tmp_{stamp}_{seq}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+}
+
+fn remove_path_impl(path: &Path) -> Result<(), String> {
+    if path.is_dir() {
+        fs::remove_dir_all(path).map_err(|e| format!("Could not remove “{}”: {e}", path.display()))
+    } else {
+        fs::remove_file(path).map_err(|e| format!("Could not remove “{}”: {e}", path.display()))
+    }
+}
+
+fn same_existing_path(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => a == b,
+    }
+}
+
+pub fn transfer_entry_with_policy(
+    source: &str,
+    dest_dir: &str,
+    kind: TransferKind,
+    policy: ConflictPolicy,
+) -> Result<Option<TransferPair>, String> {
+    let dest = Path::new(dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Destination “{dest_dir}” is not a directory."));
+    }
+    let src = Path::new(source);
+    let metadata = fs::metadata(src).map_err(|e| e.to_string())?;
+    let name = src
+        .file_name()
+        .ok_or_else(|| format!("Invalid source path: {source}"))?;
+    if metadata.is_dir() {
+        let parent = dest.canonicalize().map_err(|e| e.to_string())?;
+        let original = src.canonicalize().map_err(|e| e.to_string())?;
+        if parent.starts_with(original) {
+            return Err("Cannot transfer a folder into itself.".to_owned());
+        }
+    }
+    let exact_dst = dest.join(name);
+    if !exact_dst.exists() {
+        match kind {
+            TransferKind::Copy => copy_recursive(src, &exact_dst)?,
+            TransferKind::Move => move_path_impl(src, &exact_dst)?,
+        }
+        return Ok(Some(TransferPair {
+            from: source.to_owned(),
+            to: exact_dst.to_string_lossy().into_owned(),
+        }));
+    }
+
+    match policy {
+        ConflictPolicy::Skip => Ok(None),
+        ConflictPolicy::KeepBoth => {
+            let dst = unique_destination(dest, &name.to_string_lossy());
+            match kind {
+                TransferKind::Copy => copy_recursive(src, &dst)?,
+                TransferKind::Move => move_path_impl(src, &dst)?,
+            }
+            Ok(Some(TransferPair {
+                from: source.to_owned(),
+                to: dst.to_string_lossy().into_owned(),
+            }))
+        }
+        ConflictPolicy::Overwrite => {
+            if same_existing_path(src, &exact_dst) {
+                return Err("Cannot overwrite an item with itself.".to_owned());
+            }
+            let backup = unique_temp_backup(dest);
+            fs::rename(&exact_dst, &backup).map_err(|e| {
+                format!(
+                    "Could not prepare overwrite for “{}”: {e}",
+                    exact_dst.display()
+                )
+            })?;
+            let res = match kind {
+                TransferKind::Copy => copy_recursive(src, &exact_dst),
+                TransferKind::Move => move_path_impl(src, &exact_dst),
+            };
+            match res {
+                Ok(()) => {
+                    let _ = remove_path_impl(&backup);
+                    Ok(Some(TransferPair {
+                        from: source.to_owned(),
+                        to: exact_dst.to_string_lossy().into_owned(),
+                    }))
+                }
+                Err(err) => {
+                    let _ = fs::rename(&backup, &exact_dst);
+                    Err(err)
+                }
+            }
+        }
+    }
 }
 
 /// Moves `from` to the exact destination path `to` (failing if `to` already exists).

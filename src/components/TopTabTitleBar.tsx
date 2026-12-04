@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import {
   activeTabId,
+  canReopenClosedTab,
   closeTab,
   duplicateTab,
   HOME_VIEW_PATH,
@@ -9,6 +10,7 @@ import {
   isHomeView,
   isSettingsView,
   openNewTab,
+  reopenClosedTab,
   selectTab,
   sidebarOpen,
   tabs,
@@ -134,6 +136,13 @@ export function TopTabTitleBar() {
                     label="Duplicate tab"
                     icon="copy"
                     onSelect={() => duplicateTab(tab().id)}
+                  />
+                  <MenuItem
+                    label="Reopen closed tab"
+                    icon="rotate-ccw"
+                    shortcut="Ctrl+Shift+T"
+                    disabled={!canReopenClosedTab()}
+                    onSelect={() => reopenClosedTab()}
                   />
                   <MenuSeparator />
                   <MenuItem
