@@ -110,3 +110,52 @@ pub struct TransferResult {
     /// First failure, including its source path, if the batch stopped early.
     pub error: Option<String>,
 }
+
+/// One source entry and its resolved conflict policy for a background transfer job.
+#[derive(Debug, Clone, JsObject)]
+pub struct TransferPlanItem {
+    /// Absolute source path of the file or folder to transfer.
+    pub source: String,
+    /// Conflict handling policy to apply if the destination path already exists.
+    pub policy: ConflictPolicy,
+}
+
+/// Lifecycle state of an asynchronous background transfer job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum TransferJobState {
+    /// Transfer is actively running in a background worker thread.
+    Running,
+    /// Transfer finished transferring all planned items cleanly.
+    Done,
+    /// Transfer was stopped by a cancellation request.
+    Cancelled,
+    /// Transfer stopped early due to an I/O or validation error.
+    Error,
+}
+
+/// Live progress and outcome snapshot for an asynchronous transfer job.
+#[derive(Debug, Clone, JsObject)]
+pub struct TransferJobProgress {
+    /// Unique numeric identifier for the transfer job.
+    pub job_id: u32,
+    /// Current lifecycle state of the job.
+    pub state: TransferJobState,
+    /// Total planned bytes across all non-skipped items.
+    pub total_bytes: f64,
+    /// Bytes copied or moved so far.
+    pub transferred_bytes: f64,
+    /// Total number of plan items queued in this job.
+    pub total_items: u32,
+    /// Number of items finished, skipped, or already processed so far.
+    pub processed_items: u32,
+    /// Display filename of the item currently being transferred.
+    pub current_name: String,
+    /// Successfully transferred `(from, to)` pairs so far.
+    pub completed: Vec<TransferPair>,
+    /// Destination paths that replaced an existing item via `Overwrite`.
+    pub overwritten_destinations: Vec<String>,
+    /// Number of items skipped by policy or same-folder move no-op.
+    pub skipped_count: u32,
+    /// Error message when `state` is `Error`.
+    pub error: Option<String>,
+}

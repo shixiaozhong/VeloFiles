@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { cleanup, Text, View } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import {
   activeTabId,
@@ -7,9 +7,12 @@ import {
   duplicateTab,
   HOME_VIEW_PATH,
   isDiskTreeView,
+  isDropTargetHovered,
   isHomeView,
+  isNonDirectoryPath,
   isSettingsView,
   openNewTab,
+  registerDropTarget,
   reopenClosedTab,
   selectTab,
   sidebarOpen,
@@ -17,6 +20,7 @@ import {
   tabTitle,
   togglePinTab,
   toggleSidebar,
+  unregisterDropTarget,
   windowBackdrop,
 } from "../store";
 import {
@@ -54,15 +58,31 @@ export function TopTabTitleBar() {
               const onHome = () => isHomeView(activePath());
               const onSettings = () => isSettingsView(activePath());
               const onDiskTree = () => isDiskTreeView(activePath());
+              const dropId = `tab:${tab().id}`;
+              cleanup(() => unregisterDropTarget(dropId));
+              const dropHovered = () => isDropTargetHovered(dropId);
 
               return (
                 <ContextMenu
                   trigger={
                     <View
+                      ref={(r) =>
+                        registerDropTarget({
+                          id: dropId,
+                          kind: "tab",
+                          priority: 25,
+                          ref: r,
+                          getDestPath: () =>
+                            isNonDirectoryPath(activePath()) ? "" : activePath(),
+                          getLabel: () => title(),
+                        })
+                      }
                       class={`h-8 max-w-52 min-w-32 flex-row items-center rounded-t-lg border-x border-t px-2.5 gap-1.5 ${
-                        isActive()
-                          ? "border-border bg-card shadow-xs"
-                          : "border-transparent bg-transparent hover:bg-muted/70"
+                        dropHovered()
+                          ? "border-primary bg-primary/15"
+                          : isActive()
+                            ? "border-border bg-card shadow-xs"
+                            : "border-transparent bg-transparent hover:bg-muted/70"
                       } ${MOTION_CLASSES.hoverWash}`}
                     >
                       <BaseButton

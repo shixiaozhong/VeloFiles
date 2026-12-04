@@ -14,6 +14,7 @@ import {
 } from "../format";
 import {
   activePane,
+  cancelFileDrag,
   canRedo,
   canUndo,
   clearSelection,
@@ -30,13 +31,16 @@ import {
   editingPath,
   extractArchiveEntry,
   fileTagsEnabled,
+  finishFileDrag,
   focusPaneSeq,
   hasPasteableFiles,
   hasTag,
   importDroppedFiles,
+  isDropTargetHovered,
   isFavorite,
   isHomeView,
   isNonDirectoryPath,
+  isPathBeingDragged,
   isTagView,
   isVirtualView,
   keyboardZone,
@@ -61,6 +65,7 @@ import {
   redoLabel,
   redoLastAction,
   refresh,
+  registerDropTarget,
   selectionScrollSeq,
   selectOnly,
   selectRange,
@@ -69,6 +74,7 @@ import {
   setSort,
   sortDir,
   sortKey,
+  startFileDrag,
   TAG_COLORS,
   tagColorFromPath,
   tagDef,
@@ -79,6 +85,8 @@ import {
   toggleTagOnPaths,
   undoLabel,
   undoLastAction,
+  unregisterDropTarget,
+  updateFileDrag,
   viewMode,
   type PaneId,
 } from "../store";
@@ -445,6 +453,7 @@ function ColumnHeader(props: {
 }
 
 const GRID_COLUMNS = 4;
+let nextDropSlot = 1;
 
 interface GridRowChunk {
   id: string;
@@ -563,13 +572,41 @@ export function FileListView(props: { pane?: PaneId }) {
     return clip?.mode === "cut" && clip.paths.includes(path);
   };
 
+  const paneDropId = () => `pane:${pane()}`;
+  cleanup(() => unregisterDropTarget(paneDropId()));
+
+  const beginEntryDrag = (
+    entry: FileEntry,
+    pageX: number,
+    pageY: number,
+    copyMode: boolean,
+  ) => {
+    if (isNonDirectoryPath(state().path)) return;
+    const selected = state().selectedPaths;
+    const dragPaths = selected.includes(entry.path) ? selected : [entry.path];
+    if (!selected.includes(entry.path)) {
+      selectOnly(entry.path, pane());
+    }
+    startFileDrag(dragPaths, entry.name, pane(), pageX, pageY, copyMode);
+  };
+
   return (
     <ContextMenu
       disabled={isNonDirectoryPath(state().path)}
       class="flex-1 min-w-0"
       trigger={
         <View
-          ref={(r) => (paneFocusRef = r)}
+          ref={(r) => {
+            paneFocusRef = r;
+            registerDropTarget({
+              id: paneDropId(),
+              kind: "pane",
+              priority: 10,
+              ref: r,
+              getDestPath: () => (isNonDirectoryPath(state().path) ? "" : state().path),
+              getLabel: () => folderTitleFromPath(state().path),
+            });
+          }}
           focusable
           testID={`pane-${pane()}`}
           onPress={() => {
@@ -586,7 +623,9 @@ export function FileListView(props: { pane?: PaneId }) {
               importDroppedFiles(e.uris, state().path);
             }
           }}
-          class="relative flex-1 min-w-0 bg-card focus-visible:outline-none"
+          class={`relative flex-1 min-w-0 bg-card focus-visible:outline-none ${
+            isDropTargetHovered(paneDropId()) ? "ring-2 ring-inset ring-primary/60" : ""
+          }`}
         >
       {/* Dual-pane header strip showing pane identity & active focus */}
       <If when={dualPaneEnabled()}>
@@ -665,25 +704,66 @@ export function FileListView(props: { pane?: PaneId }) {
                         {(chunk) => (
                           <View class="flex-row gap-2">
                             <Each of={chunk().items} key={(e) => e.path}>
-                              {(entry) => (
+                              {(entry) => {
+                                const dropSlotId = `folder:${pane()}:grid:${nextDropSlot++}`;
+                                cleanup(() => unregisterDropTarget(dropSlotId));
+                                const dropHovered = () => isDropTargetHovered(dropSlotId);
+                                const dragged = () => isPathBeingDragged(entry().path);
+                                return (
                                 <View class="flex-1 min-w-0">
                                   <ContextMenu
                                     trigger={
                                       <View
+                                        ref={(r) =>
+                                          registerDropTarget({
+                                            id: dropSlotId,
+                                            kind: "folder",
+                                            priority: 30,
+                                            ref: r,
+                                            getDestPath: () =>
+                                              entry().isDir ? entry().path : "",
+                                            getLabel: () => entry().name,
+                                          })
+                                        }
                                         accessible
                                         focusable
                                         role="option"
                                         accessibilityLabel={entry().name}
                                         accessibilityState={{ selected: isSelected(entry().path) }}
                                         onPress={(e) => handleItemPress(pane(), entry(), e)}
+                                        onMoveShouldSetResponder={(_e, g) =>
+                                          !isNonDirectoryPath(state().path) &&
+                                          Math.hypot(g.dx, g.dy) > 6
+                                        }
+                                        onResponderGrant={(e) => {
+                                          beginEntryDrag(
+                                            entry(),
+                                            e.pageX,
+                                            e.pageY,
+                                            Boolean(e.modifiers.control),
+                                          );
+                                          return true;
+                                        }}
+                                        onResponderMove={(e) =>
+                                          updateFileDrag(
+                                            e.pageX,
+                                            e.pageY,
+                                            Boolean(e.modifiers.control),
+                                          )
+                                        }
+                                        onResponderRelease={finishFileDrag}
+                                        onResponderTerminate={cancelFileDrag}
+                                        onResponderTerminationRequest={() => false}
                                         class={`items-center justify-center gap-2 rounded-(--radius) border px-2 py-3 focus-visible:outline-none ${
-                                          isSelected(entry().path)
-                                            ? isFocusCursor(entry().path)
-                                              ? "border-primary bg-accent"
-                                              : "border-primary/40 bg-accent"
-                                            : "border-transparent hover:bg-muted active:bg-accent"
+                                          dropHovered()
+                                            ? "border-primary bg-primary/15"
+                                            : isSelected(entry().path)
+                                              ? isFocusCursor(entry().path)
+                                                ? "border-primary bg-accent"
+                                                : "border-primary/40 bg-accent"
+                                              : "border-transparent hover:bg-muted active:bg-accent"
                                         } ${
-                                          isCut(entry().path) ? "opacity-50" : ""
+                                          isCut(entry().path) || dragged() ? "opacity-45" : ""
                                         } ${MOTION_CLASSES.hoverWash}`}
                                       >
                                         <If
@@ -719,7 +799,8 @@ export function FileListView(props: { pane?: PaneId }) {
                                     <EntryContextMenuItems pane={pane()} entry={entry} />
                                   </ContextMenu>
                                 </View>
-                              )}
+                                );
+                              }}
                             </Each>
                             <If when={chunk().items.length < GRID_COLUMNS}>
                               <Each
@@ -763,24 +844,59 @@ export function FileListView(props: { pane?: PaneId }) {
                         class="flex-1"
                         contentClass="px-2 py-1 gap-0.5"
                       >
-                        {(entry) => (
+                        {(entry) => {
+                          const dropSlotId = `folder:${pane()}:list:${nextDropSlot++}`;
+                          cleanup(() => unregisterDropTarget(dropSlotId));
+                          const dropHovered = () => isDropTargetHovered(dropSlotId);
+                          const dragged = () => isPathBeingDragged(entry().path);
+                          return (
                           <ContextMenu
                             trigger={
                               <View
+                                ref={(r) =>
+                                  registerDropTarget({
+                                    id: dropSlotId,
+                                    kind: "folder",
+                                    priority: 30,
+                                    ref: r,
+                                    getDestPath: () => (entry().isDir ? entry().path : ""),
+                                    getLabel: () => entry().name,
+                                  })
+                                }
                                 accessible
                                 focusable
                                 role="option"
                                 accessibilityLabel={entry().name}
                                 accessibilityState={{ selected: isSelected(entry().path) }}
                                 onPress={(e) => handleItemPress(pane(), entry(), e)}
+                                onMoveShouldSetResponder={(_e, g) =>
+                                  !isNonDirectoryPath(state().path) && Math.hypot(g.dx, g.dy) > 6
+                                }
+                                onResponderGrant={(e) => {
+                                  beginEntryDrag(
+                                    entry(),
+                                    e.pageX,
+                                    e.pageY,
+                                    Boolean(e.modifiers.control),
+                                  );
+                                  return true;
+                                }}
+                                onResponderMove={(e) =>
+                                  updateFileDrag(e.pageX, e.pageY, Boolean(e.modifiers.control))
+                                }
+                                onResponderRelease={finishFileDrag}
+                                onResponderTerminate={cancelFileDrag}
+                                onResponderTerminationRequest={() => false}
                                 class={`h-8 flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
-                                  isSelected(entry().path)
-                                    ? isFocusCursor(entry().path)
-                                      ? "border-primary/60 bg-accent"
-                                      : "border-transparent bg-accent"
-                                    : "border-transparent hover:bg-muted active:bg-accent"
+                                  dropHovered()
+                                    ? "border-primary bg-primary/15"
+                                    : isSelected(entry().path)
+                                      ? isFocusCursor(entry().path)
+                                        ? "border-primary/60 bg-accent"
+                                        : "border-transparent bg-accent"
+                                      : "border-transparent hover:bg-muted active:bg-accent"
                                 } ${
-                                  isCut(entry().path) ? "opacity-50" : ""
+                                  isCut(entry().path) || dragged() ? "opacity-45" : ""
                                 } ${MOTION_CLASSES.hoverWash}`}
                               >
                                 <View class="flex-1 min-w-40 flex-row items-center gap-2.5 pe-2">
@@ -808,7 +924,8 @@ export function FileListView(props: { pane?: PaneId }) {
                           >
                             <EntryContextMenuItems pane={pane()} entry={entry} />
                           </ContextMenu>
-                        )}
+                          );
+                        }}
                       </List>
                     </View>
                   </If>

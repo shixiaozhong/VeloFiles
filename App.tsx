@@ -9,6 +9,7 @@ import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { DiskTreeView } from "./src/components/DiskTreeView";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
+import { FileDragGhost } from "./src/components/FileDragGhost";
 import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
@@ -18,12 +19,15 @@ import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
 import { TransferConflictDialog } from "./src/components/TransferConflictDialog";
+import { TransferProgressBanner } from "./src/components/TransferProgressBanner";
 import {
   activeDialog,
+  activeFileDrag,
   activeTabId,
   activeTaskCount,
   bumpRefreshTick,
   cancelConflictPrompt,
+  cancelFileDrag,
   cleanupActionResources,
   cleanupDiskTreeScans,
   cleanupQuickSearchTimers,
@@ -265,6 +269,8 @@ function App() {
       escape: () => {
         if (launcherOpen()) {
           closeLauncher();
+        } else if (activeFileDrag()) {
+          cancelFileDrag();
         } else if (quickLookEntry()) {
           closeQuickLook();
         } else if (propertiesEntry()) {
@@ -367,6 +373,7 @@ function App() {
                         </ResizablePanel>
                       </ResizablePanelGroup>
 
+                      <TransferProgressBanner />
                       <StatusBar />
                     </View>
                   }
@@ -384,6 +391,7 @@ function App() {
       <ExplorerDialogs />
       <BatchRenameDialog />
       <TransferConflictDialog />
+      <FileDragGhost />
       <PropertiesDialog />
       <QuickLookModal />
       <QuickLauncherModal />

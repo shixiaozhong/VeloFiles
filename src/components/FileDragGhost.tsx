@@ -1,0 +1,47 @@
+import { Overlay, Text, View } from "nsh";
+import { activeFileDrag, hoveredDropTarget } from "../store";
+import { Badge, Icon } from "../ui";
+
+/** Floating ghost pill that follows the pointer while dragging file(s) or folder(s). */
+export function FileDragGhost() {
+  return (
+    <If when={activeFileDrag()}>
+      {(drag) => {
+        const label = () =>
+          drag().paths.length === 1
+            ? drag().primaryName
+            : `${drag().paths.length} items`;
+        const actionBadge = () => {
+          const target = hoveredDropTarget();
+          if (!target) return null;
+          return drag().mode === "copy"
+            ? `Copy to ${target.label}`
+            : `Move to ${target.label}`;
+        };
+
+        return (
+          <Overlay
+            anchor={{ x: drag().x + 14, y: drag().y + 14 }}
+            placement="bottom"
+            align="start"
+          >
+            <View
+              testID="file-drag-ghost"
+              class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+            >
+              <Icon
+                name={drag().mode === "copy" ? "copy" : "file"}
+                size={14}
+                tone="primary"
+              />
+              <Text class="text-xs font-medium text-popover-foreground">{label()}</Text>
+              <If when={actionBadge()}>
+                {(badge) => <Badge label={badge()} />}
+              </If>
+            </View>
+          </Overlay>
+        );
+      }}
+    </If>
+  );
+}

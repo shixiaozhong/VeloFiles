@@ -1,9 +1,9 @@
 import type { ViewRef } from "nsh";
-import { computed, effect, keymap, Overlay, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
-import { formatBytes, quickAccessIcon } from "../format";
+import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
 import {
   activeDialog,
   currentPath,
@@ -13,6 +13,7 @@ import {
   fileTagsEnabled,
   HOME_VIEW_PATH,
   importDroppedFiles,
+  isDropTargetHovered,
   isHomeView,
   isSettingsView,
   keyboardZone,
@@ -26,6 +27,7 @@ import {
   propertiesEntry,
   quickGridItems,
   quickLookEntry,
+  registerDropTarget,
   removeFavorite,
   setKeyboardZone,
   settingsOpen,
@@ -33,6 +35,7 @@ import {
   TAG_COLORS,
   tagCounts,
   tagViewPath,
+  unregisterDropTarget,
   windowBackdrop,
   type FavoriteFolder,
   type ShortcutZone,
@@ -326,10 +329,20 @@ export function Sidebar() {
 
   const setItemRef = (zone: ShortcutZone, path: string, ref: ViewRef | undefined) => {
     const key = refKey(zone, path);
+    const dropId = `sidebar-${key}`;
     if (ref) {
       itemRefs.set(key, ref);
+      registerDropTarget({
+        id: dropId,
+        kind: "sidebar",
+        priority: 20,
+        ref,
+        getDestPath: () => path,
+        getLabel: () => folderTitleFromPath(path),
+      });
     } else {
       itemRefs.delete(key);
+      unregisterDropTarget(dropId);
     }
   };
 
@@ -675,7 +688,8 @@ export function Sidebar() {
                         const dragging = () => isDraggingItem("grid", cell().item.path);
                         const targeted = () =>
                           isDropSlot("grid", cell().index) ||
-                          extDropFolder() === cell().item.path;
+                          extDropFolder() === cell().item.path ||
+                          isDropTargetHovered(`sidebar-${refKey("grid", cell().item.path)}`);
                         return (
                           <View
                             ref={(r) => setItemRef("grid", cell().item.path, r)}
@@ -898,7 +912,8 @@ export function Sidebar() {
                       const dragging = () => isDraggingItem("favorites", entry().item.path);
                       const targeted = () =>
                         isDropSlot("favorites", entry().index) ||
-                        extDropFolder() === entry().item.path;
+                        extDropFolder() === entry().item.path ||
+                        isDropTargetHovered(`sidebar-${refKey("favorites", entry().item.path)}`);
                       return (
                         <View
                           ref={(r) => setItemRef("favorites", entry().item.path, r)}
@@ -1055,6 +1070,9 @@ export function Sidebar() {
                     if (!d || d.totalBytes <= 0) return 0;
                     return Math.max(0, Math.min(1, (d.totalBytes - d.freeBytes) / d.totalBytes));
                   };
+                  const treeDropId = `sidebar-tree:${normalize(row().id)}`;
+                  cleanup(() => unregisterDropTarget(treeDropId));
+                  const treeDropHovered = () => isDropTargetHovered(treeDropId);
                   return (
                     <If
                       when={!row().disabled}
@@ -1072,6 +1090,16 @@ export function Sidebar() {
                       <ContextMenu
                         trigger={
                           <View
+                            ref={(r) =>
+                              registerDropTarget({
+                                id: treeDropId,
+                                kind: "sidebar",
+                                priority: 20,
+                                ref: r,
+                                getDestPath: () => row().id,
+                                getLabel: () => row().label,
+                              })
+                            }
                             style={{ paddingLeft: row().depth * 14 }}
                             onFileDragEnter={() => extDropFolder.set(row().id)}
                             onFileDragLeave={() => {
@@ -1082,7 +1110,7 @@ export function Sidebar() {
                               importDroppedFiles(e.uris, row().id);
                             }}
                             class={`min-h-7 flex-row items-center rounded-(--radius) border px-1.5 py-1 ${
-                              extDropFolder() === row().id
+                              extDropFolder() === row().id || treeDropHovered()
                                 ? "border-primary bg-accent/60"
                                 : active()
                                   ? cursor()

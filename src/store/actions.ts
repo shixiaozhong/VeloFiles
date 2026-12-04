@@ -9,6 +9,7 @@ import {
   type FileEntry,
   type TransferKind,
   type TransferPair,
+  type TransferPlanItem,
 } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
@@ -71,6 +72,19 @@ export interface TransferConflictPrompt {
   totalConflicts: number;
 }
 
+export interface ActiveTransferProgress {
+  jobId: number;
+  kind: TransferKind;
+  destDir: string;
+  totalBytes: number;
+  transferredBytes: number;
+  totalItems: number;
+  processedItems: number;
+  currentName: string;
+  bytesPerSec: number;
+  cancelling: boolean;
+}
+
 const MAX_UNDO_STACK = 50;
 
 const _clipboard = signal<ClipboardState | null>(null);
@@ -83,6 +97,7 @@ const _activeTaskCount = signal(0);
 const _undoStack = signal<UndoRecord[]>([]);
 const _redoStack = signal<UndoRecord[]>([]);
 const _conflictPrompt = signal<TransferConflictPrompt | null>(null);
+const _activeTransfer = signal<ActiveTransferProgress | null>(null);
 let conflictResolver: ((res: { choice: ConflictChoice; applyAll: boolean }) => void) | null = null;
 
 function pushUndo(record: UndoRecord) {
@@ -107,7 +122,7 @@ export async function confirmQuitIfBusy(): Promise<boolean> {
       title: "File operation in progress",
       description:
         count === 1
-          ? "VeloFiles is currently processing an archive operation. Quitting now may leave incomplete files."
+          ? "VeloFiles is currently processing a file transfer or archive operation. Quitting now may leave incomplete files."
           : `VeloFiles is currently running ${count} background file operations. Quitting now may leave incomplete files.`,
       actions: [
         { id: "stay", label: "Keep running", role: "cancel" },
@@ -123,6 +138,8 @@ export async function confirmQuitIfBusy(): Promise<boolean> {
 /** Clears taskbar progress timers on application shutdown. */
 export function cleanupActionResources() {
   cancelConflictPrompt();
+  FileSystem.cancelAllTransferJobs();
+  _activeTransfer.set(null);
   if (progressErrorTimer) {
     clearTimeout(progressErrorTimer);
     progressErrorTimer = null;
@@ -196,6 +213,7 @@ function showNotice(message: string, isError = false) {
 
 export const clipboard = () => _clipboard();
 export const conflictPrompt = () => _conflictPrompt();
+export const activeTransfer = () => _activeTransfer();
 export const systemClipboardFiles = () => _systemClipboardFiles();
 export const hasPasteableFiles = () =>
   (_clipboard()?.paths.length ?? 0) > 0 || _systemClipboardFiles().length > 0;
@@ -691,6 +709,15 @@ interface TransferBatchOutcome {
   error: string | null;
 }
 
+export function cancelActiveTransfer() {
+  const cur = _activeTransfer();
+  if (!cur || cur.cancelling) return;
+  _activeTransfer.set({ ...cur, cancelling: true });
+  FileSystem.cancelTransferJob(cur.jobId);
+}
+
+const TRANSFER_POLL_MS = 40;
+
 async function transferEntries(
   kind: TransferKind,
   paths: string[],
@@ -701,6 +728,10 @@ async function transferEntries(
   }
   if (_conflictPrompt()) {
     showNotice("Finish the current conflict dialog first", true);
+    return { completed: [], processedCount: 0, cancelled: false, error: null };
+  }
+  if (_activeTransfer()) {
+    showNotice("A file transfer is already in progress", true);
     return { completed: [], processedCount: 0, cancelled: false, error: null };
   }
 
@@ -730,13 +761,8 @@ async function transferEntries(
     }
   }
 
-  const completed: TransferPair[] = [];
-  const undoablePairs: TransferPair[] = [];
-  let overwrittenCount = 0;
-  let skippedCount = 0;
-  let processedCount = 0;
-  let error: string | null = null;
-  let cancelled = false;
+  // Stage 1: Resolve all conflict choices before launching background I/O.
+  const plan: TransferPlanItem[] = [];
   let applyAllPolicy: ConflictPolicy | null = null;
   let seenConflicts = 0;
 
@@ -746,14 +772,11 @@ async function transferEntries(
     const sameDir = dstPath === null;
 
     if (sameDir && kind === "move") {
-      skippedCount += 1;
-      processedCount = i + 1;
+      plan.push({ source: src, policy: "skip" });
       continue;
     }
 
     let policy: ConflictPolicy = "keepBoth";
-    let wasOverwritten = false;
-
     if (!sameDir && dstPath) {
       const srcEntry = statByPath.get(src.toLowerCase());
       const existingEntry = statByPath.get(dstPath.toLowerCase());
@@ -771,8 +794,8 @@ async function transferEntries(
             totalConflicts,
           });
           if (res.choice === "cancel") {
-            cancelled = true;
-            break;
+            showNotice("Transfer cancelled");
+            return { completed: [], processedCount: 0, cancelled: true, error: null };
           }
           policy = res.choice;
           if (res.applyAll) {
@@ -780,34 +803,78 @@ async function transferEntries(
           }
         }
       }
-      if (policy === "skip") {
-        skippedCount += 1;
-        processedCount = i + 1;
-        continue;
-      }
-      if (policy === "overwrite") {
-        wasOverwritten = true;
-      }
     }
-
-    try {
-      const pair = FileSystem.transferEntryWithPolicy(src, dest, kind, policy);
-      if (pair) {
-        completed.push(pair);
-        if (wasOverwritten) {
-          overwrittenCount += 1;
-        } else {
-          undoablePairs.push(pair);
-        }
-      } else {
-        skippedCount += 1;
-      }
-      processedCount = i + 1;
-    } catch (err) {
-      error = `“${src}”: ${err instanceof Error ? err.message : String(err)}`;
-      break;
-    }
+    plan.push({ source: src, policy });
   }
+
+  // Stage 2: Execute chunked copy/move in background thread and stream progress.
+  let jobId = 0;
+  try {
+    jobId = FileSystem.startTransferJob(plan, dest, kind);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    showNotice(msg, true);
+    return { completed: [], processedCount: 0, cancelled: false, error: msg };
+  }
+
+  beginBackgroundTask();
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof FileSystem.pollTransferJob> = null;
+
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = FileSystem.pollTransferJob(jobId);
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.transferredBytes > 0 ? snap.transferredBytes / elapsedSec : 0;
+      _activeTransfer.set({
+        jobId,
+        kind,
+        destDir: dest,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.transferredBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: _activeTransfer()?.cancelling ?? false,
+      });
+      if (snap.totalBytes > 0) {
+        const value = Math.max(0, Math.min(1, snap.transferredBytes / snap.totalBytes));
+        Window.get("main")?.set({ progress: { value, state: "normal" } });
+      }
+    }
+  } finally {
+    FileSystem.releaseTransferJob(jobId);
+    _activeTransfer.set(null);
+    endBackgroundTask(finalSnap?.state === "error");
+  }
+
+  if (!finalSnap) {
+    showNotice("Transfer cancelled");
+    return { completed: [], processedCount: 0, cancelled: true, error: null };
+  }
+
+  const completed = finalSnap.completed;
+  const overwrittenSet = new Set(
+    finalSnap.overwrittenDestinations.map((p) => p.toLowerCase()),
+  );
+  const undoablePairs = completed.filter(
+    (pair) => !overwrittenSet.has(pair.to.toLowerCase()),
+  );
+  const overwrittenCount = finalSnap.overwrittenDestinations.length;
+  const skippedCount = finalSnap.skippedCount;
+  const processedCount = finalSnap.processedItems;
+  const cancelled = finalSnap.state === "cancelled";
+  const error = finalSnap.error ?? null;
 
   if (completed.length > 0) {
     batch(() => {
@@ -881,6 +948,15 @@ function isSameOrAncestor(sourcePath: string, destDir: string): boolean {
   const dst = destDir.replace(/[\\/]+$/, "").toLowerCase();
   if (!src || !dst) return false;
   return src === dst || dst.startsWith(`${src}\\`) || dst.startsWith(`${src}/`);
+}
+
+/** Drops internally dragged local files/folders (`dragDrop`) into `destDir`. */
+export function dropEntriesToFolder(kind: TransferKind, paths: string[], destDir: string) {
+  if (!destDir || isNonDirectoryPath(destDir) || paths.length === 0) return;
+  const validPaths = paths.filter((p) => !isSameOrAncestor(p, destDir));
+  if (validPaths.length > 0) {
+    void transferEntries(kind, validPaths, destDir);
+  }
 }
 
 /** Copies externally dragged local files (`onFileDrop` URIs) into `destDir`. */

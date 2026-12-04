@@ -1049,3 +1049,81 @@ test("batch renames multiple selected files with F2, live preview, and Ctrl+Z / 
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo", async () => {
+  const curDir = FileSystem.currentDir();
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(curDir + "\\.nsh", "dragdrop-e2e-" + Date.now());
+  try {
+    const destSub = FileSystem.createDir(root, "dest-sub");
+    const otherTabDir = FileSystem.createDir(curDir + "\\.nsh", "dragdrop-tab-" + Date.now());
+    try {
+      FileSystem.createFile(root, "dragme.txt");
+
+      await enterFolder(app, root);
+      await app.waitFor("label:dest-sub");
+      await app.waitFor("label:dragme.txt");
+
+      // 1. Drag dragme.txt up one row (34px) onto dest-sub -> shows ghost + moves file
+      await app.dragAndHold("label:dragme.txt", { x: 0, y: -34 });
+      await app.waitFor("id:file-drag-ghost");
+      await app.waitFor("Move to dest-sub");
+      await app.drop();
+
+      await app.waitFor("label:dragme.txt", { state: "gone" });
+      expect((await FileSystem.listDir(destSub, true)).entries.map((e) => e.name)).toContain(
+        "dragme.txt",
+      );
+
+      // Ctrl+Z undoes the drag-move back into root
+      await app.keyboard.press("mod+z");
+      await app.waitFor("label:dragme.txt");
+      expect((await FileSystem.listDir(destSub, true)).entries.length).toBe(0);
+
+      // 2. Ctrl-drag copies dragme.txt into dest-sub while keeping source
+      await app.keyboard.down("ctrl");
+      await app.dragAndHold("label:dragme.txt", { x: 0, y: -34 });
+      await app.waitFor("Copy to dest-sub");
+      await app.drop();
+      await app.keyboard.up("ctrl");
+
+      await app.waitUntil(
+        () => app.texts().some((t) => t.includes("Copied 1 item to dest-sub")),
+      );
+      expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).toContain(
+        "dragme.txt",
+      );
+      expect((await FileSystem.listDir(destSub, true)).entries.map((e) => e.name)).toContain(
+        "dragme.txt",
+      );
+
+      // 3. Open second tab at otherTabDir, switch back to root tab, and drag dragme.txt onto second tab
+      await app.press("label:New tab");
+      await app.waitFor("Recent locations");
+      await enterFolder(app, otherTabDir);
+      await app.waitFor("This folder is empty");
+
+      const rootName = root.split("\\").pop() ?? root;
+      const otherName = otherTabDir.split("\\").pop() ?? otherTabDir;
+      await app.press(`label:${rootName}`);
+      await app.waitFor("label:dragme.txt");
+
+      await app.dragAndHold("label:dragme.txt", { x: -380, y: -184 });
+      await app.waitFor("id:file-drag-ghost");
+      await app.waitFor(`Move to ${otherName}`);
+      await app.drop();
+
+      await app.waitFor("label:dragme.txt", { state: "gone" });
+      expect((await FileSystem.listDir(otherTabDir, true)).entries.map((e) => e.name)).toContain(
+        "dragme.txt",
+      );
+    } finally {
+      FileSystem.stopAllWatchers();
+      FileSystem.deleteEntries([otherTabDir]);
+    }
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});

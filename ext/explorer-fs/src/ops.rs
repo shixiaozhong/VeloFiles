@@ -349,7 +349,7 @@ fn transfer_one(source: &str, dest: &Path, kind: TransferKind) -> Result<Transfe
 
 static TEMP_REPLACE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-fn unique_temp_backup(dest_dir: &Path) -> PathBuf {
+pub(crate) fn unique_temp_backup(dest_dir: &Path) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -363,7 +363,7 @@ fn unique_temp_backup(dest_dir: &Path) -> PathBuf {
     }
 }
 
-fn remove_path_impl(path: &Path) -> Result<(), String> {
+pub(crate) fn remove_path_impl(path: &Path) -> Result<(), String> {
     if path.is_dir() {
         fs::remove_dir_all(path).map_err(|e| format!("Could not remove “{}”: {e}", path.display()))
     } else {
@@ -371,7 +371,7 @@ fn remove_path_impl(path: &Path) -> Result<(), String> {
     }
 }
 
-fn same_existing_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_existing_path(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(ca), Ok(cb)) => ca == cb,
         _ => a == b,
@@ -524,7 +524,7 @@ pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
     }
 }
 
-fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
     let initial = dest_dir.join(name);
     if !initial.exists() {
         return initial;

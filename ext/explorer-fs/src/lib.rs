@@ -6,6 +6,7 @@
 mod archive;
 mod ops;
 mod properties;
+mod transfer;
 mod types;
 mod watch;
 
@@ -14,8 +15,9 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind,
-    TransferPair, TransferResult,
+    ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
+    TransferJobProgress, TransferJobState, TransferKind, TransferPair, TransferPlanItem,
+    TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -132,6 +134,35 @@ impl FileSystem {
         policy: ConflictPolicy,
     ) -> Result<Option<TransferPair>, String> {
         ops::transfer_entry_with_policy(&source, &dest_dir, kind, policy)
+    }
+
+    /// Starts an asynchronous chunked copy or move job for `items` into `dest_dir` and returns its `job_id`.
+    pub fn start_transfer_job(
+        items: Vec<TransferPlanItem>,
+        dest_dir: String,
+        kind: TransferKind,
+    ) -> Result<u32, String> {
+        transfer::start_transfer_job(items, dest_dir, kind)
+    }
+
+    /// Returns live or final progress and completed pairs for `job_id` (or `null` if released).
+    pub fn poll_transfer_job(job_id: u32) -> Option<TransferJobProgress> {
+        transfer::poll_transfer_job(job_id)
+    }
+
+    /// Requests cancellation of an active background transfer job.
+    pub fn cancel_transfer_job(job_id: u32) {
+        transfer::cancel_transfer_job(job_id);
+    }
+
+    /// Cancels if still running and releases memory held by `job_id`.
+    pub fn release_transfer_job(job_id: u32) {
+        transfer::release_transfer_job(job_id);
+    }
+
+    /// Cancels and releases all active background transfer jobs.
+    pub fn cancel_all_transfer_jobs() {
+        transfer::cancel_all_transfer_jobs();
     }
 
     /// Moves `from` to the exact target path `to` (failing if `to` already exists).
@@ -514,5 +545,143 @@ mod tests {
         // Stopping watchers must release the directory handle immediately so removal succeeds.
         FileSystem::stop_all_watchers();
         fs::remove_dir_all(&dir).expect("watched directory handle should be released on stop");
+    }
+
+    #[test]
+    fn background_transfer_job_streams_progress_and_respects_policies() {
+        let root = make_temp_dir("bg_transfer");
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let big_src = src_dir.join("large.bin");
+        let big_data = vec![0x5Au8; 1024 * 1024 * 2];
+        fs::write(&big_src, &big_data).unwrap();
+
+        let skip_src = src_dir.join("skip.txt");
+        let skip_dst = dst_dir.join("skip.txt");
+        fs::write(&skip_src, "new").unwrap();
+        fs::write(&skip_dst, "old").unwrap();
+
+        let ow_src = src_dir.join("ow.txt");
+        let ow_dst = dst_dir.join("ow.txt");
+        fs::write(&ow_src, "updated-content").unwrap();
+        fs::write(&ow_dst, "stale").unwrap();
+
+        let kb_src = src_dir.join("dup.txt");
+        let kb_dst = dst_dir.join("dup.txt");
+        fs::write(&kb_src, "dup-new").unwrap();
+        fs::write(&kb_dst, "dup-old").unwrap();
+
+        let items = vec![
+            TransferPlanItem {
+                source: big_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::KeepBoth,
+            },
+            TransferPlanItem {
+                source: skip_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::Skip,
+            },
+            TransferPlanItem {
+                source: ow_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::Overwrite,
+            },
+            TransferPlanItem {
+                source: kb_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::KeepBoth,
+            },
+        ];
+
+        let job_id = FileSystem::start_transfer_job(
+            items,
+            dst_dir.to_string_lossy().into_owned(),
+            TransferKind::Copy,
+        )
+        .unwrap();
+
+        let final_snap = loop {
+            let snap = FileSystem::poll_transfer_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                break snap;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        FileSystem::release_transfer_job(job_id);
+        assert!(FileSystem::poll_transfer_job(job_id).is_none());
+
+        assert_eq!(final_snap.state, TransferJobState::Done);
+        assert!(final_snap.error.is_none());
+        assert_eq!(final_snap.total_items, 4);
+        assert_eq!(final_snap.processed_items, 4);
+        assert_eq!(final_snap.skipped_count, 1);
+        assert_eq!(final_snap.completed.len(), 3);
+        assert_eq!(final_snap.overwritten_destinations.len(), 1);
+        assert!(final_snap.transferred_bytes >= big_data.len() as f64);
+
+        assert_eq!(fs::read(dst_dir.join("large.bin")).unwrap().len(), big_data.len());
+        assert_eq!(fs::read_to_string(&skip_dst).unwrap(), "old");
+        assert_eq!(fs::read_to_string(&ow_dst).unwrap(), "updated-content");
+        assert_eq!(fs::read_to_string(dst_dir.join("dup - Copy.txt")).unwrap(), "dup-new");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn background_transfer_job_cancels_cleanly_and_restores_overwritten_target() {
+        let root = make_temp_dir("bg_cancel");
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let large_src = src_dir.join("huge.bin");
+        let payload = vec![0x33u8; 24 * 1024 * 1024];
+        fs::write(&large_src, &payload).unwrap();
+
+        let existing_dst = dst_dir.join("huge.bin");
+        fs::write(&existing_dst, "keep-me-intact").unwrap();
+
+        let job_id = FileSystem::start_transfer_job(
+            vec![TransferPlanItem {
+                source: large_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::Overwrite,
+            }],
+            dst_dir.to_string_lossy().into_owned(),
+            TransferKind::Copy,
+        )
+        .unwrap();
+
+        FileSystem::cancel_transfer_job(job_id);
+
+        let final_snap = loop {
+            let snap = FileSystem::poll_transfer_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                break snap;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        FileSystem::release_transfer_job(job_id);
+
+        assert!(
+            matches!(
+                final_snap.state,
+                TransferJobState::Cancelled | TransferJobState::Done
+            ),
+            "unexpected state: {:?}",
+            final_snap.error
+        );
+        if final_snap.state == TransferJobState::Cancelled {
+            assert_eq!(
+                fs::read_to_string(&existing_dst).unwrap(),
+                "keep-me-intact"
+            );
+        }
+        for entry in fs::read_dir(&dst_dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(!name.starts_with(".velofiles_replace_tmp_"), "leaked tmp: {name}");
+        }
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }
