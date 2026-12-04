@@ -351,7 +351,7 @@ function App() {
                     </View>
                   }
                 >
-                  {(root) => <DiskTreeView rootPath={root()} />}
+                  {(root) => <DiskTreeView tabId={activeTabId()} rootPath={root()} />}
                 </If>
               }
             >

@@ -94,8 +94,34 @@ impl DiskTree {
 mod tests {
     use super::*;
     use crate::tree::DiskArena;
+    use crate::types::TreemapItem;
     use std::fs;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    fn assert_valid_treemap_hierarchy(items: &[TreemapItem]) {
+        let mut ids = std::collections::HashSet::with_capacity(items.len());
+        for item in items {
+            assert!(!item.id.is_empty(), "treemap item id must not be empty");
+            assert!(
+                ids.insert(item.id.as_str()),
+                "duplicate treemap item id: {}",
+                item.id
+            );
+        }
+        for (idx, item) in items.iter().enumerate() {
+            if !item.parent.is_empty() {
+                assert_ne!(
+                    item.parent, item.id,
+                    "treemap row {idx} cannot be its own parent"
+                );
+                assert!(
+                    ids.contains(item.parent.as_str()),
+                    "treemap row {idx} parent {:?} is not any row's id",
+                    item.parent
+                );
+            }
+        }
+    }
 
     fn make_temp_tree() -> std::path::PathBuf {
         let nanos = SystemTime::now()
@@ -277,6 +303,8 @@ mod tests {
         assert!(root_view.categories.iter().any(|c| c.category == "media" && c.bytes == 1_000_000.0));
 
         // Only significant folders (>= 6%) expand as parent groups; tiny siblings stay flat leaves.
+        assert_valid_treemap_hierarchy(&root_view.treemap_nodes);
+        assert_valid_treemap_hierarchy(&drill_view.treemap_nodes);
         let group_ids: std::collections::HashSet<&str> = root_view
             .treemap_nodes
             .iter()
@@ -380,6 +408,7 @@ mod tests {
         assert!(alloc_view.children[0].modified_secs > 0.0);
 
         // Depth 3 leaf sum preserves exact total bytes
+        assert_valid_treemap_hierarchy(&alloc_view.treemap_nodes);
         let groups_d3: std::collections::HashSet<&str> = alloc_view
             .treemap_nodes
             .iter()
@@ -427,6 +456,7 @@ mod tests {
         assert_eq!(files_view.children[0].file_count, 8.0);
         assert_eq!(files_view.crowded_folders[0].name, "deep");
         assert_eq!(files_view.crowded_folders[0].direct_files, 8.0);
+        assert_valid_treemap_hierarchy(&files_view.treemap_nodes);
         let groups_files: std::collections::HashSet<&str> = files_view
             .treemap_nodes
             .iter()

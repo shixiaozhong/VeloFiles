@@ -2,7 +2,6 @@
 import { batch, Clipboard, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { DiskTree } from "disk-tree";
 import { FileSystem, type ArchiveFormat, type FileEntry, type TransferPair, type TransferKind } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
@@ -11,6 +10,7 @@ import { migrateMovedTags } from "./tags";
 import {
   activePane,
   bumpRefreshTick,
+  clearAllDiskTreeSessions,
   clearSelection,
   dualPaneEnabled,
   isNonDirectoryPath,
@@ -733,5 +733,5 @@ export async function revealPathInExplorer(targetPath: string) {
 
 /** Cancels and releases all DiskTree background scans on app exit. */
 export function cleanupDiskTreeScans() {
-  DiskTree.cancelAll();
+  clearAllDiskTreeSessions();
 }

@@ -34,16 +34,20 @@ import {
   diskTreeShowHidden,
   diskTreeSort,
   diskTreeWorkerPreset,
+  getDiskTreeSession,
   openInTerminal,
   openNewTab,
+  releaseDiskTreeSession,
   resolveDiskTreeWorkers,
   revealPathInExplorer,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
   setDiskTreeMetric,
   setDiskTreeShowHidden,
+  setDiskTreeSession,
   setDiskTreeSort,
   setDiskTreeWorkerPreset,
+  updateDiskTreeSession,
   type DiskTreeMetric,
   type DiskTreeSort,
   type DiskTreeWorkerPreset,
@@ -186,8 +190,9 @@ function itemIcon(isDir: boolean, category: string): IconName {
   }
 }
 
-export function DiskTreeView(props: { rootPath: string }) {
+export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const cpuCount = DiskTree.cpuCount();
+  let activeTabKey: string | null = null;
   let activeScanId: number | null = null;
   let scanDone = false;
   let lastInspectedPath: string | null = null;
@@ -216,6 +221,13 @@ export function DiskTreeView(props: { rootPath: string }) {
     }
   };
 
+  const selectListTab = (next: "items" | "largest") => {
+    if (activeTabKey) {
+      updateDiskTreeSession(activeTabKey, { listTab: next });
+    }
+    listTab.set(next);
+  };
+
   const inspectCurrent = (
     id: number,
     targetPath: string,
@@ -226,6 +238,9 @@ export function DiskTreeView(props: { rootPath: string }) {
     try {
       const view = DiskTree.inspectNode(id, targetPath, 150, depth, 120, metric, sort);
       lastInspectedPath = view.path;
+      if (activeTabKey) {
+        updateDiskTreeSession(activeTabKey, { focusedPath: view.path });
+      }
       batch(() => {
         focusedPath.set(view.path);
         nodeView.set(view);
@@ -239,18 +254,23 @@ export function DiskTreeView(props: { rootPath: string }) {
     }
   };
 
-  const pollOnce = (fallbackRoot: string): ScanProgress | null => {
-    const id = activeScanId;
-    if (id === null) {
-      stopPolling();
+  const pollOnce = (expectedScanId: number, fallbackRoot: string): ScanProgress | null => {
+    if (activeScanId !== expectedScanId) {
       return null;
     }
-    const snap = DiskTree.pollStatus(id);
+    const snap = DiskTree.pollStatus(expectedScanId);
+    if (activeScanId !== expectedScanId) {
+      return null;
+    }
     progress.set(snap);
     if (snap.state === "done") {
       scanDone = true;
       stopPolling();
-      inspectCurrent(id, snap.rootPath || fallbackRoot, liveMetric, liveSort, liveDepth);
+      const target =
+        (activeTabKey ? getDiskTreeSession(activeTabKey)?.focusedPath : null) ||
+        snap.rootPath ||
+        fallbackRoot;
+      inspectCurrent(expectedScanId, target, liveMetric, liveSort, liveDepth);
     } else if (snap.state === "cancelled" || snap.state === "error") {
       stopPolling();
     }
@@ -258,15 +278,16 @@ export function DiskTreeView(props: { rootPath: string }) {
   };
 
   const startNewScan = (
+    tabId: string,
     root: string,
     includeHidden: boolean,
     apparentSize: boolean,
     workers: number,
+    initialListTab: "items" | "largest" = "items",
   ) => {
-    if (activeScanId !== null) {
-      DiskTree.releaseScan(activeScanId);
-      activeScanId = null;
-    }
+    releaseDiskTreeSession(tabId);
+    activeTabKey = tabId;
+    activeScanId = null;
     scanDone = false;
     lastInspectedPath = null;
     stopPolling();
@@ -278,11 +299,20 @@ export function DiskTreeView(props: { rootPath: string }) {
       statusMsg.set(null);
     });
     try {
-      activeScanId = DiskTree.startScan(root, includeHidden, apparentSize, workers);
-      const snap = pollOnce(root);
+      const scanId = DiskTree.startScan(root, includeHidden, apparentSize, workers);
+      activeScanId = scanId;
+      setDiskTreeSession(tabId, {
+        scanId,
+        rootPath: root,
+        includeHidden,
+        apparentSize,
+        focusedPath: root,
+        listTab: initialListTab,
+      });
+      const snap = pollOnce(scanId, root);
       if (snap?.state === "scanning") {
         pollTimer = setInterval(() => {
-          pollOnce(root);
+          pollOnce(scanId, root);
         }, 100);
       }
     } catch (err) {
@@ -290,12 +320,68 @@ export function DiskTreeView(props: { rootPath: string }) {
     }
   };
 
+  const attachOrStartScan = (
+    tabId: string,
+    root: string,
+    includeHidden: boolean,
+    apparentSize: boolean,
+    workers: number,
+  ) => {
+    stopPolling();
+    activeTabKey = tabId;
+    scanDone = false;
+    lastInspectedPath = null;
+
+    const existing = getDiskTreeSession(tabId);
+    if (
+      existing &&
+      existing.rootPath.toLowerCase() === root.toLowerCase() &&
+      existing.includeHidden === includeHidden &&
+      existing.apparentSize === apparentSize
+    ) {
+      const snap = DiskTree.pollStatus(existing.scanId);
+      if (!(snap.state === "error" && !snap.rootPath)) {
+        activeScanId = existing.scanId;
+        batch(() => {
+          listTab.set(existing.listTab);
+          progress.set(snap);
+          hoveredIndex.set(null);
+          statusMsg.set(null);
+          if (snap.state !== "done") {
+            nodeView.set(null);
+            focusedPath.set(existing.focusedPath || root);
+          }
+        });
+        if (snap.state === "done") {
+          scanDone = true;
+          inspectCurrent(
+            existing.scanId,
+            existing.focusedPath || snap.rootPath || root,
+            liveMetric,
+            liveSort,
+            liveDepth,
+          );
+        } else if (snap.state === "scanning") {
+          pollTimer = setInterval(() => {
+            pollOnce(existing.scanId, root);
+          }, 100);
+        }
+        return;
+      }
+    }
+
+    listTab.set("items");
+    startNewScan(tabId, root, includeHidden, apparentSize, workers, "items");
+  };
+
   const triggerRescan = () => {
     startNewScan(
+      props.tabId,
       props.rootPath,
       diskTreeShowHidden(),
       diskTreeApparentSize(),
       liveWorkers,
+      listTab(),
     );
   };
 
@@ -316,20 +402,19 @@ export function DiskTreeView(props: { rootPath: string }) {
   });
 
   effect(() => {
+    const tabId = props.tabId;
     const root = props.rootPath;
     const includeHidden = diskTreeShowHidden();
     const apparentSize = diskTreeApparentSize();
-    if (root) {
-      startNewScan(root, includeHidden, apparentSize, liveWorkers);
+    if (tabId && root) {
+      attachOrStartScan(tabId, root, includeHidden, apparentSize, liveWorkers);
     }
   });
 
   cleanup(() => {
     stopPolling();
-    if (activeScanId !== null) {
-      DiskTree.releaseScan(activeScanId);
-      activeScanId = null;
-    }
+    activeScanId = null;
+    activeTabKey = null;
     nodeView.set(null);
     progress.set(null);
   });
@@ -348,8 +433,9 @@ export function DiskTreeView(props: { rootPath: string }) {
 
   const cancelCurrentScan = () => {
     if (activeScanId === null) return;
-    DiskTree.cancelScan(activeScanId);
-    pollOnce(props.rootPath);
+    const id = activeScanId;
+    DiskTree.cancelScan(id);
+    pollOnce(id, props.rootPath);
   };
 
   const trashFromAnalyzer = (itemPath: string, itemName: string) => {
@@ -434,6 +520,16 @@ export function DiskTreeView(props: { rootPath: string }) {
         topPath: node.isOther && !node.parent ? node.path : topId,
       };
     });
+  });
+
+  const treemapTreeKey = computed(() => {
+    const view = nodeView();
+    if (!view || view.treemapNodes.length === 0) return "";
+    const groupIds = new Set<string>();
+    for (const n of view.treemapNodes) {
+      if (n.parent) groupIds.add(n.parent);
+    }
+    return `${view.scanId}|${view.path}|${diskTreeMetric()}|${diskTreeDepth()}|${view.treemapNodes.length}|${Array.from(groupIds).join(",")}`;
   });
 
   const hoveredRow = (): EnrichedTreemapItem | null => {
@@ -793,7 +889,7 @@ export function DiskTreeView(props: { rootPath: string }) {
                   <BaseButton
                     selected={listTab() === "items"}
                     accessibilityLabel="DiskTree Items tab"
-                    onPress={() => listTab.set("items")}
+                    onPress={() => selectListTab("items")}
                     class={`h-6 flex-1 items-center justify-center rounded-sm px-2 focus-visible:outline-none ${
                       listTab() === "items"
                         ? "bg-card shadow-2xs"
@@ -817,7 +913,7 @@ export function DiskTreeView(props: { rootPath: string }) {
                         ? "DiskTree Most files tab"
                         : "DiskTree Largest files tab"
                     }
-                    onPress={() => listTab.set("largest")}
+                    onPress={() => selectListTab("largest")}
                     class={`h-6 flex-1 items-center justify-center rounded-sm px-2 focus-visible:outline-none ${
                       listTab() === "largest"
                         ? "bg-card shadow-2xs"
@@ -1005,75 +1101,79 @@ export function DiskTreeView(props: { rootPath: string }) {
                     </View>
                   }
                 >
-                  <Plot
-                    data={treemapRows()}
-                    colorScale={{
-                      type: "ordinal",
-                      domain: PALETTE_DOMAIN,
-                      range: PALETTE_RANGE,
-                    }}
-                    accessibilityLabel={`Disk usage treemap for ${focusedPath()}`}
-                    onHoverChange={({ index }) => hoveredIndex.set(index)}
-                    onMouseUp={(e) => {
-                      if (e.button === "left") {
-                        const row = hoveredRow();
-                        if (row?.drillPath) drillTo(row.drillPath);
-                      }
-                    }}
-                    tooltipPlacement="pointer"
-                    tooltipOffset={8}
-                    tooltipContent={
-                      <If when={hoveredRow()}>
-                        {(row) => (
-                          <View class="max-w-72 gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-md">
-                            <Text class="truncate text-xs font-semibold text-popover-foreground">
-                              {row().name}
-                            </Text>
-                            <If when={row().parentName}>
-                              <Text class="truncate text-[11px] text-muted-foreground">
-                                in {row().parentName}
-                              </Text>
-                            </If>
-                            <Text class="text-xs text-muted-foreground tabular-nums">
-                              {formatBytes(row().totalBytes)} ·{" "}
-                              {row().fileCount.toLocaleString()} files ·{" "}
-                              {formatRelativeAge(row().modifiedSecs, Math.floor(Date.now() / 1000))}
-                            </Text>
-                            <If when={row().drillPath}>
-                              <Text class="text-[11px] text-primary">
-                                Click to open {row().isDir ? row().name : row().parentName || row().name}
-                              </Text>
-                            </If>
-                          </View>
-                        )}
-                      </If>
-                    }
-                    class="flex-1 min-h-0 rounded-lg border border-border bg-card/40"
-                  >
-                    <Treemap
-                      id="id"
-                      parent="parent"
-                      value="value"
-                      color="colorKey"
-                      label="name"
-                      valueLabel={(_d, v) =>
-                        diskTreeMetric() === "files"
-                          ? `${Math.round(v).toLocaleString()} files`
-                          : formatBytes(v)
-                      }
-                      groupLabel="groupHeader"
-                      paddingInner={diskTreeDepth() >= 3 ? [5, 3, 1] : [5, 2]}
-                      paddingOuter={diskTreeDepth() >= 3 ? [4, 3, 1] : [4, 2]}
-                      paddingTop={diskTreeDepth() >= 3 ? [22, 22, 0] : [22, 0]}
-                      cornerRadii={4}
-                      inactiveOpacity={0.38}
-                      groupClass="fill-muted/85 stroke-border"
-                      labelClass="p-1.5 text-xs font-medium text-foreground data-dark:text-white"
-                      valueLabelClass="text-[11px] opacity-80"
-                      groupLabelClass="px-2 py-0.5 text-xs font-semibold text-foreground"
-                      hoverClass="rounded-sm outline-2 outline-foreground"
-                    />
-                  </Plot>
+                  <Each of={[treemapTreeKey()]} key={(k) => k}>
+                    {() => (
+                      <Plot
+                        data={treemapRows()}
+                        colorScale={{
+                          type: "ordinal",
+                          domain: PALETTE_DOMAIN,
+                          range: PALETTE_RANGE,
+                        }}
+                        accessibilityLabel={`Disk usage treemap for ${focusedPath()}`}
+                        onHoverChange={({ index }) => hoveredIndex.set(index)}
+                        onMouseUp={(e) => {
+                          if (e.button === "left") {
+                            const row = hoveredRow();
+                            if (row?.drillPath) drillTo(row.drillPath);
+                          }
+                        }}
+                        tooltipPlacement="pointer"
+                        tooltipOffset={8}
+                        tooltipContent={
+                          <If when={hoveredRow()}>
+                            {(row) => (
+                              <View class="max-w-72 gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-md">
+                                <Text class="truncate text-xs font-semibold text-popover-foreground">
+                                  {row().name}
+                                </Text>
+                                <If when={row().parentName}>
+                                  <Text class="truncate text-[11px] text-muted-foreground">
+                                    in {row().parentName}
+                                  </Text>
+                                </If>
+                                <Text class="text-xs text-muted-foreground tabular-nums">
+                                  {formatBytes(row().totalBytes)} ·{" "}
+                                  {row().fileCount.toLocaleString()} files ·{" "}
+                                  {formatRelativeAge(row().modifiedSecs, Math.floor(Date.now() / 1000))}
+                                </Text>
+                                <If when={row().drillPath}>
+                                  <Text class="text-[11px] text-primary">
+                                    Click to open {row().isDir ? row().name : row().parentName || row().name}
+                                  </Text>
+                                </If>
+                              </View>
+                            )}
+                          </If>
+                        }
+                        class="flex-1 min-h-0 rounded-lg border border-border bg-card/40"
+                      >
+                        <Treemap
+                          id="id"
+                          parent="parent"
+                          value="value"
+                          color="colorKey"
+                          label="name"
+                          valueLabel={(_d, v) =>
+                            diskTreeMetric() === "files"
+                              ? `${Math.round(v).toLocaleString()} files`
+                              : formatBytes(v)
+                          }
+                          groupLabel="groupHeader"
+                          paddingInner={diskTreeDepth() >= 3 ? [5, 3, 1] : [5, 2]}
+                          paddingOuter={diskTreeDepth() >= 3 ? [4, 3, 1] : [4, 2]}
+                          paddingTop={diskTreeDepth() >= 3 ? [22, 22, 0] : [22, 0]}
+                          cornerRadii={4}
+                          inactiveOpacity={0.38}
+                          groupClass="fill-muted/85 stroke-border"
+                          labelClass="p-1.5 text-xs font-medium text-foreground data-dark:text-white"
+                          valueLabelClass="text-[11px] opacity-80"
+                          groupLabelClass="px-2 py-0.5 text-xs font-semibold text-foreground"
+                          hoverClass="rounded-sm outline-2 outline-foreground"
+                        />
+                      </Plot>
+                    )}
+                  </Each>
                 </If>
               </View>
 

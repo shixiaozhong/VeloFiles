@@ -33,6 +33,76 @@ export const isVirtualView = (path: string) =>
   isHomeView(path) || isSettingsView(path) || isDiskTreeView(path);
 export const isNonDirectoryPath = (path: string) => isVirtualView(path) || isTagView(path);
 
+export interface DiskTreeTabSession {
+  scanId: number;
+  rootPath: string;
+  includeHidden: boolean;
+  apparentSize: boolean;
+  focusedPath: string;
+  listTab: "items" | "largest";
+}
+
+const _diskTreeSessions = new Map<string, DiskTreeTabSession>();
+
+function tabStillHasDiskTreeRoot(tab: ExplorerTab, rootPath: string): boolean {
+  const expected = rootPath.toLowerCase();
+  const leftRoot = diskTreeTargetFromPath(tab.left.path);
+  if (leftRoot !== null && leftRoot.toLowerCase() === expected) {
+    return true;
+  }
+  if (tab.dualPane) {
+    const rightRoot = diskTreeTargetFromPath(tab.right.path);
+    if (rightRoot !== null && rightRoot.toLowerCase() === expected) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pruneDiskTreeSessions(tabList: ExplorerTab[]) {
+  if (_diskTreeSessions.size === 0) return;
+  for (const [tabId, session] of Array.from(_diskTreeSessions.entries())) {
+    const tab = tabList.find((t) => t.id === tabId);
+    if (!tab || !tabStillHasDiskTreeRoot(tab, session.rootPath)) {
+      _diskTreeSessions.delete(tabId);
+      DiskTree.releaseScan(session.scanId);
+    }
+  }
+}
+
+export function getDiskTreeSession(tabId: string): DiskTreeTabSession | undefined {
+  return _diskTreeSessions.get(tabId);
+}
+
+export function setDiskTreeSession(tabId: string, session: DiskTreeTabSession): void {
+  const prev = _diskTreeSessions.get(tabId);
+  if (prev && prev.scanId !== session.scanId) {
+    DiskTree.releaseScan(prev.scanId);
+  }
+  _diskTreeSessions.set(tabId, session);
+}
+
+export function updateDiskTreeSession(
+  tabId: string,
+  patch: Partial<Pick<DiskTreeTabSession, "focusedPath" | "listTab">>,
+): void {
+  const cur = _diskTreeSessions.get(tabId);
+  if (!cur) return;
+  _diskTreeSessions.set(tabId, { ...cur, ...patch });
+}
+
+export function releaseDiskTreeSession(tabId: string): void {
+  const cur = _diskTreeSessions.get(tabId);
+  if (!cur) return;
+  _diskTreeSessions.delete(tabId);
+  DiskTree.releaseScan(cur.scanId);
+}
+
+export function clearAllDiskTreeSessions(): void {
+  _diskTreeSessions.clear();
+  DiskTree.cancelAll();
+}
+
 export interface PaneState {
   path: string;
   history: string[];
@@ -224,6 +294,7 @@ export function requestPaneFocus() {
 export function updateActiveTab(updater: (tab: ExplorerTab) => ExplorerTab) {
   const id = activeTab().id;
   _tabs.update((list) => list.map((t) => (t.id === id ? updater(t) : t)));
+  pruneDiskTreeSessions(_tabs());
 }
 
 export function updatePane(pane: PaneId, updater: (state: PaneState) => PaneState) {
@@ -469,7 +540,7 @@ export function closeDiskTree() {
 
 /** Cancels active DiskTree scans and closes any open DiskTree tabs (e.g. when disabled in Settings). */
 export function closeAllDiskTreeTabs() {
-  DiskTree.cancelAll();
+  clearAllDiskTreeSessions();
   const list = _tabs();
   const hasAny = list.some((t) => {
     const active = t.dualPane ? t[t.activePane] : t.left;
@@ -511,6 +582,7 @@ export function closeTab(id: string) {
       _activeTabId.set(fallback.id);
     }
   });
+  pruneDiskTreeSessions(nextList);
 }
 
 export function selectTab(id: string) {
