@@ -26,6 +26,7 @@ import {
   HOME_VIEW_PATH,
   navigate,
   navigateAndSelect,
+  openDiskTree,
   openNewTab,
   openSettings,
   refresh,
@@ -379,6 +380,14 @@ const EXPLORER_COMMANDS: CommandDef[] = [
     keywords: "refresh reload f5",
     icon: "refresh-cw",
     action: () => refresh(),
+  },
+  {
+    id: "cmd:analyze-disk-space",
+    title: "Analyze Disk Space (DiskTree)",
+    subtitle: "Scan current folder storage usage with interactive Treemap",
+    keywords: "disk space analyzer wiztree disktree treemap storage size",
+    icon: "chart-pie",
+    action: () => openDiskTree(),
   },
   {
     id: "cmd:install-service",

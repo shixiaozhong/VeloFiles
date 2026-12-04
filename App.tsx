@@ -6,6 +6,7 @@ import { FileSystem } from "explorer-fs";
 import { AddressBar } from "./src/components/AddressBar";
 import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
+import { DiskTreeView } from "./src/components/DiskTreeView";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
@@ -21,6 +22,7 @@ import {
   activeTaskCount,
   bumpRefreshTick,
   cleanupActionResources,
+  cleanupDiskTreeScans,
   cleanupQuickSearchTimers,
   clearSelection,
   closeDialog,
@@ -36,12 +38,14 @@ import {
   cutSelected,
   detailsOpen,
   detailsWidth,
+  diskTreeTargetFromPath,
   dualPaneEnabled,
   editingPath,
   floatingLauncher,
   goBack,
   goForward,
   goUp,
+  isDiskTreeView,
   isSettingsView,
   isVirtualView,
   keyboardZone,
@@ -306,42 +310,49 @@ function App() {
             <If
               when={isSettingsView(currentPath())}
               else={
-                <View class="flex-1 min-h-0">
-                  <If when={!isVirtualView(currentPath())}>
-                    <CommandBar />
-                  </If>
-
-                  <ResizablePanelGroup
-                    axis="horizontal"
-                    class="flex-1 min-h-0"
-                    handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
-                    handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-                    handleAccessibilityLabel="Resize pane"
-                  >
-                    <ResizablePanel minSize={260}>
-                      <FileListView pane="left" />
-                    </ResizablePanel>
-
-                    <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
-                      <FileListView pane="right" />
-                    </ResizablePanel>
-
-                    <ResizablePanel
-                      fixed
-                      visible={detailsOpen()}
-                      size={detailsWidth()}
-                      minSize={220}
-                      maxSize={380}
-                      onResize={({ size }) => setDetailsWidth(size)}
-                    >
-                      <If when={detailsOpen()}>
-                        <DetailsPane />
+                <If
+                  when={diskTreeTargetFromPath(currentPath())}
+                  else={
+                    <View class="flex-1 min-h-0">
+                      <If when={!isVirtualView(currentPath())}>
+                        <CommandBar />
                       </If>
-                    </ResizablePanel>
-                  </ResizablePanelGroup>
 
-                  <StatusBar />
-                </View>
+                      <ResizablePanelGroup
+                        axis="horizontal"
+                        class="flex-1 min-h-0"
+                        handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
+                        handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
+                        handleAccessibilityLabel="Resize pane"
+                      >
+                        <ResizablePanel minSize={260}>
+                          <FileListView pane="left" />
+                        </ResizablePanel>
+
+                        <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
+                          <FileListView pane="right" />
+                        </ResizablePanel>
+
+                        <ResizablePanel
+                          fixed
+                          visible={detailsOpen()}
+                          size={detailsWidth()}
+                          minSize={220}
+                          maxSize={380}
+                          onResize={({ size }) => setDetailsWidth(size)}
+                        >
+                          <If when={detailsOpen()}>
+                            <DetailsPane />
+                          </If>
+                        </ResizablePanel>
+                      </ResizablePanelGroup>
+
+                      <StatusBar />
+                    </View>
+                  }
+                >
+                  {(root) => <DiskTreeView rootPath={root()} />}
+                </If>
               }
             >
               <SettingsView />
@@ -468,12 +479,14 @@ function Root() {
     cleanupQuickSearchTimers();
     stopQuickAccessWatcher();
     cleanupActionResources();
+    cleanupDiskTreeScans();
   });
 
   cleanup(() => {
     Tray.set(null);
     stopDirWatchers();
     cleanupQuickSearchTimers();
+    cleanupDiskTreeScans();
     stopReopen();
     stopSecondInstance();
     stopQuitRequest();

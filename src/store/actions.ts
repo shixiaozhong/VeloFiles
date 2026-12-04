@@ -2,6 +2,7 @@
 import { batch, Clipboard, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { DiskTree } from "disk-tree";
 import { FileSystem, type ArchiveFormat, type FileEntry, type TransferPair, type TransferKind } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
@@ -15,6 +16,8 @@ import {
   isNonDirectoryPath,
   isVirtualView,
   navigate,
+  navigateAndSelect,
+  openNewTab,
   paneState,
   primarySelectedEntry,
   refresh,
@@ -704,4 +707,31 @@ export async function extractArchiveEntry(
   } finally {
     endBackgroundTask(failed);
   }
+}
+
+/** Reveals a file or folder from DiskTree inside a new VeloFiles tab. */
+export async function revealPathInExplorer(targetPath: string) {
+  if (!targetPath) return;
+  try {
+    const info = await FileSystem.inspectProperties(targetPath);
+    if (info.isDir) {
+      openNewTab(info.path);
+      return;
+    }
+    const parent = info.parentPath ?? FileSystem.parentDir(info.path);
+    if (parent) {
+      openNewTab(parent);
+      navigateAndSelect(parent, info.path);
+    }
+  } catch {
+    const parent = FileSystem.parentDir(targetPath);
+    if (parent) {
+      openNewTab(parent);
+    }
+  }
+}
+
+/** Cancels and releases all DiskTree background scans on app exit. */
+export function cleanupDiskTreeScans() {
+  DiskTree.cancelAll();
 }

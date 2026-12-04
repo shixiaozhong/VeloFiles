@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { fileUrlsToPaths, fileUrlToPath } from "./src/format";
 
@@ -622,6 +623,46 @@ test("cutting a folder preserves nested tags at the collision-resolved destinati
     await app.waitUntil(() => tagPaths().includes(file.toLowerCase()));
     expect(tagPaths().includes(moved)).toBe(false);
   } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("analyzes folder disk space in a DiskTree tab, drills into subfolders, and lists largest files", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "disktree-e2e-" + Date.now());
+  try {
+    const alpha = FileSystem.createDir(root, "alpha");
+    const beta = FileSystem.createDir(root, "beta");
+    FileSystem.transferEntries([curDir + "\\App.tsx", curDir + "\\nsh.json"], alpha, "copy");
+    FileSystem.transferEntries([curDir + "\\README.md"], beta, "copy");
+
+    await enterFolder(app, root);
+    await app.waitFor("label:alpha");
+
+    await app.press("label:Analyze folder space");
+    await app.waitFor("id:disk-tree-view");
+    await app.waitFor("id:disk-tree-treemap");
+    await app.waitFor("label:Drill into alpha");
+    await app.waitFor("label:Drill into beta");
+
+    // Drill down into `alpha` -> see App.tsx and nsh.json
+    await app.press("label:Drill into alpha");
+    await app.waitFor("label:App.tsx");
+    await app.waitFor("label:nsh.json");
+
+    // Step back up to root, then switch to Largest files tab -> App.tsx must lead
+    await app.press("label:Up to parent scanned folder");
+    await app.waitFor("label:Drill into beta");
+    await app.press("label:DiskTree Largest files tab");
+    await app.waitFor("label:App.tsx");
+
+    await app.press("label:Close DiskTree tab");
+    await app.waitFor("id:disk-tree-view", { state: "gone" });
+  } finally {
+    DiskTree.cancelAll();
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);
   }

@@ -5,6 +5,7 @@ import {
   customFavorites,
   drives,
   navigate,
+  openDiskTree,
   openNewTab,
   quickGridItems,
   recentPaths,
@@ -136,27 +137,51 @@ export function HomeView(props: { pane: PaneId }) {
                 return Math.max(0, Math.min(1, (total - free) / total));
               };
               return (
-                <BaseButton
-                  accessibilityLabel={`Open ${drive().label}`}
-                  onPress={() => {
-                    setActivePane(props.pane);
-                    navigate(drive().path, props.pane);
-                  }}
-                  class={`w-64 flex-row items-center gap-3 rounded-lg border border-border bg-background/70 px-3.5 py-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                <ContextMenu
+                  trigger={
+                    <BaseButton
+                      accessibilityLabel={`Open ${drive().label}`}
+                      onPress={() => {
+                        setActivePane(props.pane);
+                        navigate(drive().path, props.pane);
+                      }}
+                      class={`w-64 flex-row items-center gap-3 rounded-lg border border-border bg-background/70 px-3.5 py-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                    >
+                      <Icon name="hard-drive" size={22} tone="primary" />
+                      <View class="flex-1 min-w-0 gap-1.5">
+                        <Text class="truncate text-sm font-medium text-foreground">
+                          {drive().label}
+                        </Text>
+                        <If when={drive().totalBytes > 0}>
+                          <ProgressBar value={usedRatio()} />
+                          <Text class="text-xs text-muted-foreground tabular-nums">
+                            {formatBytes(drive().freeBytes)} free of {formatBytes(drive().totalBytes)}
+                          </Text>
+                        </If>
+                      </View>
+                    </BaseButton>
+                  }
                 >
-                  <Icon name="hard-drive" size={22} tone="primary" />
-                  <View class="flex-1 min-w-0 gap-1.5">
-                    <Text class="truncate text-sm font-medium text-foreground">
-                      {drive().label}
-                    </Text>
-                    <If when={drive().totalBytes > 0}>
-                      <ProgressBar value={usedRatio()} />
-                      <Text class="text-xs text-muted-foreground tabular-nums">
-                        {formatBytes(drive().freeBytes)} free of {formatBytes(drive().totalBytes)}
-                      </Text>
-                    </If>
-                  </View>
-                </BaseButton>
+                  <MenuItem
+                    label="Open"
+                    icon="folder"
+                    onSelect={() => {
+                      setActivePane(props.pane);
+                      navigate(drive().path, props.pane);
+                    }}
+                  />
+                  <MenuItem
+                    label="Open in new tab"
+                    icon="plus"
+                    onSelect={() => openNewTab(drive().path)}
+                  />
+                  <MenuSeparator />
+                  <MenuItem
+                    label="Analyze space (DiskTree)"
+                    icon="chart-pie"
+                    onSelect={() => openDiskTree(drive().path)}
+                  />
+                </ContextMenu>
               );
             }}
           </Each>

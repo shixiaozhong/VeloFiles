@@ -8,6 +8,7 @@ import {
   ArrowUpDown,
   BookOpen,
   Calculator,
+  ChartPie,
   Check,
   ChevronDown,
   ChevronRight,
@@ -167,7 +168,8 @@ export type IconName =
   | "repeat"
   | "rotate-ccw"
   | "rotate-cw"
-  | "tag";
+  | "tag"
+  | "chart-pie";
 
 export type IconTone =
   | "default"
@@ -265,6 +267,7 @@ const ICONS: Record<IconName, string> = {
   "rotate-ccw": RotateCcw,
   "rotate-cw": RotateCw,
   tag: Tag,
+  "chart-pie": ChartPie,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {

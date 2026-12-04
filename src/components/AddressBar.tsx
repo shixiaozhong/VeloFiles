@@ -7,6 +7,7 @@ import {
   canGoUp,
   currentPath,
   detailsOpen,
+  diskTreeTargetFromPath,
   dualPaneEnabled,
   editingPath,
   goBack,
@@ -138,9 +139,23 @@ export function AddressBar(props: {
                   <If
                     when={tagColorFromPath(currentPath())}
                     else={
-                      <Text class="px-1 text-xs font-medium text-muted-foreground">
-                        {isSettingsView(currentPath()) ? "Settings" : "Home"}
-                      </Text>
+                      <If
+                        when={diskTreeTargetFromPath(currentPath())}
+                        else={
+                          <Text class="px-1 text-xs font-medium text-muted-foreground">
+                            {isSettingsView(currentPath()) ? "Settings" : "Home"}
+                          </Text>
+                        }
+                      >
+                        {(dtRoot) => (
+                          <View class="flex-row items-center gap-1.5 px-1.5 min-w-0">
+                            <Icon name="chart-pie" size={12} tone="primary" />
+                            <Text class="truncate text-xs font-medium text-foreground">
+                              DiskTree · {dtRoot()}
+                            </Text>
+                          </View>
+                        )}
+                      </If>
                     }
                   >
                     {(color) => (

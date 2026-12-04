@@ -13,6 +13,7 @@ import {
   hasTag,
   isFavorite,
   isTagView,
+  openDiskTree,
   openNewFileDialog,
   openNewFolderDialog,
   openRenameDialog,
@@ -261,6 +262,14 @@ export function CommandBar() {
             }}
           />
         </ToggleGroup>
+
+        <IconButton
+          icon="chart-pie"
+          size="xs"
+          accessibilityLabel="Analyze folder space"
+          tooltip="Analyze space (DiskTree)"
+          onPress={() => openDiskTree(currentPath())}
+        />
 
         <IconButton
           icon={isFavorite(currentPath()) ? "pin-off" : "pin"}

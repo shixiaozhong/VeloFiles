@@ -5,6 +5,7 @@ import {
   closeTab,
   duplicateTab,
   HOME_VIEW_PATH,
+  isDiskTreeView,
   isHomeView,
   isSettingsView,
   openNewTab,
@@ -50,6 +51,7 @@ export function TopTabTitleBar() {
                 tab().dualPane ? tab()[tab().activePane].path : tab().left.path;
               const onHome = () => isHomeView(activePath());
               const onSettings = () => isSettingsView(activePath());
+              const onDiskTree = () => isDiskTreeView(activePath());
 
               return (
                 <ContextMenu
@@ -72,16 +74,18 @@ export function TopTabTitleBar() {
                           name={
                             onSettings()
                               ? "settings"
-                              : tab().dualPane
-                                ? "columns-2"
-                                : onHome()
-                                  ? "home"
-                                  : "folder"
+                              : onDiskTree()
+                                ? "chart-pie"
+                                : tab().dualPane
+                                  ? "columns-2"
+                                  : onHome()
+                                    ? "home"
+                                    : "folder"
                           }
                           size={14}
                           tone={
                             isActive()
-                              ? onHome() || onSettings()
+                              ? onHome() || onSettings() || onDiskTree()
                                 ? "primary"
                                 : "folder"
                               : "muted"

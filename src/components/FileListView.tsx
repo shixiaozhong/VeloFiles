@@ -42,6 +42,7 @@ import {
   moveToOtherPane,
   navigate,
   openCompressDialog,
+  openDiskTree,
   openEntry,
   openInTerminal,
   openInVsCode,
@@ -241,6 +242,11 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
           icon={isFavorite(props.entry().path) ? "pin-off" : "pin"}
           onSelect={() => toggleFavorite(props.entry().path, props.entry().name)}
         />
+        <MenuItem
+          label="Analyze space (DiskTree)"
+          icon="chart-pie"
+          onSelect={() => openDiskTree(props.entry().path)}
+        />
       </If>
       <MenuSeparator />
       <MenuItem
@@ -389,6 +395,11 @@ function FolderBlankContextMenuItems(props: { pane: PaneId }) {
         icon="copy"
         shortcut="Ctrl+Shift+C"
         onSelect={() => void copyPathsToClipboard([folderPath()])}
+      />
+      <MenuItem
+        label="Analyze folder space (DiskTree)"
+        icon="chart-pie"
+        onSelect={() => openDiskTree(folderPath())}
       />
       <MenuSeparator />
       <MenuItem label="Refresh" icon="refresh-cw" shortcut="F5" onSelect={refresh} />

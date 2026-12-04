@@ -18,6 +18,7 @@ import {
   launcherOpen,
   moveSidebarShortcut,
   navigate,
+  openDiskTree,
   openNewTab,
   openSettings,
   pinDroppedFolders,
@@ -1153,6 +1154,11 @@ export function Sidebar() {
                           label="Open in new tab"
                           icon="plus"
                           onSelect={() => openNewTab(row().id)}
+                        />
+                        <MenuItem
+                          label="Analyze space (DiskTree)"
+                          icon="chart-pie"
+                          onSelect={() => openDiskTree(row().id)}
                         />
                         <If when={row().folder}>
                           <MenuItem

@@ -93,6 +93,9 @@
     },
     "quick-search": {
       "path": "ext/quick-search"
+    },
+    "disk-tree": {
+      "path": "ext/disk-tree"
     }
   }
 }

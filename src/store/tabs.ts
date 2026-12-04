@@ -19,9 +19,17 @@ export type KeyboardZone = "files" | "sidebar-grid" | "sidebar-favorites" | "sid
 export const HOME_VIEW_PATH = "home://";
 /** Virtual path representing the full-page Arke-style Settings tab. */
 export const SETTINGS_VIEW_PATH = "settings://";
+/** Virtual path prefix representing a DiskTree space analyzer tab. */
+export const DISK_TREE_PREFIX = "disktree://";
+export const diskTreeViewPath = (rootPath: string) => `${DISK_TREE_PREFIX}${rootPath}`;
+export const isDiskTreeView = (path: string) => path.startsWith(DISK_TREE_PREFIX);
+export const diskTreeTargetFromPath = (path: string): string | null =>
+  isDiskTreeView(path) ? path.slice(DISK_TREE_PREFIX.length) : null;
+
 export const isHomeView = (path: string) => path === HOME_VIEW_PATH;
 export const isSettingsView = (path: string) => path === SETTINGS_VIEW_PATH;
-export const isVirtualView = (path: string) => isHomeView(path) || isSettingsView(path);
+export const isVirtualView = (path: string) =>
+  isHomeView(path) || isSettingsView(path) || isDiskTreeView(path);
 export const isNonDirectoryPath = (path: string) => isVirtualView(path) || isTagView(path);
 
 export interface PaneState {
@@ -426,6 +434,37 @@ export function closeSettings() {
   }
 }
 
+/** Focuses an existing DiskTree tab for `targetPath` or opens one in a new tab. */
+export function openDiskTree(targetPath?: string) {
+  const candidate = (targetPath ?? currentPath()).trim();
+  const root =
+    candidate && !isNonDirectoryPath(candidate) ? candidate : FileSystem.currentDir();
+  const viewPath = diskTreeViewPath(root);
+  const existing = _tabs().find((t) => {
+    const active = t.dualPane ? t[t.activePane] : t.left;
+    return active.path.toLowerCase() === viewPath.toLowerCase();
+  });
+  if (existing) {
+    selectTab(existing.id);
+    return;
+  }
+  openNewTab(viewPath);
+}
+
+/** Closes the active DiskTree tab (or navigates back/Home if it is the sole tab). */
+export function closeDiskTree() {
+  const cur = activeTab();
+  const active = cur.dualPane ? cur[cur.activePane] : cur.left;
+  if (!isDiskTreeView(active.path)) return;
+  if (_tabs().length > 1) {
+    closeTab(cur.id);
+  } else if (canGoBack()) {
+    goBack();
+  } else {
+    navigate(HOME_VIEW_PATH);
+  }
+}
+
 export function closeTab(id: string) {
   const list = _tabs();
   if (list.length <= 1) return;
@@ -475,6 +514,8 @@ export function duplicateTab(id: string) {
 export function tabTitle(tab: ExplorerTab): string {
   const active = tab.dualPane ? tab[tab.activePane] : tab.left;
   if (isSettingsView(active.path)) return "Settings";
+  const dtTarget = diskTreeTargetFromPath(active.path);
+  if (dtTarget !== null) return `DiskTree · ${folderTitleFromPath(dtTarget)}`;
   const tagColor = tagColorFromPath(active.path);
   if (tagColor) return `${tagDef(tagColor).label} Tag`;
   return isHomeView(active.path) ? "Home" : folderTitleFromPath(active.path);

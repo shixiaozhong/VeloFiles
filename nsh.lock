@@ -2,6 +2,12 @@
   "version": 2,
   "packages": [
     {
+      "name": "disk-tree",
+      "version": "0.1.0",
+      "path": "ext/disk-tree",
+      "module": "disk-tree"
+    },
+    {
       "name": "explorer-fs",
       "version": "0.1.0",
       "path": "ext/explorer-fs",
