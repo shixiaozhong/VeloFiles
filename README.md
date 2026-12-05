@@ -5,9 +5,13 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
 ## Highlights
 
 - **Arke-Inspired Tabbed Shell**
-  - Custom integrated TitleBar tabs with pinning, duplication, and a Home overview page
+  - Custom integrated TitleBar tabs with pinning, duplication, **startup session restore** (toggleable in Settings), **`Ctrl+Shift+T`** closed-tab reopening, and a Home overview page
   - Details table, Thumbnail Grid, Miller Columns, and side-by-side **Dual Pane** (`Alt+Shift+P`)
   - Full keyboard navigation, `Shift`/`Ctrl` multi-selection, Undo/Redo stack (`Ctrl+Z` / `Ctrl+Y`), live `ReadDirectoryChangesW` directory auto-refresh, and Windows Terminal (`` Ctrl+` ``) / VS Code / Copy Path context actions
+  - **Internal drag-and-drop** into subfolders, across top tabs, Dual Panes, and Sidebar folders/favorites/drives (Move by default, `Ctrl`-drag to Copy, floating preview pill)
+  - **Copy / Move Name Conflict Dialog** (`Overwrite` / `Skip` / `Keep both` + `Apply to all remaining conflicts`) backed by atomic backup-swap replacement
+  - **Asynchronous chunked file transfers** with live progress banner, byte/speed telemetry, Windows taskbar progress, and mid-transfer cancellation
+  - **Multi-select Batch Rename** (`F2` with 2+ items selected) supporting Find/Replace, Prefix/Suffix, Numbering, and Case/Extension transforms with live collision preview and atomic `Ctrl+Z` / `Ctrl+Y` Undo/Redo
   - Finder-style **Colored File Tags** with Sidebar Favorites & Tags views, automatic tag migration across moves and undos, and `tag:` filtering
   - Drag-and-drop Sidebar shortcut & Favorites reordering, plus opt-in Windows Quick Access sync (`Off` / `Sync now` / `Auto sync`)
   - Full-page Arke-style **Settings** tab (`Ctrl+,`) with live `Find a setting` search, 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), 6 accent colors, and Lucide / Windows native shell icon toggle
@@ -23,7 +27,7 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
 - **Disk Space Analyzer (DiskTree)**
   - Opt-in toggle in Settings (`Ctrl+,`), launchable from the Command Bar, folder/drive context menus, or Quick Launcher
   - Standalone multi-threaded Rust scanner (`ext/disk-tree`) built on a compact 4-buffer CSR arena with per-tab session caching, instant drill-down, incremental tree updates on Recycle Bin deletion, and immediate memory release + Windows heap compaction when DiskTree tabs close
-  - Interactive squarified **Treemap** (`Depth 1–3`), `Size` / `Files` metrics, `Largest` / `Oldest` / `Newest` (Age) sorting, `Items` / `Largest files` / `Most files` panels, `Hidden files` / `Apparent size` toggles, and worker presets (`Miser`, `Balanced`, `Aggressive`, `Drain My Battery`)
+  - Interactive squarified **Treemap** (`Depth 1–3`) with context menu, **category pill filtering**, **subtree file search**, `Size` / `Files` metrics, `Largest` / `Oldest` / `Newest` (Age) sorting, `Items` / `Largest files` / `Most files` panels, keyboard shortcuts (`Backspace` / `Alt+Up` / `F5`), `Hidden files` / `Apparent size` toggles, and worker presets (`Miser`, `Balanced`, `Aggressive`, `Drain My Battery`)
 
 - **Listary-Style Quick Launcher & Full-Disk Search (`Ctrl+K` / `Alt+Space`)**
   - **Zero-UAC Full-Disk Background Service (`nsh-index-service.exe`)**: one-time UAC install runs a `LocalSystem` Windows service that enumerates NTFS MFT (`FSCTL_ENUM_USN_DATA`) + live USN Journal (`FSCTL_READ_USN_JOURNAL`) AND parallel-indexes ReFS Dev Drives / exFAT with `ReadDirectoryChangesW`, serving queries over a local-only Named Pipe
@@ -38,14 +42,16 @@ VeloFiles uses NSH **Mixed Mode** (TSX reactive UI + 5 standalone Rust `nshm` cr
 ```text
 App.tsx                         Main window shell & global keymaps
 src/
+├── batchRename.ts              Pure batch-rename rule engine & collision validator
 ├── ui/                         Design system tokens, theme presets, styled controls
-├── store/                      Reactive state (tabs, prefs, actions, launcher, tags, directoryWatch)
+├── store/                      Reactive state (tabs, prefs, actions, dragDrop, launcher, tags, directoryWatch)
 └── components/                 TitleBar, Sidebar, AddressBar, FileListView, FileColumnsView,
                                 DetailsPane, DiskTreeView, QuickLookModal, Model3dViewer,
-                                QuickLauncherModal, PropertiesDialog, SettingsView, preview/
+                                QuickLauncherModal, PropertiesDialog, SettingsView, BatchRenameDialog,
+                                TransferConflictDialog, TransferProgressBanner, FileDragGhost, preview/
 ext/
 ├── disk-tree/                  Multi-threaded space scanner, CSR arena tree, Treemap/category/age aggregation
-├── explorer-fs/                Directory listing, CRUD, copy/move, multi-format archives, SHA-256
+├── explorer-fs/                Directory listing, CRUD, chunked async transfer/cancel, conflict policies, archives, SHA-256
 ├── file-preview/               3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/3MF/CSV/MD preview
 ├── os-shell/                   Drives, Recycle Bin, Win32 shell icons, Open With, Quick Access COM
 └── quick-search/               Quick Launcher engine, NTFS MFT/USN + ReFS indexer, pinyin matcher,
