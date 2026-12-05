@@ -7,10 +7,13 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
 - **Arke-Inspired Tabbed Shell**
   - Custom integrated TitleBar tabs with pinning, duplication, **startup session restore** (toggleable in Settings), **`Ctrl+Shift+T`** closed-tab reopening, and a Home overview page
   - Details table, Thumbnail Grid, Miller Columns, and side-by-side **Dual Pane** (`Alt+Shift+P`)
+  - **Address Bar live path autocomplete** (`Ctrl+L`) with `Tab` longest-common-prefix / folder completion and keyboard dropdown navigation
+  - **In-App Recycle Bin (`trash://`)** from Sidebar or Quick Launcher to filter, sort, inspect original paths & deletion times, restore, permanently delete, or empty Recycle Bin
+  - **Details view folder size calculation** (on-demand per-folder or all-folders scan + optional **Auto-calculate folder sizes** setting) with LRU caching, size-aware sorting, and StatusBar selection totals
   - Full keyboard navigation, `Shift`/`Ctrl` multi-selection, Undo/Redo stack (`Ctrl+Z` / `Ctrl+Y`), live `ReadDirectoryChangesW` directory auto-refresh, and Windows Terminal (`` Ctrl+` ``) / VS Code / Copy Path context actions
   - **Internal drag-and-drop** into subfolders, across top tabs, Dual Panes, and Sidebar folders/favorites/drives (Move by default, `Ctrl`-drag to Copy, floating preview pill)
   - **Copy / Move Name Conflict Dialog** (`Overwrite` / `Skip` / `Keep both` + `Apply to all remaining conflicts`) backed by atomic backup-swap replacement
-  - **Asynchronous chunked file transfers** with live progress banner, byte/speed telemetry, Windows taskbar progress, and mid-transfer cancellation
+  - **Asynchronous progress banner & Windows taskbar progress** with mid-operation cancellation for both chunked file copy/move and multi-format archive compress/extract (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`)
   - **Multi-select Batch Rename** (`F2` with 2+ items selected) supporting Find/Replace, Prefix/Suffix, Numbering, and Case/Extension transforms with live collision preview and atomic `Ctrl+Z` / `Ctrl+Y` Undo/Redo
   - Finder-style **Colored File Tags** with Sidebar Favorites & Tags views, automatic tag migration across moves and undos, and `tag:` filtering
   - Drag-and-drop Sidebar shortcut & Favorites reordering, plus opt-in Windows Quick Access sync (`Off` / `Sync now` / `Auto sync`)
@@ -43,17 +46,19 @@ VeloFiles uses NSH **Mixed Mode** (TSX reactive UI + 5 standalone Rust `nshm` cr
 App.tsx                         Main window shell & global keymaps
 src/
 ├── batchRename.ts              Pure batch-rename rule engine & collision validator
+├── pathAutocomplete.ts         Path draft parser, longest-common-prefix & dropdown completion helpers
 ├── ui/                         Design system tokens, theme presets, styled controls
-├── store/                      Reactive state (tabs, prefs, actions, dragDrop, launcher, tags, directoryWatch)
+├── store/                      Reactive state (tabs, prefs, actions, dragDrop, folderSizes, launcher, tags, directoryWatch)
 └── components/                 TitleBar, Sidebar, AddressBar, FileListView, FileColumnsView,
-                                DetailsPane, DiskTreeView, QuickLookModal, Model3dViewer,
+                                DetailsPane, DiskTreeView, TrashView, QuickLookModal, Model3dViewer,
                                 QuickLauncherModal, PropertiesDialog, SettingsView, BatchRenameDialog,
                                 TransferConflictDialog, TransferProgressBanner, FileDragGhost, preview/
 ext/
 ├── disk-tree/                  Multi-threaded space scanner, CSR arena tree, Treemap/category/age aggregation
-├── explorer-fs/                Directory listing, CRUD, chunked async transfer/cancel, conflict policies, archives, SHA-256
+├── explorer-fs/                Directory listing, CRUD, chunked async transfer/cancel, conflict policies,
+│                               async archive compress/extract progress & cancel, background folder sizes, SHA-256
 ├── file-preview/               3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/3MF/CSV/MD preview
-├── os-shell/                   Drives, Recycle Bin, Win32 shell icons, Open With, Quick Access COM
+├── os-shell/                   Drives, Recycle Bin (`list/restore/delete/empty`), Win32 shell icons, Open With, Quick Access COM
 └── quick-search/               Quick Launcher engine, NTFS MFT/USN + ReFS indexer, pinyin matcher,
                                 global hotkey, and standalone `nsh-index-service` Windows service binary
 ```
