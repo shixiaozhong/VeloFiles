@@ -42,6 +42,7 @@ import {
   finishFileDrag,
   focusPaneSeq,
   folderSizeFor,
+  gridColumnCount,
   hasPasteableFiles,
   hasTag,
   importDroppedFiles,
@@ -86,6 +87,7 @@ import {
   selectOnly,
   selectRange,
   setActivePane,
+  setGridColumnCount,
   setSearchQuery,
   setSort,
   sortDir,
@@ -734,7 +736,6 @@ function ColumnHeader(props: {
   );
 }
 
-const GRID_COLUMNS = 4;
 let nextDropSlot = 1;
 
 interface GridRowChunk {
@@ -750,11 +751,12 @@ export function FileListView(props: { pane?: PaneId }) {
 
   const gridChunks = computed<GridRowChunk[]>(() => {
     const list = entries();
+    const cols = gridColumnCount();
     const rows: GridRowChunk[] = [];
-    for (let i = 0; i < list.length; i += GRID_COLUMNS) {
-      const slice = list.slice(i, i + GRID_COLUMNS);
+    for (let i = 0; i < list.length; i += cols) {
+      const slice = list.slice(i, i + cols);
       rows.push({
-        id: slice.map((e) => e.path).join("|"),
+        id: `${cols}:${slice.map((e) => e.path).join("|")}`,
         items: slice,
       });
     }
@@ -846,7 +848,7 @@ export function FileListView(props: { pane?: PaneId }) {
         detailsListRef.scrollToIndex({ index: idx, viewPosition: 1, animated: false });
       }
     } else if (!isDetails && viewMode() === "grid" && gridListRef) {
-      const rowIdx = Math.floor(idx / GRID_COLUMNS);
+      const rowIdx = Math.floor(idx / gridColumnCount());
       const rowStep = 116;
       const top = rowIdx * rowStep;
       const bottom = top + rowStep;
@@ -993,13 +995,19 @@ export function FileListView(props: { pane?: PaneId }) {
                     <If
                       when={viewMode() === "details" || dualPaneEnabled()}
                       else={
-                        /* Grid View (virtualized rows of 4 cards) */
+                        /* Grid View (responsive virtualized rows) */
                       <List
                         ref={(r) => (gridListRef = r)}
                         testID={`pane-${pane()}-grid`}
                         each={gridChunks()}
                         keyExtractor={(chunk) => chunk.id}
-                        estimatedItemSize={116}
+                        estimatedItemSize={120}
+                        onLayout={(e) => {
+                          const w = e.bounds.size.width;
+                          if (w > 0) {
+                            setGridColumnCount(Math.floor((w - 24) / 116));
+                          }
+                        }}
                         onPress={() => {
                           setActivePane(pane());
                           clearSelection(pane());
@@ -1082,8 +1090,8 @@ export function FileListView(props: { pane?: PaneId }) {
                                             !failedThumbnails()[entry().path]
                                           }
                                           else={
-                                            <View class="h-14 w-20 items-center justify-center">
-                                              <FileEntryIcon entry={entry()} size={34} />
+                                            <View class="h-14 w-16 items-center justify-center">
+                                              <FileEntryIcon entry={entry()} size={44} />
                                             </View>
                                           }
                                         >
@@ -1117,10 +1125,10 @@ export function FileListView(props: { pane?: PaneId }) {
                                 );
                               }}
                             </Each>
-                            <If when={chunk().items.length < GRID_COLUMNS}>
+                            <If when={chunk().items.length < gridColumnCount()}>
                               <Each
                                 of={Array.from({
-                                  length: GRID_COLUMNS - chunk().items.length,
+                                  length: Math.max(0, gridColumnCount() - chunk().items.length),
                                 })}
                                 key={(_, i) => `pad-${i}`}
                               >

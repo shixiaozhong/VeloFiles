@@ -1,4 +1,5 @@
 import type { FileEntry, FileKind } from "explorer-fs";
+import { OsShell } from "os-shell";
 import type { IconName, IconTone } from "./ui";
 
 export type SortKey = "name" | "modified" | "kind" | "size";
@@ -253,29 +254,37 @@ export function sortEntries(
   dir: SortDir,
   folderSizeLookup?: (entry: FileEntry) => number | null,
 ): FileEntry[] {
+  if (entries.length <= 1) return [...entries];
   const factor = dir === "asc" ? 1 : -1;
-  return [...entries].sort((a, b) => {
+  // Single native call computes Windows Explorer logical + locale (pinyin) filename order.
+  const nameRanks = OsShell.nameSortRanks(entries.map((e) => e.name));
+  const decorated = entries.map((entry, idx) => ({
+    entry,
+    rank: nameRanks[idx] ?? idx,
+  }));
+  decorated.sort((a, b) => {
     // Keep folders grouped above files (Files App / Windows Explorer convention).
-    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    if (a.entry.isDir !== b.entry.isDir) return a.entry.isDir ? -1 : 1;
     let cmp = 0;
     switch (key) {
       case "name":
-        cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+        cmp = a.rank - b.rank;
         break;
       case "modified":
-        cmp = a.modifiedMs - b.modifiedMs;
+        cmp = a.entry.modifiedMs - b.entry.modifiedMs;
         break;
       case "size": {
-        const aSize = a.isDir ? (folderSizeLookup?.(a) ?? -1) : a.size;
-        const bSize = b.isDir ? (folderSizeLookup?.(b) ?? -1) : b.size;
+        const aSize = a.entry.isDir ? (folderSizeLookup?.(a.entry) ?? -1) : a.entry.size;
+        const bSize = b.entry.isDir ? (folderSizeLookup?.(b.entry) ?? -1) : b.entry.size;
         cmp = aSize - bSize;
         break;
       }
       case "kind":
-        cmp = kindLabel(a).localeCompare(kindLabel(b));
+        cmp = kindLabel(a.entry).localeCompare(kindLabel(b.entry));
         break;
     }
     if (cmp !== 0) return cmp * factor;
-    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+    return a.rank - b.rank;
   });
+  return decorated.map((d) => d.entry);
 }

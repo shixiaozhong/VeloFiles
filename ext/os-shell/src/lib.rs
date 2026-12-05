@@ -7,6 +7,7 @@ mod drives;
 mod icons;
 mod open;
 mod quick_access;
+mod sort;
 mod trash;
 
 use nsh_core::prelude::*;
@@ -95,6 +96,12 @@ impl OsShell {
     pub fn windows_quick_access_mtime() -> f64 {
         quick_access::quick_access_file_mtime_ms()
     }
+
+    /// Returns 0-based sorted ranks for `names` using OS-native locale & natural numeric
+    /// collation (matching Windows File Explorer's pinyin + logical number sort).
+    pub fn name_sort_ranks(names: Vec<String>) -> Vec<u32> {
+        sort::name_sort_ranks(&names)
+    }
 }
 
 #[cfg(test)]
@@ -123,6 +130,44 @@ mod tests {
                 icon.as_deref()
                     .unwrap_or("")
                     .starts_with("data:image/png;base64,iVBORw0KGgo")
+            );
+        }
+    }
+
+    #[test]
+    fn sorts_filenames_with_windows_logical_and_locale_collation() {
+        let names = vec![
+            "file10.txt".to_owned(),
+            "file2.txt".to_owned(),
+            "雷神加速器.lnk".to_owned(),
+            "百度网盘.lnk".to_owned(),
+            "飞书.lnk".to_owned(),
+            "Visual Studio Code.lnk".to_owned(),
+            "Visual Studio 2022.lnk".to_owned(),
+        ];
+        let ranks = OsShell::name_sort_ranks(names.clone());
+        assert_eq!(ranks.len(), names.len());
+        // Natural numeric ordering: file2 < file10, Visual Studio 2022 < Visual Studio Code
+        assert!(ranks[1] < ranks[0], "file2 should sort before file10: {ranks:?}");
+        assert!(
+            ranks[6] < ranks[5],
+            "Visual Studio 2022 should sort before Visual Studio Code: {ranks:?}"
+        );
+        // On Chinese Windows locale, pinyin ordering puts 百度网盘 < 飞书 < 雷神加速器
+        #[cfg(windows)]
+        {
+            let mut ordered: Vec<(u32, &str)> = ranks
+                .iter()
+                .zip(names.iter())
+                .map(|(&r, n)| (r, n.as_str()))
+                .collect();
+            ordered.sort_by_key(|&(r, _)| r);
+            let bai = ranks[3];
+            let fei = ranks[4];
+            let lei = ranks[2];
+            assert!(
+                bai < fei && fei < lei,
+                "expected 百度网盘 < 飞书 < 雷神加速器, got ordered={ordered:?}"
             );
         }
     }

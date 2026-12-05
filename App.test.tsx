@@ -1363,6 +1363,24 @@ test("sorts folders by calculated size while keeping uncached folders ordered", 
 
   const asc = sortEntries(entries, "size", "asc", (e) => sizes.get(e.name) ?? null);
   expect(asc.map((e) => e.name)).toEqual(["unknown-dir", "small-dir", "large-dir", "file.txt"]);
+
+  // Name sort uses OS-native logical + locale (pinyin) collation matching Windows File Explorer
+  const desktopSample = [
+    mk("file10.txt", false),
+    mk("file2.txt", false),
+    mk("雷神加速器.lnk", false),
+    mk("百度网盘.lnk", false),
+    mk("飞书.lnk", false),
+    mk("Visual Studio Code.lnk", false),
+    mk("Visual Studio 2022.lnk", false),
+  ];
+  const byName = sortEntries(desktopSample, "name", "asc").map((e) => e.name);
+  expect(byName.indexOf("file2.txt")).toBeLessThan(byName.indexOf("file10.txt"));
+  expect(byName.indexOf("Visual Studio 2022.lnk")).toBeLessThan(
+    byName.indexOf("Visual Studio Code.lnk"),
+  );
+  expect(byName.indexOf("百度网盘.lnk")).toBeLessThan(byName.indexOf("飞书.lnk"));
+  expect(byName.indexOf("飞书.lnk")).toBeLessThan(byName.indexOf("雷神加速器.lnk"));
 });
 
 test("calculates folder sizes on demand, sorts by size, and supports auto-calculate setting", async () => {

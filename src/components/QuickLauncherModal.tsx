@@ -75,15 +75,21 @@ function cachedSystemIcon(path: string, isDir: boolean, ext: string): string | n
   return uri;
 }
 
+const LAUNCHER_PER_FILE_EXTS = new Set(["exe", "ico", "lnk", "url", "cur", "scr", "appref-ms"]);
+
 function LauncherItemIcon(props: { item: LauncherItem }) {
   const nativeIcon = () => {
     const it = props.item;
     if (!it.path) return null;
+    const ext = (it.extension ?? "").toLowerCase();
     if (it.kind === "app" && (it.path.includes("\\") || it.path.includes("/"))) {
-      return cachedSystemIcon(it.path, false, it.extension ?? "");
+      return cachedSystemIcon(it.path, false, ext);
     }
-    if (iconStyle() === "system" && (it.kind === "file" || it.kind === "folder")) {
-      return cachedSystemIcon(it.path, it.kind === "folder", it.extension ?? "");
+    if (
+      (iconStyle() === "system" || (it.kind === "file" && LAUNCHER_PER_FILE_EXTS.has(ext))) &&
+      (it.kind === "file" || it.kind === "folder")
+    ) {
+      return cachedSystemIcon(it.path, it.kind === "folder", ext);
     }
     return null;
   };

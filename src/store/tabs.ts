@@ -99,6 +99,15 @@ export function getDiskTreeSession(tabId: string): DiskTreeTabSession | undefine
   return _diskTreeSessions.get(tabId);
 }
 
+const _gridColumnCount = signal(6);
+export const gridColumnCount = () => _gridColumnCount();
+export function setGridColumnCount(cols: number) {
+  const clamped = Math.max(3, Math.min(10, Math.floor(cols)));
+  if (clamped !== _gridColumnCount()) {
+    _gridColumnCount.set(clamped);
+  }
+}
+
 export function setDiskTreeSession(tabId: string, session: DiskTreeTabSession): void {
   const prev = _diskTreeSessions.get(tabId);
   if (prev && prev.scanId !== session.scanId) {

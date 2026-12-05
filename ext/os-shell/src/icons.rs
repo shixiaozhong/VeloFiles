@@ -101,7 +101,11 @@ fn base64_encode(input: &[u8]) -> String {
 #[cfg(windows)]
 pub fn extract_system_icon(path: &str, is_dir: bool, extension: &str) -> Option<String> {
     let ext = extension.to_ascii_lowercase();
-    let per_file = !is_dir && matches!(ext.as_str(), "exe" | "ico" | "lnk" | "cur" | "scr");
+    let per_file = !is_dir
+        && matches!(
+            ext.as_str(),
+            "exe" | "ico" | "lnk" | "url" | "cur" | "scr" | "appref-ms"
+        );
     let cache_key = if is_dir {
         "__dir__".to_owned()
     } else if per_file {

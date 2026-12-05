@@ -55,6 +55,7 @@ import {
   goBack,
   goForward,
   goUp,
+  gridColumnCount,
   isBrowsableArchivePath,
   isDiskTreeView,
   isSettingsView,
@@ -120,10 +121,10 @@ function FileListKeymap() {
 
   keymap.bind(
     {
-      up: () => moveSelection(isGridMode() ? -4 : -1, false),
-      down: () => moveSelection(isGridMode() ? 4 : 1, false),
-      "shift+up": () => moveSelection(isGridMode() ? -4 : -1, true),
-      "shift+down": () => moveSelection(isGridMode() ? 4 : 1, true),
+      up: () => moveSelection(isGridMode() ? -gridColumnCount() : -1, false),
+      down: () => moveSelection(isGridMode() ? gridColumnCount() : 1, false),
+      "shift+up": () => moveSelection(isGridMode() ? -gridColumnCount() : -1, true),
+      "shift+down": () => moveSelection(isGridMode() ? gridColumnCount() : 1, true),
     },
     { when: "notEditing", repeat: true, overFocused: true },
   );
