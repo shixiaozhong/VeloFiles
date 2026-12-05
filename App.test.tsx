@@ -1252,3 +1252,76 @@ test("opens Recycle Bin view, filters trashed items, and restores a trashed file
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("compresses and extracts archives asynchronously and supports progress banner cancellation", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "archive-progress-e2e-" + stamp);
+  try {
+    const bundle = FileSystem.createDir(root, "bundle");
+    FileSystem.copyEntries([curDir + "\\App.tsx", curDir + "\\README.md"], bundle);
+
+    const corpus = FileSystem.createDir(root, "corpus");
+    for (let i = 0; i < 24; i++) {
+      const part = FileSystem.createDir(corpus, `part_${i}`);
+      FileSystem.copyEntries(
+        [
+          curDir + "\\App.test.tsx",
+          curDir + "\\ext\\explorer-fs\\src",
+          curDir + "\\ext\\file-preview\\src",
+          curDir + "\\ext\\quick-search\\src",
+        ],
+        part,
+      );
+    }
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:bundle");
+    await app.waitFor("label:corpus");
+
+    // 1. Async compress to ZIP via context menu and extract into folder
+    await app.rightClick("label:bundle");
+    await app.press("label:Compress to ZIP");
+    await app.waitFor("label:bundle.zip");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Created “bundle.zip”")));
+
+    FileSystem.deleteEntries([bundle]);
+    await app.rightClick("label:bundle.zip");
+    await app.press("label:Extract to folder");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Extracted to “bundle”")));
+    expect((await FileSystem.listDir(bundle + "\\bundle", true)).entries.map((e) => e.name)).toContain(
+      "App.tsx",
+    );
+
+    // 2. Async compress large Rust corpus as 7z, verify live progress banner & cancel cleanup
+    await app.rightClick("label:corpus");
+    await app.press("label:Compress as…");
+    await app.waitFor("id:dialog-name-input");
+    await app.press("label:7z format");
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+
+    await app.waitFor("id:transfer-progress-banner");
+    await app.press("id:transfer-cancel-btn");
+    await app.waitFor("id:transfer-progress-banner", { state: "gone" });
+
+    await app.waitUntil(() =>
+      app
+        .texts()
+        .some(
+          (t) =>
+            t.includes("Compression cancelled") || t.includes("Created “corpus.7z”"),
+        ),
+    );
+    if (app.texts().some((t) => t.includes("Compression cancelled"))) {
+      expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).not.toContain(
+        "corpus.7z",
+      );
+    }
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});

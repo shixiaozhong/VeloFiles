@@ -15,9 +15,9 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
-    TransferJobProgress, TransferJobState, TransferKind, TransferPair, TransferPlanItem,
-    TransferResult,
+    ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DirListing, FileEntry, FileKind,
+    PathSegment, QuickAccessItem, TransferJobProgress, TransferJobState, TransferKind,
+    TransferPair, TransferPlanItem, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -200,6 +200,45 @@ impl FileSystem {
         into_subfolder: bool,
     ) -> Result<String, String> {
         archive::extract_archive(&archive_path, &dest_dir, into_subfolder)
+    }
+
+    /// Starts an asynchronous background compression job and returns its `job_id`.
+    pub fn start_compress_job(
+        sources: Vec<String>,
+        dest_dir: String,
+        format: ArchiveFormat,
+        archive_name: Option<String>,
+    ) -> Result<u32, String> {
+        archive::start_compress_job(sources, dest_dir, format, archive_name)
+    }
+
+    /// Starts an asynchronous background extraction job and returns its `job_id`.
+    pub fn start_extract_job(
+        archive_path: String,
+        dest_dir: String,
+        into_subfolder: bool,
+    ) -> Result<u32, String> {
+        archive::start_extract_job(archive_path, dest_dir, into_subfolder)
+    }
+
+    /// Returns live or final progress and output path for an archive job (or `null` if released).
+    pub fn poll_archive_job(job_id: u32) -> Option<ArchiveJobProgress> {
+        archive::poll_archive_job(job_id)
+    }
+
+    /// Requests cancellation of an active background archive job.
+    pub fn cancel_archive_job(job_id: u32) {
+        archive::cancel_archive_job(job_id);
+    }
+
+    /// Cancels if still running and releases memory held by an archive job.
+    pub fn release_archive_job(job_id: u32) {
+        archive::release_archive_job(job_id);
+    }
+
+    /// Cancels and releases all active background archive jobs.
+    pub fn cancel_all_archive_jobs() {
+        archive::cancel_all_archive_jobs();
     }
 
     /// Inspects detailed properties (including recursive size/counts for folders).
@@ -680,6 +719,189 @@ mod tests {
         for entry in fs::read_dir(&dst_dir).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             assert!(!name.starts_with(".velofiles_replace_tmp_"), "leaked tmp: {name}");
+        }
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn make_pseudo_random_bytes(len: usize, seed: u32) -> Vec<u8> {
+        let mut out = vec![0u8; len];
+        let mut state = seed;
+        for chunk in out.chunks_exact_mut(4) {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            chunk.copy_from_slice(&state.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn background_archive_jobs_stream_progress_across_formats() {
+        let root = make_temp_dir("bg_archive_formats");
+        let src_dir = root.join("payload");
+        let out_dir = root.join("out");
+        let extract_root = root.join("extracted");
+        fs::create_dir_all(src_dir.join("nested")).unwrap();
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::create_dir_all(&extract_root).unwrap();
+
+        let big_payload = vec![0x42u8; 512 * 1024];
+        fs::write(src_dir.join("alpha.bin"), &big_payload).unwrap();
+        fs::write(src_dir.join("nested").join("beta.txt"), "hello archive progress").unwrap();
+
+        for (idx, fmt) in [
+            ArchiveFormat::Zip,
+            ArchiveFormat::SevenZ,
+            ArchiveFormat::TarGz,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("bundle_{idx}");
+            let comp_id = FileSystem::start_compress_job(
+                vec![src_dir.to_string_lossy().into_owned()],
+                out_dir.to_string_lossy().into_owned(),
+                fmt,
+                Some(name),
+            )
+            .unwrap();
+
+            let comp_snap = loop {
+                let snap = FileSystem::poll_archive_job(comp_id).unwrap();
+                assert_eq!(snap.kind, ArchiveJobKind::Compress);
+                if snap.state != TransferJobState::Running {
+                    break snap;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            FileSystem::release_archive_job(comp_id);
+            assert!(FileSystem::poll_archive_job(comp_id).is_none());
+            assert_eq!(comp_snap.state, TransferJobState::Done);
+            assert!(comp_snap.error.is_none());
+            assert!(comp_snap.processed_bytes > 0.0);
+            let archive_path = comp_snap.output_path.expect("compress output path missing");
+            assert!(Path::new(&archive_path).is_file());
+
+            let ext_dest = extract_root.join(format!("ext_{idx}"));
+            fs::create_dir_all(&ext_dest).unwrap();
+            let ext_id = FileSystem::start_extract_job(
+                archive_path,
+                ext_dest.to_string_lossy().into_owned(),
+                true,
+            )
+            .unwrap();
+
+            let ext_snap = loop {
+                let snap = FileSystem::poll_archive_job(ext_id).unwrap();
+                assert_eq!(snap.kind, ArchiveJobKind::Extract);
+                if snap.state != TransferJobState::Running {
+                    break snap;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            FileSystem::release_archive_job(ext_id);
+            assert_eq!(ext_snap.state, TransferJobState::Done);
+            assert!(ext_snap.error.is_none());
+            assert!(ext_snap.processed_bytes > 0.0);
+            let final_dir = PathBuf::from(ext_snap.output_path.expect("extract output missing"));
+            assert_eq!(
+                fs::read(final_dir.join("payload").join("alpha.bin")).unwrap().len(),
+                big_payload.len()
+            );
+            assert_eq!(
+                fs::read_to_string(final_dir.join("payload").join("nested").join("beta.txt"))
+                    .unwrap(),
+                "hello archive progress"
+            );
+        }
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn background_archive_compress_and_extract_cancel_cleanly() {
+        let root = make_temp_dir("bg_archive_cancel");
+        let src_dir = root.join("src");
+        let out_dir = root.join("out");
+        let ext_dir = root.join("ext");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::create_dir_all(&ext_dir).unwrap();
+
+        // 1. Compress ~4 MB pseudo-random payload as .7z and cancel immediately
+        let rand_file = src_dir.join("noise.bin");
+        fs::write(&rand_file, make_pseudo_random_bytes(4 * 1024 * 1024, 0xCAFE_BABE)).unwrap();
+
+        let comp_id = FileSystem::start_compress_job(
+            vec![rand_file.to_string_lossy().into_owned()],
+            out_dir.to_string_lossy().into_owned(),
+            ArchiveFormat::SevenZ,
+            Some("cancelled_pack".to_owned()),
+        )
+        .unwrap();
+        FileSystem::cancel_archive_job(comp_id);
+
+        let comp_snap = loop {
+            let snap = FileSystem::poll_archive_job(comp_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                break snap;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        FileSystem::release_archive_job(comp_id);
+        assert!(
+            matches!(
+                comp_snap.state,
+                TransferJobState::Cancelled | TransferJobState::Done
+            ),
+            "unexpected compress state: {:?}",
+            comp_snap.error
+        );
+        if comp_snap.state == TransferJobState::Cancelled {
+            assert!(!out_dir.join("cancelled_pack.7z").exists());
+        }
+
+        // 2. Build a ZIP with several 2 MB files and cancel subfolder extraction
+        for i in 0..4u32 {
+            fs::write(
+                src_dir.join(format!("part_{i}.bin")),
+                make_pseudo_random_bytes(2 * 1024 * 1024, 100 + i),
+            )
+            .unwrap();
+        }
+        let zip_path = archive::compress_entries(
+            &[src_dir.to_string_lossy().into_owned()],
+            &out_dir.to_string_lossy(),
+            ArchiveFormat::Zip,
+            Some("multi_part"),
+        )
+        .unwrap();
+
+        let ext_id = FileSystem::start_extract_job(
+            zip_path,
+            ext_dir.to_string_lossy().into_owned(),
+            true,
+        )
+        .unwrap();
+        FileSystem::cancel_archive_job(ext_id);
+
+        let ext_snap = loop {
+            let snap = FileSystem::poll_archive_job(ext_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                break snap;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        FileSystem::release_archive_job(ext_id);
+        assert!(
+            matches!(
+                ext_snap.state,
+                TransferJobState::Cancelled | TransferJobState::Done
+            ),
+            "unexpected extract state: {:?}",
+            ext_snap.error
+        );
+        if ext_snap.state == TransferJobState::Cancelled {
+            assert!(!ext_dir.join("multi_part").exists());
         }
 
         fs::remove_dir_all(&root).unwrap();

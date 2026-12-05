@@ -73,10 +73,13 @@ export interface TransferConflictPrompt {
   totalConflicts: number;
 }
 
+export type ActiveTransferKind = TransferKind | "compress" | "extract";
+
 export interface ActiveTransferProgress {
   jobId: number;
-  kind: TransferKind;
+  kind: ActiveTransferKind;
   destDir: string;
+  targetLabel?: string;
   totalBytes: number;
   transferredBytes: number;
   totalItems: number;
@@ -140,6 +143,7 @@ export async function confirmQuitIfBusy(): Promise<boolean> {
 export function cleanupActionResources() {
   cancelConflictPrompt();
   FileSystem.cancelAllTransferJobs();
+  FileSystem.cancelAllArchiveJobs();
   _activeTransfer.set(null);
   if (progressErrorTimer) {
     clearTimeout(progressErrorTimer);
@@ -714,7 +718,11 @@ export function cancelActiveTransfer() {
   const cur = _activeTransfer();
   if (!cur || cur.cancelling) return;
   _activeTransfer.set({ ...cur, cancelling: true });
-  FileSystem.cancelTransferJob(cur.jobId);
+  if (cur.kind === "compress" || cur.kind === "extract") {
+    FileSystem.cancelArchiveJob(cur.jobId);
+  } else {
+    FileSystem.cancelTransferJob(cur.jobId);
+  }
 }
 
 const TRANSFER_POLL_MS = 40;
@@ -1065,29 +1073,95 @@ export async function compressEntries(
   const p = pane ?? activePane();
   const targets = overridePaths ?? selectedPaths();
   if (targets.length === 0) return;
-  const destDir = paneState(p).path;
-  const label = format === "sevenZ" ? "7z" : format === "tarGz" ? "TAR.GZ" : format === "tarXz" ? "TAR.XZ" : format.toUpperCase();
-  showNotice(`Compressing to ${label}…`);
-  beginBackgroundTask();
-  let failed = false;
-  try {
-    const outPath = await FileSystem.compressEntries(
-      targets,
-      destDir,
-      format,
-      archiveName ?? null,
-    );
-    batch(() => {
-      bumpRefreshTick();
-      selectOnly(outPath, p);
-    });
-    showNotice(`Created “${folderTitleFromPath(outPath)}”`);
-  } catch (err) {
-    failed = true;
-    showNotice(err instanceof Error ? err.message : String(err), true);
-  } finally {
-    endBackgroundTask(failed);
+  if (_conflictPrompt()) {
+    showNotice("Finish the current conflict dialog first", true);
+    return;
   }
+  if (_activeTransfer()) {
+    showNotice("Another file or archive operation is already in progress", true);
+    return;
+  }
+
+  const destDir = paneState(p).path;
+  const label =
+    format === "sevenZ"
+      ? "7z"
+      : format === "tarGz"
+        ? "TAR.GZ"
+        : format === "tarXz"
+          ? "TAR.XZ"
+          : format.toUpperCase();
+
+  let jobId = 0;
+  try {
+    jobId = FileSystem.startCompressJob(targets, destDir, format, archiveName ?? null);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+    return;
+  }
+
+  beginBackgroundTask();
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
+
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = FileSystem.pollArchiveJob(jobId);
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
+      _activeTransfer.set({
+        jobId,
+        kind: "compress",
+        destDir,
+        targetLabel: label,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.processedBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: _activeTransfer()?.cancelling ?? false,
+      });
+      if (snap.totalBytes > 0 || snap.totalItems > 0) {
+        const value =
+          snap.totalBytes > 0
+            ? Math.max(0, Math.min(1, snap.processedBytes / snap.totalBytes))
+            : Math.max(0, Math.min(1, snap.processedItems / snap.totalItems));
+        Window.get("main")?.set({ progress: { value, state: "normal" } });
+      }
+    }
+  } finally {
+    FileSystem.releaseArchiveJob(jobId);
+    _activeTransfer.set(null);
+    endBackgroundTask(finalSnap?.state === "error");
+  }
+
+  if (!finalSnap || finalSnap.state === "cancelled") {
+    showNotice("Compression cancelled");
+    return;
+  }
+  if (finalSnap.state === "error") {
+    showNotice(finalSnap.error ?? "Compression failed", true);
+    return;
+  }
+
+  const outPath = finalSnap.outputPath;
+  batch(() => {
+    bumpRefreshTick();
+    if (outPath) {
+      selectOnly(outPath, p);
+    }
+  });
+  showNotice(outPath ? `Created “${folderTitleFromPath(outPath)}”` : `Created ${label} archive`);
 }
 
 export async function compressToZip(overridePaths?: string[], pane?: PaneId) {
@@ -1100,29 +1174,90 @@ export async function extractArchiveEntry(
   pane?: PaneId,
 ) {
   const p = pane ?? activePane();
-  const destDir = paneState(p).path;
-  showNotice(`Extracting “${entry.name}”…`);
-  beginBackgroundTask();
-  let failed = false;
-  try {
-    const outDir = await FileSystem.extractArchive(entry.path, destDir, intoSubfolder);
-    batch(() => {
-      bumpRefreshTick();
-      if (intoSubfolder) {
-        selectOnly(outDir, p);
-      }
-    });
-    showNotice(
-      intoSubfolder
-        ? `Extracted to “${folderTitleFromPath(outDir)}”`
-        : `Extracted “${entry.name}” here`,
-    );
-  } catch (err) {
-    failed = true;
-    showNotice(err instanceof Error ? err.message : String(err), true);
-  } finally {
-    endBackgroundTask(failed);
+  if (_conflictPrompt()) {
+    showNotice("Finish the current conflict dialog first", true);
+    return;
   }
+  if (_activeTransfer()) {
+    showNotice("Another file or archive operation is already in progress", true);
+    return;
+  }
+
+  const destDir = paneState(p).path;
+  let jobId = 0;
+  try {
+    jobId = FileSystem.startExtractJob(entry.path, destDir, intoSubfolder);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+    return;
+  }
+
+  beginBackgroundTask();
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
+
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = FileSystem.pollArchiveJob(jobId);
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
+      _activeTransfer.set({
+        jobId,
+        kind: "extract",
+        destDir,
+        targetLabel: entry.name,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.processedBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: _activeTransfer()?.cancelling ?? false,
+      });
+      if (snap.totalBytes > 0 || snap.totalItems > 0) {
+        const value =
+          snap.totalBytes > 0
+            ? Math.max(0, Math.min(1, snap.processedBytes / snap.totalBytes))
+            : Math.max(0, Math.min(1, snap.processedItems / snap.totalItems));
+        Window.get("main")?.set({ progress: { value, state: "normal" } });
+      }
+    }
+  } finally {
+    FileSystem.releaseArchiveJob(jobId);
+    _activeTransfer.set(null);
+    endBackgroundTask(finalSnap?.state === "error");
+  }
+
+  if (!finalSnap || finalSnap.state === "cancelled") {
+    showNotice("Extraction cancelled");
+    return;
+  }
+  if (finalSnap.state === "error") {
+    showNotice(finalSnap.error ?? "Extraction failed", true);
+    return;
+  }
+
+  const outDir = finalSnap.outputPath;
+  batch(() => {
+    bumpRefreshTick();
+    if (intoSubfolder && outDir) {
+      selectOnly(outDir, p);
+    }
+  });
+  showNotice(
+    intoSubfolder && outDir
+      ? `Extracted to “${folderTitleFromPath(outDir)}”`
+      : `Extracted “${entry.name}” here`,
+  );
 }
 
 /** Reveals a file or folder from DiskTree inside a new VeloFiles tab. */

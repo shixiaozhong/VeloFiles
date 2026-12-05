@@ -1,6 +1,10 @@
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -8,6 +12,11 @@ use flate2::write::GzEncoder;
 use nsh_core::prelude::*;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::types::{ArchiveJobKind, ArchiveJobProgress, TransferJobState};
+
+const ARCHIVE_CHUNK_SIZE: usize = 128 * 1024;
+const NOOP_CURRENT_NAME: &str = "";
 
 /// Supported output archive formats for compression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
@@ -34,6 +43,181 @@ impl ArchiveFormat {
             ArchiveFormat::TarXz => ".tar.xz",
         }
     }
+}
+
+enum ArchiveStop {
+    Cancelled,
+    Error(String),
+}
+
+#[derive(Clone)]
+struct ArchiveProgressCtx {
+    cancel: Arc<AtomicBool>,
+    total_bytes: Arc<AtomicU64>,
+    processed_bytes: Arc<AtomicU64>,
+    total_items: Arc<AtomicU32>,
+    processed_items: Arc<AtomicU32>,
+    current_name: Arc<Mutex<String>>,
+}
+
+impl ArchiveProgressCtx {
+    fn noop() -> Self {
+        Self {
+            cancel: Arc::new(AtomicBool::new(false)),
+            total_bytes: Arc::new(AtomicU64::new(0)),
+            processed_bytes: Arc::new(AtomicU64::new(0)),
+            total_items: Arc::new(AtomicU32::new(0)),
+            processed_items: Arc::new(AtomicU32::new(0)),
+            current_name: Arc::new(Mutex::new(NOOP_CURRENT_NAME.to_owned())),
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn check_cancelled(&self) -> Result<(), ArchiveStop> {
+        if self.is_cancelled() {
+            Err(ArchiveStop::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn set_totals(&self, total_bytes: u64, total_items: u32) {
+        self.total_bytes.store(total_bytes, Ordering::Relaxed);
+        self.total_items.store(total_items, Ordering::Relaxed);
+    }
+
+    fn set_total_bytes(&self, total_bytes: u64) {
+        self.total_bytes.store(total_bytes, Ordering::Relaxed);
+    }
+
+    fn add_processed_bytes(&self, delta: u64) {
+        self.processed_bytes.fetch_add(delta, Ordering::Relaxed);
+    }
+
+    fn inc_processed_items(&self) {
+        self.processed_items.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn set_current_name(&self, name: &str) {
+        let display = Path::new(name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name);
+        if let Ok(mut guard) = self.current_name.lock() {
+            guard.clear();
+            guard.push_str(display);
+        }
+    }
+
+    fn wrap_err(&self, msg: String) -> ArchiveStop {
+        if self.is_cancelled() {
+            ArchiveStop::Cancelled
+        } else {
+            ArchiveStop::Error(msg)
+        }
+    }
+}
+
+struct ArchiveJob {
+    id: u32,
+    kind: ArchiveJobKind,
+    ctx: ArchiveProgressCtx,
+    state: Mutex<ArchiveJobStatus>,
+}
+
+struct ArchiveJobStatus {
+    state: TransferJobState,
+    output_path: Option<String>,
+    error: Option<String>,
+}
+
+static NEXT_ARCHIVE_JOB_ID: AtomicU32 = AtomicU32::new(1);
+static ARCHIVE_JOBS: OnceLock<Mutex<HashMap<u32, Arc<ArchiveJob>>>> = OnceLock::new();
+
+fn jobs_map() -> &'static Mutex<HashMap<u32, Arc<ArchiveJob>>> {
+    ARCHIVE_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ProgressReader<R> {
+    inner: R,
+    ctx: ArchiveProgressCtx,
+    count_bytes: bool,
+}
+
+impl<R> ProgressReader<R> {
+    fn new(inner: R, ctx: ArchiveProgressCtx, count_bytes: bool) -> Self {
+        Self {
+            inner,
+            ctx,
+            count_bytes,
+        }
+    }
+}
+
+impl<R: Read> Read for ProgressReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.ctx.is_cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Archive operation cancelled",
+            ));
+        }
+        let max_len = buf.len().min(ARCHIVE_CHUNK_SIZE);
+        let n = self.inner.read(&mut buf[..max_len])?;
+        if self.ctx.is_cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Archive operation cancelled",
+            ));
+        }
+        if self.count_bytes && n > 0 {
+            self.ctx.add_processed_bytes(n as u64);
+        }
+        Ok(n)
+    }
+}
+
+fn copy_reader_to_file_chunked<R: Read + ?Sized>(
+    reader: &mut R,
+    out_path: &Path,
+    buf: &mut [u8],
+    ctx: &ArchiveProgressCtx,
+    count_bytes: bool,
+) -> Result<(), ArchiveStop> {
+    ctx.check_cancelled()?;
+    let copy_res = (|| -> Result<(), ArchiveStop> {
+        let mut out_file = File::create(out_path)
+            .map_err(|e| ctx.wrap_err(format!("Could not write file: {e}")))?;
+        loop {
+            ctx.check_cancelled()?;
+            let n = reader
+                .read(buf)
+                .map_err(|e| ctx.wrap_err(format!("Could not extract file: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            out_file
+                .write_all(&buf[..n])
+                .map_err(|e| ctx.wrap_err(format!("Could not write extracted file: {e}")))?;
+            if count_bytes {
+                ctx.add_processed_bytes(n as u64);
+            }
+        }
+        out_file
+            .flush()
+            .map_err(|e| ctx.wrap_err(format!("Could not flush extracted file: {e}")))?;
+        Ok(())
+    })();
+
+    if let Err(stop) = copy_res {
+        let _ = fs::remove_file(out_path);
+        return Err(stop);
+    }
+    Ok(())
 }
 
 /// Returns `true` when `path` has a supported archive extension for extraction.
@@ -73,14 +257,12 @@ pub fn archive_stem(path: &Path) -> String {
         .to_owned()
 }
 
-/// Compresses `sources` (files and/or directories) into an archive of `format` inside `dest_dir`,
-/// using `archive_name` (when non-empty) or deriving one from the selection.
-pub fn compress_entries(
+fn validate_compress_target(
     sources: &[String],
     dest_dir: &str,
     format: ArchiveFormat,
     archive_name: Option<&str>,
-) -> Result<String, String> {
+) -> Result<PathBuf, String> {
     if sources.is_empty() {
         return Err("No items selected to compress.".to_owned());
     }
@@ -118,15 +300,80 @@ pub fn compress_entries(
         return Err("Archive name cannot contain path separators.".to_owned());
     }
 
-    let out_path = unique_archive_path(dest, &stem, ext);
-    match format {
-        ArchiveFormat::Zip => write_zip(sources, &out_path)?,
-        ArchiveFormat::SevenZ => write_7z(sources, &out_path)?,
-        ArchiveFormat::Tar => write_tar(sources, &out_path)?,
-        ArchiveFormat::TarGz => write_tar_gz(sources, &out_path)?,
-        ArchiveFormat::TarXz => write_tar_xz(sources, &out_path)?,
+    Ok(unique_archive_path(dest, &stem, ext))
+}
+
+fn measure_compress_sources(
+    sources: &[String],
+    ctx: &ArchiveProgressCtx,
+) -> Result<(u64, u32), ArchiveStop> {
+    let mut total_bytes = 0u64;
+    let mut total_items = 0u32;
+
+    fn visit(
+        path: &Path,
+        ctx: &ArchiveProgressCtx,
+        total_bytes: &mut u64,
+        total_items: &mut u32,
+    ) -> Result<(), ArchiveStop> {
+        ctx.check_cancelled()?;
+        let Ok(meta) = fs::metadata(path) else {
+            return Ok(());
+        };
+        if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    visit(&entry.path(), ctx, total_bytes, total_items)?;
+                }
+            }
+        } else {
+            *total_bytes = total_bytes.saturating_add(meta.len());
+            *total_items = total_items.saturating_add(1);
+        }
+        Ok(())
     }
 
+    for src_str in sources {
+        visit(Path::new(src_str), ctx, &mut total_bytes, &mut total_items)?;
+    }
+    Ok((total_bytes, total_items))
+}
+
+fn run_compress_inner(
+    sources: &[String],
+    out_path: &Path,
+    format: ArchiveFormat,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    let (total_bytes, total_items) = measure_compress_sources(sources, ctx)?;
+    ctx.set_totals(total_bytes, total_items);
+
+    match format {
+        ArchiveFormat::Zip => write_zip(sources, out_path, ctx),
+        ArchiveFormat::SevenZ => write_7z(sources, out_path, ctx),
+        ArchiveFormat::Tar => write_tar(sources, out_path, ctx),
+        ArchiveFormat::TarGz => write_tar_gz(sources, out_path, ctx),
+        ArchiveFormat::TarXz => write_tar_xz(sources, out_path, total_bytes, ctx),
+    }
+}
+
+/// Compresses `sources` (files and/or directories) into an archive of `format` inside `dest_dir`,
+/// using `archive_name` (when non-empty) or deriving one from the selection.
+pub fn compress_entries(
+    sources: &[String],
+    dest_dir: &str,
+    format: ArchiveFormat,
+    archive_name: Option<&str>,
+) -> Result<String, String> {
+    let out_path = validate_compress_target(sources, dest_dir, format, archive_name)?;
+    let ctx = ArchiveProgressCtx::noop();
+    if let Err(stop) = run_compress_inner(sources, &out_path, format, &ctx) {
+        let _ = fs::remove_file(&out_path);
+        return match stop {
+            ArchiveStop::Cancelled => Err("Compression cancelled.".to_owned()),
+            ArchiveStop::Error(msg) => Err(msg),
+        };
+    }
     Ok(out_path.to_string_lossy().into_owned())
 }
 
@@ -135,13 +382,19 @@ pub fn compress_to_zip(sources: &[String], dest_dir: &str) -> Result<String, Str
     compress_entries(sources, dest_dir, ArchiveFormat::Zip, None)
 }
 
-fn write_zip(sources: &[String], out_path: &Path) -> Result<(), String> {
+fn write_zip(
+    sources: &[String],
+    out_path: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
     let file = File::create(out_path)
-        .map_err(|e| format!("Could not create archive “{}”: {e}", out_path.display()))?;
+        .map_err(|e| ArchiveStop::Error(format!("Could not create archive “{}”: {e}", out_path.display())))?;
     let mut writer = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
 
     for src_str in sources {
+        ctx.check_cancelled()?;
         let src = Path::new(src_str);
         if !src.exists() {
             continue;
@@ -149,20 +402,26 @@ fn write_zip(sources: &[String], out_path: &Path) -> Result<(), String> {
         let root_name = src
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| format!("Invalid path: {src_str}"))?;
-        add_path_to_zip(&mut writer, src, Path::new(root_name), options)?;
+            .ok_or_else(|| ArchiveStop::Error(format!("Invalid path: {src_str}")))?;
+        add_path_to_zip(&mut writer, src, Path::new(root_name), options, &mut buf, ctx)?;
     }
 
+    ctx.check_cancelled()?;
     writer
         .finish()
-        .map_err(|e| format!("Could not finalize ZIP archive: {e}"))?;
+        .map_err(|e| ctx.wrap_err(format!("Could not finalize ZIP archive: {e}")))?;
     Ok(())
 }
 
-fn write_7z(sources: &[String], out_path: &Path) -> Result<(), String> {
+fn write_7z(
+    sources: &[String],
+    out_path: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
     let mut writer = sevenz_rust::SevenZWriter::create(out_path)
-        .map_err(|e| format!("Could not create 7z archive “{}”: {e}", out_path.display()))?;
+        .map_err(|e| ArchiveStop::Error(format!("Could not create 7z archive “{}”: {e}", out_path.display())))?;
     for src_str in sources {
+        ctx.check_cancelled()?;
         let src = Path::new(src_str);
         if !src.exists() {
             continue;
@@ -170,12 +429,13 @@ fn write_7z(sources: &[String], out_path: &Path) -> Result<(), String> {
         let root_name = src
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| format!("Invalid path: {src_str}"))?;
-        add_path_to_7z(&mut writer, src, Path::new(root_name))?;
+            .ok_or_else(|| ArchiveStop::Error(format!("Invalid path: {src_str}")))?;
+        add_path_to_7z(&mut writer, src, Path::new(root_name), ctx)?;
     }
+    ctx.check_cancelled()?;
     writer
         .finish()
-        .map_err(|e| format!("Could not finalize 7z archive: {e}"))?;
+        .map_err(|e| ctx.wrap_err(format!("Could not finalize 7z archive: {e}")))?;
     Ok(())
 }
 
@@ -183,23 +443,64 @@ fn add_path_to_7z<W: Write + io::Seek>(
     writer: &mut sevenz_rust::SevenZWriter<W>,
     src: &Path,
     rel: &Path,
-) -> Result<(), String> {
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    ctx.check_cancelled()?;
     let rel_str = rel.to_string_lossy().replace('\\', "/");
     if src.is_dir() {
         let entry = sevenz_rust::SevenZArchiveEntry::from_path(src, rel_str);
         writer
             .push_archive_entry::<&[u8]>(entry, None)
-            .map_err(|e| format!("Could not add folder to 7z: {e}"))?;
-        let entries = fs::read_dir(src).map_err(|e| format!("Could not read folder: {e}"))?;
+            .map_err(|e| ctx.wrap_err(format!("Could not add folder to 7z: {e}")))?;
+        let entries =
+            fs::read_dir(src).map_err(|e| ctx.wrap_err(format!("Could not read folder: {e}")))?;
         for item in entries.flatten() {
-            add_path_to_7z(writer, &item.path(), &rel.join(item.file_name()))?;
+            add_path_to_7z(writer, &item.path(), &rel.join(item.file_name()), ctx)?;
         }
     } else {
+        ctx.set_current_name(&rel_str);
         let entry = sevenz_rust::SevenZArchiveEntry::from_path(src, rel_str);
-        let file = File::open(src).map_err(|e| format!("Could not open file: {e}"))?;
+        let file = File::open(src).map_err(|e| ctx.wrap_err(format!("Could not open file: {e}")))?;
+        let reader = ProgressReader::new(file, ctx.clone(), true);
         writer
-            .push_archive_entry(entry, Some(file))
-            .map_err(|e| format!("Could not add file to 7z: {e}"))?;
+            .push_archive_entry(entry, Some(reader))
+            .map_err(|e| ctx.wrap_err(format!("Could not add file to 7z: {e}")))?;
+        ctx.inc_processed_items();
+    }
+    Ok(())
+}
+
+fn append_path_to_tar<W: Write>(
+    builder: &mut tar::Builder<W>,
+    src: &Path,
+    rel: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    ctx.check_cancelled()?;
+    if src.is_dir() {
+        builder
+            .append_dir(rel, src)
+            .map_err(|e| ctx.wrap_err(format!("Could not add folder to TAR: {e}")))?;
+        let entries =
+            fs::read_dir(src).map_err(|e| ctx.wrap_err(format!("Could not read folder: {e}")))?;
+        for entry in entries.flatten() {
+            append_path_to_tar(builder, &entry.path(), &rel.join(entry.file_name()), ctx)?;
+        }
+    } else {
+        ctx.set_current_name(&rel.to_string_lossy());
+        let file = File::open(src)
+            .map_err(|e| ctx.wrap_err(format!("Could not open file for TAR: {e}")))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| ctx.wrap_err(format!("Could not stat file for TAR: {e}")))?;
+        let mut header = tar::Header::new_gnu();
+        header.set_metadata(&meta);
+        header.set_cksum();
+        let reader = ProgressReader::new(file.take(meta.len()), ctx.clone(), true);
+        builder
+            .append_data(&mut header, rel, reader)
+            .map_err(|e| ctx.wrap_err(format!("Could not add file to TAR: {e}")))?;
+        ctx.inc_processed_items();
     }
     Ok(())
 }
@@ -207,68 +508,173 @@ fn add_path_to_7z<W: Write + io::Seek>(
 fn append_sources_to_tar<W: Write>(
     builder: &mut tar::Builder<W>,
     sources: &[String],
-) -> Result<(), String> {
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
     for src_str in sources {
+        ctx.check_cancelled()?;
         let src = Path::new(src_str);
         if !src.exists() {
             continue;
         }
         let root_name = src
             .file_name()
-            .ok_or_else(|| format!("Invalid path: {src_str}"))?;
-        if src.is_dir() {
-            builder
-                .append_dir_all(root_name, src)
-                .map_err(|e| format!("Could not add folder to TAR: {e}"))?;
-        } else {
-            builder
-                .append_path_with_name(src, root_name)
-                .map_err(|e| format!("Could not add file to TAR: {e}"))?;
-        }
+            .ok_or_else(|| ArchiveStop::Error(format!("Invalid path: {src_str}")))?;
+        append_path_to_tar(builder, src, Path::new(root_name), ctx)?;
     }
+    ctx.check_cancelled()?;
     builder
         .finish()
-        .map_err(|e| format!("Could not finalize TAR archive: {e}"))?;
+        .map_err(|e| ctx.wrap_err(format!("Could not finalize TAR archive: {e}")))?;
     Ok(())
 }
 
-fn write_tar(sources: &[String], out_path: &Path) -> Result<(), String> {
+fn write_tar(
+    sources: &[String],
+    out_path: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
     let file = File::create(out_path)
-        .map_err(|e| format!("Could not create TAR archive: {e}"))?;
+        .map_err(|e| ArchiveStop::Error(format!("Could not create TAR archive: {e}")))?;
     let mut builder = tar::Builder::new(file);
-    append_sources_to_tar(&mut builder, sources)
+    append_sources_to_tar(&mut builder, sources, ctx)
 }
 
-fn write_tar_gz(sources: &[String], out_path: &Path) -> Result<(), String> {
+fn write_tar_gz(
+    sources: &[String],
+    out_path: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
     let file = File::create(out_path)
-        .map_err(|e| format!("Could not create TAR.GZ archive: {e}"))?;
+        .map_err(|e| ArchiveStop::Error(format!("Could not create TAR.GZ archive: {e}")))?;
     let encoder = GzEncoder::new(file, Compression::default());
     let mut builder = tar::Builder::new(encoder);
-    append_sources_to_tar(&mut builder, sources)?;
+    append_sources_to_tar(&mut builder, sources, ctx)?;
+    ctx.check_cancelled()?;
     let encoder = builder
         .into_inner()
-        .map_err(|e| format!("Could not flush TAR stream: {e}"))?;
+        .map_err(|e| ctx.wrap_err(format!("Could not flush TAR stream: {e}")))?;
     encoder
         .finish()
-        .map_err(|e| format!("Could not finalize GZIP stream: {e}"))?;
+        .map_err(|e| ctx.wrap_err(format!("Could not finalize GZIP stream: {e}")))?;
     Ok(())
 }
 
-fn write_tar_xz(sources: &[String], out_path: &Path) -> Result<(), String> {
+fn write_tar_xz(
+    sources: &[String],
+    out_path: &Path,
+    raw_bytes: u64,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
     let mut tar_buf = Vec::new();
     {
         let mut builder = tar::Builder::new(&mut tar_buf);
-        append_sources_to_tar(&mut builder, sources)?;
+        append_sources_to_tar(&mut builder, sources, ctx)?;
     }
+    ctx.check_cancelled()?;
+    ctx.set_total_bytes(raw_bytes.saturating_add(tar_buf.len() as u64));
+    if let Some(name) = out_path.file_name().and_then(|n| n.to_str()) {
+        ctx.set_current_name(name);
+    }
+
     let mut out_file = File::create(out_path)
-        .map_err(|e| format!("Could not create TAR.XZ archive: {e}"))?;
-    let mut cursor = io::Cursor::new(tar_buf);
-    lzma_rs::xz_compress(&mut cursor, &mut out_file)
-        .map_err(|e| format!("Could not compress TAR.XZ archive: {e}"))?;
+        .map_err(|e| ArchiveStop::Error(format!("Could not create TAR.XZ archive: {e}")))?;
+    let reader = ProgressReader::new(io::Cursor::new(tar_buf), ctx.clone(), true);
+    let mut buffered = BufReader::new(reader);
+    lzma_rs::xz_compress(&mut buffered, &mut out_file)
+        .map_err(|e| ctx.wrap_err(format!("Could not compress TAR.XZ archive: {e}")))?;
+    ctx.check_cancelled()?;
     out_file
         .flush()
-        .map_err(|e| format!("Could not flush TAR.XZ archive: {e}"))?;
+        .map_err(|e| ctx.wrap_err(format!("Could not flush TAR.XZ archive: {e}")))?;
     Ok(())
+}
+
+fn validate_extract_target(
+    archive_path: &str,
+    dest_dir: &str,
+    into_subfolder: bool,
+) -> Result<(PathBuf, PathBuf), String> {
+    let src = Path::new(archive_path);
+    if !src.is_file() {
+        return Err(format!("Archive “{archive_path}” does not exist."));
+    }
+    if !is_supported_archive(archive_path) {
+        return Err("Unsupported archive format.".to_owned());
+    }
+    let base_dest = Path::new(dest_dir);
+    if !base_dest.is_dir() {
+        return Err(format!("Destination “{dest_dir}” is not a directory."));
+    }
+
+    let target_dir = if into_subfolder {
+        unique_folder_path(base_dest, &archive_stem(src))
+    } else {
+        base_dest.to_path_buf()
+    };
+
+    Ok((src.to_path_buf(), target_dir))
+}
+
+fn run_extract_inner(
+    src: &Path,
+    target_dir: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    ctx.check_cancelled()?;
+    let lower = src.to_string_lossy().to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        extract_zip(src, target_dir, ctx)
+    } else if lower.ends_with(".7z") {
+        extract_7z(src, target_dir, ctx)
+    } else if lower.ends_with(".tar") {
+        let (reader, size) = open_archive_progress_reader(src, ctx)?;
+        ctx.set_totals(size, 0);
+        extract_tar_reader(BufReader::new(reader), target_dir, ctx, false)
+    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        let (reader, size) = open_archive_progress_reader(src, ctx)?;
+        ctx.set_totals(size, 0);
+        extract_tar_reader(GzDecoder::new(BufReader::new(reader)), target_dir, ctx, false)
+    } else if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") {
+        let (reader, size) = open_archive_progress_reader(src, ctx)?;
+        ctx.set_totals(size, 0);
+        let decoder = bzip2_rs::DecoderReader::new(BufReader::new(reader));
+        extract_tar_reader(decoder, target_dir, ctx, false)
+    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+        let (reader, size) = open_archive_progress_reader(src, ctx)?;
+        ctx.set_totals(size, 0);
+        let mut buffered = BufReader::new(reader);
+        let mut decoded = Vec::new();
+        lzma_rs::xz_decompress(&mut buffered, &mut decoded)
+            .map_err(|e| ctx.wrap_err(format!("Could not decompress .xz archive: {e}")))?;
+        ctx.check_cancelled()?;
+        extract_tar_reader(io::Cursor::new(decoded), target_dir, ctx, false)
+    } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
+        let (reader, size) = open_archive_progress_reader(src, ctx)?;
+        ctx.set_totals(size, 0);
+        let decoder = ruzstd::StreamingDecoder::new(BufReader::new(reader))
+            .map_err(|e| ctx.wrap_err(format!("Could not open .zst stream: {e}")))?;
+        extract_tar_reader(decoder, target_dir, ctx, false)
+    } else if lower.ends_with(".gz") {
+        extract_single_gz(src, target_dir, ctx)
+    } else if lower.ends_with(".rar") {
+        ctx.set_totals(0, 0);
+        if let Some(name) = src.file_name().and_then(|n| n.to_str()) {
+            ctx.set_current_name(name);
+        }
+        extract_with_system_tar(src, target_dir, ctx)
+    } else {
+        Err(ArchiveStop::Error("Unsupported archive format.".to_owned()))
+    }
+}
+
+fn open_archive_progress_reader(
+    src: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(ProgressReader<File>, u64), ArchiveStop> {
+    let file = File::open(src)
+        .map_err(|e| ArchiveStop::Error(format!("Could not open archive: {e}")))?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    Ok((ProgressReader::new(file, ctx.clone(), true), size))
 }
 
 /// Extracts `archive_path` into `dest_dir` (or a new `<stem>` subfolder inside `dest_dir`
@@ -278,59 +684,21 @@ pub fn extract_archive(
     dest_dir: &str,
     into_subfolder: bool,
 ) -> Result<String, String> {
-    let src = Path::new(archive_path);
-    if !src.is_file() {
-        return Err(format!("Archive “{archive_path}” does not exist."));
-    }
-    let base_dest = Path::new(dest_dir);
-    if !base_dest.is_dir() {
-        return Err(format!("Destination “{dest_dir}” is not a directory."));
-    }
-
-    let target_dir = if into_subfolder {
-        let folder = unique_folder_path(base_dest, &archive_stem(src));
-        fs::create_dir_all(&folder)
+    let (src, target_dir) = validate_extract_target(archive_path, dest_dir, into_subfolder)?;
+    if into_subfolder {
+        fs::create_dir_all(&target_dir)
             .map_err(|e| format!("Could not create extraction folder: {e}"))?;
-        folder
-    } else {
-        base_dest.to_path_buf()
-    };
-
-    let lower = archive_path.to_ascii_lowercase();
-    if lower.ends_with(".zip") {
-        extract_zip(src, &target_dir)?;
-    } else if lower.ends_with(".7z") {
-        extract_7z(src, &target_dir)?;
-    } else if lower.ends_with(".tar") {
-        let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
-        extract_tar_reader(BufReader::new(file), &target_dir)?;
-    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
-        extract_tar_reader(GzDecoder::new(BufReader::new(file)), &target_dir)?;
-    } else if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") {
-        let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
-        let decoder = bzip2_rs::DecoderReader::new(BufReader::new(file));
-        extract_tar_reader(decoder, &target_dir)?;
-    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
-        let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
-        let mut reader = BufReader::new(file);
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut reader, &mut decoded)
-            .map_err(|e| format!("Could not decompress .xz archive: {e}"))?;
-        extract_tar_reader(io::Cursor::new(decoded), &target_dir)?;
-    } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
-        let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
-        let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
-            .map_err(|e| format!("Could not open .zst stream: {e}"))?;
-        extract_tar_reader(decoder, &target_dir)?;
-    } else if lower.ends_with(".gz") {
-        extract_single_gz(src, &target_dir)?;
-    } else if lower.ends_with(".rar") {
-        extract_with_system_tar(src, &target_dir)?;
-    } else {
-        return Err("Unsupported archive format.".to_owned());
     }
-
+    let ctx = ArchiveProgressCtx::noop();
+    if let Err(stop) = run_extract_inner(&src, &target_dir, &ctx) {
+        if into_subfolder {
+            let _ = fs::remove_dir_all(&target_dir);
+        }
+        return match stop {
+            ArchiveStop::Cancelled => Err("Extraction cancelled.".to_owned()),
+            ArchiveStop::Error(msg) => Err(msg),
+        };
+    }
     Ok(target_dir.to_string_lossy().into_owned())
 }
 
@@ -339,7 +707,10 @@ fn add_path_to_zip(
     src: &Path,
     rel: &Path,
     options: SimpleFileOptions,
-) -> Result<(), String> {
+    buf: &mut [u8],
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    ctx.check_cancelled()?;
     let rel_str = rel.to_string_lossy().replace('\\', "/");
     if src.is_dir() {
         let dir_entry = if rel_str.ends_with('/') {
@@ -349,19 +720,34 @@ fn add_path_to_zip(
         };
         writer
             .add_directory(dir_entry, options)
-            .map_err(|e| format!("Could not add folder to ZIP: {e}"))?;
-        let entries = fs::read_dir(src).map_err(|e| format!("Could not read folder: {e}"))?;
+            .map_err(|e| ctx.wrap_err(format!("Could not add folder to ZIP: {e}")))?;
+        let entries =
+            fs::read_dir(src).map_err(|e| ctx.wrap_err(format!("Could not read folder: {e}")))?;
         for entry in entries.flatten() {
             let child_src = entry.path();
             let child_rel = rel.join(entry.file_name());
-            add_path_to_zip(writer, &child_src, &child_rel, options)?;
+            add_path_to_zip(writer, &child_src, &child_rel, options, buf, ctx)?;
         }
     } else {
+        ctx.set_current_name(&rel_str);
         writer
             .start_file(rel_str, options)
-            .map_err(|e| format!("Could not add file to ZIP: {e}"))?;
-        let mut f = File::open(src).map_err(|e| format!("Could not read file: {e}"))?;
-        io::copy(&mut f, writer).map_err(|e| format!("Could not write file to ZIP: {e}"))?;
+            .map_err(|e| ctx.wrap_err(format!("Could not add file to ZIP: {e}")))?;
+        let mut f = File::open(src).map_err(|e| ctx.wrap_err(format!("Could not read file: {e}")))?;
+        loop {
+            ctx.check_cancelled()?;
+            let n = f
+                .read(buf)
+                .map_err(|e| ctx.wrap_err(format!("Could not read file: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            writer
+                .write_all(&buf[..n])
+                .map_err(|e| ctx.wrap_err(format!("Could not write file to ZIP: {e}")))?;
+            ctx.add_processed_bytes(n as u64);
+        }
+        ctx.inc_processed_items();
     }
     Ok(())
 }
@@ -383,89 +769,195 @@ fn safe_join(base: &Path, rel: &Path) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-fn extract_zip(src: &Path, dest: &Path) -> Result<(), String> {
-    let file = File::open(src).map_err(|e| format!("Could not open ZIP: {e}"))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+fn extract_zip(
+    src: &Path,
+    dest: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    let file = File::open(src)
+        .map_err(|e| ArchiveStop::Error(format!("Could not open ZIP: {e}")))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| ArchiveStop::Error(format!("Invalid ZIP archive: {e}")))?;
 
+    let mut total_bytes = 0u64;
+    let mut total_items = 0u32;
     for i in 0..archive.len() {
+        ctx.check_cancelled()?;
+        if let Ok(entry) = archive.by_index(i)
+            && !entry.is_dir()
+        {
+            total_bytes = total_bytes.saturating_add(entry.size());
+            total_items = total_items.saturating_add(1);
+        }
+    }
+    ctx.set_totals(total_bytes, total_items);
+
+    let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+    for i in 0..archive.len() {
+        ctx.check_cancelled()?;
         let mut entry = archive
             .by_index(i)
-            .map_err(|e| format!("Could not read ZIP entry: {e}"))?;
+            .map_err(|e| ctx.wrap_err(format!("Could not read ZIP entry: {e}")))?;
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            return Err(format!("Blocked unsafe path in ZIP: {}", entry.name()));
+            return Err(ArchiveStop::Error(format!(
+                "Blocked unsafe path in ZIP: {}",
+                entry.name()
+            )));
         };
-        let out_path = safe_join(dest, &rel)?;
+        let out_path = safe_join(dest, &rel).map_err(ArchiveStop::Error)?;
         if entry.is_dir() {
             fs::create_dir_all(&out_path)
-                .map_err(|e| format!("Could not create directory: {e}"))?;
+                .map_err(|e| ctx.wrap_err(format!("Could not create directory: {e}")))?;
         } else {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)
-                    .map_err(|e| format!("Could not create parent directory: {e}"))?;
+                    .map_err(|e| ctx.wrap_err(format!("Could not create parent directory: {e}")))?;
             }
-            let mut out_file =
-                File::create(&out_path).map_err(|e| format!("Could not write file: {e}"))?;
-            io::copy(&mut entry, &mut out_file)
-                .map_err(|e| format!("Could not extract file: {e}"))?;
+            ctx.set_current_name(entry.name());
+            copy_reader_to_file_chunked(&mut entry, &out_path, &mut buf, ctx, true)?;
+            ctx.inc_processed_items();
         }
     }
     Ok(())
 }
 
-fn extract_7z(src: &Path, dest: &Path) -> Result<(), String> {
-    sevenz_rust::decompress_file(src, dest)
-        .map_err(|e| format!("Could not extract 7z archive: {e}"))
+fn extract_7z(
+    src: &Path,
+    dest: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    let mut reader = sevenz_rust::SevenZReader::open(src, sevenz_rust::Password::empty())
+        .map_err(|e| ArchiveStop::Error(format!("Could not extract 7z archive: {e}")))?;
+
+    let mut total_bytes = 0u64;
+    let mut total_items = 0u32;
+    for entry in &reader.archive().files {
+        if !entry.is_directory() {
+            total_bytes = total_bytes.saturating_add(entry.size());
+            total_items = total_items.saturating_add(1);
+        }
+    }
+    ctx.set_totals(total_bytes, total_items);
+
+    let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+    let mut stop_err: Option<ArchiveStop> = None;
+
+    let res = reader.for_each_entries(|entry, entry_reader| {
+        if ctx.is_cancelled() {
+            stop_err = Some(ArchiveStop::Cancelled);
+            return Ok(false);
+        }
+        let rel = Path::new(entry.name());
+        let out_path = match safe_join(dest, rel) {
+            Ok(p) => p,
+            Err(msg) => {
+                stop_err = Some(ArchiveStop::Error(msg));
+                return Ok(false);
+            }
+        };
+        if entry.is_directory() {
+            if let Err(e) = fs::create_dir_all(&out_path) {
+                stop_err = Some(ArchiveStop::Error(format!("Could not create directory: {e}")));
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        if let Some(parent) = out_path.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            stop_err = Some(ArchiveStop::Error(format!(
+                "Could not create parent directory: {e}"
+            )));
+            return Ok(false);
+        }
+        ctx.set_current_name(entry.name());
+        if let Err(stop) = copy_reader_to_file_chunked(entry_reader, &out_path, &mut buf, ctx, true)
+        {
+            stop_err = Some(stop);
+            return Ok(false);
+        }
+        ctx.inc_processed_items();
+        Ok(true)
+    });
+
+    if let Some(stop) = stop_err {
+        return Err(stop);
+    }
+    if ctx.is_cancelled() {
+        return Err(ArchiveStop::Cancelled);
+    }
+    res.map_err(|e| ctx.wrap_err(format!("Could not extract 7z archive: {e}")))?;
+    Ok(())
 }
 
-fn extract_tar_reader<R: Read>(reader: R, dest: &Path) -> Result<(), String> {
+fn extract_tar_reader<R: Read>(
+    reader: R,
+    dest: &Path,
+    ctx: &ArchiveProgressCtx,
+    count_bytes: bool,
+) -> Result<(), ArchiveStop> {
     let mut archive = tar::Archive::new(reader);
     let entries = archive
         .entries()
-        .map_err(|e| format!("Could not read TAR entries: {e}"))?;
+        .map_err(|e| ctx.wrap_err(format!("Could not read TAR entries: {e}")))?;
+    let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+
     for entry_res in entries {
-        let mut entry = entry_res.map_err(|e| format!("Invalid TAR entry: {e}"))?;
+        ctx.check_cancelled()?;
+        let mut entry =
+            entry_res.map_err(|e| ctx.wrap_err(format!("Invalid TAR entry: {e}")))?;
         let rel = entry
             .path()
-            .map_err(|e| format!("Invalid TAR path: {e}"))?
+            .map_err(|e| ctx.wrap_err(format!("Invalid TAR path: {e}")))?
             .into_owned();
-        let out_path = safe_join(dest, &rel)?;
+        let out_path = safe_join(dest, &rel).map_err(ArchiveStop::Error)?;
         if entry.header().entry_type().is_dir() {
             fs::create_dir_all(&out_path)
-                .map_err(|e| format!("Could not create directory: {e}"))?;
+                .map_err(|e| ctx.wrap_err(format!("Could not create directory: {e}")))?;
         } else if entry.header().entry_type().is_file() {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)
-                    .map_err(|e| format!("Could not create parent directory: {e}"))?;
+                    .map_err(|e| ctx.wrap_err(format!("Could not create parent directory: {e}")))?;
             }
-            let mut out_file =
-                File::create(&out_path).map_err(|e| format!("Could not write file: {e}"))?;
-            io::copy(&mut entry, &mut out_file)
-                .map_err(|e| format!("Could not extract TAR entry: {e}"))?;
+            ctx.set_current_name(&rel.to_string_lossy());
+            copy_reader_to_file_chunked(&mut entry, &out_path, &mut buf, ctx, count_bytes)?;
+            ctx.inc_processed_items();
         }
     }
     Ok(())
 }
 
-fn extract_single_gz(src: &Path, dest: &Path) -> Result<(), String> {
-    let file = File::open(src).map_err(|e| format!("Could not open .gz file: {e}"))?;
-    let mut decoder = GzDecoder::new(BufReader::new(file));
+fn extract_single_gz(
+    src: &Path,
+    dest: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    let (reader, size) = open_archive_progress_reader(src, ctx)?;
+    ctx.set_totals(size, 1);
     let out_name = archive_stem(src);
+    ctx.set_current_name(&out_name);
     let out_path = dest.join(out_name);
-    let mut out_file =
-        File::create(&out_path).map_err(|e| format!("Could not write output file: {e}"))?;
-    io::copy(&mut decoder, &mut out_file)
-        .map_err(|e| format!("Could not decompress .gz file: {e}"))?;
-    out_file
-        .flush()
-        .map_err(|e| format!("Could not flush output file: {e}"))?;
+    let mut decoder = GzDecoder::new(BufReader::new(reader));
+    let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+    copy_reader_to_file_chunked(&mut decoder, &out_path, &mut buf, ctx, false)?;
+    ctx.inc_processed_items();
     Ok(())
 }
 
-fn extract_with_system_tar(src: &Path, dest: &Path) -> Result<(), String> {
-    use std::process::Command;
+fn extract_with_system_tar(
+    src: &Path,
+    dest: &Path,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    use std::process::{Command, Stdio};
 
     let mut cmd = Command::new("tar");
-    cmd.arg("-xf").arg(src).arg("-C").arg(dest);
+    cmd.arg("-xf")
+        .arg(src)
+        .arg("-C")
+        .arg(dest)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
@@ -474,17 +966,235 @@ fn extract_with_system_tar(src: &Path, dest: &Path) -> Result<(), String> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Could not invoke system tar for RAR extraction: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "RAR extraction failed (requires Windows 11 23H2+ libarchive or unrar): {}",
-            stderr.trim()
-        ));
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| ArchiveStop::Error(format!("Could not invoke system tar for RAR extraction: {e}")))?;
+
+    loop {
+        if ctx.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ArchiveStop::Cancelled);
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                let output = child
+                    .wait_with_output()
+                    .map_err(|e| ArchiveStop::Error(format!("RAR extraction failed: {e}")))?;
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    return Err(ArchiveStop::Error(format!(
+                        "RAR extraction failed (requires Windows 11 23H2+ libarchive or unrar): {}",
+                        stderr.trim()
+                    )));
+                }
+                return Ok(());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+            Err(e) => {
+                return Err(ArchiveStop::Error(format!("RAR extraction failed: {e}")));
+            }
+        }
     }
-    Ok(())
+}
+
+fn run_compress_job(
+    job: Arc<ArchiveJob>,
+    sources: Vec<String>,
+    out_path: PathBuf,
+    format: ArchiveFormat,
+) {
+    let res = run_compress_inner(&sources, &out_path, format, &job.ctx);
+    match res {
+        Ok(()) => {
+            let total = job.ctx.total_bytes.load(Ordering::Relaxed);
+            job.ctx.processed_bytes.store(total, Ordering::Relaxed);
+            if let Ok(mut guard) = job.state.lock() {
+                guard.output_path = Some(out_path.to_string_lossy().into_owned());
+                guard.state = TransferJobState::Done;
+            }
+        }
+        Err(ArchiveStop::Cancelled) => {
+            let _ = fs::remove_file(&out_path);
+            if let Ok(mut guard) = job.state.lock() {
+                guard.state = TransferJobState::Cancelled;
+            }
+        }
+        Err(ArchiveStop::Error(msg)) => {
+            let _ = fs::remove_file(&out_path);
+            if let Ok(mut guard) = job.state.lock() {
+                guard.error = Some(msg);
+                guard.state = TransferJobState::Error;
+            }
+        }
+    }
+}
+
+fn run_extract_job(
+    job: Arc<ArchiveJob>,
+    src: PathBuf,
+    target_dir: PathBuf,
+    into_subfolder: bool,
+) {
+    if into_subfolder && let Err(e) = fs::create_dir_all(&target_dir) {
+        if let Ok(mut guard) = job.state.lock() {
+            guard.error = Some(format!("Could not create extraction folder: {e}"));
+            guard.state = TransferJobState::Error;
+        }
+        return;
+    }
+
+    let res = run_extract_inner(&src, &target_dir, &job.ctx);
+    match res {
+        Ok(()) => {
+            let total = job.ctx.total_bytes.load(Ordering::Relaxed);
+            if total > 0 {
+                job.ctx.processed_bytes.store(total, Ordering::Relaxed);
+            }
+            if let Ok(mut guard) = job.state.lock() {
+                guard.output_path = Some(target_dir.to_string_lossy().into_owned());
+                guard.state = TransferJobState::Done;
+            }
+        }
+        Err(ArchiveStop::Cancelled) => {
+            if into_subfolder {
+                let _ = fs::remove_dir_all(&target_dir);
+            }
+            if let Ok(mut guard) = job.state.lock() {
+                guard.state = TransferJobState::Cancelled;
+            }
+        }
+        Err(ArchiveStop::Error(msg)) => {
+            if into_subfolder {
+                let _ = fs::remove_dir_all(&target_dir);
+            }
+            if let Ok(mut guard) = job.state.lock() {
+                guard.error = Some(msg);
+                guard.state = TransferJobState::Error;
+            }
+        }
+    }
+}
+
+fn register_job(kind: ArchiveJobKind, initial_name: String) -> Arc<ArchiveJob> {
+    let job_id = NEXT_ARCHIVE_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    let ctx = ArchiveProgressCtx {
+        cancel: Arc::new(AtomicBool::new(false)),
+        total_bytes: Arc::new(AtomicU64::new(0)),
+        processed_bytes: Arc::new(AtomicU64::new(0)),
+        total_items: Arc::new(AtomicU32::new(0)),
+        processed_items: Arc::new(AtomicU32::new(0)),
+        current_name: Arc::new(Mutex::new(initial_name)),
+    };
+    let job = Arc::new(ArchiveJob {
+        id: job_id,
+        kind,
+        ctx,
+        state: Mutex::new(ArchiveJobStatus {
+            state: TransferJobState::Running,
+            output_path: None,
+            error: None,
+        }),
+    });
+    if let Ok(mut guard) = jobs_map().lock() {
+        guard.insert(job_id, Arc::clone(&job));
+    }
+    job
+}
+
+/// Starts an asynchronous background compression job and returns its `job_id`.
+pub fn start_compress_job(
+    sources: Vec<String>,
+    dest_dir: String,
+    format: ArchiveFormat,
+    archive_name: Option<String>,
+) -> Result<u32, String> {
+    let out_path = validate_compress_target(&sources, &dest_dir, format, archive_name.as_deref())?;
+    let initial_name = out_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    let job = register_job(ArchiveJobKind::Compress, initial_name);
+    let job_id = job.id;
+    std::thread::spawn(move || {
+        run_compress_job(job, sources, out_path, format);
+    });
+    Ok(job_id)
+}
+
+/// Starts an asynchronous background extraction job and returns its `job_id`.
+pub fn start_extract_job(
+    archive_path: String,
+    dest_dir: String,
+    into_subfolder: bool,
+) -> Result<u32, String> {
+    let (src, target_dir) = validate_extract_target(&archive_path, &dest_dir, into_subfolder)?;
+    let initial_name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    let job = register_job(ArchiveJobKind::Extract, initial_name);
+    let job_id = job.id;
+    std::thread::spawn(move || {
+        run_extract_job(job, src, target_dir, into_subfolder);
+    });
+    Ok(job_id)
+}
+
+/// Returns live or final progress for an archive job (or `null` if released).
+pub fn poll_archive_job(job_id: u32) -> Option<ArchiveJobProgress> {
+    let job = jobs_map()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&job_id).cloned())?;
+    let status = job.state.lock().ok()?;
+    let current_name = job
+        .ctx
+        .current_name
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    Some(ArchiveJobProgress {
+        job_id: job.id,
+        kind: job.kind,
+        state: status.state,
+        total_bytes: job.ctx.total_bytes.load(Ordering::Relaxed) as f64,
+        processed_bytes: job.ctx.processed_bytes.load(Ordering::Relaxed) as f64,
+        total_items: job.ctx.total_items.load(Ordering::Relaxed),
+        processed_items: job.ctx.processed_items.load(Ordering::Relaxed),
+        current_name,
+        output_path: status.output_path.clone(),
+        error: status.error.clone(),
+    })
+}
+
+/// Requests cancellation of an active background archive job.
+pub fn cancel_archive_job(job_id: u32) {
+    if let Ok(guard) = jobs_map().lock()
+        && let Some(job) = guard.get(&job_id)
+    {
+        job.ctx.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Cancels if still running and releases memory held by an archive job.
+pub fn release_archive_job(job_id: u32) {
+    if let Ok(mut guard) = jobs_map().lock()
+        && let Some(job) = guard.remove(&job_id)
+    {
+        job.ctx.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Cancels and releases all active background archive jobs.
+pub fn cancel_all_archive_jobs() {
+    if let Ok(mut guard) = jobs_map().lock() {
+        for (_, job) in guard.drain() {
+            job.ctx.cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 fn unique_archive_path(dest_dir: &Path, stem: &str, ext: &str) -> PathBuf {

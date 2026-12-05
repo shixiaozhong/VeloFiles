@@ -159,3 +159,37 @@ pub struct TransferJobProgress {
     /// Error message when `state` is `Error`.
     pub error: Option<String>,
 }
+
+/// Kind of asynchronous archive job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum ArchiveJobKind {
+    /// Creating an archive from source paths.
+    Compress,
+    /// Extracting an archive into a target directory.
+    Extract,
+}
+
+/// Live progress and outcome snapshot for an asynchronous archive job.
+#[derive(Debug, Clone, JsObject)]
+pub struct ArchiveJobProgress {
+    /// Unique numeric identifier for the archive job.
+    pub job_id: u32,
+    /// Whether the job compresses or extracts.
+    pub kind: ArchiveJobKind,
+    /// Current lifecycle state of the job.
+    pub state: TransferJobState,
+    /// Total planned bytes (`0` when size is indeterminate).
+    pub total_bytes: f64,
+    /// Bytes processed so far.
+    pub processed_bytes: f64,
+    /// Total number of items (`0` when item count is unknown beforehand).
+    pub total_items: u32,
+    /// Number of items completed so far.
+    pub processed_items: u32,
+    /// Display name of the item currently being processed.
+    pub current_name: String,
+    /// Created archive path or extraction output folder once finished.
+    pub output_path: Option<String>,
+    /// Error message when `state` is `Error`.
+    pub error: Option<String>,
+}
