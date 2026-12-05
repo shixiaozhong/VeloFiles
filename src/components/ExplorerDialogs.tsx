@@ -8,7 +8,6 @@ import {
   compressEntries,
   createFile,
   createFolder,
-  renameEntry,
 } from "../store";
 import { Button, Dialog, Field, MOTION_CLASSES } from "../ui";
 
@@ -38,9 +37,7 @@ export function ExplorerDialogs() {
       name.set("");
       return;
     }
-    if (dlg.kind === "rename") {
-      name.set(dlg.entry.name);
-    } else if (dlg.kind === "compress") {
+    if (dlg.kind === "compress") {
       name.set(dlg.defaultName);
       format.set("zip");
     } else if (dlg.kind === "newFolder") {
@@ -56,14 +53,12 @@ export function ExplorerDialogs() {
     if (!dlg) return "";
     if (dlg.kind === "newFolder") return "New folder";
     if (dlg.kind === "newFile") return "New file";
-    if (dlg.kind === "compress") return "Compress archive";
-    return `Rename “${dlg.entry.name}”`;
+    return "Compress archive";
   };
 
   const commitLabel = () => {
     const dlg = singleDialog();
     if (!dlg) return "Create";
-    if (dlg.kind === "rename") return "Rename";
     if (dlg.kind === "compress") return "Compress";
     return "Create";
   };
@@ -82,14 +77,7 @@ export function ExplorerDialogs() {
       void compressEntries(fmt, dlg.paths, trimmed, dlg.pane);
       return;
     }
-    let err: string | null = null;
-    if (dlg.kind === "newFolder") {
-      err = createFolder(trimmed);
-    } else if (dlg.kind === "newFile") {
-      err = createFile(trimmed);
-    } else {
-      err = renameEntry(dlg.entry, trimmed);
-    }
+    const err = dlg.kind === "newFolder" ? createFolder(trimmed) : createFile(trimmed);
     if (err) {
       error.set(err);
     }

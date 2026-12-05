@@ -6,10 +6,15 @@ export function Input(props: {
   value: string;
   onChange: (value: string) => void;
   onSubmit?: () => void;
+  onFocus?: () => void;
   onBlur?: () => void;
   placeholder?: string;
   accessibilityLabel?: string;
   invalid?: boolean;
+  autoFocus?: boolean;
+  multiline?: boolean;
+  submitBehavior?: "submit" | "blurAndSubmit" | "newline";
+  scrollbar?: boolean;
   returnKeyType?: "next" | "done" | "search";
   testID?: string;
   class?: string;
@@ -21,10 +26,15 @@ export function Input(props: {
       value={props.value}
       onChange={({ value }) => props.onChange(value)}
       onSubmit={() => props.onSubmit?.()}
+      onFocus={props.onFocus}
       onBlur={props.onBlur}
       placeholder={props.placeholder}
       accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
       accessibilityState={props.invalid ? { invalid: true } : undefined}
+      autoFocus={props.autoFocus}
+      multiline={props.multiline}
+      submitBehavior={props.submitBehavior}
+      scrollbar={props.scrollbar}
       returnKeyType={props.returnKeyType}
       testID={props.testID}
       class={`h-8 rounded-(--radius) border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground ${

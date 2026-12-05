@@ -12,6 +12,7 @@ import {
   parseArchiveViewPath,
 } from "./src/archivePath";
 import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
+import { renameSelectionEnd } from "./src/components/InlineRenameInput";
 import { fileUrlsToPaths, fileUrlToPath, formatBytes, sortEntries } from "./src/format";
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
 
@@ -352,15 +353,28 @@ test("supports Ctrl+Z / Ctrl+Y undo and redo for rename and copy", async () => {
     await app.keyboard.press("enter");
     await app.waitFor("alpha.txt");
 
-    // Select alpha.txt and rename it to beta.txt via F2 dialog
+    // Select alpha.txt and rename it inline via F2 (no modal dialog, stem pre-selected, Escape cancels)
     await app.press("label:alpha.txt");
     await app.waitFor("1 selected");
     await app.keyboard.press("f2");
-    await app.waitFor("id:dialog-name-input");
+    await app.waitFor("id:inline-rename-input");
+    expect(app.shows("id:dialog-name-input")).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inline-rename-input", { state: "gone" });
+    await app.waitFor("label:alpha.txt");
+
+    // Re-enter inline rename; verify stem selection calculation and commit rename via Enter
+    expect(renameSelectionEnd("46abdc885a643700841f7f5f5340b192 - Copy.gif", false)).toBe(39);
+    expect(renameSelectionEnd("Screenshots", true)).toBe(11);
+    expect(renameSelectionEnd(".gitignore", false)).toBe(10);
+
+    await app.keyboard.press("f2");
+    await app.waitFor("id:inline-rename-input");
     await app.keyboard.press("mod+a");
     await app.keyboard.press("backspace");
-    await app.type("id:dialog-name-input", "beta.txt");
-    await app.press("id:dialog-submit");
+    await app.type("id:inline-rename-input", "beta.txt");
+    await app.submit("id:inline-rename-input");
+    await app.waitFor("id:inline-rename-input", { state: "gone" });
     await app.waitFor("beta.txt");
 
     // Ctrl+Z undoes rename back to alpha.txt; Ctrl+Y redoes back to beta.txt
@@ -1676,6 +1690,73 @@ test("browses .tar.gz and .tar.xz archives as read-only virtual folders with Qui
     await app.waitFor("Inside compressed tar archive");
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("constrains long unbroken filenames inside Grid view cards without overlapping neighbors", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "grid-wrap-e2e-" + Date.now());
+  try {
+    const f1 = "46abbc885a643700841f745f52c1559243700841f745f52c.gif";
+    const f2 = "2024-02-24-185137-very-long-screenshot-filename.jpg";
+    const f3 = "微信图片_20240821224930_超长文件名测试.png";
+    FileSystem.createFile(root, f1);
+    FileSystem.createFile(root, f2);
+    FileSystem.createFile(root, f3);
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor(`label:${f1}`);
+
+    await app.press("label:Grid view >> nth=0");
+    await app.waitFor("id:pane-left-grid");
+    await app.waitFor(`label:${f3}`);
+
+    const c1 = app.layout(`label:${f1}`);
+    const c2 = app.layout(`label:${f2}`);
+    const c3 = app.layout(`label:${f3}`);
+    const t1 = app.layout(`text:${f1}`);
+    const t2 = app.layout(`text:${f2}`);
+    const t3 = app.layout(`text:${f3}`);
+
+    expect(c1).not.toBeNull();
+    expect(c2).not.toBeNull();
+    expect(c3).not.toBeNull();
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+    expect(t3).not.toBeNull();
+
+    // Adjacent grid cards in the same row must not overlap
+    const sortedCards = [c1!, c2!, c3!].sort((a, b) => a.x - b.x);
+    expect(sortedCards[0].x + sortedCards[0].width).toBeLessThanOrEqual(sortedCards[1].x + 0.5);
+    expect(sortedCards[1].x + sortedCards[1].width).toBeLessThanOrEqual(sortedCards[2].x + 0.5);
+
+    // Every filename Text node must stay strictly inside its own card width
+    for (const [card, txt] of [
+      [c1!, t1!],
+      [c2!, t2!],
+      [c3!, t3!],
+    ]) {
+      expect(txt.x).toBeGreaterThanOrEqual(card.x - 0.5);
+      expect(txt.x + txt.width).toBeLessThanOrEqual(card.x + card.width + 0.5);
+      expect(txt.width).toBeLessThanOrEqual(card.width);
+    }
+
+    // Inline rename works directly inside Grid view tile without opening a dialog
+    await app.press(`label:${f1}`);
+    await app.keyboard.press("f2");
+    await app.waitFor("id:inline-rename-input");
+    expect(app.shows("id:dialog-name-input")).toBe(false);
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:inline-rename-input", "renamed-grid-pic.gif");
+    await app.submit("id:inline-rename-input");
+    await app.waitFor("id:inline-rename-input", { state: "gone" });
+    await app.waitFor("label:renamed-grid-pic.gif");
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);

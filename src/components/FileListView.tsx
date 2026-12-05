@@ -46,6 +46,7 @@ import {
   hasPasteableFiles,
   hasTag,
   importDroppedFiles,
+  inlineRename,
   is3mfPath,
   isArchiveView,
   isBrowsableArchivePath,
@@ -53,6 +54,7 @@ import {
   isFavorite,
   isFolderSizeCalculating,
   isHomeView,
+  isInlineRenaming,
   isNonDirectoryPath,
   isPathBeingDragged,
   isTagView,
@@ -111,6 +113,7 @@ import {
 import { FileColumnsView } from "./FileColumnsView";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { HomeView } from "./HomeView";
+import { InlineRenameInput } from "./InlineRenameInput";
 import {
   Badge,
   Button,
@@ -370,13 +373,13 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
       </If>
       <MenuSeparator />
       <MenuItem
-        label={multiEntries().length > 1 ? `Batch rename…${countSuffix()}` : "Rename…"}
+        label={multiEntries().length > 1 ? `Batch rename…${countSuffix()}` : "Rename"}
         icon="pencil"
         shortcut="F2"
         onSelect={() =>
           multiEntries().length > 1
             ? openBatchRenameDialog(multiEntries())
-            : openRenameDialog(props.entry())
+            : openRenameDialog(props.entry(), props.pane)
         }
       />
       <MenuItem
@@ -801,15 +804,18 @@ export function FileListView(props: { pane?: PaneId }) {
   cleanup(() => cancelFolderSizeChannel(pane()));
 
   // Move keyboard focus into the active file pane after navigation (e.g. from Home or AddressBar)
-  // while keyboardZone is "files", without stealing focus when navigating inside Sidebar.
+  // while keyboardZone is "files", without stealing focus from Sidebar or inline rename.
+  let lastFocusSeq = 0;
   effect(() => {
     const seq = focusPaneSeq();
+    if (seq === 0 || seq === lastFocusSeq) return;
+    lastFocusSeq = seq;
     if (
-      seq === 0 ||
       !isActive() ||
       keyboardZone() !== "files" ||
       isVirtualView(state().path) ||
-      editingPath()
+      editingPath() ||
+      inlineRename()
     ) {
       return;
     }
@@ -820,7 +826,8 @@ export function FileListView(props: { pane?: PaneId }) {
         isActive() &&
         keyboardZone() === "files" &&
         !isVirtualView(state().path) &&
-        !editingPath()
+        !editingPath() &&
+        !inlineRename()
       ) {
         paneFocusRef?.focus();
       }
@@ -1001,7 +1008,7 @@ export function FileListView(props: { pane?: PaneId }) {
                         testID={`pane-${pane()}-grid`}
                         each={gridChunks()}
                         keyExtractor={(chunk) => chunk.id}
-                        estimatedItemSize={120}
+                        estimatedItemSize={148}
                         onLayout={(e) => {
                           const w = e.bounds.size.width;
                           if (w > 0) {
@@ -1020,16 +1027,18 @@ export function FileListView(props: { pane?: PaneId }) {
                         contentClass="p-3 gap-2"
                       >
                         {(chunk) => (
-                          <View class="flex-row gap-2">
+                          <View class="w-full flex-row items-start gap-2">
                             <Each of={chunk().items} key={(e) => e.path}>
                               {(entry) => {
                                 const dropSlotId = `folder:${pane()}:grid:${nextDropSlot++}`;
                                 cleanup(() => unregisterDropTarget(dropSlotId));
                                 const dropHovered = () => isDropTargetHovered(dropSlotId);
                                 const dragged = () => isPathBeingDragged(entry().path);
+                                const renaming = () => isInlineRenaming(pane(), entry().path);
                                 return (
-                                <View class="flex-1 min-w-0">
+                                <View class="flex-1 min-w-0 overflow-hidden">
                                   <ContextMenu
+                                    class="w-full min-w-0 overflow-hidden"
                                     trigger={
                                       <View
                                         ref={(r) =>
@@ -1042,13 +1051,17 @@ export function FileListView(props: { pane?: PaneId }) {
                                             getLabel: () => entry().name,
                                           })
                                         }
-                                        accessible
-                                        focusable
+                                        accessible={!renaming()}
+                                        focusable={!renaming()}
                                         role="option"
+                                        tooltip={entry().name}
                                         accessibilityLabel={entry().name}
                                         accessibilityState={{ selected: isSelected(entry().path) }}
-                                        onPress={(e) => handleItemPress(pane(), entry(), e)}
+                                        onPress={(e) => {
+                                          if (!renaming()) handleItemPress(pane(), entry(), e);
+                                        }}
                                         onMoveShouldSetResponder={(_e, g) =>
+                                          !renaming() &&
                                           canDragEntries() &&
                                           Math.hypot(g.dx, g.dy) > 6
                                         }
@@ -1071,7 +1084,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                         onResponderRelease={finishFileDrag}
                                         onResponderTerminate={cancelFileDrag}
                                         onResponderTerminationRequest={() => false}
-                                        class={`items-center justify-center gap-2 rounded-(--radius) border px-2 py-3 focus-visible:outline-none ${
+                                        class={`w-full min-w-0 overflow-hidden items-center justify-start gap-1.5 rounded-(--radius) border px-2 py-2.5 focus-visible:outline-none ${
                                           dropHovered()
                                             ? "border-primary bg-primary/15"
                                             : isSelected(entry().path)
@@ -1103,14 +1116,23 @@ export function FileListView(props: { pane?: PaneId }) {
                                             />
                                           </View>
                                         </If>
-                                        <View class="flex-row items-center justify-center gap-1 max-w-full">
-                                          <TagDots path={entry().path} />
-                                          <Text
-                                            class="line-clamp-2 text-center text-xs text-foreground"
-                                          >
-                                            {entry().name}
-                                          </Text>
-                                        </View>
+                                        <If
+                                          when={renaming()}
+                                          else={
+                                            <View class="min-h-8 w-full min-w-0 overflow-hidden flex-row items-start justify-center gap-1">
+                                              <TagDots path={entry().path} />
+                                              <Text
+                                                class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-xs leading-4 text-foreground"
+                                              >
+                                                {entry().name}
+                                              </Text>
+                                            </View>
+                                          }
+                                        >
+                                          <View class="w-full min-w-0">
+                                            <InlineRenameInput entry={entry()} variant="grid" />
+                                          </View>
+                                        </If>
                                       </View>
                                     }
                                   >
@@ -1172,6 +1194,7 @@ export function FileListView(props: { pane?: PaneId }) {
                           cleanup(() => unregisterDropTarget(dropSlotId));
                           const dropHovered = () => isDropTargetHovered(dropSlotId);
                           const dragged = () => isPathBeingDragged(entry().path);
+                          const renaming = () => isInlineRenaming(pane(), entry().path);
                           return (
                           <ContextMenu
                             trigger={
@@ -1186,14 +1209,16 @@ export function FileListView(props: { pane?: PaneId }) {
                                     getLabel: () => entry().name,
                                   })
                                 }
-                                accessible
-                                focusable
+                                accessible={!renaming()}
+                                focusable={!renaming()}
                                 role="option"
                                 accessibilityLabel={entry().name}
                                 accessibilityState={{ selected: isSelected(entry().path) }}
-                                onPress={(e) => handleItemPress(pane(), entry(), e)}
+                                onPress={(e) => {
+                                  if (!renaming()) handleItemPress(pane(), entry(), e);
+                                }}
                                 onMoveShouldSetResponder={(_e, g) =>
-                                  canDragEntries() && Math.hypot(g.dx, g.dy) > 6
+                                  !renaming() && canDragEntries() && Math.hypot(g.dx, g.dy) > 6
                                 }
                                 onResponderGrant={(e) => {
                                   beginEntryDrag(
@@ -1226,9 +1251,16 @@ export function FileListView(props: { pane?: PaneId }) {
                                   <View class="w-4 items-center justify-center">
                                     <FileEntryIcon entry={entry()} size={16} />
                                   </View>
-                                  <Text class="flex-1 truncate text-sm text-foreground">
-                                    {entry().name}
-                                  </Text>
+                                  <If
+                                    when={renaming()}
+                                    else={
+                                      <Text class="flex-1 truncate text-sm text-foreground">
+                                        {entry().name}
+                                      </Text>
+                                    }
+                                  >
+                                    <InlineRenameInput entry={entry()} variant="list" />
+                                  </If>
                                   <TagDots path={entry().path} />
                                 </View>
                                 <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">

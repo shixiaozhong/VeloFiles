@@ -57,9 +57,13 @@ export interface ClipboardState {
 export type ExplorerDialog =
   | { kind: "newFolder" }
   | { kind: "newFile" }
-  | { kind: "rename"; entry: FileEntry }
   | { kind: "batchRename"; entries: FileEntry[] }
   | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId };
+
+export interface InlineRenameState {
+  pane: PaneId;
+  entry: FileEntry;
+}
 
 export interface Notice {
   message: string;
@@ -104,6 +108,8 @@ const MAX_UNDO_STACK = 50;
 const _clipboard = signal<ClipboardState | null>(null);
 const _systemClipboardFiles = signal<string[]>([]);
 const _dialog = signal<ExplorerDialog | null>(null);
+const _inlineRename = signal<InlineRenameState | null>(null);
+const _inlineRenameDraft = signal("");
 const _quickLookEntry = signal<FileEntry | null>(null);
 const _propertiesEntry = signal<FileEntry | null>(null);
 const _notice = signal<Notice | null>(null);
@@ -234,6 +240,13 @@ export const systemClipboardFiles = () => _systemClipboardFiles();
 export const hasPasteableFiles = () =>
   (_clipboard()?.paths.length ?? 0) > 0 || _systemClipboardFiles().length > 0;
 export const activeDialog = () => _dialog();
+export const inlineRename = () => _inlineRename();
+export const inlineRenameDraft = () => _inlineRenameDraft();
+export const setInlineRenameDraft = (value: string) => _inlineRenameDraft.set(value);
+export const isInlineRenaming = (pane: PaneId, path: string) => {
+  const cur = _inlineRename();
+  return cur !== null && cur.pane === pane && cur.entry.path === path;
+};
 export const quickLookEntry = () => _quickLookEntry();
 export const propertiesEntry = () => _propertiesEntry();
 export const notice = () => _notice();
@@ -477,8 +490,49 @@ export function openNewFileDialog() {
   _dialog.set({ kind: "newFile" });
 }
 
-export function openRenameDialog(entry?: FileEntry) {
-  if (isArchiveView(currentPath())) return;
+export function startInlineRename(entry?: FileEntry, pane?: PaneId) {
+  const p = pane ?? activePane();
+  const curPath = paneState(p).path;
+  if (isArchiveView(curPath) || isVirtualView(curPath)) return;
+  const target = entry ?? primarySelectedEntry();
+  if (!target || isArchiveView(target.path)) return;
+  batch(() => {
+    _dialog.set(null);
+    selectOnly(target.path, p);
+    _inlineRenameDraft.set(target.name);
+    _inlineRename.set({ pane: p, entry: target });
+  });
+}
+
+export function cancelInlineRename() {
+  batch(() => {
+    _inlineRename.set(null);
+    _inlineRenameDraft.set("");
+  });
+}
+
+export function commitInlineRename(rawName?: string): boolean {
+  const target = _inlineRename();
+  if (!target) return false;
+  const next = (rawName ?? _inlineRenameDraft()).trim();
+  batch(() => {
+    _inlineRename.set(null);
+    _inlineRenameDraft.set("");
+  });
+  if (!next || next === target.entry.name) {
+    return true;
+  }
+  const err = renameEntry(target.entry, next, target.pane);
+  if (err) {
+    showNotice(err, true);
+    return false;
+  }
+  return true;
+}
+
+export function openRenameDialog(entry?: FileEntry, pane?: PaneId) {
+  const p = pane ?? activePane();
+  if (isArchiveView(paneState(p).path) || isVirtualView(paneState(p).path)) return;
   if (!entry) {
     const sel = selectedEntries();
     if (sel.length >= 2) {
@@ -487,11 +541,11 @@ export function openRenameDialog(entry?: FileEntry) {
     }
     const target = primarySelectedEntry();
     if (!target || isArchiveView(target.path)) return;
-    _dialog.set({ kind: "rename", entry: target });
+    startInlineRename(target, p);
     return;
   }
   if (isArchiveView(entry.path)) return;
-  _dialog.set({ kind: "rename", entry });
+  startInlineRename(entry, p);
 }
 
 export function openBatchRenameDialog(entries?: FileEntry[]) {
@@ -499,7 +553,7 @@ export function openBatchRenameDialog(entries?: FileEntry[]) {
   if (targets.length >= 2) {
     _dialog.set({ kind: "batchRename", entries: targets });
   } else if (targets.length === 1) {
-    _dialog.set({ kind: "rename", entry: targets[0] });
+    startInlineRename(targets[0]);
   }
 }
 
@@ -703,9 +757,13 @@ export function batchRenameEntries(renames: { entry: FileEntry; newName: string 
   }
 }
 
-export function renameEntry(entry: FileEntry, newName: string): string | null {
+export function renameEntry(
+  entry: FileEntry,
+  newName: string,
+  targetPane?: PaneId,
+): string | null {
   try {
-    const pane = activePane();
+    const pane = targetPane ?? activePane();
     const renamed = FileSystem.renameEntry(entry.path, newName);
     if (renamed !== entry.path) {
       const pairs = [{ from: entry.path, to: renamed }];

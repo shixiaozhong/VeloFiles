@@ -8,6 +8,7 @@ import {
   clearSelection,
   clipboard,
   detailsOpen,
+  isInlineRenaming,
   navigate,
   openEntry,
   paneState,
@@ -22,6 +23,7 @@ import {
 } from "../store";
 import { Icon, MOTION_CLASSES } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { InlineRenameInput } from "./InlineRenameInput";
 
 let lastColPress = { path: "", at: 0 };
 
@@ -168,24 +170,36 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
           class="flex-1"
           contentClass="p-1.5 gap-0.5"
         >
-          {(entry) => (
-            <BaseButton
-              selected={isSelected(entry().path)}
-              accessibilityLabel={entry().name}
-              onPress={() => handlePress(entry())}
-              class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
-                isCut(entry().path) ? "opacity-50" : ""
-              } ${MOTION_CLASSES.hoverWash}`}
-            >
-              <FileEntryIcon entry={entry()} size={15} />
-              <Text class="flex-1 truncate text-xs text-foreground">
-                {entry().name}
-              </Text>
-              <If when={entry().isDir}>
-                <Icon name="chevron-right" size={12} tone="muted" />
-              </If>
-            </BaseButton>
-          )}
+          {(entry) => {
+            const renaming = () => isInlineRenaming(props.pane, entry().path);
+            return (
+              <BaseButton
+                selected={isSelected(entry().path)}
+                accessibilityLabel={entry().name}
+                onPress={() => {
+                  if (!renaming()) handlePress(entry());
+                }}
+                class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
+                  isCut(entry().path) ? "opacity-50" : ""
+                } ${MOTION_CLASSES.hoverWash}`}
+              >
+                <FileEntryIcon entry={entry()} size={15} />
+                <If
+                  when={renaming()}
+                  else={
+                    <Text class="flex-1 truncate text-xs text-foreground">
+                      {entry().name}
+                    </Text>
+                  }
+                >
+                  <InlineRenameInput entry={entry()} variant="columns" />
+                </If>
+                <If when={entry().isDir}>
+                  <Icon name="chevron-right" size={12} tone="muted" />
+                </If>
+              </BaseButton>
+            );
+          }}
         </List>
       </If>
     </View>

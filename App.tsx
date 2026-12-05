@@ -29,6 +29,7 @@ import {
   bumpRefreshTick,
   cancelConflictPrompt,
   cancelFileDrag,
+  cancelInlineRename,
   cleanupActionResources,
   cleanupDiskTreeScans,
   cleanupQuickSearchTimers,
@@ -56,6 +57,7 @@ import {
   goForward,
   goUp,
   gridColumnCount,
+  inlineRename,
   isBrowsableArchivePath,
   isDiskTreeView,
   isSettingsView,
@@ -227,8 +229,18 @@ function App() {
     { when: "always" },
   );
 
+  let lastRenameRoute = "";
+  effect(() => {
+    const route = `${activeTabId()}|${currentPath()}`;
+    if (lastRenameRoute && route !== lastRenameRoute) {
+      cancelInlineRename();
+    }
+    lastRenameRoute = route;
+  });
+
   const canNavigateFileList = () =>
     !activeDialog() &&
+    !inlineRename() &&
     !conflictPrompt() &&
     !editingPath() &&
     !settingsOpen() &&
@@ -239,7 +251,13 @@ function App() {
     keyboardZone() === "files";
 
   const canToggleQuickLook = () => {
-    if (activeDialog() || conflictPrompt() || settingsOpen() || launcherOpen()) {
+    if (
+      activeDialog() ||
+      inlineRename() ||
+      conflictPrompt() ||
+      settingsOpen() ||
+      launcherOpen()
+    ) {
       return false;
     }
     if (quickLookEntry() !== null) return true;
@@ -281,6 +299,8 @@ function App() {
       escape: () => {
         if (launcherOpen()) {
           closeLauncher();
+        } else if (inlineRename()) {
+          cancelInlineRename();
         } else if (activeFileDrag()) {
           cancelFileDrag();
         } else if (quickLookEntry()) {
