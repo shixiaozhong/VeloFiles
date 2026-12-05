@@ -2,14 +2,12 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use crate::archive;
 use crate::markdown;
 use crate::model3d;
 use crate::pdf;
 use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, TextPreview};
 
-const MAX_ARCHIVE_PREVIEW_ENTRIES: usize = 500;
 const MAX_TABLE_PREVIEW_ROWS: usize = 200;
 
 /// Returns `true` when `ext` (case-insensitive, with or without leading dot) is a raster image
@@ -79,8 +77,9 @@ pub fn language_for_ext(ext: &str) -> &'static str {
 fn is_known_binary_ext(ext: &str) -> bool {
     matches!(
         ext,
-        "rar" | "gz"
-            | "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus"
+        "zip" | "7z" | "3mf" | "tar" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "tzst"
+            | "rar" | "gz"
+            | "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" | "wma"
             | "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
             | "exe" | "msi" | "dll" | "so" | "dylib" | "app" | "bin" | "deb" | "rpm"
             | "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx"
@@ -132,8 +131,6 @@ fn empty_result(mode: PreviewMode, total_bytes: f64) -> FilePreviewResult {
         file_url: String::new(),
         pdf_page_count: 0,
         child_count: 0,
-        archive_entries: Vec::new(),
-        archive_total_entries: 0,
         table: None,
         model3d: None,
     }
@@ -243,23 +240,7 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
-    // 2. Supported archive content listing (.zip, .3mf, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst)
-    if archive::is_previewable_archive(path) {
-        if let Ok((entries, total_entries)) =
-            archive::list_archive_entries(target, MAX_ARCHIVE_PREVIEW_ENTRIES)
-        {
-            let mut res = empty_result(PreviewMode::Archive, total_bytes);
-            res.truncated = (entries.len() as u32) < total_entries;
-            res.archive_entries = entries;
-            res.archive_total_entries = total_entries;
-            if let Some(thumb) = archive::extract_3mf_thumbnail(target) {
-                res.file_url = thumb;
-            }
-            return Ok(res);
-        }
-    }
-
-    // 3. Known binary files -> clean summary card
+    // 2. Known binary files (including archives) -> clean summary card
     if is_known_binary_ext(&ext) {
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }

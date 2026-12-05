@@ -10,6 +10,16 @@ import {
 import { OsShell, type DriveInfo } from "os-shell";
 import { DiskTree } from "disk-tree";
 import { folderTitleFromPath, sortEntries } from "../format";
+import {
+  ARCHIVE_VIEW_PREFIX,
+  archiveViewPath,
+  buildArchiveBreadcrumbs,
+  is3mfPath,
+  isArchiveView,
+  isBrowsableArchivePath,
+  parentArchiveViewPath,
+  parseArchiveViewPath,
+} from "../archivePath";
 import { folderSizeFor, folderSizesVersion, invalidateFolderSizesForDir } from "./folderSizes";
 import { diskTreeEnabled, prefsHydrated, restoreTabsOnStartup, showHidden, sortDir, sortKey } from "./prefs";
 import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor, tagsVersion } from "./tags";
@@ -35,7 +45,16 @@ export const isSettingsView = (path: string) => path === SETTINGS_VIEW_PATH;
 export const isTrashView = (path: string) => path === TRASH_VIEW_PATH;
 export const isVirtualView = (path: string) =>
   isHomeView(path) || isSettingsView(path) || isTrashView(path) || isDiskTreeView(path);
-export const isNonDirectoryPath = (path: string) => isVirtualView(path) || isTagView(path);
+export const isNonDirectoryPath = (path: string) =>
+  isVirtualView(path) || isTagView(path) || isArchiveView(path);
+export {
+  ARCHIVE_VIEW_PREFIX,
+  archiveViewPath,
+  is3mfPath,
+  isArchiveView,
+  isBrowsableArchivePath,
+  parseArchiveViewPath,
+};
 
 export interface DiskTreeTabSession {
   scanId: number;
@@ -196,7 +215,7 @@ function snapshotTab(tab: ExplorerTab): SavedTabSnapshot {
 }
 
 function isTransientPath(path: string): boolean {
-  return isSettingsView(path) || isDiskTreeView(path);
+  return isSettingsView(path) || isDiskTreeView(path) || isArchiveView(path);
 }
 
 function buildSavedSessionPayload(): SavedTabSession | null {
@@ -359,8 +378,11 @@ export const selectedPaths = () => currentPaneState().selectedPaths;
 export const canGoBack = () => currentPaneState().historyIndex > 0;
 export const canGoForward = () =>
   currentPaneState().historyIndex < currentPaneState().history.length - 1;
-export const canGoUp = () =>
-  !isNonDirectoryPath(currentPath()) && FileSystem.parentDir(currentPath()) !== null;
+export const canGoUp = () => {
+  const cur = currentPath();
+  if (isArchiveView(cur)) return true;
+  return !isNonDirectoryPath(cur) && FileSystem.parentDir(cur) !== null;
+};
 export const settingsOpen = () => isSettingsView(currentPath());
 
 export const recentPaths = () => _recentPaths();
@@ -368,11 +390,22 @@ export const editingPath = () => _editingPath();
 export const quickAccessItems = () => _quickAccess();
 export const drives = () => _drives();
 
-export const pathSegments = computed<PathSegment[]>(() =>
-  isNonDirectoryPath(currentPath()) ? [] : FileSystem.pathSegments(currentPath()),
-);
+export const pathSegments = computed<PathSegment[]>(() => {
+  const cur = currentPath();
+  const archive = parseArchiveViewPath(cur);
+  if (archive) {
+    const parent = FileSystem.parentDir(archive.archivePath);
+    const hostSegs = parent ? FileSystem.pathSegments(parent) : [];
+    return buildArchiveBreadcrumbs(archive.archivePath, archive.innerPath, hostSegs);
+  }
+  return isNonDirectoryPath(cur) ? [] : FileSystem.pathSegments(cur);
+});
 
 async function loadPaneListing(path: string, hidden: boolean): Promise<DirListing> {
+  const archive = parseArchiveViewPath(path);
+  if (archive) {
+    return FileSystem.listArchiveDir(archive.archivePath, archive.innerPath);
+  }
   const tagColor = tagColorFromPath(path);
   if (tagColor) {
     const entries = await FileSystem.statEntries(taggedPathsForColor(tagColor));
@@ -499,11 +532,11 @@ export function bumpRefreshTick(pane?: PaneId) {
   const tab = activeTab();
   batch(() => {
     if (pane !== "right") {
-      if (!isVirtualView(tab.left.path)) invalidateFolderSizesForDir(tab.left.path);
+      if (!isNonDirectoryPath(tab.left.path)) invalidateFolderSizesForDir(tab.left.path);
       _leftRefreshTick.update((n) => n + 1);
     }
     if (pane !== "left") {
-      if (!isVirtualView(tab.right.path)) invalidateFolderSizesForDir(tab.right.path);
+      if (!isNonDirectoryPath(tab.right.path)) invalidateFolderSizesForDir(tab.right.path);
       _rightRefreshTick.update((n) => n + 1);
     }
   });
@@ -664,7 +697,14 @@ export function goForward() {
 }
 
 export function goUp() {
-  const parent = FileSystem.parentDir(currentPath());
+  const cur = currentPath();
+  const archive = parseArchiveViewPath(cur);
+  if (archive) {
+    const target = parentArchiveViewPath(cur, FileSystem.parentDir(archive.archivePath));
+    if (target) navigate(target);
+    return;
+  }
+  const parent = FileSystem.parentDir(cur);
   if (parent) navigate(parent);
 }
 
@@ -881,6 +921,12 @@ export function tabTitle(tab: ExplorerTab): string {
   if (isTrashView(active.path)) return "Recycle Bin";
   const dtTarget = diskTreeTargetFromPath(active.path);
   if (dtTarget !== null) return `DiskTree · ${folderTitleFromPath(dtTarget)}`;
+  const archive = parseArchiveViewPath(active.path);
+  if (archive) {
+    return archive.innerPath
+      ? folderTitleFromPath(archive.innerPath)
+      : folderTitleFromPath(archive.archivePath);
+  }
   const tagColor = tagColorFromPath(active.path);
   if (tagColor) return `${tagDef(tagColor).label} Tag`;
   return isHomeView(active.path) ? "Home" : folderTitleFromPath(active.path);

@@ -5,7 +5,6 @@
 //! - Markdown with automatic local relative image URL resolution (`Markdown`)
 //! - Source code & plain text (`Code`, `Text`)
 //! - CSV / TSV tabular preview (`Table`)
-//! - Archive contents listing for `.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst` (`Archive`)
 //! - Binary & directory summaries (`Binary`, `Directory`)
 
 mod archive;
@@ -23,7 +22,7 @@ use nsh_core::prelude::*;
 pub use model3d::Model3dPreview;
 pub use pdf::PdfPageResult;
 pub use types::{
-    ArchiveEntryInfo, FilePreviewResult, PreviewMode, TablePreview, TextPreview,
+    FilePreviewResult, PreviewMode, TablePreview, TextPreview, ThreeMfSummary,
 };
 
 /// Exports the `file-preview` native module to TSX.
@@ -83,6 +82,11 @@ impl FilePreview {
         entry_name: String,
     ) -> Result<String, String> {
         archive::extract_entry_to_temp(Path::new(&archive_path), &entry_name)
+    }
+
+    /// Inspects a `.3mf` container for embedded thumbnail, slicer/model metadata, and structure stats.
+    pub async fn inspect_3mf_summary(path: String) -> Result<ThreeMfSummary, String> {
+        archive::inspect_3mf_summary(Path::new(&path))
     }
 }
 
@@ -151,10 +155,11 @@ mod tests {
             zw.finish().unwrap();
         }
         let zip_res = inspect::inspect(&zip_path.to_string_lossy(), 8192).unwrap();
-        assert_eq!(zip_res.mode, PreviewMode::Archive);
-        assert_eq!(zip_res.archive_total_entries, 1);
-        assert_eq!(zip_res.archive_entries[0].name, "hello.txt");
-        assert_eq!(zip_res.archive_entries[0].size, 6.0);
+        assert_eq!(zip_res.mode, PreviewMode::Binary);
+        let zip_inner =
+            archive::inspect_archive_entry(&zip_path, "hello.txt", 8192).unwrap();
+        assert_eq!(zip_inner.mode, PreviewMode::Text);
+        assert_eq!(zip_inner.content, "hi zip");
 
         // 5. Directory summary
         let dir_res = inspect::inspect(&root.to_string_lossy(), 8192).unwrap();
@@ -236,9 +241,10 @@ mod tests {
             zw.finish().unwrap();
         }
         let m3_res = inspect::inspect(&threemf.to_string_lossy(), 8192).unwrap();
-        assert_eq!(m3_res.mode, PreviewMode::Archive);
-        assert_eq!(m3_res.archive_total_entries, 2);
-        assert!(m3_res.file_url.starts_with("file:///"));
+        assert_eq!(m3_res.mode, PreviewMode::Binary);
+        assert!(archive::extract_3mf_thumbnail(&threemf)
+            .unwrap()
+            .starts_with("file:///"));
 
         let entry_xml =
             archive::inspect_archive_entry(&threemf, "3D/3dmodel.model", 8192).unwrap();
@@ -306,5 +312,74 @@ mod tests {
             .flat_map(|t| [t.a[0], t.b[0], t.c[0]])
             .fold(f32::NEG_INFINITY, f32::max);
         assert!(max_x > 90.0);
+    }
+
+    #[test]
+    fn inspects_7z_entries_and_3mf_summary() {
+        let root = make_temp_dir("inspect_7z_3mf");
+
+        // 1. Create a 7z archive and test inline preview + temp extraction
+        let stage = root.join("stage7z");
+        fs::create_dir_all(stage.join("sub")).unwrap();
+        fs::write(stage.join("sub").join("note.md"), "# Inside 7z\nHello").unwrap();
+
+        let sz_path = root.join("bundle.7z");
+        let mut writer = sevenz_rust::SevenZWriter::create(&sz_path).unwrap();
+        let entry = sevenz_rust::SevenZArchiveEntry::from_path(
+            stage.join("sub").join("note.md"),
+            "sub/note.md".to_owned(),
+        );
+        let file = fs::File::open(stage.join("sub").join("note.md")).unwrap();
+        writer.push_archive_entry(entry, Some(file)).unwrap();
+        writer.finish().unwrap();
+
+        let md_res = archive::inspect_archive_entry(&sz_path, "sub/note.md", 8192).unwrap();
+        assert_eq!(md_res.mode, PreviewMode::Markdown);
+        assert!(md_res.content.contains("# Inside 7z"));
+
+        let temp_extracted = archive::extract_entry_to_temp(&sz_path, "sub/note.md").unwrap();
+        assert!(Path::new(&temp_extracted).is_file());
+        assert_eq!(fs::read_to_string(&temp_extracted).unwrap(), "# Inside 7z\nHello");
+
+        // 2. Create a .3mf package and inspect summary metadata + thumbnail + counts
+        let threemf = root.join("print.3mf");
+        {
+            let file = fs::File::create(&threemf).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("3D/3dmodel.model", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?>
+<model unit="millimeter">
+  <metadata name="Title">Calibration Cube</metadata>
+  <metadata name="Designer">Ada</metadata>
+  <metadata name="Application">BambuStudio-01.09</metadata>
+  <resources/>
+</model>"#,
+            )
+            .unwrap();
+            zw.start_file("Metadata/plate_1.png", opts).unwrap();
+            zw.write_all(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+            zw.start_file("Metadata/plate_1.gcode", opts).unwrap();
+            zw.write_all(b"G28\nG1 X10 Y10\n").unwrap();
+            zw.start_file("Metadata/slice_info.config", opts).unwrap();
+            zw.write_all(b"header=1").unwrap();
+            zw.finish().unwrap();
+        }
+
+        let summary = archive::inspect_3mf_summary(&threemf).unwrap();
+        assert_eq!(summary.title, "Calibration Cube");
+        assert_eq!(summary.designer, "Ada");
+        assert_eq!(summary.application, "BambuStudio-01.09");
+        assert!(summary.thumbnail_url.starts_with("file:///"));
+        assert_eq!(summary.model_count, 1);
+        assert_eq!(summary.gcode_count, 1);
+        assert_eq!(summary.image_count, 1);
+        assert_eq!(summary.total_entries, 4);
+        assert!(summary.has_models_dir);
+        assert!(summary.has_metadata_dir);
+        assert!(summary.total_uncompressed_bytes > 0.0);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

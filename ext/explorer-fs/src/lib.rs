@@ -81,6 +81,11 @@ impl FileSystem {
         ops::create_file(&parent, &name)
     }
 
+    /// Writes UTF-8 text content to `path`, creating or overwriting the file.
+    pub fn write_text_file(path: String, content: String) -> Result<(), String> {
+        ops::write_text_file(&path, &content)
+    }
+
     /// Renames `path` to `new_name` in the same parent directory, returning the new path.
     pub fn rename_entry(path: String, new_name: String) -> Result<String, String> {
         ops::rename_entry(&path, &new_name)
@@ -240,6 +245,20 @@ impl FileSystem {
     /// Cancels and releases all active background archive jobs.
     pub fn cancel_all_archive_jobs() {
         archive::cancel_all_archive_jobs();
+    }
+
+    /// Lists direct virtual folders and files inside `.zip`, `.7z`, or `.3mf` at `inner_dir`.
+    pub async fn list_archive_dir(archive_path: String, inner_dir: String) -> Result<DirListing, String> {
+        archive::list_archive_dir(&archive_path, &inner_dir)
+    }
+
+    /// Extracts specific inner file or folder paths from `.zip`, `.7z`, or `.3mf` into `dest_dir`.
+    pub async fn extract_archive_entries(
+        archive_path: String,
+        entry_paths: Vec<String>,
+        dest_dir: String,
+    ) -> Result<Vec<String>, String> {
+        archive::extract_archive_entries(&archive_path, &entry_paths, &dest_dir)
     }
 
     /// Inspects detailed properties (including recursive size/counts for folders).
@@ -1003,6 +1022,93 @@ mod tests {
         }
         FileSystem::release_folder_size_job(cancel_id);
         assert!(FileSystem::poll_folder_size_job(cancel_id).is_none());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn lists_archive_virtual_dirs_and_extracts_selected_entries() {
+        let root = make_temp_dir("archive_vfs");
+        let src_dir = root.join("src");
+        let dir_3d = src_dir.join("3D");
+        let dir_meta = src_dir.join("Metadata");
+        fs::create_dir_all(&dir_3d).unwrap();
+        fs::create_dir_all(&dir_meta).unwrap();
+
+        fs::write(dir_3d.join("3dmodel.model"), "<model><metadata name=\"Title\">Bench</metadata></model>").unwrap();
+        fs::write(dir_meta.join("plate_1.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        fs::write(dir_meta.join("slice_info.config"), "printer=Bambu").unwrap();
+        fs::write(src_dir.join("readme.txt"), "root note").unwrap();
+
+        let sources = vec![
+            dir_3d.to_string_lossy().into_owned(),
+            dir_meta.to_string_lossy().into_owned(),
+            src_dir.join("readme.txt").to_string_lossy().into_owned(),
+        ];
+
+        for (fmt, name, is_3mf) in [
+            (ArchiveFormat::Zip, "pack", false),
+            (ArchiveFormat::SevenZ, "pack7", false),
+            (ArchiveFormat::Zip, "model", true),
+        ] {
+            let mut archive_path = archive::compress_entries(
+                &sources,
+                &root.to_string_lossy(),
+                fmt,
+                Some(name),
+            )
+            .unwrap();
+            if is_3mf {
+                let renamed = root.join("model.3mf");
+                fs::rename(&archive_path, &renamed).unwrap();
+                archive_path = renamed.to_string_lossy().into_owned();
+                assert!(archive::is_supported_archive(&archive_path));
+            }
+
+            let root_list = archive::list_archive_dir(&archive_path, "").unwrap();
+            let root_names: Vec<&str> = root_list.entries.iter().map(|e| e.name.as_str()).collect();
+            assert_eq!(root_names, vec!["3D", "Metadata", "readme.txt"]);
+            assert!(root_list.entries[0].is_dir);
+            assert!(!root_list.entries[2].is_dir);
+
+            let meta_list = archive::list_archive_dir(&archive_path, "Metadata").unwrap();
+            let meta_names: Vec<&str> = meta_list.entries.iter().map(|e| e.name.as_str()).collect();
+            assert_eq!(meta_names, vec!["plate_1.png", "slice_info.config"]);
+
+            // Selective extraction of a single nested file
+            let single_out = root.join(format!("out_single_{name}_{is_3mf}"));
+            fs::create_dir_all(&single_out).unwrap();
+            let created = archive::extract_archive_entries(
+                &archive_path,
+                &["Metadata/slice_info.config".to_owned()],
+                &single_out.to_string_lossy(),
+            )
+            .unwrap();
+            assert_eq!(created.len(), 1);
+            assert_eq!(
+                fs::read_to_string(single_out.join("slice_info.config")).unwrap(),
+                "printer=Bambu"
+            );
+
+            // Selective extraction of a subfolder
+            let dir_out = root.join(format!("out_dir_{name}_{is_3mf}"));
+            fs::create_dir_all(&dir_out).unwrap();
+            let created_dirs = archive::extract_archive_entries(
+                &archive_path,
+                &["3D".to_owned()],
+                &dir_out.to_string_lossy(),
+            )
+            .unwrap();
+            assert_eq!(created_dirs.len(), 1);
+            assert!(dir_out.join("3D").join("3dmodel.model").is_file());
+
+            if is_3mf {
+                let full_out = root.join("out_full_3mf");
+                fs::create_dir_all(&full_out).unwrap();
+                archive::extract_archive(&archive_path, &full_out.to_string_lossy(), true).unwrap();
+                assert!(full_out.join("model").join("3D").join("3dmodel.model").is_file());
+            }
+        }
 
         fs::remove_dir_all(&root).unwrap();
     }

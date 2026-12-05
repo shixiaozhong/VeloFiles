@@ -1,6 +1,7 @@
 import { Image, resource, Scroll, signal, Text, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview } from "file-preview";
+import { OsShell } from "os-shell";
 import {
   folderTitleFromPath,
   formatBytes,
@@ -14,9 +15,13 @@ import { Model3dViewer } from "./Model3dViewer";
 import {
   activeDialog,
   currentPath,
+  isArchiveView,
+  isBrowsableArchivePath,
   launcherOpen,
+  openArchiveInExplorer,
   openEntry,
   openQuickLook,
+  parseArchiveViewPath,
   primarySelectedEntry,
   propertiesEntry,
   quickLookEntry,
@@ -58,7 +63,7 @@ export function DetailsPane() {
   const textPreview = resource(
     () => {
       const entry = primarySelectedEntry();
-      if (!entry || entry.isDir || entry.size === 0) return undefined;
+      if (!entry || entry.isDir || entry.size === 0 || isArchiveView(entry.path)) return undefined;
       const ext = entry.extension.toLowerCase();
       if (
         entry.kind === "image" ||
@@ -80,17 +85,32 @@ export function DetailsPane() {
   const embeddedThumb = resource(
     () => {
       const entry = primarySelectedEntry();
-      if (!entry || entry.isDir) return undefined;
+      if (!entry || entry.isDir || isArchiveView(entry.path)) return undefined;
       if (entry.extension.toLowerCase() === "3mf") return entry.path;
       return undefined;
     },
     async (path) => FilePreview.thumbnailUrl(path),
   );
 
+  const archiveImageUrl = resource(
+    () => {
+      const entry = primarySelectedEntry();
+      if (!entry || entry.isDir || !isArchiveView(entry.path) || !isPreviewableImage(entry)) {
+        return undefined;
+      }
+      const parsed = parseArchiveViewPath(entry.path);
+      return parsed && parsed.innerPath ? parsed : undefined;
+    },
+    async (req) => {
+      const res = await FilePreview.inspectArchiveEntry(req.archivePath, req.innerPath, 1024);
+      return res.fileUrl;
+    },
+  );
+
   const model3dRes = resource(
     () => {
       const entry = primarySelectedEntry();
-      if (!entry || !is3dModelEntry(entry)) return undefined;
+      if (!entry || isArchiveView(entry.path) || !is3dModelEntry(entry)) return undefined;
       return entry.path;
     },
     async (path) => FilePreview.inspect(path, 1024),
@@ -107,6 +127,9 @@ export function DetailsPane() {
     );
 
   const previewImageSrc = (entry: FileEntry) => {
+    if (isArchiveView(entry.path)) {
+      return isPreviewableImage(entry) ? (archiveImageUrl() ?? "") : "";
+    }
     if (isPreviewableImage(entry)) return pathToFileUrl(entry.path);
     if (!entry.isDir && entry.extension.toLowerCase() === "3mf") {
       return embeddedThumb() ?? "";
@@ -222,22 +245,46 @@ export function DetailsPane() {
               </View>
 
               <View class="flex-row gap-2">
-                <Button
-                  label="Quick Look"
-                  icon="eye"
-                  variant="outline"
-                  size="sm"
-                  class="flex-1"
-                  onPress={() => openQuickLook(entry())}
-                />
-                <Button
-                  label="Open"
-                  icon={entry().isDir ? "folder" : "external-link"}
-                  variant="secondary"
-                  size="sm"
-                  class="flex-1"
-                  onPress={() => openEntry(entry())}
-                />
+                <If
+                  when={!entry().isDir && isBrowsableArchivePath(entry().path)}
+                  else={
+                    <>
+                      <Button
+                        label="Quick Look"
+                        icon="eye"
+                        variant="outline"
+                        size="sm"
+                        class="flex-1"
+                        onPress={() => openQuickLook(entry())}
+                      />
+                      <Button
+                        label="Open"
+                        icon={entry().isDir ? "folder" : "external-link"}
+                        variant="secondary"
+                        size="sm"
+                        class="flex-1"
+                        onPress={() => openEntry(entry())}
+                      />
+                    </>
+                  }
+                >
+                  <Button
+                    label="Browse"
+                    icon="folder-open"
+                    variant="outline"
+                    size="sm"
+                    class="flex-1"
+                    onPress={() => openArchiveInExplorer(entry().path)}
+                  />
+                  <Button
+                    label="Open in app"
+                    icon="external-link"
+                    variant="secondary"
+                    size="sm"
+                    class="flex-1"
+                    onPress={() => OsShell.openExternal(entry().path)}
+                  />
+                </If>
               </View>
 
               <Separator />

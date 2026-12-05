@@ -1,7 +1,8 @@
 import type { ListRef, PressEvent, ViewRef } from "nsh";
-import { cleanup, computed, effect, Image, List, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Image, List, resource, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
+import { FilePreview } from "file-preview";
 import { OsShell } from "os-shell";
 import {
   folderTitleFromPath,
@@ -14,6 +15,7 @@ import {
 } from "../format";
 import {
   activePane,
+  archiveViewPath,
   autoCalculateFolderSizes,
   calculateCurrentFolderSizes,
   calculateFolderSizes,
@@ -34,6 +36,8 @@ import {
   dualPaneEnabled,
   editingPath,
   extractArchiveEntry,
+  extractCurrentArchiveAll,
+  extractSelectedArchiveItems,
   fileTagsEnabled,
   finishFileDrag,
   focusPaneSeq,
@@ -41,6 +45,9 @@ import {
   hasPasteableFiles,
   hasTag,
   importDroppedFiles,
+  is3mfPath,
+  isArchiveView,
+  isBrowsableArchivePath,
   isDropTargetHovered,
   isFavorite,
   isFolderSizeCalculating,
@@ -52,6 +59,8 @@ import {
   keyboardZone,
   moveToOtherPane,
   navigate,
+  openArchiveInExplorer,
+  openArchiveInnerEntry,
   openBatchRenameDialog,
   openCompressDialog,
   openDiskTree,
@@ -67,6 +76,7 @@ import {
   paneListingState,
   paneState,
   paneVisibleEntries,
+  parseArchiveViewPath,
   pasteHere,
   redoLabel,
   redoLastAction,
@@ -100,6 +110,7 @@ import { FileColumnsView } from "./FileColumnsView";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { HomeView } from "./HomeView";
 import {
+  Badge,
   Button,
   ContextMenu,
   EmptyState,
@@ -157,9 +168,9 @@ function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) {
   }
 
   const now = Date.now();
+  const sameItem = lastPress.pane === pane && lastPress.path === entry.path;
   const isDoubleClick =
-    (e?.clickCount ?? 0) >= 2 ||
-    (lastPress.pane === pane && lastPress.path === entry.path && now - lastPress.at < 420);
+    sameItem && ((e?.clickCount ?? 0) >= 2 || now - lastPress.at < 420);
 
   if (isDoubleClick) {
     lastPress = { pane: "", path: "", at: 0 };
@@ -194,11 +205,32 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
   };
   return (
     <>
-      <MenuItem
-        label={props.entry().isDir ? "Open" : "Open with default app"}
-        icon={props.entry().isDir ? "folder" : "external-link"}
-        onSelect={() => openEntry(props.entry(), props.pane)}
-      />
+      <If
+        when={!props.entry().isDir && isBrowsableArchivePath(props.entry().path)}
+        else={
+          <MenuItem
+            label={props.entry().isDir ? "Open" : "Open with default app"}
+            icon={props.entry().isDir ? "folder" : "external-link"}
+            onSelect={() => openEntry(props.entry(), props.pane)}
+          />
+        }
+      >
+        <MenuItem
+          label={is3mfPath(props.entry().path) ? "Browse 3MF contents" : "Browse archive"}
+          icon="folder-open"
+          onSelect={() => openArchiveInExplorer(props.entry().path, false, props.pane)}
+        />
+        <MenuItem
+          label="Browse in new tab"
+          icon="plus"
+          onSelect={() => openArchiveInExplorer(props.entry().path, true, props.pane)}
+        />
+        <MenuItem
+          label="Open with default app"
+          icon="external-link"
+          onSelect={() => OsShell.openExternal(props.entry().path)}
+        />
+      </If>
       <If when={!props.entry().isDir}>
         <MenuItem
           label="Open with…"
@@ -206,12 +238,14 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
           onSelect={() => OsShell.openWithDialog(props.entry().path)}
         />
       </If>
-      <MenuItem
-        label="Quick Look"
-        icon="eye"
-        shortcut="Space"
-        onSelect={() => openQuickLook(props.entry())}
-      />
+      <If when={props.entry().isDir || !isBrowsableArchivePath(props.entry().path)}>
+        <MenuItem
+          label="Quick Look"
+          icon="eye"
+          shortcut="Space"
+          onSelect={() => openQuickLook(props.entry())}
+        />
+      </If>
       <MenuSeparator />
       <MenuItem
         label="Open in Terminal"
@@ -443,6 +477,217 @@ function FolderBlankContextMenuItems(props: { pane: PaneId }) {
       <MenuSeparator />
       <MenuItem label="Refresh" icon="refresh-cw" shortcut="F5" onSelect={refresh} />
     </>
+  );
+}
+
+function ArchiveEntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) {
+  const multiPaths = () => {
+    const selected = paneState(props.pane).selectedPaths;
+    if (selected.length > 1 && selected.includes(props.entry().path)) {
+      return selected;
+    }
+    return [props.entry().path];
+  };
+  const countSuffix = () => {
+    const n = multiPaths().length;
+    return n > 1 ? ` (${n} items)` : "";
+  };
+  const otherRealPaneDir = () => {
+    if (!dualPaneEnabled()) return null;
+    const other: PaneId = props.pane === "left" ? "right" : "left";
+    const p = paneState(other).path;
+    return p && !isNonDirectoryPath(p) ? p : null;
+  };
+  return (
+    <>
+      <If
+        when={props.entry().isDir}
+        else={
+          <>
+            <MenuItem
+              label="Quick Look"
+              icon="eye"
+              shortcut="Space"
+              onSelect={() => openQuickLook(props.entry())}
+            />
+            <MenuItem
+              label="Open externally"
+              icon="external-link"
+              onSelect={() => {
+                const parsed = parseArchiveViewPath(props.entry().path);
+                if (parsed && parsed.innerPath) {
+                  void openArchiveInnerEntry(parsed.archivePath, parsed.innerPath);
+                }
+              }}
+            />
+          </>
+        }
+      >
+        <MenuItem
+          label="Open"
+          icon="folder"
+          onSelect={() => openEntry(props.entry(), props.pane)}
+        />
+      </If>
+      <MenuSeparator />
+      <MenuItem
+        label={`Extract to host folder${countSuffix()}`}
+        icon="folder-plus"
+        onSelect={() => void extractSelectedArchiveItems(multiPaths(), undefined, props.pane)}
+      />
+      <If when={otherRealPaneDir()}>
+        {(dest) => (
+          <MenuItem
+            label={`Extract to other pane${countSuffix()}`}
+            icon="arrow-right"
+            onSelect={() => void extractSelectedArchiveItems(multiPaths(), dest(), props.pane)}
+          />
+        )}
+      </If>
+    </>
+  );
+}
+
+function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
+  const info = () => parseArchiveViewPath(props.path);
+  const archivePath = () => info()?.archivePath ?? "";
+  const innerPath = () => info()?.innerPath ?? "";
+  const isThreeMf = () => is3mfPath(archivePath());
+
+  const threeMfRes = resource(
+    () => (isThreeMf() && archivePath() ? archivePath() : undefined),
+    async (p) => FilePreview.inspect3mfSummary(p),
+  );
+
+  return (
+    <If when={info()}>
+      <If
+        when={isThreeMf()}
+        else={
+          <View
+            testID="archive-view-banner"
+            class="flex-row items-center justify-between gap-3 border-b border-border bg-background/60 px-3 py-2"
+          >
+            <View class="flex-1 min-w-0 flex-row items-center gap-2">
+              <Icon name="file-archive" size={16} tone="archive" />
+              <View class="flex-1 min-w-0">
+                <Text class="truncate text-xs font-semibold text-foreground">
+                  {folderTitleFromPath(archivePath())}
+                </Text>
+                <Text class="truncate text-xs text-muted-foreground">
+                  {innerPath() ? `/${innerPath()}` : "Archive root (read-only virtual folder)"}
+                </Text>
+              </View>
+            </View>
+            <View class="flex-row items-center gap-1.5">
+              <Button
+                label="Extract all"
+                icon="folder-plus"
+                variant="outline"
+                size="xs"
+                onPress={() => void extractCurrentArchiveAll(props.pane)}
+              />
+              <Button
+                label="Exit"
+                icon="arrow-up"
+                variant="ghost"
+                size="xs"
+                onPress={() => {
+                  const parent = FileSystem.parentDir(archivePath());
+                  if (parent) navigate(parent, props.pane);
+                }}
+              />
+            </View>
+          </View>
+        }
+      >
+        <View
+          testID="threemf-archive-banner"
+          class="flex-row items-center justify-between gap-3 border-b border-border bg-background/70 px-3 py-2.5"
+        >
+          <View class="flex-1 min-w-0 flex-row items-center gap-3">
+            <If
+              when={threeMfRes()?.thumbnailUrl}
+              else={
+                <View class="size-12 shrink-0 items-center justify-center rounded-(--radius) border border-border bg-card">
+                  <Icon name="file-archive" size={22} tone="archive" />
+                </View>
+              }
+            >
+              {(thumbUrl) => (
+                <View class="size-12 shrink-0 items-center justify-center overflow-hidden rounded-(--radius) border border-border bg-card p-0.5">
+                  <Image src={thumbUrl()} class="size-full object-contain" />
+                </View>
+              )}
+            </If>
+            <View class="flex-1 min-w-0 gap-1">
+              <View class="flex-row items-center gap-2">
+                <Text class="truncate text-sm font-semibold text-foreground">
+                  {threeMfRes()?.title || folderTitleFromPath(archivePath())}
+                </Text>
+                <Badge label={threeMfRes()?.application || "3MF Package"} />
+                <If when={threeMfRes()?.designer}>
+                  {(designer) => (
+                    <Text class="truncate text-xs text-muted-foreground">
+                      by {designer()}
+                    </Text>
+                  )}
+                </If>
+              </View>
+              <Text class="truncate text-xs text-muted-foreground tabular-nums">
+                {threeMfRes()
+                  ? `${threeMfRes()!.modelCount} models · ${threeMfRes()!.gcodeCount} gcode · ${threeMfRes()!.imageCount} images · ${formatBytes(threeMfRes()!.totalUncompressedBytes)} uncompressed`
+                  : "Inspecting 3MF container…"}
+              </Text>
+            </View>
+          </View>
+
+          <View class="shrink-0 flex-row items-center gap-1.5">
+            <If when={innerPath().length > 0}>
+              <Button
+                label="Root"
+                variant="outline"
+                size="xs"
+                onPress={() => navigate(archiveViewPath(archivePath()), props.pane)}
+              />
+            </If>
+            <If when={threeMfRes()?.hasModelsDir}>
+              <Button
+                label="3D"
+                icon="folder"
+                variant={innerPath().toLowerCase() === "3d" ? "secondary" : "outline"}
+                size="xs"
+                testID="threemf-jump-3d"
+                onPress={() => navigate(archiveViewPath(archivePath(), "3D"), props.pane)}
+              />
+            </If>
+            <If when={threeMfRes()?.hasMetadataDir}>
+              <Button
+                label="Metadata"
+                icon="folder"
+                variant={innerPath().toLowerCase() === "metadata" ? "secondary" : "outline"}
+                size="xs"
+                testID="threemf-jump-metadata"
+                onPress={() => navigate(archiveViewPath(archivePath(), "Metadata"), props.pane)}
+              />
+            </If>
+            <Button
+              label="Open in app"
+              icon="external-link"
+              variant="outline"
+              size="xs"
+              onPress={() => OsShell.openExternal(archivePath())}
+            />
+            <Button
+              label="Open with…"
+              variant="ghost"
+              size="xs"
+              onPress={() => OsShell.openWithDialog(archivePath())}
+            />
+          </View>
+        </View>
+      </If>
+    </If>
   );
 }
 
@@ -702,6 +947,10 @@ export function FileListView(props: { pane?: PaneId }) {
       <If
         when={isHomeView(state().path)}
         else={
+          <>
+          <If when={isArchiveView(state().path)}>
+            <ArchiveHeaderBanner path={state().path} pane={pane()} />
+          </If>
           <If
             when={paneListingError(pane())}
         else={
@@ -803,6 +1052,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                         <If
                                           when={
                                             isPreviewableImage(entry()) &&
+                                            !isArchiveView(entry().path) &&
                                             !failedThumbnails()[entry().path]
                                           }
                                           else={
@@ -830,7 +1080,12 @@ export function FileListView(props: { pane?: PaneId }) {
                                       </View>
                                     }
                                   >
-                                    <EntryContextMenuItems pane={pane()} entry={entry} />
+                                    <If
+                                      when={isArchiveView(state().path)}
+                                      else={<EntryContextMenuItems pane={pane()} entry={entry} />}
+                                    >
+                                      <ArchiveEntryContextMenuItems pane={pane()} entry={entry} />
+                                    </If>
                                   </ContextMenu>
                                 </View>
                                 );
@@ -965,7 +1220,12 @@ export function FileListView(props: { pane?: PaneId }) {
                               </View>
                             }
                           >
-                            <EntryContextMenuItems pane={pane()} entry={entry} />
+                            <If
+                              when={isArchiveView(state().path)}
+                              else={<EntryContextMenuItems pane={pane()} entry={entry} />}
+                            >
+                              <ArchiveEntryContextMenuItems pane={pane()} entry={entry} />
+                            </If>
                           </ContextMenu>
                           );
                         }}
@@ -1056,13 +1316,14 @@ export function FileListView(props: { pane?: PaneId }) {
           />
         )}
           </If>
+          </>
         }
       >
         <HomeView pane={pane()} />
       </If>
 
       {/* External OS file drop target highlight */}
-      <If when={externalDropActive() && !isVirtualView(state().path)}>
+      <If when={externalDropActive() && !isNonDirectoryPath(state().path)}>
         <View
           style={{ pointerEvents: "none" }}
           class="absolute inset-2 z-20 items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10"

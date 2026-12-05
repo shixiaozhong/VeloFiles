@@ -223,6 +223,10 @@ pub fn create_file(parent: &str, name: &str) -> Result<String, String> {
     Ok(target.to_string_lossy().into_owned())
 }
 
+pub fn write_text_file(path: &str, content: &str) -> Result<(), String> {
+    fs::write(path, content.as_bytes()).map_err(|e| format!("Could not write \"{path}\": {e}"))
+}
+
 pub fn rename_entry(path: &str, new_name: &str) -> Result<String, String> {
     let trimmed = new_name.trim();
     validate_entry_name(trimmed)?;

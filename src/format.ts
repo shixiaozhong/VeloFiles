@@ -87,6 +87,9 @@ export function fileIconForEntry(entry: FileEntry): { name: IconName; tone: Icon
   if (ext === "lock" || lowerName.endsWith("-lock.json") || lowerName.endsWith("-lock.yaml")) {
     return { name: "file-lock", tone: "muted" };
   }
+  if (ext === "3mf") {
+    return { name: "file-archive", tone: "archive" };
+  }
   switch (ext) {
     case "json":
     case "jsonc":

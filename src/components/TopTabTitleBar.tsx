@@ -6,6 +6,7 @@ import {
   closeTab,
   duplicateTab,
   HOME_VIEW_PATH,
+  isArchiveView,
   isDiskTreeView,
   isDropTargetHovered,
   isHomeView,
@@ -60,6 +61,7 @@ export function TopTabTitleBar() {
               const onSettings = () => isSettingsView(activePath());
               const onTrash = () => isTrashView(activePath());
               const onDiskTree = () => isDiskTreeView(activePath());
+              const onArchive = () => isArchiveView(activePath());
               const dropId = `tab:${tab().id}`;
               cleanup(() => unregisterDropTarget(dropId));
               const dropHovered = () => isDropTargetHovered(dropId);
@@ -102,18 +104,22 @@ export function TopTabTitleBar() {
                                 ? "trash-2"
                                 : onDiskTree()
                                   ? "chart-pie"
-                                  : tab().dualPane
-                                    ? "columns-2"
-                                    : onHome()
-                                      ? "home"
-                                      : "folder"
+                                  : onArchive()
+                                    ? "file-archive"
+                                    : tab().dualPane
+                                      ? "columns-2"
+                                      : onHome()
+                                        ? "home"
+                                        : "folder"
                           }
                           size={14}
                           tone={
                             isActive()
-                              ? onHome() || onSettings() || onTrash() || onDiskTree()
-                                ? "primary"
-                                : "folder"
+                              ? onArchive()
+                                ? "archive"
+                                : onHome() || onSettings() || onTrash() || onDiskTree()
+                                  ? "primary"
+                                  : "folder"
                               : "muted"
                           }
                         />

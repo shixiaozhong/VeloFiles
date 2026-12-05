@@ -12,7 +12,13 @@ import {
   type TransferPlanItem,
 } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { FilePreview } from "file-preview";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
+import {
+  archiveViewPath,
+  isBrowsableArchivePath,
+  parseArchiveViewPath,
+} from "../archivePath";
 import { isFavorite, toggleFavorite } from "./prefs";
 import { calculateFolderSizes, cleanupFolderSizeJobs } from "./folderSizes";
 import { migrateMovedTags } from "./tags";
@@ -22,6 +28,7 @@ import {
   bumpTrashVersion,
   clearAllDiskTreeSessions,
   clearSelection,
+  currentPath,
   dualPaneEnabled,
   isNonDirectoryPath,
   isVirtualView,
@@ -413,9 +420,13 @@ export function closeProperties() {
   _propertiesEntry.set(null);
 }
 
+function isQuickLookDisabled(entry: FileEntry): boolean {
+  return !entry.isDir && isBrowsableArchivePath(entry.path);
+}
+
 export function openQuickLook(entry?: FileEntry) {
   const target = entry ?? primarySelectedEntry();
-  if (!target) return;
+  if (!target || isQuickLookDisabled(target)) return;
   _quickLookEntry.set(target);
 }
 
@@ -438,11 +449,17 @@ export function stepQuickLook(delta: -1 | 1) {
   if (list.length <= 1) return;
   const idx = list.findIndex((e) => e.path === current.path);
   if (idx === -1) return;
-  const next = list[(idx + delta + list.length) % list.length];
-  batch(() => {
-    _quickLookEntry.set(next);
-    selectOnly(next.path);
-  });
+  for (let step = 1; step <= list.length; step++) {
+    const candidate = list[((idx + delta * step) % list.length + list.length) % list.length];
+    if (!isQuickLookDisabled(candidate)) {
+      if (candidate.path === current.path) return;
+      batch(() => {
+        _quickLookEntry.set(candidate);
+        selectOnly(candidate.path);
+      });
+      return;
+    }
+  }
 }
 
 export function dismissNotice() {
@@ -496,15 +513,47 @@ export function closeDialog() {
   _dialog.set(null);
 }
 
+/** Extracts a single inner archive entry to temp and opens it with the default OS app. */
+export async function openArchiveInnerEntry(archivePath: string, innerPath: string) {
+  if (!archivePath || !innerPath) return;
+  showNotice(`Opening “${folderTitleFromPath(innerPath)}”…`);
+  try {
+    const tempFile = await FilePreview.extractEntryToTemp(archivePath, innerPath);
+    OsShell.openExternal(tempFile);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+/** Opens an archive file (`.zip`, `.7z`, `.3mf`) as a browsable virtual folder. */
+export function openArchiveInExplorer(archivePath: string, newTab = false, targetPane?: PaneId) {
+  if (!archivePath || !isBrowsableArchivePath(archivePath)) return;
+  const viewPath = archiveViewPath(archivePath);
+  if (newTab) {
+    openNewTab(viewPath);
+  } else {
+    navigate(viewPath, targetPane);
+  }
+}
+
 export function openEntry(entry: FileEntry, targetPane?: PaneId) {
   if (entry.isDir) {
     navigate(entry.path, targetPane);
-  } else {
-    try {
-      OsShell.openExternal(entry.path);
-    } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err), true);
-    }
+    return;
+  }
+  const inner = parseArchiveViewPath(entry.path);
+  if (inner && inner.innerPath) {
+    void openArchiveInnerEntry(inner.archivePath, inner.innerPath);
+    return;
+  }
+  if (isBrowsableArchivePath(entry.path)) {
+    navigate(archiveViewPath(entry.path), targetPane);
+    return;
+  }
+  try {
+    OsShell.openExternal(entry.path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
   }
 }
 
@@ -1175,6 +1224,7 @@ export async function extractArchiveEntry(
   entry: FileEntry,
   intoSubfolder: boolean,
   pane?: PaneId,
+  overrideDestDir?: string,
 ) {
   const p = pane ?? activePane();
   if (_conflictPrompt()) {
@@ -1186,7 +1236,14 @@ export async function extractArchiveEntry(
     return;
   }
 
-  const destDir = paneState(p).path;
+  const panePath = paneState(p).path;
+  const fallbackParent = FileSystem.parentDir(entry.path) ?? "";
+  const destDir =
+    overrideDestDir ?? (isNonDirectoryPath(panePath) ? fallbackParent : panePath);
+  if (!destDir) {
+    showNotice("Could not determine destination folder for extraction", true);
+    return;
+  }
   let jobId = 0;
   try {
     jobId = FileSystem.startExtractJob(entry.path, destDir, intoSubfolder);
@@ -1288,6 +1345,92 @@ export async function revealPathInExplorer(targetPath: string) {
 /** Cancels and releases all DiskTree background scans on app exit. */
 export function cleanupDiskTreeScans() {
   clearAllDiskTreeSessions();
+}
+
+/** Extracts selected files or folders from the currently opened virtual archive view. */
+export async function extractSelectedArchiveItems(
+  overridePaths?: string[],
+  targetDestDir?: string,
+  pane?: PaneId,
+) {
+  const p = pane ?? activePane();
+  const state = paneState(p);
+  const currentArchive = parseArchiveViewPath(state.path);
+  if (!currentArchive) return;
+
+  const selected = overridePaths ?? state.selectedPaths;
+  if (selected.length === 0) {
+    showNotice("Select one or more items inside the archive to extract");
+    return;
+  }
+
+  const innerTargets: string[] = [];
+  for (const raw of selected) {
+    const parsed = parseArchiveViewPath(raw);
+    if (parsed && parsed.innerPath) {
+      innerTargets.push(parsed.innerPath);
+    }
+  }
+  if (innerTargets.length === 0) return;
+
+  const destDir =
+    targetDestDir ?? FileSystem.parentDir(currentArchive.archivePath) ?? "";
+  if (!destDir || isNonDirectoryPath(destDir)) {
+    showNotice("Could not determine a destination folder", true);
+    return;
+  }
+
+  showNotice(
+    innerTargets.length === 1
+      ? `Extracting “${folderTitleFromPath(innerTargets[0])}”…`
+      : `Extracting ${innerTargets.length} items…`,
+  );
+  beginBackgroundTask();
+  let failed = false;
+  try {
+    const extracted = await FileSystem.extractArchiveEntries(
+      currentArchive.archivePath,
+      innerTargets,
+      destDir,
+    );
+    bumpRefreshTick();
+    showNotice(
+      extracted.length === 1
+        ? `Extracted “${folderTitleFromPath(extracted[0])}” to ${folderTitleFromPath(destDir)}`
+        : `Extracted ${extracted.length} items to ${folderTitleFromPath(destDir)}`,
+    );
+  } catch (err) {
+    failed = true;
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  } finally {
+    endBackgroundTask(failed);
+  }
+}
+
+/** Extracts the entire currently browsed archive into a subfolder beside the archive. */
+export async function extractCurrentArchiveAll(pane?: PaneId) {
+  const p = pane ?? activePane();
+  const cur = currentPath();
+  const parsed = parseArchiveViewPath(cur) ?? parseArchiveViewPath(paneState(p).path);
+  if (!parsed) return;
+  const hostParent = FileSystem.parentDir(parsed.archivePath);
+  if (!hostParent) return;
+  const name = folderTitleFromPath(parsed.archivePath);
+  await extractArchiveEntry(
+    {
+      name,
+      path: parsed.archivePath,
+      isDir: false,
+      isHidden: false,
+      size: 0,
+      modifiedMs: 0,
+      extension: name.split(".").pop()?.toLowerCase() ?? "",
+      kind: "archive",
+    },
+    true,
+    p,
+    hostParent,
+  );
 }
 
 /** Triggers recursive size calculation for all visible folders in the target or active pane. */

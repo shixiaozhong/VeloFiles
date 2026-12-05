@@ -3,6 +3,7 @@ import { cleanup, effect, keymap, Overlay, signal, Text, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import {
+  archiveViewPath,
   canGoBack,
   canGoForward,
   canGoUp,
@@ -16,6 +17,8 @@ import {
   goForward,
   goUp,
   HOME_VIEW_PATH,
+  isArchiveView,
+  isBrowsableArchivePath,
   isHomeView,
   isSettingsView,
   isTagView,
@@ -23,6 +26,7 @@ import {
   isVirtualView,
   navigate,
   openLauncher,
+  parseArchiveViewPath,
   pathSegments,
   quickSearchEnabled,
   recentPaths,
@@ -98,7 +102,7 @@ export function AddressBar(props: {
   effect(() => {
     const p = currentPath();
     if (!editingPath()) {
-      pathDraft.set(isVirtualView(p) ? "" : p);
+      pathDraft.set(isVirtualView(p) ? "" : (parseArchiveViewPath(p)?.archivePath ?? p));
     }
   });
 
@@ -170,7 +174,8 @@ export function AddressBar(props: {
 
   const startPathEdit = () => {
     clearBlurTimer();
-    pathDraft.set(isVirtualView(currentPath()) ? "" : currentPath());
+    const cur = currentPath();
+    pathDraft.set(isVirtualView(cur) ? "" : (parseArchiveViewPath(cur)?.archivePath ?? cur));
     setEditingPath(true);
     setTimeout(() => pathInput?.focus(), 0);
   };
@@ -190,7 +195,11 @@ export function AddressBar(props: {
     clearBlurTimer();
     const idx = selectedIdx();
     const list = suggestions();
-    const picked = idx >= 0 && idx < list.length ? list[idx].path : pathDraft().trim();
+    const rawPicked = idx >= 0 && idx < list.length ? list[idx].path : pathDraft().trim();
+    const picked =
+      rawPicked && !isArchiveView(rawPicked) && isBrowsableArchivePath(rawPicked)
+        ? archiveViewPath(rawPicked)
+        : rawPicked;
     setEditingPath(false);
     if (picked && picked !== currentPath()) {
       navigate(picked);

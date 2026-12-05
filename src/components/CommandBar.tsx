@@ -1,5 +1,7 @@
 import { View } from "nsh";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
+import { FileSystem } from "explorer-fs";
+import { OsShell } from "os-shell";
 import {
   calculateCurrentFolderSizes,
   canRedo,
@@ -10,15 +12,21 @@ import {
   currentPath,
   cutSelected,
   diskTreeEnabled,
+  extractCurrentArchiveAll,
+  extractSelectedArchiveItems,
   fileTagsEnabled,
   hasPasteableFiles,
   hasTag,
+  is3mfPath,
+  isArchiveView,
   isFavorite,
   isTagView,
+  navigate,
   openDiskTree,
   openNewFileDialog,
   openNewFolderDialog,
   openRenameDialog,
+  parseArchiveViewPath,
   pasteHere,
   redoLabel,
   redoLastAction,
@@ -50,7 +58,9 @@ import {
 /** Compact Command Bar inside the main canvas when browsing a folder. */
 export function CommandBar() {
   const hasSelection = () => selectedPaths().length > 0;
-  const hasClipboard = () => hasPasteableFiles() && !isTagView(currentPath());
+  const inArchive = () => isArchiveView(currentPath());
+  const archiveInfo = () => parseArchiveViewPath(currentPath());
+  const hasClipboard = () => hasPasteableFiles() && !isTagView(currentPath()) && !inArchive();
   const inTagView = () => isTagView(currentPath());
 
   return (
@@ -59,7 +69,11 @@ export function CommandBar() {
       class="h-9 flex-row items-center justify-between gap-2 border-b border-border bg-card px-2.5"
     >
       <View class="flex-row items-center gap-1">
-        <If when={!inTagView()}>
+        <If
+          when={inArchive()}
+          else={
+            <>
+              <If when={!inTagView()}>
           <Menu
             trigger={
               <Button
@@ -241,6 +255,54 @@ export function CommandBar() {
             onSelect={() => calculateCurrentFolderSizes(undefined, true)}
           />
         </Menu>
+            </>
+          }
+        >
+          <View class="flex-row items-center gap-1.5">
+            <Button
+              label="Exit archive"
+              icon="arrow-up"
+              variant="outline"
+              size="xs"
+              testID="archive-exit-btn"
+              onPress={() => {
+                const info = archiveInfo();
+                const parent = info ? FileSystem.parentDir(info.archivePath) : null;
+                if (parent) navigate(parent);
+              }}
+            />
+            <Button
+              label="Extract selected"
+              icon="folder-plus"
+              variant="outline"
+              size="xs"
+              disabled={!hasSelection()}
+              testID="archive-extract-selected-btn"
+              onPress={() => void extractSelectedArchiveItems()}
+            />
+            <Button
+              label="Extract all"
+              icon="file-archive"
+              variant="outline"
+              size="xs"
+              testID="archive-extract-all-btn"
+              onPress={() => void extractCurrentArchiveAll()}
+            />
+            <If when={(() => { const info = archiveInfo(); return Boolean(info && is3mfPath(info.archivePath)); })()}>
+              <Button
+                label="Open in app"
+                icon="external-link"
+                variant="outline"
+                size="xs"
+                testID="archive-open-external-btn"
+                onPress={() => {
+                  const info = archiveInfo();
+                  if (info) OsShell.openExternal(info.archivePath);
+                }}
+              />
+            </If>
+          </View>
+        </If>
       </View>
 
       <View class="flex-row items-center gap-1.5">
@@ -261,47 +323,53 @@ export function CommandBar() {
               if (on) setViewMode("grid");
             }}
           />
-          <ToggleIcon
-            icon="columns-3"
-            pressed={viewMode() === "columns"}
-            accessibilityLabel="Columns view"
-            onChange={(on) => {
-              if (on) setViewMode("columns");
-            }}
-          />
+          <If when={!inArchive()}>
+            <ToggleIcon
+              icon="columns-3"
+              pressed={viewMode() === "columns"}
+              accessibilityLabel="Columns view"
+              onChange={(on) => {
+                if (on) setViewMode("columns");
+              }}
+            />
+          </If>
         </ToggleGroup>
 
-        <If when={diskTreeEnabled()}>
-          <IconButton
-            icon="chart-pie"
-            size="xs"
-            accessibilityLabel="Analyze folder space"
-            tooltip="Analyze space (DiskTree)"
-            onPress={() => openDiskTree(currentPath())}
-          />
+        <If when={!inArchive()}>
+          <>
+            <If when={diskTreeEnabled()}>
+              <IconButton
+                icon="chart-pie"
+                size="xs"
+                accessibilityLabel="Analyze folder space"
+                tooltip="Analyze space (DiskTree)"
+                onPress={() => openDiskTree(currentPath())}
+              />
+            </If>
+
+            <IconButton
+              icon={isFavorite(currentPath()) ? "pin-off" : "pin"}
+              size="xs"
+              iconTone={isFavorite(currentPath()) ? "primary" : "muted"}
+              accessibilityLabel={
+                isFavorite(currentPath()) ? "Unpin folder from Favorites" : "Pin folder to Favorites"
+              }
+              tooltip={
+                isFavorite(currentPath()) ? "Unpin from Favorites" : "Pin current folder to Favorites"
+              }
+              selected={isFavorite(currentPath())}
+              onPress={() => toggleFavorite(currentPath())}
+            />
+
+            <IconButton
+              icon={showHidden() ? "eye" : "eye-off"}
+              size="xs"
+              accessibilityLabel={showHidden() ? "Hide hidden items" : "Show hidden items"}
+              selected={showHidden()}
+              onPress={toggleShowHidden}
+            />
+          </>
         </If>
-
-        <IconButton
-          icon={isFavorite(currentPath()) ? "pin-off" : "pin"}
-          size="xs"
-          iconTone={isFavorite(currentPath()) ? "primary" : "muted"}
-          accessibilityLabel={
-            isFavorite(currentPath()) ? "Unpin folder from Favorites" : "Pin folder to Favorites"
-          }
-          tooltip={
-            isFavorite(currentPath()) ? "Unpin from Favorites" : "Pin current folder to Favorites"
-          }
-          selected={isFavorite(currentPath())}
-          onPress={() => toggleFavorite(currentPath())}
-        />
-
-        <IconButton
-          icon={showHidden() ? "eye" : "eye-off"}
-          size="xs"
-          accessibilityLabel={showHidden() ? "Hide hidden items" : "Show hidden items"}
-          selected={showHidden()}
-          onPress={toggleShowHidden}
-        />
       </View>
     </Toolbar>
   );

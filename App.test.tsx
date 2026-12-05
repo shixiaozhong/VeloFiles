@@ -2,6 +2,15 @@ import { expect, open, test } from "nsh/test";
 import { DiskTree } from "disk-tree";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
+import {
+  archiveViewPath,
+  buildArchiveBreadcrumbs,
+  is3mfPath,
+  isArchiveView,
+  isBrowsableArchivePath,
+  parentArchiveViewPath,
+  parseArchiveViewPath,
+} from "./src/archivePath";
 import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
 import { fileUrlsToPaths, fileUrlToPath, formatBytes, sortEntries } from "./src/format";
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
@@ -1408,5 +1417,173 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root, autoRoot]);
+  }
+});
+
+test("parses virtual archive paths, parent navigation, and breadcrumbs", () => {
+  expect(isBrowsableArchivePath("F:\\models\\part.3MF")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\data.7z")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\data.rar")).toBe(false);
+  expect(is3mfPath("F:\\models\\part.3MF")).toBe(true);
+
+  const rootUri = archiveViewPath("F:\\packs\\demo.zip");
+  expect(rootUri).toBe("archive://F:\\packs\\demo.zip");
+  expect(isArchiveView(rootUri)).toBe(true);
+  expect(parseArchiveViewPath(rootUri)).toEqual({
+    archivePath: "F:\\packs\\demo.zip",
+    innerPath: "",
+  });
+
+  const subUri = archiveViewPath("F:\\packs\\demo.zip", "/src\\nested/");
+  expect(subUri).toBe("archive://F:\\packs\\demo.zip|src/nested");
+  expect(parseArchiveViewPath(subUri)).toEqual({
+    archivePath: "F:\\packs\\demo.zip",
+    innerPath: "src/nested",
+  });
+
+  expect(parentArchiveViewPath(subUri, "F:\\packs")).toBe(
+    "archive://F:\\packs\\demo.zip|src",
+  );
+  expect(parentArchiveViewPath("archive://F:\\packs\\demo.zip|src", "F:\\packs")).toBe(
+    "archive://F:\\packs\\demo.zip",
+  );
+  expect(parentArchiveViewPath(rootUri, "F:\\packs")).toBe("F:\\packs");
+
+  const crumbs = buildArchiveBreadcrumbs("F:\\packs\\demo.3mf", "Metadata/plates", [
+    { label: "F:", path: "F:\\" },
+    { label: "packs", path: "F:\\packs" },
+  ]);
+  expect(crumbs.map((c) => c.label)).toEqual(["F:", "packs", "demo.3mf", "Metadata", "plates"]);
+  expect(crumbs[2].path).toBe("archive://F:\\packs\\demo.3mf");
+  expect(crumbs[4].path).toBe("archive://F:\\packs\\demo.3mf|Metadata/plates");
+});
+
+test("browses .zip, .7z, and .3mf archives as virtual folders with Quick Look and selective extract", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "archive-browse-e2e-" + stamp);
+  const stage = FileSystem.createDir(root, "_stage");
+  try {
+    // Stage sample files & folders for .zip / .7z
+    const sub = FileSystem.createDir(stage, "docs");
+    const insideMd = FileSystem.createFile(sub, "inside.md");
+    FileSystem.writeTextFile(insideMd, "# Virtual Browse\nHello from inside archive!");
+    const topTxt = FileSystem.createFile(stage, "top.txt");
+    FileSystem.writeTextFile(topTxt, "top level archive file");
+
+    const zipOut = await FileSystem.compressEntries([sub, topTxt], root, "zip", "sample");
+    const szOut = await FileSystem.compressEntries([sub, topTxt], root, "sevenZ", "sample7");
+    expect(zipOut.endsWith("sample.zip")).toBe(true);
+    expect(szOut.endsWith("sample7.7z")).toBe(true);
+
+    // Stage a synthetic .3mf package with top-level 3D/ and Metadata/ directories
+    const stage3mf = FileSystem.createDir(root, "_stage_3mf");
+    const dir3d = FileSystem.createDir(stage3mf, "3D");
+    const dirMeta = FileSystem.createDir(stage3mf, "Metadata");
+    FileSystem.writeTextFile(
+      FileSystem.createFile(dir3d, "3dmodel.model"),
+      `<?xml version="1.0"?>
+<model unit="millimeter">
+  <metadata name="Title">Bambu Calibration</metadata>
+  <metadata name="Designer">Lovelace</metadata>
+  <metadata name="Application">BambuStudio-01.09</metadata>
+  <resources/>
+</model>`,
+    );
+    FileSystem.copyEntries([curDir + "\\assets\\icon.png"], dirMeta);
+    FileSystem.renameEntry(dirMeta + "\\icon.png", "plate_1.png");
+    FileSystem.writeTextFile(FileSystem.createFile(dirMeta, "slice_info.config"), "printer_model=X1C");
+
+    const tmpZip3mf = await FileSystem.compressEntries(
+      [dir3d, dirMeta],
+      root,
+      "zip",
+      "cal_temp",
+    );
+    const threeMfOut = FileSystem.renameEntry(tmpZip3mf, "calibration.3mf");
+    expect(threeMfOut.endsWith("calibration.3mf")).toBe(true);
+
+    FileSystem.deleteEntries([stage, stage3mf]);
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:sample.zip");
+    await app.waitFor("label:sample7.7z");
+    await app.waitFor("label:calibration.3mf");
+
+    // Quick Look is disabled for browsable archive files themselves
+    await app.press("label:sample.zip");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    expect(app.texts()).not.toContain("Quick Look");
+
+    // 1. Open sample.zip as virtual folder, enter docs/, Quick Look inside.md, extract single file
+    await app.rightClick("label:sample.zip");
+    await app.press("label:Browse archive");
+    await app.waitFor("id:archive-view-banner");
+    await app.waitFor("label:docs");
+    await app.waitFor("label:top.txt");
+
+    await app.press("label:docs");
+    await app.keyboard.press("enter");
+    await app.waitFor("label:inside.md");
+
+    await app.press("label:inside.md");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("Hello from inside archive!");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    await app.press("id:archive-extract-selected-btn");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Extracted “inside.md”")));
+    expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).toContain(
+      "inside.md",
+    );
+
+    await app.press("id:archive-exit-btn");
+    await app.waitFor("id:archive-view-banner", { state: "gone" });
+    await app.waitFor("label:sample7.7z");
+
+    // 2. Browse sample7.7z virtual directory and Quick Look inner file
+    await app.rightClick("label:sample7.7z");
+    await app.press("label:Browse archive");
+    await app.waitFor("id:archive-view-banner");
+    await app.press("label:docs");
+    await app.keyboard.press("enter");
+    await app.waitFor("label:inside.md");
+    await app.press("label:inside.md");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("Hello from inside archive!");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    await app.press("id:archive-exit-btn");
+    await app.waitFor("label:calibration.3mf");
+
+    // 3. Browse .3mf archive and verify dedicated metadata banner + Metadata/ quick jump
+    await app.rightClick("label:calibration.3mf");
+    await app.press("label:Browse 3MF contents");
+    await app.waitFor("id:threemf-archive-banner");
+    await app.waitFor("Bambu Calibration");
+    await app.waitFor("BambuStudio-01.09");
+    await app.waitFor("id:threemf-jump-3d");
+    await app.waitFor("id:threemf-jump-metadata");
+
+    await app.press("id:threemf-jump-metadata");
+    await app.waitFor("label:plate_1.png");
+    await app.waitFor("label:slice_info.config");
+
+    await app.press("label:slice_info.config");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("printer_model=X1C");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
   }
 });

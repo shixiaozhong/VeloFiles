@@ -55,6 +55,7 @@ import {
   goBack,
   goForward,
   goUp,
+  isBrowsableArchivePath,
   isDiskTreeView,
   isSettingsView,
   isTrashView,
@@ -237,12 +238,14 @@ function App() {
     !isVirtualView(currentPath()) &&
     keyboardZone() === "files";
 
-  const canToggleQuickLook = () =>
-    !activeDialog() &&
-    !conflictPrompt() &&
-    !settingsOpen() &&
-    !launcherOpen() &&
-    (quickLookEntry() !== null || primarySelectedEntry() !== null);
+  const canToggleQuickLook = () => {
+    if (activeDialog() || conflictPrompt() || settingsOpen() || launcherOpen()) {
+      return false;
+    }
+    if (quickLookEntry() !== null) return true;
+    const selected = primarySelectedEntry();
+    return selected !== null && (selected.isDir || !isBrowsableArchivePath(selected.path));
+  };
 
   keymap.bind(
     {

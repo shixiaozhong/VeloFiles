@@ -10,24 +10,7 @@ use zip::ZipArchive;
 
 use crate::inspect::{is_previewable_image_ext, language_for_ext, path_to_file_url};
 use crate::table;
-use crate::types::{ArchiveEntryInfo, FilePreviewResult, PreviewMode};
-
-/// Returns `true` when `path` is a supported archive format (including `.3mf`) for content listing preview.
-pub fn is_previewable_archive(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.ends_with(".zip")
-        || lower.ends_with(".3mf")
-        || lower.ends_with(".7z")
-        || lower.ends_with(".tar")
-        || lower.ends_with(".tar.gz")
-        || lower.ends_with(".tgz")
-        || lower.ends_with(".tar.bz2")
-        || lower.ends_with(".tbz2")
-        || lower.ends_with(".tar.xz")
-        || lower.ends_with(".txz")
-        || lower.ends_with(".tar.zst")
-        || lower.ends_with(".tzst")
-}
+use crate::types::{FilePreviewResult, PreviewMode, ThreeMfSummary};
 
 fn normalize_zip_path(raw: &str) -> String {
     raw.trim_start_matches('/').replace('\\', "/")
@@ -133,6 +116,8 @@ pub fn inspect_archive_entry(
 
     let (raw_bytes, total_bytes, is_dir) = if lower.ends_with(".zip") || lower.ends_with(".3mf") {
         read_zip_entry_bytes(archive_path, entry_name, limit)?
+    } else if lower.ends_with(".7z") {
+        read_7z_entry_bytes(archive_path, entry_name, limit)?
     } else if lower.ends_with(".tar") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR: {e}"))?;
         read_tar_entry_bytes(BufReader::new(file), entry_name, limit)?
@@ -140,7 +125,7 @@ pub fn inspect_archive_entry(
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.GZ: {e}"))?;
         read_tar_entry_bytes(GzDecoder::new(BufReader::new(file)), entry_name, limit)?
     } else {
-        return Err("Inline entry inspection is supported for ZIP, 3MF, TAR, and TAR.GZ archives.".to_owned());
+        return Err("Inline entry inspection is supported for ZIP, 3MF, 7z, TAR, and TAR.GZ archives.".to_owned());
     };
 
     let empty = |mode: PreviewMode| FilePreviewResult {
@@ -153,8 +138,6 @@ pub fn inspect_archive_entry(
         file_url: String::new(),
         pdf_page_count: 0,
         child_count: 0,
-        archive_entries: Vec::new(),
-        archive_total_entries: 0,
         table: None,
         model3d: None,
     };
@@ -168,6 +151,8 @@ pub fn inspect_archive_entry(
         // Re-read full image bytes (up to 16 MB) and cache to temp file for <Image>
         let full_bytes = if lower.ends_with(".zip") || lower.ends_with(".3mf") {
             read_zip_entry_bytes(archive_path, entry_name, 16 * 1024 * 1024)?.0
+        } else if lower.ends_with(".7z") {
+            read_7z_entry_bytes(archive_path, entry_name, 16 * 1024 * 1024)?.0
         } else {
             raw_bytes
         };
@@ -276,8 +261,6 @@ fn try_summarize_zip_model(
         file_url: String::new(),
         pdf_page_count: 0,
         child_count: 0,
-        archive_entries: Vec::new(),
-        archive_total_entries: 0,
         table: None,
         model3d: None,
     }))
@@ -463,6 +446,8 @@ pub fn extract_entry_to_temp(archive_path: &Path, entry_name: &str) -> Result<St
             .map_err(|e| format!("Could not write temp file: {e}"))?;
         io::copy(&mut entry, &mut dst)
             .map_err(|e| format!("Could not extract archive entry: {e}"))?;
+    } else if lower.ends_with(".7z") {
+        extract_7z_entry_to_file(archive_path, entry_name, &out_file)?;
     } else if lower.ends_with(".tar") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR: {e}"))?;
         extract_tar_entry_to_file(BufReader::new(file), entry_name, &out_file)?;
@@ -581,104 +566,216 @@ fn read_tar_entry_bytes<R: Read>(
     Err(format!("Entry “{entry_name}” not found in TAR archive."))
 }
 
-/// Lists up to `max_entries` inside an archive along with the total entry count.
-pub fn list_archive_entries(
-    path: &Path,
-    max_entries: usize,
-) -> Result<(Vec<ArchiveEntryInfo>, u32), String> {
-    let lower = path.to_string_lossy().to_ascii_lowercase();
-    if lower.ends_with(".zip") || lower.ends_with(".3mf") {
-        list_zip(path, max_entries)
-    } else if lower.ends_with(".7z") {
-        list_7z(path, max_entries)
-    } else if lower.ends_with(".tar") {
-        let file = File::open(path).map_err(|e| format!("Cannot open TAR: {e}"))?;
-        list_tar(BufReader::new(file), max_entries)
-    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        let file = File::open(path).map_err(|e| format!("Cannot open TAR.GZ: {e}"))?;
-        list_tar(GzDecoder::new(BufReader::new(file)), max_entries)
-    } else if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") {
-        let file = File::open(path).map_err(|e| format!("Cannot open TAR.BZ2: {e}"))?;
-        list_tar(bzip2_rs::DecoderReader::new(BufReader::new(file)), max_entries)
-    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
-        let file = File::open(path).map_err(|e| format!("Cannot open TAR.XZ: {e}"))?;
-        let mut reader = BufReader::new(file);
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut reader, &mut decoded)
-            .map_err(|e| format!("Cannot decompress TAR.XZ: {e}"))?;
-        list_tar(io::Cursor::new(decoded), max_entries)
-    } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
-        let file = File::open(path).map_err(|e| format!("Cannot open TAR.ZST: {e}"))?;
-        let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
-            .map_err(|e| format!("Cannot open ZST stream: {e}"))?;
-        list_tar(decoder, max_entries)
-    } else {
-        Err("Unsupported archive format".to_owned())
-    }
-}
+fn read_7z_entry_bytes(
+    archive_path: &Path,
+    entry_name: &str,
+    limit: usize,
+) -> Result<(Vec<u8>, f64, bool), String> {
+    let target = normalize_zip_path(entry_name);
+    let mut reader = sevenz_rust::SevenZReader::open(archive_path, sevenz_rust::Password::empty())
+        .map_err(|e| format!("Cannot open 7z archive: {e}"))?;
+    let mut matched: Option<(Vec<u8>, f64, bool)> = None;
+    let mut read_err: Option<String> = None;
 
-fn list_zip(path: &Path, max_entries: usize) -> Result<(Vec<ArchiveEntryInfo>, u32), String> {
-    let file = File::open(path).map_err(|e| format!("Cannot open ZIP: {e}"))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
-    let total = archive.len() as u32;
-    let limit = archive.len().min(max_entries);
-    let mut items = Vec::with_capacity(limit);
-
-    for i in 0..limit {
-        if let Ok(entry) = archive.by_index(i) {
-            items.push(ArchiveEntryInfo {
-                name: entry.name().to_owned(),
-                is_dir: entry.is_dir(),
-                size: if entry.is_dir() { 0.0 } else { entry.size() as f64 },
-            });
+    let res = reader.for_each_entries(|entry, entry_reader| {
+        if normalize_zip_path(entry.name()) != target {
+            return Ok(true);
         }
+        if entry.is_directory() {
+            matched = Some((Vec::new(), 0.0, true));
+            return Ok(false);
+        }
+        let total = entry.size() as f64;
+        let mut buf = Vec::with_capacity((entry.size() as usize).min(limit));
+        if let Err(e) = entry_reader.take(limit as u64).read_to_end(&mut buf) {
+            read_err = Some(format!("Failed reading 7z entry: {e}"));
+            return Ok(false);
+        }
+        matched = Some((buf, total, false));
+        Ok(false)
+    });
+
+    if let Some(err) = read_err {
+        return Err(err);
     }
-    Ok((items, total))
+    res.map_err(|e| format!("Failed reading 7z archive: {e}"))?;
+    matched.ok_or_else(|| format!("Entry “{entry_name}” not found in 7z archive."))
 }
 
-fn list_7z(path: &Path, max_entries: usize) -> Result<(Vec<ArchiveEntryInfo>, u32), String> {
-    let reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
-        .map_err(|e| format!("Invalid 7z archive: {e}"))?;
-    let files = &reader.archive().files;
-    let total = files.len() as u32;
-    let items = files
-        .iter()
-        .take(max_entries)
-        .map(|f| ArchiveEntryInfo {
-            name: f.name().to_owned(),
-            is_dir: f.is_directory(),
-            size: if f.is_directory() { 0.0 } else { f.size() as f64 },
-        })
-        .collect();
-    Ok((items, total))
-}
+fn extract_7z_entry_to_file(
+    archive_path: &Path,
+    entry_name: &str,
+    out_file: &Path,
+) -> Result<(), String> {
+    let target = normalize_zip_path(entry_name);
+    let mut reader = sevenz_rust::SevenZReader::open(archive_path, sevenz_rust::Password::empty())
+        .map_err(|e| format!("Cannot open 7z archive: {e}"))?;
+    let mut found = false;
+    let mut op_err: Option<String> = None;
 
-fn list_tar<R: Read>(reader: R, max_entries: usize) -> Result<(Vec<ArchiveEntryInfo>, u32), String> {
-    let mut archive = tar::Archive::new(reader);
-    let entries = archive
-        .entries()
-        .map_err(|e| format!("Cannot read TAR entries: {e}"))?;
-    let mut items = Vec::new();
-    let mut total = 0u32;
-
-    for entry_res in entries {
-        let Ok(entry) = entry_res else {
-            continue;
+    let res = reader.for_each_entries(|entry, entry_reader| {
+        if normalize_zip_path(entry.name()) != target {
+            return Ok(true);
+        }
+        if entry.is_directory() {
+            op_err = Some("Cannot open a directory entry externally.".to_owned());
+            return Ok(false);
+        }
+        let mut dst = match File::create(out_file) {
+            Ok(f) => f,
+            Err(e) => {
+                op_err = Some(format!("Could not write temp file: {e}"));
+                return Ok(false);
+            }
         };
-        total = total.saturating_add(1);
-        if items.len() < max_entries {
-            let name = entry
-                .path()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let is_dir = entry.header().entry_type().is_dir();
-            let size = if is_dir {
-                0.0
-            } else {
-                entry.size() as f64
-            };
-            items.push(ArchiveEntryInfo { name, is_dir, size });
+        if let Err(e) = io::copy(entry_reader, &mut dst) {
+            op_err = Some(format!("Could not extract 7z entry: {e}"));
+            return Ok(false);
+        }
+        found = true;
+        Ok(false)
+    });
+
+    if let Some(err) = op_err {
+        return Err(err);
+    }
+    res.map_err(|e| format!("Failed extracting 7z archive: {e}"))?;
+    if !found {
+        return Err(format!("Entry “{entry_name}” not found in 7z archive."));
+    }
+    Ok(())
+}
+
+fn parse_3mf_xml_metadata(xml: &str) -> (String, String, String) {
+    let extract_tag = |wanted_name: &str| -> String {
+        let lower_xml = xml.to_ascii_lowercase();
+        let needle_dq = format!("name=\"{}\"", wanted_name.to_ascii_lowercase());
+        let needle_sq = format!("name='{}'", wanted_name.to_ascii_lowercase());
+        let pos = lower_xml.find(&needle_dq).or_else(|| lower_xml.find(&needle_sq));
+        let Some(idx) = pos else {
+            return String::new();
+        };
+        let Some(gt_rel) = xml[idx..].find('>') else {
+            return String::new();
+        };
+        let content_start = idx + gt_rel + 1;
+        let Some(end_rel) = lower_xml[content_start..].find("</metadata>") else {
+            return String::new();
+        };
+        xml[content_start..content_start + end_rel].trim().to_owned()
+    };
+
+    (
+        extract_tag("Title"),
+        extract_tag("Designer"),
+        extract_tag("Application"),
+    )
+}
+
+/// Inspects a `.3mf` package and extracts embedded thumbnail, slicer/model metadata, and structure stats.
+pub fn inspect_3mf_summary(path: &Path) -> Result<ThreeMfSummary, String> {
+    let lower_path = path.to_string_lossy().to_ascii_lowercase();
+    if !lower_path.ends_with(".3mf") {
+        return Err("Summary inspection is only supported for .3mf files.".to_owned());
+    }
+    let file = File::open(path).map_err(|e| format!("Cannot open 3MF archive: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid 3MF archive: {e}"))?;
+
+    let mut model_count = 0u32;
+    let mut gcode_count = 0u32;
+    let mut image_count = 0u32;
+    let total_entries = archive.len() as u32;
+    let mut total_uncompressed_bytes = 0.0f64;
+    let mut has_models_dir = false;
+    let mut has_metadata_dir = false;
+    let mut model_xml_entry: Option<String> = None;
+    let mut slice_config_entry: Option<String> = None;
+
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let norm = normalize_zip_path(entry.name());
+            let lower = norm.to_ascii_lowercase();
+            if lower == "3d" || lower.starts_with("3d/") {
+                has_models_dir = true;
+            }
+            if lower == "metadata" || lower.starts_with("metadata/") {
+                has_metadata_dir = true;
+            }
+            if !entry.is_dir() {
+                total_uncompressed_bytes += entry.size() as f64;
+                if lower.ends_with(".model") {
+                    model_count = model_count.saturating_add(1);
+                    if model_xml_entry.is_none() || lower == "3d/3dmodel.model" {
+                        model_xml_entry = Some(entry.name().to_owned());
+                    }
+                } else if lower.ends_with(".gcode") {
+                    gcode_count = gcode_count.saturating_add(1);
+                } else if is_previewable_image_ext(
+                    Path::new(&lower)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or_default(),
+                ) {
+                    image_count = image_count.saturating_add(1);
+                }
+                if lower == "metadata/slice_info.config" {
+                    slice_config_entry = Some(entry.name().to_owned());
+                }
+            }
         }
     }
-    Ok((items, total))
+
+    let (mut title, mut designer, mut application) = (String::new(), String::new(), String::new());
+    if let Some(model_name) = model_xml_entry
+        && let Ok(entry) = archive.by_name(&model_name)
+    {
+        let mut header_bytes = Vec::new();
+        let _ = entry.take(64 * 1024).read_to_end(&mut header_bytes);
+        let raw_header = String::from_utf8_lossy(&header_bytes);
+        let lower_header = raw_header.to_ascii_lowercase();
+        let cutoff = lower_header
+            .find("<resources")
+            .or_else(|| lower_header.find("<mesh"))
+            .unwrap_or(raw_header.len());
+        (title, designer, application) = parse_3mf_xml_metadata(&raw_header[..cutoff]);
+    }
+
+    if application.is_empty()
+        && let Some(cfg_name) = slice_config_entry
+        && let Ok(entry) = archive.by_name(&cfg_name)
+    {
+        let mut cfg_bytes = Vec::new();
+        let _ = entry.take(16 * 1024).read_to_end(&mut cfg_bytes);
+        let cfg_text = String::from_utf8_lossy(&cfg_bytes);
+        for line in cfg_text.lines().take(40) {
+            let trimmed = line.trim();
+            if trimmed.contains("BambuStudio") {
+                application = "Bambu Studio".to_owned();
+                break;
+            } else if trimmed.contains("OrcaSlicer") {
+                application = "OrcaSlicer".to_owned();
+                break;
+            } else if trimmed.contains("PrusaSlicer") {
+                application = "PrusaSlicer".to_owned();
+                break;
+            }
+        }
+    }
+
+    drop(archive);
+    let thumbnail_url = extract_3mf_thumbnail(path).unwrap_or_default();
+
+    Ok(ThreeMfSummary {
+        title,
+        designer,
+        application,
+        thumbnail_url,
+        model_count,
+        gcode_count,
+        image_count,
+        total_entries,
+        total_uncompressed_bytes,
+        has_models_dir,
+        has_metadata_dir,
+    })
 }

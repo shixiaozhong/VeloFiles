@@ -23,23 +23,10 @@ pub enum PreviewMode {
     Text,
     /// Delimited table (.csv, .tsv).
     Table,
-    /// Archive contents listing (.zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst).
-    Archive,
     /// Unsupported or binary file summary.
     Binary,
     /// Directory summary.
     Directory,
-}
-
-/// A single entry inside a previewed archive.
-#[derive(Debug, Clone, PartialEq, JsObject)]
-pub struct ArchiveEntryInfo {
-    /// Relative path inside the archive.
-    pub name: String,
-    /// Whether this entry is a directory.
-    pub is_dir: bool,
-    /// Uncompressed size in bytes (0 for directories).
-    pub size: f64,
 }
 
 /// Parsed tabular preview for `.csv` / `.tsv` files.
@@ -91,12 +78,35 @@ pub struct FilePreviewResult {
     pub pdf_page_count: u32,
     /// Direct entry count for `Directory` mode (0 otherwise).
     pub child_count: u32,
-    /// Listed entries for `Archive` mode (empty otherwise).
-    pub archive_entries: Vec<ArchiveEntryInfo>,
-    /// Total entry count inside the archive (may exceed `archive_entries.len()`).
-    pub archive_total_entries: u32,
     /// Parsed table data for `Table` mode (`null` otherwise).
     pub table: Option<TablePreview>,
     /// Parsed 3D geometry & metadata for `Model3d` mode (`null` otherwise).
     pub model3d: Option<Model3dPreview>,
+}
+
+/// Rich container summary for a `.3mf` 3D manufacturing archive.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ThreeMfSummary {
+    /// Model title from `<metadata name="Title">` when present.
+    pub title: String,
+    /// Designer name from `<metadata name="Designer">` when present.
+    pub designer: String,
+    /// Authoring / slicer application from `.model` metadata or `slice_info.config`.
+    pub application: String,
+    /// Cached `file:///` URL of the embedded thumbnail image when present.
+    pub thumbnail_url: String,
+    /// Number of `.model` entries inside the `.3mf` package.
+    pub model_count: u32,
+    /// Number of `.gcode` entries inside the `.3mf` package.
+    pub gcode_count: u32,
+    /// Number of raster image entries (`.png`, `.jpg`, `.jpeg`, `.webp`).
+    pub image_count: u32,
+    /// Total number of archive entries.
+    pub total_entries: u32,
+    /// Total uncompressed size across all file entries inside the `.3mf`.
+    pub total_uncompressed_bytes: f64,
+    /// Whether the `.3mf` package contains a top-level `3D/` directory.
+    pub has_models_dir: bool,
+    /// Whether the `.3mf` package contains a top-level `Metadata/` directory.
+    pub has_metadata_dir: bool,
 }

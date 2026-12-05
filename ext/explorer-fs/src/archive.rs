@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::types::{ArchiveJobKind, ArchiveJobProgress, TransferJobState};
+use crate::types::{ArchiveJobKind, ArchiveJobProgress, DirListing, FileEntry, TransferJobState};
 
 const ARCHIVE_CHUNK_SIZE: usize = 128 * 1024;
 const NOOP_CURRENT_NAME: &str = "";
@@ -224,6 +224,7 @@ fn copy_reader_to_file_chunked<R: Read + ?Sized>(
 pub fn is_supported_archive(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".zip")
+        || lower.ends_with(".3mf")
         || lower.ends_with(".7z")
         || lower.ends_with(".tar")
         || lower.ends_with(".tar.gz")
@@ -622,7 +623,7 @@ fn run_extract_inner(
 ) -> Result<(), ArchiveStop> {
     ctx.check_cancelled()?;
     let lower = src.to_string_lossy().to_ascii_lowercase();
-    if lower.ends_with(".zip") {
+    if lower.ends_with(".zip") || lower.ends_with(".3mf") {
         extract_zip(src, target_dir, ctx)
     } else if lower.ends_with(".7z") {
         extract_7z(src, target_dir, ctx)
@@ -1223,4 +1224,279 @@ fn unique_folder_path(dest_dir: &Path, name: &str) -> PathBuf {
         }
     }
     dest_dir.join(format!("{name}_extracted"))
+}
+
+fn normalize_rel_entry(raw: &str) -> String {
+    raw.replace('\\', "/").trim_matches('/').to_owned()
+}
+
+/// Lists direct children (virtual folders and files) inside a `.zip`, `.3mf`, or `.7z` archive.
+pub fn list_archive_dir(archive_path: &str, inner_dir: &str) -> Result<DirListing, String> {
+    let src = Path::new(archive_path);
+    if !src.is_file() {
+        return Err(format!("Archive “{archive_path}” does not exist."));
+    }
+    let archive_modified_ms = fs::metadata(src)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0);
+
+    let lower = archive_path.to_ascii_lowercase();
+    let mut raw_entries: Vec<(String, bool, f64)> = Vec::new();
+
+    if lower.ends_with(".zip") || lower.ends_with(".3mf") {
+        let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
+        let mut archive =
+            ZipArchive::new(file).map_err(|e| format!("Invalid ZIP/3MF archive: {e}"))?;
+        for i in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(i) {
+                raw_entries.push((
+                    normalize_rel_entry(entry.name()),
+                    entry.is_dir(),
+                    if entry.is_dir() { 0.0 } else { entry.size() as f64 },
+                ));
+            }
+        }
+    } else if lower.ends_with(".7z") {
+        let reader = sevenz_rust::SevenZReader::open(src, sevenz_rust::Password::empty())
+            .map_err(|e| format!("Invalid 7z archive: {e}"))?;
+        for entry in &reader.archive().files {
+            raw_entries.push((
+                normalize_rel_entry(entry.name()),
+                entry.is_directory(),
+                if entry.is_directory() {
+                    0.0
+                } else {
+                    entry.size() as f64
+                },
+            ));
+        }
+    } else {
+        return Err("Virtual directory browsing is supported for .zip, .7z, and .3mf archives.".to_owned());
+    }
+
+    let prefix = normalize_rel_entry(inner_dir);
+    let prefix_slash = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}/")
+    };
+
+    let mut children: BTreeMap<String, (bool, f64)> = BTreeMap::new();
+    for (norm, is_dir, size) in raw_entries {
+        if norm.is_empty() {
+            continue;
+        }
+        let rest = if prefix.is_empty() {
+            norm.as_str()
+        } else if let Some(stripped) = norm.strip_prefix(&prefix_slash) {
+            stripped
+        } else {
+            continue;
+        };
+        if rest.is_empty() {
+            continue;
+        }
+
+        if let Some(slash) = rest.find('/') {
+            let child_name = &rest[..slash];
+            if !child_name.is_empty() {
+                children.insert(child_name.to_owned(), (true, 0.0));
+            }
+        } else if is_dir {
+            children.insert(rest.to_owned(), (true, 0.0));
+        } else {
+            children.entry(rest.to_owned()).or_insert((false, size));
+        }
+    }
+
+    let current_virtual = if prefix.is_empty() {
+        format!("archive://{archive_path}")
+    } else {
+        format!("archive://{archive_path}|{prefix}")
+    };
+
+    let entries = children
+        .into_iter()
+        .map(|(name, (is_dir, size))| {
+            let rel = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let ext = if is_dir {
+                String::new()
+            } else {
+                Path::new(&name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_default()
+            };
+            FileEntry {
+                name,
+                path: format!("archive://{archive_path}|{rel}"),
+                is_dir,
+                is_hidden: false,
+                size,
+                modified_ms: archive_modified_ms,
+                kind: crate::ops::classify_kind(is_dir, &ext),
+                extension: ext,
+            }
+        })
+        .collect();
+
+    Ok(DirListing {
+        path: current_virtual,
+        entries,
+    })
+}
+
+fn match_selected_target(entry_norm: &str, targets: &[String]) -> Option<(String, String)> {
+    for target in targets {
+        if entry_norm == target {
+            let file_or_dir_name = target.rsplit('/').next().unwrap_or(target).to_owned();
+            return Some((file_or_dir_name.clone(), file_or_dir_name));
+        }
+        let target_slash = format!("{target}/");
+        if let Some(rest) = entry_norm.strip_prefix(&target_slash) {
+            let folder_name = target.rsplit('/').next().unwrap_or(target);
+            let rel_out = if rest.is_empty() {
+                folder_name.to_owned()
+            } else {
+                format!("{folder_name}/{rest}")
+            };
+            return Some((folder_name.to_owned(), rel_out));
+        }
+    }
+    None
+}
+
+/// Extracts specific inner file or folder paths from `.zip`, `.3mf`, or `.7z` into `dest_dir`,
+/// returning the top-level created paths inside `dest_dir`.
+pub fn extract_archive_entries(
+    archive_path: &str,
+    entry_paths: &[String],
+    dest_dir: &str,
+) -> Result<Vec<String>, String> {
+    let src = Path::new(archive_path);
+    if !src.is_file() {
+        return Err(format!("Archive “{archive_path}” does not exist."));
+    }
+    let dest = Path::new(dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Destination “{dest_dir}” is not a directory."));
+    }
+
+    let targets: Vec<String> = entry_paths
+        .iter()
+        .map(|s| normalize_rel_entry(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if targets.is_empty() {
+        return Err("No archive entries specified for extraction.".to_owned());
+    }
+
+    let lower = archive_path.to_ascii_lowercase();
+    let mut created_top: Vec<String> = Vec::new();
+    let mut seen_top: HashSet<String> = HashSet::new();
+    let mut push_top = |top_name: &str| {
+        let top_path = dest.join(top_name);
+        let key = top_path.to_string_lossy().to_ascii_lowercase();
+        if seen_top.insert(key) {
+            created_top.push(top_path.to_string_lossy().into_owned());
+        }
+    };
+
+    if lower.ends_with(".zip") || lower.ends_with(".3mf") {
+        let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
+        let mut archive =
+            ZipArchive::new(file).map_err(|e| format!("Invalid ZIP/3MF archive: {e}"))?;
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("Could not read ZIP entry: {e}"))?;
+            let entry_norm = normalize_rel_entry(entry.name());
+            if entry_norm.is_empty() {
+                continue;
+            }
+            let Some((top_name, rel_out)) = match_selected_target(&entry_norm, &targets) else {
+                continue;
+            };
+            let out_path = safe_join(dest, Path::new(&rel_out))?;
+            if entry.is_dir() {
+                fs::create_dir_all(&out_path)
+                    .map_err(|e| format!("Could not create directory: {e}"))?;
+            } else {
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Could not create parent directory: {e}"))?;
+                }
+                let mut out_file =
+                    File::create(&out_path).map_err(|e| format!("Could not write file: {e}"))?;
+                io::copy(&mut entry, &mut out_file)
+                    .map_err(|e| format!("Could not extract file: {e}"))?;
+            }
+            push_top(&top_name);
+        }
+    } else if lower.ends_with(".7z") {
+        let mut reader = sevenz_rust::SevenZReader::open(src, sevenz_rust::Password::empty())
+            .map_err(|e| format!("Invalid 7z archive: {e}"))?;
+        let mut op_err: Option<String> = None;
+        let res = reader.for_each_entries(|entry, entry_reader| {
+            let entry_norm = normalize_rel_entry(entry.name());
+            if entry_norm.is_empty() {
+                return Ok(true);
+            }
+            let Some((top_name, rel_out)) = match_selected_target(&entry_norm, &targets) else {
+                return Ok(true);
+            };
+            let out_path = match safe_join(dest, Path::new(&rel_out)) {
+                Ok(p) => p,
+                Err(msg) => {
+                    op_err = Some(msg);
+                    return Ok(false);
+                }
+            };
+            if entry.is_directory() {
+                if let Err(e) = fs::create_dir_all(&out_path) {
+                    op_err = Some(format!("Could not create directory: {e}"));
+                    return Ok(false);
+                }
+            } else {
+                if let Some(parent) = out_path.parent()
+                    && let Err(e) = fs::create_dir_all(parent)
+                {
+                    op_err = Some(format!("Could not create parent directory: {e}"));
+                    return Ok(false);
+                }
+                let mut out_file = match File::create(&out_path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        op_err = Some(format!("Could not write file: {e}"));
+                        return Ok(false);
+                    }
+                };
+                if let Err(e) = io::copy(entry_reader, &mut out_file) {
+                    op_err = Some(format!("Could not extract file: {e}"));
+                    return Ok(false);
+                }
+            }
+            push_top(&top_name);
+            Ok(true)
+        });
+        if let Some(err) = op_err {
+            return Err(err);
+        }
+        res.map_err(|e| format!("Could not extract 7z entry: {e}"))?;
+    } else {
+        return Err("Selective extraction is supported for .zip, .7z, and .3mf archives.".to_owned());
+    }
+
+    if created_top.is_empty() {
+        return Err("None of the selected entries were found in the archive.".to_owned());
+    }
+    Ok(created_top)
 }
