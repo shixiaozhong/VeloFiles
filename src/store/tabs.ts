@@ -20,6 +20,8 @@ export type KeyboardZone = "files" | "sidebar-grid" | "sidebar-favorites" | "sid
 export const HOME_VIEW_PATH = "home://";
 /** Virtual path representing the full-page Arke-style Settings tab. */
 export const SETTINGS_VIEW_PATH = "settings://";
+/** Virtual path representing the in-app Recycle Bin / Trash view. */
+export const TRASH_VIEW_PATH = "trash://";
 /** Virtual path prefix representing a DiskTree space analyzer tab. */
 export const DISK_TREE_PREFIX = "disktree://";
 export const diskTreeViewPath = (rootPath: string) => `${DISK_TREE_PREFIX}${rootPath}`;
@@ -29,8 +31,9 @@ export const diskTreeTargetFromPath = (path: string): string | null =>
 
 export const isHomeView = (path: string) => path === HOME_VIEW_PATH;
 export const isSettingsView = (path: string) => path === SETTINGS_VIEW_PATH;
+export const isTrashView = (path: string) => path === TRASH_VIEW_PATH;
 export const isVirtualView = (path: string) =>
-  isHomeView(path) || isSettingsView(path) || isDiskTreeView(path);
+  isHomeView(path) || isSettingsView(path) || isTrashView(path) || isDiskTreeView(path);
 export const isNonDirectoryPath = (path: string) => isVirtualView(path) || isTagView(path);
 
 export interface DiskTreeTabSession {
@@ -287,7 +290,7 @@ async function hydrateTabSession(): Promise<void> {
     const resolveRestoredPath = (p: unknown): string | null => {
       if (typeof p !== "string" || !p.trim()) return null;
       if (isTransientPath(p)) return null;
-      if (isHomeView(p) || isTagView(p)) return p;
+      if (isHomeView(p) || isTagView(p) || isTrashView(p)) return p;
       return validDirs.has(p.toLowerCase()) ? p : null;
     };
 
@@ -647,11 +650,22 @@ export function goUp() {
   if (parent) navigate(parent);
 }
 
+const _trashVersion = signal(0);
+export const trashVersion = () => _trashVersion();
+export function bumpTrashVersion() {
+  _trashVersion.update((n) => n + 1);
+}
+
 export function refresh() {
   batch(() => {
     _drives.set(OsShell.drives());
     bumpRefreshTick();
+    bumpTrashVersion();
   });
+}
+
+export function openTrash() {
+  navigate(TRASH_VIEW_PATH);
 }
 
 export function openNewTab(path?: string) {
@@ -846,6 +860,7 @@ export function duplicateTab(id: string) {
 export function tabTitle(tab: ExplorerTab): string {
   const active = tab.dualPane ? tab[tab.activePane] : tab.left;
   if (isSettingsView(active.path)) return "Settings";
+  if (isTrashView(active.path)) return "Recycle Bin";
   const dtTarget = diskTreeTargetFromPath(active.path);
   if (dtTarget !== null) return `DiskTree · ${folderTitleFromPath(dtTarget)}`;
   const tagColor = tagColorFromPath(active.path);

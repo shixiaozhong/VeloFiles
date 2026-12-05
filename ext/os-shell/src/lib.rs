@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 
 pub use drives::DriveInfo;
 pub use quick_access::PinnedFolder;
+pub use trash::TrashItem;
 
 /// Exports the `os-shell` native module to TSX.
 #[native_module("os-shell")]
@@ -34,6 +35,26 @@ impl OsShell {
     /// Moves all files and folders in `paths` to the system Recycle Bin / Trash, returning the count moved.
     pub fn trash_entries(paths: Vec<String>) -> Result<u32, String> {
         trash::trash_entries(paths)
+    }
+
+    /// Lists all items currently in the user's system Recycle Bin / Trash (newest first).
+    pub async fn list_trash() -> Result<Vec<TrashItem>, String> {
+        trash::list_trash()
+    }
+
+    /// Restores the Recycle Bin / Trash items identified by `ids` back to their original locations.
+    pub async fn restore_trash_items(ids: Vec<String>) -> Result<u32, String> {
+        trash::restore_trash_items(ids)
+    }
+
+    /// Permanently deletes the Recycle Bin / Trash items identified by `ids`.
+    pub async fn delete_trash_items(ids: Vec<String>) -> Result<u32, String> {
+        trash::delete_trash_items(ids)
+    }
+
+    /// Empties the entire system Recycle Bin / Trash without confirmation UI.
+    pub async fn empty_trash() -> Result<(), String> {
+        trash::empty_trash()
     }
 
     /// Returns a `data:image/png;base64,...` URI for the OS native shell icon of a file or folder.
@@ -114,5 +135,69 @@ mod tests {
         assert_eq!(items[0].label, "3mf");
         assert_eq!(items[0].path, r"D:\Work\3mf");
         assert_eq!(items[1].label, "UI");
+    }
+
+    #[test]
+    fn parses_recycle_bin_i_metadata_v1_and_v2() {
+        // Version 2 header (Windows 10/11)
+        let path_w: Vec<u16> = r"F:\Temp\hello.txt".encode_utf16().chain([0]).collect();
+        let mut v2 = Vec::new();
+        v2.extend_from_slice(&2u64.to_le_bytes());
+        v2.extend_from_slice(&1234u64.to_le_bytes());
+        v2.extend_from_slice(&133_500_000_000_000_000u64.to_le_bytes());
+        v2.extend_from_slice(&(path_w.len() as u32).to_le_bytes());
+        for u in &path_w {
+            v2.extend_from_slice(&u.to_le_bytes());
+        }
+        let (p2, s2, t2) = trash::parse_windows_recycle_i_file(&v2).unwrap();
+        assert_eq!(p2, r"F:\Temp\hello.txt");
+        assert_eq!(s2, 1234);
+        assert!(t2 > 1_700_000_000_000.0);
+
+        // Version 1 header (520-byte fixed buffer)
+        let mut v1 = Vec::new();
+        v1.extend_from_slice(&1u64.to_le_bytes());
+        v1.extend_from_slice(&42u64.to_le_bytes());
+        v1.extend_from_slice(&133_500_000_000_000_000u64.to_le_bytes());
+        for u in &path_w {
+            v1.extend_from_slice(&u.to_le_bytes());
+        }
+        v1.resize(24 + 520, 0);
+        let (p1, s1, _) = trash::parse_windows_recycle_i_file(&v1).unwrap();
+        assert_eq!(p1, r"F:\Temp\hello.txt");
+        assert_eq!(s1, 42);
+    }
+
+    #[test]
+    fn trashes_lists_and_restores_temp_file_round_trip() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("velofiles_trash_rt_{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("probe_{stamp}.txt"));
+        std::fs::write(&file, "recycle-payload").unwrap();
+        let file_str = file.to_string_lossy().into_owned();
+
+        let trashed_count = OsShell::trash_entries(vec![file_str.clone()]).unwrap();
+        assert_eq!(trashed_count, 1);
+        assert!(!file.exists());
+
+        let list = trash::list_trash().unwrap();
+        let found = list
+            .into_iter()
+            .find(|it| it.original_path.eq_ignore_ascii_case(&file_str))
+            .expect("trashed temp file should appear in list_trash()");
+        assert_eq!(found.name, format!("probe_{stamp}.txt"));
+
+        let restored = trash::restore_trash_items(vec![found.id.clone()]).unwrap();
+        assert_eq!(restored, 1);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "recycle-payload");
+
+        let list_after = trash::list_trash().unwrap();
+        assert!(!list_after.iter().any(|it| it.id == found.id));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

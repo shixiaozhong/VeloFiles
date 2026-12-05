@@ -31,6 +31,7 @@ import {
   openDiskTree,
   openNewTab,
   openSettings,
+  openTrash,
   refresh,
   reopenClosedTab,
   toggleDualPane,
@@ -288,6 +289,14 @@ const EXPLORER_COMMANDS: CommandDef[] = [
     icon: "rotate-ccw",
     when: () => canReopenClosedTab(),
     action: () => reopenClosedTab(),
+  },
+  {
+    id: "cmd:open-trash",
+    title: "Open Recycle Bin",
+    subtitle: "Browse, restore, or permanently delete trashed items",
+    keywords: "recycle bin trash deleted restore",
+    icon: "trash-2",
+    action: () => openTrash(),
   },
   {
     id: "cmd:dual-pane",

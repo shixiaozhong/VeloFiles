@@ -19,6 +19,7 @@ import {
   isHomeView,
   isSettingsView,
   isTagView,
+  isTrashView,
   isVirtualView,
   navigate,
   openLauncher,
@@ -307,9 +308,21 @@ export function AddressBar(props: {
                       <If
                         when={diskTreeTargetFromPath(currentPath())}
                         else={
-                          <Text class="px-1 text-xs font-medium text-muted-foreground">
-                            {isSettingsView(currentPath()) ? "Settings" : "Home"}
-                          </Text>
+                          <If
+                            when={isTrashView(currentPath())}
+                            else={
+                              <Text class="px-1 text-xs font-medium text-muted-foreground">
+                                {isSettingsView(currentPath()) ? "Settings" : "Home"}
+                              </Text>
+                            }
+                          >
+                            <View class="flex-row items-center gap-1.5 px-1.5">
+                              <Icon name="trash-2" size={12} tone="primary" />
+                              <Text class="text-xs font-medium text-foreground">
+                                Recycle Bin
+                              </Text>
+                            </View>
+                          </If>
                         }
                       >
                         {(dtRoot) => (

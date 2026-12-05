@@ -20,6 +20,7 @@ import { StatusBar } from "./src/components/StatusBar";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
 import { TransferConflictDialog } from "./src/components/TransferConflictDialog";
 import { TransferProgressBanner } from "./src/components/TransferProgressBanner";
+import { TrashView } from "./src/components/TrashView";
 import {
   activeDialog,
   activeFileDrag,
@@ -56,6 +57,7 @@ import {
   goUp,
   isDiskTreeView,
   isSettingsView,
+  isTrashView,
   isVirtualView,
   keyboardZone,
   launcherOpen,
@@ -344,48 +346,55 @@ function App() {
               when={isSettingsView(currentPath())}
               else={
                 <If
-                  when={diskTreeTargetFromPath(currentPath())}
+                  when={isTrashView(currentPath())}
                   else={
-                    <View class="flex-1 min-h-0">
-                      <If when={!isVirtualView(currentPath())}>
-                        <CommandBar />
-                      </If>
-
-                      <ResizablePanelGroup
-                        axis="horizontal"
-                        class="flex-1 min-h-0"
-                        handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
-                        handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-                        handleAccessibilityLabel="Resize pane"
-                      >
-                        <ResizablePanel minSize={260}>
-                          <FileListView pane="left" />
-                        </ResizablePanel>
-
-                        <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
-                          <FileListView pane="right" />
-                        </ResizablePanel>
-
-                        <ResizablePanel
-                          fixed
-                          visible={detailsOpen()}
-                          size={detailsWidth()}
-                          minSize={220}
-                          maxSize={380}
-                          onResize={({ size }) => setDetailsWidth(size)}
-                        >
-                          <If when={detailsOpen()}>
-                            <DetailsPane />
+                    <If
+                      when={diskTreeTargetFromPath(currentPath())}
+                      else={
+                        <View class="flex-1 min-h-0">
+                          <If when={!isVirtualView(currentPath())}>
+                            <CommandBar />
                           </If>
-                        </ResizablePanel>
-                      </ResizablePanelGroup>
 
-                      <TransferProgressBanner />
-                      <StatusBar />
-                    </View>
+                          <ResizablePanelGroup
+                            axis="horizontal"
+                            class="flex-1 min-h-0"
+                            handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
+                            handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
+                            handleAccessibilityLabel="Resize pane"
+                          >
+                            <ResizablePanel minSize={260}>
+                              <FileListView pane="left" />
+                            </ResizablePanel>
+
+                            <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
+                              <FileListView pane="right" />
+                            </ResizablePanel>
+
+                            <ResizablePanel
+                              fixed
+                              visible={detailsOpen()}
+                              size={detailsWidth()}
+                              minSize={220}
+                              maxSize={380}
+                              onResize={({ size }) => setDetailsWidth(size)}
+                            >
+                              <If when={detailsOpen()}>
+                                <DetailsPane />
+                              </If>
+                            </ResizablePanel>
+                          </ResizablePanelGroup>
+
+                          <TransferProgressBanner />
+                          <StatusBar />
+                        </View>
+                      }
+                    >
+                      {(root) => <DiskTreeView tabId={activeTabId()} rootPath={root()} />}
+                    </If>
                   }
                 >
-                  {(root) => <DiskTreeView tabId={activeTabId()} rootPath={root()} />}
+                  <TrashView />
                 </If>
               }
             >

@@ -11,6 +11,7 @@ import {
   isHomeView,
   isNonDirectoryPath,
   isSettingsView,
+  isTrashView,
   openNewTab,
   registerDropTarget,
   reopenClosedTab,
@@ -57,6 +58,7 @@ export function TopTabTitleBar() {
                 tab().dualPane ? tab()[tab().activePane].path : tab().left.path;
               const onHome = () => isHomeView(activePath());
               const onSettings = () => isSettingsView(activePath());
+              const onTrash = () => isTrashView(activePath());
               const onDiskTree = () => isDiskTreeView(activePath());
               const dropId = `tab:${tab().id}`;
               cleanup(() => unregisterDropTarget(dropId));
@@ -96,18 +98,20 @@ export function TopTabTitleBar() {
                           name={
                             onSettings()
                               ? "settings"
-                              : onDiskTree()
-                                ? "chart-pie"
-                                : tab().dualPane
-                                  ? "columns-2"
-                                  : onHome()
-                                    ? "home"
-                                    : "folder"
+                              : onTrash()
+                                ? "trash-2"
+                                : onDiskTree()
+                                  ? "chart-pie"
+                                  : tab().dualPane
+                                    ? "columns-2"
+                                    : onHome()
+                                      ? "home"
+                                      : "folder"
                           }
                           size={14}
                           tone={
                             isActive()
-                              ? onHome() || onSettings() || onDiskTree()
+                              ? onHome() || onSettings() || onTrash() || onDiskTree()
                                 ? "primary"
                                 : "folder"
                               : "muted"

@@ -1,6 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { DiskTree } from "disk-tree";
 import { FileSystem, type FileEntry } from "explorer-fs";
+import { OsShell } from "os-shell";
 import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
 import { fileUrlsToPaths, fileUrlToPath } from "./src/format";
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
@@ -1215,6 +1216,37 @@ test("autocompletes folder paths in AddressBar with Tab, arrow keys, and Enter",
     await app.keyboard.press("enter");
 
     await app.waitFor("label:marker-beta.txt");
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("opens Recycle Bin view, filters trashed items, and restores a trashed file", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "recycle-e2e-" + stamp);
+  const fileName = `recycle-probe-${stamp}.txt`;
+  try {
+    const targetFile = FileSystem.createFile(root, fileName);
+    expect(OsShell.trashEntries([targetFile])).toBe(1);
+    expect((await FileSystem.listDir(root, true)).entries.length).toBe(0);
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+
+    await app.press("label:Recycle Bin");
+    await app.waitFor("id:trash-view");
+
+    await app.type("id:trash-filter-input", fileName);
+    await app.waitFor(`label:${fileName}`);
+    await app.press(`label:${fileName}`);
+    await app.press("id:trash-restore-btn");
+
+    await app.waitFor(`label:${fileName}`, { state: "gone" });
+    expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).toContain(
+      fileName,
+    );
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);

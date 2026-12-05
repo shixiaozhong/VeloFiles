@@ -18,6 +18,7 @@ import { migrateMovedTags } from "./tags";
 import {
   activePane,
   bumpRefreshTick,
+  bumpTrashVersion,
   clearAllDiskTreeSessions,
   clearSelection,
   dualPaneEnabled,
@@ -1038,6 +1039,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
       FileSystem.deleteEntries(paths);
     } else {
       OsShell.trashEntries(paths);
+      bumpTrashVersion();
     }
     batch(() => {
       clearSelection();
