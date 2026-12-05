@@ -82,4 +82,7 @@ nsh test
 
 # Launch desktop app
 nsh run
+
+# Build Windows release directory, portable ZIP, and Inno Setup installer with `nsh-index-service.exe` bundled
+pwsh -File scripts/package-windows.ps1
 ```

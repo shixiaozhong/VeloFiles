@@ -1,8 +1,9 @@
 {
   "name": "VeloFiles",
-  "id": "com.example.nshfileexplorer",
+  "id": "io.github.shixiaozhong.velofiles",
   "version": "1.0.0",
   "build": 1,
+  "icon": "assets/icon.png",
   "singleInstance": true,
   "theme": {
     "cssVars": {
