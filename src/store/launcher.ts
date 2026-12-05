@@ -7,6 +7,7 @@ import { QuickSearch, type IndexStatus, type MruEntry } from "quick-search";
 import { folderTitleFromPath } from "../format";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
+import { calculateCurrentFolderSizes } from "./actions";
 import {
   customFavorites,
   diskTreeEnabled,
@@ -26,6 +27,7 @@ import {
   canReopenClosedTab,
   currentPath,
   HOME_VIEW_PATH,
+  isVirtualView,
   navigate,
   navigateAndSelect,
   openDiskTree,
@@ -297,6 +299,15 @@ const EXPLORER_COMMANDS: CommandDef[] = [
     keywords: "recycle bin trash deleted restore",
     icon: "trash-2",
     action: () => openTrash(),
+  },
+  {
+    id: "cmd:calc-folder-sizes",
+    title: "Calculate Folder Sizes",
+    subtitle: "Measure recursive byte sizes for folders in the current view",
+    keywords: "folder size calculate storage space details",
+    icon: "calculator",
+    when: () => !isVirtualView(currentPath()),
+    action: () => calculateCurrentFolderSizes(undefined, true),
   },
   {
     id: "cmd:dual-pane",

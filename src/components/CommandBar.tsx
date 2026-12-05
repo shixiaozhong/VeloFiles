@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
 import {
+  calculateCurrentFolderSizes,
   canRedo,
   canUndo,
   clearTagsOnPaths,
@@ -232,6 +233,12 @@ export function CommandBar() {
             label="Descending"
             checked={sortDir() === "desc"}
             onSelect={() => setSortDirection("desc")}
+          />
+          <MenuSeparator />
+          <MenuItem
+            label="Calculate folder sizes"
+            icon="calculator"
+            onSelect={() => calculateCurrentFolderSizes(undefined, true)}
           />
         </Menu>
       </View>

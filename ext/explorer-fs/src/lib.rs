@@ -4,6 +4,7 @@
 //! and file/folder CRUD, copy, move, and permanent delete operations.
 
 mod archive;
+mod folder_size;
 mod ops;
 mod properties;
 mod transfer;
@@ -16,8 +17,8 @@ pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
     ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DirListing, FileEntry, FileKind,
-    PathSegment, QuickAccessItem, TransferJobProgress, TransferJobState, TransferKind,
-    TransferPair, TransferPlanItem, TransferResult,
+    FolderSizeEntry, FolderSizeJobProgress, PathSegment, QuickAccessItem, TransferJobProgress,
+    TransferJobState, TransferKind, TransferPair, TransferPlanItem, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -249,6 +250,31 @@ impl FileSystem {
     /// Computes the lowercase hex SHA-256 digest of a file.
     pub async fn compute_sha256(path: String) -> Result<String, String> {
         properties::compute_sha256(&path)
+    }
+
+    /// Starts an asynchronous recursive size calculation job for `paths` and returns its `job_id`.
+    pub fn start_folder_size_job(paths: Vec<String>) -> u32 {
+        folder_size::start_folder_size_job(paths)
+    }
+
+    /// Polls progress for a background folder-size job and drains newly finished entries.
+    pub fn poll_folder_size_job(job_id: u32) -> Option<FolderSizeJobProgress> {
+        folder_size::poll_folder_size_job(job_id)
+    }
+
+    /// Requests cancellation of an active background folder-size job.
+    pub fn cancel_folder_size_job(job_id: u32) {
+        folder_size::cancel_folder_size_job(job_id);
+    }
+
+    /// Cancels if still running and releases memory held by a background folder-size job.
+    pub fn release_folder_size_job(job_id: u32) {
+        folder_size::release_folder_size_job(job_id);
+    }
+
+    /// Cancels and releases all active background folder-size jobs.
+    pub fn cancel_all_folder_size_jobs() {
+        folder_size::cancel_all_folder_size_jobs();
     }
 
     /// Watches `paths` for live filesystem changes (create, rename, delete, modify).
@@ -903,6 +929,80 @@ mod tests {
         if ext_snap.state == TransferJobState::Cancelled {
             assert!(!ext_dir.join("multi_part").exists());
         }
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn folder_size_job_computes_nested_sizes_and_cancels_cleanly() {
+        let root = make_temp_dir("folder_size");
+        let empty_dir = root.join("empty");
+        let populated_dir = root.join("populated");
+        let nested_dir = populated_dir.join("deep").join("leaf");
+        fs::create_dir_all(&empty_dir).unwrap();
+        fs::create_dir_all(&nested_dir).unwrap();
+
+        fs::write(populated_dir.join("a.bin"), vec![1u8; 1500]).unwrap();
+        fs::write(nested_dir.join("b.bin"), vec![2u8; 250]).unwrap();
+
+        let job_id = FileSystem::start_folder_size_job(vec![
+            empty_dir.to_string_lossy().into_owned(),
+            populated_dir.to_string_lossy().into_owned(),
+        ]);
+
+        let mut collected = Vec::new();
+        loop {
+            let snap = FileSystem::poll_folder_size_job(job_id).unwrap();
+            collected.extend(snap.newly_completed);
+            // Subsequent poll without new completions drains empty.
+            if snap.done {
+                let drained = FileSystem::poll_folder_size_job(job_id).unwrap();
+                assert!(drained.newly_completed.is_empty());
+                assert!(!drained.cancelled);
+                assert_eq!(drained.completed_folders, 2);
+                assert_eq!(drained.total_folders, 2);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        FileSystem::release_folder_size_job(job_id);
+        assert!(FileSystem::poll_folder_size_job(job_id).is_none());
+
+        assert_eq!(collected.len(), 2);
+        let empty_entry = collected
+            .iter()
+            .find(|e| Path::new(&e.path) == empty_dir)
+            .unwrap();
+        assert_eq!(empty_entry.bytes, 0.0);
+        assert_eq!(empty_entry.file_count, 0);
+
+        let pop_entry = collected
+            .iter()
+            .find(|e| Path::new(&e.path) == populated_dir)
+            .unwrap();
+        assert_eq!(pop_entry.bytes, 1750.0);
+        assert_eq!(pop_entry.file_count, 2);
+
+        // Cancellation leaves clean state and releases cleanly
+        let many_dir = root.join("many");
+        fs::create_dir_all(&many_dir).unwrap();
+        for i in 0..80u32 {
+            fs::write(many_dir.join(format!("f_{i}.txt")), "payload").unwrap();
+        }
+        let cancel_id = FileSystem::start_folder_size_job(vec![
+            many_dir.to_string_lossy().into_owned(),
+            populated_dir.to_string_lossy().into_owned(),
+        ]);
+        FileSystem::cancel_folder_size_job(cancel_id);
+        loop {
+            let snap = FileSystem::poll_folder_size_job(cancel_id).unwrap();
+            if snap.done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        FileSystem::release_folder_size_job(cancel_id);
+        assert!(FileSystem::poll_folder_size_job(cancel_id).is_none());
 
         fs::remove_dir_all(&root).unwrap();
     }

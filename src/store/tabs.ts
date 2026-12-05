@@ -10,6 +10,7 @@ import {
 import { OsShell, type DriveInfo } from "os-shell";
 import { DiskTree } from "disk-tree";
 import { folderTitleFromPath, sortEntries } from "../format";
+import { folderSizeFor, folderSizesVersion, invalidateFolderSizesForDir } from "./folderSizes";
 import { diskTreeEnabled, prefsHydrated, restoreTabsOnStartup, showHidden, sortDir, sortKey } from "./prefs";
 import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor, tagsVersion } from "./tags";
 
@@ -423,14 +424,24 @@ const _leftVisibleEntries = computed<FileEntry[]>(() => {
   const q = activeTab().left.searchQuery.trim().toLowerCase();
   const list = _leftRawEntries();
   const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
-  return sortEntries(filtered, sortKey(), sortDir());
+  const key = sortKey();
+  if (key === "size") {
+    void folderSizesVersion();
+    return sortEntries(filtered, key, sortDir(), (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null);
+  }
+  return sortEntries(filtered, key, sortDir());
 });
 
 const _rightVisibleEntries = computed<FileEntry[]>(() => {
   const q = activeTab().right.searchQuery.trim().toLowerCase();
   const list = _rightRawEntries();
   const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
-  return sortEntries(filtered, sortKey(), sortDir());
+  const key = sortKey();
+  if (key === "size") {
+    void folderSizesVersion();
+    return sortEntries(filtered, key, sortDir(), (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null);
+  }
+  return sortEntries(filtered, key, sortDir());
 });
 
 export function paneVisibleEntries(pane: PaneId): FileEntry[] {
@@ -485,9 +496,16 @@ export function updatePane(pane: PaneId, updater: (state: PaneState) => PaneStat
 }
 
 export function bumpRefreshTick(pane?: PaneId) {
+  const tab = activeTab();
   batch(() => {
-    if (pane !== "right") _leftRefreshTick.update((n) => n + 1);
-    if (pane !== "left") _rightRefreshTick.update((n) => n + 1);
+    if (pane !== "right") {
+      if (!isVirtualView(tab.left.path)) invalidateFolderSizesForDir(tab.left.path);
+      _leftRefreshTick.update((n) => n + 1);
+    }
+    if (pane !== "left") {
+      if (!isVirtualView(tab.right.path)) invalidateFolderSizesForDir(tab.right.path);
+      _rightRefreshTick.update((n) => n + 1);
+    }
   });
 }
 

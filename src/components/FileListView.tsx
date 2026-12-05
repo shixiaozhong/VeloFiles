@@ -14,7 +14,11 @@ import {
 } from "../format";
 import {
   activePane,
+  autoCalculateFolderSizes,
+  calculateCurrentFolderSizes,
+  calculateFolderSizes,
   cancelFileDrag,
+  cancelFolderSizeChannel,
   canRedo,
   canUndo,
   clearSelection,
@@ -33,11 +37,13 @@ import {
   fileTagsEnabled,
   finishFileDrag,
   focusPaneSeq,
+  folderSizeFor,
   hasPasteableFiles,
   hasTag,
   importDroppedFiles,
   isDropTargetHovered,
   isFavorite,
+  isFolderSizeCalculating,
   isHomeView,
   isNonDirectoryPath,
   isPathBeingDragged,
@@ -252,6 +258,16 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
           icon={isFavorite(props.entry().path) ? "pin-off" : "pin"}
           onSelect={() => toggleFavorite(props.entry().path, props.entry().name)}
         />
+        <MenuItem
+          label={`Calculate size${countSuffix()}`}
+          icon="calculator"
+          onSelect={() =>
+            calculateFolderSizes(
+              multiEntries().filter((e) => e.isDir),
+              { force: true, channel: props.pane },
+            )
+          }
+        />
         <If when={diskTreeEnabled()}>
           <MenuItem
             label="Analyze space (DiskTree)"
@@ -412,6 +428,11 @@ function FolderBlankContextMenuItems(props: { pane: PaneId }) {
         shortcut="Ctrl+Shift+C"
         onSelect={() => void copyPathsToClipboard([folderPath()])}
       />
+      <MenuItem
+        label="Calculate all folder sizes"
+        icon="calculator"
+        onSelect={() => calculateCurrentFolderSizes(props.pane, true)}
+      />
       <If when={diskTreeEnabled()}>
         <MenuItem
           label="Analyze folder space (DiskTree)"
@@ -496,12 +517,25 @@ export function FileListView(props: { pane?: PaneId }) {
     }
   });
 
-  // Reset tracked scroll offsets whenever this pane navigates to a different folder.
+  // Reset tracked scroll offsets and stop stale folder-size scans when navigating.
   effect(() => {
     void state().path;
     detailsScrollTop = 0;
     gridScrollTop = 0;
+    cancelFolderSizeChannel(pane());
   });
+
+  // Optionally auto-calculate uncached folder sizes in the active folder.
+  effect(() => {
+    const enabled = autoCalculateFolderSizes();
+    const path = state().path;
+    const list = entries();
+    if (enabled && !isVirtualView(path)) {
+      calculateFolderSizes(list, { force: false, channel: pane() });
+    }
+  });
+
+  cleanup(() => cancelFolderSizeChannel(pane()));
 
   // Move keyboard focus into the active file pane after navigation (e.g. from Home or AddressBar)
   // while keyboardZone is "files", without stealing focus when navigating inside Sidebar.
@@ -825,7 +859,7 @@ export function FileListView(props: { pane?: PaneId }) {
                         <If when={!dualPaneEnabled()}>
                           <ColumnHeader label="Type" sortBy="kind" class="w-24" />
                         </If>
-                        <ColumnHeader label="Size" sortBy="size" alignEnd class="w-20" />
+                        <ColumnHeader label="Size" sortBy="size" alignEnd class="w-24" />
                       </View>
                       <List
                         ref={(r) => (detailsListRef = r)}
@@ -916,8 +950,17 @@ export function FileListView(props: { pane?: PaneId }) {
                                     {kindLabel(entry())}
                                   </Text>
                                 </If>
-                                <Text class="w-20 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
-                                  {entry().isDir ? "—" : formatBytes(entry().size)}
+                                <Text class="w-24 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
+                                  {entry().isDir
+                                    ? (() => {
+                                        const cached = folderSizeFor(
+                                          entry().path,
+                                          entry().modifiedMs,
+                                        );
+                                        if (cached) return formatBytes(cached.bytes);
+                                        return isFolderSizeCalculating(entry().path) ? "…" : "—";
+                                      })()
+                                    : formatBytes(entry().size)}
                                 </Text>
                               </View>
                             }

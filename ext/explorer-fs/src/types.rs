@@ -193,3 +193,31 @@ pub struct ArchiveJobProgress {
     /// Error message when `state` is `Error`.
     pub error: Option<String>,
 }
+
+/// Completed recursive size measurement for a single directory.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct FolderSizeEntry {
+    /// Original directory path requested by the UI.
+    pub path: String,
+    /// Recursive total size of files inside the directory, in bytes.
+    pub bytes: f64,
+    /// Recursive count of regular files inside the directory.
+    pub file_count: u32,
+}
+
+/// Live progress and newly finished entries for a background folder-size calculation job.
+#[derive(Debug, Clone, JsObject)]
+pub struct FolderSizeJobProgress {
+    /// Unique numeric identifier for the folder-size job.
+    pub job_id: u32,
+    /// Whether all requested directories have finished computing (or the job was cancelled).
+    pub done: bool,
+    /// Whether the job stopped early due to cancellation.
+    pub cancelled: bool,
+    /// Total number of directories queued in this job.
+    pub total_folders: u32,
+    /// Number of directories completed so far.
+    pub completed_folders: u32,
+    /// Directories finished since the previous poll call.
+    pub newly_completed: Vec<FolderSizeEntry>,
+}

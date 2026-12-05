@@ -14,6 +14,7 @@ import {
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { isFavorite, toggleFavorite } from "./prefs";
+import { calculateFolderSizes, cleanupFolderSizeJobs } from "./folderSizes";
 import { migrateMovedTags } from "./tags";
 import {
   activePane,
@@ -28,6 +29,7 @@ import {
   navigateAndSelect,
   openNewTab,
   paneState,
+  paneVisibleEntries,
   primarySelectedEntry,
   refresh,
   removePathsFromSelection,
@@ -144,6 +146,7 @@ export function cleanupActionResources() {
   cancelConflictPrompt();
   FileSystem.cancelAllTransferJobs();
   FileSystem.cancelAllArchiveJobs();
+  cleanupFolderSizeJobs();
   _activeTransfer.set(null);
   if (progressErrorTimer) {
     clearTimeout(progressErrorTimer);
@@ -1285,4 +1288,15 @@ export async function revealPathInExplorer(targetPath: string) {
 /** Cancels and releases all DiskTree background scans on app exit. */
 export function cleanupDiskTreeScans() {
   clearAllDiskTreeSessions();
+}
+
+/** Triggers recursive size calculation for all visible folders in the target or active pane. */
+export function calculateCurrentFolderSizes(pane?: PaneId, force = false) {
+  const p = pane ?? activePane();
+  const dirs = paneVisibleEntries(p).filter((e) => e.isDir);
+  if (dirs.length === 0) {
+    showNotice("No folders in this view");
+    return;
+  }
+  calculateFolderSizes(dirs, { force, channel: p });
 }

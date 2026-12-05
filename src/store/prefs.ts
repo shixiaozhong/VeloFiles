@@ -67,6 +67,7 @@ interface SavedPrefs {
   minimizeToTray?: boolean;
   restoreTabsOnStartup?: boolean;
   fileTagsEnabled?: boolean;
+  autoCalculateFolderSizes?: boolean;
   diskTreeEnabled?: boolean;
   diskTreeMetric?: DiskTreeMetric | "age";
   diskTreeSort?: DiskTreeSort;
@@ -107,6 +108,7 @@ const _floatingLauncher = signal(true);
 const _minimizeToTray = signal(false);
 const _restoreTabsOnStartup = signal(true);
 const _fileTagsEnabled = signal(true);
+const _autoCalculateFolderSizes = signal(false);
 const _diskTreeEnabled = signal(false);
 const _diskTreeMetric = signal<DiskTreeMetric>("size");
 const _diskTreeSort = signal<DiskTreeSort>("metric");
@@ -215,6 +217,7 @@ function persistPrefs() {
     minimizeToTray: _minimizeToTray(),
     restoreTabsOnStartup: _restoreTabsOnStartup(),
     fileTagsEnabled: _fileTagsEnabled(),
+    autoCalculateFolderSizes: _autoCalculateFolderSizes(),
     diskTreeEnabled: _diskTreeEnabled(),
     diskTreeMetric: _diskTreeMetric(),
     diskTreeSort: _diskTreeSort(),
@@ -315,6 +318,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       if (typeof saved.fileTagsEnabled === "boolean") {
         _fileTagsEnabled.set(saved.fileTagsEnabled);
       }
+      if (typeof saved.autoCalculateFolderSizes === "boolean") {
+        _autoCalculateFolderSizes.set(saved.autoCalculateFolderSizes);
+      }
       if (typeof saved.diskTreeEnabled === "boolean") {
         _diskTreeEnabled.set(saved.diskTreeEnabled);
       }
@@ -383,6 +389,7 @@ export const floatingLauncher = () => _floatingLauncher();
 export const minimizeToTray = () => _minimizeToTray();
 export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
 export const fileTagsEnabled = () => _fileTagsEnabled();
+export const autoCalculateFolderSizes = () => _autoCalculateFolderSizes();
 export const diskTreeEnabled = () => _diskTreeEnabled();
 export const diskTreeMetric = () => _diskTreeMetric();
 export const diskTreeSort = () => _diskTreeSort();
@@ -570,6 +577,15 @@ export function setRestoreTabsOnStartup(enabled: boolean) {
 export function setFileTagsEnabled(enabled: boolean) {
   _fileTagsEnabled.set(enabled);
   persistPrefs();
+}
+
+export function setAutoCalculateFolderSizes(enabled: boolean) {
+  _autoCalculateFolderSizes.set(enabled);
+  persistPrefs();
+}
+
+export function toggleAutoCalculateFolderSizes() {
+  setAutoCalculateFolderSizes(!_autoCalculateFolderSizes());
 }
 
 export function setDiskTreeEnabled(enabled: boolean) {

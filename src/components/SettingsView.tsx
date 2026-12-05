@@ -7,6 +7,7 @@ import { DiskTree } from "disk-tree";
 import type { SortDir, SortKey } from "../format";
 import {
   accentColor,
+  autoCalculateFolderSizes,
   closeAllDiskTreeTabs,
   diskTreeApparentSize,
   diskTreeDepth,
@@ -33,6 +34,7 @@ import {
   resolveDiskTreeWorkers,
   restoreTabsOnStartup,
   setAccentColor,
+  setAutoCalculateFolderSizes,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
   setDiskTreeEnabled,
@@ -638,6 +640,22 @@ export function SettingsView() {
                       flushTabSession();
                     }}
                     accessibilityLabel="Restore tabs on startup"
+                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                  />
+                }
+              />
+            </If>
+
+            <If when={showCard("files", "auto-calculate folder size calculate auto details column recursive")}>
+              <SettingCard
+                title="Auto-calculate folder sizes"
+                description="Automatically compute and cache recursive folder sizes when browsing directories in Details view."
+                right={
+                  <Switch
+                    checked={autoCalculateFolderSizes()}
+                    onChange={({ checked }) => setAutoCalculateFolderSizes(checked)}
+                    accessibilityLabel="Auto-calculate folder sizes"
                     trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />

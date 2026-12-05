@@ -3,7 +3,7 @@ import { DiskTree } from "disk-tree";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
-import { fileUrlsToPaths, fileUrlToPath } from "./src/format";
+import { fileUrlsToPaths, fileUrlToPath, formatBytes, sortEntries } from "./src/format";
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
@@ -1323,5 +1323,90 @@ test("compresses and extracts archives asynchronously and supports progress bann
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);
+  }
+});
+
+test("sorts folders by calculated size while keeping uncached folders ordered", () => {
+  const mk = (name: string, isDir: boolean, size = 0): FileEntry => ({
+    name,
+    path: `F:\\root\\${name}`,
+    isDir,
+    isHidden: false,
+    size,
+    modifiedMs: 1,
+    extension: isDir ? "" : "txt",
+    kind: isDir ? "folder" : "document",
+  });
+
+  const entries = [
+    mk("unknown-dir", true),
+    mk("small-dir", true),
+    mk("large-dir", true),
+    mk("file.txt", false, 500),
+  ];
+  const sizes = new Map<string, number>([
+    ["small-dir", 100],
+    ["large-dir", 4096],
+  ]);
+
+  const desc = sortEntries(entries, "size", "desc", (e) => sizes.get(e.name) ?? null);
+  expect(desc.map((e) => e.name)).toEqual(["large-dir", "small-dir", "unknown-dir", "file.txt"]);
+
+  const asc = sortEntries(entries, "size", "asc", (e) => sizes.get(e.name) ?? null);
+  expect(asc.map((e) => e.name)).toEqual(["unknown-dir", "small-dir", "large-dir", "file.txt"]);
+});
+
+test("calculates folder sizes on demand, sorts by size, and supports auto-calculate setting", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "folder-size-e2e-" + stamp);
+  const autoRoot = FileSystem.createDir(curDir + "\\.nsh", "folder-size-auto-" + stamp);
+  const app = await open("./App.tsx", DESKTOP);
+  try {
+    const smallDir = FileSystem.createDir(root, "small-dir");
+    FileSystem.createFile(smallDir, "empty.txt");
+
+    const largeDir = FileSystem.createDir(root, "large-dir");
+    FileSystem.copyEntries([curDir + "\\App.test.tsx", curDir + "\\README.md"], largeDir);
+    const largeProps = await FileSystem.inspectProperties(largeDir);
+    const largeFormatted = formatBytes(largeProps.totalBytes);
+
+    const autoNested = FileSystem.createDir(autoRoot, "auto-sub");
+    FileSystem.copyEntries([curDir + "\\App.tsx"], autoNested);
+    const autoProps = await FileSystem.inspectProperties(autoNested);
+    const autoFormatted = formatBytes(autoProps.totalBytes);
+
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:small-dir");
+    await app.waitFor("label:large-dir");
+
+    // 1. On-demand folder size calculation via context menu for a single folder
+    await app.rightClick("label:large-dir");
+    await app.press("label:Calculate size");
+    await app.waitFor(largeFormatted);
+
+    // 2. Calculate all folder sizes via CommandBar Sort menu and sort by Size
+    await app.press("label:Sort");
+    await app.press("label:Calculate folder sizes");
+    await app.waitFor("0 B");
+
+    await app.press("label:Sort by Size");
+    await app.press("label:large-dir");
+    await app.waitFor(`1 selected (${largeFormatted})`);
+
+    // 3. Enable Auto-calculate folder sizes in Settings and verify auto-population
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.type("id:settings-search-input", "folder size");
+    await app.waitFor("Auto-calculate folder sizes");
+    await app.press("label:Auto-calculate folder sizes");
+
+    await enterFolder(app, autoRoot);
+    await app.waitFor("label:auto-sub");
+    await app.waitFor(autoFormatted);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root, autoRoot]);
   }
 });

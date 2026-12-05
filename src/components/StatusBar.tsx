@@ -5,6 +5,7 @@ import {
   detailsOpen,
   dismissNotice,
   dualPaneEnabled,
+  folderSizeFor,
   notice,
   rawEntries,
   selectedEntries,
@@ -21,7 +22,10 @@ export function StatusBar() {
   const shownCount = () => visibleEntries().length;
   const selCount = () => selectedEntries().length;
   const selBytes = () =>
-    selectedEntries().reduce((acc, e) => acc + (e.isDir ? 0 : e.size), 0);
+    selectedEntries().reduce(
+      (acc, e) => acc + (e.isDir ? (folderSizeFor(e.path, e.modifiedMs)?.bytes ?? 0) : e.size),
+      0,
+    );
 
   return (
     <View class="h-7 flex-row items-center justify-between border-t border-border bg-background px-3">

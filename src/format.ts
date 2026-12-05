@@ -244,7 +244,12 @@ export function fileUrlsToPaths(uris: readonly string[]): string[] {
   return out;
 }
 
-export function sortEntries(entries: FileEntry[], key: SortKey, dir: SortDir): FileEntry[] {
+export function sortEntries(
+  entries: FileEntry[],
+  key: SortKey,
+  dir: SortDir,
+  folderSizeLookup?: (entry: FileEntry) => number | null,
+): FileEntry[] {
   const factor = dir === "asc" ? 1 : -1;
   return [...entries].sort((a, b) => {
     // Keep folders grouped above files (Files App / Windows Explorer convention).
@@ -257,9 +262,12 @@ export function sortEntries(entries: FileEntry[], key: SortKey, dir: SortDir): F
       case "modified":
         cmp = a.modifiedMs - b.modifiedMs;
         break;
-      case "size":
-        cmp = a.size - b.size;
+      case "size": {
+        const aSize = a.isDir ? (folderSizeLookup?.(a) ?? -1) : a.size;
+        const bSize = b.isDir ? (folderSizeLookup?.(b) ?? -1) : b.size;
+        cmp = aSize - bSize;
         break;
+      }
       case "kind":
         cmp = kindLabel(a).localeCompare(kindLabel(b));
         break;
