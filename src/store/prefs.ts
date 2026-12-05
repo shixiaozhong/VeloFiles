@@ -13,7 +13,6 @@ import {
 
 export type ViewMode = "details" | "grid" | "columns";
 export type IconStyle = "lucide" | "system";
-export type QuickAccessSyncMode = "off" | "auto";
 export type GlobalHotkeyCombo = "alt+space" | "ctrl+shift+space" | "ctrl+alt+space" | "alt+q";
 export type WindowBackdropPreference = "none" | "window" | "sidebar";
 export type DiskTreeMetric = "size" | "files";
@@ -59,7 +58,6 @@ interface SavedPrefs {
   windowBackdrop?: WindowBackdropPreference;
   quickGrid?: FavoriteFolder[];
   favorites?: FavoriteFolder[];
-  quickAccessSyncMode?: QuickAccessSyncMode;
   quickSearchEnabled?: boolean;
   globalHotkeyEnabled?: boolean;
   globalHotkeyCombo?: GlobalHotkeyCombo;
@@ -98,7 +96,6 @@ const _accentColor = signal<AccentColor>("blue");
 const _windowBackdrop = signal<WindowBackdropPreference>("window");
 const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
 const _customFavorites = signal<FavoriteFolder[]>([]);
-const _quickAccessSyncMode = signal<QuickAccessSyncMode>("off");
 const _quickAccessSyncStatus = signal<string>("");
 const _quickAccessSyncing = signal(false);
 const _quickSearchEnabled = signal(true);
@@ -117,34 +114,8 @@ const _diskTreeApparentSize = signal(false);
 const _diskTreeDepth = signal(2);
 const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
 
-let qaWatchTimer: ReturnType<typeof setInterval> | null = null;
-let lastQaMtime = 0;
-
 function normalizeFavPath(path: string): string {
   return path.replace(/[\\/]+$/, "").toLowerCase();
-}
-
-export function stopQuickAccessWatcher() {
-  if (qaWatchTimer !== null) {
-    clearInterval(qaWatchTimer);
-    qaWatchTimer = null;
-  }
-}
-
-function startQuickAccessWatcher() {
-  stopQuickAccessWatcher();
-  lastQaMtime = OsShell.windowsQuickAccessMtime();
-  qaWatchTimer = setInterval(() => {
-    if (_quickAccessSyncMode() !== "auto") {
-      stopQuickAccessWatcher();
-      return;
-    }
-    const nextMtime = OsShell.windowsQuickAccessMtime();
-    if (nextMtime > 0 && nextMtime !== lastQaMtime) {
-      lastQaMtime = nextMtime;
-      void syncWindowsQuickAccessNow();
-    }
-  }, 3000);
 }
 
 /** Reads Windows Quick Access pinned folders and imports them into local Storage favorites. */
@@ -179,7 +150,6 @@ export async function syncWindowsQuickAccessNow(): Promise<number> {
     } else {
       _quickAccessSyncStatus.set("Up to date");
     }
-    lastQaMtime = OsShell.windowsQuickAccessMtime();
     return toAdd.length;
   } catch (err) {
     _quickAccessSyncStatus.set(`Sync failed: ${String(err)}`);
@@ -209,7 +179,6 @@ function persistPrefs() {
     windowBackdrop: _windowBackdrop(),
     quickGrid: _quickGridItems(),
     favorites: _customFavorites(),
-    quickAccessSyncMode: _quickAccessSyncMode(),
     quickSearchEnabled: _quickSearchEnabled(),
     globalHotkeyEnabled: _globalHotkeyEnabled(),
     globalHotkeyCombo: _globalHotkeyCombo(),
@@ -289,9 +258,6 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
         );
         _customFavorites.set(clean);
       }
-      if (saved.quickAccessSyncMode === "off" || saved.quickAccessSyncMode === "auto") {
-        _quickAccessSyncMode.set(saved.quickAccessSyncMode);
-      }
       if (typeof saved.quickSearchEnabled === "boolean") {
         _quickSearchEnabled.set(saved.quickSearchEnabled);
       }
@@ -358,10 +324,6 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
       applyAppearance(_themePref(), _accentColor());
     }
-    if (_quickAccessSyncMode() === "auto") {
-      void syncWindowsQuickAccessNow();
-      startQuickAccessWatcher();
-    }
   })
   .catch(() => {});
 
@@ -379,7 +341,6 @@ export const accentColor = () => _accentColor();
 export const windowBackdrop = () => _windowBackdrop();
 export const quickGridItems = () => _quickGridItems();
 export const customFavorites = () => _customFavorites();
-export const quickAccessSyncMode = () => _quickAccessSyncMode();
 export const quickAccessSyncStatus = () => _quickAccessSyncStatus();
 export const quickAccessSyncing = () => _quickAccessSyncing();
 export const quickSearchEnabled = () => _quickSearchEnabled();
@@ -438,18 +399,6 @@ export function moveSidebarShortcut(
     });
   }
   persistPrefs();
-}
-
-export function setQuickAccessSyncMode(mode: QuickAccessSyncMode) {
-  _quickAccessSyncMode.set(mode);
-  persistPrefs();
-  if (mode === "auto") {
-    void syncWindowsQuickAccessNow();
-    startQuickAccessWatcher();
-  } else {
-    stopQuickAccessWatcher();
-    _quickAccessSyncStatus.set("");
-  }
 }
 
 export function isFavorite(path: string): boolean {

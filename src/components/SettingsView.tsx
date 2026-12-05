@@ -27,7 +27,6 @@ import {
   installIndexService,
   minimizeToTray,
   quickAccessSyncing,
-  quickAccessSyncMode,
   quickAccessSyncStatus,
   quickSearchEnabled,
   rebuildSearchIndex,
@@ -48,7 +47,6 @@ import {
   setGlobalHotkeyEnabled,
   setIconStyle,
   setMinimizeToTray,
-  setQuickAccessSyncMode,
   setQuickSearchEnabled,
   setRestoreTabsOnStartup,
   setSort,
@@ -77,6 +75,7 @@ import {
 import {
   ACCENT_PRESETS,
   Badge,
+  Button,
   Icon,
   IconButton,
   Input,
@@ -668,33 +667,22 @@ export function SettingsView() {
                 title="Windows Quick Access sync"
                 description="Import pinned folders from Windows File Explorer into your local Favorites."
                 right={
-                  <If when={quickAccessSyncStatus().length > 0}>
-                    <Badge label={quickAccessSyncStatus()} />
-                  </If>
+                  <View class="flex-row items-center gap-2">
+                    <If when={quickAccessSyncStatus().length > 0}>
+                      <Badge label={quickAccessSyncStatus()} />
+                    </If>
+                    <Button
+                      label={quickAccessSyncing() ? "Syncing…" : "Sync now"}
+                      icon="refresh-cw"
+                      variant="outline"
+                      size="sm"
+                      disabled={quickAccessSyncing()}
+                      accessibilityLabel="Sync Windows Quick Access now"
+                      onPress={() => void syncWindowsQuickAccessNow()}
+                    />
+                  </View>
                 }
-              >
-                <View class="flex-row gap-2">
-                  <OptionChip
-                    label="Off"
-                    selected={quickAccessSyncMode() === "off"}
-                    onPress={() => setQuickAccessSyncMode("off")}
-                  />
-                  <BaseButton
-                    accessibilityLabel="Sync Windows Quick Access now"
-                    disabled={quickAccessSyncing()}
-                    onPress={() => void syncWindowsQuickAccessNow()}
-                    class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                  >
-                    <Icon name="refresh-cw" size={12} tone="muted" />
-                    <Text class="truncate text-xs text-foreground">Sync now</Text>
-                  </BaseButton>
-                  <OptionChip
-                    label="Auto sync"
-                    selected={quickAccessSyncMode() === "auto"}
-                    onPress={() => setQuickAccessSyncMode("auto")}
-                  />
-                </View>
-              </SettingCard>
+              />
             </If>
 
             {/* === Quick Launcher & Search Cards === */}

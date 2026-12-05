@@ -94,7 +94,6 @@ import {
   sidebarWidth,
   stepQuickLook,
   stopDirWatchers,
-  stopQuickAccessWatcher,
   stopTabSessionTimer,
   syncDirWatchers,
   syncQuickSearchLifecycle,
@@ -527,7 +526,6 @@ function Root() {
     flushTabSession();
     stopDirWatchers();
     cleanupQuickSearchTimers();
-    stopQuickAccessWatcher();
     cleanupActionResources();
     cleanupDiskTreeScans();
   });

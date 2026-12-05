@@ -18,7 +18,7 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
   - **Asynchronous progress banner & Windows taskbar progress** with mid-operation cancellation for both chunked file copy/move and multi-format archive compress/extract (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`)
   - **Multi-select Batch Rename** (`F2` with 2+ items selected) supporting Find/Replace, Prefix/Suffix, Numbering, and Case/Extension transforms with live collision preview and atomic `Ctrl+Z` / `Ctrl+Y` Undo/Redo
   - Finder-style **Colored File Tags** with Sidebar Favorites & Tags views, automatic tag migration across moves and undos, and `tag:` filtering
-  - Drag-and-drop Sidebar shortcut & Favorites reordering, plus opt-in Windows Quick Access sync (`Off` / `Sync now` / `Auto sync`)
+  - Drag-and-drop Sidebar shortcut & Favorites reordering, plus one-click Windows Quick Access import (`Sync now`)
   - Full-page Arke-style **Settings** tab (`Ctrl+,`) with live `Find a setting` search, 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), 6 accent colors, and Lucide / Windows native shell icon toggle
 
 - **Spacebar Quick Look & Details Inspector**
