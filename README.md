@@ -11,7 +11,9 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
   - **In-App Recycle Bin (`trash://`)** from Sidebar or Quick Launcher to filter, sort, inspect original paths & deletion times, restore, permanently delete, or empty Recycle Bin
   - **Details view folder size calculation** (on-demand per-folder or all-folders scan + optional **Auto-calculate folder sizes** setting) with LRU caching, size-aware sorting, and StatusBar selection totals
   - Full keyboard navigation, `Shift`/`Ctrl` multi-selection, Undo/Redo stack (`Ctrl+Z` / `Ctrl+Y`), live `ReadDirectoryChangesW` directory auto-refresh, and Windows Terminal (`` Ctrl+` ``) / VS Code / Copy Path context actions
-  - **Internal drag-and-drop** into subfolders, across top tabs, Dual Panes, and Sidebar folders/favorites/drives (Move by default, `Ctrl`-drag to Copy, floating preview pill)
+  - **Virtual Archive Directory Browsing (`archive://`)**: open `.zip`, `.7z`, `.3mf`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, and `.rar` archives uniformly as read-only virtual folders with breadcrumb navigation, Spacebar Quick Look for inner files, external temp-file opening, selective extraction, and drag-out to extract
+  - **`.3mf` Package Banner & Inspector**: dedicated header banner with embedded thumbnail, slicer/designer/title metadata, model/gcode/image counts, one-click `3D` / `Metadata` jumps, streaming structural skeleton summaries for large `.model` XML files, and native `Open in app` / `Open with…` launching
+  - **Internal drag-and-drop** into subfolders, across top tabs, Dual Panes, and Sidebar folders/favorites/drives (Move by default, `Ctrl`-drag to Copy, drag out of archives to Extract, floating preview pill)
   - **Copy / Move Name Conflict Dialog** (`Overwrite` / `Skip` / `Keep both` + `Apply to all remaining conflicts`) backed by atomic backup-swap replacement
   - **Asynchronous progress banner & Windows taskbar progress** with mid-operation cancellation for both chunked file copy/move and multi-format archive compress/extract (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`)
   - **Multi-select Batch Rename** (`F2` with 2+ items selected) supporting Find/Replace, Prefix/Suffix, Numbering, and Case/Extension transforms with live collision preview and atomic `Ctrl+Z` / `Ctrl+Y` Undo/Redo
@@ -22,7 +24,7 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
 - **Spacebar Quick Look & Details Inspector**
   - **Interactive 3D Models** (`.stl`, `.obj`, `.glb`, `.gltf`): pure-Rust parsers + watertight O(N) Vertex Clustering simplification + offline WebGL2 viewport (orbit/pan/zoom, wireframe, build plate grid) in both Quick Look and right-side Details Pane
   - **Native Video & Audio Playback**: inline playback controls directly inside Quick Look
-  - **Archives & `.3mf` Inspector**: collapsible folder tree preview, embedded `.3mf` thumbnail extraction, inline text/XML structure inspection, and native `Open` / `Open with…` launching
+  - **Archive Inner Preview & `.3mf` Inspector**: Spacebar Quick Look inside `.zip`, `.7z`, `.3mf`, `.tar.*`, and `.rar` virtual folders (code/text, Markdown, CSV/TSV, full images, streaming `.model` XML skeleton), embedded `.3mf` thumbnail extraction, and native `Open` / `Open with…` launching
   - **Native PDF Page Preview** via Windows WinRT `Windows.Data.Pdf.PdfDocument` with multi-page navigation
   - **Syntax-Highlighted Code & Text** with line numbers & folding, **Markdown** with relative local image resolution, and **CSV/TSV** tabular preview
   - Multi-format compress/extract (`.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.rar`) & Properties dialog (`Alt+Enter`) with on-demand SHA-256 hashing
@@ -45,6 +47,7 @@ VeloFiles uses NSH **Mixed Mode** (TSX reactive UI + 5 standalone Rust `nshm` cr
 ```text
 App.tsx                         Main window shell & global keymaps
 src/
+├── archivePath.ts              Virtual `archive://` path parser, format detection & breadcrumb helpers
 ├── batchRename.ts              Pure batch-rename rule engine & collision validator
 ├── pathAutocomplete.ts         Path draft parser, longest-common-prefix & dropdown completion helpers
 ├── ui/                         Design system tokens, theme presets, styled controls
@@ -56,7 +59,8 @@ src/
 ext/
 ├── disk-tree/                  Multi-threaded space scanner, CSR arena tree, Treemap/category/age aggregation
 ├── explorer-fs/                Directory listing, CRUD, chunked async transfer/cancel, conflict policies,
-│                               async archive compress/extract progress & cancel, background folder sizes, SHA-256
+│                               virtual archive browsing/selective extract, async compress/extract
+│                               progress & cancel, background folder sizes, SHA-256
 ├── file-preview/               3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/3MF/CSV/MD preview
 ├── os-shell/                   Drives, Recycle Bin (`list/restore/delete/empty`), Win32 shell icons, Open With, Quick Access COM
 └── quick-search/               Quick Launcher engine, NTFS MFT/USN + ReFS indexer, pinyin matcher,
