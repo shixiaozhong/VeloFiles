@@ -188,7 +188,7 @@ const SHORTCUT_ROWS: { keys: string; action: string }[] = [
   { keys: "Alt+Enter", action: "Open Properties & SHA-256 checksum" },
   { keys: "Alt+Shift+P", action: "Toggle Dual Pane split view" },
   { keys: "Ctrl+T / Ctrl+W / Ctrl+Shift+T", action: "Open new tab / Close active tab / Reopen closed tab" },
-  { keys: "Ctrl+L / Ctrl+F", action: "Edit folder path / Filter current folder" },
+  { keys: "Ctrl+L / Ctrl+F", action: "Edit folder path (Tab autocomplete) / Filter current folder" },
   { keys: "Ctrl+,", action: "Open Settings tab" },
   { keys: "Ctrl+`", action: "Open current folder in Windows Terminal" },
   { keys: "F2 / Del / Shift+Del", action: "Rename (or Batch rename 2+ items) / Move to Recycle Bin / Permanent delete" },

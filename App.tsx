@@ -201,11 +201,6 @@ function App() {
     "mod+t": () => openNewTab(),
     "mod+shift+t": () => reopenClosedTab(),
     "mod+w": () => closeTab(activeTabId()),
-    "mod+l": () => {
-      setEditingPath(true);
-      setTimeout(() => pathInput?.focus(), 0);
-    },
-    "mod+f": () => searchInput?.focus(),
     "mod+k": () => {
       if (quickSearchEnabled()) toggleLauncher();
     },
@@ -218,9 +213,21 @@ function App() {
     "alt+shift+p": () => toggleDualPane(),
   });
 
+  keymap.bind(
+    {
+      "mod+l": () => {
+        setEditingPath(true);
+        setTimeout(() => pathInput?.focus(), 0);
+      },
+      "mod+f": () => searchInput?.focus(),
+    },
+    { when: "always" },
+  );
+
   const canNavigateFileList = () =>
     !activeDialog() &&
     !conflictPrompt() &&
+    !editingPath() &&
     !settingsOpen() &&
     !quickLookEntry() &&
     !propertiesEntry() &&

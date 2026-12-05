@@ -1,6 +1,7 @@
-import type { InputRef } from "nsh";
-import { effect, signal, Text, View } from "nsh";
+import type { InputRef, ViewRef } from "nsh";
+import { cleanup, effect, keymap, Overlay, signal, Text, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
+import { FileSystem, type FileEntry } from "explorer-fs";
 import {
   canGoBack,
   canGoForward,
@@ -8,6 +9,7 @@ import {
   currentPath,
   detailsOpen,
   diskTreeTargetFromPath,
+  drives,
   dualPaneEnabled,
   editingPath,
   goBack,
@@ -22,16 +24,48 @@ import {
   openLauncher,
   pathSegments,
   quickSearchEnabled,
+  recentPaths,
   refresh,
   searchQuery,
   setEditingPath,
   setSearchQuery,
+  showHidden,
   tagColorFromPath,
   tagDef,
   toggleDetailsPane,
   toggleDualPane,
 } from "../store";
+import {
+  computeTabCompletion,
+  filterDirSuggestions,
+  filterDriveAndRecentSuggestions,
+  parsePathDraft,
+  type PathSuggestion,
+} from "../pathAutocomplete";
 import { Icon, IconButton, Input, MOTION_CLASSES } from "../ui";
+
+/** Active while editing the address bar path so Tab, arrows, and Escape drive autocomplete cleanly. */
+function PathAutocompleteKeys(props: {
+  onStep: (delta: -1 | 1) => void;
+  onTab: () => void;
+  onEscape: () => void;
+}) {
+  keymap.bind(
+    {
+      up: () => props.onStep(-1),
+      down: () => props.onStep(1),
+    },
+    { when: "always", repeat: true, forFocus: true, overFocused: true },
+  );
+  keymap.bind(
+    {
+      tab: () => props.onTab(),
+      escape: () => props.onEscape(),
+    },
+    { when: "always", forFocus: true, overFocused: true },
+  );
+  return null;
+}
 
 /** Row 2: Back/Forward/Up/Refresh + Full-width Pill Breadcrumb/Search Bar + Pane Toggles. */
 export function AddressBar(props: {
@@ -39,7 +73,26 @@ export function AddressBar(props: {
   onSearchInputRef?: (ref: InputRef) => void;
 }) {
   const pathDraft = signal(currentPath());
+  const suggestions = signal<PathSuggestion[]>([]);
+  const selectedIdx = signal(-1);
+  const popupAnchor = signal<{ x: number; y: number; width: number } | null>(null);
   let pathInput: InputRef | undefined;
+  let omnibarRef: ViewRef | undefined;
+  let cachedDirKey = "";
+  let cachedEntries: FileEntry[] = [];
+  let fetchSeq = 0;
+  let blurTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearBlurTimer = () => {
+    if (blurTimer !== null) {
+      clearTimeout(blurTimer);
+      blurTimer = null;
+    }
+  };
+
+  cleanup(() => {
+    clearBlurTimer();
+  });
 
   effect(() => {
     const p = currentPath();
@@ -48,18 +101,127 @@ export function AddressBar(props: {
     }
   });
 
+  effect(() => {
+    const isEditing = editingPath();
+    clearBlurTimer();
+    if (!isEditing) {
+      fetchSeq += 1;
+      cachedDirKey = "";
+      cachedEntries = [];
+      suggestions.set([]);
+      selectedIdx.set(-1);
+      popupAnchor.set(null);
+      return;
+    }
+    if (omnibarRef) {
+      void omnibarRef
+        .measure()
+        .then((m) => {
+          if (!m || !editingPath()) return;
+          popupAnchor.set({
+            x: m.pagePosition.x,
+            y: m.pagePosition.y + m.bounds.size.height + 4,
+            width: m.bounds.size.width,
+          });
+        })
+        .catch(() => {});
+    }
+  });
+
+  effect(() => {
+    if (!editingPath()) return;
+    const draft = pathDraft();
+    const mountDrives = drives();
+    const recents = recentPaths();
+    const hidden = showHidden();
+
+    const parsed = parsePathDraft(draft);
+    if (parsed.kind === "drives") {
+      fetchSeq += 1;
+      suggestions.set(filterDriveAndRecentSuggestions(mountDrives, recents, parsed.prefix));
+      selectedIdx.set(-1);
+      return;
+    }
+
+    const dirKey = `${parsed.dir.toLowerCase()}::${hidden ? "1" : "0"}`;
+    if (dirKey === cachedDirKey) {
+      fetchSeq += 1;
+      suggestions.set(filterDirSuggestions(cachedEntries, parsed.prefix));
+      selectedIdx.set(-1);
+      return;
+    }
+
+    const seq = ++fetchSeq;
+    void FileSystem.listDir(parsed.dir, hidden)
+      .then((listing) => {
+        if (seq !== fetchSeq || !editingPath()) return;
+        cachedDirKey = dirKey;
+        cachedEntries = listing.entries;
+        suggestions.set(filterDirSuggestions(listing.entries, parsed.prefix));
+        selectedIdx.set(-1);
+      })
+      .catch(() => {
+        if (seq !== fetchSeq) return;
+        suggestions.set([]);
+        selectedIdx.set(-1);
+      });
+  });
+
   const startPathEdit = () => {
+    clearBlurTimer();
     pathDraft.set(isVirtualView(currentPath()) ? "" : currentPath());
     setEditingPath(true);
     setTimeout(() => pathInput?.focus(), 0);
   };
 
-  const commitPathEdit = () => {
-    const next = pathDraft().trim();
+  const cancelPathEdit = () => {
+    clearBlurTimer();
     setEditingPath(false);
-    if (next && next !== currentPath()) {
-      navigate(next);
+  };
+
+  const commitSuggestion = (targetPath: string) => {
+    clearBlurTimer();
+    setEditingPath(false);
+    navigate(targetPath);
+  };
+
+  const commitPathEdit = () => {
+    clearBlurTimer();
+    const idx = selectedIdx();
+    const list = suggestions();
+    const picked = idx >= 0 && idx < list.length ? list[idx].path : pathDraft().trim();
+    setEditingPath(false);
+    if (picked && picked !== currentPath()) {
+      navigate(picked);
     }
+  };
+
+  const stepSuggestion = (delta: -1 | 1) => {
+    const list = suggestions();
+    if (list.length === 0) return;
+    const cur = selectedIdx();
+    if (cur < 0) {
+      selectedIdx.set(delta > 0 ? 0 : list.length - 1);
+    } else {
+      selectedIdx.set((cur + delta + list.length) % list.length);
+    }
+  };
+
+  const applyTabCompletion = () => {
+    clearBlurTimer();
+    const next = computeTabCompletion(pathDraft(), suggestions(), selectedIdx());
+    if (next) {
+      pathDraft.set(next);
+      selectedIdx.set(-1);
+    }
+  };
+
+  const handlePathBlur = () => {
+    clearBlurTimer();
+    blurTimer = setTimeout(() => {
+      blurTimer = null;
+      setEditingPath(false);
+    }, 140);
   };
 
   return (
@@ -95,7 +257,10 @@ export function AddressBar(props: {
       </Toolbar>
 
       {/* Full-width Pill Omnibar: Home + Breadcrumb Path | Inline Filter/Search */}
-      <View class="flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input bg-background px-2.5 gap-1.5">
+      <View
+        ref={(r) => (omnibarRef = r)}
+        class="flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input bg-background px-2.5 gap-1.5"
+      >
         <IconButton
           icon="home"
           size="xs"
@@ -187,12 +352,17 @@ export function AddressBar(props: {
               value={pathDraft()}
               onChange={pathDraft.set}
               onSubmit={commitPathEdit}
-              onBlur={() => setEditingPath(false)}
+              onBlur={handlePathBlur}
               placeholder="Enter folder path…"
               accessibilityLabel="Folder path"
               returnKeyType="done"
               testID="path-input"
               class="h-6 border-0 bg-transparent px-1 text-xs"
+            />
+            <PathAutocompleteKeys
+              onStep={stepSuggestion}
+              onTab={applyTabCompletion}
+              onEscape={cancelPathEdit}
             />
           </If>
         </View>
@@ -250,6 +420,78 @@ export function AddressBar(props: {
           onPress={toggleDetailsPane}
         />
       </View>
+      <If when={editingPath() && suggestions().length > 0 && popupAnchor()}>
+        {() => {
+          const anchor = () => popupAnchor()!;
+          const indexed = () =>
+            suggestions().map((item, idx) => ({ item, idx }));
+          return (
+            <Overlay
+              anchor={{ x: anchor().x, y: anchor().y }}
+              placement="bottom"
+              align="start"
+            >
+              <View
+                testID="path-autocomplete-popup"
+                style={{ width: Math.max(320, Math.min(680, anchor().width)) }}
+                class="rounded-xl border border-border bg-popover p-1.5 shadow-xl gap-0.5"
+              >
+                <View class="flex-row items-center justify-between px-2 py-1">
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    Folders & Drives
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    Tab complete · ↑↓ select · Enter open
+                  </Text>
+                </View>
+                <Each of={indexed()} key={(row) => `${row.item.kind}:${row.item.path}`}>
+                  {(row) => {
+                    const active = () => row().idx === selectedIdx();
+                    const iconName = () =>
+                      row().item.kind === "drive"
+                        ? "hard-drive"
+                        : row().item.kind === "recent"
+                          ? "folder-open"
+                          : "folder";
+                    return (
+                      <BaseButton
+                        selected={active()}
+                        accessibilityLabel={`Autocomplete ${row().item.label}`}
+                        onPress={() => commitSuggestion(row().item.path)}
+                        class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 ${
+                          active()
+                            ? "bg-accent"
+                            : "hover:bg-muted active:bg-accent"
+                        } ${MOTION_CLASSES.hoverWash}`}
+                      >
+                        <Icon
+                          name={iconName()}
+                          size={14}
+                          tone={row().item.kind === "folder" ? "folder" : "primary"}
+                        />
+                        <Text
+                          class={`flex-1 truncate text-xs ${
+                            active() ? "font-semibold text-foreground" : "text-foreground"
+                          }`}
+                        >
+                          {row().item.label}
+                        </Text>
+                        <If when={row().item.detail}>
+                          {(detail) => (
+                            <Text class="max-w-[50%] truncate text-[11px] text-muted-foreground">
+                              {detail()}
+                            </Text>
+                          )}
+                        </If>
+                      </BaseButton>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Overlay>
+          );
+        }}
+      </If>
     </View>
   );
 }

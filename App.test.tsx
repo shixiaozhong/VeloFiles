@@ -3,6 +3,7 @@ import { DiskTree } from "disk-tree";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
 import { fileUrlsToPaths, fileUrlToPath } from "./src/format";
+import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
@@ -1122,6 +1123,98 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
       FileSystem.stopAllWatchers();
       FileSystem.deleteEntries([otherTabDir]);
     }
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("parses path drafts and computes autocomplete suggestions and Tab completions", () => {
+  expect(parsePathDraft("C:")).toEqual({ kind: "drives", prefix: "c:" });
+  expect(parsePathDraft("C:\\")).toEqual({ kind: "dir", dir: "C:\\", prefix: "" });
+  expect(parsePathDraft("F:\\repos\\nsh")).toEqual({
+    kind: "dir",
+    dir: "F:\\repos",
+    prefix: "nsh",
+  });
+
+  const mk = (name: string, isDir: boolean): FileEntry => ({
+    name,
+    path: `F:\\root\\${name}`,
+    isDir,
+    isHidden: false,
+    size: 0,
+    modifiedMs: 1,
+    extension: "",
+    kind: isDir ? "folder" : "file",
+  });
+
+  const entries = [
+    mk("alpha-file.txt", false),
+    mk("alpha-two", true),
+    mk("alpha-one", true),
+    mk("beta-alpha", true),
+  ];
+  const matched = filterDirSuggestions(entries, "alp");
+  expect(matched.map((s) => s.label)).toEqual(["alpha-one", "alpha-two", "beta-alpha"]);
+
+  // LCP completion before selecting a specific item
+  expect(computeTabCompletion("F:\\root\\alp", matched, -1)).toBe("F:\\root\\alpha-");
+
+  // Unique prefix completes with trailing backslash
+  const unique = filterDirSuggestions(entries, "bet");
+  expect(computeTabCompletion("F:\\root\\bet", unique, -1)).toBe("F:\\root\\beta-alpha\\");
+
+  // Explicit arrow selection completes selected folder with trailing backslash
+  expect(computeTabCompletion("F:\\root\\alp", matched, 1)).toBe("F:\\root\\alpha-two\\");
+});
+
+test("autocompletes folder paths in AddressBar with Tab, arrow keys, and Enter", async () => {
+  const curDir = FileSystem.currentDir();
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(curDir + "\\.nsh", "autocomplete-e2e-" + Date.now());
+  try {
+    const a1 = FileSystem.createDir(root, "alpha-one");
+    const a2 = FileSystem.createDir(root, "alpha-two");
+    const b1 = FileSystem.createDir(root, "beta-dir");
+    FileSystem.createFile(root, "alpha-file.txt");
+    FileSystem.createFile(a2, "marker-two.txt");
+    FileSystem.createFile(b1, "marker-beta.txt");
+    expect(a1.length).toBeGreaterThan(0);
+
+    // 1. Type partial folder name, expand LCP with Tab, pick second match with arrows, press Enter
+    await app.keyboard.press("mod+l");
+    await app.waitFor("id:path-input");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:path-input", `${root}\\alp`);
+
+    await app.waitFor("id:path-autocomplete-popup");
+    await app.waitFor("label:Autocomplete alpha-one");
+    await app.waitFor("label:Autocomplete alpha-two");
+    await app.waitFor("label:Autocomplete alpha-file.txt", { state: "gone" });
+
+    await app.keyboard.press("tab");
+    await app.waitFor("label:Autocomplete alpha-one");
+    await app.keyboard.press("down");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+
+    await app.waitFor("label:marker-two.txt");
+
+    // 2. Type unique prefix, press Tab to complete path + trailing backslash, press Enter
+    await app.keyboard.press("mod+l");
+    await app.waitFor("id:path-input");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:path-input", `${root}\\bet`);
+
+    await app.waitFor("label:Autocomplete beta-dir");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+
+    await app.waitFor("label:marker-beta.txt");
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);
