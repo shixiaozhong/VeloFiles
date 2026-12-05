@@ -2,6 +2,7 @@
 import type { ViewRef } from "nsh";
 import { signal } from "nsh";
 import { FileSystem, type TransferKind } from "explorer-fs";
+import { isArchiveView } from "../archivePath";
 import { dropEntriesToFolder } from "./actions";
 import { isNonDirectoryPath, type PaneId } from "./tabs";
 
@@ -74,10 +75,17 @@ function normalizePathKey(path: string): string {
 
 function canDropOnTarget(drag: ActiveFileDrag, destPath: string): boolean {
   if (!destPath || isNonDirectoryPath(destPath)) return false;
+
+  // Dragging entries out of a read-only archive extracts into any real filesystem directory
+  if (drag.paths.every((p) => isArchiveView(p))) {
+    return true;
+  }
+
   const dstKey = normalizePathKey(destPath);
   if (!dstKey) return false;
 
   for (const src of drag.paths) {
+    if (isArchiveView(src)) return false;
     const srcKey = normalizePathKey(src);
     if (!srcKey) return false;
     if (dstKey === srcKey) return false;

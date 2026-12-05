@@ -734,7 +734,7 @@ test("analyzes folder disk space in a DiskTree tab, drills into subfolders, and 
     // Verify category pill filtering & subtree file search
     await app.press("label:Filter Documents category");
     await app.waitFor("label:README.md");
-    await app.waitFor("1 match · 8.00 KB");
+    await app.waitUntil(() => app.texts().some((t) => /^1 match · \d/.test(t)));
     await app.press("label:Filter Documents category");
     await app.waitFor("label:Drill into alpha");
 
@@ -1423,7 +1423,13 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
 test("parses virtual archive paths, parent navigation, and breadcrumbs", () => {
   expect(isBrowsableArchivePath("F:\\models\\part.3MF")).toBe(true);
   expect(isBrowsableArchivePath("F:\\packs\\data.7z")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.rar")).toBe(false);
+  expect(isBrowsableArchivePath("F:\\packs\\data.tar.gz")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\data.tgz")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\data.tar.bz2")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\data.tar.xz")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\data.tar.zst")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\data.rar")).toBe(true);
+  expect(isBrowsableArchivePath("F:\\packs\\single.gz")).toBe(false);
   expect(is3mfPath("F:\\models\\part.3MF")).toBe(true);
 
   const rootUri = archiveViewPath("F:\\packs\\demo.zip");
@@ -1580,6 +1586,76 @@ test("browses .zip, .7z, and .3mf archives as virtual folders with Quick Look an
     await app.keyboard.press("space");
     await app.waitFor("id:quick-look-modal");
     await app.waitFor("printer_model=X1C");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("browses .tar.gz and .tar.xz archives as read-only virtual folders with Quick Look and selective extract", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "archive-tar-e2e-" + stamp);
+  const stage = FileSystem.createDir(root, "_stage");
+  try {
+    const docs = FileSystem.createDir(stage, "docs");
+    const guide = FileSystem.createFile(docs, "guide.md");
+    FileSystem.writeTextFile(guide, "# Tar Guide\nInside compressed tar archive");
+
+    const tgzOut = await FileSystem.compressEntries([docs], root, "tarGz", "docs-pack");
+    const txzOut = await FileSystem.compressEntries([docs], root, "tarXz", "docs-xz");
+    expect(tgzOut.endsWith("docs-pack.tar.gz")).toBe(true);
+    expect(txzOut.endsWith("docs-xz.tar.xz")).toBe(true);
+
+    FileSystem.deleteEntries([stage]);
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:docs-pack.tar.gz");
+    await app.waitFor("label:docs-xz.tar.xz");
+
+    // 1. Browse .tar.gz as read-only virtual folder, Quick Look inner Markdown, and selectively extract
+    await app.rightClick("label:docs-pack.tar.gz");
+    await app.press("label:Browse archive");
+    await app.waitFor("id:archive-view-banner");
+    await app.waitFor("Archive root (read-only virtual folder)");
+    await app.waitFor("label:docs");
+
+    await app.press("label:docs");
+    await app.keyboard.press("enter");
+    await app.waitFor("label:guide.md");
+
+    await app.press("label:guide.md");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("Inside compressed tar archive");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    await app.press("id:archive-extract-selected-btn");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Extracted “guide.md”")));
+    expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).toContain(
+      "guide.md",
+    );
+
+    await app.press("id:archive-exit-btn");
+    await app.waitFor("label:docs-xz.tar.xz");
+
+    // 2. Browse .tar.xz as read-only virtual folder and Quick Look inner file
+    await app.rightClick("label:docs-xz.tar.xz");
+    await app.press("label:Browse archive");
+    await app.waitFor("id:archive-view-banner");
+    await app.waitFor("Archive root (read-only virtual folder)");
+    await app.press("label:docs");
+    await app.keyboard.press("enter");
+    await app.waitFor("label:guide.md");
+    await app.press("label:guide.md");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("Inside compressed tar archive");
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
   } finally {

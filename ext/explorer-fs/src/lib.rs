@@ -247,12 +247,12 @@ impl FileSystem {
         archive::cancel_all_archive_jobs();
     }
 
-    /// Lists direct virtual folders and files inside `.zip`, `.7z`, or `.3mf` at `inner_dir`.
+    /// Lists direct virtual folders and files inside `.zip`, `.7z`, `.3mf`, `.tar.*`, or `.rar` at `inner_dir`.
     pub async fn list_archive_dir(archive_path: String, inner_dir: String) -> Result<DirListing, String> {
         archive::list_archive_dir(&archive_path, &inner_dir)
     }
 
-    /// Extracts specific inner file or folder paths from `.zip`, `.7z`, or `.3mf` into `dest_dir`.
+    /// Extracts specific inner file or folder paths from `.zip`, `.7z`, `.3mf`, `.tar.*`, or `.rar` into `dest_dir`.
     pub async fn extract_archive_entries(
         archive_path: String,
         entry_paths: Vec<String>,
@@ -1049,6 +1049,9 @@ mod tests {
         for (fmt, name, is_3mf) in [
             (ArchiveFormat::Zip, "pack", false),
             (ArchiveFormat::SevenZ, "pack7", false),
+            (ArchiveFormat::Tar, "packtar", false),
+            (ArchiveFormat::TarGz, "packtgz", false),
+            (ArchiveFormat::TarXz, "packtxz", false),
             (ArchiveFormat::Zip, "model", true),
         ] {
             let mut archive_path = archive::compress_entries(

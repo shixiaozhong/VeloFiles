@@ -548,6 +548,20 @@ function ArchiveEntryContextMenuItems(props: { pane: PaneId; entry: () => FileEn
   );
 }
 
+function ArchiveBlankContextMenuItems(props: { pane: PaneId }) {
+  return (
+    <>
+      <MenuItem
+        label="Extract all"
+        icon="file-archive"
+        onSelect={() => void extractCurrentArchiveAll(props.pane)}
+      />
+      <MenuSeparator />
+      <MenuItem label="Refresh" icon="refresh-cw" shortcut="F5" onSelect={refresh} />
+    </>
+  );
+}
+
 function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
   const info = () => parseArchiveViewPath(props.path);
   const archivePath = () => info()?.archivePath ?? "";
@@ -575,7 +589,9 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
                   {folderTitleFromPath(archivePath())}
                 </Text>
                 <Text class="truncate text-xs text-muted-foreground">
-                  {innerPath() ? `/${innerPath()}` : "Archive root (read-only virtual folder)"}
+                  {innerPath()
+                    ? `/${innerPath()} (read-only)`
+                    : "Archive root (read-only virtual folder)"}
                 </Text>
               </View>
             </View>
@@ -854,13 +870,19 @@ export function FileListView(props: { pane?: PaneId }) {
   const paneDropId = () => `pane:${pane()}`;
   cleanup(() => unregisterDropTarget(paneDropId()));
 
+  const canAcceptPaneDrop = () => !isNonDirectoryPath(state().path);
+  const canDragEntries = () =>
+    !isNonDirectoryPath(state().path) || isArchiveView(state().path);
+  const entryDropDest = (entry: FileEntry): string =>
+    entry.isDir && !isArchiveView(entry.path) ? entry.path : "";
+
   const beginEntryDrag = (
     entry: FileEntry,
     pageX: number,
     pageY: number,
     copyMode: boolean,
   ) => {
-    if (isNonDirectoryPath(state().path)) return;
+    if (!canDragEntries()) return;
     const selected = state().selectedPaths;
     const dragPaths = selected.includes(entry.path) ? selected : [entry.path];
     if (!selected.includes(entry.path)) {
@@ -871,7 +893,7 @@ export function FileListView(props: { pane?: PaneId }) {
 
   return (
     <ContextMenu
-      disabled={isNonDirectoryPath(state().path)}
+      disabled={!canAcceptPaneDrop() && !isArchiveView(state().path)}
       class="flex-1 min-w-0"
       trigger={
         <View
@@ -882,8 +904,13 @@ export function FileListView(props: { pane?: PaneId }) {
               kind: "pane",
               priority: 10,
               ref: r,
-              getDestPath: () => (isNonDirectoryPath(state().path) ? "" : state().path),
-              getLabel: () => folderTitleFromPath(state().path),
+              getDestPath: () => (canAcceptPaneDrop() ? state().path : ""),
+              getLabel: () => {
+                const parsed = parseArchiveViewPath(state().path);
+                return parsed
+                  ? folderTitleFromPath(parsed.innerPath || parsed.archivePath)
+                  : folderTitleFromPath(state().path);
+              },
             });
           }}
           focusable
@@ -893,12 +920,12 @@ export function FileListView(props: { pane?: PaneId }) {
             clearSelection(pane());
           }}
           onFileDragEnter={() => {
-            if (!isNonDirectoryPath(state().path)) externalDropActive.set(true);
+            if (canAcceptPaneDrop()) externalDropActive.set(true);
           }}
           onFileDragLeave={() => externalDropActive.set(false)}
           onFileDrop={(e) => {
             externalDropActive.set(false);
-            if (!isNonDirectoryPath(state().path)) {
+            if (canAcceptPaneDrop()) {
               importDroppedFiles(e.uris, state().path);
             }
           }}
@@ -1003,8 +1030,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                             kind: "folder",
                                             priority: 30,
                                             ref: r,
-                                            getDestPath: () =>
-                                              entry().isDir ? entry().path : "",
+                                            getDestPath: () => entryDropDest(entry()),
                                             getLabel: () => entry().name,
                                           })
                                         }
@@ -1015,7 +1041,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                         accessibilityState={{ selected: isSelected(entry().path) }}
                                         onPress={(e) => handleItemPress(pane(), entry(), e)}
                                         onMoveShouldSetResponder={(_e, g) =>
-                                          !isNonDirectoryPath(state().path) &&
+                                          canDragEntries() &&
                                           Math.hypot(g.dx, g.dy) > 6
                                         }
                                         onResponderGrant={(e) => {
@@ -1148,7 +1174,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                     kind: "folder",
                                     priority: 30,
                                     ref: r,
-                                    getDestPath: () => (entry().isDir ? entry().path : ""),
+                                    getDestPath: () => entryDropDest(entry()),
                                     getLabel: () => entry().name,
                                   })
                                 }
@@ -1159,7 +1185,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                 accessibilityState={{ selected: isSelected(entry().path) }}
                                 onPress={(e) => handleItemPress(pane(), entry(), e)}
                                 onMoveShouldSetResponder={(_e, g) =>
-                                  !isNonDirectoryPath(state().path) && Math.hypot(g.dx, g.dy) > 6
+                                  canDragEntries() && Math.hypot(g.dx, g.dy) > 6
                                 }
                                 onResponderGrant={(e) => {
                                   beginEntryDrag(
@@ -1244,23 +1270,34 @@ export function FileListView(props: { pane?: PaneId }) {
                     <If
                       when={isTagView(state().path)}
                       else={
-                        <EmptyState
-                          icon="folder"
-                          title="This folder is empty"
-                          description="Create a new folder or paste files here."
-                          action={
-                            <Button
-                              label="New folder…"
-                              icon="folder-plus"
-                              variant="outline"
-                              size="sm"
-                              onPress={() => {
-                                setActivePane(pane());
-                                openNewFolderDialog();
-                              }}
+                        <If
+                          when={isArchiveView(state().path)}
+                          else={
+                            <EmptyState
+                              icon="folder"
+                              title="This folder is empty"
+                              description="Create a new folder or paste files here."
+                              action={
+                                <Button
+                                  label="New folder…"
+                                  icon="folder-plus"
+                                  variant="outline"
+                                  size="sm"
+                                  onPress={() => {
+                                    setActivePane(pane());
+                                    openNewFolderDialog();
+                                  }}
+                                />
+                              }
                             />
                           }
-                        />
+                        >
+                          <EmptyState
+                            icon="file-archive"
+                            title="This archive folder is empty"
+                            description="No files or subfolders in this archive directory."
+                          />
+                        </If>
                       }
                     >
                       <EmptyState
@@ -1323,7 +1360,7 @@ export function FileListView(props: { pane?: PaneId }) {
       </If>
 
       {/* External OS file drop target highlight */}
-      <If when={externalDropActive() && !isNonDirectoryPath(state().path)}>
+      <If when={externalDropActive() && canAcceptPaneDrop()}>
         <View
           style={{ pointerEvents: "none" }}
           class="absolute inset-2 z-20 items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10"
@@ -1339,7 +1376,12 @@ export function FileListView(props: { pane?: PaneId }) {
         </View>
       }
     >
-      <FolderBlankContextMenuItems pane={pane()} />
+      <If
+        when={isArchiveView(state().path)}
+        else={<FolderBlankContextMenuItems pane={pane()} />}
+      >
+        <ArchiveBlankContextMenuItems pane={pane()} />
+      </If>
     </ContextMenu>
   );
 }

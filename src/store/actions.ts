@@ -16,6 +16,7 @@ import { FilePreview } from "file-preview";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import {
   archiveViewPath,
+  isArchiveView,
   isBrowsableArchivePath,
   parseArchiveViewPath,
 } from "../archivePath";
@@ -467,14 +468,17 @@ export function dismissNotice() {
 }
 
 export function openNewFolderDialog() {
+  if (isNonDirectoryPath(currentPath())) return;
   _dialog.set({ kind: "newFolder" });
 }
 
 export function openNewFileDialog() {
+  if (isNonDirectoryPath(currentPath())) return;
   _dialog.set({ kind: "newFile" });
 }
 
 export function openRenameDialog(entry?: FileEntry) {
+  if (isArchiveView(currentPath())) return;
   if (!entry) {
     const sel = selectedEntries();
     if (sel.length >= 2) {
@@ -482,10 +486,11 @@ export function openRenameDialog(entry?: FileEntry) {
       return;
     }
     const target = primarySelectedEntry();
-    if (!target) return;
+    if (!target || isArchiveView(target.path)) return;
     _dialog.set({ kind: "rename", entry: target });
     return;
   }
+  if (isArchiveView(entry.path)) return;
   _dialog.set({ kind: "rename", entry });
 }
 
@@ -560,10 +565,19 @@ export function openEntry(entry: FileEntry, targetPane?: PaneId) {
 export function createFolder(name: string): string | null {
   try {
     const pane = activePane();
-    const created = FileSystem.createDir(paneState(pane).path, name);
+    const curPath = paneState(pane).path;
+    if (isNonDirectoryPath(curPath)) {
+      return "Cannot create folders in this view.";
+    }
+    const created = FileSystem.createDir(curPath, name);
     batch(() => {
       _dialog.set(null);
-      updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
+      updatePane(pane, (p) => ({
+        ...p,
+        selectedPaths: [created],
+        selectionAnchor: created,
+        selectionFocus: created,
+      }));
       bumpRefreshTick();
     });
     return null;
@@ -715,7 +729,7 @@ export function renameEntry(entry: FileEntry, newName: string): string | null {
 }
 
 export function copySelected(overridePaths?: string[]) {
-  const paths = overridePaths ?? selectedPaths();
+  const paths = (overridePaths ?? selectedPaths()).filter((p) => !isArchiveView(p));
   if (paths.length === 0) return;
   systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
   _clipboard.set({ mode: "copy", paths });
@@ -723,7 +737,7 @@ export function copySelected(overridePaths?: string[]) {
 }
 
 export function cutSelected(overridePaths?: string[]) {
-  const paths = overridePaths ?? selectedPaths();
+  const paths = (overridePaths ?? selectedPaths()).filter((p) => !isArchiveView(p));
   if (paths.length === 0) return;
   systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
   _clipboard.set({ mode: "cut", paths });
@@ -1011,10 +1025,17 @@ function isSameOrAncestor(sourcePath: string, destDir: string): boolean {
   return src === dst || dst.startsWith(`${src}\\`) || dst.startsWith(`${src}/`);
 }
 
-/** Drops internally dragged local files/folders (`dragDrop`) into `destDir`. */
+/** Drops internally dragged local or virtual-archive items (`dragDrop`) onto `destDir`. */
 export function dropEntriesToFolder(kind: TransferKind, paths: string[], destDir: string) {
   if (!destDir || isNonDirectoryPath(destDir) || paths.length === 0) return;
-  const validPaths = paths.filter((p) => !isSameOrAncestor(p, destDir));
+
+  // Dragging entries out of a read-only archive view onto a real folder extracts directly into destDir
+  if (paths.every((p) => isArchiveView(p))) {
+    void extractSelectedArchiveItems(paths, destDir);
+    return;
+  }
+
+  const validPaths = paths.filter((p) => !isArchiveView(p) && !isSameOrAncestor(p, destDir));
   if (validPaths.length > 0) {
     void transferEntries(kind, validPaths, destDir);
   }
@@ -1068,6 +1089,7 @@ export async function pinDroppedFolders(uris: readonly string[]) {
 export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
   const targets = overrideEntries ?? selectedEntries();
   if (targets.length === 0) return;
+  if (targets.some((e) => isArchiveView(e.path))) return;
 
   const isSingle = targets.length === 1;
   const title = permanent
@@ -1355,26 +1377,24 @@ export async function extractSelectedArchiveItems(
 ) {
   const p = pane ?? activePane();
   const state = paneState(p);
-  const currentArchive = parseArchiveViewPath(state.path);
-  if (!currentArchive) return;
-
   const selected = overridePaths ?? state.selectedPaths;
   if (selected.length === 0) {
     showNotice("Select one or more items inside the archive to extract");
     return;
   }
 
+  let archivePath = parseArchiveViewPath(state.path)?.archivePath ?? "";
   const innerTargets: string[] = [];
   for (const raw of selected) {
     const parsed = parseArchiveViewPath(raw);
     if (parsed && parsed.innerPath) {
+      if (!archivePath) archivePath = parsed.archivePath;
       innerTargets.push(parsed.innerPath);
     }
   }
-  if (innerTargets.length === 0) return;
+  if (!archivePath || innerTargets.length === 0) return;
 
-  const destDir =
-    targetDestDir ?? FileSystem.parentDir(currentArchive.archivePath) ?? "";
+  const destDir = targetDestDir ?? FileSystem.parentDir(archivePath) ?? "";
   if (!destDir || isNonDirectoryPath(destDir)) {
     showNotice("Could not determine a destination folder", true);
     return;
@@ -1389,7 +1409,7 @@ export async function extractSelectedArchiveItems(
   let failed = false;
   try {
     const extracted = await FileSystem.extractArchiveEntries(
-      currentArchive.archivePath,
+      archivePath,
       innerTargets,
       destDir,
     );

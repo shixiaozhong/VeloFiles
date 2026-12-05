@@ -382,4 +382,48 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn inspects_compressed_tar_entries_including_xz_and_images() {
+        let root = make_temp_dir("inspect_tar_xz");
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            let md_data = b"# Tar Preview\nFrom compressed tar";
+            let mut md_hdr = tar::Header::new_gnu();
+            md_hdr.set_size(md_data.len() as u64);
+            md_hdr.set_mode(0o644);
+            md_hdr.set_cksum();
+            builder.append_data(&mut md_hdr, "./docs/readme.md", &md_data[..]).unwrap();
+
+            let png_data = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+            let mut png_hdr = tar::Header::new_gnu();
+            png_hdr.set_size(png_data.len() as u64);
+            png_hdr.set_mode(0o644);
+            png_hdr.set_cksum();
+            builder.append_data(&mut png_hdr, "img/thumb.png", &png_data[..]).unwrap();
+            builder.finish().unwrap();
+        }
+
+        // Write .tar.xz
+        let txz_path = root.join("bundle.tar.xz");
+        {
+            let mut out = fs::File::create(&txz_path).unwrap();
+            let mut reader = std::io::BufReader::new(std::io::Cursor::new(&tar_bytes));
+            lzma_rs::xz_compress(&mut reader, &mut out).unwrap();
+        }
+
+        let md_res = archive::inspect_archive_entry(&txz_path, "docs/readme.md", 8192).unwrap();
+        assert_eq!(md_res.mode, PreviewMode::Markdown);
+        assert!(md_res.content.contains("From compressed tar"));
+
+        let img_res = archive::inspect_archive_entry(&txz_path, "img/thumb.png", 8192).unwrap();
+        assert_eq!(img_res.mode, PreviewMode::Image);
+        assert!(img_res.file_url.starts_with("file:///"));
+
+        let temp_md = archive::extract_entry_to_temp(&txz_path, "docs/readme.md").unwrap();
+        assert_eq!(fs::read_to_string(&temp_md).unwrap(), "# Tar Preview\nFrom compressed tar");
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

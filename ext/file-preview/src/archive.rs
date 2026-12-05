@@ -13,7 +13,61 @@ use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, ThreeMfSummary};
 
 fn normalize_zip_path(raw: &str) -> String {
-    raw.trim_start_matches('/').replace('\\', "/")
+    let mut s = raw.replace('\\', "/");
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest.to_owned();
+    }
+    let trimmed = s.trim_matches('/');
+    if trimmed == "." {
+        String::new()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn read_archive_entry_bytes(
+    archive_path: &Path,
+    entry_name: &str,
+    limit: usize,
+) -> Result<(Vec<u8>, f64, bool), String> {
+    let lower = archive_path.to_string_lossy().to_ascii_lowercase();
+    if lower.ends_with(".zip") || lower.ends_with(".3mf") {
+        read_zip_entry_bytes(archive_path, entry_name, limit)
+    } else if lower.ends_with(".7z") {
+        read_7z_entry_bytes(archive_path, entry_name, limit)
+    } else if lower.ends_with(".tar") {
+        let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR: {e}"))?;
+        read_tar_entry_bytes(BufReader::new(file), entry_name, limit)
+    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.GZ: {e}"))?;
+        read_tar_entry_bytes(GzDecoder::new(BufReader::new(file)), entry_name, limit)
+    } else if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") {
+        let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.BZ2: {e}"))?;
+        read_tar_entry_bytes(
+            bzip2_rs::DecoderReader::new(BufReader::new(file)),
+            entry_name,
+            limit,
+        )
+    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+        let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.XZ: {e}"))?;
+        let mut reader = BufReader::new(file);
+        let mut decoded = Vec::new();
+        lzma_rs::xz_decompress(&mut reader, &mut decoded)
+            .map_err(|e| format!("Cannot decompress TAR.XZ: {e}"))?;
+        read_tar_entry_bytes(io::Cursor::new(decoded), entry_name, limit)
+    } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
+        let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.ZST: {e}"))?;
+        let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
+            .map_err(|e| format!("Cannot open ZST stream: {e}"))?;
+        read_tar_entry_bytes(decoder, entry_name, limit)
+    } else if lower.ends_with(".rar") {
+        read_rar_entry_bytes(archive_path, entry_name, limit)
+    } else {
+        Err(
+            "Inline entry inspection is supported for ZIP, 3MF, 7z, TAR.*, and RAR archives."
+                .to_owned(),
+        )
+    }
 }
 
 /// Extracts and caches an embedded thumbnail from a `.3mf` archive (`Metadata/thumbnail.png`,
@@ -114,19 +168,7 @@ pub fn inspect_archive_entry(
         }
     }
 
-    let (raw_bytes, total_bytes, is_dir) = if lower.ends_with(".zip") || lower.ends_with(".3mf") {
-        read_zip_entry_bytes(archive_path, entry_name, limit)?
-    } else if lower.ends_with(".7z") {
-        read_7z_entry_bytes(archive_path, entry_name, limit)?
-    } else if lower.ends_with(".tar") {
-        let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR: {e}"))?;
-        read_tar_entry_bytes(BufReader::new(file), entry_name, limit)?
-    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.GZ: {e}"))?;
-        read_tar_entry_bytes(GzDecoder::new(BufReader::new(file)), entry_name, limit)?
-    } else {
-        return Err("Inline entry inspection is supported for ZIP, 3MF, 7z, TAR, and TAR.GZ archives.".to_owned());
-    };
+    let (raw_bytes, total_bytes, is_dir) = read_archive_entry_bytes(archive_path, entry_name, limit)?;
 
     let empty = |mode: PreviewMode| FilePreviewResult {
         mode,
@@ -149,12 +191,10 @@ pub fn inspect_archive_entry(
     // Image entry inside archive (e.g. Metadata/plate_1.png inside 3MF)
     if is_previewable_image_ext(&ext) {
         // Re-read full image bytes (up to 16 MB) and cache to temp file for <Image>
-        let full_bytes = if lower.ends_with(".zip") || lower.ends_with(".3mf") {
-            read_zip_entry_bytes(archive_path, entry_name, 16 * 1024 * 1024)?.0
-        } else if lower.ends_with(".7z") {
-            read_7z_entry_bytes(archive_path, entry_name, 16 * 1024 * 1024)?.0
-        } else {
+        let full_bytes = if (total_bytes as usize) <= raw_bytes.len() {
             raw_bytes
+        } else {
+            read_archive_entry_bytes(archive_path, entry_name, 16 * 1024 * 1024)?.0
         };
         let mut hasher = DefaultHasher::new();
         archive_path.to_string_lossy().hash(&mut hasher);
@@ -473,6 +513,8 @@ pub fn extract_entry_to_temp(archive_path: &Path, entry_name: &str) -> Result<St
         let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
             .map_err(|e| format!("Cannot open ZST stream: {e}"))?;
         extract_tar_entry_to_file(decoder, entry_name, &out_file)?;
+    } else if lower.ends_with(".rar") {
+        extract_rar_entry_to_file(archive_path, entry_name, &out_file)?;
     } else {
         return Err("Opening entries directly is not supported for this archive format yet.".to_owned());
     }
@@ -485,6 +527,7 @@ fn extract_tar_entry_to_file<R: Read>(
     entry_name: &str,
     out_file: &Path,
 ) -> Result<(), String> {
+    let target = normalize_zip_path(entry_name);
     let mut archive = tar::Archive::new(reader);
     let entries = archive
         .entries()
@@ -497,7 +540,7 @@ fn extract_tar_entry_to_file<R: Read>(
             .path()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if name == entry_name {
+        if normalize_zip_path(&name) == target {
             if entry.header().entry_type().is_dir() {
                 return Err("Cannot open a directory entry externally.".to_owned());
             }
@@ -511,6 +554,137 @@ fn extract_tar_entry_to_file<R: Read>(
     Err(format!("Entry “{entry_name}” not found in TAR archive."))
 }
 
+fn find_rar_member_name(archive_path: &Path, entry_name: &str) -> Result<(String, bool), String> {
+    use std::process::{Command, Stdio};
+
+    let target = normalize_zip_path(entry_name);
+    let mut cmd = Command::new("tar");
+    cmd.arg("-tf")
+        .arg(archive_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Cannot invoke system tar for RAR preview: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Cannot inspect RAR archive: {}", stderr.trim()));
+    }
+    let list = String::from_utf8_lossy(&output.stdout);
+    for line in list.lines() {
+        let raw = line.trim_end_matches('\r');
+        if normalize_zip_path(raw) == target {
+            return Ok((raw.to_owned(), raw.ends_with('/')));
+        }
+    }
+    Err(format!("Entry “{entry_name}” not found in RAR archive."))
+}
+
+fn read_rar_entry_bytes(
+    archive_path: &Path,
+    entry_name: &str,
+    limit: usize,
+) -> Result<(Vec<u8>, f64, bool), String> {
+    use std::process::{Command, Stdio};
+
+    let (raw_member, is_dir) = find_rar_member_name(archive_path, entry_name)?;
+    if is_dir {
+        return Ok((Vec::new(), 0.0, true));
+    }
+
+    let mut cmd = Command::new("tar");
+    cmd.arg("-xOf")
+        .arg(archive_path)
+        .arg(&raw_member)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Cannot invoke system tar for RAR preview: {e}"))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Could not capture RAR entry stream.".to_owned())?;
+
+    let mut buf = Vec::with_capacity(limit.min(64 * 1024));
+    let mut extra = [0u8; 1];
+    stdout
+        .by_ref()
+        .take(limit as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Failed reading RAR entry: {e}"))?;
+    let has_more = stdout.read(&mut extra).unwrap_or(0) > 0;
+    drop(stdout);
+    if has_more {
+        let _ = child.kill();
+    }
+    let status = child.wait();
+    if !has_more
+        && let Ok(s) = status
+        && !s.success()
+    {
+        let mut err_buf = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = stderr.read_to_string(&mut err_buf);
+        }
+        return Err(format!("Failed extracting RAR entry: {}", err_buf.trim()));
+    }
+    let total = if has_more {
+        (buf.len() + 1) as f64
+    } else {
+        buf.len() as f64
+    };
+    Ok((buf, total, false))
+}
+
+fn extract_rar_entry_to_file(
+    archive_path: &Path,
+    entry_name: &str,
+    out_file: &Path,
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let (raw_member, is_dir) = find_rar_member_name(archive_path, entry_name)?;
+    if is_dir {
+        return Err("Cannot open a directory entry externally.".to_owned());
+    }
+    let mut cmd = Command::new("tar");
+    cmd.arg("-xOf")
+        .arg(archive_path)
+        .arg(&raw_member)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Cannot invoke system tar for RAR extraction: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Could not extract RAR entry: {}", stderr.trim()));
+    }
+    fs::write(out_file, &output.stdout)
+        .map_err(|e| format!("Could not write temp file: {e}"))?;
+    Ok(())
+}
+
 fn read_zip_entry_bytes(
     archive_path: &Path,
     entry_name: &str,
@@ -518,9 +692,24 @@ fn read_zip_entry_bytes(
 ) -> Result<(Vec<u8>, f64, bool), String> {
     let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
-    let entry = archive
-        .by_name(entry_name)
-        .map_err(|e| format!("Entry “{entry_name}” not found: {e}"))?;
+    let target = normalize_zip_path(entry_name);
+    let mut matched_idx = None;
+    for i in 0..archive.len() {
+        if let Ok(e) = archive.by_index(i)
+            && normalize_zip_path(e.name()) == target
+        {
+            matched_idx = Some(i);
+            break;
+        }
+    }
+    let entry = match matched_idx {
+        Some(idx) => archive
+            .by_index(idx)
+            .map_err(|e| format!("Entry “{entry_name}” not found: {e}"))?,
+        None => archive
+            .by_name(entry_name)
+            .map_err(|e| format!("Entry “{entry_name}” not found: {e}"))?,
+    };
     if entry.is_dir() {
         return Ok((Vec::new(), 0.0, true));
     }
@@ -538,6 +727,7 @@ fn read_tar_entry_bytes<R: Read>(
     entry_name: &str,
     limit: usize,
 ) -> Result<(Vec<u8>, f64, bool), String> {
+    let target = normalize_zip_path(entry_name);
     let mut archive = tar::Archive::new(reader);
     let entries = archive
         .entries()
@@ -550,7 +740,7 @@ fn read_tar_entry_bytes<R: Read>(
             .path()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if name == entry_name {
+        if normalize_zip_path(&name) == target {
             if entry.header().entry_type().is_dir() {
                 return Ok((Vec::new(), 0.0, true));
             }

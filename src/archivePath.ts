@@ -3,10 +3,30 @@ import type { PathSegment } from "explorer-fs";
 export const ARCHIVE_VIEW_PREFIX = "archive://";
 export const ARCHIVE_PATH_SEP = "|";
 
-/** Returns `true` when `path` is an archive file that can be opened as a virtual folder (`.zip`, `.7z`, `.3mf`). */
+const BROWSABLE_ARCHIVE_EXTENSIONS = [
+  ".tar.gz",
+  ".tar.bz2",
+  ".tar.xz",
+  ".tar.zst",
+  ".zip",
+  ".7z",
+  ".3mf",
+  ".tar",
+  ".tgz",
+  ".tbz2",
+  ".txz",
+  ".tzst",
+  ".rar",
+] as const;
+
+/**
+ * Returns `true` when `path` is a container archive that can be opened as a virtual folder
+ * (`.zip`, `.7z`, `.3mf`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`,
+ * `.tar.zst`/`.tzst`, `.rar`).
+ */
 export function isBrowsableArchivePath(path: string): boolean {
   const lower = path.trim().toLowerCase();
-  return lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".3mf");
+  return BROWSABLE_ARCHIVE_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 /** Returns `true` when `path` ends with `.3mf`. */
