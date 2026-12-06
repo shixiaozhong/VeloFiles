@@ -326,9 +326,15 @@ pub fn set_watched_dirs(paths: Vec<String>) {
             }
         }
 
-        // Stop removed watchers outside the mutex so joins never block other calls.
-        for w in to_stop {
-            w.stop();
+        // Stop removed watchers off the caller/UI thread so rapid folder switching never stalls on join().
+        if !to_stop.is_empty() {
+            let _ = std::thread::Builder::new()
+                .name("velofiles-dir-watch-stop".into())
+                .spawn(move || {
+                    for w in to_stop {
+                        w.stop();
+                    }
+                });
         }
 
         let mut started = Vec::new();

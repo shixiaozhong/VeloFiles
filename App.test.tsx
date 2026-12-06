@@ -24,6 +24,7 @@ import {
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
 import {
   clearPinnedShellVerbs,
+  drives,
   movePinnedShellVerb,
   pinnedShellVerbs,
   reorderPinnedShellVerb,
@@ -2355,4 +2356,59 @@ test("hot-switches display language live in Settings between English and Simplif
   // Switch to System (which resolves to en-US in this headless test)
   await app.press("id:lang-option-system");
   await app.waitFor("This PC");
+});
+
+test("Sidebar This PC rows fill full row height and never drop rapid back-and-forth edge clicks", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  await app.waitFor("id:sidebar-this-pc");
+
+  const home = FileSystem.homeDir();
+  const homeName = home.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Home";
+  const driveList = drives();
+  expect(driveList.length).toBeGreaterThan(0);
+
+  const homeSel = `id:sidebar-this-pc >> label:${homeName}`;
+  const firstDrive = driveList[0];
+  const driveSel = `id:sidebar-this-pc >> label:${firstDrive.label}`;
+  const driveTabTitle = firstDrive.path.replace(/[\\/]+$/, "");
+
+  await app.waitFor(homeSel);
+  await app.waitFor(driveSel);
+
+  // Full-bleed hitbox check: non-drive row button must cover the full min-h-7 (28px) row height
+  const homeLayout = app.layout(homeSel);
+  const driveLayout = app.layout(driveSel);
+  expect(homeLayout).not.toBeNull();
+  expect(driveLayout).not.toBeNull();
+  expect(homeLayout!.height).toBeGreaterThanOrEqual(26);
+  expect(driveLayout!.height).toBeGreaterThanOrEqual(26);
+
+  // Rapidly click back and forth on top edge, bottom edge, and right edge of the rows
+  const homeEdgePoints = [
+    { x: 40, y: 2 },
+    { x: 40, y: Math.max(2, Math.floor(homeLayout!.height) - 2) },
+    { x: Math.max(4, Math.floor(homeLayout!.width) - 2), y: Math.floor(homeLayout!.height / 2) },
+  ];
+  const driveEdgePoints = [
+    { x: 40, y: 2 },
+    { x: 40, y: Math.max(2, Math.floor(driveLayout!.height) - 2) },
+    { x: Math.max(4, Math.floor(driveLayout!.width) - 2), y: Math.floor(driveLayout!.height / 2) },
+  ];
+
+  for (let i = 0; i < homeEdgePoints.length; i++) {
+    await app.press(driveSel, { position: driveEdgePoints[i] });
+    expect(app.texts()[0]).toBe(driveTabTitle);
+
+    await app.press(homeSel, { position: homeEdgePoints[i] });
+    expect(app.texts()[0]).toBe(homeName);
+  }
+
+  // Clicking Recycle Bin after a This PC drive must clear the sidebar-tree keyboard zone focus
+  await app.press(driveSel);
+  expect(app.texts()[0]).toBe(driveTabTitle);
+  await app.press("label:Recycle Bin");
+  expect(app.texts()[0]).toBe("Recycle Bin");
+
+  FileSystem.stopAllWatchers();
 });

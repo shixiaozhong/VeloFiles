@@ -854,9 +854,11 @@ export function navigate(
         },
       };
     });
-    if (!options?.keepZone && !isVirtualView(target)) {
+    if (!options?.keepZone) {
       _keyboardZone.set("files");
-      _focusPaneSeq.update((n) => n + 1);
+      if (!isVirtualView(target)) {
+        _focusPaneSeq.update((n) => n + 1);
+      }
     }
   });
   schedulePersistTabSession();
@@ -923,8 +925,8 @@ export function goBack(targetPane?: PaneId) {
         },
       };
     });
+    _keyboardZone.set("files");
     if (!isVirtualView(nextPath)) {
-      _keyboardZone.set("files");
       _focusPaneSeq.update((n) => n + 1);
     }
   });
@@ -955,8 +957,8 @@ export function goForward(targetPane?: PaneId) {
         },
       };
     });
+    _keyboardZone.set("files");
     if (!isVirtualView(nextPath)) {
-      _keyboardZone.set("files");
       _focusPaneSeq.update((n) => n + 1);
     }
   });
@@ -1000,6 +1002,7 @@ export function openNewTab(path?: string) {
     _tabs.update((list) => [...list, tab]);
     _activeTabId.set(tab.id);
     _editingPath.set(false);
+    _keyboardZone.set("files");
   });
   schedulePersistTabSession();
 }
@@ -1153,6 +1156,7 @@ export function selectTab(id: string) {
   batch(() => {
     _activeTabId.set(id);
     _editingPath.set(false);
+    _keyboardZone.set("files");
   });
   schedulePersistTabSession();
 }

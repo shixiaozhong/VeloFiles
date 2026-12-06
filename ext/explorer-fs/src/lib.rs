@@ -53,12 +53,30 @@ impl FileSystem {
 
     /// Lists all files and folders inside `path`.
     pub async fn list_dir(path: String, show_hidden: bool) -> Result<DirListing, String> {
-        ops::list_dir(&path, show_hidden)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || ops::list_dir(&path, show_hidden))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ops::list_dir(&path, show_hidden)
+        }
     }
 
     /// Returns `FileEntry` metadata for each existing path in `paths` (used by Tag virtual views).
     pub async fn stat_entries(paths: Vec<String>) -> Vec<FileEntry> {
-        ops::stat_entries(&paths)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || ops::stat_entries(&paths))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ops::stat_entries(&paths)
+        }
     }
 
     /// Returns the parent directory of `path`, or `null` when at a filesystem root.
@@ -249,7 +267,16 @@ impl FileSystem {
 
     /// Lists direct virtual folders and files inside `.zip`, `.7z`, `.3mf`, `.tar.*`, or `.rar` at `inner_dir`.
     pub async fn list_archive_dir(archive_path: String, inner_dir: String) -> Result<DirListing, String> {
-        archive::list_archive_dir(&archive_path, &inner_dir)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || archive::list_archive_dir(&archive_path, &inner_dir))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::list_archive_dir(&archive_path, &inner_dir)
+        }
     }
 
     /// Extracts specific inner file or folder paths from `.zip`, `.7z`, `.3mf`, `.tar.*`, or `.rar` into `dest_dir`.
@@ -258,17 +285,44 @@ impl FileSystem {
         entry_paths: Vec<String>,
         dest_dir: String,
     ) -> Result<Vec<String>, String> {
-        archive::extract_archive_entries(&archive_path, &entry_paths, &dest_dir)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || archive::extract_archive_entries(&archive_path, &entry_paths, &dest_dir))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::extract_archive_entries(&archive_path, &entry_paths, &dest_dir)
+        }
     }
 
     /// Inspects detailed properties (including recursive size/counts for folders).
     pub async fn inspect_properties(path: String) -> Result<EntryProperties, String> {
-        properties::inspect_properties(&path)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || properties::inspect_properties(&path))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            properties::inspect_properties(&path)
+        }
     }
 
     /// Computes the lowercase hex SHA-256 digest of a file.
     pub async fn compute_sha256(path: String) -> Result<String, String> {
-        properties::compute_sha256(&path)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || properties::compute_sha256(&path))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            properties::compute_sha256(&path)
+        }
     }
 
     /// Starts an asynchronous recursive size calculation job for `paths` and returns its `job_id`.

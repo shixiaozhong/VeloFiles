@@ -1,5 +1,5 @@
 import type { ViewRef } from "nsh";
-import { cleanup, computed, effect, keymap, Overlay, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, keymap, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
@@ -114,7 +114,7 @@ function SectionHeader(props: {
     <BaseButton
       accessibilityLabel={t("sidebar.section", { title: props.title })}
       onPress={props.onToggle}
-      class={`h-7 flex-1 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+      class={`h-7 flex-1 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
     >
       <Icon
         name={props.expanded ? "chevron-down" : "chevron-right"}
@@ -647,7 +647,7 @@ export function Sidebar() {
           selected={isHomeView(currentPath())}
           accessibilityLabel={t("common.home")}
           onPress={() => navigate(HOME_VIEW_PATH)}
-          class={`h-9 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
+          class={`h-9 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
         >
           <Icon
             name="home"
@@ -697,7 +697,7 @@ export function Sidebar() {
                         return (
                           <View
                             ref={(r) => setItemRef("grid", cell().item.path, r)}
-                            onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 6}
+                            onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 8}
                             onResponderGrant={(e) => {
                               startDrag("grid", cell().item, e.pageX, e.pageY);
                               return true;
@@ -723,9 +723,11 @@ export function Sidebar() {
                                   selected={active()}
                                   accessibilityLabel={localizedQuickAccessLabel(cell().item.id, cell().item.label)}
                                   onPress={() => {
-                                    focusedShortcutPath.set(cell().item.path);
-                                    setKeyboardZone("sidebar-grid");
-                                    navigate(cell().item.path, undefined, { keepZone: true });
+                                    batch(() => {
+                                      focusedShortcutPath.set(cell().item.path);
+                                      setKeyboardZone("sidebar-grid");
+                                      navigate(cell().item.path, undefined, { keepZone: true });
+                                    });
                                   }}
                                   class={`w-full items-center justify-center gap-1 rounded-(--radius) border py-2 focus-visible:outline-none ${
                                     active()
@@ -921,7 +923,7 @@ export function Sidebar() {
                       return (
                         <View
                           ref={(r) => setItemRef("favorites", entry().item.path, r)}
-                          onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 6}
+                          onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 8}
                           onResponderGrant={(e) => {
                             startDrag("favorites", entry().item, e.pageX, e.pageY);
                             return true;
@@ -949,9 +951,11 @@ export function Sidebar() {
                                   label: localizedQuickAccessLabel(entry().item.id, entry().item.label),
                                 })}
                                 onPress={() => {
-                                  focusedShortcutPath.set(entry().item.path);
-                                  setKeyboardZone("sidebar-favorites");
-                                  navigate(entry().item.path, undefined, { keepZone: true });
+                                  batch(() => {
+                                    focusedShortcutPath.set(entry().item.path);
+                                    setKeyboardZone("sidebar-favorites");
+                                    navigate(entry().item.path, undefined, { keepZone: true });
+                                  });
                                 }}
                                 class={`h-7 flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
                                   active()
@@ -1079,6 +1083,13 @@ export function Sidebar() {
                   const treeDropId = `sidebar-tree:${normalize(row().id)}`;
                   cleanup(() => unregisterDropTarget(treeDropId));
                   const treeDropHovered = () => isDropTargetHovered(treeDropId);
+                  const selectRow = () => {
+                    batch(() => {
+                      treeSelectedId.set(row().id);
+                      setKeyboardZone("sidebar-tree");
+                      navigate(row().id, undefined, { keepZone: true });
+                    });
+                  };
                   return (
                     <If
                       when={!row().disabled}
@@ -1106,7 +1117,6 @@ export function Sidebar() {
                                 getLabel: () => row().label,
                               })
                             }
-                            style={{ paddingLeft: row().depth * 14 }}
                             onFileDragEnter={() => extDropFolder.set(row().id)}
                             onFileDragLeave={() => {
                               if (extDropFolder() === row().id) extDropFolder.set(null);
@@ -1115,7 +1125,7 @@ export function Sidebar() {
                               extDropFolder.set(null);
                               importDroppedFiles(e.uris, row().id);
                             }}
-                            class={`min-h-7 flex-row items-center rounded-(--radius) border px-1.5 py-1 ${
+                            class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
                               extDropFolder() === row().id || treeDropHovered()
                                 ? "border-primary bg-accent/60"
                                 : active()
@@ -1127,8 +1137,18 @@ export function Sidebar() {
                                     : "border-transparent hover:bg-sidebar-accent active:bg-accent"
                             } ${MOTION_CLASSES.hoverWash}`}
                           >
-                            <View class="w-4 shrink-0 items-center justify-center self-start pt-0.5">
-                              <If when={row().folder}>
+                            <If when={row().depth > 0}>
+                              <View
+                                onPress={selectRow}
+                                style={{ width: row().depth * 14 }}
+                                class="shrink-0"
+                              />
+                            </If>
+                            <View class="w-6 shrink-0 flex-col items-stretch">
+                              <If
+                                when={row().folder}
+                                else={<View onPress={selectRow} class="flex-1" />}
+                              >
                                 <BaseButton
                                   accessibilityLabel={
                                     isExpanded()
@@ -1136,25 +1156,24 @@ export function Sidebar() {
                                       : t("sidebar.expandNamed", { label: row().label })
                                   }
                                   onPress={() => toggleExpand(row().id)}
-                                  class="size-4 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline-none"
+                                  class="h-6 w-6 items-center justify-center ps-1 pt-0.5 focus-visible:outline-none"
                                 >
-                                  <Icon
-                                    name={isExpanded() ? "chevron-down" : "chevron-right"}
-                                    size={12}
-                                    tone="muted"
-                                  />
+                                  <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+                                    <Icon
+                                      name={isExpanded() ? "chevron-down" : "chevron-right"}
+                                      size={12}
+                                      tone="muted"
+                                    />
+                                  </View>
                                 </BaseButton>
+                                <View onPress={selectRow} class="flex-1" />
                               </If>
                             </View>
                             <BaseButton
                               selected={active()}
                               accessibilityLabel={row().label}
-                              onPress={() => {
-                                treeSelectedId.set(row().id);
-                                setKeyboardZone("sidebar-tree");
-                                navigate(row().id, undefined, { keepZone: true });
-                              }}
-                              class="flex-1 min-w-0 gap-1 ps-1 focus-visible:outline-none"
+                              onPress={selectRow}
+                              class="flex-1 min-w-0 min-h-7 justify-center gap-1 ps-0.5 pe-1.5 py-1 focus-visible:outline-none"
                             >
                               <View class="flex-row items-center gap-1.5">
                                 <Icon
@@ -1220,7 +1239,7 @@ export function Sidebar() {
                   selected={isTrashView(currentPath())}
                   accessibilityLabel={t("common.recycleBin")}
                   onPress={openTrash}
-                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-2 focus-visible:outline-sidebar-ring ${
+                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
                     isTrashView(currentPath())
                       ? "bg-accent"
                       : "hover:bg-sidebar-accent active:bg-accent"
@@ -1282,7 +1301,7 @@ export function Sidebar() {
           selected={isSettingsView(currentPath())}
           accessibilityLabel={t("common.settings")}
           onPress={openSettings}
-          class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-2 focus-visible:outline-sidebar-ring ${
+          class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-none ${
             isSettingsView(currentPath())
               ? "bg-accent"
               : "hover:bg-sidebar-accent active:bg-accent"
