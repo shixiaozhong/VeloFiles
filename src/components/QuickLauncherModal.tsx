@@ -34,7 +34,6 @@ const SCOPES: { id: LauncherScope; label: () => string }[] = [
   { id: "all", label: () => t("launcher.scopeAll") },
   { id: "apps", label: () => t("launcher.scopeApps") },
   { id: "files", label: () => t("launcher.scopeFiles") },
-  { id: "folder", label: () => t("launcher.scopeFolder") },
 ];
 
 function formatCompactCount(n: number): string {
@@ -52,8 +51,6 @@ function itemIconTone(item: LauncherItem): IconTone {
     case "folder":
     case "favorite":
       return "folder";
-    case "command":
-      return "primary";
     case "file": {
       const ext = (item.extension ?? "").toLowerCase();
       if (["zip", "7z", "rar", "tar", "gz", "3mf"].includes(ext)) return "archive";
@@ -207,18 +204,21 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
     return t("launcher.statusIdle");
   };
 
-  return (
+  const panel = (
     <View
       testID="quick-launcher-modal"
       class={
         props.standalone
-          ? "flex-1 flex-col overflow-hidden rounded-xl border border-border bg-popover/92"
+          ? "flex-1 flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
           : "flex-col"
       }
     >
       <LauncherKeys />
         {/* Top Omnibox Input */}
-        <View class="flex-row items-center gap-2.5 border-b border-border px-3.5 py-3">
+        <View
+          desktop={props.standalone ? { windowDrag: true } : undefined}
+          class="flex-row items-center gap-2.5 border-b border-border px-3.5 py-3"
+        >
           <Icon name="zap" size={18} tone="primary" />
           <Input
             ref={(r) => (queryInput = r)}
@@ -253,8 +253,14 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
         </View>
 
         {/* Scope Chips & Engine Status Strip */}
-        <View class="flex-row items-center justify-between gap-2 border-b border-border bg-card/60 px-3.5 py-2">
-          <View class="flex-row items-center gap-1">
+        <View
+          desktop={props.standalone ? { windowDrag: true } : undefined}
+          class="flex-row items-center justify-between gap-2 border-b border-border bg-card/60 px-3.5 py-2"
+        >
+          <View
+            desktop={props.standalone ? { windowDrag: false } : undefined}
+            class="flex-row items-center gap-1"
+          >
             <Each of={SCOPES} key={(s) => s.id}>
               {(scope) => {
                 const active = () => launcherScope() === scope().id;
@@ -334,7 +340,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
               </Text>
             </View>
           }
-          class="h-[380px]"
+          class={props.standalone ? "flex-1 min-h-0" : "h-[380px]"}
           contentClass="p-1.5 gap-0.5"
         >
           {(item, idx) => {
@@ -396,7 +402,10 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
         </List>
 
         {/* Keyboard Hints & Query Timing Footer */}
-        <View class="flex-row items-center justify-between gap-2 border-t border-border bg-card/70 px-3.5 py-2">
+        <View
+          desktop={props.standalone ? { windowDrag: true } : undefined}
+          class="flex-row items-center justify-between gap-2 border-t border-border bg-card/70 px-3.5 py-2"
+        >
           <Text class="truncate text-xs text-muted-foreground">
             {t("launcher.footerHints")}
           </Text>
@@ -409,6 +418,11 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
         </View>
       </View>
   );
+
+  if (props.standalone) {
+    return <View class="flex-1 bg-transparent p-4">{panel}</View>;
+  }
+  return panel;
 }
 
 /** In-window modal fallback used when floating popup window mode is turned off. */

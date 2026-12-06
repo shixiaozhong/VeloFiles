@@ -135,12 +135,12 @@ mod tests {
 
     #[test]
     fn parses_scopes_and_extension_filters() {
-        let q = parse_query("f: ext:stl,3mf trump", "all");
+        let q = parse_query("ext:stl,3mf trump", "files");
         assert_eq!(q.scope, QueryScope::Files);
         assert_eq!(q.ext_filters, vec!["stl", "3mf"]);
         assert_eq!(q.tokens, vec!["trump"]);
 
-        let q2 = parse_query("a: terminal", "all");
+        let q2 = parse_query("terminal", "apps");
         assert_eq!(q2.scope, QueryScope::Apps);
         assert_eq!(q2.tokens, vec!["terminal"]);
 

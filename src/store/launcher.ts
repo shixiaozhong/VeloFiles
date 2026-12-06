@@ -8,40 +8,23 @@ import { folderTitleFromPath } from "../format";
 import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
-import { calculateCurrentFolderSizes } from "./actions";
 import {
   customFavorites,
-  diskTreeEnabled,
   fileTagsEnabled,
   floatingLauncher,
   globalHotkeyCombo,
   globalHotkeyEnabled,
   quickGridItems,
   quickSearchEnabled,
-  setThemePreference,
-  toggleDetailsPane,
-  toggleShowHidden,
-  toggleSidebar,
 } from "./prefs";
 import {
-  canReopenClosedTab,
   currentPath,
-  HOME_VIEW_PATH,
-  isVirtualView,
-  setViewMode,
   navigate,
   navigateAndSelect,
-  openDiskTree,
-  openNewTab,
-  openSettings,
-  openTrash,
-  refresh,
-  reopenClosedTab,
-  toggleDualPane,
 } from "./tabs";
 
-export type LauncherScope = "all" | "apps" | "files" | "folder";
-export type LauncherItemKind = "calc" | "app" | "folder" | "file" | "command" | "favorite";
+export type LauncherScope = "all" | "apps" | "files";
+export type LauncherItemKind = "calc" | "app" | "folder" | "file" | "favorite";
 
 export interface LauncherItem {
   id: string;
@@ -58,7 +41,7 @@ export interface LauncherItem {
 }
 
 const MRU_STORAGE_KEY = "explorer.quicksearch.mru.v1";
-const SCOPE_ORDER: LauncherScope[] = ["all", "apps", "files", "folder"];
+const SCOPE_ORDER: LauncherScope[] = ["all", "apps", "files"];
 
 const _launcherOpen = signal(false);
 const _launcherQuery = signal("");
@@ -265,184 +248,6 @@ export function cleanupQuickSearchTimers() {
   clearQueryDebounce();
 }
 
-interface CommandDef {
-  id: string;
-  title: () => string;
-  subtitle: () => string;
-  keywords: string;
-  icon: IconName;
-  when?: () => boolean;
-  action: () => void;
-}
-
-const EXPLORER_COMMANDS: CommandDef[] = [
-  {
-    id: "cmd:new-tab",
-    title: () => t("launcher.cmd.newTabTitle"),
-    subtitle: () => t("launcher.cmd.newTabSub"),
-    keywords: "tab home new 新建 标签页",
-    icon: "plus",
-    action: () => openNewTab(HOME_VIEW_PATH),
-  },
-  {
-    id: "cmd:reopen-tab",
-    title: () => t("launcher.cmd.reopenTabTitle"),
-    subtitle: () => t("launcher.cmd.reopenTabSub"),
-    keywords: "reopen closed tab undo restore 重新打开 标签页",
-    icon: "rotate-ccw",
-    when: () => canReopenClosedTab(),
-    action: () => reopenClosedTab(),
-  },
-  {
-    id: "cmd:open-trash",
-    title: () => t("launcher.cmd.trashTitle"),
-    subtitle: () => t("launcher.cmd.trashSub"),
-    keywords: "recycle bin trash deleted restore 回收站 还原",
-    icon: "trash-2",
-    action: () => openTrash(),
-  },
-  {
-    id: "cmd:calc-folder-sizes",
-    title: () => t("launcher.cmd.folderSizesTitle"),
-    subtitle: () => t("launcher.cmd.folderSizesSub"),
-    keywords: "folder size calculate storage space details 计算 文件夹 大小",
-    icon: "calculator",
-    when: () => !isVirtualView(currentPath()),
-    action: () => calculateCurrentFolderSizes(undefined, true),
-  },
-  {
-    id: "cmd:dual-pane",
-    title: () => t("launcher.cmd.dualPaneTitle"),
-    subtitle: () => t("launcher.cmd.dualPaneSub"),
-    keywords: "split dual pane 双栏 分屏",
-    icon: "columns-2",
-    action: () => toggleDualPane(),
-  },
-  {
-    id: "cmd:details-pane",
-    title: () => t("launcher.cmd.detailsPaneTitle"),
-    subtitle: () => t("launcher.cmd.detailsPaneSub"),
-    keywords: "preview details inspector right 详情 预览 窗格",
-    icon: "panel-right",
-    action: () => toggleDetailsPane(),
-  },
-  {
-    id: "cmd:sidebar",
-    title: () => t("launcher.cmd.sidebarTitle"),
-    subtitle: () => t("launcher.cmd.sidebarSub"),
-    keywords: "sidebar left nav 侧边栏",
-    icon: "panel-left",
-    action: () => toggleSidebar(),
-  },
-  {
-    id: "cmd:hidden",
-    title: () => t("launcher.cmd.hiddenTitle"),
-    subtitle: () => t("launcher.cmd.hiddenSub"),
-    keywords: "hidden dotfiles visibility 隐藏 文件",
-    icon: "eye",
-    action: () => toggleShowHidden(),
-  },
-  {
-    id: "cmd:view-details",
-    title: () => t("launcher.cmd.viewDetailsTitle"),
-    subtitle: () => t("launcher.cmd.viewDetailsSub"),
-    keywords: "view list table details 视图 详细信息",
-    icon: "list",
-    action: () => setViewMode("details"),
-  },
-  {
-    id: "cmd:view-grid",
-    title: () => t("launcher.cmd.viewGridTitle"),
-    subtitle: () => t("launcher.cmd.viewGridSub"),
-    keywords: "view grid thumbnails icons 视图 网格 缩略图",
-    icon: "layout-grid",
-    action: () => setViewMode("grid"),
-  },
-  {
-    id: "cmd:view-columns",
-    title: () => t("launcher.cmd.viewColumnsTitle"),
-    subtitle: () => t("launcher.cmd.viewColumnsSub"),
-    keywords: "view columns miller 视图 分栏",
-    icon: "columns-3",
-    action: () => setViewMode("columns"),
-  },
-  {
-    id: "cmd:theme-light",
-    title: () => t("launcher.cmd.themeLightTitle"),
-    subtitle: () => t("launcher.cmd.themeLightSub"),
-    keywords: "theme light appearance 主题 浅色",
-    icon: "sun",
-    action: () => setThemePreference("light"),
-  },
-  {
-    id: "cmd:theme-dark",
-    title: () => t("launcher.cmd.themeDarkTitle"),
-    subtitle: () => t("launcher.cmd.themeDarkSub"),
-    keywords: "theme dark appearance 主题 深色",
-    icon: "moon",
-    action: () => setThemePreference("dark"),
-  },
-  {
-    id: "cmd:theme-darkgray",
-    title: () => t("launcher.cmd.themeDarkGrayTitle"),
-    subtitle: () => t("launcher.cmd.themeDarkGraySub"),
-    keywords: "theme dark gray neutral appearance 主题 深灰",
-    icon: "contrast",
-    action: () => setThemePreference("dark-gray"),
-  },
-  {
-    id: "cmd:settings",
-    title: () => t("launcher.cmd.settingsTitle"),
-    subtitle: () => t("launcher.cmd.settingsSub"),
-    keywords: "settings preferences config 设置 偏好 语言",
-    icon: "settings",
-    action: () => openSettings(),
-  },
-  {
-    id: "cmd:reindex",
-    title: () => t("launcher.cmd.reindexTitle"),
-    subtitle: () => t("launcher.cmd.reindexSub"),
-    keywords: "rebuild refresh index mft ntfs scan 重建 索引",
-    icon: "refresh-cw",
-    action: () => rebuildSearchIndex(),
-  },
-  {
-    id: "cmd:refresh",
-    title: () => t("launcher.cmd.refreshTitle"),
-    subtitle: () => t("launcher.cmd.refreshSub"),
-    keywords: "refresh reload f5 刷新",
-    icon: "refresh-cw",
-    action: () => refresh(),
-  },
-  {
-    id: "cmd:analyze-disk-space",
-    title: () => t("launcher.cmd.diskTreeTitle"),
-    subtitle: () => t("launcher.cmd.diskTreeSub"),
-    keywords: "disk space analyzer wiztree disktree treemap storage size 磁盘 空间 分析",
-    icon: "chart-pie",
-    when: () => diskTreeEnabled(),
-    action: () => openDiskTree(),
-  },
-  {
-    id: "cmd:install-service",
-    title: () => t("launcher.cmd.installServiceTitle"),
-    subtitle: () => t("launcher.cmd.installServiceSub"),
-    keywords: "install service ntfs mft full disk background daemon 安装 索引 服务",
-    icon: "shield",
-    when: () => !_indexStatus().serviceConnected && !_indexStatus().isElevated,
-    action: () => installIndexService(),
-  },
-  {
-    id: "cmd:uninstall-service",
-    title: () => t("launcher.cmd.uninstallServiceTitle"),
-    subtitle: () => t("launcher.cmd.uninstallServiceSub"),
-    keywords: "uninstall remove stop service ntfs 卸载 服务",
-    icon: "trash-2",
-    when: () => _indexStatus().serviceInstalled,
-    action: () => uninstallIndexService(),
-  },
-];
-
 function scoreSimpleText(haystack: string, query: string): number {
   const h = haystack.toLowerCase();
   const q = query.toLowerCase().trim();
@@ -493,34 +298,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
   const scope = _launcherScope();
   const items: LauncherItem[] = [];
 
-  // 1. Explicit Command Palette mode when query starts with `>`.
-  if (trimmed.startsWith(">")) {
-    const cmdQuery = trimmed.slice(1).trim();
-    for (const cmd of EXPLORER_COMMANDS) {
-      if (cmd.when && !cmd.when()) continue;
-      const title = cmd.title();
-      const sc = scoreSimpleText(`${title} ${cmd.keywords}`, cmdQuery);
-      if (sc < 0) continue;
-      items.push({
-        id: cmd.id,
-        kind: "command",
-        title,
-        subtitle: cmd.subtitle(),
-        badge: t("launcher.badgeCommand"),
-        icon: cmd.icon,
-        score: sc + 200,
-        run: () => {
-          closeLauncher();
-          focusMainWindow();
-          cmd.action();
-        },
-      });
-    }
-    items.sort((a, b) => b.score - a.score);
-    return { items, elapsedMs: 0, totalIndexed: _indexStatus().indexedFiles };
-  }
-
-  // 1b. Tag query mode: `tag:` or `tag:red` (with optional extra filter text, e.g. `tag:red report`).
+  // 1. Tag query mode: `tag:` or `tag:red` (with optional extra filter text, e.g. `tag:red report`).
   if (fileTagsEnabled() && trimmed.toLowerCase().startsWith("tag:")) {
     void tagsVersion();
     const afterPrefix = trimmed.slice(4).trim();
@@ -684,7 +462,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
   }
 
   // 3. Include Favorites / Quick Folders in All scope when matching.
-  if (scope === "all" && !trimmed.includes("ext:") && !trimmed.startsWith("a:") && !trimmed.startsWith("f:")) {
+  if (scope === "all" && !trimmed.includes("ext:")) {
     const favs = [...quickGridItems(), ...customFavorites()];
     const seen = new Set(items.map((i) => i.path?.toLowerCase()));
     for (const fav of favs) {
@@ -724,31 +502,6 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
               closeLauncher();
               focusMainWindow();
               navigate(fav.path);
-            },
-          });
-        }
-      }
-    }
-
-    // Also surface matching Explorer Commands when user types >= 2 chars in All scope.
-    if (trimmed.length >= 2) {
-      for (const cmd of EXPLORER_COMMANDS) {
-        if (cmd.when && !cmd.when()) continue;
-        const title = cmd.title();
-        const sc = scoreSimpleText(`${title} ${cmd.keywords}`, trimmed);
-        if (sc >= 560) {
-          items.push({
-            id: cmd.id,
-            kind: "command",
-            title,
-            subtitle: cmd.subtitle(),
-            badge: t("launcher.badgeCommand"),
-            icon: cmd.icon,
-            score: sc - 40,
-            run: () => {
-              closeLauncher();
-              focusMainWindow();
-              cmd.action();
             },
           });
         }
@@ -814,10 +567,9 @@ export function toggleLauncher() {
 export function setLauncherQuery(q: string) {
   clearQueryDebounce();
   const trimmed = q.trim();
-  // Instant path for clearing, commands, calculator, apps scope, or single ASCII letter.
+  // Instant path for clearing, calculator, apps scope, or single ASCII letter.
   const immediate =
     trimmed.length === 0 ||
-    trimmed.startsWith(">") ||
     trimmed.startsWith("=") ||
     trimmed.toLowerCase().startsWith("tag:") ||
     _launcherScope() === "apps" ||

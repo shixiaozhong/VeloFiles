@@ -406,7 +406,7 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
     // 2. Search Indexed Files & Folders (either via NshIndexService Named Pipe or in-process volumes).
     let include_files = matches!(
         parsed.scope,
-        QueryScope::All | QueryScope::Files | QueryScope::Folders | QueryScope::CurrentFolder
+        QueryScope::All | QueryScope::Files | QueryScope::CurrentFolder
     );
     let want_files_now = include_files
         && (!parsed.tokens.is_empty()
@@ -667,7 +667,6 @@ fn scan_volume_slice(
     dir_filter_lower: Option<&str>,
     cap: usize,
 ) -> Vec<SearchHit> {
-    let only_folders = matches!(parsed.scope, QueryScope::Folders);
     let only_files = matches!(parsed.scope, QueryScope::Files);
 
     // Phase 1: Ultra-fast linear scan on filenames only (no path allocations).
@@ -683,9 +682,6 @@ fn scan_volume_slice(
             continue;
         }
         let is_dir = rec.is_dir();
-        if only_folders && !is_dir {
-            continue;
-        }
         if only_files && is_dir {
             continue;
         }

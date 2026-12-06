@@ -27,6 +27,7 @@ import {
   cancelPaneDrag,
   canRedo,
   canUndo,
+  clearSearch,
   clearSelection,
   clearTagsOnPaths,
   clipboard,
@@ -73,6 +74,7 @@ import {
   keyboardZone,
   moveToOtherPane,
   navigate,
+  navigateAndSelect,
   openArchiveInExplorer,
   openArchiveInnerEntry,
   openBatchRenameDialog,
@@ -88,9 +90,11 @@ import {
   openRenameDialog,
   paneCanGoBack,
   paneCanGoUp,
+  paneGlobalSearchMeta,
   paneGridColumnCount,
   paneGridSize,
   paneGroupBy,
+  paneIsGlobalSearch,
   paneListingError,
   paneListingState,
   panePathSegments,
@@ -105,6 +109,7 @@ import {
   redoLastAction,
   refresh,
   registerDropTarget,
+  requestPaneFocus,
   resetDetailsColumnWidth,
   runAsAdministrator,
   selectionScrollSeq,
@@ -117,6 +122,7 @@ import {
   setGroupBy,
   setPaneGridColumnCount,
   setSearchQuery,
+  setSearchScope,
   setSort,
   setSortDirection,
   setViewMode,
@@ -210,12 +216,14 @@ function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) {
   if (isShift) {
     lastPress = { pane: "", path: "", at: 0 };
     selectRange(entry.path, pane, isCtrl);
+    requestPaneFocus();
     return;
   }
 
   if (isCtrl) {
     lastPress = { pane: "", path: "", at: 0 };
     toggleSelect(entry.path, pane);
+    requestPaneFocus();
     return;
   }
 
@@ -230,6 +238,7 @@ function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) {
   } else {
     lastPress = { pane, path: entry.path, at: now };
     selectOnly(entry.path, pane);
+    requestPaneFocus();
   }
 }
 
@@ -354,6 +363,19 @@ function EntryContextMenuItems(props: {
           label={t("fileList.openFileLocation")}
           icon="folder-symlink"
           onSelect={() => openFileLocation(props.entry().path, props.pane)}
+        />
+      </If>
+      <If when={paneIsGlobalSearch(props.pane) && !isShortcutExt(props.entry().extension)}>
+        <MenuItem
+          label={t("fileList.openFileLocation")}
+          icon="folder-open"
+          onSelect={() => {
+            const parent = FileSystem.parentDir(props.entry().path);
+            if (parent) {
+              setActivePane(props.pane);
+              navigateAndSelect(parent, props.entry().path);
+            }
+          }}
         />
       </If>
       <If when={singleFile() && isAdminRunnableExt(props.entry().extension)}>
@@ -1398,7 +1420,7 @@ export function FileListView(props: { pane?: PaneId }) {
   });
 
   const detailsRows = computed<DetailsListRow[]>(() => {
-    if (paneGroupBy(pane()) === "none") {
+    if (paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none") {
       return entries().map((entry) => ({ kind: "entry", id: entry.path, entry }));
     }
     const rows: DetailsListRow[] = [];
@@ -1425,7 +1447,7 @@ export function FileListView(props: { pane?: PaneId }) {
       }
     };
     const rows: GridListRow[] = [];
-    if (paneGroupBy(pane()) === "none") {
+    if (paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none") {
       pushChunks(rows, entries(), "all");
       return rows;
     }
@@ -1440,21 +1462,42 @@ export function FileListView(props: { pane?: PaneId }) {
   const detailsViewportWidth = signal(0);
   const detailsCols = computed(() => {
     const raw = detailsColumnWidths();
-    const showKind = !dualPaneEnabled();
-    const nonName = raw.modified + (showKind ? raw.kind : 0) + raw.size + 18;
+    const isGlobal = paneIsGlobalSearch(pane());
+    const showKind = !dualPaneEnabled() && !isGlobal;
+    const actionsWidth = isGlobal ? 58 : 0;
+    const fixedNonName =
+      raw.modified + (showKind ? raw.kind : 0) + raw.size + actionsWidth + 18;
     const avail = detailsViewportWidth();
-    // Shrink Name column gracefully when pane is narrower than total columns so nothing clips;
-    // when wider, keep exact user-sized column widths and leave the right-hand empty gutter.
+
+    if (isGlobal) {
+      const usable =
+        avail > 0 ? Math.max(520, Math.floor(avail - 16)) : raw.name + fixedNonName + 260;
+      const nameWidth = Math.min(raw.name, Math.max(160, Math.floor(usable * 0.28)));
+      const locationWidth = Math.max(140, usable - nameWidth - fixedNonName);
+      const rowWidth = nameWidth + locationWidth + fixedNonName;
+      return {
+        name: nameWidth,
+        location: locationWidth,
+        modified: raw.modified,
+        kind: raw.kind,
+        size: raw.size,
+        actions: actionsWidth,
+        rowWidth,
+      };
+    }
+
     const nameWidth =
-      avail > 0 && raw.name + nonName > avail - 16
-        ? Math.max(120, Math.floor(avail - 16 - nonName))
+      avail > 0 && raw.name + fixedNonName > avail - 16
+        ? Math.max(120, Math.floor(avail - 16 - fixedNonName))
         : raw.name;
-    const rowWidth = nameWidth + nonName;
+    const rowWidth = nameWidth + fixedNonName;
     return {
       name: nameWidth,
+      location: 0,
       modified: raw.modified,
       kind: raw.kind,
       size: raw.size,
+      actions: 0,
       rowWidth,
     };
   });
@@ -1667,10 +1710,47 @@ export function FileListView(props: { pane?: PaneId }) {
       </If>
 
       <If
-        when={isHomeView(state().path)}
+        when={isHomeView(state().path) && !paneIsGlobalSearch(pane())}
         else={
           <>
-          <If when={isArchiveView(state().path)}>
+          <If when={paneIsGlobalSearch(pane())}>
+            <View
+              testID="global-search-banner"
+              class="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-background/60 px-3 py-1.5"
+            >
+              <View class="flex-1 min-w-0 flex-row items-center gap-2">
+                <Icon name="hard-drive" size={14} tone="primary" />
+                <Text class="truncate text-xs text-foreground tabular-nums">
+                  {paneGlobalSearchMeta(pane()).loading
+                    ? t("fileList.searchingAllDisks", { query: paneGlobalSearchMeta(pane()).query })
+                    : t("fileList.globalSearchSummary", {
+                        query: paneGlobalSearchMeta(pane()).query,
+                        count: paneGlobalSearchMeta(pane()).hitCount,
+                        ms: paneGlobalSearchMeta(pane()).elapsedMs.toFixed(1),
+                      })}
+                </Text>
+              </View>
+              <View class="shrink-0 flex-row items-center gap-1.5">
+                <If when={!isHomeView(state().path)}>
+                  <Button
+                    label={t("addressBar.scopeFolderShort")}
+                    icon="folder"
+                    variant="outline"
+                    size="xs"
+                    onPress={() => setSearchScope("folder", pane())}
+                  />
+                </If>
+                <Button
+                  label={t("common.clearFilter")}
+                  icon="x"
+                  variant="ghost"
+                  size="xs"
+                  onPress={() => clearSearch(pane())}
+                />
+              </View>
+            </View>
+          </If>
+          <If when={isArchiveView(state().path) && !paneIsGlobalSearch(pane())}>
             <ArchiveHeaderBanner path={state().path} pane={pane()} />
           </If>
           <If
@@ -1939,6 +2019,16 @@ export function FileListView(props: { pane?: PaneId }) {
                             col="name"
                             width={() => detailsCols().name}
                           />
+                          <If when={paneIsGlobalSearch(pane())}>
+                            <View
+                              style={{ width: detailsCols().location }}
+                              class="h-7 shrink-0 flex-row items-center px-2"
+                            >
+                              <Text class="truncate text-xs text-muted-foreground">
+                                {t("fileList.locationColumn")}
+                              </Text>
+                            </View>
+                          </If>
                           <ColumnHeader
                             pane={pane()}
                             label={t("common.dateModified")}
@@ -1946,7 +2036,7 @@ export function FileListView(props: { pane?: PaneId }) {
                             col="modified"
                             width={() => detailsCols().modified}
                           />
-                          <If when={!dualPaneEnabled()}>
+                          <If when={!dualPaneEnabled() && !paneIsGlobalSearch(pane())}>
                             <ColumnHeader
                               pane={pane()}
                               label={t("common.type")}
@@ -1963,6 +2053,16 @@ export function FileListView(props: { pane?: PaneId }) {
                             width={() => detailsCols().size}
                             alignEnd
                           />
+                          <If when={paneIsGlobalSearch(pane())}>
+                            <View
+                              style={{ width: detailsCols().actions }}
+                              class="h-7 shrink-0 flex-row items-center justify-end pe-1"
+                            >
+                              <Text class="text-xs text-muted-foreground">
+                                {t("fileList.actionsColumn")}
+                              </Text>
+                            </View>
+                          </If>
                         </View>
                         <View class="flex-1 min-w-0" />
                       </View>
@@ -2107,13 +2207,39 @@ export function FileListView(props: { pane?: PaneId }) {
                                           </If>
                                           <TagDots path={entry().path} />
                                         </View>
+                                        <If when={paneIsGlobalSearch(pane())}>
+                                          <View
+                                            style={{ width: detailsCols().location }}
+                                            class="shrink-0 flex-row items-center px-2"
+                                          >
+                                            <BaseButton
+                                              accessibilityLabel={t("fileList.jumpToFolderNamed", {
+                                                path: FileSystem.parentDir(entry().path) ?? entry().path,
+                                              })}
+                                              onPress={() => {
+                                                const parent = FileSystem.parentDir(entry().path);
+                                                if (parent) {
+                                                  setActivePane(pane());
+                                                  navigateAndSelect(parent, entry().path);
+                                                }
+                                              }}
+                                              class="flex-1 min-w-0 flex-row items-center rounded-sm px-1 py-0.5 hover:bg-muted/80 focus-visible:outline-none"
+                                            >
+                                              <TruncatedText
+                                                text={FileSystem.parentDir(entry().path) ?? ""}
+                                                knownWidth={Math.max(40, detailsCols().location - 24)}
+                                                class="flex-1 truncate text-xs text-muted-foreground hover:text-primary"
+                                              />
+                                            </BaseButton>
+                                          </View>
+                                        </If>
                                         <Text
                                           style={{ width: detailsCols().modified }}
                                           class="shrink-0 truncate px-2 text-xs text-muted-foreground tabular-nums"
                                         >
                                           {formatDate(entry().modifiedMs)}
                                         </Text>
-                                        <If when={!dualPaneEnabled()}>
+                                        <If when={!dualPaneEnabled() && !paneIsGlobalSearch(pane())}>
                                           <Text
                                             style={{ width: detailsCols().kind }}
                                             class="shrink-0 truncate px-2 text-xs text-muted-foreground"
@@ -2136,6 +2262,40 @@ export function FileListView(props: { pane?: PaneId }) {
                                               })()
                                             : formatBytes(entry().size)}
                                         </Text>
+                                        <If when={paneIsGlobalSearch(pane())}>
+                                          <View
+                                            style={{ width: detailsCols().actions }}
+                                            class="shrink-0 flex-row items-center justify-end gap-0.5"
+                                          >
+                                            <IconButton
+                                              icon="folder-open"
+                                              size="xs"
+                                              tooltip={t("fileList.openFileLocation")}
+                                              accessibilityLabel={t("fileList.openLocationFor", {
+                                                name: entry().name,
+                                              })}
+                                              onPress={() => {
+                                                const parent = FileSystem.parentDir(entry().path);
+                                                if (parent) {
+                                                  setActivePane(pane());
+                                                  navigateAndSelect(parent, entry().path);
+                                                }
+                                              }}
+                                            />
+                                            <IconButton
+                                              icon="eye"
+                                              size="xs"
+                                              tooltip={t("common.quickLook")}
+                                              accessibilityLabel={t("fileList.previewFor", {
+                                                name: entry().name,
+                                              })}
+                                              onPress={() => {
+                                                selectOnly(entry().path, pane());
+                                                openQuickLook(entry());
+                                              }}
+                                            />
+                                          </View>
+                                        </If>
                                       </View>
                                     )}
                                   >

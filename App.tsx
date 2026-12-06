@@ -99,6 +99,7 @@ import {
   setDetailsWidth,
   setEditingPath,
   setSearchQuery,
+  setSearchScope,
   setSidebarWidth,
   settingsOpen,
   sidebarOpen,
@@ -224,7 +225,11 @@ function App() {
     "mod+shift+t": () => reopenClosedTab(),
     "mod+w": () => closeTab(activeTabId()),
     "mod+k": () => {
-      if (quickSearchEnabled()) toggleLauncher();
+      if (quickSearchEnabled()) {
+        setSearchScope("global");
+        searchInput?.focus();
+        searchInput?.setSelection(0, 99999);
+      }
     },
     "alt+space": () => {
       if (quickSearchEnabled()) toggleLauncher();
@@ -661,14 +666,18 @@ function Root() {
         kind="popup"
         frame="none"
         level="floating"
+        movable
+        maximizable={false}
+        resizable={false}
         taskbar={false}
         transparent
-        backdrop="popover"
-        shadow
+        backdrop="none"
+        shadow={false}
         closeOnEscape
         closeOnBlur
-        defaultSize={{ width: 680, height: 530 }}
+        defaultSize={{ width: 712, height: 562 }}
         defaultPosition="center"
+        restoreBounds
         onOpenChange={(e) => {
           if (!e.open) closeLauncher();
         }}

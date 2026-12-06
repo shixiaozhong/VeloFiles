@@ -3,13 +3,12 @@
 
 use crate::calc;
 
-/// Explicit scope filter parsed from query prefixes (`a:`, `f:`, `d:`, `in:`).
+/// Scope filter selected by the caller UI (`all`, `apps`, `files`, `folder`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryScope {
     All,
     Apps,
     Files,
-    Folders,
     CurrentFolder,
 }
 
@@ -27,33 +26,14 @@ pub struct ParsedQuery {
 pub fn parse_query(raw: &str, ui_scope: &str) -> ParsedQuery {
     let calc_result = calc::try_eval_query(raw);
 
-    let mut scope = match ui_scope {
+    let scope = match ui_scope {
         "apps" => QueryScope::Apps,
         "files" => QueryScope::Files,
         "folder" => QueryScope::CurrentFolder,
         _ => QueryScope::All,
     };
 
-    let mut trimmed = raw.trim();
-    if let Some(rest) = strip_prefix_ci(trimmed, "a:")
-        .or_else(|| strip_prefix_ci(trimmed, "app:"))
-    {
-        scope = QueryScope::Apps;
-        trimmed = rest.trim();
-    } else if let Some(rest) = strip_prefix_ci(trimmed, "f:")
-        .or_else(|| strip_prefix_ci(trimmed, "file:"))
-    {
-        scope = QueryScope::Files;
-        trimmed = rest.trim();
-    } else if let Some(rest) = strip_prefix_ci(trimmed, "d:")
-        .or_else(|| strip_prefix_ci(trimmed, "dir:"))
-    {
-        scope = QueryScope::Folders;
-        trimmed = rest.trim();
-    } else if let Some(rest) = strip_prefix_ci(trimmed, "in:") {
-        scope = QueryScope::CurrentFolder;
-        trimmed = rest.trim();
-    }
+    let trimmed = raw.trim();
 
     let mut tokens = Vec::new();
     let mut ext_filters = Vec::new();
@@ -89,14 +69,6 @@ pub fn parse_query(raw: &str, ui_scope: &str) -> ParsedQuery {
         ext_filters,
         path_mode,
         calc_result,
-    }
-}
-
-fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
     }
 }
 

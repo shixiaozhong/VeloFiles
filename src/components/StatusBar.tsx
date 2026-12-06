@@ -2,12 +2,14 @@ import { View } from "nsh";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
 import {
+  activePane,
   clipboard,
   detailsOpen,
   dismissNotice,
   dualPaneEnabled,
   folderSizeFor,
   notice,
+  paneIsGlobalSearch,
   rawEntries,
   selectedEntries,
   setViewMode,
@@ -33,10 +35,10 @@ export function StatusBar() {
       {/* Left: counts & selection size */}
       <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
         <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {shownCount() === totalCount()
-            ? totalCount() === 1
+          {paneIsGlobalSearch(activePane()) || shownCount() === totalCount()
+            ? shownCount() === 1
               ? t("statusBar.countSingle")
-              : t("statusBar.countMany", { count: totalCount() })
+              : t("statusBar.countMany", { count: shownCount() })
             : t("statusBar.filteredCount", { shown: shownCount(), total: totalCount() })}
         </Text>
 

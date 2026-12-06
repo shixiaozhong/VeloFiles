@@ -9,6 +9,7 @@ import {
 } from "explorer-fs";
 import { OsShell, type DriveInfo } from "os-shell";
 import { DiskTree } from "disk-tree";
+import { QuickSearch } from "quick-search";
 import { localizedTagLabel, t } from "../i18n";
 import { folderTitleFromPath, groupEntries, sortEntries } from "../format";
 import {
@@ -27,6 +28,7 @@ import {
   gridSizeForPath,
   groupByForPath,
   prefsHydrated,
+  quickSearchEnabled,
   restoreTabsOnStartup,
   setFolderGridSize,
   setFolderGroupBy,
@@ -167,6 +169,16 @@ export function clearAllDiskTreeSessions(): void {
   DiskTree.cancelAll();
 }
 
+export type PaneSearchScope = "folder" | "global";
+
+export interface GlobalSearchMeta {
+  loading: boolean;
+  query: string;
+  elapsedMs: number;
+  totalIndexed: number;
+  hitCount: number;
+}
+
 export interface PaneState {
   path: string;
   history: string[];
@@ -175,6 +187,7 @@ export interface PaneState {
   selectionAnchor: string | null;
   selectionFocus: string | null;
   searchQuery: string;
+  searchScope: PaneSearchScope;
 }
 
 export interface ExplorerTab {
@@ -195,6 +208,7 @@ function makePane(initialPath: string): PaneState {
     selectionAnchor: null,
     selectionFocus: null,
     searchQuery: "",
+    searchScope: "folder",
   };
 }
 
@@ -411,6 +425,11 @@ export const currentPaneState = (): PaneState => activeTab()[activePane()];
 
 export const currentPath = () => currentPaneState().path;
 export const searchQuery = () => currentPaneState().searchQuery;
+export const paneSearchScope = (pane: PaneId): PaneSearchScope =>
+  quickSearchEnabled() ? paneState(pane).searchScope : "folder";
+export const searchScope = (): PaneSearchScope => paneSearchScope(activePane());
+export const paneIsGlobalSearch = (pane: PaneId): boolean =>
+  paneSearchScope(pane) === "global" && paneState(pane).searchQuery.trim().length > 0;
 export const selectedPaths = () => currentPaneState().selectedPaths;
 export const paneCanGoBack = (pane: PaneId) => paneState(pane).historyIndex > 0;
 export const paneCanGoForward = (pane: PaneId) =>
@@ -484,7 +503,130 @@ const _rightListing = resource(
   async (req) => loadPaneListing(req.path, req.hidden),
 );
 
+interface GlobalSearchResultPayload {
+  query: string;
+  entries: FileEntry[];
+  elapsedMs: number;
+  totalIndexed: number;
+}
+
+const _leftGlobalRetryTick = signal(0);
+const _rightGlobalRetryTick = signal(0);
+let leftGlobalRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let rightGlobalRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function runPaneGlobalSearch(
+  pane: PaneId,
+  rawQuery: string,
+  currentDir: string,
+): Promise<GlobalSearchResultPayload> {
+  const q = rawQuery.trim();
+  if (!q) {
+    return { query: "", entries: [], elapsedMs: 0, totalIndexed: 0 };
+  }
+  const st = QuickSearch.status();
+  if (st.state === "idle") {
+    QuickSearch.startIndex([]);
+  }
+  const dirArg = isNonDirectoryPath(currentDir) ? "" : currentDir;
+  const res = QuickSearch.search(q, "files", dirArg, 200);
+  const fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
+
+  if (fileHits.length === 0 && res.totalIndexed === 0 && QuickSearch.status().state === "indexing") {
+    if (pane === "left") {
+      if (leftGlobalRetryTimer !== null) clearTimeout(leftGlobalRetryTimer);
+      leftGlobalRetryTimer = setTimeout(() => {
+        leftGlobalRetryTimer = null;
+        _leftGlobalRetryTick.update((n) => n + 1);
+      }, 350);
+    } else {
+      if (rightGlobalRetryTimer !== null) clearTimeout(rightGlobalRetryTimer);
+      rightGlobalRetryTimer = setTimeout(() => {
+        rightGlobalRetryTimer = null;
+        _rightGlobalRetryTick.update((n) => n + 1);
+      }, 350);
+    }
+  }
+
+  const statList =
+    fileHits.length > 0 ? await FileSystem.statEntries(fileHits.map((h) => h.path)) : [];
+  const statByPath = new Map<string, FileEntry>();
+  for (const e of statList) {
+    statByPath.set(e.path.toLowerCase(), e);
+  }
+
+  const entries: FileEntry[] = fileHits.map((h) => {
+    const existing = statByPath.get(h.path.toLowerCase());
+    if (existing) return existing;
+    return {
+      name: h.name,
+      path: h.path,
+      isDir: h.kind === "folder",
+      kind: h.kind === "folder" ? "folder" : "file",
+      size: 0,
+      modifiedMs: 0,
+      extension: h.extension,
+      isHidden: false,
+    };
+  });
+
+  return {
+    query: q,
+    entries,
+    elapsedMs: res.elapsedMs,
+    totalIndexed: res.totalIndexed,
+  };
+}
+
+const _leftGlobalSearch = resource(
+  () => {
+    const left = activeTab().left;
+    const q = left.searchQuery.trim();
+    if (!quickSearchEnabled() || left.searchScope !== "global" || !q) return undefined;
+    return {
+      query: q,
+      dir: left.path,
+      tick: _leftRefreshTick(),
+      retry: _leftGlobalRetryTick(),
+    };
+  },
+  async (req) => runPaneGlobalSearch("left", req.query, req.dir),
+);
+
+const _rightGlobalSearch = resource(
+  () => {
+    const tab = activeTab();
+    const right = tab.right;
+    const q = right.searchQuery.trim();
+    if (!tab.dualPane || !quickSearchEnabled() || right.searchScope !== "global" || !q) {
+      return undefined;
+    }
+    return {
+      query: q,
+      dir: right.path,
+      tick: _rightRefreshTick(),
+      retry: _rightGlobalRetryTick(),
+    };
+  },
+  async (req) => runPaneGlobalSearch("right", req.query, req.dir),
+);
+
+export function paneGlobalSearchMeta(pane: PaneId): GlobalSearchMeta {
+  const res = pane === "left" ? _leftGlobalSearch : _rightGlobalSearch;
+  const val = res();
+  return {
+    loading: res.state() === "pending",
+    query: paneState(pane).searchQuery.trim(),
+    elapsedMs: val?.elapsedMs ?? 0,
+    totalIndexed: val?.totalIndexed ?? QuickSearch.status().indexedFiles,
+    hitCount: val?.entries.length ?? 0,
+  };
+}
+
 export function paneListingState(pane: PaneId) {
+  if (paneIsGlobalSearch(pane)) {
+    return pane === "left" ? _leftGlobalSearch.state() : _rightGlobalSearch.state();
+  }
   return pane === "left" ? _leftListing.state() : _rightListing.state();
 }
 
@@ -547,11 +689,17 @@ function orderPaneEntries(path: string, list: FileEntry[], searchQuery: string):
 }
 
 const _leftVisibleEntries = computed<FileEntry[]>(() => {
+  if (paneIsGlobalSearch("left")) {
+    return _leftGlobalSearch()?.entries ?? [];
+  }
   const left = activeTab().left;
   return orderPaneEntries(left.path, _leftRawEntries(), left.searchQuery);
 });
 
 const _rightVisibleEntries = computed<FileEntry[]>(() => {
+  if (paneIsGlobalSearch("right")) {
+    return _rightGlobalSearch()?.entries ?? [];
+  }
   const right = activeTab().right;
   return orderPaneEntries(right.path, _rightRawEntries(), right.searchQuery);
 });
@@ -835,7 +983,13 @@ export function navigate(
     updateActiveTab((tab) => {
       const p = tab[pane];
       if (p.path === target) {
-        return tab.dualPane ? { ...tab, activePane: pane } : tab;
+        const clearingSearch = p.searchQuery.length > 0 || p.searchScope !== "folder";
+        if (!clearingSearch && !tab.dualPane) return tab;
+        return {
+          ...tab,
+          activePane: tab.dualPane ? pane : "left",
+          [pane]: clearingSearch ? { ...p, searchQuery: "", searchScope: "folder" as const } : p,
+        };
       }
       const truncated = p.history.slice(0, p.historyIndex + 1);
       truncated.push(target);
@@ -851,6 +1005,7 @@ export function navigate(
           selectionAnchor: null,
           selectionFocus: null,
           searchQuery: "",
+          searchScope: "folder",
         },
       };
     });
@@ -890,6 +1045,7 @@ export function navigateAndSelect(parentDir: string, targetPath: string) {
           selectionAnchor: targetPath,
           selectionFocus: targetPath,
           searchQuery: "",
+          searchScope: "folder",
         },
       };
     });
@@ -922,6 +1078,7 @@ export function goBack(targetPane?: PaneId) {
           selectionAnchor: null,
           selectionFocus: null,
           searchQuery: "",
+          searchScope: "folder",
         },
       };
     });
@@ -954,6 +1111,7 @@ export function goForward(targetPane?: PaneId) {
           selectionAnchor: null,
           selectionFocus: null,
           searchQuery: "",
+          searchScope: "folder",
         },
       };
     });
@@ -1214,6 +1372,22 @@ export function tabTitle(tab: ExplorerTab): string {
 
 export function setSearchQuery(query: string) {
   updatePane(activePane(), (p) => ({ ...p, searchQuery: query }));
+}
+
+export function setSearchScope(scope: PaneSearchScope, targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  const resolved: PaneSearchScope = scope === "global" && quickSearchEnabled() ? "global" : "folder";
+  updatePane(pane, (p) => (p.searchScope === resolved ? p : { ...p, searchScope: resolved }));
+}
+
+export function toggleSearchScope(targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  setSearchScope(paneSearchScope(pane) === "global" ? "folder" : "global", pane);
+}
+
+export function clearSearch(targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  updatePane(pane, (p) => ({ ...p, searchQuery: "", searchScope: "folder" }));
 }
 
 export function selectOnly(path: string, targetPane?: PaneId) {

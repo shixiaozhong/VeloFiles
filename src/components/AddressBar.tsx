@@ -26,20 +26,22 @@ import {
   isTrashView,
   isVirtualView,
   navigate,
-  openLauncher,
   parseArchiveViewPath,
   pathSegments,
   quickSearchEnabled,
   recentPaths,
   refresh,
   searchQuery,
+  searchScope,
   setEditingPath,
   setSearchQuery,
+  setSearchScope,
   showHidden,
   tagColorFromPath,
   tagDef,
   toggleDetailsPane,
   toggleDualPane,
+  toggleSearchScope,
 } from "../store";
 import {
   computeTabCompletion,
@@ -48,7 +50,7 @@ import {
   parsePathDraft,
   type PathSuggestion,
 } from "../pathAutocomplete";
-import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
+import { Icon, IconButton, Input, MOTION_CLASSES, Text, TooltipBubble } from "../ui";
 
 /** Active while editing the address bar path so Tab, arrows, and Escape drive autocomplete cleanly. */
 function PathAutocompleteKeys(props: {
@@ -440,16 +442,52 @@ export function AddressBar(props: {
           </If>
         </View>
 
-        <If when={!isVirtualView(currentPath())}>
+        <If
+          when={
+            !isSettingsView(currentPath()) &&
+            !isTrashView(currentPath()) &&
+            !diskTreeTargetFromPath(currentPath()) &&
+            (!isHomeView(currentPath()) || quickSearchEnabled())
+          }
+        >
           <View class="h-4 w-px bg-border" />
-          <View class="w-44 flex-row items-center gap-1.5 ps-1">
-            <Icon name="search" size={13} tone="muted" />
+          <View
+            class={`${
+              quickSearchEnabled() ? "w-64" : "w-44"
+            } flex-row items-center gap-1.5 ps-1`}
+          >
+            <Icon
+              name={
+                isHomeView(currentPath()) || searchScope() === "global"
+                  ? "hard-drive"
+                  : "search"
+              }
+              size={13}
+              tone={
+                isHomeView(currentPath()) || searchScope() === "global"
+                  ? "primary"
+                  : "muted"
+              }
+            />
             <Input
               ref={(r) => props.onSearchInputRef?.(r)}
               value={searchQuery()}
-              onChange={setSearchQuery}
-              placeholder={t("addressBar.filterFolder")}
-              accessibilityLabel={t("addressBar.filterCurrentFolder")}
+              onChange={(val) => {
+                if (isHomeView(currentPath()) && quickSearchEnabled() && searchScope() !== "global") {
+                  setSearchScope("global");
+                }
+                setSearchQuery(val);
+              }}
+              placeholder={
+                isHomeView(currentPath()) || searchScope() === "global"
+                  ? t("addressBar.searchAllDisks")
+                  : t("addressBar.filterFolder")
+              }
+              accessibilityLabel={
+                isHomeView(currentPath()) || searchScope() === "global"
+                  ? t("addressBar.searchAllDisks")
+                  : t("addressBar.filterCurrentFolder")
+              }
               returnKeyType="search"
               testID="search-input"
               class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
@@ -463,21 +501,47 @@ export function AddressBar(props: {
                 class="size-4 rounded-full"
               />
             </If>
+            <If when={quickSearchEnabled() && !isHomeView(currentPath())}>
+              <BaseButton
+                testID="search-scope-toggle"
+                accessibilityLabel={
+                  searchScope() === "global"
+                    ? t("addressBar.switchToFolderSearch")
+                    : t("addressBar.switchToGlobalSearch")
+                }
+                tooltip={
+                  <TooltipBubble
+                    label={
+                      searchScope() === "global"
+                        ? t("addressBar.switchToFolderSearch")
+                        : t("addressBar.switchToGlobalSearch")
+                    }
+                    shortcut="Ctrl+K"
+                  />
+                }
+                onPress={() => toggleSearchScope()}
+                class={`h-5 shrink-0 flex-row items-center rounded-full px-2 focus-visible:outline-none ${
+                  searchScope() === "global"
+                    ? "bg-primary/15"
+                    : "bg-muted/80 hover:bg-muted"
+                }`}
+              >
+                <Text
+                  class={`text-[11px] font-medium ${
+                    searchScope() === "global" ? "text-primary" : "text-muted-foreground"
+                  }`}
+                >
+                  {searchScope() === "global"
+                    ? t("addressBar.scopeGlobalShort")
+                    : t("addressBar.scopeFolderShort")}
+                </Text>
+              </BaseButton>
+            </If>
           </View>
         </If>
       </View>
 
       <View class="flex-row items-center gap-0.5">
-        <If when={quickSearchEnabled()}>
-          <IconButton
-            icon="zap"
-            iconTone="primary"
-            accessibilityLabel={t("addressBar.quickLauncher")}
-            tooltip={t("addressBar.quickLauncherTooltip")}
-            shortcut="Ctrl+K"
-            onPress={() => openLauncher("all")}
-          />
-        </If>
         <IconButton
           icon="columns-2"
           accessibilityLabel={t("addressBar.dualPane")}

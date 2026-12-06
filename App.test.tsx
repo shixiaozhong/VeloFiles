@@ -214,27 +214,25 @@ test("opens Properties via Alt+Enter and computes SHA-256 hash", async () => {
   await app.waitFor("id:properties-dialog", { state: "gone" });
 });
 
-test("opens Quick Launcher in a floating popup window, searches apps, evaluates math, runs commands, and closes", async () => {
+test("opens Quick Launcher in a floating popup window, searches apps, evaluates math, and closes", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
 
-  await app.press("label:Quick Launcher");
+  // External Quick Launcher is summoned via its hotkey (Alt+Space), not an AddressBar button
+  expect(app.shows("label:Quick Launcher")).toBe(false);
+  await app.keyboard.press("alt+space");
   await app.waitFor("id:quick-launcher-modal");
   expect(app.windowIds()).toContain("launcher");
 
-  // Search built-in Windows app
-  await app.type("id:launcher-search-input", "a: calc");
+  // Switch to Apps scope and search built-in Windows app
+  await app.press("label:Search scope Apps");
+  await app.type("id:launcher-search-input", "calc");
   await app.waitFor("Calculator");
 
   // Inline calculator expression
   await app.press("label:Clear launcher query");
   await app.type("id:launcher-search-input", "= 12 * 8");
   await app.waitFor("= 96");
-
-  // Explorer command palette mode
-  await app.press("label:Clear launcher query");
-  await app.type("id:launcher-search-input", "> dual");
-  await app.waitFor("Toggle Dual Pane");
 
   await app.keyboard.press("escape");
   await app.waitFor("id:quick-launcher-modal", { state: "gone" });
@@ -244,7 +242,7 @@ test("opens Quick Launcher in a floating popup window, searches apps, evaluates 
 test("toggles Quick Launcher add-on, floating window, and tray settings in Settings tab", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
-  await app.waitFor("label:Quick Launcher");
+  await app.waitFor("id:search-scope-toggle");
 
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
@@ -260,12 +258,17 @@ test("toggles Quick Launcher add-on, floating window, and tray settings in Setti
   await app.press("label:Minimize to system tray on close");
 
   await app.press("label:Enable Quick Launcher and Search");
-  await app.waitFor("label:Quick Launcher", { state: "gone" });
-
-  await app.press("label:Enable Quick Launcher and Search");
-  await app.waitFor("label:Quick Launcher");
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
+  expect(app.shows("id:search-scope-toggle")).toBe(false);
+
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.press("label:Quick Launcher settings");
+  await app.press("label:Enable Quick Launcher and Search");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+  await app.waitFor("id:search-scope-toggle");
 });
 
 test("decodes file: URLs for Windows paths, Chinese filenames, and UNC shares", () => {
@@ -489,8 +492,8 @@ test("assigns colored file tags, filters via Sidebar Tags view, and searches tag
   await app.waitFor("Red Tag");
   await app.waitFor("App.tsx");
 
-  // Quick Launcher tag:red query should also surface App.tsx
-  await app.keyboard.press("mod+k");
+  // External Quick Launcher tag:red query should also surface App.tsx via Alt+Space
+  await app.keyboard.press("alt+space");
   await app.waitFor("id:launcher-search-input");
   await app.type("id:launcher-search-input", "tag:red");
   await app.waitFor("Open Red Tag view");
@@ -2509,4 +2512,34 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   await app.press("id:typography-reset-btn");
   expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
   expect(app.spanStyle("text:Home").fontSize).toBe(14);
+});
+
+test("AddressBar toggles between current folder filter and in-explorer full-disk search", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  // AddressBar has no zap Quick Launcher button, and shows the Folder/All-disks toggle
+  expect(app.shows("label:Quick Launcher")).toBe(false);
+  await app.waitFor("id:search-scope-toggle");
+  expect(app.texts()).toContain("Folder");
+
+  // Toggle to All disks via Ctrl+K and search directly in the file list
+  await app.keyboard.press("mod+k");
+  await app.waitFor("All disks");
+  await app.type("id:search-input", "nsh.json");
+  await app.waitFor("id:global-search-banner");
+  await app.waitFor("Location");
+  await app.waitFor("Actions");
+  await app.waitFor("nsh.json");
+
+  // One-click Quick Look button works directly on a search result row
+  await app.press("label:Quick Look nsh.json >> nth=0");
+  await app.waitFor("id:quick-look-modal");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+  // One-click Open Location button jumps directly to the containing folder and clears search
+  await app.press("label:Open location for nsh.json >> nth=0");
+  await app.waitFor("id:global-search-banner", { state: "gone" });
+  await app.waitFor("nsh.json");
 });
