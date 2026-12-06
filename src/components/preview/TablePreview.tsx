@@ -1,7 +1,8 @@
-import { computed, effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, View } from "nsh";
 import { DataTable, type DataTableColumn, type DataTableSort } from "nsh/base";
 import type { TablePreview } from "file-preview";
 import { t } from "../../i18n";
+import { Text } from "../../ui";
 
 export function TablePreviewBody(props: { table: TablePreview }) {
   const sort = signal<DataTableSort | null>(null);

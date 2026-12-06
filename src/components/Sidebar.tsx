@@ -1,5 +1,5 @@
 import type { ViewRef } from "nsh";
-import { batch, cleanup, computed, effect, keymap, Overlay, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, keymap, Overlay, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
@@ -53,6 +53,7 @@ import {
   MOTION_CLASSES,
   ProgressBar,
   Separator,
+  Text,
   TruncatedText,
 } from "../ui";
 

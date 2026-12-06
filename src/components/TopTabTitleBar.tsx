@@ -1,4 +1,4 @@
-import { cleanup, Text, View } from "nsh";
+import { cleanup, View } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import { t } from "../i18n";
 import {
@@ -49,6 +49,7 @@ import {
   MenuItem,
   MenuSeparator,
   MOTION_CLASSES,
+  Text,
   TruncatedText,
 } from "../ui";
 

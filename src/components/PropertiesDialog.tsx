@@ -1,11 +1,11 @@
-import { Clipboard, effect, resource, signal, Text, View } from "nsh";
+import { Clipboard, effect, resource, signal, View } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
 import { formatBytes, formatDate, kindLabel } from "../format";
 import { t } from "../i18n";
 import { closeProperties, propertiesEntry, showNotice } from "../store";
-import { Badge, Button, Dialog, Separator } from "../ui";
+import { Badge, Button, Dialog, Separator, Text } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
 
 function PropRow(props: { label: string; value: string; mono?: boolean }) {

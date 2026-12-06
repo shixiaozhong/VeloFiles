@@ -1,4 +1,4 @@
-import { Image, resource, Scroll, signal, Text, View } from "nsh";
+import { Image, resource, Scroll, signal, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview } from "file-preview";
 import { OsShell } from "os-shell";
@@ -30,7 +30,7 @@ import {
   selectedEntries,
   settingsOpen,
 } from "../store";
-import { Badge, Button, Icon, Separator } from "../ui";
+import { Badge, Button, Icon, Separator, Text } from "../ui";
 
 function is3dModelEntry(entry: FileEntry): boolean {
   if (entry.isDir) return false;

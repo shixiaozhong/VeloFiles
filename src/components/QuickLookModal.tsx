@@ -1,4 +1,4 @@
-import { Image, platform, resource, Scroll, signal, Text, View } from "nsh";
+import { Image, platform, resource, Scroll, signal, View } from "nsh";
 import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import { FilePreview } from "file-preview";
 import { formatBytes, formatDate, kindLabel } from "../format";
@@ -11,7 +11,7 @@ import {
   stepQuickLook,
   visibleEntries,
 } from "../store";
-import { Badge, Button, IconButton } from "../ui";
+import { Badge, Button, IconButton, Text } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
 import { TablePreviewBody } from "./preview/TablePreview";

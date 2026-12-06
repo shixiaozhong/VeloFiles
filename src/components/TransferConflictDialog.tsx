@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import { Switch } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { fileIconForEntry, folderTitleFromPath, formatBytes, formatDate } from "../format";
@@ -8,7 +8,7 @@ import {
   conflictPrompt,
   resolveConflictPrompt,
 } from "../store";
-import { Badge, Button, Dialog, Icon } from "../ui";
+import { Badge, Button, Dialog, Icon, Text } from "../ui";
 
 function EntryComparisonCard(props: {
   roleLabel: string;

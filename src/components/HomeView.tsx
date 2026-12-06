@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
 import { localizedQuickAccessLabel, t } from "../i18n";
@@ -23,6 +23,7 @@ import {
   MenuSeparator,
   MOTION_CLASSES,
   ProgressBar,
+  Text,
 } from "../ui";
 
 function favoriteTone(id: string): IconTone {

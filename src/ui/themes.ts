@@ -1,5 +1,6 @@
-// Theme presets (Light, Dark, Dark Gray) and Accent Color overrides applied via NSH setTheme().
+// Theme presets (Light, Dark, Dark Gray), Accent Color overrides, and Font stack applied via NSH setTheme().
 import type { Theme } from "nsh";
+import { resolveThemeFontStack, type FontFamilyPreference } from "./typography";
 
 export type ThemePreference = "system" | "light" | "dark" | "dark-gray";
 export type AccentColor = "blue" | "purple" | "green" | "orange" | "rose" | "slate";
@@ -266,13 +267,15 @@ export function isThemePreference(value: unknown): value is ThemePreference {
 export function buildExplorerTheme(
   pref: ThemePreference,
   accent: AccentColor,
+  fontFamily: FontFamilyPreference = "bundled",
 ): Theme {
   const preset = ACCENT_PRESETS.find((p) => p.id === accent) ?? ACCENT_PRESETS[0];
   const darkBase = pref === "dark-gray" ? { ...BASE_DARK, ...DARK_GRAY_SURFACE } : BASE_DARK;
+  const fontSans = resolveThemeFontStack(fontFamily);
 
   return {
     cssVars: {
-      theme: BASE_THEME_VARS,
+      theme: fontSans ? { ...BASE_THEME_VARS, "font-sans": fontSans } : BASE_THEME_VARS,
       light: {
         ...BASE_LIGHT,
         ...preset.light,

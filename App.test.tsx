@@ -2456,3 +2456,49 @@ test("TruncatedText only shows hover tooltip when text is actually truncated", a
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales font size live", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+
+  // Default frame 0 uses bundled Noto Sans SC Variable font and default 14px body size
+  const initialStyle = app.spanStyle("text:Home");
+  expect(initialStyle.fontFamily ?? "").toContain("Noto Sans SC");
+  expect(initialStyle.fontSize).toBe(14);
+
+  // Open Settings -> Appearance -> Font & size card
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("id:font-family-selector");
+  await app.waitFor("id:font-size-selector");
+
+  // Open installed system fonts picker and verify real Windows fonts are enumerated & searchable
+  await app.press("id:font-picker-toggle");
+  await app.waitFor("id:system-fonts-panel");
+  await app.waitFor("id:system-font-search");
+  const installed = await OsShell.systemFonts();
+  expect(installed.length).toBeGreaterThan(0);
+  const pickFont =
+    installed.find((f) => f.toLowerCase() === "consolas") ??
+    installed.find((f) => f.toLowerCase() === "segoe ui") ??
+    installed[0];
+
+  await app.type("id:system-font-search", pickFont);
+  await app.waitFor(`label:${pickFont}`);
+  await app.press(`label:${pickFont}`);
+  expect(app.spanStyle("text:Home").fontFamily ?? "").toContain(pickFont);
+  // Bundled Noto Sans SC remains as CJK fallback behind the selected system font
+  expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
+
+  // Switch font size via preset pill and fine + stepper and verify live global scaling
+  await app.press("id:font-size-option-16");
+  expect(app.spanStyle("text:Home").fontSize).toBe(16);
+
+  await app.press("id:font-size-inc");
+  expect(app.spanStyle("text:Home").fontSize).toBe(17);
+
+  // Reset restores bundled Noto Sans SC + 14px default
+  await app.press("id:typography-reset-btn");
+  expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
+  expect(app.spanStyle("text:Home").fontSize).toBe(14);
+});

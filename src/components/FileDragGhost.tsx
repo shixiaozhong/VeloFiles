@@ -1,4 +1,4 @@
-import { Overlay, Text, View } from "nsh";
+import { Overlay, View } from "nsh";
 import { t } from "../i18n";
 import {
   activeFileDrag,
@@ -9,7 +9,7 @@ import {
   hoveredTabDropTarget,
   isArchiveView,
 } from "../store";
-import { Badge, Icon } from "../ui";
+import { Badge, Icon, Text } from "../ui";
 
 /** Floating ghost pill that follows the pointer while dragging file(s), folder(s), or tabs. */
 export function FileDragGhost() {

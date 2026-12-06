@@ -1,5 +1,5 @@
 import type { ListRef, ScrollRef } from "nsh";
-import { computed, effect, List, resource, Scroll, Text, View } from "nsh";
+import { computed, effect, List, resource, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, sortEntries } from "../format";
@@ -24,7 +24,7 @@ import {
   sortKeyForPath,
   type PaneId,
 } from "../store";
-import { Icon, MOTION_CLASSES, TruncatedText } from "../ui";
+import { Icon, MOTION_CLASSES, Text, TruncatedText } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { InlineRenameInput } from "./InlineRenameInput";
 

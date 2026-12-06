@@ -1,6 +1,7 @@
 import type { JSX } from "nsh";
-import { platform, Text, View } from "nsh";
+import { platform, View } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
+import { Text } from "./Text";
 
 export function Dialog(props: {
   open: boolean;

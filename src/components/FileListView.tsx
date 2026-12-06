@@ -1,5 +1,5 @@
 import type { InputRef, ListRef, PressEvent, ViewRef } from "nsh";
-import { cleanup, computed, effect, Image, keymap, List, resource, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Image, keymap, List, resource, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { FilePreview } from "file-preview";
@@ -170,6 +170,7 @@ import {
   MenuSeparator,
   MenuSub,
   MOTION_CLASSES,
+  Text,
   TruncatedText,
 } from "../ui";
 

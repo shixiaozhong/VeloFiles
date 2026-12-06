@@ -1,5 +1,5 @@
 import type { InputRef } from "nsh";
-import { effect, signal, Text, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { ArchiveFormat } from "explorer-fs";
 import { t } from "../i18n";
@@ -10,7 +10,7 @@ import {
   createFile,
   createFolder,
 } from "../store";
-import { Button, Dialog, Field, MOTION_CLASSES } from "../ui";
+import { Button, Dialog, Field, MOTION_CLASSES, Text } from "../ui";
 
 const ARCHIVE_FORMATS: { id: ArchiveFormat; label: string; ext: string }[] = [
   { id: "zip", label: "ZIP", ext: ".zip" },

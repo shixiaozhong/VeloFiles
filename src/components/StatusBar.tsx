@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
 import {
@@ -16,7 +16,7 @@ import {
   viewMode,
   visibleEntries,
 } from "../store";
-import { IconButton, Separator } from "../ui";
+import { IconButton, Separator, Text } from "../ui";
 
 export function StatusBar() {
   const totalCount = () => rawEntries().length;

@@ -1,9 +1,9 @@
 import type { VideoRef } from "nsh";
-import { AudioPlayer, cleanup, effect, signal, Text, Video, View } from "nsh";
+import { AudioPlayer, cleanup, effect, signal, Video, View } from "nsh";
 import { Slider } from "nsh/base";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
-import { Button, Icon, IconButton } from "../../ui";
+import { Button, Icon, IconButton, Text } from "../../ui";
 
 const MEDIA_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 

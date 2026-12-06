@@ -1,8 +1,9 @@
 import type { JSX } from "nsh";
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { MOTION_CLASSES } from "./motion";
+import { Text } from "./Text";
 
 export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
 export type ButtonSize = "xs" | "sm" | "md";

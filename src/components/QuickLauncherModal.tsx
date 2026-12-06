@@ -1,6 +1,6 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search panel/window.
 import type { InputRef, ListRef } from "nsh";
-import { effect, Image, keymap, List, platform, Text, View } from "nsh";
+import { effect, Image, keymap, List, platform, View } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
@@ -28,7 +28,7 @@ import {
   type LauncherItem,
   type LauncherScope,
 } from "../store";
-import { Badge, Icon, IconButton, Input, MOTION_CLASSES, type IconTone } from "../ui";
+import { Badge, Icon, IconButton, Input, MOTION_CLASSES, Text, type IconTone } from "../ui";
 
 const SCOPES: { id: LauncherScope; label: () => string }[] = [
   { id: "all", label: () => t("launcher.scopeAll") },

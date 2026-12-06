@@ -1,5 +1,5 @@
 import type { InputRef } from "nsh";
-import { cleanup, effect, keymap, lifecycle, mount, Text, View } from "nsh";
+import { cleanup, effect, keymap, lifecycle, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
@@ -29,6 +29,7 @@ import {
   activeTabDrag,
   activeTabId,
   activeTaskCount,
+  applyCurrentAppearance,
   bumpRefreshTick,
   cancelConflictPrompt,
   cancelFileDrag,
@@ -116,7 +117,7 @@ import {
   workspaceSplitDropSide,
   workspaceSwapDropSide,
 } from "./src/store";
-import { Icon } from "./src/ui";
+import { Icon, Text } from "./src/ui";
 
 function resolveLaunchTarget(rawArg: string, cwd: string): string {
   const trimmed = rawArg.trim().replace(/^"(.*)"$/, "$1");
@@ -207,6 +208,7 @@ function QuickLookSpaceKey() {
 }
 
 function App() {
+  applyCurrentAppearance();
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
 

@@ -1,5 +1,5 @@
 import type { PressEvent } from "nsh";
-import { Clipboard, computed, List, resource, signal, Text, View } from "nsh";
+import { Clipboard, computed, List, resource, signal, View } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { OsShell, type TrashItem } from "os-shell";
 import { formatBytes, formatDate } from "../format";
@@ -16,6 +16,7 @@ import {
   MenuItem,
   MenuSeparator,
   MOTION_CLASSES,
+  Text,
 } from "../ui";
 
 type TrashSortKey = "deleted" | "name" | "size" | "location";

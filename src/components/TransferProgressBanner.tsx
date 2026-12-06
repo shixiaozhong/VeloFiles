@@ -1,8 +1,8 @@
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import { folderTitleFromPath, formatBytes } from "../format";
 import { t } from "../i18n";
 import { activeTransfer, cancelActiveTransfer, type ActiveTransferKind } from "../store";
-import { Button, Icon, ProgressBar, type IconName } from "../ui";
+import { Button, Icon, ProgressBar, Text, type IconName } from "../ui";
 
 function iconForKind(kind: ActiveTransferKind): IconName {
   if (kind === "move") return "scissors";

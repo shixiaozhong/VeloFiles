@@ -1,6 +1,6 @@
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
 import type { JSX } from "nsh";
-import { colorScheme, Image, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, computed, Image, List, Scroll, signal, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
@@ -8,8 +8,10 @@ import { localizedAccentLabel, t, type LanguagePreference } from "../i18n";
 import {
   accentColor,
   autoCalculateFolderSizes,
+  BUNDLED_FONT_FAMILY,
   clearPinnedShellVerbs,
   closeAllDiskTreeTabs,
+  DEFAULT_FONT_SIZE,
   diskTreeApparentSize,
   diskTreeDepth,
   diskTreeEnabled,
@@ -20,6 +22,9 @@ import {
   fileTagsEnabled,
   floatingLauncher,
   flushTabSession,
+  FONT_SIZE_PRESETS,
+  fontFamilyPref,
+  fontSizePref,
   globalHotkeyCombo,
   globalHotkeyEnabled,
   globalHotkeyError,
@@ -27,6 +32,9 @@ import {
   indexStatus,
   installIndexService,
   languagePref,
+  loadSystemFonts,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
   minimizeToTray,
   movePinnedShellVerb,
   pinnedShellVerbs,
@@ -35,6 +43,7 @@ import {
   quickSearchEnabled,
   rebuildSearchIndex,
   reorderPinnedShellVerb,
+  resetTypographyPreferences,
   resolveDiskTreeWorkers,
   restoreTabsOnStartup,
   setAccentColor,
@@ -48,6 +57,8 @@ import {
   setDiskTreeWorkerPreset,
   setFileTagsEnabled,
   setFloatingLauncher,
+  setFontFamilyPreference,
+  setFontSizePreference,
   setGlobalHotkeyCombo,
   setGlobalHotkeyEnabled,
   setIconStyle,
@@ -59,6 +70,8 @@ import {
   setWindowBackdrop,
   showHidden,
   syncWindowsQuickAccessNow,
+  systemFonts,
+  systemFontsLoading,
   themePref,
   togglePinnedShellVerb,
   toggleShowHidden,
@@ -80,7 +93,9 @@ import {
   IconButton,
   Input,
   MOTION_CLASSES,
+  quoteFontFamily,
   Separator,
+  Text,
   type IconName,
 } from "../ui";
 
@@ -315,6 +330,23 @@ export function SettingsView() {
   };
 
   const isDark = () => colorScheme() === "dark";
+  const fontPickerOpen = signal(false);
+  const fontSearchQuery = signal("");
+  const isCustomSystemFont = () =>
+    fontFamilyPref() !== "bundled" && fontFamilyPref() !== "system";
+  const filteredSystemFonts = computed<string[]>(() => {
+    const q = fontSearchQuery().trim().toLowerCase();
+    const list = systemFonts();
+    if (!q) return list;
+    return list.filter((f) => f.toLowerCase().includes(q));
+  });
+  const toggleFontPicker = () => {
+    const next = !fontPickerOpen();
+    fontPickerOpen.set(next);
+    if (next) {
+      void loadSystemFonts();
+    }
+  };
   const cpuCount = DiskTree.cpuCount();
   const isSearching = () => filterQuery().trim().length > 0;
   const currentSectionMeta = () =>
@@ -327,6 +359,7 @@ export function SettingsView() {
 
   const anyVisibleCard = () =>
     showCard("appearance", "language locale english chinese 简体中文 语言 跟随系统") ||
+    showCard("appearance", "font family size typography noto sans sc system fonts 字体 字号 思源黑体 大小 微软雅黑") ||
     showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观") ||
     showCard("appearance", "accent color swatch blue purple green orange rose slate 强调色 颜色") ||
     showCard("appearance", "window material backdrop mica translucent solid 窗口 材质 云母 纯色") ||
@@ -481,6 +514,231 @@ export function SettingsView() {
                       />
                     )}
                   </Each>
+                </View>
+              </SettingCard>
+            </If>
+
+            <If when={showCard("appearance", "font family size typography noto sans sc system fonts 字体 字号 思源黑体 大小 微软雅黑")}>
+              <SettingCard
+                title={t("settings.typography.title")}
+                description={t("settings.typography.desc")}
+                right={
+                  <Button
+                    label={t("settings.typography.reset")}
+                    variant="ghost"
+                    size="xs"
+                    testID="typography-reset-btn"
+                    disabled={
+                      fontFamilyPref() === "bundled" && fontSizePref() === DEFAULT_FONT_SIZE
+                    }
+                    onPress={resetTypographyPreferences}
+                  />
+                }
+              >
+                <View class="gap-3">
+                  {/* Font Family selector */}
+                  <View class="gap-2">
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("settings.typography.fontFamily")}
+                    </Text>
+                    <View testID="font-family-selector" class="flex-row gap-2">
+                      <OptionChip
+                        label={t("settings.typography.bundled")}
+                        a11y={t("settings.typography.bundledA11y")}
+                        testID="font-option-bundled"
+                        selected={fontFamilyPref() === "bundled"}
+                        onPress={() => setFontFamilyPreference("bundled")}
+                      />
+                      <OptionChip
+                        label={t("settings.typography.systemDefault")}
+                        a11y={t("settings.typography.systemDefaultA11y")}
+                        testID="font-option-system"
+                        selected={fontFamilyPref() === "system"}
+                        onPress={() => setFontFamilyPreference("system")}
+                      />
+                      <OptionChip
+                        label={
+                          isCustomSystemFont()
+                            ? fontFamilyPref()
+                            : t("settings.typography.browseSystemFonts")
+                        }
+                        a11y={t("settings.typography.browseSystemFontsA11y")}
+                        icon={fontPickerOpen() ? "chevron-down" : "chevron-right"}
+                        testID="font-picker-toggle"
+                        selected={isCustomSystemFont()}
+                        onPress={toggleFontPicker}
+                      />
+                    </View>
+
+                    {/* Expandable System Installed Fonts Picker */}
+                    <If when={fontPickerOpen()}>
+                      <View
+                        testID="system-fonts-panel"
+                        class="gap-2 rounded-lg border border-border bg-card p-2.5"
+                      >
+                        <View class="flex-row items-center gap-2">
+                          <View class="flex-1">
+                            <Input
+                              value={fontSearchQuery()}
+                              onChange={(v) => fontSearchQuery.set(v)}
+                              placeholder={t("settings.typography.searchPlaceholder")}
+                              testID="system-font-search"
+                              class="h-7 text-xs"
+                            />
+                          </View>
+                          <If when={systemFonts().length > 0}>
+                            <Badge
+                              label={t("settings.typography.fontCount", {
+                                count: filteredSystemFonts().length,
+                              })}
+                            />
+                          </If>
+                          <IconButton
+                            icon="refresh-cw"
+                            size="xs"
+                            tooltip={t("settings.typography.refreshFonts")}
+                            accessibilityLabel={t("settings.typography.refreshFonts")}
+                            disabled={systemFontsLoading()}
+                            onPress={() => void loadSystemFonts(true)}
+                          />
+                        </View>
+                        <If
+                          when={systemFontsLoading() && systemFonts().length === 0}
+                          else={
+                            <If
+                              when={filteredSystemFonts().length > 0}
+                              else={
+                                <View class="h-16 items-center justify-center">
+                                  <Text class="text-xs text-muted-foreground">
+                                    {t("settings.typography.noMatchingFonts", {
+                                      query: fontSearchQuery().trim(),
+                                    })}
+                                  </Text>
+                                </View>
+                              }
+                            >
+                              <List
+                                each={filteredSystemFonts()}
+                                keyExtractor={(f) => f}
+                                estimatedItemSize={32}
+                                class="h-44 rounded-(--radius) border border-border/60 bg-background/40"
+                                contentClass="p-1 gap-0.5"
+                              >
+                                {(font) => {
+                                  const selected = () =>
+                                    fontFamilyPref().toLowerCase() === font().toLowerCase();
+                                  const previewFamily = () =>
+                                    `${quoteFontFamily(font())}, ${quoteFontFamily(BUNDLED_FONT_FAMILY)}, sans-serif`;
+                                  return (
+                                    <BaseButton
+                                      selected={selected()}
+                                      accessibilityLabel={font()}
+                                      onPress={() => setFontFamilyPreference(font())}
+                                      class={`h-7 flex-row items-center justify-between gap-2 rounded-(--radius) px-2.5 focus-visible:outline-none ${
+                                        selected()
+                                          ? "bg-accent"
+                                          : "hover:bg-muted active:bg-accent"
+                                      } ${MOTION_CLASSES.hoverWash}`}
+                                    >
+                                      <Text
+                                        style={{ fontFamily: previewFamily() }}
+                                        class={`flex-1 truncate text-xs ${
+                                          selected()
+                                            ? "font-semibold text-foreground"
+                                            : "text-foreground"
+                                        }`}
+                                      >
+                                        {font()}
+                                      </Text>
+                                      <Text
+                                        style={{ fontFamily: previewFamily() }}
+                                        class="shrink-0 text-xs text-muted-foreground"
+                                      >
+                                        Aa 中文
+                                      </Text>
+                                      <If when={selected()}>
+                                        <Icon name="check" size={12} tone="primary" />
+                                      </If>
+                                    </BaseButton>
+                                  );
+                                }}
+                              </List>
+                            </If>
+                          }
+                        >
+                          <View class="h-16 items-center justify-center">
+                            <Text class="text-xs text-muted-foreground">
+                              {t("settings.typography.loadingFonts")}
+                            </Text>
+                          </View>
+                        </If>
+                      </View>
+                    </If>
+                  </View>
+
+                  <Separator class="my-0" />
+
+                  {/* Font Size selector + fine stepper */}
+                  <View class="gap-2">
+                    <View class="flex-row items-center justify-between gap-2">
+                      <Text class="text-xs font-medium text-muted-foreground">
+                        {t("settings.typography.fontSize")}
+                      </Text>
+                      <View class="flex-row items-center gap-1.5">
+                        <IconButton
+                          icon="minus"
+                          size="xs"
+                          testID="font-size-dec"
+                          tooltip={t("settings.typography.decreaseSize")}
+                          accessibilityLabel={t("settings.typography.decreaseSize")}
+                          disabled={fontSizePref() <= MIN_FONT_SIZE}
+                          onPress={() => setFontSizePreference(fontSizePref() - 1)}
+                        />
+                        <Badge
+                          label={
+                            fontSizePref() === DEFAULT_FONT_SIZE
+                              ? `${fontSizePref()}px · ${t("settings.typography.sizeDefaultBadge")}`
+                              : `${fontSizePref()}px`
+                          }
+                        />
+                        <IconButton
+                          icon="plus"
+                          size="xs"
+                          testID="font-size-inc"
+                          tooltip={t("settings.typography.increaseSize")}
+                          accessibilityLabel={t("settings.typography.increaseSize")}
+                          disabled={fontSizePref() >= MAX_FONT_SIZE}
+                          onPress={() => setFontSizePreference(fontSizePref() + 1)}
+                        />
+                      </View>
+                    </View>
+                    <View testID="font-size-selector" class="flex-row gap-1.5">
+                      <Each of={FONT_SIZE_PRESETS} key={(s) => String(s)}>
+                        {(size) => (
+                          <OptionChip
+                            label={`${size()}px`}
+                            a11y={t("settings.typography.sizePresetA11y", { size: size() })}
+                            testID={`font-size-option-${size()}`}
+                            selected={fontSizePref() === size()}
+                            onPress={() => setFontSizePreference(size())}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </View>
+
+                  {/* Live Typography Preview */}
+                  <View
+                    testID="typography-preview"
+                    class="gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2"
+                  >
+                    <Text class="text-sm font-semibold text-foreground">
+                      {t("settings.typography.previewHeading")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground">
+                      {t("settings.typography.previewSample")}
+                    </Text>
+                  </View>
                 </View>
               </SettingCard>
             </If>

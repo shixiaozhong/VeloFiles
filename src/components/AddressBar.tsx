@@ -1,5 +1,5 @@
 import type { InputRef, ViewRef } from "nsh";
-import { cleanup, effect, keymap, Overlay, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, Overlay, signal, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
@@ -48,7 +48,7 @@ import {
   parsePathDraft,
   type PathSuggestion,
 } from "../pathAutocomplete";
-import { Icon, IconButton, Input, MOTION_CLASSES } from "../ui";
+import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 
 /** Active while editing the address bar path so Tab, arrows, and Escape drive autocomplete cleanly. */
 function PathAutocompleteKeys(props: {

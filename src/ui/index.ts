@@ -16,6 +16,25 @@ export {
 } from "./Menu";
 export { MOTION, MOTION_CLASSES } from "./motion";
 export { Badge, EmptyState, ProgressBar, Separator, TruncatedText } from "./Primitives";
+export { Text } from "./Text";
+export {
+  applyUiFontFamily,
+  applyUiFontSize,
+  BUNDLED_FONT_FAMILY,
+  clampFontSize,
+  DEFAULT_FONT_SIZE,
+  FONT_SIZE_PRESETS,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  quoteFontFamily,
+  resolveCustomFontFallback,
+  resolveScaledTextStyle,
+  resolveThemeFontStack,
+  uiFontFamily,
+  uiFontSize,
+  uiFontSizeDelta,
+} from "./typography";
+export type { FontFamilyPreference } from "./typography";
 export { ToggleGroup, ToggleIcon } from "./Toggle";
 export {
   ACCENT_PRESETS,

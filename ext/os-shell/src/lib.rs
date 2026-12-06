@@ -5,6 +5,7 @@
 
 mod context_menu;
 mod drives;
+mod fonts;
 mod icons;
 mod open;
 mod packaged_verbs;
@@ -171,6 +172,20 @@ impl OsShell {
     pub fn name_sort_ranks(names: Vec<String>) -> Vec<u32> {
         sort::name_sort_ranks(&names)
     }
+
+    /// Lists installed system font family names (deduplicated, sorted, excluding `@` vertical aliases).
+    pub async fn system_fonts() -> Vec<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(fonts::list_system_fonts)
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Vec::new()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -201,6 +216,24 @@ mod tests {
                     .starts_with("data:image/png;base64,iVBORw0KGgo")
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lists_system_installed_fonts() {
+        let fonts = fonts::list_system_fonts();
+        assert!(!fonts.is_empty(), "expected Windows to report installed system fonts");
+        assert!(
+            fonts.iter().all(|f| !f.starts_with('@') && !f.is_empty()),
+            "vertical @-prefixed font aliases must be filtered out"
+        );
+        assert!(
+            fonts.iter().any(|f| f.eq_ignore_ascii_case("Segoe UI")
+                || f.eq_ignore_ascii_case("Arial")
+                || f.eq_ignore_ascii_case("Consolas")),
+            "expected standard Windows font in list, got sample: {:?}",
+            &fonts[..fonts.len().min(10)]
+        );
     }
 
     #[test]

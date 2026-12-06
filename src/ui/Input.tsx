@@ -1,6 +1,8 @@
 import type { InputRef, ViewRef } from "nsh";
-import { signal, Text, View } from "nsh";
+import { signal, View } from "nsh";
 import { Input as BaseInput } from "nsh/base";
+import { Text } from "./Text";
+import { resolveScaledTextStyle, uiFontSizeDelta } from "./typography";
 
 export function Input(props: {
   value: string;
@@ -39,6 +41,7 @@ export function Input(props: {
       scrollbar={props.scrollbar}
       returnKeyType={props.returnKeyType}
       testID={props.testID}
+      style={resolveScaledTextStyle(props.class ?? "text-sm", uiFontSizeDelta())}
       class={`h-8 rounded-(--radius) border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground ${
         props.invalid ? "border-destructive" : "border-input focus:border-ring"
       } ${props.class ?? ""}`}
@@ -74,6 +77,7 @@ export function Field(props: {
         accessibilityDescribedBy={message() ? (line() ?? null) : null}
         returnKeyType={props.returnKeyType}
         testID={props.testID}
+        style={resolveScaledTextStyle("text-sm", uiFontSizeDelta())}
         class={`h-8 rounded-(--radius) border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground ${
           props.error ? "border-destructive" : "border-input focus:border-ring"
         }`}

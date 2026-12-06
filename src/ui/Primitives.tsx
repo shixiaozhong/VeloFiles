@@ -1,15 +1,14 @@
 import type { JSX, StyleProp, TextLayoutLine, TextStyle } from "nsh";
-import { signal, Text, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName } from "./Icon";
+import { Text } from "./Text";
+import { parseBaseTextMetrics, uiFontSizeDelta } from "./typography";
 
 function fontMetricsFromClass(className?: string): { fontSize: number; weightScale: number } {
   const cls = className ?? "";
-  let fontSize = 14;
-  if (/\btext-xs\b/.test(cls)) fontSize = 12;
-  else if (/\btext-sm\b/.test(cls)) fontSize = 14;
-  else if (/\btext-base\b/.test(cls)) fontSize = 16;
-  else if (/\btext-lg\b/.test(cls)) fontSize = 18;
+  const base = parseBaseTextMetrics(cls).fontSize;
+  const fontSize = Math.max(10, base + uiFontSizeDelta());
   const weightScale = /\bfont-(medium|semibold|bold)\b/.test(cls) ? 1.04 : 1.0;
   return { fontSize, weightScale };
 }
@@ -105,6 +104,11 @@ export function TruncatedText(props: {
       ),
     );
   };
+
+  effect(() => {
+    uiFontSizeDelta();
+    recompute();
+  });
 
   return (
     <Text

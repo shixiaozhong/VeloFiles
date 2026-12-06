@@ -1,8 +1,8 @@
 import type { WebViewRef } from "nsh";
-import { colorScheme, effect, Image, signal, Text, View, WebView } from "nsh";
+import { colorScheme, effect, Image, signal, View, WebView } from "nsh";
 import type { Model3dPreview } from "file-preview";
 import { t } from "../i18n";
-import { Badge, Button } from "../ui";
+import { Badge, Button, Text } from "../ui";
 
 const CHUNK_SIZE = 1024 * 1024;
 

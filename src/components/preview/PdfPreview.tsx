@@ -1,7 +1,7 @@
-import { effect, Image, resource, signal, Text, View } from "nsh";
+import { effect, Image, resource, signal, View } from "nsh";
 import { FilePreview } from "file-preview";
 import { t } from "../../i18n";
-import { Button } from "../../ui";
+import { Button, Text } from "../../ui";
 
 export function PdfPreviewBody(props: {
   path: string;

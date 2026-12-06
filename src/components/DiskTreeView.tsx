@@ -10,7 +10,6 @@ import {
   type ListRef,
   Scroll,
   signal,
-  Text,
   View,
 } from "nsh";
 import {
@@ -74,6 +73,7 @@ import {
   MenuItem,
   MenuSeparator,
   MOTION_CLASSES,
+  Text,
   type IconName,
 } from "../ui";
 

@@ -10,10 +10,19 @@ import {
   type LanguagePreference,
 } from "../i18n";
 import {
+  applyUiFontFamily,
+  applyUiFontSize,
   buildExplorerTheme,
+  BUNDLED_FONT_FAMILY,
+  clampFontSize,
+  DEFAULT_FONT_SIZE,
+  FONT_SIZE_PRESETS,
   isAccentColor,
   isThemePreference,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
   type AccentColor,
+  type FontFamilyPreference,
   type ThemePreference,
 } from "../ui";
 
@@ -26,7 +35,8 @@ export type WindowBackdropPreference = "none" | "window" | "sidebar";
 export type DiskTreeMetric = "size" | "files";
 export type DiskTreeSort = "metric" | "oldest" | "newest";
 export type DiskTreeWorkerPreset = "miser" | "balanced" | "aggressive" | "max";
-export type { AccentColor, LanguagePreference, ThemePreference };
+export type { AccentColor, FontFamilyPreference, LanguagePreference, ThemePreference };
+export { BUNDLED_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_SIZE_PRESETS, MAX_FONT_SIZE, MIN_FONT_SIZE };
 
 export function resolveDiskTreeWorkers(preset: DiskTreeWorkerPreset, cpus: number): number {
   const c = Math.max(1, Math.floor(cpus));
@@ -116,6 +126,8 @@ interface SavedPrefs {
   theme?: ThemePreference;
   accentColor?: AccentColor;
   language?: LanguagePreference;
+  fontFamily?: FontFamilyPreference;
+  fontSize?: number;
   windowBackdrop?: WindowBackdropPreference;
   quickGrid?: FavoriteFolder[];
   favorites?: FavoriteFolder[];
@@ -162,6 +174,11 @@ const _detailsWidth = signal(268);
 const _themePref = signal<ThemePreference>("system");
 const _accentColor = signal<AccentColor>("blue");
 const _languagePref = signal<LanguagePreference>("system");
+const _fontFamilyPref = signal<FontFamilyPreference>("bundled");
+const _fontSizePref = signal<number>(DEFAULT_FONT_SIZE);
+const _systemFonts = signal<string[]>([]);
+const _systemFontsLoading = signal(false);
+const _systemFontsLoaded = signal(false);
 const _windowBackdrop = signal<WindowBackdropPreference>("window");
 const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
 const _customFavorites = signal<FavoriteFolder[]>([]);
@@ -310,11 +327,22 @@ export async function syncWindowsQuickAccessNow(): Promise<number> {
   }
 }
 
-function applyAppearance(pref: ThemePreference, accent: AccentColor) {
+function applyAppearance(
+  pref: ThemePreference,
+  accent: AccentColor,
+  fontFamily: FontFamilyPreference = _fontFamilyPref(),
+) {
   batch(() => {
-    setTheme(buildExplorerTheme(pref, accent));
+    applyUiFontFamily(fontFamily);
+    setTheme(buildExplorerTheme(pref, accent, fontFamily));
     setColorScheme(pref === "dark-gray" ? "dark" : pref);
   });
+}
+
+/** Applies the currently selected theme, accent color, font family, and font size. */
+export function applyCurrentAppearance() {
+  applyAppearance(_themePref(), _accentColor(), _fontFamilyPref());
+  applyUiFontSize(_fontSizePref());
 }
 
 function persistPrefs() {
@@ -329,6 +357,8 @@ function persistPrefs() {
     theme: _themePref(),
     accentColor: _accentColor(),
     language: _languagePref(),
+    fontFamily: _fontFamilyPref(),
+    fontSize: _fontSizePref(),
     windowBackdrop: _windowBackdrop(),
     quickGrid: _quickGridItems(),
     favorites: _customFavorites(),
@@ -380,6 +410,14 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (isLanguagePreference(saved.language)) {
         _languagePref.set(saved.language);
+      }
+      if (typeof saved.fontFamily === "string" && saved.fontFamily.trim().length > 0) {
+        _fontFamilyPref.set(saved.fontFamily.trim());
+      }
+      if (typeof saved.fontSize === "number" && Number.isFinite(saved.fontSize)) {
+        const clamped = clampFontSize(saved.fontSize);
+        _fontSizePref.set(clamped);
+        applyUiFontSize(clamped);
       }
       if (
         saved.windowBackdrop === "none" ||
@@ -505,9 +543,7 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
         _detailsColumnWidths.set(next);
       }
     });
-    if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
-      applyAppearance(_themePref(), _accentColor());
-    }
+    applyAppearance(_themePref(), _accentColor(), _fontFamilyPref());
     if (isLanguagePreference(saved.language)) {
       applyLanguagePreference(saved.language);
     }
@@ -573,6 +609,11 @@ export const detailsWidth = () => _detailsWidth();
 export const themePref = () => _themePref();
 export const accentColor = () => _accentColor();
 export const languagePref = () => _languagePref();
+export const fontFamilyPref = () => _fontFamilyPref();
+export const fontSizePref = () => _fontSizePref();
+export const systemFonts = () => _systemFonts();
+export const systemFontsLoading = () => _systemFontsLoading();
+export const systemFontsLoaded = () => _systemFontsLoaded();
 export const windowBackdrop = () => _windowBackdrop();
 export const quickGridItems = () => _quickGridItems();
 export const customFavorites = () => _customFavorites();
@@ -752,6 +793,55 @@ export function setLanguagePreference(pref: LanguagePreference) {
     applyLanguagePreference(pref);
   });
   persistPrefs();
+}
+
+export function setFontFamilyPreference(pref: FontFamilyPreference) {
+  const normalized = pref.trim() || "bundled";
+  if (_fontFamilyPref() === normalized) return;
+  batch(() => {
+    _fontFamilyPref.set(normalized);
+    applyAppearance(_themePref(), _accentColor(), normalized);
+  });
+  persistPrefs();
+}
+
+export function setFontSizePreference(size: number) {
+  const clamped = clampFontSize(size);
+  if (_fontSizePref() === clamped) return;
+  batch(() => {
+    _fontSizePref.set(clamped);
+    applyUiFontSize(clamped);
+  });
+  persistPrefs();
+}
+
+export function resetTypographyPreferences() {
+  batch(() => {
+    _fontFamilyPref.set("bundled");
+    _fontSizePref.set(DEFAULT_FONT_SIZE);
+    applyUiFontSize(DEFAULT_FONT_SIZE);
+    applyAppearance(_themePref(), _accentColor(), "bundled");
+  });
+  persistPrefs();
+}
+
+export async function loadSystemFonts(force = false): Promise<string[]> {
+  if (!force && (_systemFontsLoaded() || _systemFontsLoading())) {
+    return _systemFonts();
+  }
+  _systemFontsLoading.set(true);
+  try {
+    const list = await OsShell.systemFonts();
+    batch(() => {
+      _systemFonts.set(list);
+      _systemFontsLoaded.set(true);
+    });
+    return list;
+  } catch {
+    return _systemFonts();
+  } finally {
+    _systemFontsLoading.set(false);
+  }
 }
 
 export function setWindowBackdrop(backdrop: WindowBackdropPreference) {

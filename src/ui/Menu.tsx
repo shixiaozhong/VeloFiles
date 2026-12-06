@@ -1,5 +1,5 @@
 import type { JSX, StyleProp, ViewStyle } from "nsh";
-import { Image, signal, Text, View } from "nsh";
+import { Image, signal, View } from "nsh";
 import {
   Button as BaseButton,
   ContextMenu as BaseContextMenu,
@@ -12,6 +12,7 @@ import { t } from "../i18n";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { MOTION_CLASSES } from "./motion";
+import { Text } from "./Text";
 
 export function Menu(props: {
   trigger: JSX.Element;

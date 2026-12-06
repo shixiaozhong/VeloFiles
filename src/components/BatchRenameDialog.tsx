@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import {
@@ -13,7 +13,7 @@ import {
   closeDialog,
   rawEntries,
 } from "../store";
-import { Badge, Button, Dialog, Field, Icon, MOTION_CLASSES } from "../ui";
+import { Badge, Button, Dialog, Field, Icon, MOTION_CLASSES, Text } from "../ui";
 
 const MODE_TABS: { id: BatchRenameMode; label: () => string; testID: string }[] = [
   { id: "replace", label: () => t("batchRename.modeReplace"), testID: "batch-mode-replace" },

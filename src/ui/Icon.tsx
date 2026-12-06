@@ -58,6 +58,7 @@ import {
   LayoutGrid,
   Link2,
   List,
+  Minus,
   Monitor,
   Moon,
   Music,
@@ -150,6 +151,7 @@ export type IconName =
   | "database"
   | "git-branch"
   | "grip-vertical"
+  | "minus"
   | "terminal"
   | "info"
   | "alert-circle"
@@ -252,6 +254,7 @@ const ICONS: Record<IconName, string> = {
   database: Database,
   "git-branch": GitBranch,
   "grip-vertical": GripVertical,
+  minus: Minus,
   terminal: Terminal,
   info: Info,
   "alert-circle": CircleAlert,
