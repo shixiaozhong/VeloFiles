@@ -115,9 +115,9 @@ type SettingsSectionId =
   | "general"
   | "appearance"
   | "files"
+  | "shortcuts"
   | "launcher"
   | "disktree"
-  | "shortcuts"
   | "about";
 
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
@@ -170,6 +170,12 @@ const SECTIONS: SectionDef[] = [
     description: () => t("settings.sections.filesDesc"),
   },
   {
+    id: "shortcuts",
+    label: () => t("settings.sections.shortcuts"),
+    icon: "keyboard",
+    description: () => t("settings.sections.shortcutsDesc"),
+  },
+  {
     id: "launcher",
     label: () => t("settings.sections.launcher"),
     icon: "zap",
@@ -180,12 +186,6 @@ const SECTIONS: SectionDef[] = [
     label: () => t("settings.sections.disktree"),
     icon: "chart-pie",
     description: () => t("settings.sections.disktreeDesc"),
-  },
-  {
-    id: "shortcuts",
-    label: () => t("settings.sections.shortcuts"),
-    icon: "keyboard",
-    description: () => t("settings.sections.shortcutsDesc"),
   },
   {
     id: "about",
@@ -514,8 +514,8 @@ export function SettingsView() {
   };
 
   const anyVisibleCard = () =>
-    showCard("general", "language locale english chinese 简体中文 语言 跟随系统") ||
     showCard("general", STARTUP_GROUP_KEYWORDS) ||
+    showCard("appearance", "language locale english chinese 简体中文 语言 跟随系统") ||
     showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观") ||
     showCard("appearance", "accent color swatch blue purple green orange rose slate 强调色 颜色") ||
     showCard("appearance", "window material backdrop mica translucent solid 窗口 材质 云母 纯色") ||
@@ -526,9 +526,9 @@ export function SettingsView() {
     showCard("files", "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小") ||
     showCard("files", "windows quick access sync pinned favorites 快速访问 同步 收藏夹") ||
     showCard("files", "context menu pinned shell extensions order sort reorder drag more options 右键 菜单 固定 扩展 排序 拖拽") ||
+    showCard("shortcuts", "keyboard shortcuts keybindings 快捷键") ||
     showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup 快速启动器 搜索 索引 服务 快捷键 悬浮窗") ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
-    showCard("shortcuts", "keyboard shortcuts keybindings 快捷键") ||
     showCard("about", ABOUT_KEYWORDS);
 
   const pickIcons = (style: IconStyle) => setIconStyle(style);
@@ -673,27 +673,6 @@ export function SettingsView() {
             </View>
 
             {/* === General Cards === */}
-            <If when={showCard("general", "language locale english chinese 简体中文 语言 跟随系统")}>
-              <SettingCard
-                title={t("settings.language.title")}
-                description={t("settings.language.desc")}
-              >
-                <View testID="language-selector" class="flex-row gap-2">
-                  <Each of={LANGUAGE_OPTIONS} key={(opt) => opt.id}>
-                    {(opt) => (
-                      <OptionChip
-                        label={opt().label()}
-                        a11y={opt().a11y()}
-                        testID={opt().testID}
-                        selected={languagePref() === opt().id}
-                        onPress={() => setLanguagePreference(opt().id)}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </SettingCard>
-            </If>
-
             <If when={showCard("general", STARTUP_GROUP_KEYWORDS)}>
               <View class="gap-2.5">
                 <Text class="text-sm font-semibold text-foreground">
@@ -857,6 +836,27 @@ export function SettingsView() {
             </If>
 
             {/* === Appearance Cards === */}
+            <If when={showCard("appearance", "language locale english chinese 简体中文 语言 跟随系统")}>
+              <SettingCard
+                title={t("settings.language.title")}
+                description={t("settings.language.desc")}
+              >
+                <View testID="language-selector" class="flex-row gap-2">
+                  <Each of={LANGUAGE_OPTIONS} key={(opt) => opt.id}>
+                    {(opt) => (
+                      <OptionChip
+                        label={opt().label()}
+                        a11y={opt().a11y()}
+                        testID={opt().testID}
+                        selected={languagePref() === opt().id}
+                        onPress={() => setLanguagePreference(opt().id)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
             <If when={showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观")}>
               <SettingCard
                 title={t("settings.theme.title")}
@@ -1413,6 +1413,25 @@ export function SettingsView() {
               </SettingCard>
             </If>
 
+            {/* === Shortcuts Card === */}
+            <If when={showCard("shortcuts", "keyboard shortcuts keybindings 快捷键")}>
+              <SettingCard
+                title={t("settings.shortcuts.title")}
+                description={t("settings.shortcuts.desc")}
+              >
+                <View class="gap-2">
+                  <Each of={SHORTCUT_ROWS} key={(row) => row.keys}>
+                    {(row) => (
+                      <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-1.5">
+                        <Text class="flex-1 text-xs text-foreground">{row().action()}</Text>
+                        <Badge label={row().keys} />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
             {/* === Search & Launcher Cards === */}
             <If when={showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup 快速启动器 搜索 索引 服务 快捷键 悬浮窗")}>
               <View class="gap-4">
@@ -1729,25 +1748,6 @@ export function SettingsView() {
                   </SettingCard>
                 </If>
               </View>
-            </If>
-
-            {/* === Shortcuts Card === */}
-            <If when={showCard("shortcuts", "keyboard shortcuts keybindings 快捷键")}>
-              <SettingCard
-                title={t("settings.shortcuts.title")}
-                description={t("settings.shortcuts.desc")}
-              >
-                <View class="gap-2">
-                  <Each of={SHORTCUT_ROWS} key={(row) => row.keys}>
-                    {(row) => (
-                      <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-1.5">
-                        <Text class="flex-1 text-xs text-foreground">{row().action()}</Text>
-                        <Badge label={row().keys} />
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </SettingCard>
             </If>
 
             {/* === About Cards === */}

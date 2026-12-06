@@ -142,16 +142,16 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
 
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
-  // General opens by default with Language & startup/tray controls
-  await app.waitFor("id:language-selector");
+  // General opens by default with startup/tray controls
   await app.waitFor("id:startup-settings-group");
   await app.waitFor("Restore tabs on startup");
   await app.waitFor("Keep running in background after closing window");
   await app.waitFor("Show icon in notification area");
   await app.waitFor("id:default-open-location-trigger");
 
-  // Switch to Appearance for theme, accent, window material, and file icons
+  // Switch to Appearance for language, theme, accent, window material, and file icons
   await app.press("id:settings-nav-appearance");
+  await app.waitFor("id:language-selector");
   await app.waitFor("File icons");
   await app.press("label:Lucide");
   await app.press("label:Windows System (Default)");
@@ -2369,6 +2369,7 @@ test("hot-switches display language live in Settings between English and Simplif
   // Open Settings -> Appearance and switch to Simplified Chinese
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-appearance");
   await app.waitFor("id:language-selector");
   expect(app.texts()).toContain("Language");
 

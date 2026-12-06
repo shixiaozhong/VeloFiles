@@ -718,9 +718,9 @@
     "noMatchingDesc": "Try searching for language, theme, font, icons, hidden, tray, launcher, shortcuts, or about.",
     "sections": {
       "general": "General",
-      "generalDesc": "Display language, startup behavior, system tray, and launch at login.",
+      "generalDesc": "Startup behavior, Windows integration, system tray, and default open location.",
       "appearance": "Appearance",
-      "appearanceDesc": "Theme preset, accent color, window material, typography, and file icon set.",
+      "appearanceDesc": "Display language, theme preset, accent color, window material, typography, and file icon set.",
       "files": "Files & folders",
       "filesDesc": "Hidden items, colored tags, folder sizes, Windows Quick Access sync, and pinned context menu.",
       "launcher": "Search & Launcher",
