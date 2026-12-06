@@ -1547,7 +1547,7 @@ export function FileListView(props: { pane?: PaneId }) {
     if (
       !isActive() ||
       keyboardZone() !== "files" ||
-      isVirtualView(state().path) ||
+      (isVirtualView(state().path) && !paneIsGlobalSearch(pane())) ||
       editingPath() ||
       inlineRename()
     ) {
@@ -1559,7 +1559,7 @@ export function FileListView(props: { pane?: PaneId }) {
       if (
         isActive() &&
         keyboardZone() === "files" &&
-        !isVirtualView(state().path) &&
+        (!isVirtualView(state().path) || paneIsGlobalSearch(pane())) &&
         !editingPath() &&
         !inlineRename()
       ) {
@@ -2212,25 +2212,11 @@ export function FileListView(props: { pane?: PaneId }) {
                                             style={{ width: detailsCols().location }}
                                             class="shrink-0 flex-row items-center px-2"
                                           >
-                                            <BaseButton
-                                              accessibilityLabel={t("fileList.jumpToFolderNamed", {
-                                                path: FileSystem.parentDir(entry().path) ?? entry().path,
-                                              })}
-                                              onPress={() => {
-                                                const parent = FileSystem.parentDir(entry().path);
-                                                if (parent) {
-                                                  setActivePane(pane());
-                                                  navigateAndSelect(parent, entry().path);
-                                                }
-                                              }}
-                                              class="flex-1 min-w-0 flex-row items-center rounded-sm px-1 py-0.5 hover:bg-muted/80 focus-visible:outline-none"
-                                            >
-                                              <TruncatedText
-                                                text={FileSystem.parentDir(entry().path) ?? ""}
-                                                knownWidth={Math.max(40, detailsCols().location - 24)}
-                                                class="flex-1 truncate text-xs text-muted-foreground hover:text-primary"
-                                              />
-                                            </BaseButton>
+                                            <TruncatedText
+                                              text={FileSystem.parentDir(entry().path) ?? ""}
+                                              knownWidth={Math.max(40, detailsCols().location - 16)}
+                                              class="flex-1 truncate text-xs text-muted-foreground"
+                                            />
                                           </View>
                                         </If>
                                         <Text

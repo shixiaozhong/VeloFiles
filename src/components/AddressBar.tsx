@@ -25,15 +25,20 @@ import {
   isTagView,
   isTrashView,
   isVirtualView,
+  moveSelection,
   navigate,
   parseArchiveViewPath,
   pathSegments,
+  primarySelectedEntry,
   quickSearchEnabled,
   recentPaths,
   refresh,
+  requestPaneFocus,
   searchQuery,
   searchScope,
+  selectEdge,
   setEditingPath,
+  setKeyboardZone,
   setSearchQuery,
   setSearchScope,
   showHidden,
@@ -77,12 +82,52 @@ function PathAutocompleteKeys(props: {
   return null;
 }
 
+/** Active while the address bar search box has focus so ArrowDown moves cleanly into the result list. */
+function SearchInputKeys(props: {
+  onArrowDown: () => void;
+  onEscape: () => void;
+}) {
+  keymap.bind(
+    {
+      down: () => props.onArrowDown(),
+      escape: () => props.onEscape(),
+    },
+    { when: "always", forFocus: true, overFocused: true },
+  );
+  return null;
+}
+
 /** Row 2: Back/Forward/Up/Refresh + Full-width Pill Breadcrumb/Search Bar + Pane Toggles. */
 export function AddressBar(props: {
   onPathInputRef?: (ref: InputRef) => void;
   onSearchInputRef?: (ref: InputRef) => void;
 }) {
   const pathDraft = signal(currentPath());
+  const searchFocused = signal(false);
+  let localSearchInputRef: InputRef | undefined;
+
+  const focusResultsFromSearch = () => {
+    localSearchInputRef?.blur();
+    searchFocused.set(false);
+    setKeyboardZone("files");
+    requestPaneFocus();
+    if (primarySelectedEntry() === null) {
+      selectEdge("first", false);
+    } else {
+      moveSelection(1, false);
+    }
+  };
+
+  const escapeSearchInput = () => {
+    if (searchQuery().length > 0) {
+      setSearchQuery("");
+      return;
+    }
+    localSearchInputRef?.blur();
+    searchFocused.set(false);
+    setKeyboardZone("files");
+    requestPaneFocus();
+  };
   const suggestions = signal<PathSuggestion[]>([]);
   const selectedIdx = signal(-1);
   const popupAnchor = signal<{ x: number; y: number; width: number } | null>(null);
@@ -470,7 +515,10 @@ export function AddressBar(props: {
               }
             />
             <Input
-              ref={(r) => props.onSearchInputRef?.(r)}
+              ref={(r) => {
+                localSearchInputRef = r;
+                props.onSearchInputRef?.(r);
+              }}
               value={searchQuery()}
               onChange={(val) => {
                 if (isHomeView(currentPath()) && quickSearchEnabled() && searchScope() !== "global") {
@@ -478,6 +526,9 @@ export function AddressBar(props: {
                 }
                 setSearchQuery(val);
               }}
+              onFocus={() => searchFocused.set(true)}
+              onBlur={() => searchFocused.set(false)}
+              onSubmit={focusResultsFromSearch}
               placeholder={
                 isHomeView(currentPath()) || searchScope() === "global"
                   ? t("addressBar.searchAllDisks")
@@ -492,6 +543,12 @@ export function AddressBar(props: {
               testID="search-input"
               class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
             />
+            <If when={searchFocused()}>
+              <SearchInputKeys
+                onArrowDown={focusResultsFromSearch}
+                onEscape={escapeSearchInput}
+              />
+            </If>
             <If when={searchQuery().length > 0}>
               <IconButton
                 icon="x"

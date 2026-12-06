@@ -534,13 +534,14 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   const _leftRawEntries = computed<FileEntry[]>(() => _leftListing()?.entries ?? []);
   const _rightRawEntries = computed<FileEntry[]>(() => _rightListing()?.entries ?? []);
 
-  const paneViewMode = (pane: PaneId): ViewMode => viewModeForPath(paneState(pane).path);
+  const paneViewMode = (pane: PaneId): ViewMode =>
+    paneIsGlobalSearch(pane) ? "details" : viewModeForPath(paneState(pane).path);
   const paneGridSize = (pane: PaneId): GridIconSize => gridSizeForPath(paneState(pane).path);
   const paneSortKey = (pane: PaneId): SortKey => sortKeyForPath(paneState(pane).path);
   const paneSortDir = (pane: PaneId): SortDir => sortDirForPath(paneState(pane).path);
   const paneGroupBy = (pane: PaneId): GroupByKey => groupByForPath(paneState(pane).path);
 
-  const viewMode = (): ViewMode => viewModeForPath(currentPath());
+  const viewMode = (): ViewMode => paneViewMode(activePane());
   const gridSize = (): GridIconSize => gridSizeForPath(currentPath());
   const sortKey = (): SortKey => sortKeyForPath(currentPath());
   const sortDir = (): SortDir => sortDirForPath(currentPath());

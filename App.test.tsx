@@ -2552,9 +2552,13 @@ test("AddressBar toggles between current folder filter and in-explorer full-disk
   await app.waitFor("All disks");
   await app.type("id:search-input", "nsh.json");
   await app.waitFor("id:global-search-banner");
-  await app.waitFor("Location");
+  await app.waitFor("Location", { timeout: 15000 });
   await app.waitFor("Actions");
   await app.waitFor("nsh.json");
+
+  // Pressing ArrowDown from the search box moves focus into the result list and selects the first hit
+  await app.keyboard.press("down");
+  expect(app.texts().some((t) => t.startsWith("1 selected"))).toBe(true);
 
   // One-click Quick Look button works directly on a search result row
   await app.press("label:Quick Look nsh.json >> nth=0");

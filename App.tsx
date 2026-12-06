@@ -27,6 +27,7 @@ import { TrashView } from "./src/components/TrashView";
 import {
   activeDialog,
   activeFileDrag,
+  activePane,
   activePaneDrag,
   activeTabDrag,
   activeTabId,
@@ -93,6 +94,7 @@ import {
   openSettings,
   openWindowCount,
   openWindows,
+  paneIsGlobalSearch,
   pasteHere,
   primarySelectedEntry,
   propertiesEntry,
@@ -329,7 +331,7 @@ function App(props: { windowId: string }) {
     !quickLookEntry() &&
     !propertiesEntry() &&
     !launcherOpen() &&
-    !isVirtualView(currentPath()) &&
+    (!isVirtualView(currentPath()) || paneIsGlobalSearch(activePane())) &&
     keyboardZone() === "files";
 
   const canToggleQuickLook = () => {

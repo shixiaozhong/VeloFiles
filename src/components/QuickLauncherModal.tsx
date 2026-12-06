@@ -23,7 +23,6 @@ import {
   launcherAwaitingFirstFileResult,
   launcherSelectedIndex,
   moveLauncherSelection,
-  rebuildSearchIndex,
   setLauncherQuery,
   setLauncherScope,
   setLauncherSelectedIndex,
@@ -257,13 +256,6 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
               class="size-6 rounded-full"
             />
           </If>
-          <IconButton
-            icon="refresh-cw"
-            size="xs"
-            accessibilityLabel={t("launcher.rebuildIndexA11y")}
-            tooltip={t("launcher.rebuildIndex")}
-            onPress={() => rebuildSearchIndex()}
-          />
         </View>
 
         {/* Scope Chips & Engine Status Strip */}
