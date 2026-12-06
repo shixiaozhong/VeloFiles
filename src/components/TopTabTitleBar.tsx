@@ -24,6 +24,7 @@ import {
   isTabSplitDropHovered,
   isTrashView,
   mergeTabIntoDualPane,
+  moveTabToNewWindow,
   openNewTab,
   registerDropTarget,
   registerTabBarDropRef,
@@ -231,6 +232,13 @@ export function TopTabTitleBar() {
                     icon="copy"
                     onSelect={() => duplicateTab(tab().id)}
                   />
+                  <If when={tabs().length > 1}>
+                    <MenuItem
+                      label={t("tabs.moveToNewWindow")}
+                      icon="external-link"
+                      onSelect={() => moveTabToNewWindow(tab().id)}
+                    />
+                  </If>
                   <MenuItem
                     label={t("tabs.reopenClosedTab")}
                     icon="rotate-ccw"

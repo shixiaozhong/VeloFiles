@@ -2566,3 +2566,36 @@ test("AddressBar toggles between current folder filter and in-explorer full-disk
   await app.waitFor("id:global-search-banner", { state: "gone" });
   await app.waitFor("nsh.json");
 });
+
+test("opens independent Explorer windows with Ctrl+N, closes secondary windows cleanly, and toggles Single Window", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  expect(app.windowIds()).toEqual(["main"]);
+
+  // Open a second independent Explorer window with Ctrl+N
+  await app.keyboard.press("mod+n");
+  await app.waitFor("id:explorer-window-win-2");
+  expect(app.windowIds()).toEqual(["main", "win-2"]);
+
+  // Closing the secondary window leaves main window open and app running
+  await app.window("win-2").pressClose();
+  await app.waitFor("id:explorer-window-win-2", { state: "gone" });
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(app.quit()).toBe(false);
+  expect(app.texts()).toContain("App.tsx");
+
+  // Single Window mode toggle is available under Settings -> General -> Startup
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("Single window");
+  await app.press("label:Enable single window mode");
+  await app.press("label:Enable single window mode");
+
+  // Opening another window via Ctrl+N and closing via pressClose works repeatedly
+  await app.press("label:Close Settings tab");
+  await app.keyboard.press("mod+n");
+  expect(app.windowIds().length).toBe(2);
+  const newestId = app.windowIds().find((id) => id !== "main")!;
+  await app.window(newestId).pressClose();
+  expect(app.windowIds()).toEqual(["main"]);
+});

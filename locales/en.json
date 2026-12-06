@@ -120,6 +120,7 @@
   },
   "tray": {
     "openApp": "Open VeloFiles",
+    "newWindow": "New Window",
     "quickLauncher": "Quick Launcher",
     "settings": "Settings…",
     "quitApp": "Quit VeloFiles"
@@ -142,6 +143,7 @@
     "unpinTab": "Unpin tab",
     "unpinNamedTab": "Unpin %{title} tab",
     "duplicateTab": "Duplicate tab",
+    "moveToNewWindow": "Move to new window",
     "reopenClosedTab": "Reopen closed tab",
     "splitIntoCurrent": "Split into current tab",
     "splitIntoSeparate": "Split into separate tabs",
@@ -875,6 +877,9 @@
       "winETitle": "Also open VeloFiles for Win+E and File Explorer icon",
       "winEDesc": "When turned off, launching File Explorer manually still opens Windows File Explorer.",
       "winEA11y": "Also open VeloFiles for Win+E and File Explorer icon",
+      "singleWindowTitle": "Single window",
+      "singleWindowDesc": "Folders opened from other apps, Win+E, and relaunching VeloFiles open as tabs in the most recent window. Turn off to open a new window each time.",
+      "singleWindowA11y": "Enable single window mode",
       "shellIntegrationUnavailable": "Available in packaged release builds (dev mode never modifies Windows registry).",
       "defaultOpenLocationTitle": "Default open location",
       "defaultOpenLocationDesc": "Location opened for new tabs and Win+E launches.",
@@ -918,6 +923,7 @@
       "quickLook": "Quick Look preview (3D, PDF, Video, Audio, Markdown, Code, Archive)",
       "properties": "Open Properties & SHA-256 checksum",
       "dualPane": "Toggle Dual Pane split view",
+      "newWindow": "Open a new independent Explorer window",
       "tabs": "Open new tab / Close active tab / Reopen closed tab",
       "addressAndFilter": "Edit folder path (Tab autocomplete) / Filter current folder",
       "settings": "Open Settings tab",

@@ -1,6 +1,6 @@
 import { batch } from "nsh";
 import { FileSystem } from "explorer-fs";
-import { activeTab, bumpRefreshTick, isNonDirectoryPath } from "./tabs";
+import { getAllTabsStores, isNonDirectoryPath } from "./tabs";
 
 function normalizeWatchKey(path: string): string {
   const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
@@ -30,16 +30,28 @@ export function syncDirWatchers(paused = false) {
     return;
   }
 
-  const tab = activeTab();
+  const stores = getAllTabsStores();
+  const seen = new Set<string>();
   const paths: string[] = [];
-  if (!isNonDirectoryPath(tab.left.path)) {
-    paths.push(tab.left.path);
-  }
-  if (tab.dualPane && !isNonDirectoryPath(tab.right.path)) {
-    paths.push(tab.right.path);
+  for (const store of stores) {
+    const tab = store.activeTab();
+    if (!isNonDirectoryPath(tab.left.path)) {
+      const k = normalizeWatchKey(tab.left.path);
+      if (!seen.has(k)) {
+        seen.add(k);
+        paths.push(tab.left.path);
+      }
+    }
+    if (tab.dualPane && !isNonDirectoryPath(tab.right.path)) {
+      const k = normalizeWatchKey(tab.right.path);
+      if (!seen.has(k)) {
+        seen.add(k);
+        paths.push(tab.right.path);
+      }
+    }
   }
 
-  const sig = paths.map(normalizeWatchKey).join("|");
+  const sig = paths.map(normalizeWatchKey).sort().join("|");
   if (sig !== lastWatchedKeySignature) {
     lastWatchedKeySignature = sig;
     FileSystem.setWatchedDirs(paths);
@@ -58,17 +70,19 @@ export function syncDirWatchers(paused = false) {
       const changed = FileSystem.takeDirChanges();
       if (changed.length === 0) return;
       const dirty = new Set(changed);
-      const cur = activeTab();
-      const leftDirty =
-        !isNonDirectoryPath(cur.left.path) && dirty.has(normalizeWatchKey(cur.left.path));
-      const rightDirty =
-        cur.dualPane &&
-        !isNonDirectoryPath(cur.right.path) &&
-        dirty.has(normalizeWatchKey(cur.right.path));
-      if (!leftDirty && !rightDirty) return;
+      const currentStores = getAllTabsStores();
       batch(() => {
-        if (leftDirty) bumpRefreshTick("left");
-        if (rightDirty) bumpRefreshTick("right");
+        for (const store of currentStores) {
+          const cur = store.activeTab();
+          const leftDirty =
+            !isNonDirectoryPath(cur.left.path) && dirty.has(normalizeWatchKey(cur.left.path));
+          const rightDirty =
+            cur.dualPane &&
+            !isNonDirectoryPath(cur.right.path) &&
+            dirty.has(normalizeWatchKey(cur.right.path));
+          if (leftDirty) store.bumpRefreshTick("left");
+          if (rightDirty) store.bumpRefreshTick("right");
+        }
       });
     }, 250);
   }

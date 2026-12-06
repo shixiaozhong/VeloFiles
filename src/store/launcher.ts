@@ -17,6 +17,7 @@ import {
   quickGridItems,
   quickSearchEnabled,
 } from "./prefs";
+import { focusExplorerWindow, currentWindowId } from "./windows";
 import {
   currentPath,
   navigate,
@@ -119,7 +120,7 @@ function unregisterActiveGlobalShortcut() {
 }
 
 function focusMainWindow() {
-  Window.get("main")?.focus();
+  focusExplorerWindow();
 }
 
 function handleGlobalShortcutPress() {
@@ -131,12 +132,12 @@ function handleGlobalShortcutPress() {
     }
     return;
   }
-  const mainWin = Window.get("main");
-  if (mainWin?.state()?.focused && _launcherOpen()) {
+  const activeWin = Window.get(currentWindowId());
+  if (activeWin?.state()?.focused && _launcherOpen()) {
     closeLauncher();
     return;
   }
-  mainWin?.focus();
+  focusExplorerWindow();
   openLauncher();
 }
 

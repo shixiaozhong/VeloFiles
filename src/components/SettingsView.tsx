@@ -72,10 +72,12 @@ import {
   setQuickSearchEnabled,
   setRestoreTabsOnStartup,
   setShowTrayIcon,
+  setSingleWindowMode,
   setThemePreference,
   setWindowBackdrop,
   showHidden,
   showTrayIcon,
+  singleWindowMode,
   syncWindowsQuickAccessNow,
   systemFonts,
   systemFontsLoading,
@@ -136,7 +138,7 @@ const DEFAULT_OPEN_LOCATION_OPTIONS: {
 ];
 
 const STARTUP_GROUP_KEYWORDS =
-  "startup background tray minimize notification area close restore tabs session open folder default handler explorer win+e launch login autostart new tab default location home desktop downloads documents user 启动 后台 托盘 通知区域 关闭 恢复 标签页 默认 文件夹 资源管理器 开机 自启动 打开位置 主页 桌面 下载 文档 用户目录";
+  "startup background tray minimize notification area close restore tabs session open folder default handler explorer win+e single window multi window launch login autostart new tab default location home desktop downloads documents user 启动 后台 托盘 通知区域 关闭 恢复 标签页 默认 文件夹 资源管理器 单一窗口 多窗口 开机 自启动 打开位置 主页 桌面 下载 文档 用户目录";
 
 const ABOUT_KEYWORDS =
   "about version build app id platform windows rust nsh velofiles github modules environment 关于 版本 软件 信息 环境 模块";
@@ -290,6 +292,7 @@ const SHORTCUT_ROWS: { keys: string; action: () => string }[] = [
   { keys: "Space", action: () => t("settings.shortcuts.quickLook") },
   { keys: "Alt+Enter", action: () => t("settings.shortcuts.properties") },
   { keys: "Alt+Shift+P", action: () => t("settings.shortcuts.dualPane") },
+  { keys: "Ctrl+N", action: () => t("settings.shortcuts.newWindow") },
   { keys: "Ctrl+T / Ctrl+W / Ctrl+Shift+T", action: () => t("settings.shortcuts.tabs") },
   { keys: "Ctrl+L / Ctrl+F", action: () => t("settings.shortcuts.addressAndFilter") },
   { keys: "Ctrl+,", action: () => t("settings.shortcuts.settings") },
@@ -766,6 +769,21 @@ export function SettingsView() {
                       }
                     />
                   </If>
+
+                  <SettingGroupRow
+                    icon="columns-2"
+                    title={t("settings.launcher.singleWindowTitle")}
+                    description={t("settings.launcher.singleWindowDesc")}
+                    right={
+                      <Switch
+                        checked={singleWindowMode()}
+                        onChange={(e) => setSingleWindowMode(e.checked)}
+                        accessibilityLabel={t("settings.launcher.singleWindowA11y")}
+                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                        thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                      />
+                    }
+                  />
 
                   <If when={desktopAvailable}>
                     <SettingGroupRow

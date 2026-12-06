@@ -1,0 +1,281 @@
+// Stateless helpers, types, and global shared signals for Explorer tabs.
+import { signal } from "nsh";
+import {
+  FileSystem,
+  type DirListing,
+  type FileEntry,
+  type PathSegment,
+  type QuickAccessItem,
+} from "explorer-fs";
+import { OsShell, type DriveInfo } from "os-shell";
+import { localizedTagLabel, t } from "../i18n";
+import { folderTitleFromPath, groupEntries, sortEntries } from "../format";
+import {
+  ARCHIVE_VIEW_PREFIX,
+  archiveViewPath,
+  buildArchiveBreadcrumbs,
+  is3mfPath,
+  isArchiveView,
+  isBrowsableArchivePath,
+  parentArchiveViewPath,
+  parseArchiveViewPath,
+} from "../archivePath";
+import { folderSizeFor, folderSizesVersion } from "./folderSizes";
+import {
+  defaultOpenLocation,
+  groupByForPath,
+  sortDirForPath,
+  sortKeyForPath,
+  type DefaultOpenLocation,
+} from "./prefs";
+import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor } from "./tags";
+
+export type PaneId = "left" | "right";
+export type KeyboardZone = "files" | "sidebar-grid" | "sidebar-favorites" | "sidebar-tree";
+
+/** Virtual path representing the Home overview page. */
+export const HOME_VIEW_PATH = "home://";
+/** Virtual path representing the full-page Settings tab. */
+export const SETTINGS_VIEW_PATH = "settings://";
+/** Virtual path representing the in-app Recycle Bin / Trash view. */
+export const TRASH_VIEW_PATH = "trash://";
+/** Virtual path prefix representing a DiskTree space analyzer tab. */
+export const DISK_TREE_PREFIX = "disktree://";
+export const diskTreeViewPath = (rootPath: string) => `${DISK_TREE_PREFIX}${rootPath}`;
+export const isDiskTreeView = (path: string) => path.startsWith(DISK_TREE_PREFIX);
+export const diskTreeTargetFromPath = (path: string): string | null =>
+  isDiskTreeView(path) ? path.slice(DISK_TREE_PREFIX.length) : null;
+
+export const isHomeView = (path: string) => path === HOME_VIEW_PATH;
+export const isSettingsView = (path: string) => path === SETTINGS_VIEW_PATH;
+export const isTrashView = (path: string) => path === TRASH_VIEW_PATH;
+export const isVirtualView = (path: string) =>
+  isHomeView(path) || isSettingsView(path) || isTrashView(path) || isDiskTreeView(path);
+export const isNonDirectoryPath = (path: string) =>
+  isVirtualView(path) || isTagView(path) || isArchiveView(path);
+
+export {
+  ARCHIVE_VIEW_PREFIX,
+  archiveViewPath,
+  is3mfPath,
+  isArchiveView,
+  isBrowsableArchivePath,
+  parentArchiveViewPath,
+  parseArchiveViewPath,
+};
+
+export interface DiskTreeTabSession {
+  scanId: number;
+  rootPath: string;
+  includeHidden: boolean;
+  apparentSize: boolean;
+  focusedPath: string;
+  listTab: "items" | "largest";
+  filterQuery: string;
+  selectedCategory: string | null;
+}
+
+export type PaneSearchScope = "folder" | "global";
+
+export interface GlobalSearchMeta {
+  loading: boolean;
+  query: string;
+  elapsedMs: number;
+  totalIndexed: number;
+  hitCount: number;
+}
+
+export interface PaneState {
+  path: string;
+  history: string[];
+  historyIndex: number;
+  selectedPaths: string[];
+  selectionAnchor: string | null;
+  selectionFocus: string | null;
+  searchQuery: string;
+  searchScope: PaneSearchScope;
+}
+
+export interface ExplorerTab {
+  id: string;
+  pinned: boolean;
+  dualPane: boolean;
+  activePane: PaneId;
+  left: PaneState;
+  right: PaneState;
+}
+
+export interface SavedTabSnapshot {
+  pinned: boolean;
+  dualPane: boolean;
+  activePane: PaneId;
+  leftPath: string;
+  rightPath: string;
+}
+
+export interface SavedTabSession {
+  activeIndex: number;
+  tabs: SavedTabSnapshot[];
+}
+
+export interface ClosedTabEntry extends SavedTabSnapshot {
+  index: number;
+}
+
+export const TAB_SESSION_KEY = "explorer.session.v1";
+export const MAX_CLOSED_TABS = 20;
+
+let nextTabNumber = 1;
+
+export function nextTabId(): string {
+  return `tab-${nextTabNumber++}`;
+}
+
+export function makePane(initialPath: string, selectPath?: string): PaneState {
+  return {
+    path: initialPath,
+    history: [initialPath],
+    historyIndex: 0,
+    selectedPaths: selectPath ? [selectPath] : [],
+    selectionAnchor: selectPath ?? null,
+    selectionFocus: selectPath ?? null,
+    searchQuery: "",
+    searchScope: "folder",
+  };
+}
+
+export function makeTab(initialPath: string, selectPath?: string): ExplorerTab {
+  return {
+    id: nextTabId(),
+    pinned: false,
+    dualPane: false,
+    activePane: "left",
+    left: makePane(initialPath, selectPath),
+    right: makePane(FileSystem.homeDir()),
+  };
+}
+
+export function snapshotTab(tab: ExplorerTab): SavedTabSnapshot {
+  return {
+    pinned: tab.pinned,
+    dualPane: tab.dualPane,
+    activePane: tab.activePane,
+    leftPath: tab.left.path,
+    rightPath: tab.right.path,
+  };
+}
+
+export function isTransientPath(path: string): boolean {
+  return isSettingsView(path) || isDiskTreeView(path) || isArchiveView(path);
+}
+
+export function pathSegmentsForPath(cur: string): PathSegment[] {
+  const archive = parseArchiveViewPath(cur);
+  if (archive) {
+    const parent = FileSystem.parentDir(archive.archivePath);
+    const hostSegs = parent ? FileSystem.pathSegments(parent) : [];
+    return buildArchiveBreadcrumbs(archive.archivePath, archive.innerPath, hostSegs);
+  }
+  return isNonDirectoryPath(cur) ? [] : FileSystem.pathSegments(cur);
+}
+
+export async function loadPaneListing(path: string, hidden: boolean): Promise<DirListing> {
+  const archive = parseArchiveViewPath(path);
+  if (archive) {
+    return FileSystem.listArchiveDir(archive.archivePath, archive.innerPath);
+  }
+  const tagColor = tagColorFromPath(path);
+  if (tagColor) {
+    const entries = await FileSystem.statEntries(taggedPathsForColor(tagColor));
+    return { path, entries };
+  }
+  return FileSystem.listDir(path, hidden);
+}
+
+export function orderPaneEntries(
+  path: string,
+  list: FileEntry[],
+  searchQuery: string,
+): FileEntry[] {
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
+  const key = sortKeyForPath(path);
+  const dir = sortDirForPath(path);
+  const group = groupByForPath(path);
+  const needsFolderSizes = key === "size" || group === "size";
+  let sizeLookup: ((entry: FileEntry) => number | null) | undefined;
+  if (needsFolderSizes) {
+    void folderSizesVersion();
+    sizeLookup = (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null;
+  }
+  const sorted = sortEntries(filtered, key, dir, sizeLookup);
+  if (group === "none") return sorted;
+  return groupEntries(sorted, group, sizeLookup).flatMap((g) => g.items);
+}
+
+/** True when a path can live inside a Dual Pane split (excludes full-page virtual views). */
+export function isSplitEligiblePath(path: string): boolean {
+  return !isSettingsView(path) && !isTrashView(path) && !isDiskTreeView(path);
+}
+
+/** True when a tab can be dragged/merged into another tab as a Dual Pane side. */
+export function canTabMergeIntoDualPane(tab: ExplorerTab): boolean {
+  return !tab.dualPane && isSplitEligiblePath(tab.left.path);
+}
+
+/** True when a tab can accept another tab merged into it as a Dual Pane side. */
+export function canTabAcceptSplit(tab: ExplorerTab): boolean {
+  const curPath = tab.dualPane ? tab[tab.activePane].path : tab.left.path;
+  return isSplitEligiblePath(curPath);
+}
+
+export function resolveDefaultOpenPath(
+  loc: DefaultOpenLocation = defaultOpenLocation(),
+): string {
+  if (loc === "home") return HOME_VIEW_PATH;
+  if (loc === "user") return FileSystem.homeDir();
+  const match = FileSystem.quickAccess().find((item) => item.id === loc);
+  return match?.path || HOME_VIEW_PATH;
+}
+
+function paneTitle(path: string): string {
+  if (isSettingsView(path)) return t("common.settings");
+  if (isTrashView(path)) return t("common.recycleBin");
+  const dtTarget = diskTreeTargetFromPath(path);
+  if (dtTarget !== null) return t("tabs.diskTreePrefix", { name: folderTitleFromPath(dtTarget) });
+  const archive = parseArchiveViewPath(path);
+  if (archive) {
+    return archive.innerPath
+      ? folderTitleFromPath(archive.innerPath)
+      : folderTitleFromPath(archive.archivePath);
+  }
+  const tagColor = tagColorFromPath(path);
+  if (tagColor) return t("tags.tagTitle", { label: localizedTagLabel(tagDef(tagColor).id) });
+  return isHomeView(path) ? t("common.home") : folderTitleFromPath(path);
+}
+
+export function tabTitle(tab: ExplorerTab): string {
+  if (tab.dualPane) {
+    const leftTitle = paneTitle(tab.left.path);
+    const rightTitle = paneTitle(tab.right.path);
+    return leftTitle === rightTitle ? leftTitle : `${leftTitle} | ${rightTitle}`;
+  }
+  return paneTitle(tab.left.path);
+}
+
+// Global OS-level signals shared across all open Explorer windows.
+const _quickAccess = signal<QuickAccessItem[]>(FileSystem.quickAccess());
+const _drives = signal<DriveInfo[]>(OsShell.drives());
+const _trashVersion = signal(0);
+
+export const quickAccessItems = () => _quickAccess();
+export const drives = () => _drives();
+export const trashVersion = () => _trashVersion();
+
+export function refreshGlobalDrives() {
+  _drives.set(OsShell.drives());
+}
+
+export function bumpTrashVersion() {
+  _trashVersion.update((n) => n + 1);
+}

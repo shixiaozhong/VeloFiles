@@ -5,6 +5,7 @@ import { FileSystem, type TransferKind } from "explorer-fs";
 import { isArchiveView } from "../archivePath";
 import { t } from "../i18n";
 import { dropEntriesToFolder } from "./actions";
+import { currentWindowId } from "./windows";
 import {
   activeTabId,
   canTabAcceptSplit,
@@ -29,6 +30,7 @@ export interface RegisteredDropTarget {
 }
 
 export interface ActiveFileDrag {
+  windowId: string;
   paths: string[];
   primaryName: string;
   sourcePane: PaneId;
@@ -52,30 +54,45 @@ interface MeasuredDropTarget extends ResolvedDropTarget {
   h: number;
 }
 
-const _targets = new Map<string, RegisteredDropTarget>();
+const _targetsByWindow = new Map<string, Map<string, RegisteredDropTarget>>();
 const _activeFileDrag = signal<ActiveFileDrag | null>(null);
 const _hoveredDropTarget = signal<ResolvedDropTarget | null>(null);
+
+function targetsForWindow(winId: string): Map<string, RegisteredDropTarget> {
+  let map = _targetsByWindow.get(winId);
+  if (!map) {
+    map = new Map();
+    _targetsByWindow.set(winId, map);
+  }
+  return map;
+}
 
 let measuredTargets: MeasuredDropTarget[] = [];
 let measureGen = 0;
 let pendingMeasure: Promise<void> | null = null;
 
-export const activeFileDrag = () => _activeFileDrag();
-export const hoveredDropTarget = () => _hoveredDropTarget();
-export const isDropTargetHovered = (id: string) => _hoveredDropTarget()?.id === id;
-export const isPathBeingDragged = (path: string) => {
+export const activeFileDrag = () => {
   const drag = _activeFileDrag();
+  return drag && drag.windowId === currentWindowId() ? drag : null;
+};
+export const hoveredDropTarget = () => {
+  const drag = _activeFileDrag();
+  return drag && drag.windowId === currentWindowId() ? _hoveredDropTarget() : null;
+};
+export const isDropTargetHovered = (id: string) => hoveredDropTarget()?.id === id;
+export const isPathBeingDragged = (path: string) => {
+  const drag = activeFileDrag();
   if (!drag) return false;
   const key = path.toLowerCase();
   return drag.paths.some((p) => p.toLowerCase() === key);
 };
 
 export function registerDropTarget(target: RegisteredDropTarget) {
-  _targets.set(target.id, target);
+  targetsForWindow(currentWindowId()).set(target.id, target);
 }
 
 export function unregisterDropTarget(id: string) {
-  _targets.delete(id);
+  targetsForWindow(currentWindowId()).delete(id);
 }
 
 function normalizePathKey(path: string): string {
@@ -133,11 +150,11 @@ function hitTestTarget(
   return null;
 }
 
-async function captureDropMeasurements(gen: number): Promise<void> {
+async function captureDropMeasurements(gen: number, winId: string): Promise<void> {
   const collected: MeasuredDropTarget[] = [];
   const jobs: Promise<void>[] = [];
 
-  for (const target of _targets.values()) {
+  for (const target of targetsForWindow(winId).values()) {
     const destPath = target.getDestPath();
     if (!destPath || isNonDirectoryPath(destPath)) continue;
     const label = target.getLabel();
@@ -183,10 +200,12 @@ export function startFileDrag(
   copyMode: boolean,
 ) {
   if (paths.length === 0) return;
+  const winId = currentWindowId();
   const gen = ++measureGen;
   measuredTargets = [];
   _hoveredDropTarget.set(null);
   _activeFileDrag.set({
+    windowId: winId,
     paths,
     primaryName,
     sourcePane,
@@ -194,7 +213,7 @@ export function startFileDrag(
     x: pageX,
     y: pageY,
   });
-  pendingMeasure = captureDropMeasurements(gen);
+  pendingMeasure = captureDropMeasurements(gen, winId);
 }
 
 export function updateFileDrag(pageX: number, pageY: number, copyMode: boolean) {
@@ -245,6 +264,7 @@ export function cancelFileDrag() {
 // ---------------------------------------------------------------------------
 
 export interface ActiveTabDrag {
+  windowId: string;
   sourceTabId: string;
   title: string;
   x: number;
@@ -274,8 +294,17 @@ interface MeasuredBox {
   h: number;
 }
 
-const _tabRefs = new Map<string, ViewRef>();
-let _workspaceDropRef: ViewRef | null = null;
+const _tabRefsByWindow = new Map<string, Map<string, ViewRef>>();
+const _workspaceDropRefs = new Map<string, ViewRef>();
+
+function tabRefsForWindow(winId: string): Map<string, ViewRef> {
+  let map = _tabRefsByWindow.get(winId);
+  if (!map) {
+    map = new Map();
+    _tabRefsByWindow.set(winId, map);
+  }
+  return map;
+}
 
 const _activeTabDrag = signal<ActiveTabDrag | null>(null);
 const _hoveredTabDropTarget = signal<ResolvedTabDropTarget | null>(null);
@@ -285,28 +314,36 @@ let measuredWorkspaceBox: MeasuredBox | null = null;
 let tabMeasureGen = 0;
 let pendingTabMeasure: Promise<void> | null = null;
 
-export const activeTabDrag = () => _activeTabDrag();
-export const hoveredTabDropTarget = () => _hoveredTabDropTarget();
-export const isTabBeingDragged = (tabId: string) => _activeTabDrag()?.sourceTabId === tabId;
+export const activeTabDrag = () => {
+  const drag = _activeTabDrag();
+  return drag && drag.windowId === currentWindowId() ? drag : null;
+};
+export const hoveredTabDropTarget = () => {
+  const drag = _activeTabDrag();
+  return drag && drag.windowId === currentWindowId() ? _hoveredTabDropTarget() : null;
+};
+export const isTabBeingDragged = (tabId: string) => activeTabDrag()?.sourceTabId === tabId;
 export const isTabSplitDropHovered = (tabId: string) => {
-  const target = _hoveredTabDropTarget();
+  const target = hoveredTabDropTarget();
   return target?.kind === "tab" && target.targetTabId === tabId;
 };
 export const workspaceSplitDropSide = (): PaneId | null => {
-  const target = _hoveredTabDropTarget();
+  const target = hoveredTabDropTarget();
   return target?.kind === "workspace" ? target.side : null;
 };
 
 export function registerTabElement(tabId: string, ref: ViewRef) {
-  _tabRefs.set(tabId, ref);
+  tabRefsForWindow(currentWindowId()).set(tabId, ref);
 }
 
 export function unregisterTabElement(tabId: string) {
-  _tabRefs.delete(tabId);
+  tabRefsForWindow(currentWindowId()).delete(tabId);
 }
 
 export function registerWorkspaceDropRef(ref: ViewRef | null) {
-  _workspaceDropRef = ref;
+  const winId = currentWindowId();
+  if (ref) _workspaceDropRefs.set(winId, ref);
+  else _workspaceDropRefs.delete(winId);
 }
 
 function hitTestTabDrop(
@@ -348,15 +385,21 @@ function hitTestTabDrop(
   return null;
 }
 
-async function captureTabDropMeasurements(gen: number, sourceTabId: string): Promise<void> {
+async function captureTabDropMeasurements(
+  gen: number,
+  winId: string,
+  sourceTabId: string,
+): Promise<void> {
   const allTabs = tabs();
   const collectedTabs: MeasuredTabBox[] = [];
   let wsBox: MeasuredBox | null = null;
   const jobs: Promise<void>[] = [];
+  const winTabRefs = tabRefsForWindow(winId);
+  const wsRef = _workspaceDropRefs.get(winId) ?? null;
 
   for (const tab of allTabs) {
     if (tab.id === sourceTabId || !canTabAcceptSplit(tab)) continue;
-    const ref = _tabRefs.get(tab.id);
+    const ref = winTabRefs.get(tab.id);
     if (!ref) continue;
     const label = tabTitle(tab);
     jobs.push(
@@ -378,9 +421,9 @@ async function captureTabDropMeasurements(gen: number, sourceTabId: string): Pro
   }
 
   const active = allTabs.find((t) => t.id === activeTabId());
-  if (_workspaceDropRef && active && active.id !== sourceTabId && canTabAcceptSplit(active)) {
+  if (wsRef && active && active.id !== sourceTabId && canTabAcceptSplit(active)) {
     jobs.push(
-      _workspaceDropRef
+      wsRef
         .measure()
         .then((m) => {
           if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
@@ -408,12 +451,13 @@ async function captureTabDropMeasurements(gen: number, sourceTabId: string): Pro
 }
 
 export function startTabDrag(sourceTabId: string, title: string, pageX: number, pageY: number) {
+  const winId = currentWindowId();
   const gen = ++tabMeasureGen;
   measuredTabBoxes = [];
   measuredWorkspaceBox = null;
   _hoveredTabDropTarget.set(null);
-  _activeTabDrag.set({ sourceTabId, title, x: pageX, y: pageY });
-  pendingTabMeasure = captureTabDropMeasurements(gen, sourceTabId);
+  _activeTabDrag.set({ windowId: winId, sourceTabId, title, x: pageX, y: pageY });
+  pendingTabMeasure = captureTabDropMeasurements(gen, winId, sourceTabId);
 }
 
 export function updateTabDrag(pageX: number, pageY: number) {
@@ -461,6 +505,7 @@ export function cancelTabDrag() {
 // ---------------------------------------------------------------------------
 
 export interface ActivePaneDrag {
+  windowId: string;
   sourcePane: PaneId;
   title: string;
   x: number;
@@ -472,7 +517,7 @@ export interface ResolvedPaneDropTarget {
   label: string;
 }
 
-let _tabBarDropRef: ViewRef | null = null;
+const _tabBarDropRefs = new Map<string, ViewRef>();
 const _activePaneDrag = signal<ActivePaneDrag | null>(null);
 const _hoveredPaneDropTarget = signal<ResolvedPaneDropTarget | null>(null);
 
@@ -481,19 +526,35 @@ let measuredPaneWorkspaceBox: MeasuredBox | null = null;
 let paneMeasureGen = 0;
 let pendingPaneMeasure: Promise<void> | null = null;
 
-export const activePaneDrag = () => _activePaneDrag();
-export const hoveredPaneDropTarget = () => _hoveredPaneDropTarget();
-export const isPaneBeingDragged = (pane: PaneId) => _activePaneDrag()?.sourcePane === pane;
-export const isTabBarDetachHovered = () => _hoveredPaneDropTarget()?.kind === "tabbar";
-export const workspaceSwapDropSide = (): PaneId | null => {
+export const activePaneDrag = () => {
   const drag = _activePaneDrag();
-  const target = _hoveredPaneDropTarget();
+  return drag && drag.windowId === currentWindowId() ? drag : null;
+};
+export const hoveredPaneDropTarget = () => {
+  const drag = _activePaneDrag();
+  return drag && drag.windowId === currentWindowId() ? _hoveredPaneDropTarget() : null;
+};
+export const isPaneBeingDragged = (pane: PaneId) => activePaneDrag()?.sourcePane === pane;
+export const isTabBarDetachHovered = () => hoveredPaneDropTarget()?.kind === "tabbar";
+export const workspaceSwapDropSide = (): PaneId | null => {
+  const drag = activePaneDrag();
+  const target = hoveredPaneDropTarget();
   if (!drag || target?.kind !== "swap") return null;
   return drag.sourcePane === "left" ? "right" : "left";
 };
 
 export function registerTabBarDropRef(ref: ViewRef | null) {
-  _tabBarDropRef = ref;
+  const winId = currentWindowId();
+  if (ref) _tabBarDropRefs.set(winId, ref);
+  else _tabBarDropRefs.delete(winId);
+}
+
+/** Releases all registered drag-drop refs when a window unmounts. */
+export function cleanupWindowDragRefs(winId: string) {
+  _targetsByWindow.delete(winId);
+  _tabRefsByWindow.delete(winId);
+  _workspaceDropRefs.delete(winId);
+  _tabBarDropRefs.delete(winId);
 }
 
 function hitTestPaneDrop(
@@ -523,14 +584,16 @@ function hitTestPaneDrop(
   return null;
 }
 
-async function capturePaneDropMeasurements(gen: number): Promise<void> {
+async function capturePaneDropMeasurements(gen: number, winId: string): Promise<void> {
   let barBox: MeasuredBox | null = null;
   let wsBox: MeasuredBox | null = null;
   const jobs: Promise<void>[] = [];
+  const barRef = _tabBarDropRefs.get(winId) ?? null;
+  const wsRef = _workspaceDropRefs.get(winId) ?? null;
 
-  if (_tabBarDropRef) {
+  if (barRef) {
     jobs.push(
-      _tabBarDropRef
+      barRef
         .measure()
         .then((m) => {
           if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
@@ -545,9 +608,9 @@ async function capturePaneDropMeasurements(gen: number): Promise<void> {
     );
   }
 
-  if (_workspaceDropRef) {
+  if (wsRef) {
     jobs.push(
-      _workspaceDropRef
+      wsRef
         .measure()
         .then((m) => {
           if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
@@ -575,12 +638,13 @@ async function capturePaneDropMeasurements(gen: number): Promise<void> {
 }
 
 export function startPaneDrag(sourcePane: PaneId, title: string, pageX: number, pageY: number) {
+  const winId = currentWindowId();
   const gen = ++paneMeasureGen;
   measuredTabBarBox = null;
   measuredPaneWorkspaceBox = null;
   _hoveredPaneDropTarget.set(null);
-  _activePaneDrag.set({ sourcePane, title, x: pageX, y: pageY });
-  pendingPaneMeasure = capturePaneDropMeasurements(gen);
+  _activePaneDrag.set({ windowId: winId, sourcePane, title, x: pageX, y: pageY });
+  pendingPaneMeasure = capturePaneDropMeasurements(gen, winId);
 }
 
 export function updatePaneDrag(pageX: number, pageY: number) {

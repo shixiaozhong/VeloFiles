@@ -120,6 +120,7 @@
   },
   "tray": {
     "openApp": "打开 VeloFiles",
+    "newWindow": "新建窗口",
     "quickLauncher": "快速启动器",
     "settings": "设置…",
     "quitApp": "退出 VeloFiles"
@@ -142,6 +143,7 @@
     "unpinTab": "取消固定标签页",
     "unpinNamedTab": "取消固定“%{title}”标签页",
     "duplicateTab": "复制标签页",
+    "moveToNewWindow": "移至新窗口",
     "reopenClosedTab": "重新打开关闭的标签页",
     "splitIntoCurrent": "合并到当前标签页双栏",
     "splitIntoSeparate": "拆分为独立标签页",
@@ -875,6 +877,9 @@
       "winETitle": "Win+E 和文件资源管理器图标也打开 VeloFiles",
       "winEDesc": "关闭时，手动打开的文件资源管理器仍为系统默认文件资源管理器。",
       "winEA11y": "Win+E 和文件资源管理器图标也打开 VeloFiles",
+      "singleWindowTitle": "单一窗口",
+      "singleWindowDesc": "从其他程序打开的文件夹、Win+E 和再次启动 VeloFiles 都加为最近使用窗口的标签页；关闭则每次都开新窗口。",
+      "singleWindowA11y": "启用单一窗口模式",
       "shellIntegrationUnavailable": "仅在打包发布版本中可用（开发模式下不会修改系统注册表）。",
       "defaultOpenLocationTitle": "新标签页与默认打开位置",
       "defaultOpenLocationDesc": "新建标签页或通过 Win+E 唤起时默认打开的位置。",
@@ -918,6 +923,7 @@
       "quickLook": "快速预览（3D、PDF、视频、音频、Markdown、代码、压缩包）",
       "properties": "打开属性与 SHA-256 校验",
       "dualPane": "切换双栏分屏视图",
+      "newWindow": "打开新的独立文件管理器窗口",
       "tabs": "新建标签页 / 关闭当前标签页 / 重新打开关闭的标签页",
       "addressAndFilter": "编辑地址栏路径（支持 Tab 补全）/ 筛选当前文件夹",
       "settings": "打开设置标签页",

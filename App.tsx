@@ -31,7 +31,7 @@ import {
   activeTabId,
   activeTaskCount,
   applyCurrentAppearance,
-  bumpRefreshTick,
+  bumpRefreshTickAllWindows,
   cancelConflictPrompt,
   cancelFileDrag,
   cancelInlineRename,
@@ -40,6 +40,7 @@ import {
   cleanupActionResources,
   cleanupDiskTreeScans,
   cleanupQuickSearchTimers,
+  cleanupWindowDragRefs,
   clearSelection,
   closeDialog,
   closeLauncher,
@@ -51,7 +52,10 @@ import {
   conflictPrompt,
   copyPathsToClipboard,
   copySelected,
+  createTabsStore,
+  createWindowActionUi,
   currentPath,
+  currentWindowId,
   cutSelected,
   detailsOpen,
   detailsWidth,
@@ -60,6 +64,7 @@ import {
   editingPath,
   floatingLauncher,
   flushTabSession,
+  focusExplorerWindow,
   goBack,
   goForward,
   goUp,
@@ -76,6 +81,7 @@ import {
   moveSelection,
   navigateAndSelect,
   openEntry,
+  openExplorerWindow,
   openInTerminal,
   openLauncher,
   openNewFolderDialog,
@@ -83,6 +89,8 @@ import {
   openProperties,
   openRenameDialog,
   openSettings,
+  openWindowCount,
+  openWindows,
   pasteHere,
   primarySelectedEntry,
   propertiesEntry,
@@ -91,13 +99,17 @@ import {
   redoLastAction,
   refresh,
   refreshSystemClipboard,
+  registerTabsStore,
+  registerWindowActionUi,
   registerWorkspaceDropRef,
+  removeExplorerWindow,
   reopenClosedTab,
   searchQuery,
   selectAll,
   selectEdge,
   setDetailsWidth,
   setEditingPath,
+  setFocusedWindowId,
   setSearchQuery,
   setSearchScope,
   setSidebarWidth,
@@ -105,20 +117,28 @@ import {
   showTrayIcon,
   sidebarOpen,
   sidebarWidth,
+  singleWindowMode,
   stepQuickLook,
   switchActivePane,
   stopDirWatchers,
   stopTabSessionTimer,
   syncDirWatchers,
   syncQuickSearchLifecycle,
+  tabs,
+  TabsStoreProvider,
   toggleDualPane,
   toggleLauncher,
   toggleQuickLook,
   undoLastAction,
+  unregisterTabsStore,
+  unregisterWindowActionUi,
   viewMode,
+  WindowActionUiProvider,
   windowBackdrop,
+  WindowIdProvider,
   workspaceSplitDropSide,
   workspaceSwapDropSide,
+  type ExplorerWindowSpec,
 } from "./src/store";
 import { Icon, Text } from "./src/ui";
 
@@ -237,9 +257,7 @@ function QuickLookSpaceKey() {
   return null;
 }
 
-function App() {
-  applyCurrentAppearance();
-  prewarmCommonSystemIcons();
+function App(props: { windowId: string }) {
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
 
@@ -249,9 +267,16 @@ function App() {
     "alt+up": () => goUp(),
     f5: () => refresh(),
     "mod+r": () => refresh(),
+    "mod+n": () => openExplorerWindow(),
     "mod+t": () => openNewTab(),
     "mod+shift+t": () => reopenClosedTab(),
-    "mod+w": () => closeTab(activeTabId()),
+    "mod+w": () => {
+      if (tabs().length > 1) {
+        closeTab(activeTabId());
+      } else if (openWindowCount() > 1) {
+        removeExplorerWindow(props.windowId);
+      }
+    },
     "mod+k": () => {
       if (quickSearchEnabled()) {
         setSearchScope("global");
@@ -385,7 +410,11 @@ function App() {
   cleanup(() => registerWorkspaceDropRef(null));
 
   return (
-    <View class={hasBackdrop() ? "flex-1 bg-background/65" : "flex-1 bg-background"}>
+    <View
+      testID={`explorer-window-${props.windowId}`}
+      onTouchStartCapture={() => setFocusedWindowId(props.windowId)}
+      class={hasBackdrop() ? "flex-1 bg-background/65" : "flex-1 bg-background"}
+    >
       <If when={canNavigateFileList()}>
         <FileListKeymap />
       </If>
@@ -534,9 +563,79 @@ function App() {
   );
 }
 
+function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () => void }) {
+  const { spec } = props;
+  const tabsStore = createTabsStore({
+    windowId: spec.id,
+    initialPath: spec.initialPath,
+    selectPath: spec.selectPath,
+    initialTab: spec.initialTab,
+    isPrimary: spec.isPrimary,
+  });
+  const actionUi = createWindowActionUi();
+  registerTabsStore(spec.id, tabsStore);
+  registerWindowActionUi(spec.id, actionUi);
+
+  cleanup(() => {
+    unregisterTabsStore(spec.id, tabsStore);
+    unregisterWindowActionUi(spec.id, actionUi);
+    cleanupWindowDragRefs(spec.id);
+  });
+
+  const isSoleWindow = () => openWindowCount() <= 1;
+
+  return (
+    <Window
+      id={spec.id}
+      title="VeloFiles"
+      titleBar={{ style: "hidden", height: 40 }}
+      defaultSize={{ width: 1220, height: 780 }}
+      minSize={{ width: 820, height: 520 }}
+      defaultPosition={spec.defaultPosition}
+      restoreBounds={Boolean(spec.isPrimary)}
+      backdrop={windowBackdrop()}
+      closeOnPress={!isSoleWindow() || (!minimizeToTray() && activeTaskCount() === 0)}
+      onFocusChange={(e) => {
+        if (e.focused) setFocusedWindowId(spec.id);
+      }}
+      onOpenChange={(e) => {
+        if (!e.open && !isSoleWindow()) {
+          removeExplorerWindow(spec.id);
+        }
+      }}
+      onClosePress={() => {
+        if (!isSoleWindow()) {
+          removeExplorerWindow(spec.id);
+          return;
+        }
+        if (minimizeToTray()) {
+          Window.get(spec.id)?.hide();
+          return;
+        }
+        if (activeTaskCount() <= 0) {
+          Window.get(spec.id)?.close();
+          return;
+        }
+        props.onQuitRequested();
+      }}
+    >
+      <WindowIdProvider value={spec.id}>
+        <TabsStoreProvider value={tabsStore}>
+          <WindowActionUiProvider value={actionUi}>
+            <App windowId={spec.id} />
+          </WindowActionUiProvider>
+        </TabsStoreProvider>
+      </WindowIdProvider>
+    </Window>
+  );
+}
+
 function Root() {
-  const showMainWindow = () => {
-    Window.get("main")?.focus();
+  applyCurrentAppearance();
+  prewarmCommonSystemIcons();
+
+  const showActiveWindow = () => {
+    focusExplorerWindow();
   };
 
   const requestAppQuit = () => {
@@ -544,7 +643,7 @@ function Root() {
       Application.quit();
       return;
     }
-    showMainWindow();
+    showActiveWindow();
     void confirmQuitIfBusy().then((allowQuit) => {
       if (allowQuit) {
         Application.quit();
@@ -561,13 +660,13 @@ function Root() {
     if (prevLifecycle !== "active" && cur === "active") {
       void refreshSystemClipboard();
       if (prevLifecycle === "background") {
-        bumpRefreshTick();
+        bumpRefreshTickAllWindows();
       }
     }
     prevLifecycle = cur;
   });
 
-  // Watch open pane folder(s) via ReadDirectoryChangesW for live auto-refresh.
+  // Watch open pane folder(s) across all windows via ReadDirectoryChangesW for live auto-refresh.
   effect(() => {
     syncDirWatchers(lifecycle() === "background");
   });
@@ -589,9 +688,14 @@ function Root() {
     }
     Tray.set({
       tooltip: "VeloFiles",
-      onClick: () => showMainWindow(),
+      onClick: () => showActiveWindow(),
       menu: [
-        { label: t("tray.openApp"), onSelect: () => showMainWindow() },
+        { label: t("tray.openApp"), onSelect: () => showActiveWindow() },
+        {
+          label: t("tray.newWindow"),
+          shortcut: "mod+n",
+          onSelect: () => openExplorerWindow(),
+        },
         hasLauncher && {
           label: t("tray.quickLauncher"),
           shortcut: "alt+space",
@@ -601,7 +705,7 @@ function Root() {
         {
           label: t("tray.settings"),
           onSelect: () => {
-            showMainWindow();
+            showActiveWindow();
             openSettings();
           },
         },
@@ -612,27 +716,45 @@ function Root() {
   });
 
   const stopReopen = Application.on("reopen", () => {
-    showMainWindow();
+    showActiveWindow();
   });
 
   const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
-    const wasVisible = Window.get("main")?.state()?.visible ?? true;
-    showMainWindow();
     const candidate = extractLaunchTarget(args, cwd);
+    const singleWin = singleWindowMode();
+
     if (!candidate) {
-      if (wasVisible) openNewTab();
+      if (singleWin) {
+        const activeRef = Window.get(currentWindowId());
+        const wasVisible = activeRef?.state()?.visible ?? false;
+        showActiveWindow();
+        if (wasVisible) openNewTab();
+      } else {
+        openExplorerWindow();
+      }
       return;
     }
+
     void FileSystem.inspectProperties(candidate)
       .then((info) => {
-        if (info.isDir) {
-          openNewTab(info.path);
+        if (singleWin) {
+          showActiveWindow();
+          if (info.isDir) {
+            openNewTab(info.path);
+          } else if (info.parentPath) {
+            openNewTab(info.parentPath);
+            navigateAndSelect(info.parentPath, info.path);
+          }
+        } else if (info.isDir) {
+          openExplorerWindow({ initialPath: info.path });
         } else if (info.parentPath) {
-          openNewTab(info.parentPath);
-          navigateAndSelect(info.parentPath, info.path);
+          openExplorerWindow({ initialPath: info.parentPath, selectPath: info.path });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (singleWin) showActiveWindow();
+        else openExplorerWindow();
+      });
   });
 
   const stopQuitRequest = Application.on("quitRequest", () => {
@@ -664,31 +786,9 @@ function Root() {
 
   return (
     <>
-      <Window
-        id="main"
-        title="VeloFiles"
-        titleBar={{ style: "hidden", height: 40 }}
-        defaultSize={{ width: 1220, height: 780 }}
-        minSize={{ width: 820, height: 520 }}
-        restoreBounds
-        backdrop={windowBackdrop()}
-        closeOnPress={!minimizeToTray() && activeTaskCount() === 0}
-        onClosePress={() => {
-          if (minimizeToTray()) {
-            Window.get("main")?.hide();
-            return;
-          }
-          if (activeTaskCount() <= 0) {
-            Window.get("main")?.close();
-            return;
-          }
-          void confirmQuitIfBusy().then((allowQuit) => {
-            if (allowQuit) Application.quit();
-          });
-        }}
-      >
-        <App />
-      </Window>
+      <Each of={openWindows()} key={(w) => w.id}>
+        {(spec) => <ExplorerWindow spec={spec()} onQuitRequested={requestAppQuit} />}
+      </Each>
 
       <Window
         id="launcher"

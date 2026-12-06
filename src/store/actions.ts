@@ -1,7 +1,8 @@
 // File operations, clipboard, dialogs, and transient status notices.
-import { batch, Clipboard, signal } from "nsh";
+import { batch, Clipboard, context, signal, type Signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { currentWindowId, openWindows } from "./windows";
 import {
   FileSystem,
   type ArchiveFormat,
@@ -107,14 +108,88 @@ export interface ActiveTransferProgress {
 
 const MAX_UNDO_STACK = 50;
 
+export interface WindowActionUi {
+  dialog: Signal<ExplorerDialog | null>;
+  inlineRename: Signal<InlineRenameState | null>;
+  inlineRenameDraft: Signal<string>;
+  quickLookEntry: Signal<FileEntry | null>;
+  propertiesEntry: Signal<FileEntry | null>;
+  notice: Signal<Notice | null>;
+  noticeTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const _windowActionUis = new Map<string, WindowActionUi>();
+const _windowActionUiCtx = context<WindowActionUi | null>(null);
+export const WindowActionUiProvider = _windowActionUiCtx.Provider;
+
+export function createWindowActionUi(): WindowActionUi {
+  return {
+    dialog: signal<ExplorerDialog | null>(null),
+    inlineRename: signal<InlineRenameState | null>(null),
+    inlineRenameDraft: signal(""),
+    quickLookEntry: signal<FileEntry | null>(null),
+    propertiesEntry: signal<FileEntry | null>(null),
+    notice: signal<Notice | null>(null),
+    noticeTimer: null,
+  };
+}
+
+export function registerWindowActionUi(windowId: string, ui: WindowActionUi) {
+  _windowActionUis.set(windowId, ui);
+}
+
+export function unregisterWindowActionUi(windowId: string, ui?: WindowActionUi) {
+  const existing = _windowActionUis.get(windowId);
+  if (ui && existing && existing !== ui) return;
+  if (existing) {
+    if (existing.noticeTimer) {
+      clearTimeout(existing.noticeTimer);
+      existing.noticeTimer = null;
+    }
+    _windowActionUis.delete(windowId);
+  }
+}
+
+let fallbackActionUi: WindowActionUi | null = null;
+function currentUi(): WindowActionUi {
+  const fromCtx = _windowActionUiCtx();
+  if (fromCtx) return fromCtx;
+  const focused = _windowActionUis.get(currentWindowId());
+  if (focused) return focused;
+  const first = _windowActionUis.values().next().value;
+  if (first) return first;
+  if (!fallbackActionUi) fallbackActionUi = createWindowActionUi();
+  return fallbackActionUi;
+}
+
+function setAllWindowsProgress(
+  progress: { value?: number | null; state?: "normal" | "indeterminate" | "paused" | "error" } | null,
+) {
+  for (const w of openWindows()) {
+    Window.get(w.id)?.set({ progress });
+  }
+}
+
 const _clipboard = signal<ClipboardState | null>(null);
 const _systemClipboardFiles = signal<string[]>([]);
-const _dialog = signal<ExplorerDialog | null>(null);
-const _inlineRename = signal<InlineRenameState | null>(null);
-const _inlineRenameDraft = signal("");
-const _quickLookEntry = signal<FileEntry | null>(null);
-const _propertiesEntry = signal<FileEntry | null>(null);
-const _notice = signal<Notice | null>(null);
+const _dialog = Object.assign(() => currentUi().dialog(), {
+  set: (v: ExplorerDialog | null) => currentUi().dialog.set(v),
+});
+const _inlineRename = Object.assign(() => currentUi().inlineRename(), {
+  set: (v: InlineRenameState | null) => currentUi().inlineRename.set(v),
+});
+const _inlineRenameDraft = Object.assign(() => currentUi().inlineRenameDraft(), {
+  set: (v: string) => currentUi().inlineRenameDraft.set(v),
+});
+const _quickLookEntry = Object.assign(() => currentUi().quickLookEntry(), {
+  set: (v: FileEntry | null) => currentUi().quickLookEntry.set(v),
+});
+const _propertiesEntry = Object.assign(() => currentUi().propertiesEntry(), {
+  set: (v: FileEntry | null) => currentUi().propertiesEntry.set(v),
+});
+const _notice = Object.assign(() => currentUi().notice(), {
+  set: (v: Notice | null) => currentUi().notice.set(v),
+});
 const _activeTaskCount = signal(0);
 const _undoStack = signal<UndoRecord[]>([]);
 const _redoStack = signal<UndoRecord[]>([]);
@@ -168,11 +243,13 @@ export function cleanupActionResources() {
     clearTimeout(progressErrorTimer);
     progressErrorTimer = null;
   }
-  if (noticeTimer) {
-    clearTimeout(noticeTimer);
-    noticeTimer = null;
+  for (const ui of _windowActionUis.values()) {
+    if (ui.noticeTimer) {
+      clearTimeout(ui.noticeTimer);
+      ui.noticeTimer = null;
+    }
   }
-  Window.get("main")?.set({ progress: null });
+  setAllWindowsProgress(null);
 }
 
 function pathListSignature(paths: readonly string[]): string {
@@ -202,7 +279,7 @@ function beginBackgroundTask() {
     progressErrorTimer = null;
   }
   _activeTaskCount.update((c) => c + 1);
-  Window.get("main")?.set({ progress: { state: "indeterminate" } });
+  setAllWindowsProgress({ state: "indeterminate" });
 }
 
 function endBackgroundTask(failed: boolean) {
@@ -210,28 +287,26 @@ function endBackgroundTask(failed: boolean) {
   _activeTaskCount.set(remaining);
   if (remaining > 0) return;
 
-  const mainWin = Window.get("main");
-  if (!mainWin) return;
   if (failed) {
-    mainWin.set({ progress: { value: 1, state: "error" } });
+    setAllWindowsProgress({ value: 1, state: "error" });
     progressErrorTimer = setTimeout(() => {
       if (_activeTaskCount() === 0) {
-        Window.get("main")?.set({ progress: null });
+        setAllWindowsProgress(null);
       }
       progressErrorTimer = null;
     }, 2500);
   } else {
-    mainWin.set({ progress: null });
+    setAllWindowsProgress(null);
   }
 }
 
-let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 export function showNotice(message: string, isError = false) {
-  if (noticeTimer) clearTimeout(noticeTimer);
-  _notice.set({ message, isError });
-  noticeTimer = setTimeout(() => {
-    _notice.set(null);
-    noticeTimer = null;
+  const ui = currentUi();
+  if (ui.noticeTimer) clearTimeout(ui.noticeTimer);
+  ui.notice.set({ message, isError });
+  ui.noticeTimer = setTimeout(() => {
+    ui.notice.set(null);
+    ui.noticeTimer = null;
   }, 4000);
 }
 
@@ -1099,7 +1174,7 @@ async function transferEntries(
       });
       if (snap.totalBytes > 0) {
         const value = Math.max(0, Math.min(1, snap.transferredBytes / snap.totalBytes));
-        Window.get("main")?.set({ progress: { value, state: "normal" } });
+        setAllWindowsProgress({ value, state: "normal" });
       }
     }
   } finally {
@@ -1426,7 +1501,7 @@ export async function compressEntries(
           snap.totalBytes > 0
             ? Math.max(0, Math.min(1, snap.processedBytes / snap.totalBytes))
             : Math.max(0, Math.min(1, snap.processedItems / snap.totalItems));
-        Window.get("main")?.set({ progress: { value, state: "normal" } });
+        setAllWindowsProgress({ value, state: "normal" });
       }
     }
   } finally {
@@ -1530,7 +1605,7 @@ export async function extractArchiveEntry(
           snap.totalBytes > 0
             ? Math.max(0, Math.min(1, snap.processedBytes / snap.totalBytes))
             : Math.max(0, Math.min(1, snap.processedItems / snap.totalItems));
-        Window.get("main")?.set({ progress: { value, state: "normal" } });
+        setAllWindowsProgress({ value, state: "normal" });
       }
     }
   } finally {

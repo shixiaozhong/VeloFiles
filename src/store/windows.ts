@@ -1,0 +1,102 @@
+// Multi-window Explorer window registry, focus tracking, and cascading placement.
+import { batch, context, signal } from "nsh";
+import { Window } from "nsh/desktop";
+import type { Point } from "nsh";
+import type { ExplorerTab } from "./tabs";
+
+export interface ExplorerWindowSpec {
+  id: string;
+  initialPath?: string;
+  selectPath?: string;
+  initialTab?: ExplorerTab;
+  isPrimary?: boolean;
+  defaultPosition?: Point | "center";
+}
+
+const _openWindows = signal<ExplorerWindowSpec[]>([{ id: "main", isPrimary: true }]);
+const _focusedWindowId = signal<string>("main");
+const _windowIdCtx = context<string | null>(null);
+
+export const WindowIdProvider = _windowIdCtx.Provider;
+
+let nextWindowSeq = 2;
+
+export const openWindows = () => _openWindows();
+export const openWindowCount = () => _openWindows().length;
+export const focusedWindowId = () => _focusedWindowId();
+
+/** Returns the current window's ID from reactive context, falling back to the most recently focused window. */
+export function currentWindowId(): string {
+  const fromCtx = _windowIdCtx();
+  if (fromCtx) return fromCtx;
+  const focused = _focusedWindowId();
+  const list = _openWindows();
+  if (list.some((w) => w.id === focused)) return focused;
+  return list[0]?.id ?? "main";
+}
+
+export function setFocusedWindowId(id: string) {
+  if (_focusedWindowId() === id) return;
+  if (_openWindows().some((w) => w.id === id)) {
+    _focusedWindowId.set(id);
+  }
+}
+
+export function focusExplorerWindow(id?: string): string {
+  const targetId = id ?? currentWindowId();
+  if (!_openWindows().some((w) => w.id === targetId)) {
+    return openExplorerWindow();
+  }
+  _focusedWindowId.set(targetId);
+  Window.get(targetId)?.focus();
+  return targetId;
+}
+
+export function openExplorerWindow(options?: {
+  initialPath?: string;
+  selectPath?: string;
+  initialTab?: ExplorerTab;
+}): string {
+  const list = _openWindows();
+  const reuseMain = list.length === 0;
+  const id = reuseMain ? "main" : `win-${nextWindowSeq++}`;
+
+  // Cascade slightly from the currently focused window when another window is already visible.
+  let defaultPosition: Point | "center" = "center";
+  if (!reuseMain) {
+    const activeRef = Window.get(currentWindowId());
+    const bounds = activeRef?.state()?.bounds;
+    if (bounds) {
+      defaultPosition = {
+        x: Math.round(bounds.origin.x + 28),
+        y: Math.round(bounds.origin.y + 28),
+      };
+    }
+  }
+
+  const spec: ExplorerWindowSpec = {
+    id,
+    initialPath: options?.initialPath,
+    selectPath: options?.selectPath,
+    initialTab: options?.initialTab,
+    isPrimary: reuseMain,
+    defaultPosition,
+  };
+
+  batch(() => {
+    _openWindows.update((cur) => [...cur, spec]);
+    _focusedWindowId.set(id);
+  });
+  return id;
+}
+
+export function removeExplorerWindow(id: string) {
+  const remaining = _openWindows().filter((w) => w.id !== id);
+  batch(() => {
+    _openWindows.set(remaining);
+    if (_focusedWindowId() === id) {
+      const next = remaining[remaining.length - 1]?.id ?? "main";
+      _focusedWindowId.set(next);
+    }
+  });
+}

@@ -138,6 +138,7 @@ interface SavedPrefs {
   floatingLauncher?: boolean;
   minimizeToTray?: boolean;
   showTrayIcon?: boolean;
+  singleWindowMode?: boolean;
   defaultOpenLocation?: DefaultOpenLocation;
   restoreTabsOnStartup?: boolean;
   fileTagsEnabled?: boolean;
@@ -193,6 +194,7 @@ const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
 const _floatingLauncher = signal(true);
 const _minimizeToTray = signal(false);
 const _showTrayIcon = signal(true);
+const _singleWindowMode = signal(false);
 const _defaultOpenLocation = signal<DefaultOpenLocation>("home");
 const _restoreTabsOnStartup = signal(true);
 const _fileTagsEnabled = signal(true);
@@ -373,6 +375,7 @@ function persistPrefs() {
     floatingLauncher: _floatingLauncher(),
     minimizeToTray: _minimizeToTray(),
     showTrayIcon: _showTrayIcon(),
+    singleWindowMode: _singleWindowMode(),
     defaultOpenLocation: _defaultOpenLocation(),
     restoreTabsOnStartup: _restoreTabsOnStartup(),
     fileTagsEnabled: _fileTagsEnabled(),
@@ -475,6 +478,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (typeof saved.showTrayIcon === "boolean") {
         _showTrayIcon.set(saved.showTrayIcon);
+      }
+      if (typeof saved.singleWindowMode === "boolean") {
+        _singleWindowMode.set(saved.singleWindowMode);
       }
       if (
         saved.defaultOpenLocation === "home" ||
@@ -644,6 +650,7 @@ export const globalHotkeyCombo = () => _globalHotkeyCombo();
 export const floatingLauncher = () => _floatingLauncher();
 export const minimizeToTray = () => _minimizeToTray();
 export const showTrayIcon = () => _showTrayIcon();
+export const singleWindowMode = () => _singleWindowMode();
 export const defaultOpenLocation = () => _defaultOpenLocation();
 export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
 export const fileTagsEnabled = () => _fileTagsEnabled();
@@ -916,6 +923,11 @@ export function setMinimizeToTray(enabled: boolean) {
 
 export function setShowTrayIcon(enabled: boolean) {
   _showTrayIcon.set(enabled);
+  persistPrefs();
+}
+
+export function setSingleWindowMode(enabled: boolean) {
+  _singleWindowMode.set(enabled);
   persistPrefs();
 }
 
