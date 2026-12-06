@@ -78,6 +78,7 @@ import {
   openCompressDialog,
   openDiskTree,
   openEntry,
+  openFileLocation,
   openInTerminal,
   openInVsCode,
   openNewFileDialog,
@@ -104,10 +105,13 @@ import {
   redoLastAction,
   refresh,
   registerDropTarget,
+  revealInFileExplorer,
+  runAsAdministrator,
   selectionScrollSeq,
   selectOnly,
   selectRange,
   setActivePane,
+  setAsDesktopWallpaper,
   setPaneGridColumnCount,
   setSearchQuery,
   setSort,
@@ -139,14 +143,24 @@ import { FileEntryIcon } from "./FileEntryIcon";
 import { HomeView } from "./HomeView";
 import { InlineRenameInput } from "./InlineRenameInput";
 import {
+  isAdminRunnableExt,
+  isShortcutExt,
+  isWallpaperImageExt,
+  MoreOptionsSubmenu,
+  PinnedShellMenuItems,
+  ShellContextMenuHost,
+  type ShellMenuController,
+} from "./ShellContextMenu";
+import {
   Badge,
   Button,
-  ContextMenu,
   EmptyState,
   Icon,
   IconButton,
   Input,
   MenuItem,
+  MenuQuickAction,
+  MenuQuickBar,
   MenuSeparator,
   MenuSub,
   MOTION_CLASSES,
@@ -211,7 +225,11 @@ function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) {
   }
 }
 
-function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) {
+function EntryContextMenuItems(props: {
+  pane: PaneId;
+  entry: () => FileEntry;
+  shell: ShellMenuController;
+}) {
   const isCut = () => {
     const clip = clipboard();
     return clip?.mode === "cut" && clip.paths.includes(props.entry().path);
@@ -233,8 +251,56 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
     const n = multiPaths().length;
     return n > 1 ? ` (${n} items)` : "";
   };
+  const singleFile = () => !props.entry().isDir && multiPaths().length === 1;
   return (
     <>
+      {/* Windows 11 / Files-style compact top quick-action icon bar */}
+      <MenuQuickBar>
+        <MenuQuickAction
+          label={isCut() ? "Cut (in clipboard)" : `Cut${countSuffix()}`}
+          icon="scissors"
+          shortcut="Ctrl+X"
+          active={isCut()}
+          onSelect={() => cutSelected(multiPaths())}
+        />
+        <MenuQuickAction
+          label={`Copy${countSuffix()}`}
+          icon="copy"
+          shortcut="Ctrl+C"
+          onSelect={() => copySelected(multiPaths())}
+        />
+        <MenuQuickAction
+          label="Paste here"
+          icon="clipboard-paste"
+          shortcut="Ctrl+V"
+          disabled={!hasPasteableFiles()}
+          onSelect={() => void pasteHere(props.pane)}
+        />
+        <MenuQuickAction
+          label={multiEntries().length > 1 ? `Batch rename…${countSuffix()}` : "Rename"}
+          icon="pencil"
+          shortcut="F2"
+          onSelect={() =>
+            multiEntries().length > 1
+              ? openBatchRenameDialog(multiEntries())
+              : openRenameDialog(props.entry(), props.pane)
+          }
+        />
+        <MenuQuickAction
+          label={`Copy path${countSuffix()}`}
+          icon="link-2"
+          shortcut="Ctrl+Shift+C"
+          onSelect={() => void copyPathsToClipboard(multiPaths())}
+        />
+        <MenuQuickAction
+          label={`Move to Recycle Bin…${countSuffix()}`}
+          icon="trash-2"
+          shortcut="Del"
+          destructive
+          onSelect={() => void confirmDelete(multiEntries(), false)}
+        />
+      </MenuQuickBar>
+      <MenuSeparator />
       <If
         when={!props.entry().isDir && isBrowsableArchivePath(props.entry().path)}
         else={
@@ -276,6 +342,27 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
           onSelect={() => openQuickLook(props.entry())}
         />
       </If>
+      <If when={singleFile() && isShortcutExt(props.entry().extension)}>
+        <MenuItem
+          label="Open file location"
+          icon="folder-symlink"
+          onSelect={() => openFileLocation(props.entry().path, props.pane)}
+        />
+      </If>
+      <If when={singleFile() && isAdminRunnableExt(props.entry().extension)}>
+        <MenuItem
+          label="Run as administrator"
+          icon="shield"
+          onSelect={() => runAsAdministrator(props.entry().path)}
+        />
+      </If>
+      <If when={singleFile() && isWallpaperImageExt(props.entry().extension)}>
+        <MenuItem
+          label="Set as desktop background"
+          icon="image"
+          onSelect={() => setAsDesktopWallpaper(props.entry().path)}
+        />
+      </If>
       <MenuSeparator />
       <MenuItem
         label="Open in Terminal"
@@ -288,10 +375,9 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         onSelect={() => openInVsCode(props.entry().path)}
       />
       <MenuItem
-        label={`Copy path${countSuffix()}`}
-        icon="copy"
-        shortcut="Ctrl+Shift+C"
-        onSelect={() => void copyPathsToClipboard(multiPaths())}
+        label="Reveal in File Explorer"
+        icon="external-link"
+        onSelect={() => revealInFileExplorer(props.entry().path)}
       />
       <If when={fileTagsEnabled()}>
         <MenuSub label={`Tags${countSuffix()}`} icon="tag">
@@ -340,26 +426,6 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
           />
         </If>
       </If>
-      <MenuSeparator />
-      <MenuItem
-        label={isCut() ? "Cut (in clipboard)" : `Cut${countSuffix()}`}
-        icon="scissors"
-        shortcut="Ctrl+X"
-        onSelect={() => cutSelected(multiPaths())}
-      />
-      <MenuItem
-        label={`Copy${countSuffix()}`}
-        icon="copy"
-        shortcut="Ctrl+C"
-        onSelect={() => copySelected(multiPaths())}
-      />
-      <MenuItem
-        label="Paste here"
-        icon="clipboard-paste"
-        shortcut="Ctrl+V"
-        disabled={!hasPasteableFiles()}
-        onSelect={() => void pasteHere(props.pane)}
-      />
       <If when={dualPaneEnabled()}>
         <MenuSeparator />
         <MenuItem
@@ -396,24 +462,6 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
           onSelect={() => void extractArchiveEntry(props.entry(), false, props.pane)}
         />
       </If>
-      <MenuSeparator />
-      <MenuItem
-        label={multiEntries().length > 1 ? `Batch rename…${countSuffix()}` : "Rename"}
-        icon="pencil"
-        shortcut="F2"
-        onSelect={() =>
-          multiEntries().length > 1
-            ? openBatchRenameDialog(multiEntries())
-            : openRenameDialog(props.entry(), props.pane)
-        }
-      />
-      <MenuItem
-        label={`Move to Recycle Bin…${countSuffix()}`}
-        icon="trash-2"
-        shortcut="Del"
-        destructive
-        onSelect={() => void confirmDelete(multiEntries(), false)}
-      />
       <MenuItem
         label={`Delete permanently…${countSuffix()}`}
         icon="trash-2"
@@ -421,7 +469,9 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
         destructive
         onSelect={() => void confirmDelete(multiEntries(), true)}
       />
+      <PinnedShellMenuItems shell={props.shell} />
       <MenuSeparator />
+      <MoreOptionsSubmenu shell={props.shell} />
       <MenuItem
         label="Properties"
         icon="info"
@@ -432,10 +482,46 @@ function EntryContextMenuItems(props: { pane: PaneId; entry: () => FileEntry }) 
   );
 }
 
-function FolderBlankContextMenuItems(props: { pane: PaneId }) {
+function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuController }) {
   const folderPath = () => paneState(props.pane).path;
   return (
     <>
+      <MenuQuickBar>
+        <MenuQuickAction
+          label="Paste here"
+          icon="clipboard-paste"
+          shortcut="Ctrl+V"
+          disabled={!hasPasteableFiles()}
+          onSelect={() => void pasteHere(props.pane)}
+        />
+        <MenuQuickAction
+          label={canUndo() ? `Undo ${undoLabel()}` : "Undo"}
+          icon="undo-2"
+          shortcut="Ctrl+Z"
+          disabled={!canUndo()}
+          onSelect={() => undoLastAction()}
+        />
+        <MenuQuickAction
+          label={canRedo() ? `Redo ${redoLabel()}` : "Redo"}
+          icon="redo-2"
+          shortcut="Ctrl+Y"
+          disabled={!canRedo()}
+          onSelect={() => redoLastAction()}
+        />
+        <MenuQuickAction
+          label="Copy folder path"
+          icon="link-2"
+          shortcut="Ctrl+Shift+C"
+          onSelect={() => void copyPathsToClipboard([folderPath()])}
+        />
+        <MenuQuickAction
+          label="Refresh"
+          icon="refresh-cw"
+          shortcut="F5"
+          onSelect={refresh}
+        />
+      </MenuQuickBar>
+      <MenuSeparator />
       <MenuItem
         label="New folder…"
         icon="folder-plus"
@@ -455,28 +541,6 @@ function FolderBlankContextMenuItems(props: { pane: PaneId }) {
       />
       <MenuSeparator />
       <MenuItem
-        label="Paste here"
-        icon="clipboard-paste"
-        shortcut="Ctrl+V"
-        disabled={!hasPasteableFiles()}
-        onSelect={() => void pasteHere(props.pane)}
-      />
-      <MenuItem
-        label={canUndo() ? `Undo ${undoLabel()}` : "Undo"}
-        icon="undo-2"
-        shortcut="Ctrl+Z"
-        disabled={!canUndo()}
-        onSelect={() => undoLastAction()}
-      />
-      <MenuItem
-        label={canRedo() ? `Redo ${redoLabel()}` : "Redo"}
-        icon="redo-2"
-        shortcut="Ctrl+Y"
-        disabled={!canRedo()}
-        onSelect={() => redoLastAction()}
-      />
-      <MenuSeparator />
-      <MenuItem
         label="Open in Terminal"
         icon="terminal"
         onSelect={() => openInTerminal(folderPath())}
@@ -487,10 +551,9 @@ function FolderBlankContextMenuItems(props: { pane: PaneId }) {
         onSelect={() => openInVsCode(folderPath())}
       />
       <MenuItem
-        label="Copy folder path"
-        icon="copy"
-        shortcut="Ctrl+Shift+C"
-        onSelect={() => void copyPathsToClipboard([folderPath()])}
+        label="Reveal in File Explorer"
+        icon="external-link"
+        onSelect={() => revealInFileExplorer(folderPath())}
       />
       <MenuItem
         label="Calculate all folder sizes"
@@ -504,8 +567,9 @@ function FolderBlankContextMenuItems(props: { pane: PaneId }) {
           onSelect={() => openDiskTree(folderPath())}
         />
       </If>
+      <PinnedShellMenuItems shell={props.shell} />
       <MenuSeparator />
-      <MenuItem label="Refresh" icon="refresh-cw" shortcut="F5" onSelect={refresh} />
+      <MoreOptionsSubmenu shell={props.shell} />
     </>
   );
 }
@@ -1319,12 +1383,35 @@ export function FileListView(props: { pane?: PaneId }) {
     startFileDrag(dragPaths, entry.name, pane(), pageX, pageY, copyMode);
   };
 
+  const entryMenuPaths = (entry: FileEntry) => {
+    const selected = state().selectedPaths;
+    if (selected.length > 1 && selected.includes(entry.path)) {
+      return selected;
+    }
+    return [entry.path];
+  };
+
+  const ensureEntrySelectedForMenu = (entry: FileEntry) => {
+    setActivePane(pane());
+    if (!state().selectedPaths.includes(entry.path)) {
+      selectOnly(entry.path, pane());
+    }
+  };
+
   return (
-    <ContextMenu
+    <ShellContextMenuHost
+      pane={pane()}
       disabled={!canAcceptPaneDrop() && !isArchiveView(state().path)}
       class="flex-1 min-w-0"
-      trigger={
+      getTarget={() =>
+        !isArchiveView(state().path) && !isNonDirectoryPath(state().path)
+          ? { paths: [state().path], background: true }
+          : null
+      }
+      onBeforeOpen={() => setActivePane(pane())}
+      trigger={(onContextMenu) => (
         <View
+          onContextMenu={onContextMenu}
           ref={(r) => {
             paneFocusRef = r;
             registerDropTarget({
@@ -1442,10 +1529,22 @@ export function FileListView(props: { pane?: PaneId }) {
                                         const renaming = () => isInlineRenaming(pane(), entry().path);
                                         return (
                                         <View class="flex-1 min-w-0 overflow-hidden">
-                                          <ContextMenu
+                                          <ShellContextMenuHost
+                                            pane={pane()}
                                             class="w-full min-w-0 overflow-hidden"
-                                            trigger={
+                                            getTarget={() =>
+                                              !isArchiveView(state().path)
+                                                ? {
+                                                    paths: entryMenuPaths(entry()),
+                                                    background: false,
+                                                  }
+                                                : null
+                                            }
+                                            onBeforeOpen={() => ensureEntrySelectedForMenu(entry())}
+                                            renameEntry={() => entry()}
+                                            trigger={(onContextMenu) => (
                                               <View
+                                                onContextMenu={onContextMenu}
                                                 ref={(r) =>
                                                   registerDropTarget({
                                                     id: dropSlotId,
@@ -1551,15 +1650,26 @@ export function FileListView(props: { pane?: PaneId }) {
                                                   </View>
                                                 </If>
                                               </View>
-                                            }
+                                            )}
                                           >
-                                            <If
-                                              when={isArchiveView(state().path)}
-                                              else={<EntryContextMenuItems pane={pane()} entry={entry} />}
-                                            >
-                                              <ArchiveEntryContextMenuItems pane={pane()} entry={entry} />
-                                            </If>
-                                          </ContextMenu>
+                                            {(shell) => (
+                                              <If
+                                                when={isArchiveView(state().path)}
+                                                else={
+                                                  <EntryContextMenuItems
+                                                    pane={pane()}
+                                                    entry={entry}
+                                                    shell={shell}
+                                                  />
+                                                }
+                                              >
+                                                <ArchiveEntryContextMenuItems
+                                                  pane={pane()}
+                                                  entry={entry}
+                                                />
+                                              </If>
+                                            )}
+                                          </ShellContextMenuHost>
                                         </View>
                                         );
                                       }}
@@ -1634,9 +1744,18 @@ export function FileListView(props: { pane?: PaneId }) {
                                   const dragged = () => isPathBeingDragged(entry().path);
                                   const renaming = () => isInlineRenaming(pane(), entry().path);
                                   return (
-                                  <ContextMenu
-                                    trigger={
+                                  <ShellContextMenuHost
+                                    pane={pane()}
+                                    getTarget={() =>
+                                      !isArchiveView(state().path)
+                                        ? { paths: entryMenuPaths(entry()), background: false }
+                                        : null
+                                    }
+                                    onBeforeOpen={() => ensureEntrySelectedForMenu(entry())}
+                                    renameEntry={() => entry()}
+                                    trigger={(onContextMenu) => (
                                       <View
+                                        onContextMenu={onContextMenu}
                                         ref={(r) =>
                                           registerDropTarget({
                                             id: dropSlotId,
@@ -1727,15 +1846,26 @@ export function FileListView(props: { pane?: PaneId }) {
                                             : formatBytes(entry().size)}
                                         </Text>
                                       </View>
-                                    }
+                                    )}
                                   >
-                                    <If
-                                      when={isArchiveView(state().path)}
-                                      else={<EntryContextMenuItems pane={pane()} entry={entry} />}
-                                    >
-                                      <ArchiveEntryContextMenuItems pane={pane()} entry={entry} />
-                                    </If>
-                                  </ContextMenu>
+                                    {(shell) => (
+                                      <If
+                                        when={isArchiveView(state().path)}
+                                        else={
+                                          <EntryContextMenuItems
+                                            pane={pane()}
+                                            entry={entry}
+                                            shell={shell}
+                                          />
+                                        }
+                                      >
+                                        <ArchiveEntryContextMenuItems
+                                          pane={pane()}
+                                          entry={entry}
+                                        />
+                                      </If>
+                                    )}
+                                  </ShellContextMenuHost>
                                   );
                                 }}
                               </If>
@@ -1863,14 +1993,16 @@ export function FileListView(props: { pane?: PaneId }) {
         </View>
       </If>
         </View>
-      }
+      )}
     >
-      <If
-        when={isArchiveView(state().path)}
-        else={<FolderBlankContextMenuItems pane={pane()} />}
-      >
-        <ArchiveBlankContextMenuItems pane={pane()} />
-      </If>
-    </ContextMenu>
+      {(shell) => (
+        <If
+          when={isArchiveView(state().path)}
+          else={<FolderBlankContextMenuItems pane={pane()} shell={shell} />}
+        >
+          <ArchiveBlankContextMenuItems pane={pane()} />
+        </If>
+      )}
+    </ShellContextMenuHost>
   );
 }

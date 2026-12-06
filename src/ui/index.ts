@@ -4,7 +4,16 @@ export { Dialog } from "./Dialog";
 export { Icon } from "./Icon";
 export type { IconName, IconTone } from "./Icon";
 export { Field, Input } from "./Input";
-export { ContextMenu, Menu, MenuItem, MenuSeparator, MenuSub } from "./Menu";
+export {
+  ContextMenu,
+  Menu,
+  MenuItem,
+  MenuPinnableRow,
+  MenuQuickAction,
+  MenuQuickBar,
+  MenuSeparator,
+  MenuSub,
+} from "./Menu";
 export { MOTION, MOTION_CLASSES } from "./motion";
 export { Badge, EmptyState, ProgressBar, Separator } from "./Primitives";
 export { ToggleGroup, ToggleIcon } from "./Toggle";

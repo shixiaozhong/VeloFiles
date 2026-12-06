@@ -3,15 +3,19 @@
 //! Exports [`OsShell`] to TSX for Recycle Bin / Trash, mounted drives & capacity,
 //! native Windows shell file icons, and launching files with default system apps.
 
+mod context_menu;
 mod drives;
 mod icons;
 mod open;
+mod packaged_verbs;
 mod quick_access;
 mod sort;
+mod sta;
 mod trash;
 
 use nsh_core::prelude::*;
 
+pub use context_menu::ShellMenuResult;
 pub use drives::DriveInfo;
 pub use quick_access::PinnedFolder;
 pub use trash::TrashItem;
@@ -84,6 +88,66 @@ impl OsShell {
     /// Opens a file or folder in Visual Studio Code.
     pub fn open_in_vs_code(path: String) -> Result<(), String> {
         open::open_in_vscode(&path)
+    }
+
+    /// Resolves a `.lnk` shortcut or filesystem symlink to its target path, or `null` if not a link.
+    pub fn resolve_shortcut_target(path: String) -> Option<String> {
+        open::resolve_shortcut_target(&path)
+    }
+
+    /// Runs an executable or script with elevated administrator privileges.
+    pub fn run_as_administrator(path: String) -> Result<(), String> {
+        open::run_as_administrator(&path)
+    }
+
+    /// Sets the desktop wallpaper to the specified image file.
+    pub fn set_desktop_wallpaper(path: String) -> Result<(), String> {
+        open::set_desktop_wallpaper(&path)
+    }
+
+    /// Reveals and selects `path` in the OS native file manager (Windows File Explorer).
+    pub fn reveal_in_file_explorer(path: String) -> Result<(), String> {
+        open::reveal_in_file_explorer(&path)
+    }
+
+    /// Asynchronously queries third-party Windows Shell context menu extensions (`IContextMenu` + Win11 `IExplorerCommand`)
+    /// on a blocking worker + dedicated STA thread so the UI thread never stalls.
+    pub async fn query_shell_menu(
+        paths: Vec<String>,
+        background: bool,
+        extended: bool,
+    ) -> Result<ShellMenuResult, String> {
+        blocking(move || context_menu::query_shell_menu(paths, background, extended))
+            .await
+            .map_err(|e| format!("Shell menu query task failed: {e}"))?
+    }
+
+    /// Executes a shell context menu item from a live `query_shell_menu` session off the UI thread.
+    pub async fn invoke_shell_menu_item(
+        session_id: f64,
+        item_id: u32,
+        x: i32,
+        y: i32,
+    ) -> Result<String, String> {
+        blocking(move || context_menu::invoke_shell_menu_item(session_id, item_id, x, y))
+            .await
+            .map_err(|e| format!("Shell menu invoke task failed: {e}"))?
+    }
+
+    /// Releases a live shell context menu session when the menu is dismissed.
+    pub fn release_shell_menu(session_id: f64) {
+        context_menu::release_shell_menu(session_id);
+    }
+
+    /// Shows the native Win32 classic context menu (`TrackPopupMenuEx`) at the current cursor position off the UI thread.
+    pub async fn show_native_context_menu(
+        paths: Vec<String>,
+        background: bool,
+        extended: bool,
+    ) -> Result<String, String> {
+        blocking(move || context_menu::show_native_context_menu(paths, background, extended))
+            .await
+            .map_err(|e| format!("Native context menu task failed: {e}"))?
     }
 
     /// Reads pinned filesystem folders from Windows File Explorer's Quick Access namespace.

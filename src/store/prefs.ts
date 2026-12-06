@@ -42,6 +42,11 @@ export interface FavoriteFolder {
   label: string;
 }
 
+export interface PinnedShellVerb {
+  key: string;
+  label: string;
+}
+
 export type ShortcutZone = "grid" | "favorites";
 
 export interface FolderLayoutPref {
@@ -87,6 +92,7 @@ interface SavedPrefs {
   diskTreeApparentSize?: boolean;
   diskTreeDepth?: number;
   diskTreeWorkerPreset?: DiskTreeWorkerPreset;
+  pinnedShellVerbs?: PinnedShellVerb[];
 }
 
 function defaultQuickGrid(): FavoriteFolder[] {
@@ -132,6 +138,7 @@ const _diskTreeShowHidden = signal(true);
 const _diskTreeApparentSize = signal(false);
 const _diskTreeDepth = signal(2);
 const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
+const _pinnedShellVerbs = signal<PinnedShellVerb[]>([]);
 
 function normalizeFavPath(path: string): string {
   return path.replace(/[\\/]+$/, "").toLowerCase();
@@ -292,6 +299,7 @@ function persistPrefs() {
     diskTreeApparentSize: _diskTreeApparentSize(),
     diskTreeDepth: _diskTreeDepth(),
     diskTreeWorkerPreset: _diskTreeWorkerPreset(),
+    pinnedShellVerbs: _pinnedShellVerbs(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -409,6 +417,16 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
         saved.diskTreeWorkerPreset === "max"
       ) {
         _diskTreeWorkerPreset.set(saved.diskTreeWorkerPreset);
+      }
+      if (Array.isArray(saved.pinnedShellVerbs)) {
+        const cleanVerbs = saved.pinnedShellVerbs.filter(
+          (v): v is PinnedShellVerb =>
+            typeof v?.key === "string" &&
+            v.key.length > 0 &&
+            typeof v?.label === "string" &&
+            v.label.length > 0,
+        );
+        _pinnedShellVerbs.set(cleanVerbs);
       }
     });
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
@@ -747,5 +765,23 @@ export function setDiskTreeDepth(depth: number) {
 
 export function setDiskTreeWorkerPreset(preset: DiskTreeWorkerPreset) {
   _diskTreeWorkerPreset.set(preset);
+  persistPrefs();
+}
+
+export const pinnedShellVerbs = () => _pinnedShellVerbs();
+
+export function isShellVerbPinned(key: string): boolean {
+  if (!key) return false;
+  return _pinnedShellVerbs().some((v) => v.key === key);
+}
+
+export function togglePinnedShellVerb(key: string, label: string) {
+  if (!key) return;
+  _pinnedShellVerbs.update((list) => {
+    if (list.some((v) => v.key === key)) {
+      return list.filter((v) => v.key !== key);
+    }
+    return [...list, { key, label }];
+  });
   persistPrefs();
 }

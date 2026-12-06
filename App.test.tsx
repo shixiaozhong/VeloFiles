@@ -2137,3 +2137,55 @@ test("drags a top tab onto another tab or workspace half to split into Dual Pane
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("context menu shows quick-action bar, type-specific actions, and More options shell extensions", async () => {
+  const root = FileSystem.createDir(
+    FileSystem.currentDir() + "\\.nsh",
+    "ctx-menu-test-" + Date.now(),
+  );
+  try {
+    const imgPath = FileSystem.createFile(root, "wallpaper.png");
+    FileSystem.createFile(root, "script.bat");
+    FileSystem.createFile(root, "shortcut.lnk");
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:wallpaper.png");
+
+    // 1. Image file context menu: top quick-action icon bar + Set as desktop background + More options
+    await app.rightClick("label:wallpaper.png");
+    await app.waitFor("label:Cut");
+    await app.waitFor("label:Copy");
+    await app.waitFor("label:Rename");
+    await app.waitFor("label:Copy path");
+    await app.waitFor("label:Move to Recycle Bin…");
+    await app.waitFor("label:Set as desktop background");
+    await app.waitFor("label:Reveal in File Explorer");
+    await app.waitFor("More options");
+    await app.keyboard.press("Escape");
+    await app.waitFor("label:Set as desktop background", { state: "gone" });
+
+    // 2. Batch script context menu: Run as administrator
+    await app.rightClick("label:script.bat");
+    await app.waitFor("label:Run as administrator");
+    await app.keyboard.press("Escape");
+    await app.waitFor("label:Run as administrator", { state: "gone" });
+
+    // 3. Shortcut file context menu: Open file location
+    await app.rightClick("label:shortcut.lnk");
+    await app.waitFor("label:Open file location");
+    await app.keyboard.press("Escape");
+    await app.waitFor("label:Open file location", { state: "gone" });
+
+    // 4. Native shell menu query & release round-trip through OsShell STA thread
+    const shellMenu = await OsShell.queryShellMenu([imgPath], false, false);
+    expect(shellMenu.sessionId).toBeGreaterThan(0);
+    const items = JSON.parse(shellMenu.itemsJson) as unknown[];
+    expect(Array.isArray(items)).toBe(true);
+    OsShell.releaseShellMenu(shellMenu.sessionId);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});

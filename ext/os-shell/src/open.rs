@@ -173,3 +173,183 @@ pub fn open_in_vscode(path: &str) -> Result<(), String> {
         Ok(())
     }
 }
+
+#[cfg(windows)]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Resolves a Windows `.lnk` shortcut or filesystem symlink/junction to its real target path.
+pub fn resolve_shortcut_target(path: &str) -> Option<String> {
+    let p = Path::new(path);
+    // 1. Filesystem symlink / junction
+    if let Ok(target) = std::fs::read_link(p) {
+        let resolved = if target.is_absolute() {
+            target
+        } else if let Some(parent) = p.parent() {
+            parent.join(target)
+        } else {
+            target
+        };
+        let s = resolved.to_string_lossy().into_owned();
+        let cleaned = s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned();
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+
+    // 2. Windows `.lnk` Shell Link
+    #[cfg(windows)]
+    {
+        if !p
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        {
+            return None;
+        }
+        let path_owned = path.replace('/', "\\");
+        crate::sta::call(std::time::Duration::from_secs(3), move |_owner| {
+            use windows::Win32::System::Com::{
+                CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
+            };
+            use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+            use windows::core::{Interface, PCWSTR};
+
+            unsafe {
+                let link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+                let persist: IPersistFile = link.cast().ok()?;
+                let w = wide(&path_owned);
+                persist.Load(PCWSTR(w.as_ptr()), STGM_READ).ok()?;
+                let mut buf = [0u16; 1024];
+                link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+                let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
+                let out = String::from_utf16_lossy(&buf[..end]).trim().to_owned();
+                if out.is_empty() { None } else { Some(out) }
+            }
+        })
+        .flatten()
+    }
+
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Launches an executable or script with elevated privileges (`runas` verb on Windows).
+pub fn run_as_administrator(path: &str) -> Result<(), String> {
+    if !Path::new(path).exists() {
+        return Err(format!("“{path}” does not exist."));
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::PCWSTR;
+
+        let norm = path.replace('/', "\\");
+        let verb = wide("runas");
+        let file = wide(&norm);
+        let dir = Path::new(&norm)
+            .parent()
+            .map(|p| wide(&p.to_string_lossy()));
+
+        let mut sei = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpDirectory: dir
+                .as_ref()
+                .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut sei) }
+            .map_err(|e| format!("Could not run “{path}” as administrator: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Run as administrator is only supported on Windows.".to_owned())
+    }
+}
+
+/// Sets the desktop wallpaper to the image at `path`.
+pub fn set_desktop_wallpaper(path: &str) -> Result<(), String> {
+    if !Path::new(path).is_file() {
+        return Err(format!("Image “{path}” does not exist."));
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
+        };
+
+        let norm = path.replace('/', "\\");
+        let mut w = wide(&norm);
+        unsafe {
+            SystemParametersInfoW(
+                SPI_SETDESKWALLPAPER,
+                0,
+                Some(w.as_mut_ptr() as *mut _),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            )
+        }
+        .map_err(|e| format!("Could not set desktop background: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Setting desktop background is only supported on Windows.".to_owned())
+    }
+}
+
+/// Opens the system file manager (Windows File Explorer) with `path` revealed/selected.
+pub fn reveal_in_file_explorer(path: &str) -> Result<(), String> {
+    if !Path::new(path).exists() {
+        return Err(format!("“{path}” does not exist."));
+    }
+    #[cfg(windows)]
+    {
+        let norm = path.replace('/', "\\");
+        let sta_ok = crate::sta::call(std::time::Duration::from_secs(3), move |_owner| {
+            use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+            use windows::core::PCWSTR;
+
+            let w = wide(&norm);
+            unsafe {
+                let pidl = ILCreateFromPathW(PCWSTR(w.as_ptr()));
+                if pidl.is_null() {
+                    return Err("ILCreateFromPathW returned null".to_owned());
+                }
+                let res = SHOpenFolderAndSelectItems(pidl, None, 0);
+                ILFree(Some(pidl));
+                res.map_err(|e| format!("SHOpenFolderAndSelectItems failed: {e}"))
+            }
+        });
+        match sta_ok {
+            Some(Ok(())) => Ok(()),
+            _ => {
+                Command::new("explorer.exe")
+                    .arg(format!("/select,{}", path.replace('/', "\\")))
+                    .spawn()
+                    .map_err(|e| format!("Could not reveal “{path}” in File Explorer: {e}"))?;
+                Ok(())
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .args(["-R", path])
+            .spawn()
+            .map_err(|e| format!("Could not reveal “{path}” in Finder: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = resolve_target_dir(path)?;
+        open_external(&dir.to_string_lossy())
+    }
+}

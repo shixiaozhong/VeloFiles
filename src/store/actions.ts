@@ -44,6 +44,7 @@ import {
   selectedEntries,
   selectedPaths,
   selectOnly,
+  setActivePane,
   updatePane,
   visibleEntries,
   type PaneId,
@@ -224,7 +225,7 @@ function endBackgroundTask(failed: boolean) {
 }
 
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-function showNotice(message: string, isError = false) {
+export function showNotice(message: string, isError = false) {
   if (noticeTimer) clearTimeout(noticeTimer);
   _notice.set({ message, isError });
   noticeTimer = setTimeout(() => {
@@ -277,6 +278,56 @@ export function openInVsCode(targetPath?: string) {
   if (!path || isNonDirectoryPath(path)) return;
   try {
     OsShell.openInVsCode(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function openFileLocation(shortcutPath: string, targetPane?: PaneId) {
+  if (!shortcutPath || isNonDirectoryPath(shortcutPath)) return;
+  try {
+    const resolved = OsShell.resolveShortcutTarget(shortcutPath);
+    if (!resolved) {
+      showNotice("Could not resolve shortcut target.", true);
+      return;
+    }
+    const parent = FileSystem.parentDir(resolved);
+    if (!parent) {
+      navigate(resolved, targetPane ?? activePane());
+      return;
+    }
+    if (targetPane) {
+      setActivePane(targetPane);
+    }
+    navigateAndSelect(parent, resolved);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function runAsAdministrator(path: string) {
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.runAsAdministrator(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function setAsDesktopWallpaper(path: string) {
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.setDesktopWallpaper(path);
+    showNotice(`Set “${folderTitleFromPath(path)}” as desktop background`);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function revealInFileExplorer(path: string) {
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.revealInFileExplorer(path);
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
   }

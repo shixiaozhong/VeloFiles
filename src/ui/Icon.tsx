@@ -47,6 +47,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  FolderSymlink,
   GitBranch,
   HardDrive,
   House,
@@ -54,6 +55,7 @@ import {
   Info,
   Keyboard,
   LayoutGrid,
+  Link2,
   List,
   Monitor,
   Moon,
@@ -159,6 +161,8 @@ export type IconName =
   | "corner-down-left"
   | "app-window"
   | "folder-open"
+  | "folder-symlink"
+  | "link-2"
   | "keyboard"
   | "star"
   | "undo-2"
@@ -258,6 +262,8 @@ const ICONS: Record<IconName, string> = {
   "corner-down-left": CornerDownLeft,
   "app-window": AppWindow,
   "folder-open": FolderOpen,
+  "folder-symlink": FolderSymlink,
+  "link-2": Link2,
   keyboard: Keyboard,
   star: Star,
   "undo-2": Undo2,

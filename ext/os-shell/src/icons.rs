@@ -80,7 +80,7 @@ pub fn encode_rgba_to_png_data_uri(width: u32, height: u32, rgba: &[u8]) -> Stri
     format!("data:image/png;base64,{}", base64_encode(&png))
 }
 
-fn base64_encode(input: &[u8]) -> String {
+pub fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut i = 0;
@@ -136,8 +136,6 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
     const SHGFI_USEFILEATTRIBUTES: u32 = 0x0000_0010;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
-    const DIB_RGB_COLORS: u32 = 0;
-    const BI_RGB: u32 = 0;
 
     #[repr(C)]
     struct ShFileInfoW {
@@ -146,41 +144,6 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
         dw_attributes: u32,
         sz_display_name: [u16; 260],
         sz_type_name: [u16; 80],
-    }
-
-    #[repr(C)]
-    struct IconInfo {
-        f_icon: i32,
-        x_hotspot: u32,
-        y_hotspot: u32,
-        hbm_mask: *mut std::ffi::c_void,
-        hbm_color: *mut std::ffi::c_void,
-    }
-
-    #[repr(C)]
-    struct Bitmap {
-        bm_type: i32,
-        bm_width: i32,
-        bm_height: i32,
-        bm_width_bytes: i32,
-        bm_planes: u16,
-        bm_bits_pixel: u16,
-        bm_bits: *mut std::ffi::c_void,
-    }
-
-    #[repr(C)]
-    struct BitmapInfoHeader {
-        bi_size: u32,
-        bi_width: i32,
-        bi_height: i32,
-        bi_planes: u16,
-        bi_bit_count: u16,
-        bi_compression: u32,
-        bi_size_image: u32,
-        bi_x_pels_per_meter: i32,
-        bi_y_pels_per_meter: i32,
-        bi_clr_used: u32,
-        bi_clr_important: u32,
     }
 
     #[link(name = "ole32")]
@@ -201,25 +164,7 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn GetIconInfo(h_icon: *mut std::ffi::c_void, p_icon_info: *mut IconInfo) -> i32;
         fn DestroyIcon(h_icon: *mut std::ffi::c_void) -> i32;
-        fn GetDC(h_wnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-        fn ReleaseDC(h_wnd: *mut std::ffi::c_void, h_dc: *mut std::ffi::c_void) -> i32;
-    }
-
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn GetObjectW(h: *mut std::ffi::c_void, c: i32, pv: *mut std::ffi::c_void) -> i32;
-        fn GetDIBits(
-            hdc: *mut std::ffi::c_void,
-            hbm: *mut std::ffi::c_void,
-            start: u32,
-            c_lines: u32,
-            lpv_bits: *mut u8,
-            lpbmi: *mut BitmapInfoHeader,
-            usage: u32,
-        ) -> i32;
-        fn DeleteObject(ho: *mut std::ffi::c_void) -> i32;
     }
 
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
@@ -269,9 +214,79 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
         return None;
     }
 
-    let mut info: IconInfo = unsafe { std::mem::zeroed() };
-    let got_info = unsafe { GetIconInfo(sfi.h_icon, &mut info) };
+    let uri = hicon_to_png_data_uri(sfi.h_icon);
     unsafe { DestroyIcon(sfi.h_icon) };
+    uri
+}
+
+/// Converts a Win32 `HICON` handle to a `data:image/png;base64,...` URI without destroying `h_icon`.
+#[cfg(windows)]
+pub fn hicon_to_png_data_uri(h_icon: *mut std::ffi::c_void) -> Option<String> {
+    if h_icon.is_null() {
+        return None;
+    }
+    const DIB_RGB_COLORS: u32 = 0;
+    const BI_RGB: u32 = 0;
+
+    #[repr(C)]
+    struct IconInfo {
+        f_icon: i32,
+        x_hotspot: u32,
+        y_hotspot: u32,
+        hbm_mask: *mut std::ffi::c_void,
+        hbm_color: *mut std::ffi::c_void,
+    }
+
+    #[repr(C)]
+    struct Bitmap {
+        bm_type: i32,
+        bm_width: i32,
+        bm_height: i32,
+        bm_width_bytes: i32,
+        bm_planes: u16,
+        bm_bits_pixel: u16,
+        bm_bits: *mut std::ffi::c_void,
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetIconInfo(h_icon: *mut std::ffi::c_void, p_icon_info: *mut IconInfo) -> i32;
+        fn GetDC(h_wnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn ReleaseDC(h_wnd: *mut std::ffi::c_void, h_dc: *mut std::ffi::c_void) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetObjectW(h: *mut std::ffi::c_void, c: i32, pv: *mut std::ffi::c_void) -> i32;
+        fn GetDIBits(
+            hdc: *mut std::ffi::c_void,
+            hbm: *mut std::ffi::c_void,
+            start: u32,
+            c_lines: u32,
+            lpv_bits: *mut u8,
+            lpbmi: *mut BitmapInfoHeader,
+            usage: u32,
+        ) -> i32;
+        fn DeleteObject(ho: *mut std::ffi::c_void) -> i32;
+    }
+
+    let mut info: IconInfo = unsafe { std::mem::zeroed() };
+    let got_info = unsafe { GetIconInfo(h_icon, &mut info) };
     if got_info == 0 || info.hbm_color.is_null() {
         if !info.hbm_color.is_null() {
             unsafe { DeleteObject(info.hbm_color) };

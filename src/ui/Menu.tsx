@@ -1,12 +1,14 @@
 import type { JSX } from "nsh";
-import { Text, View } from "nsh";
+import { Image, Text, View } from "nsh";
 import {
+  Button as BaseButton,
   ContextMenu as BaseContextMenu,
   Menu as BaseMenu,
   MenuItem as BaseMenuItem,
   MenuSeparator as BaseMenuSeparator,
   Submenu as BaseSubmenu,
 } from "nsh/base";
+import { TooltipBubble } from "./Button";
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { MOTION_CLASSES } from "./motion";
 
@@ -38,6 +40,7 @@ export function Menu(props: {
 
 export function ContextMenu(props: {
   trigger: JSX.Element;
+  open?: boolean;
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
   class?: string;
@@ -45,6 +48,7 @@ export function ContextMenu(props: {
 }) {
   return (
     <BaseContextMenu
+      open={props.open}
       disabled={props.disabled}
       onOpenChange={(e) => props.onOpenChange?.(e.open)}
       offset={4}
@@ -60,14 +64,54 @@ export function ContextMenu(props: {
   );
 }
 
+/** Compact horizontal row of high-frequency icon actions at the top of a context menu. */
+export function MenuQuickBar(props: { children?: JSX.Element }) {
+  return (
+    <View class="flex-row items-center justify-between gap-0.5 px-1 py-0.5">
+      {props.children}
+    </View>
+  );
+}
+
+/** Single icon button inside `MenuQuickBar`; uses `BaseMenuItem` so activation closes the menu. */
+export function MenuQuickAction(props: {
+  label: string;
+  icon: IconName;
+  shortcut?: string;
+  disabled?: boolean;
+  destructive?: boolean;
+  active?: boolean;
+  onSelect?: () => void;
+}) {
+  const tone = (): IconTone =>
+    props.destructive ? "destructive" : props.active ? "primary" : "default";
+
+  return (
+    <BaseMenuItem
+      disabled={props.disabled}
+      destructive={props.destructive}
+      accessibilityLabel={props.label}
+      tooltip={<TooltipBubble label={props.label} shortcut={props.shortcut} />}
+      onSelect={props.onSelect}
+      class={`size-7 items-center justify-center rounded-(--radius) hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-35 ${
+        props.active ? "bg-accent/70" : ""
+      } ${MOTION_CLASSES.hoverWash}`}
+    >
+      <Icon name={props.icon} size={14} tone={tone()} />
+    </BaseMenuItem>
+  );
+}
+
 export function MenuItem(props: {
   label: string;
   icon?: IconName;
+  iconUri?: string;
   dotColor?: string;
   shortcut?: string;
   checked?: boolean;
   disabled?: boolean;
   destructive?: boolean;
+  class?: string;
   onSelect?: () => void;
 }) {
   const iconTone = (): IconTone => (props.destructive ? "destructive" : "muted");
@@ -76,16 +120,31 @@ export function MenuItem(props: {
     <BaseMenuItem
       checked={props.checked}
       disabled={props.disabled}
+      destructive={props.destructive}
       accessibilityLabel={props.label}
       onSelect={props.onSelect}
-      class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-40 ${MOTION_CLASSES.hoverWash}`}
+      class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-40 ${MOTION_CLASSES.hoverWash} ${props.class ?? ""}`}
     >
       <View class="w-4 items-center justify-center">
         <If
           when={props.checked !== undefined}
           else={
-            <If when={props.icon}>
-              {(name) => <Icon name={name()} size={14} tone={iconTone()} />}
+            <If
+              when={props.iconUri}
+              else={
+                <If when={props.icon}>
+                  {(name) => <Icon name={name()} size={14} tone={iconTone()} />}
+                </If>
+              }
+            >
+              {(uri) => (
+                <Image
+                  src={uri()}
+                  accessibilityElementsHidden
+                  class="object-contain"
+                  style={{ width: 14, height: 14 }}
+                />
+              )}
             </If>
           }
         >
@@ -103,7 +162,7 @@ export function MenuItem(props: {
         )}
       </If>
       <Text
-        class={`flex-1 text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
+        class={`flex-1 truncate text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
       >
         {props.label}
       </Text>
@@ -117,29 +176,80 @@ export function MenuItem(props: {
 export function MenuSub(props: {
   label: string;
   icon?: IconName;
+  iconUri?: string;
   disabled?: boolean;
+  class?: string;
+  onOpenChange?: (open: boolean) => void;
   children?: JSX.Element;
 }) {
   return (
     <BaseSubmenu
       disabled={props.disabled}
       offset={4}
+      class={props.class}
+      onOpenChange={(e) => props.onOpenChange?.(e.open)}
       trigger={
         <View
           class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}
         >
           <View class="w-4 items-center justify-center">
-            <If when={props.icon}>
-              {(name) => <Icon name={name()} size={14} tone="muted" />}
+            <If
+              when={props.iconUri}
+              else={
+                <If when={props.icon}>
+                  {(name) => <Icon name={name()} size={14} tone="muted" />}
+                </If>
+              }
+            >
+              {(uri) => (
+                <Image
+                  src={uri()}
+                  accessibilityElementsHidden
+                  class="object-contain"
+                  style={{ width: 14, height: 14 }}
+                />
+              )}
             </If>
           </View>
-          <Text class="flex-1 text-sm text-popover-foreground">{props.label}</Text>
+          <Text class="flex-1 truncate text-sm text-popover-foreground">{props.label}</Text>
           <Icon name="chevron-right" size={13} tone="muted" />
         </View>
       }
     >
       {props.children}
     </BaseSubmenu>
+  );
+}
+
+/** Wraps a `MenuItem` or `MenuSub` alongside a sibling pin/unpin button without nested click bubbling. */
+export function MenuPinnableRow(props: {
+  pinned: boolean;
+  label: string;
+  onTogglePin: () => void;
+  children?: JSX.Element;
+}) {
+  return (
+    <View class="flex-row items-center gap-0.5">
+      <View class="flex-1 min-w-0">{props.children}</View>
+      <BaseButton
+        accessibilityLabel={
+          props.pinned ? `Unpin ${props.label}` : `Pin ${props.label} to main menu`
+        }
+        tooltip={
+          <TooltipBubble
+            label={props.pinned ? "Unpin from main menu" : "Pin to main menu"}
+          />
+        }
+        onPress={props.onTogglePin}
+        class={`size-6 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}
+      >
+        <Icon
+          name={props.pinned ? "pin-off" : "pin"}
+          size={12}
+          tone={props.pinned ? "primary" : "muted"}
+        />
+      </BaseButton>
+    </View>
   );
 }
 
