@@ -353,3 +353,39 @@ pub fn reveal_in_file_explorer(path: &str) -> Result<(), String> {
         open_external(&dir.to_string_lossy())
     }
 }
+
+/// Opens the OS native file/folder Properties sheet (Windows Explorer Properties dialog).
+pub fn show_system_properties(path: &str) -> Result<(), String> {
+    if !Path::new(path).exists() {
+        return Err(format!("“{path}” does not exist."));
+    }
+    #[cfg(windows)]
+    {
+        let norm = path.replace('/', "\\");
+        crate::sta::post(move |owner| {
+            use windows::Win32::UI::Shell::{
+                SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, ShellExecuteExW,
+            };
+            use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            use windows::core::PCWSTR;
+
+            let verb = wide("properties");
+            let file = wide(&norm);
+            let mut sei = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_INVOKEIDLIST,
+                hwnd: owner,
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(file.as_ptr()),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            let _ = unsafe { ShellExecuteExW(&mut sei) };
+        });
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        reveal_in_file_explorer(path)
+    }
+}

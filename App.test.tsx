@@ -204,6 +204,7 @@ test("opens Properties via Alt+Enter and computes SHA-256 hash", async () => {
   await app.keyboard.press("alt+enter");
   await app.waitFor("id:properties-dialog");
   await app.waitFor("Calculate SHA-256");
+  await app.waitFor("label:Open system Properties dialog");
 
   await app.press("role:button[Calculate SHA-256]");
   await app.waitFor("id:properties-sha256");

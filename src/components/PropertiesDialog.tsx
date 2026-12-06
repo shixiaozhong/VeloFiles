@@ -1,7 +1,9 @@
 import { Clipboard, effect, resource, signal, Text, View } from "nsh";
 import { FileSystem } from "explorer-fs";
+import { OsShell } from "os-shell";
+import { isArchiveView } from "../archivePath";
 import { formatBytes, formatDate, kindLabel } from "../format";
-import { closeProperties, propertiesEntry } from "../store";
+import { closeProperties, propertiesEntry, showNotice } from "../store";
 import { Badge, Button, Dialog, Separator } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
 
@@ -64,6 +66,16 @@ export function PropertiesDialog() {
     }, 1800);
   };
 
+  const handleOpenSystemProperties = () => {
+    const entry = propertiesEntry();
+    if (!entry || isArchiveView(entry.path)) return;
+    try {
+      OsShell.showSystemProperties(entry.path);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
   return (
     <Dialog
       open={propertiesEntry() !== null}
@@ -71,7 +83,27 @@ export function PropertiesDialog() {
         if (!open) closeProperties();
       }}
       title="Properties"
-      footer={<Button label="Close" variant="primary" size="md" onPress={closeProperties} />}
+      footer={
+        <View class="flex-1 flex-row items-center justify-between gap-2">
+          <If
+            when={(() => {
+              const e = propertiesEntry();
+              return Boolean(e && !isArchiveView(e.path));
+            })()}
+            else={<View />}
+          >
+            <Button
+              label="System Properties"
+              icon="external-link"
+              variant="outline"
+              size="md"
+              accessibilityLabel="Open system Properties dialog"
+              onPress={handleOpenSystemProperties}
+            />
+          </If>
+          <Button label="Close" variant="primary" size="md" onPress={closeProperties} />
+        </View>
+      }
     >
       <If when={propertiesEntry()}>
         {(entry) => (

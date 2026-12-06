@@ -1208,6 +1208,46 @@ export function Sidebar() {
               </Each>
             </View>
           </If>
+
+          {/* Recycle Bin inside scrollable navigation below This PC */}
+          <View class="pt-1">
+            <ContextMenu
+              trigger={
+                <BaseButton
+                  selected={isTrashView(currentPath())}
+                  accessibilityLabel="Recycle Bin"
+                  onPress={openTrash}
+                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-2 focus-visible:outline-sidebar-ring ${
+                    isTrashView(currentPath())
+                      ? "bg-accent"
+                      : "hover:bg-sidebar-accent active:bg-accent"
+                  } ${MOTION_CLASSES.hoverWash}`}
+                >
+                  <Icon
+                    name="trash-2"
+                    size={14}
+                    tone={isTrashView(currentPath()) ? "primary" : "muted"}
+                  />
+                  <Text
+                    class={`flex-1 truncate text-xs ${
+                      isTrashView(currentPath())
+                        ? "font-semibold text-foreground"
+                        : "text-sidebar-foreground"
+                    }`}
+                  >
+                    Recycle Bin
+                  </Text>
+                </BaseButton>
+              }
+            >
+              <MenuItem label="Open" icon="trash-2" onSelect={openTrash} />
+              <MenuItem
+                label="Open in new tab"
+                icon="plus"
+                onSelect={() => openNewTab(TRASH_VIEW_PATH)}
+              />
+            </ContextMenu>
+          </View>
         </View>
       </Scroll>
 
@@ -1233,45 +1273,8 @@ export function Sidebar() {
         )}
       </If>
 
-      {/* Bottom Recycle Bin & Settings Footer (Arke style) */}
-      <View class="border-t border-sidebar-border p-1.5 gap-0.5">
-        <ContextMenu
-          trigger={
-            <BaseButton
-              selected={isTrashView(currentPath())}
-              accessibilityLabel="Recycle Bin"
-              onPress={openTrash}
-              class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-2 focus-visible:outline-sidebar-ring ${
-                isTrashView(currentPath())
-                  ? "bg-accent"
-                  : "hover:bg-sidebar-accent active:bg-accent"
-              } ${MOTION_CLASSES.hoverWash}`}
-            >
-              <Icon
-                name="trash-2"
-                size={14}
-                tone={isTrashView(currentPath()) ? "primary" : "muted"}
-              />
-              <Text
-                class={`text-xs ${
-                  isTrashView(currentPath())
-                    ? "font-semibold text-foreground"
-                    : "text-muted-foreground"
-                }`}
-              >
-                Recycle Bin
-              </Text>
-            </BaseButton>
-          }
-        >
-          <MenuItem label="Open" icon="trash-2" onSelect={openTrash} />
-          <MenuItem
-            label="Open in new tab"
-            icon="plus"
-            onSelect={() => openNewTab(TRASH_VIEW_PATH)}
-          />
-        </ContextMenu>
-
+      {/* Bottom Settings Footer */}
+      <View class="border-t border-sidebar-border p-1.5">
         <BaseButton
           selected={isSettingsView(currentPath())}
           accessibilityLabel="Settings"

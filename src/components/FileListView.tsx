@@ -448,16 +448,15 @@ function EntryContextMenuItems(props: {
           onSelect={() => void extractArchiveEntry(props.entry(), false, props.pane)}
         />
       </If>
-      {/* 4. Pinned Third-Party Extensions (only shown when pinned) */}
-      <PinnedShellMenuItems shell={props.shell} />
-      <MenuSeparator />
-      {/* 5. Properties & More Options */}
       <MenuItem
         label="Properties"
         icon="info"
         shortcut="Alt+Enter"
         onSelect={() => openProperties(props.entry())}
       />
+      <MenuSeparator />
+      {/* 4. Third-Party Extensions: Pinned items + More options at bottom */}
+      <PinnedShellMenuItems shell={props.shell} />
       <MoreOptionsSubmenu shell={props.shell} />
     </>
   );
@@ -637,15 +636,15 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
           onSelect={() => openDiskTree(folderPath())}
         />
       </If>
-      <PinnedShellMenuItems shell={props.shell} />
-      <MenuSeparator />
-      {/* Properties & More Options */}
       <MenuItem
         label="Properties"
         icon="info"
         shortcut="Alt+Enter"
         onSelect={() => void openFolderProperties(folderPath())}
       />
+      <MenuSeparator />
+      {/* Third-Party Extensions: Pinned items + More options at bottom */}
+      <PinnedShellMenuItems shell={props.shell} />
       <MoreOptionsSubmenu shell={props.shell} />
     </>
   );

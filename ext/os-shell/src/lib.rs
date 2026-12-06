@@ -110,6 +110,11 @@ impl OsShell {
         open::reveal_in_file_explorer(&path)
     }
 
+    /// Opens the OS native Properties dialog (Windows File Explorer Properties sheet) for `path`.
+    pub fn show_system_properties(path: String) -> Result<(), String> {
+        open::show_system_properties(&path)
+    }
+
     /// Asynchronously queries third-party Windows Shell context menu extensions (`IContextMenu` + Win11 `IExplorerCommand`)
     /// on a blocking worker + dedicated STA thread so the UI thread never stalls.
     pub async fn query_shell_menu(

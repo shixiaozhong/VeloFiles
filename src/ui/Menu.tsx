@@ -1,5 +1,5 @@
 import type { JSX, StyleProp, ViewStyle } from "nsh";
-import { Image, Text, View } from "nsh";
+import { Image, signal, Text, View } from "nsh";
 import {
   Button as BaseButton,
   ContextMenu as BaseContextMenu,
@@ -180,16 +180,29 @@ export function MenuSub(props: {
   icon?: IconName;
   iconUri?: string;
   disabled?: boolean;
+  /** When true, opens only on explicit click/key activation (`triggerPress`), never on pointer hover. */
+  clickOnly?: boolean;
   class?: string;
   onOpenChange?: (open: boolean) => void;
   children?: JSX.Element;
 }) {
+  const subOpen = signal(false);
+
   return (
     <BaseSubmenu
+      open={props.clickOnly ? subOpen() : undefined}
       disabled={props.disabled}
       offset={4}
       class={props.class}
-      onOpenChange={(e) => props.onOpenChange?.(e.open)}
+      onOpenChange={(e) => {
+        if (props.clickOnly) {
+          if (e.open && e.reason === "hover") {
+            return;
+          }
+          subOpen.set(e.open);
+        }
+        props.onOpenChange?.(e.open);
+      }}
       trigger={
         <View
           class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}

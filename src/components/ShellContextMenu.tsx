@@ -496,7 +496,6 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
 
   return (
     <If when={pinnedMatches().length > 0}>
-      <MenuSeparator />
       <ShellNodeList
         items={pinnedMatches}
         onInvoke={props.shell.invoke}
@@ -513,6 +512,7 @@ export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
     <MenuSub
       label="More options"
       icon="more-horizontal"
+      clickOnly
       onOpenChange={(open) => {
         if (open) props.shell.ensureLoaded();
       }}
