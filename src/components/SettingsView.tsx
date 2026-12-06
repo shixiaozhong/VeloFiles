@@ -4,6 +4,7 @@ import { colorScheme, Image, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
+import { localizedAccentLabel, t, type LanguagePreference } from "../i18n";
 import {
   accentColor,
   autoCalculateFolderSizes,
@@ -25,6 +26,7 @@ import {
   iconStyle,
   indexStatus,
   installIndexService,
+  languagePref,
   minimizeToTray,
   movePinnedShellVerb,
   pinnedShellVerbs,
@@ -49,6 +51,7 @@ import {
   setGlobalHotkeyCombo,
   setGlobalHotkeyEnabled,
   setIconStyle,
+  setLanguagePreference,
   setMinimizeToTray,
   setQuickSearchEnabled,
   setRestoreTabsOnStartup,
@@ -84,74 +87,100 @@ import {
 type SettingsSectionId = "appearance" | "files" | "launcher" | "disktree" | "shortcuts";
 
 const DISK_TREE_KEYWORDS =
-  "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery";
+  "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";
 
 const SECTIONS: {
   id: SettingsSectionId;
-  label: string;
+  label: () => string;
   icon: IconName;
-  description: string;
+  description: () => string;
 }[] = [
   {
     id: "appearance",
-    label: "Appearance",
+    label: () => t("settings.sections.appearance"),
     icon: "contrast",
-    description: "Theme preset, accent color, and file icon set.",
+    description: () => t("settings.sections.appearanceDesc"),
   },
   {
     id: "files",
-    label: "Files and folders",
+    label: () => t("settings.sections.files"),
     icon: "file-text",
-    description: "Hidden items, file tags, folder sizes, tab restore, and Windows Quick Access sync.",
+    description: () => t("settings.sections.filesDesc"),
   },
   {
     id: "launcher",
-    label: "Quick Launcher",
+    label: () => t("settings.sections.launcher"),
     icon: "zap",
-    description: "Listary-style app launcher, NTFS/ReFS background index service, and global hotkey.",
+    description: () => t("settings.sections.launcherDesc"),
   },
   {
     id: "disktree",
-    label: "Disk Space Analyzer",
+    label: () => t("settings.sections.disktree"),
     icon: "chart-pie",
-    description: "DiskTree-style treemap analyzer, default metric, scan depth, and worker threads.",
+    description: () => t("settings.sections.disktreeDesc"),
   },
   {
     id: "shortcuts",
-    label: "Shortcuts",
+    label: () => t("settings.sections.shortcuts"),
     icon: "keyboard",
-    description: "Keyboard shortcut reference and application information.",
+    description: () => t("settings.sections.shortcutsDesc"),
   },
 ];
 
-const DISK_TREE_METRIC_OPTIONS: { id: DiskTreeMetric; label: string }[] = [
-  { id: "size", label: "Size" },
-  { id: "files", label: "Files" },
+const LANGUAGE_OPTIONS: {
+  id: LanguagePreference;
+  label: () => string;
+  a11y: () => string;
+  testID: string;
+}[] = [
+  {
+    id: "system",
+    label: () => t("settings.language.system"),
+    a11y: () => t("settings.language.systemA11y"),
+    testID: "lang-option-system",
+  },
+  {
+    id: "en",
+    label: () => t("settings.language.en"),
+    a11y: () => t("settings.language.enA11y"),
+    testID: "lang-option-en",
+  },
+  {
+    id: "zh-CN",
+    label: () => t("settings.language.zhCN"),
+    a11y: () => t("settings.language.zhCNA11y"),
+    testID: "lang-option-zh-CN",
+  },
 ];
 
-const DISK_TREE_SORT_OPTIONS: { id: DiskTreeSort; label: string }[] = [
-  { id: "metric", label: "Largest" },
-  { id: "oldest", label: "Oldest first" },
-  { id: "newest", label: "Newest first" },
+const DISK_TREE_METRIC_OPTIONS: { id: DiskTreeMetric; label: () => string }[] = [
+  { id: "size", label: () => t("diskTree.metricSize") },
+  { id: "files", label: () => t("diskTree.metricFiles") },
 ];
 
-const DISK_TREE_WORKER_PRESETS: { id: DiskTreeWorkerPreset; label: string }[] = [
-  { id: "miser", label: "Miser" },
-  { id: "balanced", label: "Balanced" },
-  { id: "aggressive", label: "Aggressive" },
-  { id: "max", label: "Drain My Battery" },
+const DISK_TREE_SORT_OPTIONS: { id: DiskTreeSort; label: () => string }[] = [
+  { id: "metric", label: () => t("diskTree.sortLargest") },
+  { id: "oldest", label: () => t("diskTree.sortOldestShort") },
+  { id: "newest", label: () => t("diskTree.sortNewestShort") },
+];
+
+const DISK_TREE_WORKER_PRESETS: { id: DiskTreeWorkerPreset; label: () => string }[] = [
+  { id: "miser", label: () => t("diskTree.workerMiser") },
+  { id: "balanced", label: () => t("diskTree.workerBalanced") },
+  { id: "aggressive", label: () => t("diskTree.workerAggressive") },
+  { id: "max", label: () => t("diskTree.workerMax") },
 ];
 
 const APPEARANCE_OPTIONS: {
   id: ThemePreference;
-  label: string;
-  a11y: string;
+  label: () => string;
+  a11y: () => string;
   icon: IconName;
 }[] = [
-  { id: "system", label: "System", a11y: "System theme", icon: "monitor" },
-  { id: "light", label: "Light", a11y: "Light theme", icon: "sun" },
-  { id: "dark", label: "Dark", a11y: "Dark theme", icon: "moon" },
-  { id: "dark-gray", label: "Dark Gray", a11y: "Dark Gray theme", icon: "contrast" },
+  { id: "system", label: () => t("settings.theme.system"), a11y: () => t("settings.theme.systemA11y"), icon: "monitor" },
+  { id: "light", label: () => t("settings.theme.light"), a11y: () => t("settings.theme.lightA11y"), icon: "sun" },
+  { id: "dark", label: () => t("settings.theme.dark"), a11y: () => t("settings.theme.darkA11y"), icon: "moon" },
+  { id: "dark-gray", label: () => t("settings.theme.darkGray"), a11y: () => t("settings.theme.darkGrayA11y"), icon: "contrast" },
 ];
 
 const HOTKEY_OPTIONS: { id: GlobalHotkeyCombo; label: string }[] = [
@@ -161,28 +190,28 @@ const HOTKEY_OPTIONS: { id: GlobalHotkeyCombo; label: string }[] = [
   { id: "alt+q", label: "Alt+Q" },
 ];
 
-const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: string; a11y: string }[] = [
-  { id: "window", label: "Mica", a11y: "Mica window material" },
-  { id: "sidebar", label: "Mica Alt", a11y: "Mica Alt window material" },
-  { id: "none", label: "Solid", a11y: "Solid window material" },
+const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: () => string; a11y: () => string }[] = [
+  { id: "window", label: () => t("settings.backdrop.mica"), a11y: () => t("settings.backdrop.micaA11y") },
+  { id: "sidebar", label: () => t("settings.backdrop.micaAlt"), a11y: () => t("settings.backdrop.micaAltA11y") },
+  { id: "none", label: () => t("settings.backdrop.solid"), a11y: () => t("settings.backdrop.solidA11y") },
 ];
 
-const SHORTCUT_ROWS: { keys: string; action: string }[] = [
-  { keys: "Ctrl+K / Alt+Space", action: "Open Quick Launcher & full-disk search" },
-  { keys: "Space", action: "Quick Look preview (3D, PDF, Video, Audio, Markdown, Code, Archive)" },
-  { keys: "Alt+Enter", action: "Open Properties & SHA-256 checksum" },
-  { keys: "Alt+Shift+P", action: "Toggle Dual Pane split view" },
-  { keys: "Ctrl+T / Ctrl+W / Ctrl+Shift+T", action: "Open new tab / Close active tab / Reopen closed tab" },
-  { keys: "Ctrl+L / Ctrl+F", action: "Edit folder path (Tab autocomplete) / Filter current folder" },
-  { keys: "Ctrl+,", action: "Open Settings tab" },
-  { keys: "Ctrl+`", action: "Open current folder in Windows Terminal" },
-  { keys: "F2 / Del / Shift+Del", action: "Rename (or Batch rename 2+ items) / Move to Recycle Bin / Permanent delete" },
-  { keys: "Ctrl+Shift+C", action: "Copy full path of selected item(s) or current folder" },
-  { keys: "Ctrl+Z / Ctrl+Y", action: "Undo / Redo file rename, move, and copy" },
-  { keys: "Ctrl+Click / Shift+Click", action: "Toggle or range-select multiple items" },
-  { keys: "↑ / ↓ / Shift+↑↓ / Home / End", action: "Navigate and range-select items by keyboard" },
-  { keys: "Alt+Left / Right / Up / Backspace", action: "Navigate Back / Forward / Parent folder" },
-  { keys: "F5 / Ctrl+R", action: "Refresh current folder and mounted drives" },
+const SHORTCUT_ROWS: { keys: string; action: () => string }[] = [
+  { keys: "Ctrl+K / Alt+Space", action: () => t("settings.shortcuts.quickLauncher") },
+  { keys: "Space", action: () => t("settings.shortcuts.quickLook") },
+  { keys: "Alt+Enter", action: () => t("settings.shortcuts.properties") },
+  { keys: "Alt+Shift+P", action: () => t("settings.shortcuts.dualPane") },
+  { keys: "Ctrl+T / Ctrl+W / Ctrl+Shift+T", action: () => t("settings.shortcuts.tabs") },
+  { keys: "Ctrl+L / Ctrl+F", action: () => t("settings.shortcuts.addressAndFilter") },
+  { keys: "Ctrl+,", action: () => t("settings.shortcuts.settings") },
+  { keys: "Ctrl+`", action: () => t("settings.shortcuts.terminal") },
+  { keys: "F2 / Del / Shift+Del", action: () => t("settings.shortcuts.renameDelete") },
+  { keys: "Ctrl+Shift+C", action: () => t("settings.shortcuts.copyPath") },
+  { keys: "Ctrl+Z / Ctrl+Y", action: () => t("settings.shortcuts.undoRedo") },
+  { keys: "Ctrl+Click / Shift+Click", action: () => t("settings.shortcuts.multiSelect") },
+  { keys: "↑ / ↓ / Shift+↑↓ / Home / End", action: () => t("settings.shortcuts.keyboardNav") },
+  { keys: "Alt+Left / Right / Up / Backspace", action: () => t("settings.shortcuts.historyNav") },
+  { keys: "F5 / Ctrl+R", action: () => t("settings.shortcuts.refresh") },
 ];
 
 function OptionChip(props: {
@@ -190,11 +219,13 @@ function OptionChip(props: {
   selected: boolean;
   icon?: IconName;
   a11y?: string;
+  testID?: string;
   onPress: () => void;
 }) {
   return (
     <BaseButton
       selected={props.selected}
+      testID={props.testID}
       accessibilityLabel={props.a11y ?? props.label}
       onPress={props.onPress}
       class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
@@ -275,7 +306,7 @@ export function SettingsView() {
       const msg = err instanceof Error ? err.message : String(err);
       launchAtLoginNote.set(
         msg.includes("UNAVAILABLE") || msg.includes("unavailable")
-          ? "Launch at login is available in packaged release builds."
+          ? t("settings.launcher.loginUnavailable")
           : msg,
       );
     } finally {
@@ -295,19 +326,20 @@ export function SettingsView() {
   };
 
   const anyVisibleCard = () =>
-    showCard("appearance", "appearance theme dark light gray color mode") ||
-    showCard("appearance", "accent color swatch blue purple green orange rose slate") ||
-    showCard("appearance", "window material backdrop mica translucent solid") ||
-    showCard("appearance", "file icons lucide windows system native") ||
-    showCard("files", "show hidden items dotfiles system folders") ||
-    showCard("files", "windows quick access sync pinned favorites") ||
-    showCard("files", "colored file tags finder color labels sidebar") ||
-    showCard("files", "restore tabs session startup reopen closed tabs") ||
-    showCard("files", "auto-calculate folder size calculate auto details column recursive") ||
-    showCard("files", "context menu pinned shell extensions order sort reorder drag more options") ||
-    showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login") ||
+    showCard("appearance", "language locale english chinese 简体中文 语言 跟随系统") ||
+    showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观") ||
+    showCard("appearance", "accent color swatch blue purple green orange rose slate 强调色 颜色") ||
+    showCard("appearance", "window material backdrop mica translucent solid 窗口 材质 云母 纯色") ||
+    showCard("appearance", "file icons lucide windows system native 图标 系统") ||
+    showCard("files", "show hidden items dotfiles system folders 隐藏 文件 文件夹") ||
+    showCard("files", "windows quick access sync pinned favorites 快速访问 同步 收藏夹") ||
+    showCard("files", "colored file tags finder color labels sidebar 彩色 标签") ||
+    showCard("files", "restore tabs session startup reopen closed tabs 启动 恢复 标签页") ||
+    showCard("files", "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小") ||
+    showCard("files", "context menu pinned shell extensions order sort reorder drag more options 右键 菜单 固定 扩展 排序 拖拽") ||
+    showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login 快速启动器 搜索 索引 服务 快捷键 托盘 自启动") ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
-    showCard("shortcuts", "keyboard shortcuts keybindings about version");
+    showCard("shortcuts", "keyboard shortcuts keybindings about version 快捷键 关于 版本");
 
   const pickIcons = (style: IconStyle) => setIconStyle(style);
 
@@ -315,20 +347,32 @@ export function SettingsView() {
     const st = indexStatus();
     if (st.state === "indexing") {
       return st.serviceConnected
-        ? "Background service is scanning fixed drives…"
-        : "Indexing local files and installed applications…";
+        ? t("settings.launcher.summaryServiceScanning")
+        : t("settings.launcher.summaryLocalScanning");
     }
     if (st.mode === "service" || st.mode === "ntfs-mft") {
-      const label = st.mode === "service" ? "NTFS/ReFS Service" : "NTFS MFT";
+      const label =
+        st.mode === "service"
+          ? t("settings.launcher.summaryService")
+          : t("settings.launcher.summaryMft");
       const vols = st.indexedVolumes.map((v) => v.replace(/\\$/, "")).join(", ");
-      return `${label} (${vols}) · ${st.indexedFiles.toLocaleString()} files · ${st.indexedApps} apps${
-        st.usnWatching ? " · Live" : ""
-      }`;
+      const params = {
+        label,
+        vols,
+        files: st.indexedFiles.toLocaleString(),
+        apps: st.indexedApps,
+      };
+      return st.usnWatching
+        ? t("settings.launcher.summaryReadyLive", params)
+        : t("settings.launcher.summaryReady", params);
     }
     if (st.mode === "fallback") {
-      return `User folders · ${st.indexedFiles.toLocaleString()} files · ${st.indexedApps} apps — install service once for zero-UAC full-disk search`;
+      return t("settings.launcher.summaryFallback", {
+        files: st.indexedFiles.toLocaleString(),
+        apps: st.indexedApps,
+      });
     }
-    return "Disabled";
+    return t("common.disabled");
   };
 
   return (
@@ -337,7 +381,7 @@ export function SettingsView() {
       <View class="h-12 shrink-0 flex-row items-center justify-between gap-4 border-b border-border bg-card px-5">
         <View class="flex-row items-center gap-2">
           <Icon name="settings" size={16} tone="primary" />
-          <Text class="text-sm font-semibold text-foreground">Settings</Text>
+          <Text class="text-sm font-semibold text-foreground">{t("common.settings")}</Text>
         </View>
 
         <View class="h-8 w-64 flex-row items-center gap-1.5 rounded-full border border-input bg-background px-3">
@@ -345,8 +389,8 @@ export function SettingsView() {
           <Input
             value={filterQuery()}
             onChange={filterQuery.set}
-            placeholder="Find a setting"
-            accessibilityLabel="Find a setting"
+            placeholder={t("settings.findSetting")}
+            accessibilityLabel={t("settings.findSetting")}
             returnKeyType="search"
             testID="settings-search-input"
             class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
@@ -355,7 +399,7 @@ export function SettingsView() {
             <IconButton
               icon="x"
               size="xs"
-              accessibilityLabel="Clear setting search"
+              accessibilityLabel={t("settings.clearSearch")}
               onPress={() => filterQuery.set("")}
               class="size-4 rounded-full"
             />
@@ -373,7 +417,7 @@ export function SettingsView() {
               return (
                 <BaseButton
                   selected={selected()}
-                  accessibilityLabel={`${sec().label} settings`}
+                  accessibilityLabel={t("settings.sectionA11y", { label: sec().label() })}
                   onPress={() => {
                     filterQuery.set("");
                     activeSection.set(sec().id);
@@ -396,7 +440,7 @@ export function SettingsView() {
                         : "font-medium text-muted-foreground"
                     }`}
                   >
-                    {sec().label}
+                    {sec().label()}
                   </Text>
                 </BaseButton>
               );
@@ -410,27 +454,48 @@ export function SettingsView() {
             {/* Page Heading */}
             <View class="gap-1">
               <Text role="header" class="text-xl font-semibold text-foreground">
-                {isSearching() ? "Search results" : currentSectionMeta().label}
+                {isSearching() ? t("settings.searchResults") : currentSectionMeta().label()}
               </Text>
               <Text class="text-xs text-muted-foreground">
                 {isSearching()
-                  ? `Showing settings matching “${filterQuery().trim()}”`
-                  : currentSectionMeta().description}
+                  ? t("settings.showingMatching", { query: filterQuery().trim() })
+                  : currentSectionMeta().description()}
               </Text>
             </View>
 
             {/* === Appearance Cards === */}
-            <If when={showCard("appearance", "appearance theme dark light gray color mode")}>
+            <If when={showCard("appearance", "language locale english chinese 简体中文 语言 跟随系统")}>
               <SettingCard
-                title="Theme"
-                description="Choose how VeloFiles looks across windows and panes."
+                title={t("settings.language.title")}
+                description={t("settings.language.desc")}
+              >
+                <View testID="language-selector" class="flex-row gap-2">
+                  <Each of={LANGUAGE_OPTIONS} key={(opt) => opt.id}>
+                    {(opt) => (
+                      <OptionChip
+                        label={opt().label()}
+                        a11y={opt().a11y()}
+                        testID={opt().testID}
+                        selected={languagePref() === opt().id}
+                        onPress={() => setLanguagePreference(opt().id)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
+            <If when={showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观")}>
+              <SettingCard
+                title={t("settings.theme.title")}
+                description={t("settings.theme.desc")}
               >
                 <View class="flex-row gap-2">
                   <Each of={APPEARANCE_OPTIONS} key={(opt) => opt.id}>
                     {(opt) => (
                       <OptionChip
-                        label={opt().label}
-                        a11y={opt().a11y}
+                        label={opt().label()}
+                        a11y={opt().a11y()}
                         icon={opt().icon}
                         selected={themePref() === opt().id}
                         onPress={() => setThemePreference(opt().id)}
@@ -441,19 +506,20 @@ export function SettingsView() {
               </SettingCard>
             </If>
 
-            <If when={showCard("appearance", "accent color swatch blue purple green orange rose slate")}>
+            <If when={showCard("appearance", "accent color swatch blue purple green orange rose slate 强调色 颜色")}>
               <SettingCard
-                title="Accent color"
-                description="Highlight active tabs, selections, and focus rings."
+                title={t("settings.accent.title")}
+                description={t("settings.accent.desc")}
               >
                 <View class="flex-row flex-wrap gap-2">
                   <Each of={ACCENT_PRESETS} key={(p) => p.id}>
                     {(preset) => {
                       const selected = () => accentColor() === preset().id;
+                      const label = () => localizedAccentLabel(preset().id);
                       return (
                         <BaseButton
                           selected={selected()}
-                          accessibilityLabel={`${preset().label} accent`}
+                          accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
                           onPress={() => setAccentColor(preset().id)}
                           class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                             selected()
@@ -474,7 +540,7 @@ export function SettingsView() {
                               selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                             }`}
                           >
-                            {preset().label}
+                            {label()}
                           </Text>
                           <If when={selected()}>
                             <Icon name="check" size={12} tone="primary" />
@@ -487,17 +553,17 @@ export function SettingsView() {
               </SettingCard>
             </If>
 
-            <If when={showCard("appearance", "window material backdrop mica translucent solid")}>
+            <If when={showCard("appearance", "window material backdrop mica translucent solid 窗口 材质 云母 纯色")}>
               <SettingCard
-                title="Window material"
-                description="Blend desktop wallpaper softly through the title bar and sidebar on Windows 11."
+                title={t("settings.backdrop.title")}
+                description={t("settings.backdrop.desc")}
               >
                 <View class="flex-row gap-2">
                   <Each of={BACKDROP_OPTIONS} key={(opt) => opt.id}>
                     {(opt) => (
                       <OptionChip
-                        label={opt().label}
-                        a11y={opt().a11y}
+                        label={opt().label()}
+                        a11y={opt().a11y()}
                         selected={windowBackdrop() === opt().id}
                         onPress={() => setWindowBackdrop(opt().id)}
                       />
@@ -507,19 +573,19 @@ export function SettingsView() {
               </SettingCard>
             </If>
 
-            <If when={showCard("appearance", "file icons lucide windows system native")}>
+            <If when={showCard("appearance", "file icons lucide windows system native 图标 系统")}>
               <SettingCard
-                title="File icons"
-                description="Choose between Windows native shell icons (default) or crisp Lucide vectors."
+                title={t("settings.icons.title")}
+                description={t("settings.icons.desc")}
               >
                 <View class="flex-row gap-2">
                   <OptionChip
-                    label="Windows System (Default)"
+                    label={t("settings.icons.system")}
                     selected={iconStyle() === "system"}
                     onPress={() => pickIcons("system")}
                   />
                   <OptionChip
-                    label="Lucide"
+                    label={t("settings.icons.lucide")}
                     selected={iconStyle() === "lucide"}
                     onPress={() => pickIcons("lucide")}
                   />
@@ -528,15 +594,15 @@ export function SettingsView() {
             </If>
 
             {/* === Files & Folders Cards === */}
-            <If when={showCard("files", "show hidden items dotfiles system folders")}>
+            <If when={showCard("files", "show hidden items dotfiles system folders 隐藏 文件 文件夹")}>
               <SettingCard
-                title="Show hidden items"
-                description="Display dotfiles and hidden Windows system files and folders."
+                title={t("settings.hidden.title")}
+                description={t("settings.hidden.desc")}
                 right={
                   <Switch
                     checked={showHidden()}
                     onChange={() => toggleShowHidden()}
-                    accessibilityLabel="Show hidden items"
+                    accessibilityLabel={t("settings.hidden.title")}
                     trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
@@ -544,15 +610,15 @@ export function SettingsView() {
               />
             </If>
 
-            <If when={showCard("files", "file tags colored labels finder sidebar red blue")}>
+            <If when={showCard("files", "file tags colored labels finder sidebar red blue 彩色 标签")}>
               <SettingCard
-                title="Colored file tags"
-                description="Show the Tags tab inside Favorites, color dots on tagged items, context menu tagging, and tag:red search."
+                title={t("settings.fileTags.title")}
+                description={t("settings.fileTags.desc")}
                 right={
                   <Switch
                     checked={fileTagsEnabled()}
                     onChange={({ checked }) => setFileTagsEnabled(checked)}
-                    accessibilityLabel="Enable colored file tags"
+                    accessibilityLabel={t("settings.fileTags.a11y")}
                     trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
@@ -560,10 +626,10 @@ export function SettingsView() {
               />
             </If>
 
-            <If when={showCard("files", "restore tabs session startup reopen closed tabs")}>
+            <If when={showCard("files", "restore tabs session startup reopen closed tabs 启动 恢复 标签页")}>
               <SettingCard
-                title="Restore tabs on startup"
-                description="Reopen your previously open folder tabs and split panes when VeloFiles launches."
+                title={t("settings.restoreTabs.title")}
+                description={t("settings.restoreTabs.desc")}
                 right={
                   <Switch
                     checked={restoreTabsOnStartup()}
@@ -571,7 +637,7 @@ export function SettingsView() {
                       setRestoreTabsOnStartup(checked);
                       flushTabSession();
                     }}
-                    accessibilityLabel="Restore tabs on startup"
+                    accessibilityLabel={t("settings.restoreTabs.title")}
                     trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
@@ -579,15 +645,15 @@ export function SettingsView() {
               />
             </If>
 
-            <If when={showCard("files", "auto-calculate folder size calculate auto details column recursive")}>
+            <If when={showCard("files", "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小")}>
               <SettingCard
-                title="Auto-calculate folder sizes"
-                description="Automatically compute and cache recursive folder sizes when browsing directories in Details view."
+                title={t("settings.folderSizes.title")}
+                description={t("settings.folderSizes.desc")}
                 right={
                   <Switch
                     checked={autoCalculateFolderSizes()}
                     onChange={({ checked }) => setAutoCalculateFolderSizes(checked)}
-                    accessibilityLabel="Auto-calculate folder sizes"
+                    accessibilityLabel={t("settings.folderSizes.title")}
                     trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
@@ -595,22 +661,26 @@ export function SettingsView() {
               />
             </If>
 
-            <If when={showCard("files", "windows quick access sync pinned favorites")}>
+            <If when={showCard("files", "windows quick access sync pinned favorites 快速访问 同步 收藏夹")}>
               <SettingCard
-                title="Windows Quick Access sync"
-                description="Import pinned folders from Windows File Explorer into your local Favorites."
+                title={t("settings.quickAccess.title")}
+                description={t("settings.quickAccess.desc")}
                 right={
                   <View class="flex-row items-center gap-2">
                     <If when={quickAccessSyncStatus().length > 0}>
                       <Badge label={quickAccessSyncStatus()} />
                     </If>
                     <Button
-                      label={quickAccessSyncing() ? "Syncing…" : "Sync now"}
+                      label={
+                        quickAccessSyncing()
+                          ? t("settings.quickAccess.syncing")
+                          : t("settings.quickAccess.syncNow")
+                      }
                       icon="refresh-cw"
                       variant="outline"
                       size="sm"
                       disabled={quickAccessSyncing()}
-                      accessibilityLabel="Sync Windows Quick Access now"
+                      accessibilityLabel={t("settings.quickAccess.a11y")}
                       onPress={() => void syncWindowsQuickAccessNow()}
                     />
                   </View>
@@ -618,19 +688,19 @@ export function SettingsView() {
               />
             </If>
 
-            <If when={showCard("files", "context menu pinned shell extensions order sort reorder drag more options")}>
+            <If when={showCard("files", "context menu pinned shell extensions order sort reorder drag more options 右键 菜单 固定 扩展 排序 拖拽")}>
               <SettingCard
-                title="Pinned context menu items"
-                description="Drag items to customize the order of third-party extensions pinned from More options ▸."
+                title={t("settings.pinnedMenu.title")}
+                description={t("settings.pinnedMenu.desc")}
                 right={
                   <If when={pinnedShellVerbs().length > 0}>
                     <View class="flex-row items-center gap-2">
                       <Badge label={`${pinnedShellVerbs().length}`} />
                       <Button
-                        label="Clear all"
+                        label={t("common.clearAll")}
                         variant="ghost"
                         size="xs"
-                        accessibilityLabel="Clear all pinned context menu items"
+                        accessibilityLabel={t("settings.pinnedMenu.clearAllA11y")}
                         onPress={clearPinnedShellVerbs}
                       />
                     </View>
@@ -641,7 +711,7 @@ export function SettingsView() {
                   when={pinnedShellVerbs().length > 0}
                   else={
                     <Text class="text-xs text-muted-foreground">
-                      No pinned extensions yet. Open More options ▸ in any right-click menu and click the pin icon beside an item.
+                      {t("settings.pinnedMenu.empty")}
                     </Text>
                   }
                 >
@@ -670,7 +740,7 @@ export function SettingsView() {
                             <View
                               testID={`pinned-verb-drag-${verb().key}`}
                               focusable
-                              accessibilityLabel={`Drag to reorder ${verb().label}`}
+                              accessibilityLabel={t("settings.pinnedMenu.dragA11y", { label: verb().label })}
                               style={{ cursor: isDragging() ? "grabbing" : "grab" }}
                               onStartShouldSetResponder={() => pinnedShellVerbs().length > 1}
                               onMoveShouldSetResponder={() => pinnedShellVerbs().length > 1}
@@ -746,14 +816,14 @@ export function SettingsView() {
                                 {verb().label}
                               </Text>
                               <If when={verb().hasSubmenu}>
-                                <Badge label="Submenu" />
+                                <Badge label={t("settings.pinnedMenu.submenu")} />
                               </If>
                             </View>
                             <IconButton
                               icon="pin-off"
                               size="xs"
-                              accessibilityLabel={`Unpin ${verb().label}`}
-                              tooltip="Unpin"
+                              accessibilityLabel={t("settings.pinnedMenu.unpinA11y", { label: verb().label })}
+                              tooltip={t("settings.pinnedMenu.unpin")}
                               onPress={() => togglePinnedShellVerb(verb().key, verb().label)}
                             />
                           </View>
@@ -766,16 +836,16 @@ export function SettingsView() {
             </If>
 
             {/* === Quick Launcher & Search Cards === */}
-            <If when={showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login")}>
+            <If when={showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login 快速启动器 搜索 索引 服务 快捷键 托盘 自启动")}>
               <View class="gap-4">
                 <SettingCard
-                  title="Quick Launcher & Search"
-                  description="Listary-style app launcher & instant full-disk file search (Ctrl+K / Alt+Space)."
+                  title={t("settings.launcher.title")}
+                  description={t("settings.launcher.desc")}
                   right={
                     <Switch
                       checked={quickSearchEnabled()}
                       onChange={(e) => setQuickSearchEnabled(e.checked)}
-                      accessibilityLabel="Enable Quick Launcher and Search"
+                      accessibilityLabel={t("settings.launcher.enableA11y")}
                       trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                       thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                     />
@@ -786,40 +856,44 @@ export function SettingsView() {
                       <View class="flex-row items-center justify-between gap-2">
                         <Text class="flex-1 text-xs text-muted-foreground">{indexSummary()}</Text>
                         <If when={indexStatus().serviceConnected}>
-                          <Badge label="Service Active" />
+                          <Badge label={t("settings.launcher.serviceActive")} />
                         </If>
                       </View>
 
                       <View class="flex-row flex-wrap gap-2">
                         <BaseButton
-                          accessibilityLabel="Rebuild search index"
+                          accessibilityLabel={t("launcher.rebuildIndexA11y")}
                           disabled={indexStatus().state === "indexing"}
                           onPress={rebuildSearchIndex}
                           class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                         >
                           <Icon name="refresh-cw" size={13} tone="muted" class="shrink-0" />
-                          <Text class="truncate text-xs text-foreground">Rebuild index</Text>
+                          <Text class="truncate text-xs text-foreground">{t("launcher.rebuildIndex")}</Text>
                         </BaseButton>
                         <If when={!indexStatus().serviceConnected}>
                           <BaseButton
-                            accessibilityLabel="Install background NTFS index service"
+                            accessibilityLabel={t("launcher.installServiceA11y")}
                             onPress={installIndexService}
                             class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-primary/40 bg-accent px-3 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                           >
                             <Icon name="shield" size={13} tone="primary" class="shrink-0" />
                             <Text class="truncate text-xs font-medium text-primary">
-                              {indexStatus().serviceInstalled ? "Repair Service" : "Install Service"}
+                              {indexStatus().serviceInstalled
+                                ? t("settings.launcher.repairService")
+                                : t("launcher.installService")}
                             </Text>
                           </BaseButton>
                         </If>
                         <If when={indexStatus().serviceInstalled}>
                           <BaseButton
-                            accessibilityLabel="Uninstall background NTFS index service"
+                            accessibilityLabel={t("settings.launcher.uninstallServiceA11y")}
                             onPress={uninstallIndexService}
                             class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                           >
                             <Icon name="trash-2" size={13} tone="destructive" class="shrink-0" />
-                            <Text class="truncate text-xs text-foreground">Uninstall Service</Text>
+                            <Text class="truncate text-xs text-foreground">
+                              {t("settings.launcher.uninstallService")}
+                            </Text>
                           </BaseButton>
                         </If>
                       </View>
@@ -829,13 +903,13 @@ export function SettingsView() {
 
                 <If when={quickSearchEnabled()}>
                   <SettingCard
-                    title="Floating launcher window"
-                    description="Open Quick Launcher as a standalone borderless popup above any app without bringing up the main Explorer window."
+                    title={t("settings.launcher.floatingTitle")}
+                    description={t("settings.launcher.floatingDesc")}
                     right={
                       <Switch
                         checked={floatingLauncher()}
                         onChange={(e) => setFloatingLauncher(e.checked)}
-                        accessibilityLabel="Use floating launcher window"
+                        accessibilityLabel={t("settings.launcher.floatingA11y")}
                         trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                         thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                       />
@@ -843,17 +917,17 @@ export function SettingsView() {
                   />
 
                   <SettingCard
-                    title="Global wake hotkey"
+                    title={t("settings.launcher.hotkeyTitle")}
                     description={
                       floatingLauncher()
-                        ? "Pop up the floating Quick Launcher from anywhere in Windows."
-                        : "Bring VeloFiles to the front and open Quick Launcher from anywhere in Windows."
+                        ? t("settings.launcher.hotkeyDescFloating")
+                        : t("settings.launcher.hotkeyDescMain")
                     }
                     right={
                       <Switch
                         checked={globalHotkeyEnabled()}
                         onChange={(e) => setGlobalHotkeyEnabled(e.checked)}
-                        accessibilityLabel="Enable global wake hotkey"
+                        accessibilityLabel={t("settings.launcher.hotkeyA11y")}
                         trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                         thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                       />
@@ -866,7 +940,7 @@ export function SettingsView() {
                             {(opt) => (
                               <OptionChip
                                 label={opt().label}
-                                a11y={`Global hotkey ${opt().label}`}
+                                a11y={t("settings.launcher.hotkeyOptionA11y", { label: opt().label })}
                                 selected={globalHotkeyCombo() === opt().id}
                                 onPress={() => setGlobalHotkeyCombo(opt().id)}
                               />
@@ -882,13 +956,13 @@ export function SettingsView() {
                 </If>
 
                 <SettingCard
-                  title="Minimize to system tray"
-                  description="Hide VeloFiles to the Windows notification area when closing the window so global hotkeys stay ready."
+                  title={t("settings.launcher.trayTitle")}
+                  description={t("settings.launcher.trayDesc")}
                   right={
                     <Switch
                       checked={minimizeToTray()}
                       onChange={(e) => setMinimizeToTray(e.checked)}
-                      accessibilityLabel="Minimize to system tray on close"
+                      accessibilityLabel={t("settings.launcher.trayA11y")}
                       trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                       thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                     />
@@ -897,14 +971,14 @@ export function SettingsView() {
 
                 <If when={desktopAvailable}>
                   <SettingCard
-                    title="Launch at login"
-                    description="Start VeloFiles automatically when you sign in to Windows."
+                    title={t("settings.launcher.loginTitle")}
+                    description={t("settings.launcher.loginDesc")}
                     right={
                       <Switch
                         checked={launchAtLogin()}
                         disabled={launchAtLoginBusy()}
                         onChange={(e) => void toggleLaunchAtLogin(e.checked)}
-                        accessibilityLabel="Launch VeloFiles at login"
+                        accessibilityLabel={t("settings.launcher.loginA11y")}
                         trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                         thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                       />
@@ -924,8 +998,8 @@ export function SettingsView() {
             <If when={showCard("disktree", DISK_TREE_KEYWORDS)}>
               <View class="gap-4">
                 <SettingCard
-                  title="Disk Space Analyzer (DiskTree)"
-                  description="Analyze folder and drive disk space with an interactive squarified Treemap."
+                  title={t("settings.diskTree.title")}
+                  description={t("settings.diskTree.desc")}
                   right={
                     <Switch
                       checked={diskTreeEnabled()}
@@ -933,7 +1007,7 @@ export function SettingsView() {
                         setDiskTreeEnabled(checked);
                         if (!checked) closeAllDiskTreeTabs();
                       }}
-                      accessibilityLabel="Enable Disk Space Analyzer"
+                      accessibilityLabel={t("settings.diskTree.enableA11y")}
                       trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                       thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                     />
@@ -942,18 +1016,20 @@ export function SettingsView() {
 
                 <If when={diskTreeEnabled()}>
                   <SettingCard
-                    title="Default view metric"
-                    description="Measure rectangles by allocated/apparent bytes or file count, and choose the default sort order."
+                    title={t("settings.diskTree.metricTitle")}
+                    description={t("settings.diskTree.metricDesc")}
                   >
                     <View class="gap-3">
                       <View class="gap-1.5">
-                        <Text class="text-xs font-medium text-muted-foreground">Metric</Text>
+                        <Text class="text-xs font-medium text-muted-foreground">
+                          {t("settings.diskTree.metricLabel")}
+                        </Text>
                         <View class="flex-row gap-2">
                           <Each of={DISK_TREE_METRIC_OPTIONS} key={(opt) => opt.id}>
                             {(opt) => (
                               <OptionChip
-                                label={opt().label}
-                                a11y={`DiskTree default metric ${opt().label}`}
+                                label={opt().label()}
+                                a11y={t("settings.diskTree.metricA11y", { label: opt().label() })}
                                 selected={diskTreeMetric() === opt().id}
                                 onPress={() => setDiskTreeMetric(opt().id)}
                               />
@@ -965,20 +1041,22 @@ export function SettingsView() {
                       <Separator class="my-0" />
 
                       <View class="gap-1.5">
-                        <Text class="text-xs font-medium text-muted-foreground">Sort by</Text>
+                        <Text class="text-xs font-medium text-muted-foreground">
+                          {t("settings.diskTree.sortLabel")}
+                        </Text>
                         <View class="flex-row gap-2">
                           <Each of={DISK_TREE_SORT_OPTIONS} key={(opt) => opt.id}>
                             {(opt) => {
                               const label = () =>
                                 opt().id === "metric"
                                   ? diskTreeMetric() === "files"
-                                    ? "Most files"
-                                    : "Largest"
-                                  : opt().label;
+                                    ? t("diskTree.sortMostFiles")
+                                    : t("diskTree.sortLargest")
+                                  : opt().label();
                               return (
                                 <OptionChip
                                   label={label()}
-                                  a11y={`DiskTree default sort ${label()}`}
+                                  a11y={t("settings.diskTree.sortA11y", { label: label() })}
                                   selected={diskTreeSort() === opt().id}
                                   onPress={() => setDiskTreeSort(opt().id)}
                                 />
@@ -991,23 +1069,23 @@ export function SettingsView() {
                   </SettingCard>
 
                   <SettingCard
-                    title="Scan scope & sizing"
-                    description="Control hidden items and logical vs. allocated on-disk byte measurement."
+                    title={t("settings.diskTree.scopeTitle")}
+                    description={t("settings.diskTree.scopeDesc")}
                   >
                     <View class="gap-3">
                       <View class="flex-row items-center justify-between gap-4">
                         <View class="flex-1 min-w-0 gap-0.5">
                           <Text class="text-xs font-medium text-foreground">
-                            Include hidden files
+                            {t("settings.diskTree.includeHiddenTitle")}
                           </Text>
                           <Text class="text-xs text-muted-foreground">
-                            Include dotfiles and hidden system items during disk scans.
+                            {t("settings.diskTree.includeHiddenDesc")}
                           </Text>
                         </View>
                         <Switch
                           checked={diskTreeShowHidden()}
                           onChange={({ checked }) => setDiskTreeShowHidden(checked)}
-                          accessibilityLabel="DiskTree include hidden files"
+                          accessibilityLabel={t("settings.diskTree.includeHiddenA11y")}
                           trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                           thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                         />
@@ -1017,15 +1095,17 @@ export function SettingsView() {
 
                       <View class="flex-row items-center justify-between gap-4">
                         <View class="flex-1 min-w-0 gap-0.5">
-                          <Text class="text-xs font-medium text-foreground">Apparent size</Text>
+                          <Text class="text-xs font-medium text-foreground">
+                            {t("settings.diskTree.apparentTitle")}
+                          </Text>
                           <Text class="text-xs text-muted-foreground">
-                            Show logical file length instead of allocated on-disk clusters.
+                            {t("settings.diskTree.apparentDesc")}
                           </Text>
                         </View>
                         <Switch
                           checked={diskTreeApparentSize()}
                           onChange={({ checked }) => setDiskTreeApparentSize(checked)}
-                          accessibilityLabel="DiskTree apparent size"
+                          accessibilityLabel={t("settings.diskTree.apparentA11y")}
                           trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                           thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                         />
@@ -1034,15 +1114,15 @@ export function SettingsView() {
                   </SettingCard>
 
                   <SettingCard
-                    title="Treemap depth"
-                    description="Maximum nested folder hierarchy rendered inside the Treemap view."
+                    title={t("settings.diskTree.depthTitle")}
+                    description={t("settings.diskTree.depthDesc")}
                   >
                     <View class="flex-row gap-2">
                       <Each of={[1, 2, 3]} key={(d) => String(d)}>
                         {(d) => (
                           <OptionChip
-                            label={`Depth ${d()}`}
-                            a11y={`DiskTree depth ${d()}`}
+                            label={t("diskTree.depthValue", { depth: d() })}
+                            a11y={t("settings.diskTree.depthA11y", { depth: d() })}
                             selected={diskTreeDepth() === d()}
                             onPress={() => setDiskTreeDepth(d())}
                           />
@@ -1052,9 +1132,9 @@ export function SettingsView() {
                   </SettingCard>
 
                   <SettingCard
-                    title="Scan workers"
-                    description="Worker thread concurrency used while traversing folders."
-                    right={<Badge label={`${cpuCount} CPUs`} />}
+                    title={t("settings.diskTree.workersTitle")}
+                    description={t("settings.diskTree.workersDesc")}
+                    right={<Badge label={t("diskTree.cpusBadge", { count: cpuCount })} />}
                   >
                     <View class="gap-1.5">
                       <Each of={DISK_TREE_WORKER_PRESETS} key={(p) => p.id}>
@@ -1066,7 +1146,7 @@ export function SettingsView() {
                           return (
                             <BaseButton
                               selected={selected()}
-                              accessibilityLabel={`DiskTree workers ${preset().label}`}
+                              accessibilityLabel={t("settings.diskTree.workersA11y", { label: preset().label() })}
                               onPress={() => setDiskTreeWorkerPreset(preset().id)}
                               class={`h-9 flex-row items-center gap-3 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                                 selected()
@@ -1087,7 +1167,7 @@ export function SettingsView() {
                                     : "font-medium text-foreground"
                                 }`}
                               >
-                                {preset().label}
+                                {preset().label()}
                               </Text>
                               <View class="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                                 <View
@@ -1096,7 +1176,9 @@ export function SettingsView() {
                                 />
                               </View>
                               <Text class="w-20 text-right text-xs text-muted-foreground tabular-nums">
-                                {workers()} {workers() === 1 ? "worker" : "workers"}
+                                {workers() === 1
+                                  ? t("diskTree.workerCountOne")
+                                  : t("diskTree.workerCountMany", { count: workers() })}
                               </Text>
                             </BaseButton>
                           );
@@ -1109,17 +1191,17 @@ export function SettingsView() {
             </If>
 
             {/* === Shortcuts & About Cards === */}
-            <If when={showCard("shortcuts", "keyboard shortcuts keybindings about version")}>
+            <If when={showCard("shortcuts", "keyboard shortcuts keybindings about version 快捷键 关于 版本")}>
               <View class="gap-4">
                 <SettingCard
-                  title="Keyboard shortcuts"
-                  description="Core navigation, preview, and launcher keybindings."
+                  title={t("settings.shortcuts.title")}
+                  description={t("settings.shortcuts.desc")}
                 >
                   <View class="gap-2">
                     <Each of={SHORTCUT_ROWS} key={(row) => row.keys}>
                       {(row) => (
                         <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-1.5">
-                          <Text class="flex-1 text-xs text-foreground">{row().action}</Text>
+                          <Text class="flex-1 text-xs text-foreground">{row().action()}</Text>
                           <Badge label={row().keys} />
                         </View>
                       )}
@@ -1128,8 +1210,8 @@ export function SettingsView() {
                 </SettingCard>
 
                 <SettingCard
-                  title="About VeloFiles"
-                  description="Fast native Windows desktop file explorer built with NSH + Rust (explorer-fs, file-preview, os-shell, quick-search, disk-tree)."
+                  title={t("settings.shortcuts.aboutTitle")}
+                  description={t("settings.shortcuts.aboutDesc")}
                   right={<Badge label="v1.0.0" />}
                 />
               </View>
@@ -1139,9 +1221,9 @@ export function SettingsView() {
             <If when={!anyVisibleCard()}>
               <View class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 py-12 px-4">
                 <Icon name="search" size={20} tone="muted" />
-                <Text class="text-sm font-medium text-foreground">No matching settings</Text>
+                <Text class="text-sm font-medium text-foreground">{t("settings.noMatchingTitle")}</Text>
                 <Text class="text-xs text-muted-foreground">
-                  Try searching for theme, icons, hidden, sync, launcher, or hotkey.
+                  {t("settings.noMatchingDesc")}
                 </Text>
               </View>
             </If>

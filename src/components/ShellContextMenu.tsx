@@ -4,6 +4,7 @@ import type { ContextMenuEvent, JSX, StyleProp, ViewStyle } from "nsh";
 import { batch, cleanup, signal } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { t } from "../i18n";
 import {
   isShellVerbPinned,
   openRenameDialog,
@@ -477,7 +478,7 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
                 {
                   key: `${p.key}:__loading__`,
                   id: 0,
-                  label: "Loading…",
+                  label: t("common.loading"),
                   shortcut: null,
                   verb: "",
                   iconUri: null,
@@ -510,7 +511,7 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
 export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
   return (
     <MenuSub
-      label="More options"
+      label={t("shellMenu.moreOptions")}
       icon="more-horizontal"
       clickOnly
       onOpenChange={(open) => {
@@ -519,7 +520,7 @@ export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
     >
       <If
         when={!props.shell.loading()}
-        else={<MenuItem label="Loading Windows extensions…" disabled />}
+        else={<MenuItem label={t("shellMenu.loadingExtensions")} disabled />}
       >
         <If
           when={props.shell.items().length > 0}
@@ -527,8 +528,8 @@ export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
             <MenuItem
               label={
                 props.shell.error()
-                  ? "Could not load shell extensions"
-                  : "No additional shell extensions"
+                  ? t("shellMenu.loadError")
+                  : t("shellMenu.noExtensions")
               }
               disabled
             />
@@ -544,7 +545,7 @@ export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
       </If>
       <MenuSeparator />
       <MenuItem
-        label="Show native Windows menu"
+        label={t("shellMenu.showNativeMenu")}
         icon="external-link"
         shortcut="Shift+Right-Click"
         onSelect={props.shell.showNative}

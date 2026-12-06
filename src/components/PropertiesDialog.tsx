@@ -3,6 +3,7 @@ import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
 import { formatBytes, formatDate, kindLabel } from "../format";
+import { t } from "../i18n";
 import { closeProperties, propertiesEntry, showNotice } from "../store";
 import { Badge, Button, Dialog, Separator } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -82,7 +83,7 @@ export function PropertiesDialog() {
       onOpenChange={(open) => {
         if (!open) closeProperties();
       }}
-      title="Properties"
+      title={t("properties.title")}
       footer={
         <View class="flex-1 flex-row items-center justify-between gap-2">
           <If
@@ -93,15 +94,15 @@ export function PropertiesDialog() {
             else={<View />}
           >
             <Button
-              label="System Properties"
+              label={t("properties.systemProperties")}
               icon="external-link"
               variant="outline"
               size="md"
-              accessibilityLabel="Open system Properties dialog"
+              accessibilityLabel={t("properties.openSystemProperties")}
               onPress={handleOpenSystemProperties}
             />
           </If>
-          <Button label="Close" variant="primary" size="md" onPress={closeProperties} />
+          <Button label={t("common.close")} variant="primary" size="md" onPress={closeProperties} />
         </View>
       }
     >
@@ -120,10 +121,10 @@ export function PropertiesDialog() {
                 <View class="flex-row flex-wrap items-center gap-1.5">
                   <Badge label={kindLabel(entry())} />
                   <If when={propsRes()?.isReadonly}>
-                    <Badge label="Read-only" />
+                    <Badge label={t("properties.readOnly")} />
                   </If>
                   <If when={propsRes()?.isHidden || entry().isHidden}>
-                    <Badge label="Hidden" />
+                    <Badge label={t("properties.hidden")} />
                   </If>
                 </View>
               </View>
@@ -135,9 +136,9 @@ export function PropertiesDialog() {
             <View class="gap-2.5">
               <View class="gap-1">
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-xs text-muted-foreground">Location</Text>
+                  <Text class="text-xs text-muted-foreground">{t("common.location")}</Text>
                   <Button
-                    label={copiedLabel() === "path" ? "Copied" : "Copy path"}
+                    label={copiedLabel() === "path" ? t("common.copied") : t("common.copyPath")}
                     icon={copiedLabel() === "path" ? "check" : "copy"}
                     variant="ghost"
                     size="xs"
@@ -154,33 +155,35 @@ export function PropertiesDialog() {
                 else={
                   <>
                     <PropRow
-                      label="Size"
-                      value={`${formatBytes(propsRes()?.totalBytes ?? entry().size)} (${Math.round(
-                        propsRes()?.totalBytes ?? entry().size,
-                      ).toLocaleString()} bytes)`}
+                      label={t("common.size")}
+                      value={t("properties.sizeBytes", {
+                        formatted: formatBytes(propsRes()?.totalBytes ?? entry().size),
+                        bytes: Math.round(propsRes()?.totalBytes ?? entry().size).toLocaleString(),
+                      })}
                     />
                     <If when={entry().isDir}>
                       <PropRow
-                        label="Contains"
-                        value={`${propsRes()?.fileCount ?? 0} files, ${
-                          propsRes()?.folderCount ?? 0
-                        } folders`}
+                        label={t("properties.contains")}
+                        value={t("properties.containsValue", {
+                          files: propsRes()?.fileCount ?? 0,
+                          folders: propsRes()?.folderCount ?? 0,
+                        })}
                       />
                     </If>
                     <If when={(propsRes()?.createdMs ?? 0) > 0}>
                       <PropRow
-                        label="Created"
+                        label={t("properties.created")}
                         value={formatDate(propsRes()!.createdMs)}
                       />
                     </If>
                     <PropRow
-                      label="Modified"
+                      label={t("properties.modified")}
                       value={formatDate(propsRes()?.modifiedMs ?? entry().modifiedMs)}
                     />
                   </>
                 }
               >
-                <Text class="text-xs text-muted-foreground">Calculating size and stats…</Text>
+                <Text class="text-xs text-muted-foreground">{t("properties.calculatingStats")}</Text>
               </If>
             </View>
 
@@ -194,7 +197,7 @@ export function PropertiesDialog() {
                     when={sha256().length > 0}
                     else={
                       <Button
-                        label={shaLoading() ? "Calculating…" : "Calculate SHA-256"}
+                        label={shaLoading() ? t("properties.calculating") : t("properties.calculateSha256")}
                         variant="outline"
                         size="xs"
                         disabled={shaLoading()}
@@ -203,7 +206,7 @@ export function PropertiesDialog() {
                     }
                   >
                     <Button
-                      label={copiedLabel() === "sha" ? "Copied" : "Copy hash"}
+                      label={copiedLabel() === "sha" ? t("common.copied") : t("properties.copyHash")}
                       icon={copiedLabel() === "sha" ? "check" : "copy"}
                       variant="ghost"
                       size="xs"

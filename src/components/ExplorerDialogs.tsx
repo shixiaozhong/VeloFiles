@@ -2,6 +2,7 @@ import type { InputRef } from "nsh";
 import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { ArchiveFormat } from "explorer-fs";
+import { t } from "../i18n";
 import {
   activeDialog,
   closeDialog,
@@ -41,7 +42,7 @@ export function ExplorerDialogs() {
       name.set(dlg.defaultName);
       format.set("zip");
     } else if (dlg.kind === "newFolder") {
-      name.set("New folder");
+      name.set(t("dialogs.newFolderDefault"));
     } else {
       name.set("untitled.txt");
     }
@@ -51,16 +52,16 @@ export function ExplorerDialogs() {
   const title = () => {
     const dlg = singleDialog();
     if (!dlg) return "";
-    if (dlg.kind === "newFolder") return "New folder";
-    if (dlg.kind === "newFile") return "New file";
-    return "Compress archive";
+    if (dlg.kind === "newFolder") return t("dialogs.newFolderTitle");
+    if (dlg.kind === "newFile") return t("dialogs.newFileTitle");
+    return t("dialogs.compressTitle");
   };
 
   const commitLabel = () => {
     const dlg = singleDialog();
-    if (!dlg) return "Create";
-    if (dlg.kind === "compress") return "Compress";
-    return "Create";
+    if (!dlg) return t("common.create");
+    if (dlg.kind === "compress") return t("dialogs.compressAction");
+    return t("common.create");
   };
 
   const submit = () => {
@@ -68,7 +69,7 @@ export function ExplorerDialogs() {
     if (!dlg) return;
     const trimmed = name().trim();
     if (!trimmed) {
-      error.set("Enter a name.");
+      error.set(t("dialogs.enterName"));
       return;
     }
     if (dlg.kind === "compress") {
@@ -92,7 +93,7 @@ export function ExplorerDialogs() {
       title={title()}
       footer={
         <>
-          <Button label="Cancel" variant="secondary" size="md" onPress={closeDialog} />
+          <Button label={t("common.cancel")} variant="secondary" size="md" onPress={closeDialog} />
           <Button
             label={commitLabel()}
             variant="primary"
@@ -106,7 +107,7 @@ export function ExplorerDialogs() {
       <View class="gap-3">
         <Field
           ref={(r) => (nameInput = r)}
-          label={singleDialog()?.kind === "compress" ? "Archive name" : "Name"}
+          label={singleDialog()?.kind === "compress" ? t("dialogs.archiveName") : t("common.name")}
           value={name()}
           onChange={(v) => {
             name.set(v);
@@ -120,7 +121,7 @@ export function ExplorerDialogs() {
 
         <If when={singleDialog()?.kind === "compress"}>
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-muted-foreground">Format</Text>
+            <Text class="text-xs font-medium text-muted-foreground">{t("dialogs.format")}</Text>
             <View class="flex-row flex-wrap gap-1.5">
               <Each of={ARCHIVE_FORMATS} key={(f) => f.id}>
                 {(fmt) => {
@@ -128,7 +129,7 @@ export function ExplorerDialogs() {
                   return (
                     <BaseButton
                       selected={selected()}
-                      accessibilityLabel={`${fmt().label} format`}
+                      accessibilityLabel={t("dialogs.formatLabel", { label: fmt().label })}
                       onPress={() => format.set(fmt().id)}
                       class={`h-8 flex-1 min-w-[18%] items-center justify-center rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
                         selected()

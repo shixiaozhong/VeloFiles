@@ -2,6 +2,7 @@ import { effect, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { fileIconForEntry, folderTitleFromPath, formatBytes, formatDate } from "../format";
+import { t } from "../i18n";
 import {
   cancelConflictPrompt,
   conflictPrompt,
@@ -18,8 +19,11 @@ function EntryComparisonCard(props: {
   const icon = () => fileIconForEntry(props.entry);
   const metaLine = () =>
     props.entry.isDir
-      ? `Folder · Modified ${formatDate(props.entry.modifiedMs)}`
-      : `${formatBytes(props.entry.size)} · Modified ${formatDate(props.entry.modifiedMs)}`;
+      ? t("conflict.folderMeta", { date: formatDate(props.entry.modifiedMs) })
+      : t("conflict.fileMeta", {
+          size: formatBytes(props.entry.size),
+          date: formatDate(props.entry.modifiedMs),
+        });
 
   return (
     <View class="gap-1.5 rounded-lg border border-border bg-muted/40 p-3">
@@ -29,7 +33,9 @@ function EntryComparisonCard(props: {
           <If when={props.badgeText}>
             {(badge) => <Badge label={badge()} />}
           </If>
-          <Text class="text-xs text-muted-foreground">in {props.folderName}</Text>
+          <Text class="text-xs text-muted-foreground">
+            {t("conflict.inFolder", { folder: props.folderName })}
+          </Text>
         </View>
       </View>
       <View class="flex-row items-center gap-2.5">
@@ -54,14 +60,16 @@ export function TransferConflictDialog() {
 
   const dialogTitle = () => {
     const p = conflictPrompt();
-    return p ? `Destination already has “${p.source.name}”` : "";
+    return p ? t("conflict.title", { name: p.source.name }) : "";
   };
 
   const dialogDescription = () => {
     const p = conflictPrompt();
     if (!p) return undefined;
-    const actionWord = p.kind === "move" ? "moving into" : "copying to";
-    return `Choose how to resolve this conflict while ${actionWord} “${folderTitleFromPath(p.destDir)}”.`;
+    const folder = folderTitleFromPath(p.destDir);
+    return p.kind === "move"
+      ? t("conflict.descMove", { folder })
+      : t("conflict.descCopy", { folder });
   };
 
   return (
@@ -77,28 +85,28 @@ export function TransferConflictDialog() {
       footer={
         <>
           <Button
-            label="Cancel"
+            label={t("common.cancel")}
             variant="ghost"
             size="md"
             testID="conflict-cancel"
             onPress={() => cancelConflictPrompt()}
           />
           <Button
-            label="Skip"
+            label={t("conflict.skip")}
             variant="secondary"
             size="md"
             testID="conflict-skip"
             onPress={() => resolveConflictPrompt("skip", applyAll())}
           />
           <Button
-            label="Keep both"
+            label={t("conflict.keepBoth")}
             variant="secondary"
             size="md"
             testID="conflict-keep-both"
             onPress={() => resolveConflictPrompt("keepBoth", applyAll())}
           />
           <Button
-            label="Overwrite"
+            label={t("conflict.overwrite")}
             variant="danger"
             size="md"
             testID="conflict-overwrite"
@@ -120,20 +128,25 @@ export function TransferConflictDialog() {
               <If when={prompt().totalConflicts > 1}>
                 <View class="flex-row items-center justify-between">
                   <Badge
-                    label={`Conflict ${prompt().conflictIndex} of ${prompt().totalConflicts}`}
+                    label={t("conflict.conflictOf", {
+                      current: prompt().conflictIndex,
+                      total: prompt().totalConflicts,
+                    })}
                   />
                 </View>
               </If>
 
               <EntryComparisonCard
-                roleLabel="Incoming"
-                badgeText={prompt().kind === "move" ? "Move" : "Copy"}
+                roleLabel={t("conflict.incoming")}
+                badgeText={
+                  prompt().kind === "move" ? t("conflict.moveBadge") : t("conflict.copyBadge")
+                }
                 folderName={srcParent()}
                 entry={prompt().source}
               />
 
               <EntryComparisonCard
-                roleLabel="Existing in destination"
+                roleLabel={t("conflict.existing")}
                 folderName={dstFolder()}
                 entry={prompt().existing}
               />
@@ -141,12 +154,12 @@ export function TransferConflictDialog() {
               <If when={prompt().totalConflicts > 1}>
                 <View class="flex-row items-center justify-between gap-3 pt-1">
                   <Text class="flex-1 text-xs text-foreground">
-                    Apply to all {remaining()} remaining conflicts
+                    {t("conflict.applyAll", { count: remaining() })}
                   </Text>
                   <Switch
                     checked={applyAll()}
                     onChange={({ checked }) => applyAll.set(checked)}
-                    accessibilityLabel="Apply to all remaining conflicts"
+                    accessibilityLabel={t("conflict.applyAllA11y")}
                     trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />

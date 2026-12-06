@@ -1,4 +1,5 @@
 import type { FileEntry } from "explorer-fs";
+import { t } from "./i18n";
 
 export type BatchRenameMode = "replace" | "affix" | "number" | "case";
 export type CaseTransform = "keep" | "lower" | "upper" | "title" | "kebab" | "snake";
@@ -86,10 +87,10 @@ export function applyCaseTransform(text: string, mode: CaseTransform): string {
 
 /** Checks Windows filename validity, returning an error reason or `null` if valid. */
 export function validateWindowsFileName(name: string): string | null {
-  if (!name) return "Name cannot be empty";
-  if (name === "." || name === "..") return "Invalid file name";
-  if (/[ .]$/.test(name)) return "Cannot end with a space or dot";
-  if (/[\\/:*?"<>|\x00]/.test(name)) return "Contains invalid characters";
+  if (!name) return t("batchRename.errEmpty");
+  if (name === "." || name === "..") return t("batchRename.errInvalid");
+  if (/[ .]$/.test(name)) return t("batchRename.errTrailing");
+  if (/[\\/:*?"<>|\x00]/.test(name)) return t("batchRename.errInvalidChars");
   return null;
 }
 
@@ -184,11 +185,23 @@ export function computeBatchRenamePlan(
     const key = nextName.toLowerCase();
     if ((targetCounts.get(key) ?? 0) > 1) {
       errorCount += 1;
-      return { entry, originalName, nextName, status: "conflict", reason: "Duplicate name in batch" };
+      return {
+        entry,
+        originalName,
+        nextName,
+        status: "conflict",
+        reason: t("batchRename.errDuplicateBatch"),
+      };
     }
     if (externalKeys.has(key)) {
       errorCount += 1;
-      return { entry, originalName, nextName, status: "conflict", reason: "Already exists in folder" };
+      return {
+        entry,
+        originalName,
+        nextName,
+        status: "conflict",
+        reason: t("batchRename.errAlreadyExists"),
+      };
     }
     if (nextName === originalName) {
       return { entry, originalName, nextName, status: "unchanged" };

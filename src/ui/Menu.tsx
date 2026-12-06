@@ -8,6 +8,7 @@ import {
   MenuSeparator as BaseMenuSeparator,
   Submenu as BaseSubmenu,
 } from "nsh/base";
+import { t } from "../i18n";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { MOTION_CLASSES } from "./motion";
@@ -248,11 +249,13 @@ export function MenuPinnableRow(props: {
       <View class="flex-1 min-w-0">{props.children}</View>
       <BaseButton
         accessibilityLabel={
-          props.pinned ? `Unpin ${props.label}` : `Pin ${props.label} to main menu`
+          props.pinned
+            ? t("shellMenu.unpinNamed", { label: props.label })
+            : t("shellMenu.pinNamedToMain", { label: props.label })
         }
         tooltip={
           <TooltipBubble
-            label={props.pinned ? "Unpin from main menu" : "Pin to main menu"}
+            label={props.pinned ? t("shellMenu.unpinFromMain") : t("shellMenu.pinToMain")}
           />
         }
         onPress={props.onTogglePin}

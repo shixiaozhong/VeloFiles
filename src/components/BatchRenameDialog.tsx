@@ -6,6 +6,7 @@ import {
   type BatchRenameMode,
   type CaseTransform,
 } from "../batchRename";
+import { t } from "../i18n";
 import {
   activeDialog,
   batchRenameEntries,
@@ -14,27 +15,27 @@ import {
 } from "../store";
 import { Badge, Button, Dialog, Field, Icon, MOTION_CLASSES } from "../ui";
 
-const MODE_TABS: { id: BatchRenameMode; label: string; testID: string }[] = [
-  { id: "replace", label: "Replace", testID: "batch-mode-replace" },
-  { id: "affix", label: "Prefix / Suffix", testID: "batch-mode-affix" },
-  { id: "number", label: "Numbering", testID: "batch-mode-number" },
-  { id: "case", label: "Case & Ext", testID: "batch-mode-case" },
+const MODE_TABS: { id: BatchRenameMode; label: () => string; testID: string }[] = [
+  { id: "replace", label: () => t("batchRename.modeReplace"), testID: "batch-mode-replace" },
+  { id: "affix", label: () => t("batchRename.modeAffix"), testID: "batch-mode-affix" },
+  { id: "number", label: () => t("batchRename.modeNumber"), testID: "batch-mode-number" },
+  { id: "case", label: () => t("batchRename.modeCase"), testID: "batch-mode-case" },
 ];
 
-const CASE_OPTIONS: { id: CaseTransform; label: string }[] = [
-  { id: "keep", label: "Keep" },
-  { id: "lower", label: "lower" },
-  { id: "upper", label: "UPPER" },
-  { id: "title", label: "Title" },
-  { id: "kebab", label: "kebab-case" },
-  { id: "snake", label: "snake_case" },
+const CASE_OPTIONS: { id: CaseTransform; label: () => string }[] = [
+  { id: "keep", label: () => t("batchRename.caseKeep") },
+  { id: "lower", label: () => t("batchRename.caseLower") },
+  { id: "upper", label: () => t("batchRename.caseUpper") },
+  { id: "title", label: () => t("batchRename.caseTitle") },
+  { id: "kebab", label: () => t("batchRename.caseKebab") },
+  { id: "snake", label: () => t("batchRename.caseSnake") },
 ];
 
-const SEPARATOR_OPTIONS: { id: string; label: string }[] = [
-  { id: "_", label: "Underscore (_)" },
-  { id: "-", label: "Dash (-)" },
-  { id: " ", label: "Space" },
-  { id: "", label: "None" },
+const SEPARATOR_OPTIONS: { id: string; label: () => string }[] = [
+  { id: "_", label: () => t("batchRename.sepUnderscore") },
+  { id: "-", label: () => t("batchRename.sepDash") },
+  { id: " ", label: () => t("batchRename.sepSpace") },
+  { id: "", label: () => t("batchRename.sepNone") },
 ];
 
 function MiniChip(props: {
@@ -162,14 +163,14 @@ export function BatchRenameDialog() {
       onOpenChange={(open) => {
         if (!open) closeDialog();
       }}
-      title={`Batch rename ${count()} items`}
-      description="Transform selected filenames with live collision checking before applying."
+      title={t("batchRename.title", { count: count() })}
+      description={t("batchRename.description")}
       class="w-[580px]"
       testID="batch-rename-dialog"
       footer={
         <>
           <Button
-            label="Cancel"
+            label={t("common.cancel")}
             variant="secondary"
             size="md"
             testID="batch-rename-cancel"
@@ -178,8 +179,10 @@ export function BatchRenameDialog() {
           <Button
             label={
               plan().changedCount > 0
-                ? `Rename ${plan().changedCount} ${plan().changedCount === 1 ? "item" : "items"}`
-                : "Rename"
+                ? plan().changedCount === 1
+                  ? t("batchRename.renameOne")
+                  : t("batchRename.renameMany", { count: plan().changedCount })
+                : t("common.rename")
             }
             variant="primary"
             size="md"
@@ -196,7 +199,7 @@ export function BatchRenameDialog() {
           <Each of={MODE_TABS} key={(t) => t.id}>
             {(tab) => (
               <MiniChip
-                label={tab().label}
+                label={tab().label()}
                 selected={mode() === tab().id}
                 testID={tab().testID}
                 onPress={() => {
@@ -214,26 +217,26 @@ export function BatchRenameDialog() {
             <View class="flex-row gap-2.5">
               <View class="flex-1">
                 <Field
-                  label="Find"
+                  label={t("batchRename.find")}
                   value={find()}
                   onChange={(v) => {
                     find.set(v);
                     submitError.set(null);
                   }}
-                  placeholder="Text to find…"
+                  placeholder={t("batchRename.findPlaceholder")}
                   testID="batch-find-input"
                   onSubmit={submit}
                 />
               </View>
               <View class="flex-1">
                 <Field
-                  label="Replace with"
+                  label={t("batchRename.replaceWith")}
                   value={replace()}
                   onChange={(v) => {
                     replace.set(v);
                     submitError.set(null);
                   }}
-                  placeholder="Replacement text…"
+                  placeholder={t("batchRename.replacePlaceholder")}
                   testID="batch-replace-input"
                   onSubmit={submit}
                 />
@@ -244,21 +247,21 @@ export function BatchRenameDialog() {
                 <Switch
                   checked={caseSensitive()}
                   onChange={({ checked }) => caseSensitive.set(checked)}
-                  accessibilityLabel="Case sensitive match"
+                  accessibilityLabel={t("batchRename.matchCaseA11y")}
                   trackClass="w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
                   thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4.5"
                 />
-                <Text class="text-xs text-muted-foreground">Match case</Text>
+                <Text class="text-xs text-muted-foreground">{t("batchRename.matchCase")}</Text>
               </View>
               <View class="flex-row items-center gap-2">
                 <Switch
                   checked={includeExtension()}
                   onChange={({ checked }) => includeExtension.set(checked)}
-                  accessibilityLabel="Include extension in find and replace"
+                  accessibilityLabel={t("batchRename.includeExtA11y")}
                   trackClass="w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
                   thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4.5"
                 />
-                <Text class="text-xs text-muted-foreground">Include extension</Text>
+                <Text class="text-xs text-muted-foreground">{t("batchRename.includeExt")}</Text>
               </View>
             </View>
           </View>
@@ -269,26 +272,26 @@ export function BatchRenameDialog() {
           <View class="flex-row gap-2.5">
             <View class="flex-1">
               <Field
-                label="Prefix"
+                label={t("batchRename.prefix")}
                 value={prefix()}
                 onChange={(v) => {
                   prefix.set(v);
                   submitError.set(null);
                 }}
-                placeholder="Added before name…"
+                placeholder={t("batchRename.prefixPlaceholder")}
                 testID="batch-prefix-input"
                 onSubmit={submit}
               />
             </View>
             <View class="flex-1">
               <Field
-                label="Suffix"
+                label={t("batchRename.suffix")}
                 value={suffix()}
                 onChange={(v) => {
                   suffix.set(v);
                   submitError.set(null);
                 }}
-                placeholder="Added before extension…"
+                placeholder={t("batchRename.suffixPlaceholder")}
                 testID="batch-suffix-input"
                 onSubmit={submit}
               />
@@ -302,20 +305,20 @@ export function BatchRenameDialog() {
             <View class="flex-row gap-2.5">
               <View class="flex-1">
                 <Field
-                  label="Base name (optional)"
+                  label={t("batchRename.baseName")}
                   value={baseName()}
                   onChange={(v) => {
                     baseName.set(v);
                     submitError.set(null);
                   }}
-                  placeholder="Leave blank to keep original stem…"
+                  placeholder={t("batchRename.baseNamePlaceholder")}
                   testID="batch-base-input"
                   onSubmit={submit}
                 />
               </View>
               <View class="w-28">
                 <Field
-                  label="Start at"
+                  label={t("batchRename.startAt")}
                   value={startNumberText()}
                   onChange={(v) => {
                     startNumberText.set(v);
@@ -329,12 +332,12 @@ export function BatchRenameDialog() {
             </View>
             <View class="flex-row items-center gap-3">
               <View class="flex-1 gap-1">
-                <Text class="text-xs font-medium text-muted-foreground">Padding</Text>
+                <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.padding")}</Text>
                 <View class="flex-row gap-1">
                   <Each of={[1, 2, 3, 4]} key={(d) => String(d)}>
                     {(d) => (
                       <MiniChip
-                        label={`${d()} digits`}
+                        label={t("batchRename.digits", { count: d() })}
                         selected={padDigits() === d()}
                         onPress={() => padDigits.set(d())}
                       />
@@ -343,15 +346,15 @@ export function BatchRenameDialog() {
                 </View>
               </View>
               <View class="w-40 gap-1">
-                <Text class="text-xs font-medium text-muted-foreground">Position</Text>
+                <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.position")}</Text>
                 <View class="flex-row gap-1">
                   <MiniChip
-                    label="Suffix"
+                    label={t("batchRename.suffix")}
                     selected={numberPosition() === "suffix"}
                     onPress={() => numberPosition.set("suffix")}
                   />
                   <MiniChip
-                    label="Prefix"
+                    label={t("batchRename.prefix")}
                     selected={numberPosition() === "prefix"}
                     onPress={() => numberPosition.set("prefix")}
                   />
@@ -359,12 +362,12 @@ export function BatchRenameDialog() {
               </View>
             </View>
             <View class="gap-1">
-              <Text class="text-xs font-medium text-muted-foreground">Separator</Text>
+              <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.separator")}</Text>
               <View class="flex-row gap-1">
-                <Each of={SEPARATOR_OPTIONS} key={(s) => s.label}>
+                <Each of={SEPARATOR_OPTIONS} key={(s) => s.id}>
                   {(sep) => (
                     <MiniChip
-                      label={sep().label}
+                      label={sep().label()}
                       selected={separator() === sep().id}
                       onPress={() => separator.set(sep().id)}
                     />
@@ -379,12 +382,12 @@ export function BatchRenameDialog() {
         <If when={mode() === "case"}>
           <View class="gap-2.5">
             <View class="gap-1">
-              <Text class="text-xs font-medium text-muted-foreground">Name casing</Text>
+              <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.nameCasing")}</Text>
               <View class="flex-row flex-wrap gap-1.5">
                 <Each of={CASE_OPTIONS} key={(c) => c.id}>
                   {(opt) => (
                     <MiniChip
-                      label={opt().label}
+                      label={opt().label()}
                       selected={caseTransform() === opt().id}
                       onPress={() => caseTransform.set(opt().id)}
                     />
@@ -393,13 +396,13 @@ export function BatchRenameDialog() {
               </View>
             </View>
             <Field
-              label="New extension (optional)"
+              label={t("batchRename.newExtension")}
               value={newExtension()}
               onChange={(v) => {
                 newExtension.set(v);
                 submitError.set(null);
               }}
-              placeholder="e.g. md (leave blank to keep original)"
+              placeholder={t("batchRename.newExtensionPlaceholder")}
               testID="batch-ext-input"
               onSubmit={submit}
             />
@@ -409,12 +412,14 @@ export function BatchRenameDialog() {
         {/* Live Preview */}
         <View class="gap-1.5">
           <View class="flex-row items-center justify-between">
-            <Text class="text-xs font-medium text-muted-foreground">Preview</Text>
+            <Text class="text-xs font-medium text-muted-foreground">{t("common.preview")}</Text>
             <Badge
               label={
                 plan().errorCount > 0
-                  ? `${plan().errorCount} ${plan().errorCount === 1 ? "issue" : "issues"}`
-                  : `${plan().changedCount} of ${count()} changed`
+                  ? plan().errorCount === 1
+                    ? t("batchRename.issueOne")
+                    : t("batchRename.issueMany", { count: plan().errorCount })
+                  : t("batchRename.changedOf", { changed: plan().changedCount, total: count() })
               }
             />
           </View>

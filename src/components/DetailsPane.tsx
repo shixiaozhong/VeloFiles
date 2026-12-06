@@ -10,6 +10,7 @@ import {
   kindLabel,
   pathToFileUrl,
 } from "../format";
+import { t } from "../i18n";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
 import {
@@ -156,16 +157,19 @@ export function DetailsPane() {
               <Text class="text-center text-sm font-semibold text-foreground">
                 {folderTitleFromPath(currentPath())}
               </Text>
-              <Badge label="Current folder" />
+              <Badge label={t("detailsPane.currentFolder")} />
             </View>
             <Separator />
             <View class="gap-3">
-              <PropertyRow label="Location" value={currentPath()} mono />
+              <PropertyRow label={t("common.location")} value={currentPath()} mono />
               <PropertyRow
-                label="Contents"
-                value={`${folderCount()} folders, ${fileCount()} files`}
+                label={t("detailsPane.contents")}
+                value={t("detailsPane.contentsValue", {
+                  folders: folderCount(),
+                  files: fileCount(),
+                })}
               />
-              <PropertyRow label="Files total size" value={formatBytes(totalBytes())} />
+              <PropertyRow label={t("detailsPane.filesTotalSize")} value={formatBytes(totalBytes())} />
             </View>
           </View>
         }
@@ -219,10 +223,10 @@ export function DetailsPane() {
                         <View class="flex-1 items-center justify-center p-4">
                           <Text class="text-xs text-muted-foreground">
                             {anyModalOpen()
-                              ? "3D preview paused"
+                              ? t("detailsPane.preview3dPaused")
                               : model3dRes.state() === "pending"
-                                ? "Loading 3D preview…"
-                                : "3D preview unavailable"}
+                                ? t("detailsPane.preview3dLoading")
+                                : t("detailsPane.preview3dUnavailable")}
                           </Text>
                         </View>
                       }
@@ -239,7 +243,7 @@ export function DetailsPane() {
                 <View class="flex-row items-center gap-1.5">
                   <Badge label={kindLabel(entry())} />
                   <If when={extraCount() > 0}>
-                    <Badge label={`+${extraCount()} more`} />
+                    <Badge label={t("detailsPane.moreSelected", { count: extraCount() })} />
                   </If>
                 </View>
               </View>
@@ -250,7 +254,7 @@ export function DetailsPane() {
                   else={
                     <>
                       <Button
-                        label="Quick Look"
+                        label={t("common.quickLook")}
                         icon="eye"
                         variant="outline"
                         size="sm"
@@ -258,7 +262,7 @@ export function DetailsPane() {
                         onPress={() => openQuickLook(entry())}
                       />
                       <Button
-                        label="Open"
+                        label={t("common.open")}
                         icon={entry().isDir ? "folder" : "external-link"}
                         variant="secondary"
                         size="sm"
@@ -269,7 +273,7 @@ export function DetailsPane() {
                   }
                 >
                   <Button
-                    label="Browse"
+                    label={t("detailsPane.browse")}
                     icon="folder-open"
                     variant="outline"
                     size="sm"
@@ -277,7 +281,7 @@ export function DetailsPane() {
                     onPress={() => openArchiveInExplorer(entry().path)}
                   />
                   <Button
-                    label="Open in app"
+                    label={t("common.openInApp")}
                     icon="external-link"
                     variant="secondary"
                     size="sm"
@@ -295,12 +299,15 @@ export function DetailsPane() {
                   {(m) => (
                     <>
                       <PropertyRow
-                        label="Dimensions"
+                        label={t("detailsPane.dimensions")}
                         value={`${fmtDim(m().sizeX)} × ${fmtDim(m().sizeY)} × ${fmtDim(m().sizeZ)} ${m().unit}`}
                       />
                       <PropertyRow
-                        label="Geometry"
-                        value={`${m().triangleCount.toLocaleString()} tris • ${m().vertexCount.toLocaleString()} verts`}
+                        label={t("detailsPane.geometry")}
+                        value={t("detailsPane.geometryValue", {
+                          tris: m().triangleCount.toLocaleString(),
+                          verts: m().vertexCount.toLocaleString(),
+                        })}
                       />
                     </>
                   )}
@@ -308,16 +315,16 @@ export function DetailsPane() {
                 <If when={imageMeta()[entry().path]}>
                   {(dims) => (
                     <PropertyRow
-                      label="Dimensions"
+                      label={t("detailsPane.dimensions")}
                       value={`${dims().width} × ${dims().height} px`}
                     />
                   )}
                 </If>
                 <If when={!entry().isDir}>
-                  <PropertyRow label="Size" value={formatBytes(entry().size)} />
+                  <PropertyRow label={t("common.size")} value={formatBytes(entry().size)} />
                 </If>
-                <PropertyRow label="Date modified" value={formatDate(entry().modifiedMs)} />
-                <PropertyRow label="Path" value={entry().path} mono />
+                <PropertyRow label={t("common.dateModified")} value={formatDate(entry().modifiedMs)} />
+                <PropertyRow label={t("common.path")} value={entry().path} mono />
               </View>
 
               {/* Quick text preview for code/document files */}
@@ -325,9 +332,9 @@ export function DetailsPane() {
                 <View class="gap-2">
                   <Separator />
                   <View class="flex-row items-center justify-between">
-                    <Text class="text-xs font-medium text-muted-foreground">Preview</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">{t("common.preview")}</Text>
                     <If when={textPreview()?.truncated}>
-                      <Text class="text-xs text-muted-foreground">First 8 KB</Text>
+                      <Text class="text-xs text-muted-foreground">{t("detailsPane.first8kb")}</Text>
                     </If>
                   </View>
                   <If
@@ -346,12 +353,12 @@ export function DetailsPane() {
                         }
                       >
                         <Text class="text-xs text-muted-foreground">
-                          Binary file — preview unavailable.
+                          {t("detailsPane.binaryUnavailable")}
                         </Text>
                       </If>
                     }
                   >
-                    <Text class="text-xs text-muted-foreground">Reading preview…</Text>
+                    <Text class="text-xs text-muted-foreground">{t("detailsPane.readingPreview")}</Text>
                   </If>
                 </View>
               </If>

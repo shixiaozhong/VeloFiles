@@ -1,6 +1,7 @@
 import type { WebViewRef } from "nsh";
 import { colorScheme, effect, Image, signal, Text, View, WebView } from "nsh";
 import type { Model3dPreview } from "file-preview";
+import { t } from "../i18n";
 import { Badge, Button } from "../ui";
 
 const CHUNK_SIZE = 1024 * 1024;
@@ -551,24 +552,24 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
       <If when={!props.compact}>
         <View class="h-9 flex-row items-center justify-between gap-2 border-b border-border bg-card px-3">
           <View class="flex-row items-center gap-1">
-            <Button label="Iso" variant="ghost" size="xs" onPress={() => setView("iso")} />
-            <Button label="Front" variant="ghost" size="xs" onPress={() => setView("front")} />
-            <Button label="Top" variant="ghost" size="xs" onPress={() => setView("top")} />
-            <Button label="Right" variant="ghost" size="xs" onPress={() => setView("right")} />
-            <Button label="+" variant="outline" size="xs" accessibilityLabel="Zoom in" onPress={() => zoomBy(0.8)} />
-            <Button label="-" variant="outline" size="xs" accessibilityLabel="Zoom out" onPress={() => zoomBy(1.25)} />
+            <Button label={t("quickLook.modelIso")} variant="ghost" size="xs" onPress={() => setView("iso")} />
+            <Button label={t("quickLook.modelFront")} variant="ghost" size="xs" onPress={() => setView("front")} />
+            <Button label={t("quickLook.modelTop")} variant="ghost" size="xs" onPress={() => setView("top")} />
+            <Button label={t("quickLook.modelRight")} variant="ghost" size="xs" onPress={() => setView("right")} />
+            <Button label="+" variant="outline" size="xs" accessibilityLabel={t("quickLook.zoomIn")} onPress={() => zoomBy(0.8)} />
+            <Button label="-" variant="outline" size="xs" accessibilityLabel={t("quickLook.zoomOut")} onPress={() => zoomBy(1.25)} />
           </View>
 
           <View class="flex-row items-center gap-1">
             <Button
-              label="Wireframe"
+              label={t("quickLook.wireframe")}
               variant="outline"
               size="xs"
               selected={wireframe()}
               onPress={() => wireframe.update((v) => !v)}
             />
             <Button
-              label="Grid"
+              label={t("quickLook.grid")}
               variant="outline"
               size="xs"
               selected={showGrid()}
@@ -576,7 +577,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
             />
             <If when={props.model.thumbnailUrl.length > 0}>
               <Button
-                label={showThumb() ? "3D View" : "Thumbnail"}
+                label={showThumb() ? t("quickLook.view3d") : t("quickLook.thumbnail")}
                 variant="outline"
                 size="xs"
                 selected={showThumb()}
@@ -597,7 +598,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
                 when={props.model.thumbnailUrl.length > 0}
                 else={
                   <Text class="text-xs text-muted-foreground">
-                    Interactive WebGL2 3D viewport unavailable in this environment.
+                    {t("quickLook.webglUnavailable")}
                   </Text>
                 }
               >
@@ -631,14 +632,14 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
               {fmtDim(props.model.sizeZ)} {props.model.unit}
             </Text>
             <Text class="text-xs text-muted-foreground tabular-nums">
-              • {props.model.triangleCount.toLocaleString()} tris
+              • {t("quickLook.tris", { count: props.model.triangleCount.toLocaleString() })}
             </Text>
             <Text class="text-xs text-muted-foreground tabular-nums">
-              • {props.model.vertexCount.toLocaleString()} verts
+              • {t("quickLook.verts", { count: props.model.vertexCount.toLocaleString() })}
             </Text>
             <If when={props.model.objectCount > 1}>
               <Text class="text-xs text-muted-foreground tabular-nums">
-                • {props.model.objectCount} objects
+                • {t("quickLook.objects", { count: props.model.objectCount })}
               </Text>
             </If>
             <If when={props.model.generator.length > 0}>
@@ -646,12 +647,14 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
             </If>
             <If when={props.model.decimated}>
               <Badge
-                label={`Simplified (${Math.round(props.model.renderedTriangles / 1000)}k tris)`}
+                label={t("quickLook.simplified", {
+                  count: Math.round(props.model.renderedTriangles / 1000),
+                })}
               />
             </If>
           </View>
           <Text class="shrink-0 text-xs text-muted-foreground">
-            Drag: Orbit • Right-drag: Pan • Scroll: Zoom
+            {t("quickLook.modelHints")}
           </Text>
         </View>
       </If>

@@ -1,5 +1,6 @@
 import { effect, Image, resource, signal, Text, View } from "nsh";
 import { FilePreview } from "file-preview";
+import { t } from "../../i18n";
 import { Button } from "../../ui";
 
 export function PdfPreviewBody(props: {
@@ -33,7 +34,7 @@ export function PdfPreviewBody(props: {
       <If when={totalPages() > 1}>
         <View class="h-9 flex-row items-center justify-center gap-3 border-b border-border bg-card px-4">
           <Button
-            label="Prev"
+            label={t("quickLook.pdfPrev")}
             icon="arrow-left"
             variant="outline"
             size="xs"
@@ -41,10 +42,10 @@ export function PdfPreviewBody(props: {
             onPress={() => pageIndex.update((i) => Math.max(0, i - 1))}
           />
           <Text class="text-xs font-medium text-foreground tabular-nums">
-            Page {pageIndex() + 1} of {totalPages()}
+            {t("quickLook.pdfPageOf", { current: pageIndex() + 1, total: totalPages() })}
           </Text>
           <Button
-            label="Next"
+            label={t("quickLook.pdfNext")}
             trailingIcon="arrow-right"
             variant="outline"
             size="xs"
@@ -68,7 +69,9 @@ export function PdfPreviewBody(props: {
             </If>
           }
         >
-          <Text class="text-sm text-muted-foreground">Rendering page {pageIndex() + 1}…</Text>
+          <Text class="text-sm text-muted-foreground">
+            {t("quickLook.pdfRendering", { page: pageIndex() + 1 })}
+          </Text>
         </If>
       </View>
     </View>

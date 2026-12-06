@@ -2,6 +2,7 @@ import type { InputRef, ViewRef } from "nsh";
 import { cleanup, effect, keymap, Overlay, signal, Text, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
+import { localizedTagLabel, t } from "../i18n";
 import {
   archiveViewPath,
   canGoBack,
@@ -271,31 +272,31 @@ export function AddressBar(props: {
 
   return (
     <View class="h-11 flex-row items-center gap-2 border-b border-border bg-card px-2.5">
-      <Toolbar accessibilityLabel="Navigation" class="flex-row items-center gap-0.5">
+      <Toolbar accessibilityLabel={t("addressBar.navigation")} class="flex-row items-center gap-0.5">
         <IconButton
           icon="arrow-left"
-          accessibilityLabel="Back"
+          accessibilityLabel={t("addressBar.back")}
           shortcut="Alt+Left"
           disabled={!canGoBack()}
           onPress={goBack}
         />
         <IconButton
           icon="arrow-right"
-          accessibilityLabel="Forward"
+          accessibilityLabel={t("addressBar.forward")}
           shortcut="Alt+Right"
           disabled={!canGoForward()}
           onPress={goForward}
         />
         <IconButton
           icon="arrow-up"
-          accessibilityLabel="Up to parent folder"
+          accessibilityLabel={t("addressBar.upToParent")}
           shortcut="Alt+Up"
           disabled={!canGoUp()}
           onPress={goUp}
         />
         <IconButton
           icon="refresh-cw"
-          accessibilityLabel="Refresh"
+          accessibilityLabel={t("common.refresh")}
           shortcut="F5"
           onPress={refresh}
         />
@@ -310,8 +311,8 @@ export function AddressBar(props: {
           icon="home"
           size="xs"
           iconTone={isHomeView(currentPath()) ? "primary" : "muted"}
-          accessibilityLabel="Go to Home"
-          tooltip="Home"
+          accessibilityLabel={t("addressBar.goToHome")}
+          tooltip={t("common.home")}
           onPress={() => navigate(HOME_VIEW_PATH)}
           class="size-6 rounded-full"
         />
@@ -332,7 +333,7 @@ export function AddressBar(props: {
                               <Icon name="chevron-right" size={12} tone="muted" />
                             </View>
                             <BaseButton
-                              accessibilityLabel={`Navigate to ${seg().label}`}
+                              accessibilityLabel={t("addressBar.navigateTo", { label: seg().label })}
                               onPress={() => navigate(seg().path)}
                               class={`h-6 items-center justify-center rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                             >
@@ -356,14 +357,14 @@ export function AddressBar(props: {
                             when={isTrashView(currentPath())}
                             else={
                               <Text class="px-1 text-xs font-medium text-muted-foreground">
-                                {isSettingsView(currentPath()) ? "Settings" : "Home"}
+                                {isSettingsView(currentPath()) ? t("common.settings") : t("common.home")}
                               </Text>
                             }
                           >
                             <View class="flex-row items-center gap-1.5 px-1.5">
                               <Icon name="trash-2" size={12} tone="primary" />
                               <Text class="text-xs font-medium text-foreground">
-                                Recycle Bin
+                                {t("common.recycleBin")}
                               </Text>
                             </View>
                           </If>
@@ -373,7 +374,7 @@ export function AddressBar(props: {
                           <View class="flex-row items-center gap-1.5 px-1.5 min-w-0">
                             <Icon name="chart-pie" size={12} tone="primary" />
                             <Text class="truncate text-xs font-medium text-foreground">
-                              DiskTree · {dtRoot()}
+                              {t("tabs.diskTreePrefix", { name: dtRoot() })}
                             </Text>
                           </View>
                         )}
@@ -387,14 +388,14 @@ export function AddressBar(props: {
                           class="size-2.5 rounded-full"
                         />
                         <Text class="text-xs font-medium text-foreground">
-                          {tagDef(color()).label} Tag
+                          {t("tags.tagTitle", { label: localizedTagLabel(tagDef(color()).id) })}
                         </Text>
                       </View>
                     )}
                   </If>
                 </If>
                 <BaseButton
-                  accessibilityLabel="Edit path"
+                  accessibilityLabel={t("addressBar.editPath")}
                   onPress={startPathEdit}
                   class="flex-1 h-full min-w-8"
                 />
@@ -424,8 +425,8 @@ export function AddressBar(props: {
               onBlur={handlePathBlur}
               autoFocus
               selectTextOnFocus
-              placeholder="Enter folder path…"
-              accessibilityLabel="Folder path"
+              placeholder={t("addressBar.enterFolderPath")}
+              accessibilityLabel={t("addressBar.folderPath")}
               returnKeyType="done"
               testID="path-input"
               class="h-6 border-0 bg-transparent px-1 text-xs"
@@ -447,8 +448,8 @@ export function AddressBar(props: {
               ref={(r) => props.onSearchInputRef?.(r)}
               value={searchQuery()}
               onChange={setSearchQuery}
-              placeholder="Filter folder"
-              accessibilityLabel="Filter current folder"
+              placeholder={t("addressBar.filterFolder")}
+              accessibilityLabel={t("addressBar.filterCurrentFolder")}
               returnKeyType="search"
               testID="search-input"
               class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
@@ -457,7 +458,7 @@ export function AddressBar(props: {
               <IconButton
                 icon="x"
                 size="xs"
-                accessibilityLabel="Clear filter"
+                accessibilityLabel={t("common.clearFilter")}
                 onPress={() => setSearchQuery("")}
                 class="size-4 rounded-full"
               />
@@ -471,23 +472,25 @@ export function AddressBar(props: {
           <IconButton
             icon="zap"
             iconTone="primary"
-            accessibilityLabel="Quick Launcher"
-            tooltip="Quick Launcher & Search"
+            accessibilityLabel={t("addressBar.quickLauncher")}
+            tooltip={t("addressBar.quickLauncherTooltip")}
             shortcut="Ctrl+K"
             onPress={() => openLauncher("all")}
           />
         </If>
         <IconButton
           icon="columns-2"
-          accessibilityLabel="Dual pane"
-          tooltip={dualPaneEnabled() ? "Close dual pane" : "Dual pane"}
+          accessibilityLabel={t("addressBar.dualPane")}
+          tooltip={dualPaneEnabled() ? t("addressBar.closeDualPane") : t("addressBar.dualPane")}
           shortcut="Alt+Shift+P"
           selected={dualPaneEnabled()}
           onPress={toggleDualPane}
         />
         <IconButton
           icon="panel-right"
-          accessibilityLabel={detailsOpen() ? "Hide details pane" : "Show details pane"}
+          accessibilityLabel={
+            detailsOpen() ? t("addressBar.hideDetailsPane") : t("addressBar.showDetailsPane")
+          }
           selected={detailsOpen()}
           onPress={toggleDetailsPane}
         />
@@ -510,10 +513,10 @@ export function AddressBar(props: {
               >
                 <View class="flex-row items-center justify-between px-2 py-1">
                   <Text class="text-[11px] font-medium text-muted-foreground">
-                    Folders & Drives
+                    {t("addressBar.foldersAndDrives")}
                   </Text>
                   <Text class="text-[11px] text-muted-foreground">
-                    Tab complete · ↑↓ select · Enter open
+                    {t("addressBar.autocompleteHint")}
                   </Text>
                 </View>
                 <Each of={indexed()} key={(row) => `${row.item.kind}:${row.item.path}`}>
@@ -528,7 +531,7 @@ export function AddressBar(props: {
                     return (
                       <BaseButton
                         selected={active()}
-                        accessibilityLabel={`Autocomplete ${row().item.label}`}
+                        accessibilityLabel={t("addressBar.autocompleteLabel", { label: row().item.label })}
                         onPress={() => commitSuggestion(row().item.path)}
                         class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 ${
                           active()

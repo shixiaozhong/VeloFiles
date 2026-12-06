@@ -3,6 +3,7 @@ import { computed, effect, List, resource, Scroll, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, sortEntries } from "../format";
+import { t } from "../i18n";
 import {
   activePane,
   clearSelection,
@@ -108,7 +109,7 @@ function AncestorColumn(props: {
         }
       >
         <View class="flex-1 items-center justify-center p-4">
-          <Text class="text-xs text-muted-foreground">Loading…</Text>
+          <Text class="text-xs text-muted-foreground">{t("common.loading")}</Text>
         </View>
       </If>
     </View>
@@ -165,7 +166,7 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
         when={entries().length > 0}
         else={
           <View class="flex-1 items-center justify-center p-6">
-            <Text class="text-xs text-muted-foreground">Empty folder</Text>
+            <Text class="text-xs text-muted-foreground">{t("fileList.emptyFolderShort")}</Text>
           </View>
         }
       >

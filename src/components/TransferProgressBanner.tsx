@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { folderTitleFromPath, formatBytes } from "../format";
+import { t } from "../i18n";
 import { activeTransfer, cancelActiveTransfer, type ActiveTransferKind } from "../store";
 import { Button, Icon, ProgressBar, type IconName } from "../ui";
 
@@ -31,25 +32,33 @@ export function TransferProgressBanner() {
         const heading = () => {
           const cur = tx();
           if (cur.cancelling) {
-            if (cur.kind === "compress") return "Cancelling compression…";
-            if (cur.kind === "extract") return "Cancelling extraction…";
-            return "Cancelling transfer…";
+            if (cur.kind === "compress") return t("transfer.cancellingCompress");
+            if (cur.kind === "extract") return t("transfer.cancellingExtract");
+            return t("transfer.cancellingTransfer");
           }
           if (cur.kind === "compress") {
-            return cur.targetLabel ? `Compressing to ${cur.targetLabel}` : "Compressing archive";
+            return cur.targetLabel
+              ? t("transfer.compressingTo", { target: cur.targetLabel })
+              : t("transfer.compressingArchive");
           }
           if (cur.kind === "extract") {
-            return cur.targetLabel ? `Extracting ${cur.targetLabel}` : "Extracting archive";
+            return cur.targetLabel
+              ? t("transfer.extractingTarget", { target: cur.targetLabel })
+              : t("transfer.extractingArchive");
           }
-          const verb = cur.kind === "move" ? "Moving" : "Copying";
-          return `${verb} to ${folderTitleFromPath(cur.destDir)}`;
+          const folder = folderTitleFromPath(cur.destDir);
+          return cur.kind === "move"
+            ? t("transfer.movingTo", { folder })
+            : t("transfer.copyingTo", { folder });
         };
         const itemCounter = () => {
           const cur = tx();
           if (cur.totalItems > 0) {
             return `${Math.min(cur.processedItems + 1, cur.totalItems)} / ${cur.totalItems}`;
           }
-          return cur.processedItems > 0 ? `${cur.processedItems} items` : "";
+          return cur.processedItems > 0
+            ? t("statusBar.countMany", { count: cur.processedItems })
+            : "";
         };
         const telemetry = () => {
           const cur = tx();
@@ -61,7 +70,7 @@ export function TransferProgressBanner() {
             const speed = cur.bytesPerSec > 0 ? ` · ${formatBytes(cur.bytesPerSec)}/s` : "";
             parts.push(`${bytes} (${pct()}%)${speed}`);
           } else {
-            parts.push("Working…");
+            parts.push(t("common.working"));
           }
           return parts.join(" · ");
         };
@@ -85,7 +94,7 @@ export function TransferProgressBanner() {
               <ProgressBar value={ratio()} indeterminate={isIndeterminate()} />
             </View>
             <Button
-              label={tx().cancelling ? "Cancelling" : "Cancel"}
+              label={tx().cancelling ? t("transfer.cancelling") : t("common.cancel")}
               variant="outline"
               size="xs"
               disabled={tx().cancelling}

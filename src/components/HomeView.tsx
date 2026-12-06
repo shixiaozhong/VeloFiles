@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
+import { localizedQuickAccessLabel, t } from "../i18n";
 import {
   customFavorites,
   diskTreeEnabled,
@@ -52,82 +53,88 @@ export function HomeView(props: { pane: PaneId }) {
       contentClass="p-6 gap-6"
     >
       <Text role="header" class="text-xl font-semibold text-foreground">
-        Home
+        {t("common.home")}
       </Text>
 
       {/* Favorites cards row (Arke Home style) */}
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">Favorites</Text>
+        <Text class="text-sm font-semibold text-foreground">{t("common.favorites")}</Text>
         <View class="flex-row flex-wrap gap-2.5">
           <Each of={favorites()} key={(item) => item.path}>
-            {(item) => (
-              <BaseButton
-                accessibilityLabel={`Open ${item().label}`}
-                onPress={() => {
-                  setActivePane(props.pane);
-                  navigate(item().path, props.pane);
-                }}
-                class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
-              >
-                <Icon
-                  name={quickAccessIcon(item().id ?? "folder")}
-                  size={24}
-                  tone={favoriteTone(item().id ?? "folder")}
-                />
-                <Text class="truncate text-xs font-medium text-foreground">
-                  {item().label}
-                </Text>
-              </BaseButton>
-            )}
+            {(item) => {
+              const itemLabel = () => localizedQuickAccessLabel(item().id, item().label);
+              return (
+                <BaseButton
+                  accessibilityLabel={t("home.openItem", { label: itemLabel() })}
+                  onPress={() => {
+                    setActivePane(props.pane);
+                    navigate(item().path, props.pane);
+                  }}
+                  class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                >
+                  <Icon
+                    name={quickAccessIcon(item().id ?? "folder")}
+                    size={24}
+                    tone={favoriteTone(item().id ?? "folder")}
+                  />
+                  <Text class="truncate text-xs font-medium text-foreground">
+                    {itemLabel()}
+                  </Text>
+                </BaseButton>
+              );
+            }}
           </Each>
 
           <Each of={customFavorites()} key={(fav) => fav.path}>
-            {(fav) => (
-              <ContextMenu
-                trigger={
-                  <BaseButton
-                    accessibilityLabel={`Open favorite ${fav().label}`}
-                    onPress={() => {
+            {(fav) => {
+              const favLabel = () => localizedQuickAccessLabel(fav().id, fav().label);
+              return (
+                <ContextMenu
+                  trigger={
+                    <BaseButton
+                      accessibilityLabel={t("home.openFavorite", { label: favLabel() })}
+                      onPress={() => {
+                        setActivePane(props.pane);
+                        navigate(fav().path, props.pane);
+                      }}
+                      class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                    >
+                      <Icon name="folder" size={24} tone="folder" />
+                      <Text class="truncate text-xs font-medium text-foreground">
+                        {favLabel()}
+                      </Text>
+                    </BaseButton>
+                  }
+                >
+                  <MenuItem
+                    label={t("common.open")}
+                    icon="folder"
+                    onSelect={() => {
                       setActivePane(props.pane);
                       navigate(fav().path, props.pane);
                     }}
-                    class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
-                  >
-                    <Icon name="folder" size={24} tone="folder" />
-                    <Text class="truncate text-xs font-medium text-foreground">
-                      {fav().label}
-                    </Text>
-                  </BaseButton>
-                }
-              >
-                <MenuItem
-                  label="Open"
-                  icon="folder"
-                  onSelect={() => {
-                    setActivePane(props.pane);
-                    navigate(fav().path, props.pane);
-                  }}
-                />
-                <MenuItem
-                  label="Open in new tab"
-                  icon="plus"
-                  onSelect={() => openNewTab(fav().path)}
-                />
-                <MenuSeparator />
-                <MenuItem
-                  label="Unpin from Favorites"
-                  icon="pin-off"
-                  onSelect={() => removeFavorite(fav().path)}
-                />
-              </ContextMenu>
-            )}
+                  />
+                  <MenuItem
+                    label={t("common.openInNewTab")}
+                    icon="plus"
+                    onSelect={() => openNewTab(fav().path)}
+                  />
+                  <MenuSeparator />
+                  <MenuItem
+                    label={t("commandBar.unpinFromFavorites")}
+                    icon="pin-off"
+                    onSelect={() => removeFavorite(fav().path)}
+                  />
+                </ContextMenu>
+              );
+            }}
           </Each>
         </View>
       </View>
 
       {/* Drives cards grid */}
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">Drives</Text>
+        <Text class="text-sm font-semibold text-foreground">{t("common.drives")}</Text>
         <View class="flex-row flex-wrap gap-2.5">
           <Each of={drives()} key={(d) => d.path}>
             {(drive) => {
@@ -141,7 +148,7 @@ export function HomeView(props: { pane: PaneId }) {
                 <ContextMenu
                   trigger={
                     <BaseButton
-                      accessibilityLabel={`Open ${drive().label}`}
+                      accessibilityLabel={t("home.openItem", { label: drive().label })}
                       onPress={() => {
                         setActivePane(props.pane);
                         navigate(drive().path, props.pane);
@@ -156,7 +163,10 @@ export function HomeView(props: { pane: PaneId }) {
                         <If when={drive().totalBytes > 0}>
                           <ProgressBar value={usedRatio()} />
                           <Text class="text-xs text-muted-foreground tabular-nums">
-                            {formatBytes(drive().freeBytes)} free of {formatBytes(drive().totalBytes)}
+                            {t("home.freeOf", {
+                              free: formatBytes(drive().freeBytes),
+                              total: formatBytes(drive().totalBytes),
+                            })}
                           </Text>
                         </If>
                       </View>
@@ -164,7 +174,7 @@ export function HomeView(props: { pane: PaneId }) {
                   }
                 >
                   <MenuItem
-                    label="Open"
+                    label={t("common.open")}
                     icon="folder"
                     onSelect={() => {
                       setActivePane(props.pane);
@@ -172,14 +182,14 @@ export function HomeView(props: { pane: PaneId }) {
                     }}
                   />
                   <MenuItem
-                    label="Open in new tab"
+                    label={t("common.openInNewTab")}
                     icon="plus"
                     onSelect={() => openNewTab(drive().path)}
                   />
                   <If when={diskTreeEnabled()}>
                     <MenuSeparator />
                     <MenuItem
-                      label="Analyze space (DiskTree)"
+                      label={t("commandBar.analyzeSpaceTooltip")}
                       icon="chart-pie"
                       onSelect={() => openDiskTree(drive().path)}
                     />
@@ -193,18 +203,20 @@ export function HomeView(props: { pane: PaneId }) {
 
       {/* Recent locations */}
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">Recent locations</Text>
+        <Text class="text-sm font-semibold text-foreground">{t("home.recentLocations")}</Text>
         <If
           when={recentPaths().length > 0}
           else={
-            <Text class="text-xs text-muted-foreground">No recent folders yet.</Text>
+            <Text class="text-xs text-muted-foreground">{t("home.noRecentFolders")}</Text>
           }
         >
           <View class="gap-1">
             <Each of={recentPaths()} key={(p) => p}>
               {(path) => (
                 <BaseButton
-                  accessibilityLabel={`Open recent folder ${folderTitleFromPath(path())}`}
+                  accessibilityLabel={t("home.openRecentFolder", {
+                    label: folderTitleFromPath(path()),
+                  })}
                   onPress={() => {
                     setActivePane(props.pane);
                     navigate(path(), props.pane);

@@ -1,6 +1,7 @@
 import { computed, effect, signal, Text, View } from "nsh";
 import { DataTable, type DataTableColumn, type DataTableSort } from "nsh/base";
 import type { TablePreview } from "file-preview";
+import { t } from "../../i18n";
 
 export function TablePreviewBody(props: { table: TablePreview }) {
   const sort = signal<DataTableSort | null>(null);
@@ -13,7 +14,7 @@ export function TablePreviewBody(props: { table: TablePreview }) {
   const columns = computed<DataTableColumn[]>(() =>
     props.table.headers.map((h, i) => ({
       key: String(i),
-      title: h || `Col ${i + 1}`,
+      title: h || t("quickLook.tableCol", { index: i + 1 }),
       width: 140,
       minWidth: 64,
       maxWidth: 480,
@@ -42,11 +43,14 @@ export function TablePreviewBody(props: { table: TablePreview }) {
     <View class="flex-1 min-h-0">
       <View class="h-8 flex-row items-center justify-between border-b border-border bg-card px-4">
         <Text class="text-xs font-medium text-muted-foreground tabular-nums">
-          {props.table.headers.length} columns • {props.table.totalRows} rows
+          {t("quickLook.tableSummary", {
+            cols: props.table.headers.length,
+            rows: props.table.totalRows,
+          })}
         </Text>
         <If when={props.table.truncated}>
           <Text class="text-xs text-muted-foreground">
-            Showing first {props.table.rows.length} rows
+            {t("quickLook.tableTruncated", { rows: props.table.rows.length })}
           </Text>
         </If>
       </View>
@@ -64,7 +68,7 @@ export function TablePreviewBody(props: { table: TablePreview }) {
         rowHeight={28}
         headerHeight={32}
         fontSize={12}
-        accessibilityLabel="Table preview"
+        accessibilityLabel={t("quickLook.tableA11y")}
         classes={{
           root: "bg-background",
           header: "border-b border-border bg-muted/60",

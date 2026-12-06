@@ -2,6 +2,7 @@ import { View } from "nsh";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { localizedTagLabel, t } from "../i18n";
 import {
   calculateCurrentFolderSizes,
   canRedo,
@@ -74,7 +75,7 @@ export function CommandBar() {
 
   return (
     <Toolbar
-      accessibilityLabel="File actions"
+      accessibilityLabel={t("commandBar.fileActions")}
       class="h-9 flex-row items-center justify-between gap-2 border-b border-border bg-card px-2.5"
     >
       <View class="flex-row items-center gap-1">
@@ -86,7 +87,7 @@ export function CommandBar() {
           <Menu
             trigger={
               <Button
-                label="New"
+                label={t("commandBar.new")}
                 icon="plus"
                 iconTone="primary"
                 trailingIcon="chevron-down"
@@ -97,13 +98,13 @@ export function CommandBar() {
             }
           >
             <MenuItem
-              label="Folder…"
+              label={t("commandBar.newFolderEllipsis")}
               icon="folder-plus"
               shortcut="Ctrl+Shift+N"
               onSelect={openNewFolderDialog}
             />
             <MenuItem
-              label="Text file…"
+              label={t("commandBar.newTextFileEllipsis")}
               icon="file-plus"
               onSelect={openNewFileDialog}
             />
@@ -112,11 +113,11 @@ export function CommandBar() {
           <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
         </If>
 
-        <ToolbarGroup accessibilityLabel="Clipboard" class="flex-row items-center gap-0.5">
+        <ToolbarGroup accessibilityLabel={t("commandBar.clipboard")} class="flex-row items-center gap-0.5">
           <IconButton
             icon="scissors"
             size="xs"
-            accessibilityLabel="Cut"
+            accessibilityLabel={t("common.cut")}
             shortcut="Ctrl+X"
             disabled={!hasSelection()}
             onPress={() => cutSelected()}
@@ -124,7 +125,7 @@ export function CommandBar() {
           <IconButton
             icon="copy"
             size="xs"
-            accessibilityLabel="Copy"
+            accessibilityLabel={t("common.copy")}
             shortcut="Ctrl+C"
             disabled={!hasSelection()}
             onPress={() => copySelected()}
@@ -132,7 +133,7 @@ export function CommandBar() {
           <IconButton
             icon="clipboard-paste"
             size="xs"
-            accessibilityLabel="Paste"
+            accessibilityLabel={t("common.paste")}
             shortcut="Ctrl+V"
             disabled={!hasClipboard()}
             onPress={() => void pasteHere()}
@@ -140,8 +141,8 @@ export function CommandBar() {
           <IconButton
             icon="pencil"
             size="xs"
-            accessibilityLabel="Rename"
-            tooltip={selectedPaths().length > 1 ? "Batch rename" : "Rename"}
+            accessibilityLabel={t("common.rename")}
+            tooltip={selectedPaths().length > 1 ? t("common.batchRename") : t("common.rename")}
             shortcut="F2"
             disabled={!hasSelection()}
             onPress={() => openRenameDialog()}
@@ -149,8 +150,8 @@ export function CommandBar() {
           <IconButton
             icon="trash-2"
             size="xs"
-            accessibilityLabel="Move to Recycle Bin"
-            tooltip="Move to Recycle Bin"
+            accessibilityLabel={t("common.moveToRecycleBin")}
+            tooltip={t("common.moveToRecycleBin")}
             shortcut="Del"
             iconTone={hasSelection() ? "destructive" : "muted"}
             disabled={!hasSelection()}
@@ -162,8 +163,8 @@ export function CommandBar() {
                 <IconButton
                   icon="tag"
                   size="xs"
-                  accessibilityLabel="Assign tags"
-                  tooltip="Assign tags"
+                  accessibilityLabel={t("tags.assignTags")}
+                  tooltip={t("tags.assignTags")}
                   disabled={!hasSelection()}
                 />
               }
@@ -171,7 +172,7 @@ export function CommandBar() {
               <Each of={TAG_COLORS} key={(t) => t.id}>
                 {(tag) => (
                   <MenuItem
-                    label={tag().label}
+                    label={localizedTagLabel(tag().id)}
                     dotColor={tag().hex}
                     checked={
                       hasSelection() && selectedPaths().every((p) => hasTag(p, tag().id))
@@ -182,7 +183,7 @@ export function CommandBar() {
               </Each>
               <MenuSeparator />
               <MenuItem
-                label="Clear tags"
+                label={t("tags.clearTags")}
                 icon="x"
                 onSelect={() => clearTagsOnPaths(selectedPaths())}
               />
@@ -192,12 +193,12 @@ export function CommandBar() {
 
         <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
 
-        <ToolbarGroup accessibilityLabel="History" class="flex-row items-center gap-0.5">
+        <ToolbarGroup accessibilityLabel={t("commandBar.history")} class="flex-row items-center gap-0.5">
           <IconButton
             icon="undo-2"
             size="xs"
-            accessibilityLabel="Undo"
-            tooltip={canUndo() ? `Undo ${undoLabel()}` : "Undo"}
+            accessibilityLabel={t("common.undo")}
+            tooltip={canUndo() ? t("commandBar.undoAction", { action: undoLabel() }) : t("common.undo")}
             shortcut="Ctrl+Z"
             disabled={!canUndo()}
             onPress={() => undoLastAction()}
@@ -205,8 +206,8 @@ export function CommandBar() {
           <IconButton
             icon="redo-2"
             size="xs"
-            accessibilityLabel="Redo"
-            tooltip={canRedo() ? `Redo ${redoLabel()}` : "Redo"}
+            accessibilityLabel={t("common.redo")}
+            tooltip={canRedo() ? t("commandBar.redoAction", { action: redoLabel() }) : t("common.redo")}
             shortcut="Ctrl+Y"
             disabled={!canRedo()}
             onPress={() => redoLastAction()}
@@ -217,7 +218,7 @@ export function CommandBar() {
         >
           <View class="flex-row items-center gap-1.5">
             <Button
-              label="Exit archive"
+              label={t("commandBar.exitArchive")}
               icon="arrow-up"
               variant="outline"
               size="xs"
@@ -229,7 +230,7 @@ export function CommandBar() {
               }}
             />
             <Button
-              label="Extract selected"
+              label={t("commandBar.extractSelected")}
               icon="folder-plus"
               variant="outline"
               size="xs"
@@ -238,7 +239,7 @@ export function CommandBar() {
               onPress={() => void extractSelectedArchiveItems()}
             />
             <Button
-              label="Extract all"
+              label={t("commandBar.extractAll")}
               icon="file-archive"
               variant="outline"
               size="xs"
@@ -247,7 +248,7 @@ export function CommandBar() {
             />
             <If when={(() => { const info = archiveInfo(); return Boolean(info && is3mfPath(info.archivePath)); })()}>
               <Button
-                label="Open in app"
+                label={t("common.openInApp")}
                 icon="external-link"
                 variant="outline"
                 size="xs"
@@ -266,7 +267,7 @@ export function CommandBar() {
         <Menu
           trigger={
             <Button
-              label="Sort"
+              label={t("commandBar.sort")}
               icon="arrow-up-down"
               trailingIcon="chevron-down"
               variant="ghost"
@@ -276,60 +277,60 @@ export function CommandBar() {
           }
         >
           <MenuItem
-            label="Name"
+            label={t("common.name")}
             checked={sortKey() === "name"}
             onSelect={() => setSort("name")}
           />
           <MenuItem
-            label="Date modified"
+            label={t("common.dateModified")}
             checked={sortKey() === "modified"}
             onSelect={() => setSort("modified")}
           />
           <MenuItem
-            label="Type"
+            label={t("common.type")}
             checked={sortKey() === "kind"}
             onSelect={() => setSort("kind")}
           />
           <MenuItem
-            label="Size"
+            label={t("common.size")}
             checked={sortKey() === "size"}
             onSelect={() => setSort("size")}
           />
           <MenuSeparator />
           <MenuItem
-            label="Ascending"
+            label={t("commandBar.ascending")}
             checked={sortDir() === "asc"}
             onSelect={() => setSortDirection("asc")}
           />
           <MenuItem
-            label="Descending"
+            label={t("commandBar.descending")}
             checked={sortDir() === "desc"}
             onSelect={() => setSortDirection("desc")}
           />
           <MenuSeparator />
-          <MenuSub label="Group by">
+          <MenuSub label={t("commandBar.groupBy")}>
             <MenuItem
-              label="(None)"
+              label={t("commandBar.groupNone")}
               checked={groupBy() === "none"}
               onSelect={() => setGroupBy("none")}
             />
             <MenuItem
-              label="Name"
+              label={t("common.name")}
               checked={groupBy() === "name"}
               onSelect={() => setGroupBy("name")}
             />
             <MenuItem
-              label="Date modified"
+              label={t("common.dateModified")}
               checked={groupBy() === "modified"}
               onSelect={() => setGroupBy("modified")}
             />
             <MenuItem
-              label="Type"
+              label={t("common.type")}
               checked={groupBy() === "kind"}
               onSelect={() => setGroupBy("kind")}
             />
             <MenuItem
-              label="Size"
+              label={t("common.size")}
               checked={groupBy() === "size"}
               onSelect={() => setGroupBy("size")}
             />
@@ -338,7 +339,7 @@ export function CommandBar() {
             <>
               <MenuSeparator />
               <MenuItem
-                label="Calculate folder sizes"
+                label={t("commandBar.calculateFolderSizes")}
                 icon="calculator"
                 onSelect={() => calculateCurrentFolderSizes(undefined, true)}
               />
@@ -349,7 +350,7 @@ export function CommandBar() {
         <Menu
           trigger={
             <Button
-              label="View"
+              label={t("commandBar.view")}
               icon="monitor"
               trailingIcon="chevron-down"
               variant="ghost"
@@ -359,59 +360,59 @@ export function CommandBar() {
           }
         >
           <MenuItem
-            label="Extra large icons"
+            label={t("commandBar.extraLargeIcons")}
             checked={viewMode() === "grid" && gridSize() === "xl"}
             onSelect={() => setGridSize("xl")}
           />
           <MenuItem
-            label="Large icons"
+            label={t("commandBar.largeIcons")}
             checked={viewMode() === "grid" && gridSize() === "lg"}
             onSelect={() => setGridSize("lg")}
           />
           <MenuItem
-            label="Medium icons"
+            label={t("commandBar.mediumIcons")}
             checked={viewMode() === "grid" && gridSize() === "md"}
             onSelect={() => setGridSize("md")}
           />
           <MenuItem
-            label="Small icons"
+            label={t("commandBar.smallIcons")}
             checked={viewMode() === "grid" && gridSize() === "sm"}
             onSelect={() => setGridSize("sm")}
           />
           <MenuSeparator />
           <MenuItem
-            label="Details"
+            label={t("commandBar.details")}
             checked={viewMode() === "details"}
             onSelect={() => setViewMode("details")}
           />
           <If when={!inArchive()}>
             <MenuItem
-              label="Columns"
+              label={t("commandBar.columns")}
               checked={viewMode() === "columns"}
               onSelect={() => setViewMode("columns")}
             />
           </If>
           <MenuSeparator />
           <MenuItem
-            label="Compact view"
+            label={t("commandBar.compactView")}
             checked={compactView()}
             onSelect={toggleCompactView}
           />
-          <MenuSub label="Show">
+          <MenuSub label={t("commandBar.show")}>
             <MenuItem
-              label="File name extensions"
+              label={t("commandBar.fileNameExtensions")}
               checked={showFileExtensions()}
               onSelect={toggleShowFileExtensions}
             />
             <If when={!inArchive()}>
               <MenuItem
-                label="Hidden items"
+                label={t("commandBar.hiddenItems")}
                 checked={showHidden()}
                 onSelect={toggleShowHidden}
               />
             </If>
             <MenuItem
-              label="Details pane"
+              label={t("commandBar.detailsPane")}
               checked={detailsOpen()}
               onSelect={toggleDetailsPane}
             />
@@ -426,8 +427,8 @@ export function CommandBar() {
               <IconButton
                 icon="chart-pie"
                 size="xs"
-                accessibilityLabel="Analyze folder space"
-                tooltip="Analyze space (DiskTree)"
+                accessibilityLabel={t("commandBar.analyzeFolderSpace")}
+                tooltip={t("commandBar.analyzeSpaceTooltip")}
                 onPress={() => openDiskTree(currentPath())}
               />
             </If>
@@ -437,10 +438,14 @@ export function CommandBar() {
               size="xs"
               iconTone={isFavorite(currentPath()) ? "primary" : "muted"}
               accessibilityLabel={
-                isFavorite(currentPath()) ? "Unpin folder from Favorites" : "Pin folder to Favorites"
+                isFavorite(currentPath())
+                  ? t("commandBar.unpinFolderFromFavorites")
+                  : t("commandBar.pinFolderToFavorites")
               }
               tooltip={
-                isFavorite(currentPath()) ? "Unpin from Favorites" : "Pin current folder to Favorites"
+                isFavorite(currentPath())
+                  ? t("commandBar.unpinFromFavorites")
+                  : t("commandBar.pinCurrentToFavorites")
               }
               selected={isFavorite(currentPath())}
               onPress={() => toggleFavorite(currentPath())}

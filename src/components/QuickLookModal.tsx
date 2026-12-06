@@ -2,6 +2,7 @@ import { Image, platform, resource, Scroll, signal, Text, View } from "nsh";
 import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import { FilePreview } from "file-preview";
 import { formatBytes, formatDate, kindLabel } from "../format";
+import { t } from "../i18n";
 import {
   closeQuickLook,
   openEntry,
@@ -47,7 +48,7 @@ export function QuickLookModal() {
       onOpenChange={(e) => {
         if (!e.open) closeQuickLook();
       }}
-      accessibilityLabel={quickLookEntry()?.name ?? "Quick Look"}
+      accessibilityLabel={quickLookEntry()?.name ?? t("common.quickLook")}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/35" : "bg-black/55"}
       class="m-auto w-[860px] max-w-[92%] h-[620px] max-h-[88%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
@@ -77,11 +78,13 @@ export function QuickLookModal() {
                   </If>
                   <If when={previewRes()?.mode === "directory"}>
                     <Text class="text-xs text-muted-foreground tabular-nums">
-                      {previewRes()?.childCount ?? 0} items
+                      {t("statusBar.countMany", { count: previewRes()?.childCount ?? 0 })}
                     </Text>
                   </If>
                   <If when={previewRes()?.mode === "pdf" && (previewRes()?.pdfPageCount ?? 1) === 1}>
-                    <Text class="text-xs text-muted-foreground tabular-nums">1 page</Text>
+                    <Text class="text-xs text-muted-foreground tabular-nums">
+                      {t("quickLook.onePage")}
+                    </Text>
                   </If>
                   <If
                     when={
@@ -90,7 +93,7 @@ export function QuickLookModal() {
                     }
                   >
                     <Text class="text-xs text-muted-foreground tabular-nums">
-                      {previewRes()?.lineCount} lines
+                      {t("quickLook.lines", { count: previewRes()?.lineCount ?? 0 })}
                     </Text>
                   </If>
                   <If when={imageDims()[entry().path]}>
@@ -108,23 +111,23 @@ export function QuickLookModal() {
                   <IconButton
                     icon="arrow-left"
                     size="sm"
-                    accessibilityLabel="Previous item"
-                    tooltip="Previous item"
+                    accessibilityLabel={t("quickLook.prevItem")}
+                    tooltip={t("quickLook.prevItem")}
                     shortcut="Left"
                     onPress={() => stepQuickLook(-1)}
                   />
                   <IconButton
                     icon="arrow-right"
                     size="sm"
-                    accessibilityLabel="Next item"
-                    tooltip="Next item"
+                    accessibilityLabel={t("quickLook.nextItem")}
+                    tooltip={t("quickLook.nextItem")}
                     shortcut="Right"
                     onPress={() => stepQuickLook(1)}
                   />
                 </If>
                   <If when={previewRes()?.mode === "code" || previewRes()?.mode === "text"}>
                     <Button
-                      label="Wrap"
+                      label={t("quickLook.wrap")}
                       variant="outline"
                       size="xs"
                       selected={codeWrap()}
@@ -132,7 +135,7 @@ export function QuickLookModal() {
                     />
                   </If>
                   <Button
-                    label="Open"
+                    label={t("common.open")}
                   icon={entry().isDir ? "folder" : "external-link"}
                   variant="outline"
                   size="sm"
@@ -145,8 +148,8 @@ export function QuickLookModal() {
                 <IconButton
                   icon="x"
                   size="sm"
-                  accessibilityLabel="Close Quick Look"
-                  tooltip="Close"
+                  accessibilityLabel={t("quickLook.closeQuickLook")}
+                  tooltip={t("common.close")}
                   shortcut="Esc"
                   onPress={closeQuickLook}
                 />
@@ -198,9 +201,9 @@ export function QuickLookModal() {
                                                     <Text class="text-xs text-muted-foreground">
                                                       {kindLabel(entry())}
                                                       {entry().isDir
-                                                        ? ` • ${previewRes()?.childCount ?? 0} items`
+                                                        ? ` • ${t("statusBar.countMany", { count: previewRes()?.childCount ?? 0 })}`
                                                         : ` • ${formatBytes(entry().size)}`}
-                                                      {` • Modified ${formatDate(entry().modifiedMs)}`}
+                                                      {` • ${t("quickLook.modified", { date: formatDate(entry().modifiedMs) })}`}
                                                     </Text>
                                                     <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
                                                       {entry().path}
@@ -217,8 +220,9 @@ export function QuickLookModal() {
                                                     <If when={previewRes()?.truncated}>
                                                       <View class="h-7 flex-row items-center border-b border-border bg-card px-4">
                                                         <Text class="text-xs text-muted-foreground">
-                                                          Showing first 512 KB of{" "}
-                                                          {formatBytes(entry().size)}
+                                                          {t("quickLook.truncatedNotice", {
+                                                            size: formatBytes(entry().size),
+                                                          })}
                                                         </Text>
                                                       </View>
                                                     </If>
@@ -315,7 +319,7 @@ export function QuickLookModal() {
                 }
               >
                 <View class="flex-1 items-center justify-center">
-                  <Text class="text-sm text-muted-foreground">Loading preview…</Text>
+                  <Text class="text-sm text-muted-foreground">{t("quickLook.loading")}</Text>
                 </View>
               </If>
             </View>

@@ -3,6 +3,7 @@ import { Clipboard, computed, List, resource, signal, Text, View } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { OsShell, type TrashItem } from "os-shell";
 import { formatBytes, formatDate } from "../format";
+import { t } from "../i18n";
 import { bumpRefreshTick, trashVersion } from "../store";
 import {
   Badge,
@@ -19,11 +20,11 @@ import {
 
 type TrashSortKey = "deleted" | "name" | "size" | "location";
 
-const SORT_OPTIONS: { id: TrashSortKey; label: string }[] = [
-  { id: "deleted", label: "Deleted" },
-  { id: "name", label: "Name" },
-  { id: "size", label: "Size" },
-  { id: "location", label: "Original path" },
+const SORT_OPTIONS: { id: TrashSortKey; label: () => string }[] = [
+  { id: "deleted", label: () => t("trash.sortDeleted") },
+  { id: "name", label: () => t("common.name") },
+  { id: "size", label: () => t("common.size") },
+  { id: "location", label: () => t("trash.sortOriginalPath") },
 ];
 
 /** Full-page in-app Recycle Bin browser (`trash://`) with restore, permanent delete, and empty actions. */
@@ -141,7 +142,10 @@ export function TrashView() {
       reloadNow();
       bumpRefreshTick();
       statusBanner.set({
-        message: `Restored ${restored} ${restored === 1 ? "item" : "items"} to original location`,
+        message:
+          restored === 1
+            ? t("trash.restoredOne")
+            : t("trash.restoredMany", { count: restored }),
       });
     } catch (err) {
       statusBanner.set({
@@ -158,12 +162,12 @@ export function TrashView() {
     const { action } = await AlertDialog.show({
       title:
         ids.length === 1
-          ? "Permanently delete this item from Recycle Bin?"
-          : `Permanently delete ${ids.length} items from Recycle Bin?`,
-      description: "Deleted items cannot be recovered afterwards.",
+          ? t("trash.confirmDeleteOne")
+          : t("trash.confirmDeleteMany", { count: ids.length }),
+      description: t("trash.confirmDeleteDesc"),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "delete", label: "Delete permanently", role: "destructive" },
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "delete", label: t("common.deletePermanently"), role: "destructive" },
       ],
     });
     if (action !== "delete") return;
@@ -175,7 +179,10 @@ export function TrashView() {
       anchorId.set(null);
       reloadNow();
       statusBanner.set({
-        message: `Permanently deleted ${deleted} ${deleted === 1 ? "item" : "items"}`,
+        message:
+          deleted === 1
+            ? t("trash.deletedOne")
+            : t("trash.deletedMany", { count: deleted }),
       });
     } catch (err) {
       statusBanner.set({
@@ -190,12 +197,11 @@ export function TrashView() {
   const emptyRecycleBin = async () => {
     if (busy() || rawItems().length === 0) return;
     const { action } = await AlertDialog.show({
-      title: `Empty Recycle Bin (${rawItems().length} items)?`,
-      description:
-        "All files and folders currently in the system Recycle Bin will be permanently deleted.",
+      title: t("trash.confirmEmptyTitle", { count: rawItems().length }),
+      description: t("trash.confirmEmptyDesc"),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "empty", label: "Empty Recycle Bin", role: "destructive" },
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "empty", label: t("trash.emptyAction"), role: "destructive" },
       ],
     });
     if (action !== "empty") return;
@@ -206,7 +212,7 @@ export function TrashView() {
       selectedIds.set([]);
       anchorId.set(null);
       reloadNow();
-      statusBanner.set({ message: "Recycle Bin emptied" });
+      statusBanner.set({ message: t("trash.emptied") });
     } catch (err) {
       statusBanner.set({
         message: err instanceof Error ? err.message : String(err),
@@ -220,7 +226,7 @@ export function TrashView() {
   const copyOriginalPath = async (originalPath: string) => {
     try {
       await Clipboard.writeText(originalPath);
-      statusBanner.set({ message: `Copied “${originalPath}”` });
+      statusBanner.set({ message: t("trash.copiedOriginalPath", { path: originalPath }) });
     } catch (err) {
       statusBanner.set({
         message: err instanceof Error ? err.message : String(err),
@@ -235,9 +241,13 @@ export function TrashView() {
       <View class="flex-row items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">
         <View class="flex-row items-center gap-2.5 min-w-0">
           <Icon name="trash-2" size={18} tone="primary" />
-          <Text class="text-sm font-semibold text-foreground">Recycle Bin</Text>
+          <Text class="text-sm font-semibold text-foreground">{t("common.recycleBin")}</Text>
           <Badge
-            label={`${rawItems().length} ${rawItems().length === 1 ? "item" : "items"} · ${formatBytes(totalBytes())}`}
+            label={`${
+              rawItems().length === 1
+                ? t("statusBar.countSingle")
+                : t("statusBar.countMany", { count: rawItems().length })
+            } · ${formatBytes(totalBytes())}`}
           />
         </View>
 
@@ -247,8 +257,8 @@ export function TrashView() {
             <Input
               value={filterQuery()}
               onChange={filterQuery.set}
-              placeholder="Filter Recycle Bin…"
-              accessibilityLabel="Filter Recycle Bin"
+              placeholder={t("trash.filterPlaceholder")}
+              accessibilityLabel={t("trash.filterA11y")}
               returnKeyType="search"
               testID="trash-filter-input"
               class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
@@ -257,7 +267,7 @@ export function TrashView() {
               <IconButton
                 icon="x"
                 size="xs"
-                accessibilityLabel="Clear Recycle Bin filter"
+                accessibilityLabel={t("trash.clearFilterA11y")}
                 onPress={() => filterQuery.set("")}
                 class="size-4 rounded-full"
               />
@@ -267,8 +277,8 @@ export function TrashView() {
           <Button
             label={
               activeSelectedIds().length > 0
-                ? `Restore (${activeSelectedIds().length})`
-                : "Restore"
+                ? t("trash.restoreCount", { count: activeSelectedIds().length })
+                : t("trash.restore")
             }
             icon="rotate-ccw"
             variant="primary"
@@ -278,7 +288,7 @@ export function TrashView() {
             onPress={() => void restoreIds(activeSelectedIds())}
           />
           <Button
-            label="Delete"
+            label={t("common.delete")}
             icon="trash-2"
             variant="outline"
             size="xs"
@@ -287,7 +297,7 @@ export function TrashView() {
             onPress={() => void deleteIdsPermanently(activeSelectedIds())}
           />
           <Button
-            label="Empty"
+            label={t("trash.empty")}
             variant="danger"
             size="xs"
             disabled={busy() || rawItems().length === 0}
@@ -297,8 +307,8 @@ export function TrashView() {
           <IconButton
             icon="refresh-cw"
             size="xs"
-            accessibilityLabel="Refresh Recycle Bin"
-            tooltip="Refresh Recycle Bin"
+            accessibilityLabel={t("trash.refreshA11y")}
+            tooltip={t("trash.refreshA11y")}
             onPress={reloadNow}
           />
         </View>
@@ -307,14 +317,14 @@ export function TrashView() {
       {/* Sort & Status Strip */}
       <View class="flex-row items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-1.5">
         <View class="flex-row items-center gap-1.5">
-          <Text class="text-xs text-muted-foreground pe-1">Sort:</Text>
+          <Text class="text-xs text-muted-foreground pe-1">{t("trash.sortLabel")}</Text>
           <Each of={SORT_OPTIONS} key={(opt) => opt.id}>
             {(opt) => {
               const active = () => sortBy() === opt().id;
               return (
                 <BaseButton
                   selected={active()}
-                  accessibilityLabel={`Sort Recycle Bin by ${opt().label}`}
+                  accessibilityLabel={t("trash.sortByA11y", { label: opt().label() })}
                   onPress={() => toggleSort(opt().id)}
                   class={`h-6 flex-row items-center gap-1 rounded-(--radius) px-2 text-xs ${
                     active()
@@ -327,7 +337,7 @@ export function TrashView() {
                       active() ? "font-semibold text-foreground" : "text-muted-foreground"
                     }`}
                   >
-                    {opt().label}
+                    {opt().label()}
                   </Text>
                   <If when={active()}>
                     <Icon
@@ -356,7 +366,7 @@ export function TrashView() {
           </If>
           <If when={visibleItems().length > 0}>
             <BaseButton
-              accessibilityLabel="Select all Recycle Bin items"
+              accessibilityLabel={t("trash.selectAllA11y")}
               onPress={() => {
                 const all = visibleItems().map((it) => it.id);
                 selectedIds.set(
@@ -368,8 +378,8 @@ export function TrashView() {
               <Text class="text-xs text-muted-foreground">
                 {activeSelectedIds().length === visibleItems().length &&
                 visibleItems().length > 0
-                  ? "Deselect all"
-                  : "Select all"}
+                  ? t("trash.deselectAll")
+                  : t("trash.selectAll")}
               </Text>
             </BaseButton>
           </If>
@@ -380,16 +390,16 @@ export function TrashView() {
       <If when={visibleItems().length > 0}>
         <View class="flex-row items-center border-b border-border bg-card px-4 py-1.5">
           <Text class="flex-1 min-w-44 text-xs font-medium text-muted-foreground">
-            Name
+            {t("common.name")}
           </Text>
           <Text class="flex-1 min-w-48 px-2 text-xs font-medium text-muted-foreground">
-            Original location
+            {t("trash.originalLocation")}
           </Text>
           <Text class="w-36 px-2 text-xs font-medium text-muted-foreground">
-            Date deleted
+            {t("trash.dateDeleted")}
           </Text>
           <Text class="w-20 text-right text-xs font-medium text-muted-foreground">
-            Size
+            {t("common.size")}
           </Text>
         </View>
       </If>
@@ -405,13 +415,13 @@ export function TrashView() {
                 icon="trash-2"
                 title={
                   rawItems().length === 0
-                    ? "Recycle Bin is empty"
-                    : "No matching items in Recycle Bin"
+                    ? t("trash.emptyTitle")
+                    : t("trash.noMatchTitle")
                 }
                 description={
                   rawItems().length === 0
-                    ? "Items moved to Recycle Bin with Del appear here for restore or cleanup."
-                    : "Try a different filter query."
+                    ? t("trash.emptyDesc")
+                    : t("trash.noMatchDesc")
                 }
               />
             }
@@ -472,14 +482,14 @@ export function TrashView() {
                     <MenuItem
                       label={
                         contextIds().length > 1
-                          ? `Restore (${contextIds().length})`
-                          : "Restore"
+                          ? t("trash.restoreCount", { count: contextIds().length })
+                          : t("trash.restore")
                       }
                       icon="rotate-ccw"
                       onSelect={() => void restoreIds(contextIds())}
                     />
                     <MenuItem
-                      label="Copy original path"
+                      label={t("trash.copyOriginalPath")}
                       icon="copy"
                       onSelect={() => void copyOriginalPath(item().originalPath)}
                     />
@@ -487,8 +497,8 @@ export function TrashView() {
                     <MenuItem
                       label={
                         contextIds().length > 1
-                          ? `Delete permanently (${contextIds().length})…`
-                          : "Delete permanently…"
+                          ? t("trash.deleteCountEllipsis", { count: contextIds().length })
+                          : t("common.deletePermanentlyEllipsis")
                       }
                       icon="trash-2"
                       destructive
@@ -502,7 +512,7 @@ export function TrashView() {
         }
       >
         <View class="flex-1 items-center justify-center">
-          <Text class="text-xs text-muted-foreground">Loading Recycle Bin…</Text>
+          <Text class="text-xs text-muted-foreground">{t("trash.loading")}</Text>
         </View>
       </If>
     </View>

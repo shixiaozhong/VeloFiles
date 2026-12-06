@@ -16,6 +16,7 @@ import {
   type EntryGroup,
   type SortKey,
 } from "../format";
+import { localizedTagLabel, t } from "../i18n";
 import {
   activePane,
   archiveViewPath,
@@ -254,7 +255,7 @@ function EntryContextMenuItems(props: {
   };
   const countSuffix = () => {
     const n = multiPaths().length;
-    return n > 1 ? ` (${n} items)` : "";
+    return n > 1 ? t("fileList.countSuffix", { count: n }) : "";
   };
   const singleFile = () => !props.entry().isDir && multiPaths().length === 1;
   return (
@@ -262,27 +263,31 @@ function EntryContextMenuItems(props: {
       {/* Windows 11 / Files-style compact top quick-action icon bar */}
       <MenuQuickBar>
         <MenuQuickAction
-          label={isCut() ? "Cut (in clipboard)" : `Cut${countSuffix()}`}
+          label={isCut() ? t("fileList.cutInClipboard") : `${t("common.cut")}${countSuffix()}`}
           icon="scissors"
           shortcut="Ctrl+X"
           active={isCut()}
           onSelect={() => cutSelected(multiPaths())}
         />
         <MenuQuickAction
-          label={`Copy${countSuffix()}`}
+          label={`${t("common.copy")}${countSuffix()}`}
           icon="copy"
           shortcut="Ctrl+C"
           onSelect={() => copySelected(multiPaths())}
         />
         <MenuQuickAction
-          label="Paste here"
+          label={t("common.pasteHere")}
           icon="clipboard-paste"
           shortcut="Ctrl+V"
           disabled={!hasPasteableFiles()}
           onSelect={() => void pasteHere(props.pane)}
         />
         <MenuQuickAction
-          label={multiEntries().length > 1 ? `Batch rename…${countSuffix()}` : "Rename"}
+          label={
+            multiEntries().length > 1
+              ? `${t("common.batchRenameEllipsis")}${countSuffix()}`
+              : t("common.rename")
+          }
           icon="pencil"
           shortcut="F2"
           onSelect={() =>
@@ -292,7 +297,7 @@ function EntryContextMenuItems(props: {
           }
         />
         <MenuQuickAction
-          label={`Move to Recycle Bin…${countSuffix()}`}
+          label={`${t("common.moveToRecycleBinEllipsis")}${countSuffix()}`}
           icon="trash-2"
           shortcut="Del"
           destructive
@@ -305,38 +310,38 @@ function EntryContextMenuItems(props: {
         when={!props.entry().isDir && isBrowsableArchivePath(props.entry().path)}
         else={
           <MenuItem
-            label={props.entry().isDir ? "Open" : "Open with default app"}
+            label={props.entry().isDir ? t("common.open") : t("common.openWithDefaultApp")}
             icon={props.entry().isDir ? "folder" : "external-link"}
             onSelect={() => openEntry(props.entry(), props.pane)}
           />
         }
       >
         <MenuItem
-          label={is3mfPath(props.entry().path) ? "Browse 3MF contents" : "Browse archive"}
+          label={is3mfPath(props.entry().path) ? t("fileList.browse3mf") : t("fileList.browseArchive")}
           icon="folder-open"
           onSelect={() => openArchiveInExplorer(props.entry().path, false, props.pane)}
         />
         <MenuItem
-          label="Browse in new tab"
+          label={t("fileList.browseInNewTab")}
           icon="plus"
           onSelect={() => openArchiveInExplorer(props.entry().path, true, props.pane)}
         />
         <MenuItem
-          label="Open with default app"
+          label={t("common.openWithDefaultApp")}
           icon="external-link"
           onSelect={() => OsShell.openExternal(props.entry().path)}
         />
       </If>
       <If when={!props.entry().isDir}>
         <MenuItem
-          label="Open with…"
+          label={t("common.openWith")}
           icon="settings"
           onSelect={() => OsShell.openWithDialog(props.entry().path)}
         />
       </If>
       <If when={props.entry().isDir || !isBrowsableArchivePath(props.entry().path)}>
         <MenuItem
-          label="Quick Look"
+          label={t("common.quickLook")}
           icon="eye"
           shortcut="Space"
           onSelect={() => openQuickLook(props.entry())}
@@ -344,21 +349,21 @@ function EntryContextMenuItems(props: {
       </If>
       <If when={singleFile() && isShortcutExt(props.entry().extension)}>
         <MenuItem
-          label="Open file location"
+          label={t("fileList.openFileLocation")}
           icon="folder-symlink"
           onSelect={() => openFileLocation(props.entry().path, props.pane)}
         />
       </If>
       <If when={singleFile() && isAdminRunnableExt(props.entry().extension)}>
         <MenuItem
-          label="Run as administrator"
+          label={t("fileList.runAsAdmin")}
           icon="shield"
           onSelect={() => runAsAdministrator(props.entry().path)}
         />
       </If>
       <If when={singleFile() && isWallpaperImageExt(props.entry().extension)}>
         <MenuItem
-          label="Set as desktop background"
+          label={t("fileList.setDesktopWallpaper")}
           icon="image"
           onSelect={() => setAsDesktopWallpaper(props.entry().path)}
         />
@@ -366,17 +371,17 @@ function EntryContextMenuItems(props: {
       <MenuSeparator />
       {/* 3. Path, Organize & Archive */}
       <MenuItem
-        label={`Copy path${countSuffix()}`}
+        label={`${t("common.copyPath")}${countSuffix()}`}
         icon="link-2"
         shortcut="Ctrl+Shift+C"
         onSelect={() => void copyPathsToClipboard(multiPaths())}
       />
       <If when={fileTagsEnabled()}>
-        <MenuSub label={`Tags${countSuffix()}`} icon="tag">
+        <MenuSub label={`${t("common.tags")}${countSuffix()}`} icon="tag">
           <Each of={TAG_COLORS} key={(t) => t.id}>
             {(tag) => (
               <MenuItem
-                label={tag().label}
+                label={localizedTagLabel(tag().id)}
                 dotColor={tag().hex}
                 checked={hasTag(props.entry().path, tag().id)}
                 onSelect={() => toggleTagOnPaths(multiPaths(), tag().id)}
@@ -385,7 +390,7 @@ function EntryContextMenuItems(props: {
           </Each>
           <MenuSeparator />
           <MenuItem
-            label="Clear tags"
+            label={t("tags.clearTags")}
             icon="x"
             disabled={tagsForPath(props.entry().path).length === 0 && multiPaths().length === 1}
             onSelect={() => clearTagsOnPaths(multiPaths())}
@@ -395,14 +400,16 @@ function EntryContextMenuItems(props: {
       <If when={props.entry().isDir}>
         <MenuItem
           label={
-            isFavorite(props.entry().path) ? "Unpin from Favorites" : "Pin to Favorites"
+            isFavorite(props.entry().path)
+              ? t("commandBar.unpinFromFavorites")
+              : t("commandBar.pinToFavorites")
           }
           icon={isFavorite(props.entry().path) ? "pin-off" : "pin"}
           onSelect={() => toggleFavorite(props.entry().path, props.entry().name)}
         />
         <If when={diskTreeEnabled()}>
           <MenuItem
-            label="Analyze space (DiskTree)"
+            label={t("commandBar.analyzeSpaceTooltip")}
             icon="chart-pie"
             onSelect={() => openDiskTree(props.entry().path)}
           />
@@ -410,12 +417,12 @@ function EntryContextMenuItems(props: {
       </If>
       <If when={dualPaneEnabled()}>
         <MenuItem
-          label={`Copy to other pane${countSuffix()}`}
+          label={`${t("fileList.copyToOtherPane")}${countSuffix()}`}
           icon="copy"
           onSelect={() => copyToOtherPane(props.pane, multiPaths())}
         />
         <MenuItem
-          label={`Move to other pane${countSuffix()}`}
+          label={`${t("fileList.moveToOtherPane")}${countSuffix()}`}
           icon="arrow-right"
           onSelect={() => moveToOtherPane(props.pane, multiPaths())}
         />
@@ -425,12 +432,12 @@ function EntryContextMenuItems(props: {
         else={
           <>
             <MenuItem
-              label={`Compress to ZIP${countSuffix()}`}
+              label={`${t("fileList.compressToZip")}${countSuffix()}`}
               icon="file-archive"
               onSelect={() => void compressToZip(multiPaths(), props.pane)}
             />
             <MenuItem
-              label={`Compress as…${countSuffix()}`}
+              label={`${t("fileList.compressAs")}${countSuffix()}`}
               icon="file-archive"
               onSelect={() => openCompressDialog(multiPaths(), props.pane)}
             />
@@ -438,18 +445,18 @@ function EntryContextMenuItems(props: {
         }
       >
         <MenuItem
-          label="Extract to folder"
+          label={t("fileList.extractToFolder")}
           icon="folder-plus"
           onSelect={() => void extractArchiveEntry(props.entry(), true, props.pane)}
         />
         <MenuItem
-          label="Extract here"
+          label={t("fileList.extractHere")}
           icon="folder"
           onSelect={() => void extractArchiveEntry(props.entry(), false, props.pane)}
         />
       </If>
       <MenuItem
-        label="Properties"
+        label={t("common.properties")}
         icon="info"
         shortcut="Alt+Enter"
         onSelect={() => openProperties(props.entry())}
@@ -473,139 +480,139 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
     <>
       <MenuQuickBar>
         <MenuQuickAction
-          label="Paste here"
+          label={t("common.pasteHere")}
           icon="clipboard-paste"
           shortcut="Ctrl+V"
           disabled={!hasPasteableFiles()}
           onSelect={() => void pasteHere(props.pane)}
         />
         <MenuQuickAction
-          label={canUndo() ? `Undo ${undoLabel()}` : "Undo"}
+          label={canUndo() ? t("commandBar.undoAction", { action: undoLabel() }) : t("common.undo")}
           icon="undo-2"
           shortcut="Ctrl+Z"
           disabled={!canUndo()}
           onSelect={() => undoLastAction()}
         />
         <MenuQuickAction
-          label={canRedo() ? `Redo ${redoLabel()}` : "Redo"}
+          label={canRedo() ? t("commandBar.redoAction", { action: redoLabel() }) : t("common.redo")}
           icon="redo-2"
           shortcut="Ctrl+Y"
           disabled={!canRedo()}
           onSelect={() => redoLastAction()}
         />
         <MenuQuickAction
-          label="Refresh"
+          label={t("common.refresh")}
           icon="refresh-cw"
           shortcut="F5"
           onSelect={refresh}
         />
       </MenuQuickBar>
       <MenuSeparator />
-      <MenuSub label="View" icon="monitor">
+      <MenuSub label={t("commandBar.view")} icon="monitor">
         <MenuItem
-          label="Extra large icons"
+          label={t("commandBar.extraLargeIcons")}
           checked={viewMode() === "grid" && gridSize() === "xl"}
           onSelect={() => setGridSize("xl", props.pane)}
         />
         <MenuItem
-          label="Large icons"
+          label={t("commandBar.largeIcons")}
           checked={viewMode() === "grid" && gridSize() === "lg"}
           onSelect={() => setGridSize("lg", props.pane)}
         />
         <MenuItem
-          label="Medium icons"
+          label={t("commandBar.mediumIcons")}
           checked={viewMode() === "grid" && gridSize() === "md"}
           onSelect={() => setGridSize("md", props.pane)}
         />
         <MenuItem
-          label="Small icons"
+          label={t("commandBar.smallIcons")}
           checked={viewMode() === "grid" && gridSize() === "sm"}
           onSelect={() => setGridSize("sm", props.pane)}
         />
         <MenuSeparator />
         <MenuItem
-          label="Details"
+          label={t("commandBar.details")}
           checked={viewMode() === "details"}
           onSelect={() => setViewMode("details", props.pane)}
         />
         <If when={!dualPaneEnabled()}>
           <MenuItem
-            label="Columns"
+            label={t("commandBar.columns")}
             checked={viewMode() === "columns"}
             onSelect={() => setViewMode("columns", props.pane)}
           />
         </If>
         <MenuSeparator />
         <MenuItem
-          label="Compact view"
+          label={t("commandBar.compactView")}
           checked={compactView()}
           onSelect={toggleCompactView}
         />
       </MenuSub>
-      <MenuSub label="Sort by" icon="arrow-up-down">
+      <MenuSub label={t("commandBar.sortBy")} icon="arrow-up-down">
         <MenuItem
-          label="Name"
+          label={t("common.name")}
           checked={sortKey() === "name"}
           onSelect={() => setSort("name", props.pane)}
         />
         <MenuItem
-          label="Date modified"
+          label={t("common.dateModified")}
           checked={sortKey() === "modified"}
           onSelect={() => setSort("modified", props.pane)}
         />
         <MenuItem
-          label="Type"
+          label={t("common.type")}
           checked={sortKey() === "kind"}
           onSelect={() => setSort("kind", props.pane)}
         />
         <MenuItem
-          label="Size"
+          label={t("common.size")}
           checked={sortKey() === "size"}
           onSelect={() => setSort("size", props.pane)}
         />
         <MenuSeparator />
         <MenuItem
-          label="Ascending"
+          label={t("commandBar.ascending")}
           checked={sortDir() === "asc"}
           onSelect={() => setSortDirection("asc", props.pane)}
         />
         <MenuItem
-          label="Descending"
+          label={t("commandBar.descending")}
           checked={sortDir() === "desc"}
           onSelect={() => setSortDirection("desc", props.pane)}
         />
       </MenuSub>
-      <MenuSub label="Group by" icon="list">
+      <MenuSub label={t("commandBar.groupBy")} icon="list">
         <MenuItem
-          label="(None)"
+          label={t("commandBar.groupNone")}
           checked={groupBy() === "none"}
           onSelect={() => setGroupBy("none", props.pane)}
         />
         <MenuItem
-          label="Name"
+          label={t("common.name")}
           checked={groupBy() === "name"}
           onSelect={() => setGroupBy("name", props.pane)}
         />
         <MenuItem
-          label="Date modified"
+          label={t("common.dateModified")}
           checked={groupBy() === "modified"}
           onSelect={() => setGroupBy("modified", props.pane)}
         />
         <MenuItem
-          label="Type"
+          label={t("common.type")}
           checked={groupBy() === "kind"}
           onSelect={() => setGroupBy("kind", props.pane)}
         />
         <MenuItem
-          label="Size"
+          label={t("common.size")}
           checked={groupBy() === "size"}
           onSelect={() => setGroupBy("size", props.pane)}
         />
       </MenuSub>
       <MenuSeparator />
-      <MenuSub label="New" icon="plus">
+      <MenuSub label={t("commandBar.new")} icon="plus">
         <MenuItem
-          label="New folder…"
+          label={t("fileList.newFolderEllipsis")}
           icon="folder-plus"
           shortcut="Ctrl+Shift+N"
           onSelect={() => {
@@ -614,7 +621,7 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
           }}
         />
         <MenuItem
-          label="New text file…"
+          label={t("fileList.newTextFileEllipsis")}
           icon="file-plus"
           onSelect={() => {
             setActivePane(props.pane);
@@ -623,7 +630,7 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
         />
       </MenuSub>
       <MenuItem
-        label="Copy folder path"
+        label={t("common.copyFolderPath")}
         icon="link-2"
         shortcut="Ctrl+Shift+C"
         onSelect={() => void copyPathsToClipboard([folderPath()])}
@@ -631,13 +638,13 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
       <If when={diskTreeEnabled()}>
         <MenuSeparator />
         <MenuItem
-          label="Analyze folder space (DiskTree)"
+          label={t("fileList.analyzeFolderSpaceMenu")}
           icon="chart-pie"
           onSelect={() => openDiskTree(folderPath())}
         />
       </If>
       <MenuItem
-        label="Properties"
+        label={t("common.properties")}
         icon="info"
         shortcut="Alt+Enter"
         onSelect={() => void openFolderProperties(folderPath())}
@@ -660,7 +667,7 @@ function ArchiveEntryContextMenuItems(props: { pane: PaneId; entry: () => FileEn
   };
   const countSuffix = () => {
     const n = multiPaths().length;
-    return n > 1 ? ` (${n} items)` : "";
+    return n > 1 ? t("fileList.countSuffix", { count: n }) : "";
   };
   const otherRealPaneDir = () => {
     if (!dualPaneEnabled()) return null;
@@ -675,13 +682,13 @@ function ArchiveEntryContextMenuItems(props: { pane: PaneId; entry: () => FileEn
         else={
           <>
             <MenuItem
-              label="Quick Look"
+              label={t("common.quickLook")}
               icon="eye"
               shortcut="Space"
               onSelect={() => openQuickLook(props.entry())}
             />
             <MenuItem
-              label="Open externally"
+              label={t("common.openExternally")}
               icon="external-link"
               onSelect={() => {
                 const parsed = parseArchiveViewPath(props.entry().path);
@@ -694,21 +701,21 @@ function ArchiveEntryContextMenuItems(props: { pane: PaneId; entry: () => FileEn
         }
       >
         <MenuItem
-          label="Open"
+          label={t("common.open")}
           icon="folder"
           onSelect={() => openEntry(props.entry(), props.pane)}
         />
       </If>
       <MenuSeparator />
       <MenuItem
-        label={`Extract to host folder${countSuffix()}`}
+        label={`${t("fileList.extractToHostFolder")}${countSuffix()}`}
         icon="folder-plus"
         onSelect={() => void extractSelectedArchiveItems(multiPaths(), undefined, props.pane)}
       />
       <If when={otherRealPaneDir()}>
         {(dest) => (
           <MenuItem
-            label={`Extract to other pane${countSuffix()}`}
+            label={`${t("fileList.extractToOtherPane")}${countSuffix()}`}
             icon="arrow-right"
             onSelect={() => void extractSelectedArchiveItems(multiPaths(), dest(), props.pane)}
           />
@@ -722,12 +729,12 @@ function ArchiveBlankContextMenuItems(props: { pane: PaneId }) {
   return (
     <>
       <MenuItem
-        label="Extract all"
+        label={t("commandBar.extractAll")}
         icon="file-archive"
         onSelect={() => void extractCurrentArchiveAll(props.pane)}
       />
       <MenuSeparator />
-      <MenuItem label="Refresh" icon="refresh-cw" shortcut="F5" onSelect={refresh} />
+      <MenuItem label={t("common.refresh")} icon="refresh-cw" shortcut="F5" onSelect={refresh} />
     </>
   );
 }
@@ -760,21 +767,21 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
                 </Text>
                 <Text class="truncate text-xs text-muted-foreground">
                   {innerPath()
-                    ? `/${innerPath()} (read-only)`
-                    : "Archive root (read-only virtual folder)"}
+                    ? t("fileList.archiveInnerReadOnly", { path: innerPath() })
+                    : t("fileList.archiveRootReadOnly")}
                 </Text>
               </View>
             </View>
             <View class="flex-row items-center gap-1.5">
               <Button
-                label="Extract all"
+                label={t("commandBar.extractAll")}
                 icon="folder-plus"
                 variant="outline"
                 size="xs"
                 onPress={() => void extractCurrentArchiveAll(props.pane)}
               />
               <Button
-                label="Exit"
+                label={t("common.exit")}
                 icon="arrow-up"
                 variant="ghost"
                 size="xs"
@@ -811,19 +818,24 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
                 <Text class="truncate text-sm font-semibold text-foreground">
                   {threeMfRes()?.title || folderTitleFromPath(archivePath())}
                 </Text>
-                <Badge label={threeMfRes()?.application || "3MF Package"} />
+                <Badge label={threeMfRes()?.application || t("fileList.threeMfPackage")} />
                 <If when={threeMfRes()?.designer}>
                   {(designer) => (
                     <Text class="truncate text-xs text-muted-foreground">
-                      by {designer()}
+                      {t("fileList.threeMfBy", { designer: designer() })}
                     </Text>
                   )}
                 </If>
               </View>
               <Text class="truncate text-xs text-muted-foreground tabular-nums">
                 {threeMfRes()
-                  ? `${threeMfRes()!.modelCount} models · ${threeMfRes()!.gcodeCount} gcode · ${threeMfRes()!.imageCount} images · ${formatBytes(threeMfRes()!.totalUncompressedBytes)} uncompressed`
-                  : "Inspecting 3MF container…"}
+                  ? t("fileList.threeMfSummary", {
+                      models: threeMfRes()!.modelCount,
+                      gcode: threeMfRes()!.gcodeCount,
+                      images: threeMfRes()!.imageCount,
+                      size: formatBytes(threeMfRes()!.totalUncompressedBytes),
+                    })
+                  : t("fileList.inspecting3mf")}
               </Text>
             </View>
           </View>
@@ -831,7 +843,7 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
           <View class="shrink-0 flex-row items-center gap-1.5">
             <If when={innerPath().length > 0}>
               <Button
-                label="Root"
+                label={t("fileList.root")}
                 variant="outline"
                 size="xs"
                 onPress={() => navigate(archiveViewPath(archivePath()), props.pane)}
@@ -849,7 +861,7 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
             </If>
             <If when={threeMfRes()?.hasMetadataDir}>
               <Button
-                label="Metadata"
+                label={t("fileList.metadata")}
                 icon="folder"
                 variant={innerPath().toLowerCase() === "metadata" ? "secondary" : "outline"}
                 size="xs"
@@ -858,14 +870,14 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
               />
             </If>
             <Button
-              label="Open in app"
+              label={t("common.openInApp")}
               icon="external-link"
               variant="outline"
               size="xs"
               onPress={() => OsShell.openExternal(archivePath())}
             />
             <Button
-              label="Open with…"
+              label={t("common.openWith")}
               variant="ghost"
               size="xs"
               onPress={() => OsShell.openWithDialog(archivePath())}
@@ -891,7 +903,7 @@ function ColumnResizeHandle(props: {
   return (
     <View
       testID={`col-resize-${props.col}`}
-      accessibilityLabel={`Resize ${props.label} column`}
+      accessibilityLabel={t("fileList.resizeColumn", { label: props.label })}
       style={{
         position: "absolute",
         right: -4,
@@ -962,7 +974,7 @@ function ColumnHeader(props: {
       class="relative shrink-0"
     >
       <BaseButton
-        accessibilityLabel={`Sort by ${props.label}`}
+        accessibilityLabel={t("fileList.sortByColumn", { label: props.label })}
         onPress={() => setSort(props.sortBy, props.pane)}
         class={`h-7 w-full flex-row items-center gap-1 px-2 hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring ${
           props.alignEnd ? "justify-end" : "justify-start"
@@ -1131,7 +1143,7 @@ function DualPaneHeader(props: { pane: PaneId }) {
       testID={`pane-${pane()}-header`}
       onMoveShouldSetResponder={(_e, g) => !editing() && Math.hypot(g.dx, g.dy) > 8}
       onResponderGrant={(e) => {
-        const title = isHomeView(path()) ? "Home" : folderTitleFromPath(path());
+        const title = isHomeView(path()) ? t("common.home") : folderTitleFromPath(path());
         startPaneDrag(pane(), title, e.pageX, e.pageY);
         return true;
       }}
@@ -1149,8 +1161,8 @@ function DualPaneHeader(props: { pane: PaneId }) {
         <IconButton
           icon="arrow-left"
           size="xs"
-          accessibilityLabel={`${pane()} pane back`}
-          tooltip="Back"
+          accessibilityLabel={t("fileList.paneBack", { pane: pane() })}
+          tooltip={t("addressBar.back")}
           disabled={!paneCanGoBack(pane())}
           onPress={() => goBack(pane())}
           class="size-6"
@@ -1158,8 +1170,8 @@ function DualPaneHeader(props: { pane: PaneId }) {
         <IconButton
           icon="arrow-up"
           size="xs"
-          accessibilityLabel={`${pane()} pane up`}
-          tooltip="Up to parent folder"
+          accessibilityLabel={t("fileList.paneUp", { pane: pane() })}
+          tooltip={t("addressBar.upToParent")}
           disabled={!paneCanGoUp(pane())}
           onPress={() => goUp(pane())}
           class="size-6"
@@ -1168,8 +1180,8 @@ function DualPaneHeader(props: { pane: PaneId }) {
           icon="home"
           size="xs"
           iconTone={isHomeView(path()) ? "primary" : "muted"}
-          accessibilityLabel={`${pane()} pane home`}
-          tooltip="Home"
+          accessibilityLabel={t("fileList.paneHome", { pane: pane() })}
+          tooltip={t("common.home")}
           onPress={() => navigate(HOME_VIEW_PATH, pane())}
           class="size-6"
         />
@@ -1188,7 +1200,7 @@ function DualPaneHeader(props: { pane: PaneId }) {
                       isActive() ? "font-semibold text-foreground" : "text-muted-foreground"
                     }`}
                   >
-                    {isHomeView(path()) ? "Home" : folderTitleFromPath(path())}
+                    {isHomeView(path()) ? t("common.home") : folderTitleFromPath(path())}
                   </Text>
                 }
               >
@@ -1197,7 +1209,7 @@ function DualPaneHeader(props: { pane: PaneId }) {
                     {(parentPath) => (
                       <View class="flex-row items-center shrink-0">
                         <BaseButton
-                          accessibilityLabel={`Navigate ${pane()} pane up`}
+                          accessibilityLabel={t("fileList.navigatePaneUp", { pane: pane() })}
                           onPress={() => navigate(parentPath(), pane())}
                           class="h-5 items-center justify-center rounded px-1 hover:bg-muted"
                         >
@@ -1214,7 +1226,10 @@ function DualPaneHeader(props: { pane: PaneId }) {
                           <Icon name="chevron-right" size={11} tone="muted" />
                         </If>
                         <BaseButton
-                          accessibilityLabel={`${pane()} pane: ${seg().label}`}
+                          accessibilityLabel={t("fileList.paneSegment", {
+                            pane: pane(),
+                            label: seg().label,
+                          })}
                           onPress={() => navigate(seg().path, pane())}
                           class="h-5 max-w-28 items-center justify-center rounded px-1 hover:bg-muted active:bg-accent"
                         >
@@ -1234,8 +1249,8 @@ function DualPaneHeader(props: { pane: PaneId }) {
                 </View>
               </If>
               <BaseButton
-                accessibilityLabel={`Edit ${pane()} pane path`}
-                tooltip="Click to edit path"
+                accessibilityLabel={t("fileList.editPanePath", { pane: pane() })}
+                tooltip={t("fileList.clickToEditPath")}
                 onPress={startEdit}
                 class="flex-1 shrink-0 h-full min-w-6"
               />
@@ -1263,8 +1278,8 @@ function DualPaneHeader(props: { pane: PaneId }) {
             onBlur={cancelEdit}
             autoFocus
             selectTextOnFocus
-            placeholder="Enter folder path…"
-            accessibilityLabel={`${pane()} pane path input`}
+            placeholder={t("addressBar.enterFolderPath")}
+            accessibilityLabel={t("fileList.panePathInput", { pane: pane() })}
             returnKeyType="done"
             testID={`pane-${pane()}-path-input`}
             class="h-6 rounded-md px-1.5 text-xs"
@@ -1278,8 +1293,8 @@ function DualPaneHeader(props: { pane: PaneId }) {
           <IconButton
             icon={isGrid() ? "list" : "layout-grid"}
             size="xs"
-            accessibilityLabel={`Toggle ${pane()} pane view`}
-            tooltip={isGrid() ? "Switch pane to Details view" : "Switch pane to Grid view"}
+            accessibilityLabel={t("fileList.togglePaneView", { pane: pane() })}
+            tooltip={isGrid() ? t("fileList.switchPaneDetails") : t("fileList.switchPaneGrid")}
             onPress={() => {
               setActivePane(pane());
               setViewMode(isGrid() ? "details" : "grid", pane());
@@ -1291,10 +1306,10 @@ function DualPaneHeader(props: { pane: PaneId }) {
           icon={pane() === "left" ? "arrow-right" : "arrow-left"}
           size="xs"
           accessibilityLabel={
-            pane() === "left" ? "Sync left pane to right" : "Sync right pane to left"
+            pane() === "left" ? t("fileList.syncLeftToRight") : t("fileList.syncRightToLeft")
           }
           tooltip={
-            pane() === "left" ? "Open this folder in right pane" : "Open this folder in left pane"
+            pane() === "left" ? t("fileList.openInRightPane") : t("fileList.openInLeftPane")
           }
           onPress={() => syncPaneToOther(pane())}
           class="size-6"
@@ -1303,24 +1318,24 @@ function DualPaneHeader(props: { pane: PaneId }) {
           <IconButton
             icon="arrow-left-right"
             size="xs"
-            accessibilityLabel="Swap panes"
-            tooltip="Swap left and right panes"
+            accessibilityLabel={t("fileList.swapPanes")}
+            tooltip={t("fileList.swapPanesTooltip")}
             onPress={swapDualPanes}
             class="size-6"
           />
           <IconButton
             icon="external-link"
             size="xs"
-            accessibilityLabel="Open right pane as new tab"
-            tooltip="Detach pane to separate tab"
+            accessibilityLabel={t("fileList.detachRightPane")}
+            tooltip={t("fileList.detachRightPaneTooltip")}
             onPress={() => splitPaneToNewTab("right")}
             class="size-6"
           />
           <IconButton
             icon="x"
             size="xs"
-            accessibilityLabel="Close second pane"
-            tooltip="Close second pane"
+            accessibilityLabel={t("fileList.closeSecondPane")}
+            tooltip={t("fileList.closeSecondPane")}
             onPress={toggleDualPane}
             class="size-6"
           />
@@ -1887,14 +1902,14 @@ export function FileListView(props: { pane?: PaneId }) {
                         >
                           <ColumnHeader
                             pane={pane()}
-                            label="Name"
+                            label={t("common.name")}
                             sortBy="name"
                             col="name"
                             width={() => detailsCols().name}
                           />
                           <ColumnHeader
                             pane={pane()}
-                            label="Date modified"
+                            label={t("common.dateModified")}
                             sortBy="modified"
                             col="modified"
                             width={() => detailsCols().modified}
@@ -1902,7 +1917,7 @@ export function FileListView(props: { pane?: PaneId }) {
                           <If when={!dualPaneEnabled()}>
                             <ColumnHeader
                               pane={pane()}
-                              label="Type"
+                              label={t("common.type")}
                               sortBy="kind"
                               col="kind"
                               width={() => detailsCols().kind}
@@ -1910,7 +1925,7 @@ export function FileListView(props: { pane?: PaneId }) {
                           </If>
                           <ColumnHeader
                             pane={pane()}
-                            label="Size"
+                            label={t("common.size")}
                             sortBy="size"
                             col="size"
                             width={() => detailsCols().size}
@@ -2136,11 +2151,11 @@ export function FileListView(props: { pane?: PaneId }) {
                           else={
                             <EmptyState
                               icon="folder"
-                              title="This folder is empty"
-                              description="Create a new folder or paste files here."
+                              title={t("fileList.emptyFolder")}
+                              description={t("fileList.emptyFolderDesc")}
                               action={
                                 <Button
-                                  label="New folder…"
+                                  label={t("fileList.newFolderEllipsis")}
                                   icon="folder-plus"
                                   variant="outline"
                                   size="sm"
@@ -2155,27 +2170,29 @@ export function FileListView(props: { pane?: PaneId }) {
                         >
                           <EmptyState
                             icon="file-archive"
-                            title="This archive folder is empty"
-                            description="No files or subfolders in this archive directory."
+                            title={t("fileList.emptyArchiveFolder")}
+                            description={t("fileList.emptyArchiveFolderDesc")}
                           />
                         </If>
                       }
                     >
                       <EmptyState
                         icon="tag"
-                        title={`No ${tagDef(tagColorFromPath(state().path) ?? "red").label}-tagged items`}
-                        description="Right-click any file or folder and choose Tags to label it."
+                        title={t("tags.noTaggedItems", {
+                          label: localizedTagLabel(tagDef(tagColorFromPath(state().path) ?? "red").id),
+                        })}
+                        description={t("tags.noTaggedItemsDesc")}
                       />
                     </If>
                   }
                 >
                   <EmptyState
                     icon="search"
-                    title={`No items matching “${state().searchQuery.trim()}”`}
-                    description="Try a different filter or clear the search box."
+                    title={t("fileList.noMatchingItems", { query: state().searchQuery.trim() })}
+                    description={t("fileList.noMatchingItemsDesc")}
                     action={
                       <Button
-                        label="Clear filter"
+                        label={t("common.clearFilter")}
                         variant="outline"
                         size="sm"
                         onPress={() => {
@@ -2190,7 +2207,7 @@ export function FileListView(props: { pane?: PaneId }) {
             }
           >
             <View class="flex-1 items-center justify-center">
-              <Text class="text-sm text-muted-foreground">Loading folder…</Text>
+              <Text class="text-sm text-muted-foreground">{t("fileList.loadingFolder")}</Text>
             </View>
           </If>
         }
@@ -2198,13 +2215,13 @@ export function FileListView(props: { pane?: PaneId }) {
         {(err) => (
           <EmptyState
             icon="alert-circle"
-            title="Could not open folder"
+            title={t("fileList.couldNotOpenFolder")}
             description={err()}
             action={
               <View class="flex-row gap-2">
-                <Button label="Retry" variant="outline" size="sm" onPress={refresh} />
+                <Button label={t("common.retry")} variant="outline" size="sm" onPress={refresh} />
                 <Button
-                  label="Go Home"
+                  label={t("fileList.goHome")}
                   variant="secondary"
                   size="sm"
                   onPress={() => navigate(FileSystem.homeDir(), pane())}
@@ -2229,7 +2246,7 @@ export function FileListView(props: { pane?: PaneId }) {
           <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
             <Icon name="folder-plus" size={16} tone="primary" />
             <Text class="text-xs font-semibold text-foreground">
-              Drop to copy into {folderTitleFromPath(state().path)}
+              {t("fileList.dropToCopyInto", { folder: folderTitleFromPath(state().path) })}
             </Text>
           </View>
         </View>

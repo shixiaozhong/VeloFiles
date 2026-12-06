@@ -2,6 +2,7 @@ import type { VideoRef } from "nsh";
 import { AudioPlayer, cleanup, effect, signal, Text, Video, View } from "nsh";
 import { Slider } from "nsh/base";
 import { formatBytes } from "../../format";
+import { t } from "../../i18n";
 import { Button, Icon, IconButton } from "../../ui";
 
 const MEDIA_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -79,7 +80,7 @@ export function VideoPreviewBody(props: {
                   if (!loop()) paused.set(true);
                 }}
                 onError={(e) => {
-                  errorMsg.set(e.message || "Unsupported video codec or container.");
+                  errorMsg.set(e.message || t("quickLook.videoUnsupported"));
                 }}
                 class="size-full"
               />
@@ -89,36 +90,36 @@ export function VideoPreviewBody(props: {
                 <IconButton
                   icon={paused() ? "play" : "pause"}
                   size="sm"
-                  accessibilityLabel={paused() ? "Play video" : "Pause video"}
-                  tooltip={paused() ? "Play" : "Pause"}
+                  accessibilityLabel={paused() ? t("quickLook.playVideo") : t("quickLook.pauseVideo")}
+                  tooltip={paused() ? t("quickLook.play") : t("quickLook.pause")}
                   onPress={() => paused.update((p) => !p)}
                 />
                 <IconButton
                   icon="rotate-ccw"
                   size="xs"
-                  accessibilityLabel="Seek back 10 seconds"
-                  tooltip="Back 10s"
+                  accessibilityLabel={t("quickLook.seekBack10")}
+                  tooltip={t("quickLook.back10s")}
                   onPress={() => skip(-10)}
                 />
                 <IconButton
                   icon="rotate-cw"
                   size="xs"
-                  accessibilityLabel="Seek forward 10 seconds"
-                  tooltip="Forward 10s"
+                  accessibilityLabel={t("quickLook.seekForward10")}
+                  tooltip={t("quickLook.forward10s")}
                   onPress={() => skip(10)}
                 />
                 <IconButton
                   icon={muted() ? "volume-x" : "volume-2"}
                   size="xs"
-                  accessibilityLabel={muted() ? "Unmute" : "Mute"}
-                  tooltip={muted() ? "Unmute" : "Mute"}
+                  accessibilityLabel={muted() ? t("quickLook.unmute") : t("quickLook.mute")}
+                  tooltip={muted() ? t("quickLook.unmute") : t("quickLook.mute")}
                   onPress={() => muted.update((m) => !m)}
                 />
                 <IconButton
                   icon="repeat"
                   size="xs"
-                  accessibilityLabel="Toggle loop"
-                  tooltip={loop() ? "Loop on" : "Loop off"}
+                  accessibilityLabel={t("quickLook.toggleLoop")}
+                  tooltip={loop() ? t("quickLook.loopOn") : t("quickLook.loopOff")}
                   selected={loop()}
                   onPress={() => loop.update((l) => !l)}
                 />
@@ -155,7 +156,7 @@ export function VideoPreviewBody(props: {
               <Text class="text-xs text-muted-foreground">{err()}</Text>
             </View>
             <Button
-              label="Open with default app"
+              label={t("common.openWithDefaultApp")}
               icon="external-link"
               variant="outline"
               size="sm"
@@ -233,7 +234,7 @@ export function AudioPreviewBody(props: {
       next.on("error", (e) => {
         if (player !== next) return;
         playing.set(false);
-        errorMsg.set(e.message || `Audio decode error (${e.code})`);
+        errorMsg.set(e.message || t("quickLook.audioError", { code: e.code }));
       });
 
       next.preload();
@@ -332,7 +333,7 @@ export function AudioPreviewBody(props: {
               {/* Scrubber bar */}
               <View class="gap-1.5">
                 <Slider
-                  accessibilityLabel="Playback position"
+                  accessibilityLabel={t("quickLook.playbackPosition")}
                   value={currentTime()}
                   min={0}
                   max={Math.max(1, duration())}
@@ -363,8 +364,8 @@ export function AudioPreviewBody(props: {
                   <IconButton
                     icon="repeat"
                     size="sm"
-                    accessibilityLabel="Loop audio"
-                    tooltip={loop() ? "Loop on" : "Loop off"}
+                    accessibilityLabel={t("quickLook.loopAudio")}
+                    tooltip={loop() ? t("quickLook.loopOn") : t("quickLook.loopOff")}
                     selected={loop()}
                     onPress={toggleLoop}
                   />
@@ -380,12 +381,12 @@ export function AudioPreviewBody(props: {
                   <IconButton
                     icon="rotate-ccw"
                     size="sm"
-                    accessibilityLabel="Seek back 10 seconds"
-                    tooltip="Back 10s"
+                    accessibilityLabel={t("quickLook.seekBack10")}
+                    tooltip={t("quickLook.back10s")}
                     onPress={() => seekTo(currentTime() - 10)}
                   />
                   <Button
-                    label={playing() ? "Pause" : "Play"}
+                    label={playing() ? t("quickLook.pause") : t("quickLook.play")}
                     icon={playing() ? "pause" : "play"}
                     variant="primary"
                     size="md"
@@ -395,8 +396,8 @@ export function AudioPreviewBody(props: {
                   <IconButton
                     icon="rotate-cw"
                     size="sm"
-                    accessibilityLabel="Seek forward 10 seconds"
-                    tooltip="Forward 10s"
+                    accessibilityLabel={t("quickLook.seekForward10")}
+                    tooltip={t("quickLook.forward10s")}
                     onPress={() => seekTo(currentTime() + 10)}
                   />
                 </View>
@@ -405,12 +406,12 @@ export function AudioPreviewBody(props: {
                   <IconButton
                     icon={muted() ? "volume-x" : "volume-2"}
                     size="xs"
-                    accessibilityLabel={muted() ? "Unmute audio" : "Mute audio"}
-                    tooltip={muted() ? "Unmute" : "Mute"}
+                    accessibilityLabel={muted() ? t("quickLook.unmuteAudio") : t("quickLook.muteAudio")}
+                    tooltip={muted() ? t("quickLook.unmute") : t("quickLook.mute")}
                     onPress={toggleMute}
                   />
                   <Slider
-                    accessibilityLabel="Volume"
+                    accessibilityLabel={t("quickLook.volume")}
                     value={muted() ? 0 : Math.round(volume() * 100)}
                     min={0}
                     max={100}

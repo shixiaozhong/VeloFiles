@@ -33,6 +33,7 @@ import {
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { formatBytes } from "../format";
+import { localizedDiskCategoryLabel, t } from "../i18n";
 import {
   activeDialog,
   closeDiskTree,
@@ -89,12 +90,12 @@ const ITEM_PALETTE = [
   "#db2777",
 ];
 const AGE_PALETTE = [
-  { key: "age-recent", label: "< 7d", hex: "#10b981", maxSecs: 7 * 86400 },
-  { key: "age-month", label: "< 30d", hex: "#06b6d4", maxSecs: 30 * 86400 },
-  { key: "age-quarter", label: "< 6m", hex: "#3b82f6", maxSecs: 180 * 86400 },
-  { key: "age-year", label: "< 1y", hex: "#f59e0b", maxSecs: 365 * 86400 },
-  { key: "age-old", label: "1–3y", hex: "#ea580c", maxSecs: 3 * 365 * 86400 },
-  { key: "age-ancient", label: "> 3y", hex: "#e11d48", maxSecs: Number.POSITIVE_INFINITY },
+  { key: "age-recent", label: () => t("diskTree.ageBucketRecent"), hex: "#10b981", maxSecs: 7 * 86400 },
+  { key: "age-month", label: () => t("diskTree.ageBucketMonth"), hex: "#06b6d4", maxSecs: 30 * 86400 },
+  { key: "age-quarter", label: () => t("diskTree.ageBucketQuarter"), hex: "#3b82f6", maxSecs: 180 * 86400 },
+  { key: "age-year", label: () => t("diskTree.ageBucketYear"), hex: "#f59e0b", maxSecs: 365 * 86400 },
+  { key: "age-old", label: () => t("diskTree.ageBucketOld"), hex: "#ea580c", maxSecs: 3 * 365 * 86400 },
+  { key: "age-ancient", label: () => t("diskTree.ageBucketAncient"), hex: "#e11d48", maxSecs: Number.POSITIVE_INFINITY },
 ] as const;
 
 const OTHER_COLOR = "#64748b";
@@ -109,36 +110,36 @@ const PALETTE_RANGE = [
   ...AGE_PALETTE.map((a) => a.hex),
 ];
 
-const METRIC_OPTIONS: { id: DiskTreeMetric; label: string }[] = [
-  { id: "size", label: "Size" },
-  { id: "files", label: "Files" },
+const METRIC_OPTIONS: { id: DiskTreeMetric; label: () => string }[] = [
+  { id: "size", label: () => t("diskTree.metricSize") },
+  { id: "files", label: () => t("diskTree.metricFiles") },
 ];
 
-const SORT_OPTIONS: { id: DiskTreeSort; label: string; shortLabel: string }[] = [
-  { id: "metric", label: "Largest (Default)", shortLabel: "Largest" },
-  { id: "oldest", label: "Oldest first (Age)", shortLabel: "Oldest" },
-  { id: "newest", label: "Newest first (Age)", shortLabel: "Newest" },
+const SORT_OPTIONS: { id: DiskTreeSort; label: () => string; shortLabel: () => string }[] = [
+  { id: "metric", label: () => t("diskTree.sortLargestDefault"), shortLabel: () => t("diskTree.sortLargest") },
+  { id: "oldest", label: () => t("diskTree.sortOldestMenu"), shortLabel: () => t("diskTree.sortOldest") },
+  { id: "newest", label: () => t("diskTree.sortNewestMenu"), shortLabel: () => t("diskTree.sortNewest") },
 ];
 
 function sortShortLabel(sort: DiskTreeSort, metric: DiskTreeMetric): string {
   if (sort === "metric") {
-    return metric === "files" ? "Most files" : "Largest";
+    return metric === "files" ? t("diskTree.sortMostFiles") : t("diskTree.sortLargest");
   }
-  return SORT_OPTIONS.find((s) => s.id === sort)?.shortLabel ?? "Largest";
+  return SORT_OPTIONS.find((s) => s.id === sort)?.shortLabel() ?? t("diskTree.sortLargest");
 }
 
 function sortMenuLabel(sort: DiskTreeSort, metric: DiskTreeMetric): string {
   if (sort === "metric") {
-    return metric === "files" ? "Most files (Default)" : "Largest (Default)";
+    return metric === "files" ? t("diskTree.sortMostFilesDefault") : t("diskTree.sortLargestDefault");
   }
-  return SORT_OPTIONS.find((s) => s.id === sort)?.label ?? "Largest (Default)";
+  return SORT_OPTIONS.find((s) => s.id === sort)?.label() ?? t("diskTree.sortLargestDefault");
 }
 
-const WORKER_PRESETS: { id: DiskTreeWorkerPreset; label: string }[] = [
-  { id: "miser", label: "Miser" },
-  { id: "balanced", label: "Balanced" },
-  { id: "aggressive", label: "Aggressive" },
-  { id: "max", label: "Drain My Battery" },
+const WORKER_PRESETS: { id: DiskTreeWorkerPreset; label: () => string }[] = [
+  { id: "miser", label: () => t("diskTree.workerMiser") },
+  { id: "balanced", label: () => t("diskTree.workerBalanced") },
+  { id: "aggressive", label: () => t("diskTree.workerAggressive") },
+  { id: "max", label: () => t("diskTree.workerMax") },
 ];
 
 function ageBucket(modifiedSecs: number, nowSecs: number) {
@@ -151,20 +152,20 @@ function ageBucket(modifiedSecs: number, nowSecs: number) {
 }
 
 function formatRelativeAge(modifiedSecs: number, nowSecs: number): string {
-  if (!modifiedSecs || modifiedSecs <= 0) return "Unknown";
+  if (!modifiedSecs || modifiedSecs <= 0) return t("diskTree.ageUnknown");
   const age = Math.max(0, Math.floor(nowSecs - modifiedSecs));
-  if (age < 3600) return `${Math.max(1, Math.floor(age / 60))}m ago`;
-  if (age < 86400) return `${Math.floor(age / 3600)}h ago`;
+  if (age < 3600) return t("diskTree.ageMin", { n: Math.max(1, Math.floor(age / 60)) });
+  if (age < 86400) return t("diskTree.ageHour", { n: Math.floor(age / 3600) });
   const days = Math.floor(age / 86400);
-  if (days < 30) return `${days}d ago`;
+  if (days < 30) return t("diskTree.ageDay", { n: days });
   const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo ago`;
+  if (months < 12) return t("diskTree.ageMonth", { n: months });
   const years = Math.floor(days / 365);
-  return `${years}y ago`;
+  return t("diskTree.ageYear", { n: years });
 }
 
 function workerPresetLabel(preset: DiskTreeWorkerPreset): string {
-  return WORKER_PRESETS.find((p) => p.id === preset)?.label ?? "Balanced";
+  return WORKER_PRESETS.find((p) => p.id === preset)?.label() ?? t("diskTree.workerBalanced");
 }
 
 const CATEGORY_HEX: Record<string, string> = {
@@ -609,9 +610,9 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             ? (FileSystem.parentDir(itemPath) ?? props.rootPath)
             : curFocused;
         inspectCurrent(id, fallback, liveMetric, liveSort, liveDepth);
-        statusMsg.set(`Moved “${itemName}” to Recycle Bin`);
+        statusMsg.set(t("diskTree.trashedOk", { name: itemName }));
       } else {
-        statusMsg.set(`Could not move “${itemName}” to Recycle Bin`);
+        statusMsg.set(t("diskTree.trashedFail", { name: itemName }));
       }
     } catch (err) {
       statusMsg.set(err instanceof Error ? err.message : String(err));
@@ -667,7 +668,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       const parentName = node.parent ? (nameById.get(node.parent) ?? "") : "";
       const groupHeader =
         metric === "files"
-          ? `${node.name} · ${node.fileCount.toLocaleString()} files`
+          ? `${node.name} · ${t("diskTree.filesCount", { count: node.fileCount.toLocaleString() })}`
           : `${node.name} · ${formatBytes(node.totalBytes)}`;
       return {
         ...node,
@@ -748,8 +749,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           <IconButton
             icon="arrow-up"
             size="xs"
-            accessibilityLabel="Up to parent scanned folder"
-            tooltip="Parent folder"
+            accessibilityLabel={t("diskTree.upToParent")}
+            tooltip={t("diskTree.parentFolder")}
             shortcut="Backspace"
             disabled={!canStepUp()}
             onPress={goParentNode}
@@ -776,7 +777,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                       <Icon name="chevron-right" size={12} tone="muted" />
                     </If>
                     <BaseButton
-                      accessibilityLabel={`Navigate to ${crumb().name}`}
+                      accessibilityLabel={t("addressBar.navigateTo", { label: crumb().name })}
                       onPress={() => drillTo(crumb().path)}
                       class={`h-6 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
                     >
@@ -804,22 +805,25 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           <If when={nodeView()}>
             {(nv) => (
               <Text class="text-xs text-muted-foreground tabular-nums">
-                {formatBytes(nv().totalBytes)} · {nv().fileCount.toLocaleString()} files ·{" "}
-                {nv().dirCount.toLocaleString()} folders
+                {t("diskTree.summary", {
+                  size: formatBytes(nv().totalBytes),
+                  files: nv().fileCount.toLocaleString(),
+                  dirs: nv().dirCount.toLocaleString(),
+                })}
               </Text>
             )}
           </If>
           <Button
-            label="Rescan"
+            label={t("diskTree.rescan")}
             icon="refresh-cw"
             variant="outline"
             size="xs"
-            tooltip="Rescan folder"
+            tooltip={t("diskTree.rescanTooltip")}
             shortcut="F5"
             onPress={triggerRescan}
           />
           <Button
-            label="Open folder"
+            label={t("diskTree.openFolder")}
             icon="folder-open"
             variant="outline"
             size="xs"
@@ -828,8 +832,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           <IconButton
             icon="x"
             size="xs"
-            accessibilityLabel="Close DiskTree tab"
-            tooltip="Close DiskTree"
+            accessibilityLabel={t("diskTree.closeTab")}
+            tooltip={t("diskTree.closeTooltip")}
             onPress={closeDiskTree}
           />
         </View>
@@ -843,7 +847,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
               {(opt) => (
                 <BaseButton
                   selected={diskTreeMetric() === opt().id}
-                  accessibilityLabel={`DiskTree ${opt().label} mode`}
+                  accessibilityLabel={t("diskTree.modeA11y", { label: opt().label() })}
                   onPress={() => setDiskTreeMetric(opt().id)}
                   class={`h-6 items-center justify-center rounded-sm px-2.5 focus-visible:outline-none ${
                     diskTreeMetric() === opt().id
@@ -858,7 +862,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                         : "font-medium text-muted-foreground"
                     }`}
                   >
-                    {opt().label}
+                    {opt().label()}
                   </Text>
                 </BaseButton>
               )}
@@ -869,12 +873,12 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             align="start"
             trigger={
               <BaseButton
-                accessibilityLabel="DiskTree sort order"
+                accessibilityLabel={t("diskTree.sortOrderA11y")}
                 class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
               >
                 <Icon name="arrow-up-down" size={12} tone="muted" />
                 <Text class="text-xs text-foreground">
-                  Sort: {sortShortLabel(diskTreeSort(), diskTreeMetric())}
+                  {t("diskTree.sortPrefix", { label: sortShortLabel(diskTreeSort(), diskTreeMetric()) })}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
               </BaseButton>
@@ -893,7 +897,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
 
           <BaseButton
             selected={diskTreeShowHidden()}
-            accessibilityLabel="Toggle DiskTree hidden files"
+            accessibilityLabel={t("diskTree.toggleHiddenA11y")}
             onPress={() => setDiskTreeShowHidden(!diskTreeShowHidden())}
             class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
               diskTreeShowHidden()
@@ -906,12 +910,12 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
               size={12}
               tone={diskTreeShowHidden() ? "primary" : "muted"}
             />
-            <Text class="text-xs text-foreground">Hidden files</Text>
+            <Text class="text-xs text-foreground">{t("diskTree.hiddenFiles")}</Text>
           </BaseButton>
 
           <BaseButton
             selected={diskTreeApparentSize()}
-            accessibilityLabel="Toggle DiskTree apparent size"
+            accessibilityLabel={t("diskTree.toggleApparentA11y")}
             onPress={() => setDiskTreeApparentSize(!diskTreeApparentSize())}
             class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
               diskTreeApparentSize()
@@ -924,26 +928,28 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
               size={12}
               tone={diskTreeApparentSize() ? "primary" : "muted"}
             />
-            <Text class="text-xs text-foreground">Apparent size</Text>
+            <Text class="text-xs text-foreground">{t("diskTree.apparentSize")}</Text>
           </BaseButton>
         </View>
 
         <View class="flex-row items-center gap-1.5">
           <View class="h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2">
-            <Text class="text-xs text-foreground tabular-nums">Depth {diskTreeDepth()}</Text>
+            <Text class="text-xs text-foreground tabular-nums">
+              {t("diskTree.depthValue", { depth: diskTreeDepth() })}
+            </Text>
             <IconButton
               icon="chevron-down"
               size="xs"
-              accessibilityLabel="Decrease Treemap depth"
-              tooltip="Decrease depth"
+              accessibilityLabel={t("diskTree.decreaseDepthA11y")}
+              tooltip={t("diskTree.decreaseDepth")}
               disabled={diskTreeDepth() <= 1}
               onPress={() => setDiskTreeDepth(diskTreeDepth() - 1)}
             />
             <IconButton
               icon="chevron-up"
               size="xs"
-              accessibilityLabel="Increase Treemap depth"
-              tooltip="Increase depth"
+              accessibilityLabel={t("diskTree.increaseDepthA11y")}
+              tooltip={t("diskTree.increaseDepth")}
               disabled={diskTreeDepth() >= 3}
               onPress={() => setDiskTreeDepth(diskTreeDepth() + 1)}
             />
@@ -953,22 +959,26 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             align="end"
             trigger={
               <BaseButton
-                accessibilityLabel="DiskTree scan workers"
+                accessibilityLabel={t("diskTree.workersA11y")}
                 class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
               >
                 <Icon name="zap" size={12} tone="muted" />
                 <Text class="text-xs text-foreground tabular-nums">
-                  {workerPresetLabel(diskTreeWorkerPreset())} ·{" "}
-                  {resolveDiskTreeWorkers(diskTreeWorkerPreset(), cpuCount)}w
+                  {t("diskTree.workerShort", {
+                    preset: workerPresetLabel(diskTreeWorkerPreset()),
+                    count: resolveDiskTreeWorkers(diskTreeWorkerPreset(), cpuCount),
+                  })}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
               </BaseButton>
             }
           >
             <View class="flex-row items-center justify-between gap-4 px-2.5 py-1">
-              <Text class="text-[11px] font-medium text-muted-foreground">Scan workers</Text>
+              <Text class="text-[11px] font-medium text-muted-foreground">
+                {t("diskTree.scanWorkers")}
+              </Text>
               <Text class="text-[11px] text-muted-foreground tabular-nums">
-                {cpuCount} CPUs
+                {t("diskTree.cpusBadge", { count: cpuCount })}
               </Text>
             </View>
             <MenuSeparator />
@@ -977,8 +987,12 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 const count = () => resolveDiskTreeWorkers(preset().id, cpuCount);
                 return (
                   <MenuItem
-                    label={preset().label}
-                    shortcut={`${count()} workers`}
+                    label={preset().label()}
+                    shortcut={
+                      count() === 1
+                        ? t("diskTree.workerCountOne")
+                        : t("diskTree.workerCountMany", { count: count() })
+                    }
                     checked={diskTreeWorkerPreset() === preset().id}
                     onSelect={() => setDiskTreeWorkerPreset(preset().id)}
                   />
@@ -1003,19 +1017,21 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                   else={
                     <>
                       <Text class="text-sm font-semibold text-foreground">
-                        Scanning {props.rootPath}…
+                        {t("diskTree.scanning", { path: props.rootPath })}
                       </Text>
                       <If when={progress()}>
                         {(p) => (
                           <Text class="text-xs text-muted-foreground tabular-nums">
-                            {p().scannedFiles.toLocaleString()} files ·{" "}
-                            {p().scannedDirs.toLocaleString()} folders ·{" "}
-                            {formatBytes(p().scannedBytes)}
+                            {t("diskTree.scanProgress", {
+                              files: p().scannedFiles.toLocaleString(),
+                              dirs: p().scannedDirs.toLocaleString(),
+                              size: formatBytes(p().scannedBytes),
+                            })}
                           </Text>
                         )}
                       </If>
                       <Button
-                        label="Cancel scan"
+                        label={t("diskTree.cancelScan")}
                         variant="outline"
                         size="sm"
                         onPress={cancelCurrentScan}
@@ -1023,9 +1039,11 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                     </>
                   }
                 >
-                  <Text class="text-sm font-medium text-foreground">Scan cancelled</Text>
+                  <Text class="text-sm font-medium text-foreground">
+                    {t("diskTree.scanCancelled")}
+                  </Text>
                   <Button
-                    label="Retry scan"
+                    label={t("diskTree.retryScan")}
                     icon="refresh-cw"
                     variant="outline"
                     size="sm"
@@ -1035,10 +1053,10 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
               }
             >
               <Text class="text-sm font-medium text-destructive">
-                {progress()?.error ?? statusMsg() ?? "Failed to scan folder."}
+                {progress()?.error ?? statusMsg() ?? t("diskTree.scanFailed")}
               </Text>
               <Button
-                label="Retry scan"
+                label={t("diskTree.retryScan")}
                 icon="refresh-cw"
                 variant="outline"
                 size="sm"
@@ -1053,7 +1071,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           class="flex-1 min-h-0"
           handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
           handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-          handleAccessibilityLabel="Resize DiskTree list"
+          handleAccessibilityLabel={t("diskTree.resizeList")}
         >
           {/* Left Panel: Ranked Folders / Files & Largest Files */}
           <ResizablePanel fixed size={360} minSize={260} maxSize={520}>
@@ -1062,7 +1080,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 <View class="flex-1 flex-row items-center gap-0.5 rounded-(--radius) bg-muted/60 p-0.5">
                   <BaseButton
                     selected={listTab() === "items"}
-                    accessibilityLabel="DiskTree Items tab"
+                    accessibilityLabel={t("diskTree.itemsTabA11y")}
                     onPress={() => selectListTab("items")}
                     class={`h-6 flex-1 items-center justify-center rounded-sm px-2 focus-visible:outline-none ${
                       listTab() === "items"
@@ -1077,15 +1095,15 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                           : "font-medium text-muted-foreground"
                       }`}
                     >
-                      Items
+                      {t("diskTree.itemsTab")}
                     </Text>
                   </BaseButton>
                   <BaseButton
                     selected={listTab() === "largest"}
                     accessibilityLabel={
                       diskTreeMetric() === "files"
-                        ? "DiskTree Most files tab"
-                        : "DiskTree Largest files tab"
+                        ? t("diskTree.mostFilesTabA11y")
+                        : t("diskTree.largestTabA11y")
                     }
                     onPress={() => selectListTab("largest")}
                     class={`h-6 flex-1 items-center justify-center rounded-sm px-2 focus-visible:outline-none ${
@@ -1101,7 +1119,9 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                           : "font-medium text-muted-foreground"
                       }`}
                     >
-                      {diskTreeMetric() === "files" ? "Most files" : "Largest files"}
+                      {diskTreeMetric() === "files"
+                        ? t("diskTree.sortMostFiles")
+                        : t("diskTree.largestTab")}
                     </Text>
                   </BaseButton>
                 </View>
@@ -1112,8 +1132,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 <BaseInput
                   ref={(r) => (filterInputRef = r)}
                   testID="disk-tree-filter-input"
-                  accessibilityLabel="Filter DiskTree files"
-                  placeholder="Filter name or .ext…"
+                  accessibilityLabel={t("diskTree.filterA11y")}
+                  placeholder={t("diskTree.filterPlaceholder")}
                   returnKeyType="search"
                   value={filterQuery()}
                   onChange={({ value }) => setFilterQueryValue(value)}
@@ -1123,8 +1143,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                   <IconButton
                     icon="x"
                     size="xs"
-                    accessibilityLabel="Clear DiskTree filter"
-                    tooltip="Clear filter"
+                    accessibilityLabel={t("diskTree.clearFilterA11y")}
+                    tooltip={t("common.clearFilter")}
                     onPress={clearFilters}
                   />
                 </If>
@@ -1144,7 +1164,9 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                           when={(nodeView()?.largestFiles.length ?? 0) > 0}
                           else={
                             <View class="flex-1 py-8 items-center justify-center">
-                              <Text class="text-xs text-muted-foreground">No files found</Text>
+                              <Text class="text-xs text-muted-foreground">
+                                {t("diskTree.noFilesFound")}
+                              </Text>
                             </View>
                           }
                         >
@@ -1182,7 +1204,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                         else={
                           <View class="flex-1 py-8 items-center justify-center">
                             <Text class="text-xs text-muted-foreground">
-                              No subfolders with files
+                              {t("diskTree.noSubfoldersWithFiles")}
                             </Text>
                           </View>
                         }
@@ -1225,7 +1247,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                     when={(nodeView()?.children.length ?? 0) > 0}
                     else={
                       <View class="flex-1 py-8 items-center justify-center">
-                        <Text class="text-xs text-muted-foreground">This folder is empty</Text>
+                        <Text class="text-xs text-muted-foreground">{t("diskTree.emptyFolder")}</Text>
                       </View>
                     }
                   >
@@ -1251,7 +1273,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                             : childColorHex(child().path);
                         const primaryStat = () =>
                           metric() === "files"
-                            ? `${child().fileCount.toLocaleString()} files`
+                            ? t("diskTree.filesCount", { count: child().fileCount.toLocaleString() })
                             : formatBytes(child().size);
                         const secondaryStat = () =>
                           ageSorted()
@@ -1288,26 +1310,29 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                   <View class="flex-1 min-h-0">
                     <View class="h-7 shrink-0 flex-row items-center justify-between gap-2 border-b border-border bg-muted/35 px-2.5">
                       <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
-                        {(searchResult()?.totalMatches ?? 0).toLocaleString()}{" "}
-                        {(searchResult()?.totalMatches ?? 0) === 1 ? "match" : "matches"} ·{" "}
-                        {formatBytes(searchResult()?.totalBytes ?? 0)}
+                        {(searchResult()?.totalMatches ?? 0) === 1
+                          ? t("diskTree.matchOne", { size: formatBytes(searchResult()?.totalBytes ?? 0) })
+                          : t("diskTree.matchMany", {
+                              count: (searchResult()?.totalMatches ?? 0).toLocaleString(),
+                              size: formatBytes(searchResult()?.totalBytes ?? 0),
+                            })}
                       </Text>
                       <View class="flex-row items-center gap-1.5">
                         <If when={selectedCategory()}>
                           {(cat) => (
                             <View class="rounded-sm bg-accent px-1.5 py-0.5">
                               <Text class="text-[11px] font-medium text-foreground capitalize">
-                                {cat()}
+                                {localizedDiskCategoryLabel(cat(), cat())}
                               </Text>
                             </View>
                           )}
                         </If>
                         <BaseButton
-                          accessibilityLabel="Reset DiskTree filters"
+                          accessibilityLabel={t("diskTree.resetFiltersA11y")}
                           onPress={clearFilters}
                           class="rounded-sm px-1.5 py-0.5 hover:bg-muted focus-visible:outline-none"
                         >
-                          <Text class="text-[11px] text-primary">Clear</Text>
+                          <Text class="text-[11px] text-primary">{t("common.clear")}</Text>
                         </BaseButton>
                       </View>
                     </View>
@@ -1315,9 +1340,11 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                       when={(searchResult()?.items.length ?? 0) > 0}
                       else={
                         <View class="flex-1 gap-2 py-8 items-center justify-center">
-                          <Text class="text-xs text-muted-foreground">No matching files</Text>
+                          <Text class="text-xs text-muted-foreground">
+                            {t("diskTree.noMatchingFiles")}
+                          </Text>
                           <Button
-                            label="Clear filter"
+                            label={t("common.clearFilter")}
                             variant="outline"
                             size="xs"
                             onPress={clearFilters}
@@ -1366,7 +1393,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                   else={
                     <View class="flex-1 items-center justify-center rounded-lg border border-border bg-card/50">
                       <Text class="text-xs text-muted-foreground">
-                        This folder is empty (0 bytes)
+                        {t("diskTree.emptyFolderZero")}
                       </Text>
                     </View>
                   }
@@ -1386,7 +1413,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                               domain: PALETTE_DOMAIN,
                               range: PALETTE_RANGE,
                             }}
-                            accessibilityLabel={`Disk usage treemap for ${focusedPath()}`}
+                            accessibilityLabel={t("diskTree.treemapA11y", { path: focusedPath() })}
                             onHoverChange={({ index }) => hoveredIndex.set(index)}
                             onMouseUp={(e) => {
                               if (e.button === "left") {
@@ -1405,17 +1432,19 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                                     </Text>
                                     <If when={row().parentName}>
                                       <Text class="truncate text-[11px] text-muted-foreground">
-                                        in {row().parentName}
+                                        {t("diskTree.inParent", { parent: row().parentName })}
                                       </Text>
                                     </If>
                                     <Text class="text-xs text-muted-foreground tabular-nums">
                                       {formatBytes(row().totalBytes)} ·{" "}
-                                      {row().fileCount.toLocaleString()} files ·{" "}
+                                      {t("diskTree.filesCount", { count: row().fileCount.toLocaleString() })} ·{" "}
                                       {formatRelativeAge(row().modifiedSecs, Math.floor(Date.now() / 1000))}
                                     </Text>
                                     <If when={row().drillPath}>
                                       <Text class="text-[11px] text-primary">
-                                        Click to open {row().isDir ? row().name : row().parentName || row().name}
+                                        {t("diskTree.clickToOpen", {
+                                          target: row().isDir ? row().name : row().parentName || row().name,
+                                        })}
                                       </Text>
                                     </If>
                                   </View>
@@ -1432,7 +1461,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                               label="name"
                               valueLabel={(_d, v) =>
                                 diskTreeMetric() === "files"
-                                  ? `${Math.round(v).toLocaleString()} files`
+                                  ? t("diskTree.filesCount", { count: Math.round(v).toLocaleString() })
                                   : formatBytes(v)
                               }
                               groupLabel="groupHeader"
@@ -1456,31 +1485,31 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                             <>
                               <If when={canStepUp()}>
                                 <MenuItem
-                                  label="Up to parent folder"
+                                  label={t("diskTree.upToParentMenu")}
                                   icon="arrow-up"
                                   shortcut="Backspace"
                                   onSelect={goParentNode}
                                 />
                               </If>
                               <MenuItem
-                                label="Open folder in VeloFiles"
+                                label={t("diskTree.openFolderInApp")}
                                 icon="external-link"
                                 onSelect={() => openNewTab(focusedPath())}
                               />
                               <MenuItem
-                                label="Open folder in Terminal"
+                                label={t("diskTree.openFolderInTerminal")}
                                 icon="terminal"
                                 shortcut="Ctrl+`"
                                 onSelect={() => openInTerminal(focusedPath())}
                               />
                               <MenuItem
-                                label="Copy folder path"
+                                label={t("common.copyFolderPath")}
                                 icon="copy"
                                 onSelect={() => void copyPathsToClipboard([focusedPath()])}
                               />
                               <MenuSeparator />
                               <MenuItem
-                                label="Rescan"
+                                label={t("diskTree.rescan")}
                                 icon="refresh-cw"
                                 shortcut="F5"
                                 onSelect={triggerRescan}
@@ -1495,23 +1524,25 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                                 <>
                                   <If when={row().drillPath}>
                                     <MenuItem
-                                      label={`Drill into “${row().parentName || "folder"}”`}
+                                      label={t("diskTree.drillIntoNamed", {
+                                        name: row().parentName || t("common.folder"),
+                                      })}
                                       icon="folder-open"
                                       onSelect={() => drillTo(row().drillPath)}
                                     />
                                   </If>
                                   <MenuItem
-                                    label="Open folder in VeloFiles"
+                                    label={t("diskTree.openFolderInApp")}
                                     icon="external-link"
                                     onSelect={() => openNewTab(row().path || focusedPath())}
                                   />
                                   <MenuItem
-                                    label="Open folder in Terminal"
+                                    label={t("diskTree.openFolderInTerminal")}
                                     icon="terminal"
                                     onSelect={() => openInTerminal(row().path || focusedPath())}
                                   />
                                   <MenuItem
-                                    label="Rescan"
+                                    label={t("diskTree.rescan")}
                                     icon="refresh-cw"
                                     shortcut="F5"
                                     onSelect={triggerRescan}
@@ -1522,18 +1553,22 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                               <>
                                 <If when={row().drillPath}>
                                   <MenuItem
-                                    label={`Drill into “${row().isDir ? row().name : row().parentName || "folder"}”`}
+                                    label={t("diskTree.drillIntoNamed", {
+                                      name: row().isDir
+                                        ? row().name
+                                        : row().parentName || t("common.folder"),
+                                    })}
                                     icon="folder-open"
                                     onSelect={() => drillTo(row().drillPath)}
                                   />
                                 </If>
                                 <MenuItem
-                                  label="Reveal in VeloFiles"
+                                  label={t("diskTree.revealInApp")}
                                   icon="external-link"
                                   onSelect={() => void revealPathInExplorer(row().path)}
                                 />
                                 <MenuItem
-                                  label="Open in Terminal"
+                                  label={t("diskTree.openInTerminal")}
                                   icon="terminal"
                                   onSelect={() =>
                                     openInTerminal(
@@ -1544,13 +1579,13 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                                   }
                                 />
                                 <MenuItem
-                                  label="Copy path"
+                                  label={t("common.copyPath")}
                                   icon="copy"
                                   onSelect={() => void copyPathsToClipboard([row().path])}
                                 />
                                 <MenuSeparator />
                                 <MenuItem
-                                  label="Move to Recycle Bin"
+                                  label={t("common.moveToRecycleBin")}
                                   icon="trash-2"
                                   destructive
                                   onSelect={() => trashFromAnalyzer(row().path, row().name)}
@@ -1577,10 +1612,11 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                       >
                         {(cat) => {
                           const isSelected = () => selectedCategory() === cat().category;
+                          const catLabel = () => localizedDiskCategoryLabel(cat().category, cat().label);
                           return (
                             <BaseButton
                               selected={isSelected()}
-                              accessibilityLabel={`Filter ${cat().label} category`}
+                              accessibilityLabel={t("diskTree.filterCategoryA11y", { label: catLabel() })}
                               onPress={() => toggleCategoryFilter(cat().category)}
                               class={`h-6 shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
                                 isSelected()
@@ -1600,7 +1636,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                                     : "text-foreground"
                                 }`}
                               >
-                                {cat().label}
+                                {catLabel()}
                               </Text>
                               <Text class="text-xs text-muted-foreground tabular-nums">
                                 {(cat().share * 100).toFixed(0)}%
@@ -1620,7 +1656,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                             style={{ backgroundColor: bucket().hex }}
                             class="size-2 rounded-full"
                           />
-                          <Text class="text-xs text-muted-foreground">{bucket().label}</Text>
+                          <Text class="text-xs text-muted-foreground">{bucket().label()}</Text>
                         </View>
                       )}
                     </Each>
@@ -1673,7 +1709,9 @@ function DiskChildRow(props: {
       trigger={
         <BaseButton
           accessibilityLabel={
-            props.item.isDir ? `Drill into ${props.item.name}` : props.item.name
+            props.item.isDir
+              ? t("diskTree.drillIntoA11y", { name: props.item.name })
+              : props.item.name
           }
           onPress={props.onPress}
           class={`gap-1 rounded-(--radius) border px-2 py-1.5 focus-visible:outline-none ${
@@ -1713,25 +1751,25 @@ function DiskChildRow(props: {
     >
       <If when={props.item.isDir}>
         <MenuItem
-          label="Drill into folder"
+          label={t("diskTree.drillIntoFolder")}
           icon="folder-open"
           onSelect={props.onDrill}
         />
       </If>
       <MenuItem
-        label="Reveal in VeloFiles"
+        label={t("diskTree.revealInApp")}
         icon="external-link"
         onSelect={props.onReveal}
       />
       <MenuItem
-        label="Open in Terminal"
+        label={t("diskTree.openInTerminal")}
         icon="terminal"
         onSelect={props.onOpenTerminal}
       />
-      <MenuItem label="Copy path" icon="copy" onSelect={props.onCopyPath} />
+      <MenuItem label={t("common.copyPath")} icon="copy" onSelect={props.onCopyPath} />
       <MenuSeparator />
       <MenuItem
-        label="Move to Recycle Bin"
+        label={t("common.moveToRecycleBin")}
         icon="trash-2"
         destructive
         onSelect={props.onTrash}
@@ -1781,19 +1819,19 @@ function DiskLargestRow(props: {
       }
     >
       <MenuItem
-        label="Reveal in VeloFiles"
+        label={t("diskTree.revealInApp")}
         icon="external-link"
         onSelect={props.onReveal}
       />
       <MenuItem
-        label="Open folder in Terminal"
+        label={t("diskTree.openFolderInTerminal")}
         icon="terminal"
         onSelect={props.onOpenTerminal}
       />
-      <MenuItem label="Copy path" icon="copy" onSelect={props.onCopyPath} />
+      <MenuItem label={t("common.copyPath")} icon="copy" onSelect={props.onCopyPath} />
       <MenuSeparator />
       <MenuItem
-        label="Move to Recycle Bin"
+        label={t("common.moveToRecycleBin")}
         icon="trash-2"
         destructive
         onSelect={props.onTrash}
@@ -1832,7 +1870,7 @@ function DiskCrowdedFolderRow(props: {
             </View>
             <View class="shrink-0 items-end">
               <Text class="text-xs text-foreground tabular-nums">
-                {props.folder.directFiles.toLocaleString()} files
+                {t("diskTree.filesCount", { count: props.folder.directFiles.toLocaleString() })}
               </Text>
               <Text class="text-[11px] text-muted-foreground tabular-nums">
                 {formatBytes(props.folder.size)}
@@ -1848,13 +1886,13 @@ function DiskCrowdedFolderRow(props: {
         </BaseButton>
       }
     >
-      <MenuItem label="Drill into folder" icon="folder-open" onSelect={props.onDrill} />
-      <MenuItem label="Reveal in VeloFiles" icon="external-link" onSelect={props.onReveal} />
-      <MenuItem label="Open in Terminal" icon="terminal" onSelect={props.onOpenTerminal} />
-      <MenuItem label="Copy path" icon="copy" onSelect={props.onCopyPath} />
+      <MenuItem label={t("diskTree.drillIntoFolder")} icon="folder-open" onSelect={props.onDrill} />
+      <MenuItem label={t("diskTree.revealInApp")} icon="external-link" onSelect={props.onReveal} />
+      <MenuItem label={t("diskTree.openInTerminal")} icon="terminal" onSelect={props.onOpenTerminal} />
+      <MenuItem label={t("common.copyPath")} icon="copy" onSelect={props.onCopyPath} />
       <MenuSeparator />
       <MenuItem
-        label="Move to Recycle Bin"
+        label={t("common.moveToRecycleBin")}
         icon="trash-2"
         destructive
         onSelect={props.onTrash}

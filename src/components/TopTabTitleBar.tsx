@@ -1,5 +1,6 @@
 import { cleanup, Text, View } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
+import { t } from "../i18n";
 import {
   activePaneDrag,
   activeTab,
@@ -61,7 +62,7 @@ export function TopTabTitleBar() {
         <View class="pb-1">
           <IconButton
             icon="panel-left"
-            accessibilityLabel={sidebarOpen() ? "Hide sidebar" : "Show sidebar"}
+            accessibilityLabel={sidebarOpen() ? t("tabs.hideSidebar") : t("tabs.showSidebar")}
             selected={sidebarOpen()}
             onPress={toggleSidebar}
           />
@@ -186,8 +187,8 @@ export function TopTabTitleBar() {
                           icon="pin"
                           size="xs"
                           iconTone="primary"
-                          accessibilityLabel={`Unpin ${title()} tab`}
-                          tooltip="Unpin tab"
+                          accessibilityLabel={t("tabs.unpinNamedTab", { title: title() })}
+                          tooltip={t("tabs.unpinTab")}
                           onPress={() => togglePinTab(tab().id)}
                           class="size-5"
                         />
@@ -196,8 +197,8 @@ export function TopTabTitleBar() {
                         <IconButton
                           icon="x"
                           size="xs"
-                          accessibilityLabel={`Close ${title()} tab`}
-                          tooltip="Close tab"
+                          accessibilityLabel={t("tabs.closeNamedTab", { title: title() })}
+                          tooltip={t("tabs.closeTab")}
                           onPress={() => closeTab(tab().id)}
                           class="size-5"
                         />
@@ -207,30 +208,30 @@ export function TopTabTitleBar() {
                 >
                   <If when={canSplitIntoCurrent()}>
                     <MenuItem
-                      label="Split into current tab"
+                      label={t("tabs.splitIntoCurrent")}
                       icon="columns-2"
                       onSelect={() => mergeTabIntoDualPane(tab().id, activeTabId(), "right")}
                     />
                   </If>
                   <If when={tab().dualPane}>
                     <MenuItem
-                      label="Split into separate tabs"
+                      label={t("tabs.splitIntoSeparate")}
                       icon="columns-2"
                       onSelect={() => splitPaneToNewTab("right", tab().id)}
                     />
                   </If>
                   <MenuItem
-                    label={tab().pinned ? "Unpin tab" : "Pin tab"}
+                    label={tab().pinned ? t("tabs.unpinTab") : t("tabs.pinTab")}
                     icon={tab().pinned ? "pin-off" : "pin"}
                     onSelect={() => togglePinTab(tab().id)}
                   />
                   <MenuItem
-                    label="Duplicate tab"
+                    label={t("tabs.duplicateTab")}
                     icon="copy"
                     onSelect={() => duplicateTab(tab().id)}
                   />
                   <MenuItem
-                    label="Reopen closed tab"
+                    label={t("tabs.reopenClosedTab")}
                     icon="rotate-ccw"
                     shortcut="Ctrl+Shift+T"
                     disabled={!canReopenClosedTab()}
@@ -238,7 +239,7 @@ export function TopTabTitleBar() {
                   />
                   <MenuSeparator />
                   <MenuItem
-                    label="Close tab"
+                    label={t("tabs.closeTab")}
                     icon="x"
                     shortcut="Ctrl+W"
                     disabled={!canClose()}
@@ -261,7 +262,7 @@ export function TopTabTitleBar() {
             >
               <Icon name="plus" size={12} tone="primary" />
               <Text class="text-xs font-medium text-primary">
-                {isTabBarDetachHovered() ? "Drop to detach tab" : "Drop here for new tab"}
+                {isTabBarDetachHovered() ? t("tabs.dropDetachTab") : t("tabs.dropNewTab")}
               </Text>
             </View>
           </If>
@@ -271,8 +272,8 @@ export function TopTabTitleBar() {
               icon="plus"
               size="xs"
               variant="outline"
-              accessibilityLabel="New tab"
-              tooltip="New tab"
+              accessibilityLabel={t("tabs.newTab")}
+              tooltip={t("tabs.newTab")}
               shortcut="Ctrl+T"
               onPress={() => openNewTab(HOME_VIEW_PATH)}
               class="size-6 rounded-full"

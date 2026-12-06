@@ -4,6 +4,7 @@ import { effect, Image, keymap, List, platform, Text, View } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
+import { t } from "../i18n";
 import {
   activateLauncherItem,
   closeLauncher,
@@ -29,11 +30,11 @@ import {
 } from "../store";
 import { Badge, Icon, IconButton, Input, MOTION_CLASSES, type IconTone } from "../ui";
 
-const SCOPES: { id: LauncherScope; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "apps", label: "Apps" },
-  { id: "files", label: "Files" },
-  { id: "folder", label: "Current folder" },
+const SCOPES: { id: LauncherScope; label: () => string }[] = [
+  { id: "all", label: () => t("launcher.scopeAll") },
+  { id: "apps", label: () => t("launcher.scopeApps") },
+  { id: "files", label: () => t("launcher.scopeFiles") },
+  { id: "folder", label: () => t("launcher.scopeFolder") },
 ];
 
 function formatCompactCount(n: number): string {
@@ -188,19 +189,22 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
   const statusLine = () => {
     const st = indexStatus();
     if (st.state === "indexing") {
-      return st.serviceConnected ? "NTFS Service · Indexing…" : "Indexing…";
+      return st.serviceConnected
+        ? t("launcher.statusServiceIndexing")
+        : t("launcher.statusIndexing");
     }
     if (st.mode === "service" || st.mode === "ntfs-mft") {
-      const prefix = st.mode === "service" ? "NTFS Service" : "NTFS MFT";
+      const prefix =
+        st.mode === "service" ? t("launcher.statusService") : t("launcher.statusMft");
       const vols = st.indexedVolumes.map((v) => v.replace(/\\$/, "")).join(" ");
-      return `${prefix} · ${formatCompactCount(st.indexedFiles)} files${vols ? ` (${vols})` : ""}${
-        st.usnWatching ? " · Live" : ""
-      }`;
+      return `${prefix} · ${t("launcher.statusFiles", { count: formatCompactCount(st.indexedFiles) })}${
+        vols ? ` (${vols})` : ""
+      }${st.usnWatching ? ` · ${t("launcher.statusLive")}` : ""}`;
     }
     if (st.mode === "fallback") {
-      return `User folders · ${formatCompactCount(st.indexedFiles)} files`;
+      return t("launcher.statusUserFolders", { count: formatCompactCount(st.indexedFiles) });
     }
-    return "Index idle";
+    return t("launcher.statusIdle");
   };
 
   return (
@@ -221,8 +225,8 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             value={launcherQuery()}
             onChange={setLauncherQuery}
             onSubmit={() => activateLauncherItem(false)}
-            placeholder="Search apps, files (pinyin & fuzzy), ext:stl, tag:red, > commands, = 12*8…"
-            accessibilityLabel="Quick launcher search"
+            placeholder={t("launcher.placeholder")}
+            accessibilityLabel={t("launcher.inputA11y")}
             returnKeyType="search"
             testID="launcher-search-input"
             class="h-8 flex-1 border-0 bg-transparent px-0 text-sm text-foreground"
@@ -231,7 +235,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             <IconButton
               icon="x"
               size="xs"
-              accessibilityLabel="Clear launcher query"
+              accessibilityLabel={t("launcher.clearQueryA11y")}
               onPress={() => {
                 setLauncherQuery("");
                 queryInput?.focus();
@@ -242,8 +246,8 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
           <IconButton
             icon="refresh-cw"
             size="xs"
-            accessibilityLabel="Rebuild search index"
-            tooltip="Rebuild index"
+            accessibilityLabel={t("launcher.rebuildIndexA11y")}
+            tooltip={t("launcher.rebuildIndex")}
             onPress={() => rebuildSearchIndex()}
           />
         </View>
@@ -257,7 +261,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                 return (
                   <BaseButton
                     selected={active()}
-                    accessibilityLabel={`Search scope ${scope().label}`}
+                    accessibilityLabel={t("launcher.scopeA11y", { label: scope().label() })}
                     onPress={() => {
                       setLauncherScope(scope().id);
                       queryInput?.focus();
@@ -273,7 +277,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                         active() ? "font-semibold text-primary-foreground" : "text-muted-foreground"
                       }`}
                     >
-                      {scope().label}
+                      {scope().label()}
                     </Text>
                   </BaseButton>
                 );
@@ -285,12 +289,12 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             <Text class="text-xs text-muted-foreground">{statusLine()}</Text>
             <If when={!indexStatus().serviceConnected && !indexStatus().isElevated}>
               <BaseButton
-                accessibilityLabel="Install background NTFS index service"
+                accessibilityLabel={t("launcher.installServiceA11y")}
                 onPress={installIndexService}
                 class={`h-6 flex-row items-center gap-1 rounded-full border border-primary/40 bg-accent px-2 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
               >
                 <Icon name="shield" size={11} tone="primary" />
-                <Text class="text-xs font-medium text-primary">Install Service</Text>
+                <Text class="text-xs font-medium text-primary">{t("launcher.installService")}</Text>
               </BaseButton>
             </If>
           </View>
@@ -320,13 +324,13 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
               <Icon name="search" size={22} tone="muted" />
               <Text class="text-sm font-medium text-foreground">
                 {indexStatus().state === "indexing"
-                  ? "Building search index…"
-                  : "No matching apps or files"}
+                  ? t("launcher.buildingIndex")
+                  : t("launcher.noResults")}
               </Text>
               <Text class="text-center text-xs text-muted-foreground">
                 {indexStatus().mode === "fallback"
-                  ? "Currently searching User folders only. Click Install Service above (one-time UAC) for zero-UAC full-disk NTFS MFT search."
-                  : "Try a filename, Chinese pinyin initials (e.g. zhmx), ext:stl, a: apps, > commands, or = 2^10."}
+                  ? t("launcher.fallbackHint")
+                  : t("launcher.searchHint")}
               </Text>
             </View>
           }
@@ -379,8 +383,8 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                     <IconButton
                       icon="folder-open"
                       size="xs"
-                      accessibilityLabel={`Reveal ${item().title} in folder`}
-                      tooltip="Reveal in folder (Ctrl+Enter)"
+                      accessibilityLabel={t("launcher.revealNamed", { title: item().title })}
+                      tooltip={t("launcher.revealTooltip")}
                       onPress={() => item().run(true)}
                     />
                   </If>
@@ -394,10 +398,13 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
         {/* Keyboard Hints & Query Timing Footer */}
         <View class="flex-row items-center justify-between gap-2 border-t border-border bg-card/70 px-3.5 py-2">
           <Text class="truncate text-xs text-muted-foreground">
-            Enter Open · Ctrl+Enter Reveal · Tab Scope · a: Apps · f: Files · &gt; Commands · = Calc
+            {t("launcher.footerHints")}
           </Text>
           <Text class="shrink-0 font-mono text-xs text-muted-foreground">
-            {launcherResults().length} hits · {launcherSearchMeta().elapsedMs.toFixed(1)} ms
+            {t("launcher.hitsMeta", {
+              count: launcherResults().length,
+              ms: launcherSearchMeta().elapsedMs.toFixed(1),
+            })}
           </Text>
         </View>
       </View>
@@ -413,7 +420,7 @@ export function QuickLauncherModal() {
       onOpenChange={(e) => {
         if (!e.open) closeLauncher();
       }}
-      accessibilityLabel="Quick Launcher and File Search"
+      accessibilityLabel={t("launcher.modalA11y")}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/30" : "bg-black/45"}
       class="m-auto w-[680px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"

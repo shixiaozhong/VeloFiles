@@ -9,6 +9,7 @@ import {
 } from "explorer-fs";
 import { OsShell, type DriveInfo } from "os-shell";
 import { DiskTree } from "disk-tree";
+import { localizedTagLabel, t } from "../i18n";
 import { folderTitleFromPath, groupEntries, sortEntries } from "../format";
 import {
   ARCHIVE_VIEW_PREFIX,
@@ -1183,10 +1184,10 @@ export function duplicateTab(id: string) {
 }
 
 function paneTitle(path: string): string {
-  if (isSettingsView(path)) return "Settings";
-  if (isTrashView(path)) return "Recycle Bin";
+  if (isSettingsView(path)) return t("common.settings");
+  if (isTrashView(path)) return t("common.recycleBin");
   const dtTarget = diskTreeTargetFromPath(path);
-  if (dtTarget !== null) return `DiskTree · ${folderTitleFromPath(dtTarget)}`;
+  if (dtTarget !== null) return t("tabs.diskTreePrefix", { name: folderTitleFromPath(dtTarget) });
   const archive = parseArchiveViewPath(path);
   if (archive) {
     return archive.innerPath
@@ -1194,8 +1195,8 @@ function paneTitle(path: string): string {
       : folderTitleFromPath(archive.archivePath);
   }
   const tagColor = tagColorFromPath(path);
-  if (tagColor) return `${tagDef(tagColor).label} Tag`;
-  return isHomeView(path) ? "Home" : folderTitleFromPath(path);
+  if (tagColor) return t("tags.tagTitle", { label: localizedTagLabel(tagDef(tagColor).id) });
+  return isHomeView(path) ? t("common.home") : folderTitleFromPath(path);
 }
 
 export function tabTitle(tab: ExplorerTab): string {

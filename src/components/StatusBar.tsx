@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { formatBytes } from "../format";
+import { t } from "../i18n";
 import {
   clipboard,
   detailsOpen,
@@ -33,14 +34,16 @@ export function StatusBar() {
       <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
         <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
           {shownCount() === totalCount()
-            ? `${totalCount()} ${totalCount() === 1 ? "item" : "items"}`
-            : `${shownCount()} of ${totalCount()} items`}
+            ? totalCount() === 1
+              ? t("statusBar.countSingle")
+              : t("statusBar.countMany", { count: totalCount() })
+            : t("statusBar.filteredCount", { shown: shownCount(), total: totalCount() })}
         </Text>
 
         <If when={selCount() > 0}>
           <Separator vertical class="h-3 shrink-0" />
           <Text class="shrink-0 text-xs text-foreground tabular-nums">
-            {selCount()} selected
+            {t("statusBar.selectedCount", { count: selCount() })}
             {selBytes() > 0 ? ` (${formatBytes(selBytes())})` : ""}
           </Text>
         </If>
@@ -50,7 +53,9 @@ export function StatusBar() {
             <>
               <Separator vertical class="h-3 shrink-0" />
               <Text class="shrink-0 text-xs text-muted-foreground">
-                {clip().paths.length} {clip().mode === "cut" ? "cut" : "copied"}
+                {clip().mode === "cut"
+                  ? t("statusBar.cutCount", { count: clip().paths.length })
+                  : t("statusBar.copiedCount", { count: clip().paths.length })}
               </Text>
             </>
           )}
@@ -71,7 +76,7 @@ export function StatusBar() {
                 <IconButton
                   icon="x"
                   size="xs"
-                  accessibilityLabel="Dismiss notice"
+                  accessibilityLabel={t("statusBar.dismissNotice")}
                   onPress={dismissNotice}
                   class="size-4 shrink-0"
                 />
@@ -86,35 +91,35 @@ export function StatusBar() {
         <IconButton
           icon="list"
           size="xs"
-          accessibilityLabel="Details view"
+          accessibilityLabel={t("statusBar.detailsView")}
           selected={viewMode() === "details"}
           onPress={() => setViewMode("details")}
         />
         <IconButton
           icon="layout-grid"
           size="xs"
-          accessibilityLabel="Grid view"
+          accessibilityLabel={t("statusBar.gridView")}
           selected={viewMode() === "grid"}
           onPress={() => setViewMode("grid")}
         />
         <IconButton
           icon="columns-3"
           size="xs"
-          accessibilityLabel="Columns view"
+          accessibilityLabel={t("statusBar.columnsView")}
           selected={viewMode() === "columns"}
           onPress={() => setViewMode("columns")}
         />
         <IconButton
           icon="columns-2"
           size="xs"
-          accessibilityLabel="Dual pane"
+          accessibilityLabel={t("statusBar.dualPane")}
           selected={dualPaneEnabled()}
           onPress={toggleDualPane}
         />
         <IconButton
           icon="panel-right"
           size="xs"
-          accessibilityLabel="Toggle details pane"
+          accessibilityLabel={t("statusBar.toggleDetailsPane")}
           selected={detailsOpen()}
           onPress={toggleDetailsPane}
         />

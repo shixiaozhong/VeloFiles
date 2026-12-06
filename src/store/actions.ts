@@ -14,6 +14,7 @@ import {
 import { OsShell } from "os-shell";
 import { FilePreview } from "file-preview";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
+import { t } from "../i18n";
 import {
   archiveViewPath,
   isArchiveView,
@@ -140,14 +141,14 @@ export async function confirmQuitIfBusy(): Promise<boolean> {
   try {
     const count = _activeTaskCount();
     const { action } = await AlertDialog.show({
-      title: "File operation in progress",
+      title: t("actions.quitBusyTitle"),
       description:
         count === 1
-          ? "VeloFiles is currently processing a file transfer or archive operation. Quitting now may leave incomplete files."
-          : `VeloFiles is currently running ${count} background file operations. Quitting now may leave incomplete files.`,
+          ? t("actions.quitBusyDescOne")
+          : t("actions.quitBusyDescMany", { count }),
       actions: [
-        { id: "stay", label: "Keep running", role: "cancel" },
-        { id: "quit", label: "Quit anyway", role: "destructive" },
+        { id: "stay", label: t("actions.keepRunning"), role: "cancel" },
+        { id: "quit", label: t("actions.quitAnyway"), role: "destructive" },
       ],
     });
     return action === "quit";
@@ -288,7 +289,7 @@ export function openFileLocation(shortcutPath: string, targetPane?: PaneId) {
   try {
     const resolved = OsShell.resolveShortcutTarget(shortcutPath);
     if (!resolved) {
-      showNotice("Could not resolve shortcut target.", true);
+      showNotice(t("actions.shortcutResolveFail"), true);
       return;
     }
     const parent = FileSystem.parentDir(resolved);
@@ -318,7 +319,7 @@ export function setAsDesktopWallpaper(path: string) {
   if (!path || isNonDirectoryPath(path)) return;
   try {
     OsShell.setDesktopWallpaper(path);
-    showNotice(`Set “${folderTitleFromPath(path)}” as desktop background`);
+    showNotice(t("actions.setWallpaperOk", { name: folderTitleFromPath(path) }));
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
   }
@@ -347,8 +348,8 @@ export async function copyPathsToClipboard(overridePaths?: string[]) {
     await Clipboard.writeText(paths.join("\n"));
     showNotice(
       paths.length === 1
-        ? `Copied path “${paths[0]}”`
-        : `Copied ${paths.length} paths to clipboard`,
+        ? t("actions.copiedPath", { path: paths[0] })
+        : t("actions.copiedPathsMany", { count: paths.length }),
     );
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
@@ -447,9 +448,28 @@ function replayHistory(direction: "undo" | "redo") {
   }
 
   if (failure !== null) {
-    showNotice(`Could not ${direction} ${action.label}: ${completed.length}/${pending.length} completed. ${failure}`, true);
+    showNotice(
+      undo
+        ? t("actions.undoFailed", {
+            action: action.label,
+            done: completed.length,
+            total: pending.length,
+            error: failure,
+          })
+        : t("actions.redoFailed", {
+            action: action.label,
+            done: completed.length,
+            total: pending.length,
+            error: failure,
+          }),
+      true,
+    );
   } else {
-    showNotice(`${undo ? "Undid" : "Redid"} ${action.label}`);
+    showNotice(
+      undo
+        ? t("actions.undid", { action: action.label })
+        : t("actions.redid", { action: action.label }),
+    );
   }
 }
 
@@ -463,14 +483,25 @@ export function redoLastAction() {
 
 function historyRecord(kind: UndoRecord["kind"], pairs: TransferPair[]): UndoRecord {
   const first = pairs[0];
-  let label = `${kind} ${pairs.length} items`;
+  let label = "";
   if (kind === "rename") {
     label =
       pairs.length === 1
-        ? `rename “${folderTitleFromPath(first.from)}” → “${folderTitleFromPath(first.to)}”`
-        : `batch rename ${pairs.length} items`;
-  } else if (pairs.length === 1) {
-    label = `${kind} “${folderTitleFromPath(first.to)}”`;
+        ? t("actions.histRenameOne", {
+            from: folderTitleFromPath(first.from),
+            to: folderTitleFromPath(first.to),
+          })
+        : t("actions.histBatchRename", { count: pairs.length });
+  } else if (kind === "copy") {
+    label =
+      pairs.length === 1
+        ? t("actions.histCopyOne", { name: folderTitleFromPath(first.to) })
+        : t("actions.histCopyMany", { count: pairs.length });
+  } else {
+    label =
+      pairs.length === 1
+        ? t("actions.histMoveOne", { name: folderTitleFromPath(first.to) })
+        : t("actions.histMoveMany", { count: pairs.length });
   }
   return { kind, pairs, label };
 }
@@ -649,7 +680,7 @@ export function closeDialog() {
 /** Extracts a single inner archive entry to temp and opens it with the default OS app. */
 export async function openArchiveInnerEntry(archivePath: string, innerPath: string) {
   if (!archivePath || !innerPath) return;
-  showNotice(`Opening “${folderTitleFromPath(innerPath)}”…`);
+  showNotice(t("actions.openingInner", { name: folderTitleFromPath(innerPath) }));
   try {
     const tempFile = await FilePreview.extractEntryToTemp(archivePath, innerPath);
     OsShell.openExternal(tempFile);
@@ -695,7 +726,7 @@ export function createFolder(name: string): string | null {
     const pane = activePane();
     const curPath = paneState(pane).path;
     if (isNonDirectoryPath(curPath)) {
-      return "Cannot create folders in this view.";
+      return t("actions.cannotCreateInView");
     }
     const created = FileSystem.createDir(curPath, name);
     batch(() => {
@@ -824,7 +855,11 @@ export function batchRenameEntries(renames: { entry: FileEntry; newName: string 
       }));
       bumpRefreshTick();
     });
-    showNotice(`Renamed ${pairs.length} ${pairs.length === 1 ? "item" : "items"}`);
+    showNotice(
+      pairs.length === 1
+        ? t("actions.renamedOne")
+        : t("actions.renamedMany", { count: pairs.length }),
+    );
     return null;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
@@ -865,7 +900,11 @@ export function copySelected(overridePaths?: string[]) {
   if (paths.length === 0) return;
   systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
   _clipboard.set({ mode: "copy", paths });
-  showNotice(paths.length === 1 ? "1 item copied" : `${paths.length} items copied`);
+  showNotice(
+    paths.length === 1
+      ? t("actions.copiedOne")
+      : t("actions.copiedMany", { count: paths.length }),
+  );
 }
 
 export function cutSelected(overridePaths?: string[]) {
@@ -873,7 +912,11 @@ export function cutSelected(overridePaths?: string[]) {
   if (paths.length === 0) return;
   systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
   _clipboard.set({ mode: "cut", paths });
-  showNotice(paths.length === 1 ? "1 item cut" : `${paths.length} items cut`);
+  showNotice(
+    paths.length === 1
+      ? t("actions.cutOne")
+      : t("actions.cutMany", { count: paths.length }),
+  );
 }
 
 export function resolveConflictPrompt(choice: ConflictChoice, applyAll = false) {
@@ -934,11 +977,11 @@ async function transferEntries(
     return { completed: [], processedCount: 0, cancelled: false, error: null };
   }
   if (_conflictPrompt()) {
-    showNotice("Finish the current conflict dialog first", true);
+    showNotice(t("actions.finishConflictFirst"), true);
     return { completed: [], processedCount: 0, cancelled: false, error: null };
   }
   if (_activeTransfer()) {
-    showNotice("A file transfer is already in progress", true);
+    showNotice(t("actions.transferInProgress"), true);
     return { completed: [], processedCount: 0, cancelled: false, error: null };
   }
 
@@ -1001,7 +1044,7 @@ async function transferEntries(
             totalConflicts,
           });
           if (res.choice === "cancel") {
-            showNotice("Transfer cancelled");
+            showNotice(t("actions.transferCancelled"));
             return { completed: [], processedCount: 0, cancelled: true, error: null };
           }
           policy = res.choice;
@@ -1066,7 +1109,7 @@ async function transferEntries(
   }
 
   if (!finalSnap) {
-    showNotice("Transfer cancelled");
+    showNotice(t("actions.transferCancelled"));
     return { completed: [], processedCount: 0, cancelled: true, error: null };
   }
 
@@ -1096,25 +1139,62 @@ async function transferEntries(
     });
   }
 
-  const verb = kind === "copy" ? "Copied" : "Moved";
   if (error) {
-    showNotice(`${verb} ${completed.length} of ${paths.length} items. ${error}`, true);
-  } else if (cancelled) {
     showNotice(
-      completed.length > 0
-        ? `${verb} ${completed.length} ${completed.length === 1 ? "item" : "items"} before cancelling`
-        : "Transfer cancelled",
+      kind === "copy"
+        ? t("actions.copiedPartialError", {
+            done: completed.length,
+            total: paths.length,
+            error,
+          })
+        : t("actions.movedPartialError", {
+            done: completed.length,
+            total: paths.length,
+            error,
+          }),
+      true,
     );
+  } else if (cancelled) {
+    if (completed.length === 0) {
+      showNotice(t("actions.transferCancelled"));
+    } else if (kind === "copy") {
+      showNotice(
+        completed.length === 1
+          ? t("actions.copiedBeforeCancelOne")
+          : t("actions.copiedBeforeCancelMany", { count: completed.length }),
+      );
+    } else {
+      showNotice(
+        completed.length === 1
+          ? t("actions.movedBeforeCancelOne")
+          : t("actions.movedBeforeCancelMany", { count: completed.length }),
+      );
+    }
   } else if (completed.length === 0 && skippedCount > 0) {
-    showNotice(`Skipped ${skippedCount} ${skippedCount === 1 ? "item" : "items"}`);
+    showNotice(
+      skippedCount === 1
+        ? t("actions.skippedOne")
+        : t("actions.skippedMany", { count: skippedCount }),
+    );
   } else if (completed.length > 0) {
     const details: string[] = [];
-    if (overwrittenCount > 0) details.push(`${overwrittenCount} replaced`);
-    if (skippedCount > 0) details.push(`${skippedCount} skipped`);
+    if (overwrittenCount > 0) details.push(t("actions.replacedDetail", { count: overwrittenCount }));
+    if (skippedCount > 0) details.push(t("actions.skippedDetail", { count: skippedCount }));
     const suffix = details.length > 0 ? ` (${details.join(", ")})` : "";
-    showNotice(
-      `${verb} ${completed.length} ${completed.length === 1 ? "item" : "items"} to ${folderTitleFromPath(dest)}${suffix}`,
-    );
+    const destName = folderTitleFromPath(dest);
+    if (kind === "copy") {
+      showNotice(
+        completed.length === 1
+          ? t("actions.copiedToOne", { dest: destName, suffix })
+          : t("actions.copiedToMany", { count: completed.length, dest: destName, suffix }),
+      );
+    } else {
+      showNotice(
+        completed.length === 1
+          ? t("actions.movedToOne", { dest: destName, suffix })
+          : t("actions.movedToMany", { count: completed.length, dest: destName, suffix }),
+      );
+    }
   }
 
   return { completed, processedCount, cancelled, error };
@@ -1209,12 +1289,14 @@ export async function pinDroppedFolders(uris: readonly string[]) {
 
   if (pinnedCount > 0) {
     showNotice(
-      `Pinned ${pinnedCount} ${pinnedCount === 1 ? "folder" : "folders"} to Favorites`,
+      pinnedCount === 1
+        ? t("actions.pinnedOne")
+        : t("actions.pinnedMany", { count: pinnedCount }),
     );
   } else if (alreadyPinned > 0) {
-    showNotice("Folder is already pinned to Favorites");
+    showNotice(t("actions.alreadyPinned"));
   } else if (skippedNonDir > 0) {
-    showNotice("Only folders can be pinned to Favorites", true);
+    showNotice(t("actions.onlyFoldersPinned"), true);
   }
 }
 
@@ -1226,23 +1308,21 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   const isSingle = targets.length === 1;
   const title = permanent
     ? isSingle
-      ? `Delete “${targets[0].name}” permanently?`
-      : `Delete ${targets.length} items permanently?`
+      ? t("actions.deletePermOneTitle", { name: targets[0].name })
+      : t("actions.deletePermManyTitle", { count: targets.length })
     : isSingle
-      ? `Move “${targets[0].name}” to Recycle Bin?`
-      : `Move ${targets.length} items to Recycle Bin?`;
+      ? t("actions.trashOneTitle", { name: targets[0].name })
+      : t("actions.trashManyTitle", { count: targets.length });
 
-  const description = permanent
-    ? "This permanently removes the selected items from disk and cannot be undone."
-    : "You can restore these items later from the Recycle Bin.";
+  const description = permanent ? t("actions.deletePermDesc") : t("actions.trashDesc");
 
-  const confirmLabel = permanent ? "Delete permanently" : "Move to Recycle Bin";
+  const confirmLabel = permanent ? t("common.deletePermanently") : t("common.moveToRecycleBin");
 
   const { action } = await AlertDialog.show({
     title,
     description,
     actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "cancel", label: t("common.cancel"), role: "cancel" },
       { id: "delete", label: confirmLabel, role: "destructive" },
     ],
   });
@@ -1261,8 +1341,12 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
     });
     showNotice(
       permanent
-        ? `${targets.length} ${targets.length === 1 ? "item" : "items"} permanently deleted`
-        : `${targets.length} ${targets.length === 1 ? "item" : "items"} moved to Recycle Bin`,
+        ? targets.length === 1
+          ? t("actions.deletedPermOne")
+          : t("actions.deletedPermMany", { count: targets.length })
+        : targets.length === 1
+          ? t("actions.trashedOne")
+          : t("actions.trashedMany", { count: targets.length }),
     );
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
@@ -1280,11 +1364,11 @@ export async function compressEntries(
   const targets = overridePaths ?? selectedPaths();
   if (targets.length === 0) return;
   if (_conflictPrompt()) {
-    showNotice("Finish the current conflict dialog first", true);
+    showNotice(t("actions.finishConflictFirst"), true);
     return;
   }
   if (_activeTransfer()) {
-    showNotice("Another file or archive operation is already in progress", true);
+    showNotice(t("actions.anotherOpInProgress"), true);
     return;
   }
 
@@ -1352,11 +1436,11 @@ export async function compressEntries(
   }
 
   if (!finalSnap || finalSnap.state === "cancelled") {
-    showNotice("Compression cancelled");
+    showNotice(t("actions.compressionCancelled"));
     return;
   }
   if (finalSnap.state === "error") {
-    showNotice(finalSnap.error ?? "Compression failed", true);
+    showNotice(finalSnap.error ?? t("actions.compressionFailed"), true);
     return;
   }
 
@@ -1367,7 +1451,11 @@ export async function compressEntries(
       selectOnly(outPath, p);
     }
   });
-  showNotice(outPath ? `Created “${folderTitleFromPath(outPath)}”` : `Created ${label} archive`);
+  showNotice(
+    outPath
+      ? t("actions.createdNamed", { name: folderTitleFromPath(outPath) })
+      : t("actions.createdArchive", { format: label }),
+  );
 }
 
 export async function compressToZip(overridePaths?: string[], pane?: PaneId) {
@@ -1382,11 +1470,11 @@ export async function extractArchiveEntry(
 ) {
   const p = pane ?? activePane();
   if (_conflictPrompt()) {
-    showNotice("Finish the current conflict dialog first", true);
+    showNotice(t("actions.finishConflictFirst"), true);
     return;
   }
   if (_activeTransfer()) {
-    showNotice("Another file or archive operation is already in progress", true);
+    showNotice(t("actions.anotherOpInProgress"), true);
     return;
   }
 
@@ -1395,7 +1483,7 @@ export async function extractArchiveEntry(
   const destDir =
     overrideDestDir ?? (isNonDirectoryPath(panePath) ? fallbackParent : panePath);
   if (!destDir) {
-    showNotice("Could not determine destination folder for extraction", true);
+    showNotice(t("actions.noExtractDest"), true);
     return;
   }
   let jobId = 0;
@@ -1452,11 +1540,11 @@ export async function extractArchiveEntry(
   }
 
   if (!finalSnap || finalSnap.state === "cancelled") {
-    showNotice("Extraction cancelled");
+    showNotice(t("actions.extractionCancelled"));
     return;
   }
   if (finalSnap.state === "error") {
-    showNotice(finalSnap.error ?? "Extraction failed", true);
+    showNotice(finalSnap.error ?? t("actions.extractionFailed"), true);
     return;
   }
 
@@ -1469,8 +1557,8 @@ export async function extractArchiveEntry(
   });
   showNotice(
     intoSubfolder && outDir
-      ? `Extracted to “${folderTitleFromPath(outDir)}”`
-      : `Extracted “${entry.name}” here`,
+      ? t("actions.extractedTo", { folder: folderTitleFromPath(outDir) })
+      : t("actions.extractedHere", { name: entry.name }),
   );
 }
 
@@ -1511,7 +1599,7 @@ export async function extractSelectedArchiveItems(
   const state = paneState(p);
   const selected = overridePaths ?? state.selectedPaths;
   if (selected.length === 0) {
-    showNotice("Select one or more items inside the archive to extract");
+    showNotice(t("actions.selectToExtract"));
     return;
   }
 
@@ -1528,14 +1616,14 @@ export async function extractSelectedArchiveItems(
 
   const destDir = targetDestDir ?? FileSystem.parentDir(archivePath) ?? "";
   if (!destDir || isNonDirectoryPath(destDir)) {
-    showNotice("Could not determine a destination folder", true);
+    showNotice(t("actions.noDestFolder"), true);
     return;
   }
 
   showNotice(
     innerTargets.length === 1
-      ? `Extracting “${folderTitleFromPath(innerTargets[0])}”…`
-      : `Extracting ${innerTargets.length} items…`,
+      ? t("actions.extractingOne", { name: folderTitleFromPath(innerTargets[0]) })
+      : t("actions.extractingMany", { count: innerTargets.length }),
   );
   beginBackgroundTask();
   let failed = false;
@@ -1548,8 +1636,14 @@ export async function extractSelectedArchiveItems(
     bumpRefreshTick();
     showNotice(
       extracted.length === 1
-        ? `Extracted “${folderTitleFromPath(extracted[0])}” to ${folderTitleFromPath(destDir)}`
-        : `Extracted ${extracted.length} items to ${folderTitleFromPath(destDir)}`,
+        ? t("actions.extractedNamedTo", {
+            name: folderTitleFromPath(extracted[0]),
+            dest: folderTitleFromPath(destDir),
+          })
+        : t("actions.extractedManyTo", {
+            count: extracted.length,
+            dest: folderTitleFromPath(destDir),
+          }),
     );
   } catch (err) {
     failed = true;
@@ -1590,7 +1684,7 @@ export function calculateCurrentFolderSizes(pane?: PaneId, force = false) {
   const p = pane ?? activePane();
   const dirs = paneVisibleEntries(p).filter((e) => e.isDir);
   if (dirs.length === 0) {
-    showNotice("No folders in this view");
+    showNotice(t("actions.noFoldersInView"));
     return;
   }
   calculateFolderSizes(dirs, { force, channel: p });

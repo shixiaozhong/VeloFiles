@@ -1,5 +1,6 @@
 import type { FileEntry, FileKind } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { t } from "./i18n";
 import type { IconName, IconTone } from "./ui";
 
 export type SortKey = "name" | "modified" | "kind" | "size";
@@ -45,25 +46,25 @@ export function formatDate(ms: number): string {
 }
 
 export function kindLabel(entry: FileEntry): string {
-  if (entry.isDir) return "Folder";
-  if (entry.extension) return `${entry.extension.toUpperCase()} File`;
+  if (entry.isDir) return t("kind.folder");
+  if (entry.extension) return t("kind.extFile", { ext: entry.extension.toUpperCase() });
   switch (entry.kind) {
     case "image":
-      return "Image";
+      return t("kind.image");
     case "code":
-      return "Source File";
+      return t("kind.code");
     case "document":
-      return "Document";
+      return t("kind.document");
     case "archive":
-      return "Archive";
+      return t("kind.archive");
     case "audio":
-      return "Audio";
+      return t("kind.audio");
     case "video":
-      return "Video";
+      return t("kind.video");
     case "executable":
-      return "Application";
+      return t("kind.executable");
     default:
-      return "File";
+      return t("kind.file");
   }
 }
 
@@ -305,8 +306,9 @@ export function sortEntries(
 }
 
 const NAME_BUCKET_ORDER = ["0–9", "A–H", "I–P", "Q–Z", "Other"] as const;
+type NameBucketId = (typeof NAME_BUCKET_ORDER)[number];
 
-function nameGroupBucket(name: string): (typeof NAME_BUCKET_ORDER)[number] {
+function nameGroupBucket(name: string): NameBucketId {
   const ch = name.trim().charAt(0).toUpperCase();
   if (!ch) return "Other";
   if (ch >= "0" && ch <= "9") return "0–9";
@@ -314,6 +316,10 @@ function nameGroupBucket(name: string): (typeof NAME_BUCKET_ORDER)[number] {
   if (ch >= "I" && ch <= "P") return "I–P";
   if (ch >= "Q" && ch <= "Z") return "Q–Z";
   return "Other";
+}
+
+function nameBucketLabel(id: NameBucketId): string {
+  return id === "Other" ? t("group.other") : id;
 }
 
 const MODIFIED_BUCKET_ORDER = [
@@ -327,8 +333,9 @@ const MODIFIED_BUCKET_ORDER = [
   "A long time ago",
   "Unspecified",
 ] as const;
+type ModifiedBucketId = (typeof MODIFIED_BUCKET_ORDER)[number];
 
-function modifiedGroupBucket(ms: number, nowMs: number): (typeof MODIFIED_BUCKET_ORDER)[number] {
+function modifiedGroupBucket(ms: number, nowMs: number): ModifiedBucketId {
   if (!ms || !Number.isFinite(ms)) return "Unspecified";
   const now = new Date(nowMs);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -348,6 +355,29 @@ function modifiedGroupBucket(ms: number, nowMs: number): (typeof MODIFIED_BUCKET
   return "A long time ago";
 }
 
+function modifiedBucketLabel(id: ModifiedBucketId): string {
+  switch (id) {
+    case "Today":
+      return t("group.today");
+    case "Yesterday":
+      return t("group.yesterday");
+    case "Earlier this week":
+      return t("group.earlierThisWeek");
+    case "Last week":
+      return t("group.lastWeek");
+    case "Earlier this month":
+      return t("group.earlierThisMonth");
+    case "Last month":
+      return t("group.lastMonth");
+    case "Earlier this year":
+      return t("group.earlierThisYear");
+    case "A long time ago":
+      return t("group.longTimeAgo");
+    case "Unspecified":
+      return t("group.unspecified");
+  }
+}
+
 const SIZE_BUCKET_ORDER = [
   "Unspecified",
   "Empty (0 B)",
@@ -357,11 +387,12 @@ const SIZE_BUCKET_ORDER = [
   "Large (128 MB – 1 GB)",
   "Huge (> 1 GB)",
 ] as const;
+type SizeBucketId = (typeof SIZE_BUCKET_ORDER)[number];
 
 function sizeGroupBucket(
   entry: FileEntry,
   folderSizeLookup?: (entry: FileEntry) => number | null,
-): (typeof SIZE_BUCKET_ORDER)[number] {
+): SizeBucketId {
   const bytes = entry.isDir ? (folderSizeLookup?.(entry) ?? null) : entry.size;
   if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return "Unspecified";
   if (bytes === 0) return "Empty (0 B)";
@@ -370,6 +401,25 @@ function sizeGroupBucket(
   if (bytes <= 128 * 1024 * 1024) return "Medium (1 MB – 128 MB)";
   if (bytes <= 1024 * 1024 * 1024) return "Large (128 MB – 1 GB)";
   return "Huge (> 1 GB)";
+}
+
+function sizeBucketLabel(id: SizeBucketId): string {
+  switch (id) {
+    case "Unspecified":
+      return t("group.unspecified");
+    case "Empty (0 B)":
+      return t("group.empty");
+    case "Tiny (0 – 16 KB)":
+      return t("group.tiny");
+    case "Small (16 KB – 1 MB)":
+      return t("group.small");
+    case "Medium (1 MB – 128 MB)":
+      return t("group.medium");
+    case "Large (128 MB – 1 GB)":
+      return t("group.large");
+    case "Huge (> 1 GB)":
+      return t("group.huge");
+  }
 }
 
 /** Groups pre-sorted entries into Windows Explorer-style sections while preserving order within each group. */
@@ -382,44 +432,45 @@ export function groupEntries(
   if (groupBy === "none" || entries.length === 0) return [];
 
   const buckets = new Map<string, FileEntry[]>();
-  const push = (label: string, entry: FileEntry) => {
-    const arr = buckets.get(label);
+  const push = (id: string, entry: FileEntry) => {
+    const arr = buckets.get(id);
     if (arr) arr.push(entry);
-    else buckets.set(label, [entry]);
+    else buckets.set(id, [entry]);
   };
 
   if (groupBy === "name") {
     for (const entry of entries) push(nameGroupBucket(entry.name), entry);
-    return NAME_BUCKET_ORDER.filter((label) => buckets.has(label)).map((label) => ({
-      id: `name:${label}`,
-      label,
-      items: buckets.get(label)!,
+    return NAME_BUCKET_ORDER.filter((id) => buckets.has(id)).map((id) => ({
+      id: `name:${id}`,
+      label: nameBucketLabel(id),
+      items: buckets.get(id)!,
     }));
   }
 
   if (groupBy === "modified") {
     for (const entry of entries) push(modifiedGroupBucket(entry.modifiedMs, nowMs), entry);
-    return MODIFIED_BUCKET_ORDER.filter((label) => buckets.has(label)).map((label) => ({
-      id: `modified:${label}`,
-      label,
-      items: buckets.get(label)!,
+    return MODIFIED_BUCKET_ORDER.filter((id) => buckets.has(id)).map((id) => ({
+      id: `modified:${id}`,
+      label: modifiedBucketLabel(id),
+      items: buckets.get(id)!,
     }));
   }
 
   if (groupBy === "size") {
     for (const entry of entries) push(sizeGroupBucket(entry, folderSizeLookup), entry);
-    return SIZE_BUCKET_ORDER.filter((label) => buckets.has(label)).map((label) => ({
-      id: `size:${label}`,
-      label,
-      items: buckets.get(label)!,
+    return SIZE_BUCKET_ORDER.filter((id) => buckets.has(id)).map((id) => ({
+      id: `size:${id}`,
+      label: sizeBucketLabel(id),
+      items: buckets.get(id)!,
     }));
   }
 
   // groupBy === "kind"
+  const folderLabel = t("kind.folder");
   for (const entry of entries) push(kindLabel(entry), entry);
   const labels = Array.from(buckets.keys()).sort((a, b) => {
-    if (a === "Folder" && b !== "Folder") return -1;
-    if (b === "Folder" && a !== "Folder") return 1;
+    if (a === folderLabel && b !== folderLabel) return -1;
+    if (b === folderLabel && a !== folderLabel) return 1;
     return a.localeCompare(b);
   });
   return labels.map((label) => ({

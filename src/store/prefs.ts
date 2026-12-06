@@ -4,6 +4,12 @@ import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { folderTitleFromPath, type GroupByKey, type SortDir, type SortKey } from "../format";
 import {
+  applyLanguagePreference,
+  isLanguagePreference,
+  t,
+  type LanguagePreference,
+} from "../i18n";
+import {
   buildExplorerTheme,
   isAccentColor,
   isThemePreference,
@@ -20,7 +26,7 @@ export type WindowBackdropPreference = "none" | "window" | "sidebar";
 export type DiskTreeMetric = "size" | "files";
 export type DiskTreeSort = "metric" | "oldest" | "newest";
 export type DiskTreeWorkerPreset = "miser" | "balanced" | "aggressive" | "max";
-export type { AccentColor, ThemePreference };
+export type { AccentColor, LanguagePreference, ThemePreference };
 
 export function resolveDiskTreeWorkers(preset: DiskTreeWorkerPreset, cpus: number): number {
   const c = Math.max(1, Math.floor(cpus));
@@ -109,6 +115,7 @@ interface SavedPrefs {
   detailsWidth?: number;
   theme?: ThemePreference;
   accentColor?: AccentColor;
+  language?: LanguagePreference;
   windowBackdrop?: WindowBackdropPreference;
   quickGrid?: FavoriteFolder[];
   favorites?: FavoriteFolder[];
@@ -154,6 +161,7 @@ const _sidebarWidth = signal(224);
 const _detailsWidth = signal(268);
 const _themePref = signal<ThemePreference>("system");
 const _accentColor = signal<AccentColor>("blue");
+const _languagePref = signal<LanguagePreference>("system");
 const _windowBackdrop = signal<WindowBackdropPreference>("window");
 const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
 const _customFavorites = signal<FavoriteFolder[]>([]);
@@ -263,7 +271,7 @@ function updateFolderLayoutEntry(
 export async function syncWindowsQuickAccessNow(): Promise<number> {
   if (_quickAccessSyncing()) return 0;
   _quickAccessSyncing.set(true);
-  _quickAccessSyncStatus.set("Syncing…");
+  _quickAccessSyncStatus.set(t("settings.quickAccess.syncing"));
   try {
     const items = await OsShell.windowsQuickAccess();
     const standardKeys = new Set(
@@ -286,14 +294,16 @@ export async function syncWindowsQuickAccessNow(): Promise<number> {
       _customFavorites.update((list) => [...list, ...toAdd]);
       persistPrefs();
       _quickAccessSyncStatus.set(
-        `Synced ${toAdd.length} new ${toAdd.length === 1 ? "folder" : "folders"}`,
+        toAdd.length === 1
+          ? t("settings.quickAccess.syncedOne")
+          : t("settings.quickAccess.syncedMany", { count: toAdd.length }),
       );
     } else {
-      _quickAccessSyncStatus.set("Up to date");
+      _quickAccessSyncStatus.set(t("settings.quickAccess.upToDate"));
     }
     return toAdd.length;
   } catch (err) {
-    _quickAccessSyncStatus.set(`Sync failed: ${String(err)}`);
+    _quickAccessSyncStatus.set(t("settings.quickAccess.syncFailed", { error: String(err) }));
     return 0;
   } finally {
     _quickAccessSyncing.set(false);
@@ -318,6 +328,7 @@ function persistPrefs() {
     detailsWidth: _detailsWidth(),
     theme: _themePref(),
     accentColor: _accentColor(),
+    language: _languagePref(),
     windowBackdrop: _windowBackdrop(),
     quickGrid: _quickGridItems(),
     favorites: _customFavorites(),
@@ -366,6 +377,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (isAccentColor(saved.accentColor)) {
         _accentColor.set(saved.accentColor);
+      }
+      if (isLanguagePreference(saved.language)) {
+        _languagePref.set(saved.language);
       }
       if (
         saved.windowBackdrop === "none" ||
@@ -494,6 +508,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
       applyAppearance(_themePref(), _accentColor());
     }
+    if (isLanguagePreference(saved.language)) {
+      applyLanguagePreference(saved.language);
+    }
   })
   .catch(() => {});
 
@@ -555,6 +572,7 @@ export const sidebarWidth = () => _sidebarWidth();
 export const detailsWidth = () => _detailsWidth();
 export const themePref = () => _themePref();
 export const accentColor = () => _accentColor();
+export const languagePref = () => _languagePref();
 export const windowBackdrop = () => _windowBackdrop();
 export const quickGridItems = () => _quickGridItems();
 export const customFavorites = () => _customFavorites();
@@ -723,6 +741,15 @@ export function setAccentColor(accent: AccentColor) {
   batch(() => {
     _accentColor.set(accent);
     applyAppearance(_themePref(), accent);
+  });
+  persistPrefs();
+}
+
+export function setLanguagePreference(pref: LanguagePreference) {
+  if (_languagePref() === pref) return;
+  batch(() => {
+    _languagePref.set(pref);
+    applyLanguagePreference(pref);
   });
   persistPrefs();
 }

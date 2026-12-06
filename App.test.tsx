@@ -2304,3 +2304,55 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("auto-detects Simplified Chinese system locale (zh-Hans-CN and zh-CN)", async () => {
+  const app = await open("./App.tsx", { ...DESKTOP, locale: "zh-Hans-CN" });
+  await app.waitFor("App.tsx");
+  expect(app.texts()).toContain("主页");
+  expect(app.texts()).toContain("此电脑");
+  expect(app.texts()).toContain("回收站");
+  expect(app.texts()).toContain("设置");
+  expect(app.texts()).toContain("修改日期");
+  expect(app.texts()).toContain("类型");
+  expect(app.texts()).toContain("大小");
+
+  await app.press("nsh.json");
+  await app.keyboard.press("alt+Enter");
+  await app.waitFor("id:properties-dialog");
+  expect(app.texts()).toContain("属性");
+  expect(app.texts()).toContain("系统属性");
+  expect(app.texts()).toContain("关闭");
+  await app.keyboard.press("Escape");
+});
+
+test("hot-switches display language live in Settings between English and Simplified Chinese", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitFor("App.tsx");
+  expect(app.texts()).toContain("This PC");
+  expect(app.texts()).toContain("Recycle Bin");
+
+  // Open Settings -> Appearance and switch to Simplified Chinese
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("id:language-selector");
+  expect(app.texts()).toContain("Language");
+
+  await app.press("id:lang-option-zh-CN");
+  await app.waitFor("此电脑");
+  expect(app.texts()).toContain("语言");
+  expect(app.texts()).toContain("外观");
+  expect(app.texts()).toContain("文件与文件夹");
+  expect(app.texts()).toContain("回收站");
+  expect(app.texts()).toContain("跟随系统");
+
+  // Switch back to English live
+  await app.press("id:lang-option-en");
+  await app.waitFor("This PC");
+  expect(app.texts()).toContain("Language");
+  expect(app.texts()).toContain("Appearance");
+  expect(app.texts()).toContain("Recycle Bin");
+
+  // Switch to System (which resolves to en-US in this headless test)
+  await app.press("id:lang-option-system");
+  await app.waitFor("This PC");
+});

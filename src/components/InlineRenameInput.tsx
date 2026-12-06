@@ -1,6 +1,7 @@
 import type { InputRef } from "nsh";
 import { cleanup, keymap } from "nsh";
 import type { FileEntry } from "explorer-fs";
+import { t } from "../i18n";
 import {
   cancelInlineRename,
   commitInlineRename,
@@ -94,7 +95,7 @@ export function InlineRenameInput(props: {
         submitBehavior="blurAndSubmit"
         scrollbar={false}
         returnKeyType="done"
-        accessibilityLabel={`Rename ${props.entry.name}`}
+        accessibilityLabel={t("fileList.renameEntry", { name: props.entry.name })}
         testID="inline-rename-input"
         class={inputClass}
       />

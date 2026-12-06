@@ -3,6 +3,7 @@ import { cleanup, effect, keymap, lifecycle, mount, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
+import { t } from "./src/i18n";
 import { AddressBar } from "./src/components/AddressBar";
 import { BatchRenameDialog } from "./src/components/BatchRenameDialog";
 import { CommandBar } from "./src/components/CommandBar";
@@ -369,7 +370,7 @@ function App() {
         class="flex-1 min-h-0"
         handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
         handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-        handleAccessibilityLabel="Resize sidebar"
+        handleAccessibilityLabel={t("app.resizeSidebar")}
       >
         <ResizablePanel
           fixed
@@ -409,7 +410,7 @@ function App() {
                               class="flex-1 min-h-0"
                               handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
                               handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-                              handleAccessibilityLabel="Resize pane"
+                              handleAccessibilityLabel={t("app.resizePane")}
                             >
                               <ResizablePanel minSize={260}>
                                 <FileListView pane="left" />
@@ -454,10 +455,10 @@ function App() {
                                       />
                                       <Text class="text-xs font-semibold text-foreground">
                                         {isSwap()
-                                          ? "Drop to swap panes"
+                                          ? t("app.dropSwapPanes")
                                           : side() === "left"
-                                            ? "Drop to split left"
-                                            : "Drop to split right"}
+                                            ? t("app.dropSplitLeft")
+                                            : t("app.dropSplitRight")}
                                       </Text>
                                     </View>
                                   </View>
@@ -552,22 +553,22 @@ function Root() {
       tooltip: "VeloFiles",
       onClick: () => showMainWindow(),
       menu: [
-        { label: "Open VeloFiles", onSelect: () => showMainWindow() },
+        { label: t("tray.openApp"), onSelect: () => showMainWindow() },
         hasLauncher && {
-          label: "Quick Launcher",
+          label: t("tray.quickLauncher"),
           shortcut: "alt+space",
           onSelect: () => openLauncher(),
         },
         { type: "separator" },
         {
-          label: "Settings…",
+          label: t("tray.settings"),
           onSelect: () => {
             showMainWindow();
             openSettings();
           },
         },
         { type: "separator" },
-        { label: "Quit VeloFiles", onSelect: () => requestAppQuit() },
+        { label: t("tray.quitApp"), onSelect: () => requestAppQuit() },
       ],
     });
   });
@@ -651,7 +652,7 @@ function Root() {
 
       <Window
         id="launcher"
-        title="VeloFiles Quick Launcher"
+        title={t("app.quickLauncherTitle")}
         open={desktopAvailable && quickSearchEnabled() && floatingLauncher() && launcherOpen()}
         kind="popup"
         frame="none"

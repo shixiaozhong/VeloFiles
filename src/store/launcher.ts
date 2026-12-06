@@ -5,6 +5,7 @@ import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { QuickSearch, type IndexStatus, type MruEntry } from "quick-search";
 import { folderTitleFromPath } from "../format";
+import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
 import { calculateCurrentFolderSizes } from "./actions";
@@ -266,8 +267,8 @@ export function cleanupQuickSearchTimers() {
 
 interface CommandDef {
   id: string;
-  title: string;
-  subtitle: string;
+  title: () => string;
+  subtitle: () => string;
   keywords: string;
   icon: IconName;
   when?: () => boolean;
@@ -277,165 +278,165 @@ interface CommandDef {
 const EXPLORER_COMMANDS: CommandDef[] = [
   {
     id: "cmd:new-tab",
-    title: "New Tab",
-    subtitle: "Open a new Home tab (Ctrl+T)",
-    keywords: "tab home new",
+    title: () => t("launcher.cmd.newTabTitle"),
+    subtitle: () => t("launcher.cmd.newTabSub"),
+    keywords: "tab home new 新建 标签页",
     icon: "plus",
     action: () => openNewTab(HOME_VIEW_PATH),
   },
   {
     id: "cmd:reopen-tab",
-    title: "Reopen Closed Tab",
-    subtitle: "Restore the most recently closed tab (Ctrl+Shift+T)",
-    keywords: "reopen closed tab undo restore",
+    title: () => t("launcher.cmd.reopenTabTitle"),
+    subtitle: () => t("launcher.cmd.reopenTabSub"),
+    keywords: "reopen closed tab undo restore 重新打开 标签页",
     icon: "rotate-ccw",
     when: () => canReopenClosedTab(),
     action: () => reopenClosedTab(),
   },
   {
     id: "cmd:open-trash",
-    title: "Open Recycle Bin",
-    subtitle: "Browse, restore, or permanently delete trashed items",
-    keywords: "recycle bin trash deleted restore",
+    title: () => t("launcher.cmd.trashTitle"),
+    subtitle: () => t("launcher.cmd.trashSub"),
+    keywords: "recycle bin trash deleted restore 回收站 还原",
     icon: "trash-2",
     action: () => openTrash(),
   },
   {
     id: "cmd:calc-folder-sizes",
-    title: "Calculate Folder Sizes",
-    subtitle: "Measure recursive byte sizes for folders in the current view",
-    keywords: "folder size calculate storage space details",
+    title: () => t("launcher.cmd.folderSizesTitle"),
+    subtitle: () => t("launcher.cmd.folderSizesSub"),
+    keywords: "folder size calculate storage space details 计算 文件夹 大小",
     icon: "calculator",
     when: () => !isVirtualView(currentPath()),
     action: () => calculateCurrentFolderSizes(undefined, true),
   },
   {
     id: "cmd:dual-pane",
-    title: "Toggle Dual Pane",
-    subtitle: "Split view side-by-side (Alt+Shift+P)",
-    keywords: "split dual pane",
+    title: () => t("launcher.cmd.dualPaneTitle"),
+    subtitle: () => t("launcher.cmd.dualPaneSub"),
+    keywords: "split dual pane 双栏 分屏",
     icon: "columns-2",
     action: () => toggleDualPane(),
   },
   {
     id: "cmd:details-pane",
-    title: "Toggle Details & Preview Pane",
-    subtitle: "Show or hide right inspector pane",
-    keywords: "preview details inspector right",
+    title: () => t("launcher.cmd.detailsPaneTitle"),
+    subtitle: () => t("launcher.cmd.detailsPaneSub"),
+    keywords: "preview details inspector right 详情 预览 窗格",
     icon: "panel-right",
     action: () => toggleDetailsPane(),
   },
   {
     id: "cmd:sidebar",
-    title: "Toggle Sidebar",
-    subtitle: "Show or hide left navigation sidebar",
-    keywords: "sidebar left nav",
+    title: () => t("launcher.cmd.sidebarTitle"),
+    subtitle: () => t("launcher.cmd.sidebarSub"),
+    keywords: "sidebar left nav 侧边栏",
     icon: "panel-left",
     action: () => toggleSidebar(),
   },
   {
     id: "cmd:hidden",
-    title: "Toggle Hidden Files",
-    subtitle: "Show or hide dotfiles and system items",
-    keywords: "hidden dotfiles visibility",
+    title: () => t("launcher.cmd.hiddenTitle"),
+    subtitle: () => t("launcher.cmd.hiddenSub"),
+    keywords: "hidden dotfiles visibility 隐藏 文件",
     icon: "eye",
     action: () => toggleShowHidden(),
   },
   {
     id: "cmd:view-details",
-    title: "View: Details",
-    subtitle: "Switch active file list to table layout",
-    keywords: "view list table details",
+    title: () => t("launcher.cmd.viewDetailsTitle"),
+    subtitle: () => t("launcher.cmd.viewDetailsSub"),
+    keywords: "view list table details 视图 详细信息",
     icon: "list",
     action: () => setViewMode("details"),
   },
   {
     id: "cmd:view-grid",
-    title: "View: Grid",
-    subtitle: "Switch active file list to thumbnail grid",
-    keywords: "view grid thumbnails icons",
+    title: () => t("launcher.cmd.viewGridTitle"),
+    subtitle: () => t("launcher.cmd.viewGridSub"),
+    keywords: "view grid thumbnails icons 视图 网格 缩略图",
     icon: "layout-grid",
     action: () => setViewMode("grid"),
   },
   {
     id: "cmd:view-columns",
-    title: "View: Columns",
-    subtitle: "Switch active file list to Miller columns",
-    keywords: "view columns miller",
+    title: () => t("launcher.cmd.viewColumnsTitle"),
+    subtitle: () => t("launcher.cmd.viewColumnsSub"),
+    keywords: "view columns miller 视图 分栏",
     icon: "columns-3",
     action: () => setViewMode("columns"),
   },
   {
     id: "cmd:theme-light",
-    title: "Theme: Light",
-    subtitle: "Switch appearance to Light preset",
-    keywords: "theme light appearance",
+    title: () => t("launcher.cmd.themeLightTitle"),
+    subtitle: () => t("launcher.cmd.themeLightSub"),
+    keywords: "theme light appearance 主题 浅色",
     icon: "sun",
     action: () => setThemePreference("light"),
   },
   {
     id: "cmd:theme-dark",
-    title: "Theme: Dark",
-    subtitle: "Switch appearance to Dark preset",
-    keywords: "theme dark appearance",
+    title: () => t("launcher.cmd.themeDarkTitle"),
+    subtitle: () => t("launcher.cmd.themeDarkSub"),
+    keywords: "theme dark appearance 主题 深色",
     icon: "moon",
     action: () => setThemePreference("dark"),
   },
   {
     id: "cmd:theme-darkgray",
-    title: "Theme: Dark Gray",
-    subtitle: "Switch appearance to neutral Dark Gray preset",
-    keywords: "theme dark gray neutral appearance",
+    title: () => t("launcher.cmd.themeDarkGrayTitle"),
+    subtitle: () => t("launcher.cmd.themeDarkGraySub"),
+    keywords: "theme dark gray neutral appearance 主题 深灰",
     icon: "contrast",
     action: () => setThemePreference("dark-gray"),
   },
   {
     id: "cmd:settings",
-    title: "Open Settings",
-    subtitle: "Configure icons, theme, Quick Search, and global hotkey",
-    keywords: "settings preferences config",
+    title: () => t("launcher.cmd.settingsTitle"),
+    subtitle: () => t("launcher.cmd.settingsSub"),
+    keywords: "settings preferences config 设置 偏好 语言",
     icon: "settings",
     action: () => openSettings(),
   },
   {
     id: "cmd:reindex",
-    title: "Rebuild Search Index",
-    subtitle: "Rescan NTFS MFT / user folders and Windows applications",
-    keywords: "rebuild refresh index mft ntfs scan",
+    title: () => t("launcher.cmd.reindexTitle"),
+    subtitle: () => t("launcher.cmd.reindexSub"),
+    keywords: "rebuild refresh index mft ntfs scan 重建 索引",
     icon: "refresh-cw",
     action: () => rebuildSearchIndex(),
   },
   {
     id: "cmd:refresh",
-    title: "Refresh Current Folder",
-    subtitle: "Reload files and mounted drives (F5)",
-    keywords: "refresh reload f5",
+    title: () => t("launcher.cmd.refreshTitle"),
+    subtitle: () => t("launcher.cmd.refreshSub"),
+    keywords: "refresh reload f5 刷新",
     icon: "refresh-cw",
     action: () => refresh(),
   },
   {
     id: "cmd:analyze-disk-space",
-    title: "Analyze Disk Space (DiskTree)",
-    subtitle: "Scan current folder storage usage with interactive Treemap",
-    keywords: "disk space analyzer wiztree disktree treemap storage size",
+    title: () => t("launcher.cmd.diskTreeTitle"),
+    subtitle: () => t("launcher.cmd.diskTreeSub"),
+    keywords: "disk space analyzer wiztree disktree treemap storage size 磁盘 空间 分析",
     icon: "chart-pie",
     when: () => diskTreeEnabled(),
     action: () => openDiskTree(),
   },
   {
     id: "cmd:install-service",
-    title: "Install Background Index Service (Full-Disk NTFS)",
-    subtitle: "One-time UAC setup for zero-UAC full-disk NTFS MFT search",
-    keywords: "install service ntfs mft full disk background daemon",
+    title: () => t("launcher.cmd.installServiceTitle"),
+    subtitle: () => t("launcher.cmd.installServiceSub"),
+    keywords: "install service ntfs mft full disk background daemon 安装 索引 服务",
     icon: "shield",
     when: () => !_indexStatus().serviceConnected && !_indexStatus().isElevated,
     action: () => installIndexService(),
   },
   {
     id: "cmd:uninstall-service",
-    title: "Uninstall Background Index Service",
-    subtitle: "Stop and remove NshIndexService from Windows Services",
-    keywords: "uninstall remove stop service ntfs",
+    title: () => t("launcher.cmd.uninstallServiceTitle"),
+    subtitle: () => t("launcher.cmd.uninstallServiceSub"),
+    keywords: "uninstall remove stop service ntfs 卸载 服务",
     icon: "trash-2",
     when: () => _indexStatus().serviceInstalled,
     action: () => uninstallIndexService(),
@@ -497,14 +498,15 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     const cmdQuery = trimmed.slice(1).trim();
     for (const cmd of EXPLORER_COMMANDS) {
       if (cmd.when && !cmd.when()) continue;
-      const sc = scoreSimpleText(`${cmd.title} ${cmd.keywords}`, cmdQuery);
+      const title = cmd.title();
+      const sc = scoreSimpleText(`${title} ${cmd.keywords}`, cmdQuery);
       if (sc < 0) continue;
       items.push({
         id: cmd.id,
         kind: "command",
-        title: cmd.title,
-        subtitle: cmd.subtitle,
-        badge: "Command",
+        title,
+        subtitle: cmd.subtitle(),
+        badge: t("launcher.badgeCommand"),
         icon: cmd.icon,
         score: sc + 200,
         run: () => {
@@ -532,12 +534,13 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
 
     if (exactColor) {
       const def = tagDef(exactColor);
+      const label = localizedTagLabel(def.id);
       tagHits.push({
         id: `tag-view:${exactColor}`,
         kind: "folder",
-        title: `Open ${def.label} Tag view`,
-        subtitle: `Show all items tagged ${def.label} in VeloFiles`,
-        badge: `${def.label} Tag`,
+        title: t("launcher.openTagView", { label }),
+        subtitle: t("launcher.openTagViewSub", { label }),
+        badge: t("tags.tagTitle", { label }),
         icon: "tag",
         score: 2000,
         run: () => {
@@ -559,7 +562,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
 
       const dotIdx = name.lastIndexOf(".");
       const ext = dotIdx > 0 ? name.slice(dotIdx + 1).toLowerCase() : "";
-      const tagBadge = rec.tags.map((c) => tagDef(c).label).join(" · ");
+      const tagBadge = rec.tags.map((c) => localizedTagLabel(tagDef(c).id)).join(" · ");
 
       tagHits.push({
         id: `tagged:${rec.path}`,
@@ -614,13 +617,13 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
       id: `calc:${calcValue}`,
       kind: "calc",
       title: `= ${calcValue}`,
-      subtitle: "Press Enter to copy result to clipboard",
-      badge: "Calculator",
+      subtitle: t("launcher.calcSubtitle"),
+      badge: t("launcher.badgeCalculator"),
       icon: "calculator",
       score: 100_000,
       run: () => {
         void Clipboard.writeText(calcValue);
-        showNotice(`Copied ${calcValue} to clipboard`);
+        showNotice(t("launcher.copiedCalc", { value: calcValue }));
         closeLauncher();
       },
     });
@@ -637,7 +640,13 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
       path: hit.path,
       parentDir: hit.parentDir,
       extension: hit.extension,
-      badge: isApp ? "App" : isFolder ? "Folder" : hit.extension ? hit.extension.toUpperCase() : "File",
+      badge: isApp
+        ? t("launcher.badgeApp")
+        : isFolder
+          ? t("launcher.badgeFolder")
+          : hit.extension
+            ? hit.extension.toUpperCase()
+            : t("launcher.badgeFile"),
       icon: isApp ? "app-window" : fileIconForExtension(hit.extension, isFolder),
       score: hit.score,
       run: (reveal = false) => {
@@ -680,14 +689,15 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     const seen = new Set(items.map((i) => i.path?.toLowerCase()));
     for (const fav of favs) {
       if (seen.has(fav.path.toLowerCase())) continue;
+      const favLabel = localizedQuickAccessLabel(fav.id, fav.label);
       if (trimmed.length === 0) {
         items.push({
           id: `fav:${fav.path}`,
           kind: "favorite",
-          title: fav.label,
+          title: favLabel,
           subtitle: fav.path,
           path: fav.path,
-          badge: "Favorite",
+          badge: t("launcher.badgeFavorite"),
           icon: "star",
           score: 180,
           run: () => {
@@ -698,15 +708,15 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
           },
         });
       } else {
-        const sc = scoreSimpleText(`${fav.label} ${fav.path}`, trimmed);
+        const sc = scoreSimpleText(`${favLabel} ${fav.label} ${fav.path}`, trimmed);
         if (sc >= 0) {
           items.push({
             id: `fav:${fav.path}`,
             kind: "favorite",
-            title: fav.label,
+            title: favLabel,
             subtitle: fav.path,
             path: fav.path,
-            badge: "Favorite",
+            badge: t("launcher.badgeFavorite"),
             icon: "star",
             score: sc + 160,
             run: () => {
@@ -724,14 +734,15 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     if (trimmed.length >= 2) {
       for (const cmd of EXPLORER_COMMANDS) {
         if (cmd.when && !cmd.when()) continue;
-        const sc = scoreSimpleText(`${cmd.title} ${cmd.keywords}`, trimmed);
+        const title = cmd.title();
+        const sc = scoreSimpleText(`${title} ${cmd.keywords}`, trimmed);
         if (sc >= 560) {
           items.push({
             id: cmd.id,
             kind: "command",
-            title: cmd.title,
-            subtitle: cmd.subtitle,
-            badge: "Command",
+            title,
+            subtitle: cmd.subtitle(),
+            badge: t("launcher.badgeCommand"),
             icon: cmd.icon,
             score: sc - 40,
             run: () => {
@@ -878,7 +889,7 @@ export function rebuildSearchIndex() {
 export function relaunchAsAdminForNtfs() {
   try {
     QuickSearch.relaunchAsAdmin();
-    showNotice("Elevated Admin instance launched — you can close this window.");
+    showNotice(t("launcher.relaunchAdmin"));
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err));
   }
@@ -887,7 +898,7 @@ export function relaunchAsAdminForNtfs() {
 export function installIndexService() {
   try {
     QuickSearch.installService();
-    showNotice("Installing background index service… connecting shortly.");
+    showNotice(t("launcher.installingService"));
     stopStatusPoller();
     let ticks = 0;
     statusPollTimer = setInterval(() => {
@@ -897,7 +908,7 @@ export function installIndexService() {
       if (next.serviceConnected && next.state === "ready") {
         _indexVersion.update((v) => v + 1);
         showNotice(
-          `Connected to NTFS Index Service (${next.indexedFiles.toLocaleString()} files live).`,
+          t("launcher.connectedService", { count: next.indexedFiles.toLocaleString() }),
         );
         stopStatusPoller();
       } else if (next.serviceConnected) {
@@ -914,7 +925,7 @@ export function installIndexService() {
 export function uninstallIndexService() {
   try {
     QuickSearch.uninstallService();
-    showNotice("Uninstalling background index service…");
+    showNotice(t("launcher.uninstallingService"));
     stopStatusPoller();
     let ticks = 0;
     statusPollTimer = setInterval(() => {
@@ -924,7 +935,7 @@ export function uninstallIndexService() {
       if (!next.serviceConnected && !next.serviceInstalled) {
         QuickSearch.startIndex([]);
         pollIndexUntilReady();
-        showNotice("Background index service removed.");
+        showNotice(t("launcher.removedService"));
         return;
       }
       if (ticks >= 25) {

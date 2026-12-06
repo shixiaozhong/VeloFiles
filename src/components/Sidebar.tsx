@@ -4,6 +4,7 @@ import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
+import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import {
   activeDialog,
   currentPath,
@@ -111,7 +112,7 @@ function SectionHeader(props: {
 }) {
   return (
     <BaseButton
-      accessibilityLabel={`${props.title} section`}
+      accessibilityLabel={t("sidebar.section", { title: props.title })}
       onPress={props.onToggle}
       class={`h-7 flex-1 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
     >
@@ -547,7 +548,7 @@ export function Sidebar() {
       if (loaded === undefined) {
         out.push({
           id: `${path}${LOADING_SUFFIX}`,
-          label: "Loading…",
+          label: t("common.loading"),
           depth: depth + 1,
           parentId: path,
           folder: false,
@@ -561,7 +562,7 @@ export function Sidebar() {
     };
 
     const home = FileSystem.homeDir();
-    const homeName = home.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Home";
+    const homeName = home.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || t("common.home");
     visit(home, homeName, 0, null);
     for (const d of drives()) {
       visit(d.path, d.label, 0, null);
@@ -644,7 +645,7 @@ export function Sidebar() {
         {/* Arke-style Home pill button */}
         <BaseButton
           selected={isHomeView(currentPath())}
-          accessibilityLabel="Home"
+          accessibilityLabel={t("common.home")}
           onPress={() => navigate(HOME_VIEW_PATH)}
           class={`h-9 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring ${MOTION_CLASSES.hoverWash}`}
         >
@@ -660,7 +661,7 @@ export function Sidebar() {
                 : "text-sidebar-foreground"
             }`}
           >
-            Home
+            {t("common.home")}
           </Text>
         </BaseButton>
 
@@ -677,7 +678,7 @@ export function Sidebar() {
               when={gridRows().length > 0}
               else={
                 <View class="h-12 items-center justify-center rounded-(--radius) border border-dashed border-primary/50">
-                  <Text class="text-xs text-muted-foreground">Drop to pin as icon</Text>
+                  <Text class="text-xs text-muted-foreground">{t("sidebar.dropPinIcon")}</Text>
                 </View>
               }
             >
@@ -720,7 +721,7 @@ export function Sidebar() {
                               trigger={
                                 <BaseButton
                                   selected={active()}
-                                  accessibilityLabel={cell().item.label}
+                                  accessibilityLabel={localizedQuickAccessLabel(cell().item.id, cell().item.label)}
                                   onPress={() => {
                                     focusedShortcutPath.set(cell().item.path);
                                     setKeyboardZone("sidebar-grid");
@@ -742,24 +743,24 @@ export function Sidebar() {
                                     tone={quickTone(cell().item.id)}
                                   />
                                   <Text class="truncate text-xs text-sidebar-foreground">
-                                    {cell().item.label}
+                                    {localizedQuickAccessLabel(cell().item.id, cell().item.label)}
                                   </Text>
                                 </BaseButton>
                               }
                             >
                               <MenuItem
-                                label="Open"
+                                label={t("common.open")}
                                 icon="folder"
                                 onSelect={() => navigate(cell().item.path)}
                               />
                               <MenuItem
-                                label="Open in new tab"
+                                label={t("common.openInNewTab")}
                                 icon="plus"
                                 onSelect={() => openNewTab(cell().item.path)}
                               />
                               <MenuSeparator />
                               <MenuItem
-                                label="Move to Favorites list"
+                                label={t("sidebar.moveToFavorites")}
                                 icon="pin"
                                 onSelect={() =>
                                   moveSidebarShortcut(
@@ -809,7 +810,7 @@ export function Sidebar() {
               else={
                 <View class="flex-row items-center">
                   <SectionHeader
-                    title="Favorites"
+                    title={t("common.favorites")}
                     expanded={favoritesOpen()}
                     onToggle={() => favoritesOpen.update((v) => !v)}
                   />
@@ -818,7 +819,7 @@ export function Sidebar() {
             >
               <View class="h-7 flex-row items-center gap-1 px-1">
                 <BaseButton
-                  accessibilityLabel="Toggle Favorites and Tags section"
+                  accessibilityLabel={t("sidebar.toggleFavTags")}
                   onPress={() => favoritesOpen.update((v) => !v)}
                   class={`size-5 items-center justify-center rounded-sm hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
                 >
@@ -831,7 +832,7 @@ export function Sidebar() {
                 <View class="flex-1 flex-row items-center gap-0.5 rounded-(--radius) bg-muted/50 p-0.5">
                   <BaseButton
                     selected={activeFavTab() === "favorites"}
-                    accessibilityLabel="Favorites tab"
+                    accessibilityLabel={t("sidebar.favoritesTab")}
                     onPress={() => {
                       favTab.set("favorites");
                       favoritesOpen.set(true);
@@ -849,12 +850,12 @@ export function Sidebar() {
                           : "font-medium text-muted-foreground"
                       }`}
                     >
-                      Favorites
+                      {t("common.favorites")}
                     </Text>
                   </BaseButton>
                   <BaseButton
                     selected={activeFavTab() === "tags"}
-                    accessibilityLabel="Tags tab"
+                    accessibilityLabel={t("sidebar.tagsTab")}
                     onPress={() => {
                       favTab.set("tags");
                       favoritesOpen.set(true);
@@ -872,7 +873,7 @@ export function Sidebar() {
                           : "font-medium text-muted-foreground"
                       }`}
                     >
-                      Tags
+                      {t("common.tags")}
                     </Text>
                     <If when={totalTaggedCount() > 0}>
                       <Text class="text-[10px] text-muted-foreground tabular-nums">
@@ -894,12 +895,12 @@ export function Sidebar() {
                         when={dragState() !== null || extDropFavorites()}
                         else={
                           <View class="h-7 flex-row items-center px-2">
-                            <Text class="text-xs text-muted-foreground">No pinned folders yet</Text>
+                            <Text class="text-xs text-muted-foreground">{t("sidebar.noPinnedFolders")}</Text>
                           </View>
                         }
                       >
                         <View class="h-9 items-center justify-center rounded-(--radius) border border-dashed border-primary/50 mt-0.5">
-                          <Text class="text-xs text-muted-foreground">Drop here for Favorites</Text>
+                          <Text class="text-xs text-muted-foreground">{t("sidebar.dropForFavorites")}</Text>
                         </View>
                       </If>
                     }
@@ -944,7 +945,9 @@ export function Sidebar() {
                             trigger={
                               <BaseButton
                                 selected={active()}
-                                accessibilityLabel={`Favorite ${entry().item.label}`}
+                                accessibilityLabel={t("sidebar.favoriteItem", {
+                                  label: localizedQuickAccessLabel(entry().item.id, entry().item.label),
+                                })}
                                 onPress={() => {
                                   focusedShortcutPath.set(entry().item.path);
                                   setKeyboardZone("sidebar-favorites");
@@ -966,24 +969,24 @@ export function Sidebar() {
                                   tone={quickTone(entry().item.id)}
                                 />
                                 <Text class="flex-1 truncate text-xs text-sidebar-foreground">
-                                  {entry().item.label}
+                                  {localizedQuickAccessLabel(entry().item.id, entry().item.label)}
                                 </Text>
                                 <Icon name="pin" size={11} tone="muted" />
                               </BaseButton>
                             }
                           >
                             <MenuItem
-                              label="Open"
+                              label={t("common.open")}
                               icon="folder"
                               onSelect={() => navigate(entry().item.path)}
                             />
                             <MenuItem
-                              label="Open in new tab"
+                              label={t("common.openInNewTab")}
                               icon="plus"
                               onSelect={() => openNewTab(entry().item.path)}
                             />
                             <MenuItem
-                              label="Move to Icon Grid"
+                              label={t("sidebar.moveToIconGrid")}
                               icon="layout-grid"
                               onSelect={() =>
                                 moveSidebarShortcut(
@@ -996,7 +999,7 @@ export function Sidebar() {
                             />
                             <MenuSeparator />
                             <MenuItem
-                              label="Unpin from Favorites"
+                              label={t("commandBar.unpinFromFavorites")}
                               icon="pin-off"
                               onSelect={() => removeFavorite(entry().item.path)}
                             />
@@ -1018,7 +1021,7 @@ export function Sidebar() {
                       return (
                         <BaseButton
                           selected={active()}
-                          accessibilityLabel={`Tag ${tag().label}`}
+                          accessibilityLabel={t("sidebar.tagItem", { label: localizedTagLabel(tag().id) })}
                           onPress={() => navigate(viewPath())}
                           class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
                             active()
@@ -1031,7 +1034,7 @@ export function Sidebar() {
                             class="size-2.5 shrink-0 rounded-full"
                           />
                           <Text class="flex-1 truncate text-xs text-sidebar-foreground">
-                            {tag().label}
+                            {localizedTagLabel(tag().id)}
                           </Text>
                           <If when={count() > 0}>
                             <Text class="text-xs text-muted-foreground tabular-nums">
@@ -1053,7 +1056,7 @@ export function Sidebar() {
         <View class="flex-1 gap-0.5">
           <View class="flex-row items-center">
             <SectionHeader
-              title="This PC"
+              title={t("common.thisPc")}
               expanded={drivesOpen()}
               onToggle={() => drivesOpen.update((v) => !v)}
             />
@@ -1129,8 +1132,8 @@ export function Sidebar() {
                                 <BaseButton
                                   accessibilityLabel={
                                     isExpanded()
-                                      ? `Collapse ${row().label}`
-                                      : `Expand ${row().label}`
+                                      ? t("sidebar.collapseNamed", { label: row().label })
+                                      : t("sidebar.expandNamed", { label: row().label })
                                   }
                                   onPress={() => toggleExpand(row().id)}
                                   class="size-4 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline-none"
@@ -1178,25 +1181,25 @@ export function Sidebar() {
                         }
                       >
                         <MenuItem
-                          label="Open"
+                          label={t("common.open")}
                           icon="folder"
                           onSelect={() => navigate(row().id)}
                         />
                         <MenuItem
-                          label="Open in new tab"
+                          label={t("common.openInNewTab")}
                           icon="plus"
                           onSelect={() => openNewTab(row().id)}
                         />
                         <If when={diskTreeEnabled()}>
                           <MenuItem
-                            label="Analyze space (DiskTree)"
+                            label={t("commandBar.analyzeSpaceTooltip")}
                             icon="chart-pie"
                             onSelect={() => openDiskTree(row().id)}
                           />
                         </If>
                         <If when={row().folder}>
                           <MenuItem
-                            label={isExpanded() ? "Collapse" : "Expand"}
+                            label={isExpanded() ? t("sidebar.collapse") : t("sidebar.expand")}
                             icon={isExpanded() ? "chevron-down" : "chevron-right"}
                             onSelect={() => toggleExpand(row().id)}
                           />
@@ -1215,7 +1218,7 @@ export function Sidebar() {
               trigger={
                 <BaseButton
                   selected={isTrashView(currentPath())}
-                  accessibilityLabel="Recycle Bin"
+                  accessibilityLabel={t("common.recycleBin")}
                   onPress={openTrash}
                   class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-2 focus-visible:outline-sidebar-ring ${
                     isTrashView(currentPath())
@@ -1235,14 +1238,14 @@ export function Sidebar() {
                         : "text-sidebar-foreground"
                     }`}
                   >
-                    Recycle Bin
+                    {t("common.recycleBin")}
                   </Text>
                 </BaseButton>
               }
             >
-              <MenuItem label="Open" icon="trash-2" onSelect={openTrash} />
+              <MenuItem label={t("common.open")} icon="trash-2" onSelect={openTrash} />
               <MenuItem
-                label="Open in new tab"
+                label={t("common.openInNewTab")}
                 icon="plus"
                 onSelect={() => openNewTab(TRASH_VIEW_PATH)}
               />
@@ -1266,7 +1269,7 @@ export function Sidebar() {
                 tone={quickTone(drag().item.id)}
               />
               <Text class="text-xs font-medium text-popover-foreground">
-                {drag().item.label}
+                {localizedQuickAccessLabel(drag().item.id, drag().item.label)}
               </Text>
             </View>
           </Overlay>
@@ -1277,7 +1280,7 @@ export function Sidebar() {
       <View class="border-t border-sidebar-border p-1.5">
         <BaseButton
           selected={isSettingsView(currentPath())}
-          accessibilityLabel="Settings"
+          accessibilityLabel={t("common.settings")}
           onPress={openSettings}
           class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-2 focus-visible:outline-sidebar-ring ${
             isSettingsView(currentPath())
@@ -1297,7 +1300,7 @@ export function Sidebar() {
                 : "text-muted-foreground"
             }`}
           >
-            Settings
+            {t("common.settings")}
           </Text>
         </BaseButton>
       </View>

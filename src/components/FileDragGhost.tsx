@@ -1,4 +1,5 @@
 import { Overlay, Text, View } from "nsh";
+import { t } from "../i18n";
 import {
   activeFileDrag,
   activePaneDrag,
@@ -20,14 +21,14 @@ export function FileDragGhost() {
           const label = () =>
             drag().paths.length === 1
               ? drag().primaryName
-              : `${drag().paths.length} items`;
+              : t("statusBar.countMany", { count: drag().paths.length });
           const actionBadge = () => {
             const target = hoveredDropTarget();
             if (!target) return null;
-            if (fromArchive()) return `Extract to ${target.label}`;
+            if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
             return drag().mode === "copy"
-              ? `Copy to ${target.label}`
-              : `Move to ${target.label}`;
+              ? t("dragGhost.copyTo", { label: target.label })
+              : t("dragGhost.moveTo", { label: target.label });
           };
 
           return (
@@ -66,7 +67,7 @@ export function FileDragGhost() {
           const actionBadge = () => {
             const target = hoveredTabDropTarget();
             if (!target) return null;
-            if (target.kind === "tab") return `Split with ${target.label}`;
+            if (target.kind === "tab") return t("dragGhost.splitWith", { label: target.label });
             return target.label;
           };
 

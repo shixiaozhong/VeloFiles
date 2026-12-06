@@ -3,6 +3,7 @@ import type { ViewRef } from "nsh";
 import { signal } from "nsh";
 import { FileSystem, type TransferKind } from "explorer-fs";
 import { isArchiveView } from "../archivePath";
+import { t } from "../i18n";
 import { dropEntriesToFolder } from "./actions";
 import {
   activeTabId,
@@ -340,7 +341,7 @@ function hitTestTabDrop(
       kind: "workspace",
       targetTabId: curTabId,
       side,
-      label: side === "left" ? "Split left" : "Split right",
+      label: side === "left" ? t("dragGhost.splitLeft") : t("dragGhost.splitRight"),
     };
   }
 
@@ -509,13 +510,13 @@ function hitTestPaneDrop(
       ? Math.max(ws.y - 48, 60)
       : 60;
   if (y <= tabBarBottom) {
-    return { kind: "tabbar", label: "Detach to new tab" };
+    return { kind: "tabbar", label: t("dragGhost.detachToNewTab") };
   }
 
   if (ws && x >= ws.x && x <= ws.x + ws.w && y >= ws.y && y <= ws.y + ws.h) {
     const overSide: PaneId = x < ws.x + ws.w / 2 ? "left" : "right";
     if (overSide !== drag.sourcePane) {
-      return { kind: "swap", label: "Swap panes" };
+      return { kind: "swap", label: t("dragGhost.swapPanes") };
     }
   }
 
