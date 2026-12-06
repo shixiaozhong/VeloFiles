@@ -142,6 +142,16 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
 
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
+  // General opens by default with Language & startup/tray controls
+  await app.waitFor("id:language-selector");
+  await app.waitFor("id:startup-settings-group");
+  await app.waitFor("Restore tabs on startup");
+  await app.waitFor("Keep running in background after closing window");
+  await app.waitFor("Show icon in notification area");
+  await app.waitFor("id:default-open-location-trigger");
+
+  // Switch to Appearance for theme, accent, window material, and file icons
+  await app.press("id:settings-nav-appearance");
   await app.waitFor("File icons");
   await app.press("label:Lucide");
   await app.press("label:Windows System (Default)");
@@ -154,6 +164,14 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.press("label:Mica window material");
   await app.press("label:Light theme");
   await app.press("label:Blue accent");
+
+  // Open dedicated About section and verify software metadata & copy action
+  await app.press("id:settings-nav-about");
+  await app.waitFor("id:about-hero-card");
+  await app.waitFor("io.github.shixiaozhong.velofiles");
+  await app.waitFor("explorer-fs");
+  await app.press("id:about-copy-info-btn");
+  await app.waitFor("Copied");
 
   // Search across categories via "Find a setting"
   await app.type("id:settings-search-input", "hidden");
@@ -246,16 +264,20 @@ test("toggles Quick Launcher add-on, floating window, and tray settings in Setti
 
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
-  await app.press("label:Quick Launcher settings");
+  // Background & tray settings live under General (default section)
+  await app.waitFor("Keep running in background after closing window");
+  await app.press("label:Keep running in background after closing window");
+  await app.press("label:Keep running in background after closing window");
+  await app.press("label:Show icon in notification area");
+  await app.press("label:Show icon in notification area");
+
+  await app.press("id:settings-nav-launcher");
   await app.waitFor("Quick Launcher & Search");
   await app.waitFor("Floating launcher window");
-  await app.waitFor("Minimize to system tray");
 
-  // Toggle floating window & tray switches cleanly
+  // Toggle floating window switch cleanly
   await app.press("label:Use floating launcher window");
   await app.press("label:Use floating launcher window");
-  await app.press("label:Minimize to system tray on close");
-  await app.press("label:Minimize to system tray on close");
 
   await app.press("label:Enable Quick Launcher and Search");
   await app.press("label:Close Settings tab");
@@ -264,7 +286,7 @@ test("toggles Quick Launcher add-on, floating window, and tray settings in Setti
 
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
-  await app.press("label:Quick Launcher settings");
+  await app.press("id:settings-nav-launcher");
   await app.press("label:Enable Quick Launcher and Search");
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
@@ -510,7 +532,7 @@ test("assigns colored file tags, filters via Sidebar Tags view, and searches tag
   // Toggling Colored file tags off in Settings hides the Tags tab cleanly
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
-  await app.press("label:Files and folders settings");
+  await app.press("id:settings-nav-files");
   await app.waitFor("Colored file tags");
   await app.press("label:Enable colored file tags");
   await app.waitFor("label:Tags tab", { state: "gone" });
@@ -2480,6 +2502,7 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   // Open Settings -> Appearance -> Font & size card
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-appearance");
   await app.waitFor("id:font-family-selector");
   await app.waitFor("id:font-size-selector");
 

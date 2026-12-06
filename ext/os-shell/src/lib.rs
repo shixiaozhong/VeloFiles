@@ -4,6 +4,7 @@
 //! native Windows shell file icons, and launching files with default system apps.
 
 mod context_menu;
+mod default_handler;
 mod drives;
 mod fonts;
 mod icons;
@@ -17,6 +18,7 @@ mod trash;
 use nsh_core::prelude::*;
 
 pub use context_menu::ShellMenuResult;
+pub use default_handler::ShellIntegrationStatus;
 pub use drives::DriveInfo;
 pub use icons::{SystemIconRequest, SystemIconResult};
 pub use quick_access::PinnedFolder;
@@ -202,6 +204,21 @@ impl OsShell {
         {
             Vec::new()
         }
+    }
+
+    /// Queries whether VeloFiles is registered in HKCU as the default folder handler / Win+E handler.
+    pub fn shell_integration_status() -> ShellIntegrationStatus {
+        default_handler::status()
+    }
+
+    /// Registers or unregisters VeloFiles in HKCU as the per-user default folder handler (zero UAC).
+    pub fn set_default_folder_handler(enabled: bool) -> Result<bool, String> {
+        default_handler::set_default_folder_handler(enabled)
+    }
+
+    /// Registers or unregisters VeloFiles in HKCU for Win+E and File Explorer icon launches (zero UAC).
+    pub fn set_win_e_handler(enabled: bool) -> Result<bool, String> {
+        default_handler::set_win_e_handler(enabled)
     }
 }
 

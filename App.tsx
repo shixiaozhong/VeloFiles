@@ -102,6 +102,7 @@ import {
   setSearchScope,
   setSidebarWidth,
   settingsOpen,
+  showTrayIcon,
   sidebarOpen,
   sidebarWidth,
   stepQuickLook,
@@ -127,6 +128,33 @@ function resolveLaunchTarget(rawArg: string, cwd: string): string {
   if (/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed)) return trimmed;
   if (!cwd) return trimmed;
   return `${cwd.replace(/[\\/]+$/, "")}\\${trimmed}`;
+}
+
+function extractLaunchTarget(args: readonly string[], cwd: string): string {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]?.trim() ?? "";
+    if (!arg) continue;
+    // Handle Explorer-style `/select,"C:\path\file.txt"` or `/select C:\path\file.txt`.
+    const lower = arg.toLowerCase();
+    if (lower.startsWith("/select,")) {
+      const rest = arg.slice("/select,".length);
+      const resolved = resolveLaunchTarget(rest, cwd);
+      if (resolved) return resolved;
+      continue;
+    }
+    if (lower === "/select") {
+      const next = args[i + 1];
+      if (next) {
+        const resolved = resolveLaunchTarget(next, cwd);
+        if (resolved) return resolved;
+      }
+      continue;
+    }
+    if (arg.startsWith("-") || arg.startsWith("/")) continue;
+    const resolved = resolveLaunchTarget(arg, cwd);
+    if (resolved) return resolved;
+  }
+  return "";
 }
 
 /** Active only while browsing a real folder; auto-unbinds when dialogs, Settings, Home, or Quick Look open. */
@@ -549,12 +577,13 @@ function Root() {
     syncQuickSearchLifecycle();
   });
 
-  // Sync quit mode and system tray icon with "Minimize to system tray" preference.
+  // Sync quit mode and system tray icon independently with background & tray preferences.
   effect(() => {
     const stayInTray = minimizeToTray();
+    const trayVisible = showTrayIcon();
     const hasLauncher = quickSearchEnabled();
     Application.setQuitMode(stayInTray ? "explicit" : "platform");
-    if (!stayInTray) {
+    if (!trayVisible) {
       Tray.set(null);
       return;
     }
@@ -587,11 +616,13 @@ function Root() {
   });
 
   const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
+    const wasVisible = Window.get("main")?.state()?.visible ?? true;
     showMainWindow();
-    const rawTarget = args.find((arg) => arg.trim().length > 0 && !arg.startsWith("-"));
-    if (!rawTarget) return;
-    const candidate = resolveLaunchTarget(rawTarget, cwd);
-    if (!candidate) return;
+    const candidate = extractLaunchTarget(args, cwd);
+    if (!candidate) {
+      if (wasVisible) openNewTab();
+      return;
+    }
     void FileSystem.inspectProperties(candidate)
       .then((info) => {
         if (info.isDir) {

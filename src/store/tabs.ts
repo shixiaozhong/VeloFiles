@@ -24,6 +24,7 @@ import {
 } from "../archivePath";
 import { folderSizeFor, folderSizesVersion, invalidateFolderSizesForDir } from "./folderSizes";
 import {
+  defaultOpenLocation,
   diskTreeEnabled,
   gridSizeForPath,
   groupByForPath,
@@ -39,6 +40,7 @@ import {
   sortDirForPath,
   sortKeyForPath,
   viewModeForPath,
+  type DefaultOpenLocation,
   type GridIconSize,
   type GroupByKey,
   type ViewMode,
@@ -1154,8 +1156,15 @@ export function openTrash() {
   navigate(TRASH_VIEW_PATH);
 }
 
+export function resolveDefaultOpenPath(loc: DefaultOpenLocation = defaultOpenLocation()): string {
+  if (loc === "home") return HOME_VIEW_PATH;
+  if (loc === "user") return FileSystem.homeDir();
+  const match = FileSystem.quickAccess().find((item) => item.id === loc);
+  return match?.path || HOME_VIEW_PATH;
+}
+
 export function openNewTab(path?: string) {
-  const tab = makeTab(path ?? HOME_VIEW_PATH);
+  const tab = makeTab(path ?? resolveDefaultOpenPath());
   batch(() => {
     _tabs.update((list) => [...list, tab]);
     _activeTabId.set(tab.id);

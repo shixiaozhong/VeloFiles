@@ -1,9 +1,12 @@
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
 import type { JSX } from "nsh";
-import { colorScheme, computed, Image, List, Scroll, signal, View } from "nsh";
+import { cleanup, Clipboard, colorScheme, computed, Image, List, platform, Scroll, signal, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
+import { OsShell } from "os-shell";
+import appIcon from "../../assets/icon.png";
+import nshManifest from "../../nsh.json";
 import { localizedAccentLabel, t, type LanguagePreference } from "../i18n";
 import {
   accentColor,
@@ -12,6 +15,7 @@ import {
   clearPinnedShellVerbs,
   closeAllDiskTreeTabs,
   DEFAULT_FONT_SIZE,
+  defaultOpenLocation,
   diskTreeApparentSize,
   diskTreeDepth,
   diskTreeEnabled,
@@ -48,6 +52,7 @@ import {
   restoreTabsOnStartup,
   setAccentColor,
   setAutoCalculateFolderSizes,
+  setDefaultOpenLocation,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
   setDiskTreeEnabled,
@@ -66,9 +71,11 @@ import {
   setMinimizeToTray,
   setQuickSearchEnabled,
   setRestoreTabsOnStartup,
+  setShowTrayIcon,
   setThemePreference,
   setWindowBackdrop,
   showHidden,
+  showTrayIcon,
   syncWindowsQuickAccessNow,
   systemFonts,
   systemFontsLoading,
@@ -77,6 +84,7 @@ import {
   toggleShowHidden,
   uninstallIndexService,
   windowBackdrop,
+  type DefaultOpenLocation,
   type DiskTreeMetric,
   type DiskTreeSort,
   type DiskTreeWorkerPreset,
@@ -92,6 +100,8 @@ import {
   Icon,
   IconButton,
   Input,
+  Menu,
+  MenuItem,
   MOTION_CLASSES,
   quoteFontFamily,
   Separator,
@@ -99,17 +109,52 @@ import {
   type IconName,
 } from "../ui";
 
-type SettingsSectionId = "appearance" | "files" | "launcher" | "disktree" | "shortcuts";
+type SettingsSectionId =
+  | "general"
+  | "appearance"
+  | "files"
+  | "launcher"
+  | "disktree"
+  | "shortcuts"
+  | "about";
+
+const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
 
 const DISK_TREE_KEYWORDS =
   "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";
 
-const SECTIONS: {
+const DEFAULT_OPEN_LOCATION_OPTIONS: {
+  id: DefaultOpenLocation;
+  label: () => string;
+  icon: IconName;
+}[] = [
+  { id: "home", label: () => t("settings.launcher.openLocHome"), icon: "home" },
+  { id: "desktop", label: () => t("settings.launcher.openLocDesktop"), icon: "monitor" },
+  { id: "downloads", label: () => t("settings.launcher.openLocDownloads"), icon: "download" },
+  { id: "documents", label: () => t("settings.launcher.openLocDocuments"), icon: "file-text" },
+  { id: "user", label: () => t("settings.launcher.openLocUser"), icon: "folder" },
+];
+
+const STARTUP_GROUP_KEYWORDS =
+  "startup background tray minimize notification area close restore tabs session open folder default handler explorer win+e launch login autostart new tab default location home desktop downloads documents user 启动 后台 托盘 通知区域 关闭 恢复 标签页 默认 文件夹 资源管理器 开机 自启动 打开位置 主页 桌面 下载 文档 用户目录";
+
+const ABOUT_KEYWORDS =
+  "about version build app id platform windows rust nsh velofiles github modules environment 关于 版本 软件 信息 环境 模块";
+
+interface SectionDef {
   id: SettingsSectionId;
   label: () => string;
   icon: IconName;
   description: () => string;
-}[] = [
+}
+
+const SECTIONS: SectionDef[] = [
+  {
+    id: "general",
+    label: () => t("settings.sections.general"),
+    icon: "settings",
+    description: () => t("settings.sections.generalDesc"),
+  },
   {
     id: "appearance",
     label: () => t("settings.sections.appearance"),
@@ -119,7 +164,7 @@ const SECTIONS: {
   {
     id: "files",
     label: () => t("settings.sections.files"),
-    icon: "file-text",
+    icon: "folder",
     description: () => t("settings.sections.filesDesc"),
   },
   {
@@ -140,7 +185,35 @@ const SECTIONS: {
     icon: "keyboard",
     description: () => t("settings.sections.shortcutsDesc"),
   },
+  {
+    id: "about",
+    label: () => t("settings.sections.about"),
+    icon: "info",
+    description: () => t("settings.sections.aboutDesc"),
+  },
 ];
+
+const NATIVE_MODULES: { name: string; desc: () => string }[] = [
+  { name: "explorer-fs", desc: () => t("settings.about.modExplorerFs") },
+  { name: "file-preview", desc: () => t("settings.about.modFilePreview") },
+  { name: "os-shell", desc: () => t("settings.about.modOsShell") },
+  { name: "quick-search", desc: () => t("settings.about.modQuickSearch") },
+  { name: "disk-tree", desc: () => t("settings.about.modDiskTree") },
+];
+
+function formatPlatformName(): string {
+  const osName =
+    platform.os === "windows"
+      ? "Windows"
+      : platform.os === "macos"
+        ? "macOS"
+        : platform.os === "linux"
+          ? "Linux"
+          : platform.os;
+  return platform.version && platform.version !== "0.0"
+    ? `${osName} ${platform.version}`
+    : osName;
+}
 
 const LANGUAGE_OPTIONS: {
   id: LanguagePreference;
@@ -212,7 +285,8 @@ const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: () => string; a11
 ];
 
 const SHORTCUT_ROWS: { keys: string; action: () => string }[] = [
-  { keys: "Ctrl+K / Alt+Space", action: () => t("settings.shortcuts.quickLauncher") },
+  { keys: "Ctrl+K", action: () => t("settings.shortcuts.fullDiskSearch") },
+  { keys: "Alt+Space", action: () => t("settings.shortcuts.quickLauncher") },
   { keys: "Space", action: () => t("settings.shortcuts.quickLook") },
   { keys: "Alt+Enter", action: () => t("settings.shortcuts.properties") },
   { keys: "Alt+Shift+P", action: () => t("settings.shortcuts.dualPane") },
@@ -285,6 +359,37 @@ function SettingCard(props: {
   );
 }
 
+function SettingGroupRow(props: {
+  icon: IconName;
+  title: string;
+  description?: string;
+  note?: string | null;
+  last?: boolean;
+  right?: JSX.Element;
+}) {
+  return (
+    <View class={`gap-1.5 px-4 py-3.5 ${props.last ? "" : "border-b border-border/60"}`}>
+      <View class="flex-row items-center justify-between gap-4">
+        <View class="flex-1 min-w-0 flex-row items-center gap-3">
+          <View class="w-5 shrink-0 items-center justify-center">
+            <Icon name={props.icon} size={15} tone="muted" />
+          </View>
+          <View class="flex-1 min-w-0 gap-0.5">
+            <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+            <If when={props.description}>
+              {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+            </If>
+          </View>
+        </View>
+        <View class="shrink-0">{props.right}</View>
+      </View>
+      <If when={props.note}>
+        {(note) => <Text class="pl-8 text-xs text-muted-foreground">{note()}</Text>}
+      </If>
+    </View>
+  );
+}
+
 function matchesFilter(query: string, keywords: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
@@ -295,11 +400,21 @@ function matchesFilter(query: string, keywords: string): boolean {
 }
 
 export function SettingsView() {
-  const activeSection = signal<SettingsSectionId>("appearance");
+  const activeSection = signal<SettingsSectionId>("general");
   const filterQuery = signal("");
   const launchAtLogin = signal(false);
   const launchAtLoginBusy = signal(false);
   const launchAtLoginNote = signal<string | null>(null);
+  const initialShellStatus = OsShell.shellIntegrationStatus();
+  const defaultFolderHandler = signal(initialShellStatus.defaultFolderHandler);
+  const defaultFolderNote = signal<string | null>(null);
+  const winEHandler = signal(initialShellStatus.winEHandler);
+  const winENote = signal<string | null>(null);
+  const copiedAboutInfo = signal(false);
+  let copiedInfoTimer: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    if (copiedInfoTimer !== null) clearTimeout(copiedInfoTimer);
+  });
   const draggingVerbKey = signal<string | null>(null);
   const draggingVerbOffsetY = signal(0);
   const PINNED_ROW_PITCH = 42; // h-9 (36px) + gap-1.5 (6px)
@@ -309,6 +424,44 @@ export function SettingsView() {
       .then((enabled) => launchAtLogin.set(enabled))
       .catch(() => {});
   }
+
+  const toggleDefaultFolderHandler = (next: boolean) => {
+    defaultFolderNote.set(null);
+    try {
+      const applied = OsShell.setDefaultFolderHandler(next);
+      defaultFolderHandler.set(applied);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      defaultFolderNote.set(
+        msg.includes("UNAVAILABLE") || msg.includes("unavailable")
+          ? t("settings.launcher.shellIntegrationUnavailable")
+          : msg,
+      );
+    }
+  };
+
+  const toggleWinEHandler = (next: boolean) => {
+    winENote.set(null);
+    try {
+      const applied = OsShell.setWinEHandler(next);
+      winEHandler.set(applied);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      winENote.set(
+        msg.includes("UNAVAILABLE") || msg.includes("unavailable")
+          ? t("settings.launcher.shellIntegrationUnavailable")
+          : msg,
+      );
+    }
+  };
+
+  const defaultOpenLocationLabel = () => {
+    const cur = defaultOpenLocation();
+    return (
+      DEFAULT_OPEN_LOCATION_OPTIONS.find((opt) => opt.id === cur)?.label() ??
+      t("settings.launcher.openLocHome")
+    );
+  };
 
   const toggleLaunchAtLogin = async (next: boolean) => {
     if (launchAtLoginBusy()) return;
@@ -358,23 +511,42 @@ export function SettingsView() {
   };
 
   const anyVisibleCard = () =>
-    showCard("appearance", "language locale english chinese 简体中文 语言 跟随系统") ||
-    showCard("appearance", "font family size typography noto sans sc system fonts 字体 字号 思源黑体 大小 微软雅黑") ||
+    showCard("general", "language locale english chinese 简体中文 语言 跟随系统") ||
+    showCard("general", STARTUP_GROUP_KEYWORDS) ||
     showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观") ||
     showCard("appearance", "accent color swatch blue purple green orange rose slate 强调色 颜色") ||
     showCard("appearance", "window material backdrop mica translucent solid 窗口 材质 云母 纯色") ||
+    showCard("appearance", "font family size typography noto sans sc system fonts 字体 字号 思源黑体 大小 微软雅黑") ||
     showCard("appearance", "file icons lucide windows system native 图标 系统") ||
     showCard("files", "show hidden items dotfiles system folders 隐藏 文件 文件夹") ||
-    showCard("files", "windows quick access sync pinned favorites 快速访问 同步 收藏夹") ||
-    showCard("files", "colored file tags finder color labels sidebar 彩色 标签") ||
-    showCard("files", "restore tabs session startup reopen closed tabs 启动 恢复 标签页") ||
+    showCard("files", "file tags colored labels finder sidebar red blue 彩色 标签") ||
     showCard("files", "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小") ||
+    showCard("files", "windows quick access sync pinned favorites 快速访问 同步 收藏夹") ||
     showCard("files", "context menu pinned shell extensions order sort reorder drag more options 右键 菜单 固定 扩展 排序 拖拽") ||
-    showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login 快速启动器 搜索 索引 服务 快捷键 托盘 自启动") ||
+    showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup 快速启动器 搜索 索引 服务 快捷键 悬浮窗") ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
-    showCard("shortcuts", "keyboard shortcuts keybindings about version 快捷键 关于 版本");
+    showCard("shortcuts", "keyboard shortcuts keybindings 快捷键") ||
+    showCard("about", ABOUT_KEYWORDS);
 
   const pickIcons = (style: IconStyle) => setIconStyle(style);
+
+  const copyAboutInfo = () => {
+    const lines = [
+      `${nshManifest.name} v${nshManifest.version} (Build ${nshManifest.build})`,
+      `App ID: ${nshManifest.id}`,
+      `Platform: ${formatPlatformName()}`,
+      `CPU: ${cpuCount} logical cores`,
+      `Search Index: ${indexSummary()}`,
+      `Native Modules: ${NATIVE_MODULES.map((m) => m.name).join(", ")}`,
+    ].join("\n");
+    void Clipboard.writeText(lines);
+    copiedAboutInfo.set(true);
+    if (copiedInfoTimer !== null) clearTimeout(copiedInfoTimer);
+    copiedInfoTimer = setTimeout(() => {
+      copiedAboutInfo.set(false);
+      copiedInfoTimer = null;
+    }, 2000);
+  };
 
   const indexSummary = () => {
     const st = indexStatus();
@@ -450,6 +622,7 @@ export function SettingsView() {
               return (
                 <BaseButton
                   selected={selected()}
+                  testID={`settings-nav-${sec().id}`}
                   accessibilityLabel={t("settings.sectionA11y", { label: sec().label() })}
                   onPress={() => {
                     filterQuery.set("");
@@ -496,8 +669,8 @@ export function SettingsView() {
               </Text>
             </View>
 
-            {/* === Appearance Cards === */}
-            <If when={showCard("appearance", "language locale english chinese 简体中文 语言 跟随系统")}>
+            {/* === General Cards === */}
+            <If when={showCard("general", "language locale english chinese 简体中文 语言 跟随系统")}>
               <SettingCard
                 title={t("settings.language.title")}
                 description={t("settings.language.desc")}
@@ -511,6 +684,242 @@ export function SettingsView() {
                         testID={opt().testID}
                         selected={languagePref() === opt().id}
                         onPress={() => setLanguagePreference(opt().id)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
+            <If when={showCard("general", STARTUP_GROUP_KEYWORDS)}>
+              <View class="gap-2.5">
+                <Text class="text-sm font-semibold text-foreground">
+                  {t("settings.launcher.startupSectionTitle")}
+                </Text>
+                <View
+                  testID="startup-settings-group"
+                  class="overflow-hidden rounded-xl border border-border bg-background/50"
+                >
+                  <SettingGroupRow
+                    icon="app-window"
+                    title={t("settings.launcher.trayTitle")}
+                    description={t("settings.launcher.trayDesc")}
+                    right={
+                      <Switch
+                        checked={minimizeToTray()}
+                        onChange={(e) => setMinimizeToTray(e.checked)}
+                        accessibilityLabel={t("settings.launcher.trayA11y")}
+                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                        thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                      />
+                    }
+                  />
+
+                  <SettingGroupRow
+                    icon="rotate-ccw"
+                    title={t("settings.restoreTabs.title")}
+                    description={t("settings.restoreTabs.desc")}
+                    right={
+                      <Switch
+                        checked={restoreTabsOnStartup()}
+                        onChange={({ checked }) => {
+                          setRestoreTabsOnStartup(checked);
+                          flushTabSession();
+                        }}
+                        accessibilityLabel={t("settings.restoreTabs.title")}
+                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                        thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                      />
+                    }
+                  />
+
+                  <If when={platform.os === "windows"}>
+                    <SettingGroupRow
+                      icon="folder-open"
+                      title={t("settings.launcher.defaultFolderTitle")}
+                      description={t("settings.launcher.defaultFolderDesc")}
+                      note={defaultFolderNote()}
+                      right={
+                        <Switch
+                          checked={defaultFolderHandler()}
+                          onChange={(e) => toggleDefaultFolderHandler(e.checked)}
+                          accessibilityLabel={t("settings.launcher.defaultFolderA11y")}
+                          trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                          thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                        />
+                      }
+                    />
+
+                    <SettingGroupRow
+                      icon="monitor"
+                      title={t("settings.launcher.winETitle")}
+                      description={t("settings.launcher.winEDesc")}
+                      note={winENote()}
+                      right={
+                        <Switch
+                          checked={winEHandler()}
+                          onChange={(e) => toggleWinEHandler(e.checked)}
+                          accessibilityLabel={t("settings.launcher.winEA11y")}
+                          trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                          thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                        />
+                      }
+                    />
+                  </If>
+
+                  <If when={desktopAvailable}>
+                    <SettingGroupRow
+                      icon="zap"
+                      title={t("settings.launcher.loginTitle")}
+                      description={t("settings.launcher.loginDesc")}
+                      note={launchAtLoginNote()}
+                      right={
+                        <Switch
+                          checked={launchAtLogin()}
+                          disabled={launchAtLoginBusy()}
+                          onChange={(e) => void toggleLaunchAtLogin(e.checked)}
+                          accessibilityLabel={t("settings.launcher.loginA11y")}
+                          trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                          thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                        />
+                      }
+                    />
+                  </If>
+
+                  <SettingGroupRow
+                    icon="pin"
+                    title={t("settings.launcher.showTrayIconTitle")}
+                    description={t("settings.launcher.showTrayIconDesc")}
+                    right={
+                      <Switch
+                        checked={showTrayIcon()}
+                        onChange={(e) => setShowTrayIcon(e.checked)}
+                        accessibilityLabel={t("settings.launcher.showTrayIconA11y")}
+                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                        thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                      />
+                    }
+                  />
+
+                  <SettingGroupRow
+                    icon="home"
+                    title={t("settings.launcher.defaultOpenLocationTitle")}
+                    description={t("settings.launcher.defaultOpenLocationDesc")}
+                    last
+                    right={
+                      <Menu
+                        align="end"
+                        trigger={
+                          <BaseButton
+                            testID="default-open-location-trigger"
+                            accessibilityLabel={t("settings.launcher.defaultOpenLocationA11y")}
+                            class={`h-8 min-w-[132px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                          >
+                            <Text class="truncate text-xs font-medium text-foreground">
+                              {defaultOpenLocationLabel()}
+                            </Text>
+                            <Icon name="chevron-down" size={13} tone="muted" />
+                          </BaseButton>
+                        }
+                      >
+                        <Each of={DEFAULT_OPEN_LOCATION_OPTIONS} key={(opt) => opt.id}>
+                          {(opt) => (
+                            <MenuItem
+                              label={opt().label()}
+                              icon={defaultOpenLocation() === opt().id ? "check" : opt().icon}
+                              onSelect={() => setDefaultOpenLocation(opt().id)}
+                            />
+                          )}
+                        </Each>
+                      </Menu>
+                    }
+                  />
+                </View>
+              </View>
+            </If>
+
+            {/* === Appearance Cards === */}
+            <If when={showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观")}>
+              <SettingCard
+                title={t("settings.theme.title")}
+                description={t("settings.theme.desc")}
+              >
+                <View class="flex-row gap-2">
+                  <Each of={APPEARANCE_OPTIONS} key={(opt) => opt.id}>
+                    {(opt) => (
+                      <OptionChip
+                        label={opt().label()}
+                        a11y={opt().a11y()}
+                        icon={opt().icon}
+                        selected={themePref() === opt().id}
+                        onPress={() => setThemePreference(opt().id)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
+            <If when={showCard("appearance", "accent color swatch blue purple green orange rose slate 强调色 颜色")}>
+              <SettingCard
+                title={t("settings.accent.title")}
+                description={t("settings.accent.desc")}
+              >
+                <View class="flex-row flex-wrap gap-2">
+                  <Each of={ACCENT_PRESETS} key={(p) => p.id}>
+                    {(preset) => {
+                      const selected = () => accentColor() === preset().id;
+                      const label = () => localizedAccentLabel(preset().id);
+                      return (
+                        <BaseButton
+                          selected={selected()}
+                          accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
+                          onPress={() => setAccentColor(preset().id)}
+                          class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
+                            selected()
+                              ? "border-primary bg-accent"
+                              : "border-border bg-card hover:bg-muted"
+                          } ${MOTION_CLASSES.hoverWash}`}
+                        >
+                          <View
+                            class="size-3.5 shrink-0 rounded-full border border-border/60"
+                            style={{
+                              backgroundColor: isDark()
+                                ? preset().swatchDark
+                                : preset().swatchLight,
+                            }}
+                          />
+                          <Text
+                            class={`flex-1 truncate text-xs ${
+                              selected() ? "font-semibold text-foreground" : "text-muted-foreground"
+                            }`}
+                          >
+                            {label()}
+                          </Text>
+                          <If when={selected()}>
+                            <Icon name="check" size={12} tone="primary" />
+                          </If>
+                        </BaseButton>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
+            <If when={showCard("appearance", "window material backdrop mica translucent solid 窗口 材质 云母 纯色")}>
+              <SettingCard
+                title={t("settings.backdrop.title")}
+                description={t("settings.backdrop.desc")}
+              >
+                <View class="flex-row gap-2">
+                  <Each of={BACKDROP_OPTIONS} key={(opt) => opt.id}>
+                    {(opt) => (
+                      <OptionChip
+                        label={opt().label()}
+                        a11y={opt().a11y()}
+                        selected={windowBackdrop() === opt().id}
+                        onPress={() => setWindowBackdrop(opt().id)}
                       />
                     )}
                   </Each>
@@ -743,94 +1152,6 @@ export function SettingsView() {
               </SettingCard>
             </If>
 
-            <If when={showCard("appearance", "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观")}>
-              <SettingCard
-                title={t("settings.theme.title")}
-                description={t("settings.theme.desc")}
-              >
-                <View class="flex-row gap-2">
-                  <Each of={APPEARANCE_OPTIONS} key={(opt) => opt.id}>
-                    {(opt) => (
-                      <OptionChip
-                        label={opt().label()}
-                        a11y={opt().a11y()}
-                        icon={opt().icon}
-                        selected={themePref() === opt().id}
-                        onPress={() => setThemePreference(opt().id)}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </SettingCard>
-            </If>
-
-            <If when={showCard("appearance", "accent color swatch blue purple green orange rose slate 强调色 颜色")}>
-              <SettingCard
-                title={t("settings.accent.title")}
-                description={t("settings.accent.desc")}
-              >
-                <View class="flex-row flex-wrap gap-2">
-                  <Each of={ACCENT_PRESETS} key={(p) => p.id}>
-                    {(preset) => {
-                      const selected = () => accentColor() === preset().id;
-                      const label = () => localizedAccentLabel(preset().id);
-                      return (
-                        <BaseButton
-                          selected={selected()}
-                          accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
-                          onPress={() => setAccentColor(preset().id)}
-                          class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                            selected()
-                              ? "border-primary bg-accent"
-                              : "border-border bg-card hover:bg-muted"
-                          } ${MOTION_CLASSES.hoverWash}`}
-                        >
-                          <View
-                            class="size-3.5 shrink-0 rounded-full border border-border/60"
-                            style={{
-                              backgroundColor: isDark()
-                                ? preset().swatchDark
-                                : preset().swatchLight,
-                            }}
-                          />
-                          <Text
-                            class={`flex-1 truncate text-xs ${
-                              selected() ? "font-semibold text-foreground" : "text-muted-foreground"
-                            }`}
-                          >
-                            {label()}
-                          </Text>
-                          <If when={selected()}>
-                            <Icon name="check" size={12} tone="primary" />
-                          </If>
-                        </BaseButton>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </SettingCard>
-            </If>
-
-            <If when={showCard("appearance", "window material backdrop mica translucent solid 窗口 材质 云母 纯色")}>
-              <SettingCard
-                title={t("settings.backdrop.title")}
-                description={t("settings.backdrop.desc")}
-              >
-                <View class="flex-row gap-2">
-                  <Each of={BACKDROP_OPTIONS} key={(opt) => opt.id}>
-                    {(opt) => (
-                      <OptionChip
-                        label={opt().label()}
-                        a11y={opt().a11y()}
-                        selected={windowBackdrop() === opt().id}
-                        onPress={() => setWindowBackdrop(opt().id)}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </SettingCard>
-            </If>
-
             <If when={showCard("appearance", "file icons lucide windows system native 图标 系统")}>
               <SettingCard
                 title={t("settings.icons.title")}
@@ -877,25 +1198,6 @@ export function SettingsView() {
                     checked={fileTagsEnabled()}
                     onChange={({ checked }) => setFileTagsEnabled(checked)}
                     accessibilityLabel={t("settings.fileTags.a11y")}
-                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
-                  />
-                }
-              />
-            </If>
-
-            <If when={showCard("files", "restore tabs session startup reopen closed tabs 启动 恢复 标签页")}>
-              <SettingCard
-                title={t("settings.restoreTabs.title")}
-                description={t("settings.restoreTabs.desc")}
-                right={
-                  <Switch
-                    checked={restoreTabsOnStartup()}
-                    onChange={({ checked }) => {
-                      setRestoreTabsOnStartup(checked);
-                      flushTabSession();
-                    }}
-                    accessibilityLabel={t("settings.restoreTabs.title")}
                     trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
@@ -1093,8 +1395,8 @@ export function SettingsView() {
               </SettingCard>
             </If>
 
-            {/* === Quick Launcher & Search Cards === */}
-            <If when={showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login 快速启动器 搜索 索引 服务 快捷键 托盘 自启动")}>
+            {/* === Search & Launcher Cards === */}
+            <If when={showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup 快速启动器 搜索 索引 服务 快捷键 悬浮窗")}>
               <View class="gap-4">
                 <SettingCard
                   title={t("settings.launcher.title")}
@@ -1209,43 +1511,6 @@ export function SettingsView() {
                           {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
                         </If>
                       </View>
-                    </If>
-                  </SettingCard>
-                </If>
-
-                <SettingCard
-                  title={t("settings.launcher.trayTitle")}
-                  description={t("settings.launcher.trayDesc")}
-                  right={
-                    <Switch
-                      checked={minimizeToTray()}
-                      onChange={(e) => setMinimizeToTray(e.checked)}
-                      accessibilityLabel={t("settings.launcher.trayA11y")}
-                      trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                      thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
-                    />
-                  }
-                />
-
-                <If when={desktopAvailable}>
-                  <SettingCard
-                    title={t("settings.launcher.loginTitle")}
-                    description={t("settings.launcher.loginDesc")}
-                    right={
-                      <Switch
-                        checked={launchAtLogin()}
-                        disabled={launchAtLoginBusy()}
-                        onChange={(e) => void toggleLaunchAtLogin(e.checked)}
-                        accessibilityLabel={t("settings.launcher.loginA11y")}
-                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                        thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
-                      />
-                    }
-                  >
-                    <If when={launchAtLoginNote()}>
-                      {(note) => (
-                        <Text class="text-xs text-muted-foreground">{note()}</Text>
-                      )}
                     </If>
                   </SettingCard>
                 </If>
@@ -1448,30 +1713,151 @@ export function SettingsView() {
               </View>
             </If>
 
-            {/* === Shortcuts & About Cards === */}
-            <If when={showCard("shortcuts", "keyboard shortcuts keybindings about version 快捷键 关于 版本")}>
-              <View class="gap-4">
-                <SettingCard
-                  title={t("settings.shortcuts.title")}
-                  description={t("settings.shortcuts.desc")}
+            {/* === Shortcuts Card === */}
+            <If when={showCard("shortcuts", "keyboard shortcuts keybindings 快捷键")}>
+              <SettingCard
+                title={t("settings.shortcuts.title")}
+                description={t("settings.shortcuts.desc")}
+              >
+                <View class="gap-2">
+                  <Each of={SHORTCUT_ROWS} key={(row) => row.keys}>
+                    {(row) => (
+                      <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-1.5">
+                        <Text class="flex-1 text-xs text-foreground">{row().action()}</Text>
+                        <Badge label={row().keys} />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </SettingCard>
+            </If>
+
+            {/* === About Cards === */}
+            <If when={showCard("about", ABOUT_KEYWORDS)}>
+              <View testID="settings-about-section" class="gap-4">
+                <View
+                  testID="about-hero-card"
+                  class="gap-4 rounded-xl border border-border bg-background/50 p-5"
                 >
-                  <View class="gap-2">
-                    <Each of={SHORTCUT_ROWS} key={(row) => row.keys}>
-                      {(row) => (
-                        <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-1.5">
-                          <Text class="flex-1 text-xs text-foreground">{row().action()}</Text>
-                          <Badge label={row().keys} />
+                  <View class="flex-row items-center gap-4">
+                    <View class="size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-card p-1.5">
+                      <Image
+                        src={appIcon}
+                        accessibilityElementsHidden
+                        class="size-full object-contain"
+                      />
+                    </View>
+                    <View class="flex-1 min-w-0 gap-1">
+                      <View class="flex-row flex-wrap items-center gap-2">
+                        <Text class="text-lg font-semibold text-foreground">
+                          {nshManifest.name}
+                        </Text>
+                        <Badge label={`v${nshManifest.version}`} />
+                        <Badge label={`Build ${nshManifest.build}`} />
+                      </View>
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.about.tagline")}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View class="flex-row flex-wrap gap-2 border-t border-border pt-3">
+                    <Button
+                      label={
+                        copiedAboutInfo()
+                          ? t("settings.about.copied")
+                          : t("settings.about.copyInfo")
+                      }
+                      icon={copiedAboutInfo() ? "check" : "copy"}
+                      variant="outline"
+                      size="sm"
+                      testID="about-copy-info-btn"
+                      onPress={copyAboutInfo}
+                    />
+                    <Button
+                      label={t("settings.about.openGithub")}
+                      icon="external-link"
+                      variant="ghost"
+                      size="sm"
+                      testID="about-github-btn"
+                      onPress={() => OsShell.openExternal(GITHUB_REPO_URL)}
+                    />
+                  </View>
+                </View>
+
+                <SettingCard
+                  title={t("settings.about.envTitle")}
+                  description={t("settings.about.envDesc")}
+                >
+                  <View class="gap-2 border-t border-border pt-3">
+                    <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.about.versionLabel")}
+                      </Text>
+                      <Text class="font-mono text-xs font-medium text-foreground">
+                        {`v${nshManifest.version} (Build ${nshManifest.build})`}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.about.appIdLabel")}
+                      </Text>
+                      <Text class="font-mono text-xs text-foreground">
+                        {nshManifest.id}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.about.platformLabel")}
+                      </Text>
+                      <Text class="text-xs text-foreground">
+                        {formatPlatformName()}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.about.cpuLabel")}
+                      </Text>
+                      <Text class="text-xs text-foreground">
+                        {t("settings.about.cpuValue", { count: cpuCount })}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.about.searchEngineLabel")}
+                      </Text>
+                      <Text class="flex-1 text-right text-xs text-foreground">
+                        {indexSummary()}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center justify-between gap-4">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.about.stackLabel")}
+                      </Text>
+                      <Text class="text-xs text-foreground">
+                        {t("settings.about.stackValue")}
+                      </Text>
+                    </View>
+                  </View>
+                </SettingCard>
+
+                <SettingCard
+                  title={t("settings.about.modulesTitle")}
+                  description={t("settings.about.modulesDesc")}
+                >
+                  <View class="gap-2 border-t border-border pt-3">
+                    <Each of={NATIVE_MODULES} key={(m) => m.name}>
+                      {(mod) => (
+                        <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
+                          <Badge label={mod().name} />
+                          <Text class="flex-1 text-right text-xs text-muted-foreground">
+                            {mod().desc()}
+                          </Text>
                         </View>
                       )}
                     </Each>
                   </View>
                 </SettingCard>
-
-                <SettingCard
-                  title={t("settings.shortcuts.aboutTitle")}
-                  description={t("settings.shortcuts.aboutDesc")}
-                  right={<Badge label="v1.0.0" />}
-                />
               </View>
             </If>
 

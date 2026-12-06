@@ -31,6 +31,7 @@ export type GridIconSize = "xl" | "lg" | "md" | "sm";
 export type { GroupByKey };
 export type IconStyle = "lucide" | "system";
 export type GlobalHotkeyCombo = "alt+space" | "ctrl+shift+space" | "ctrl+alt+space" | "alt+q";
+export type DefaultOpenLocation = "home" | "desktop" | "downloads" | "documents" | "user";
 export type WindowBackdropPreference = "none" | "window" | "sidebar";
 export type DiskTreeMetric = "size" | "files";
 export type DiskTreeSort = "metric" | "oldest" | "newest";
@@ -136,6 +137,8 @@ interface SavedPrefs {
   globalHotkeyCombo?: GlobalHotkeyCombo;
   floatingLauncher?: boolean;
   minimizeToTray?: boolean;
+  showTrayIcon?: boolean;
+  defaultOpenLocation?: DefaultOpenLocation;
   restoreTabsOnStartup?: boolean;
   fileTagsEnabled?: boolean;
   autoCalculateFolderSizes?: boolean;
@@ -189,6 +192,8 @@ const _globalHotkeyEnabled = signal(false);
 const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
 const _floatingLauncher = signal(true);
 const _minimizeToTray = signal(false);
+const _showTrayIcon = signal(true);
+const _defaultOpenLocation = signal<DefaultOpenLocation>("home");
 const _restoreTabsOnStartup = signal(true);
 const _fileTagsEnabled = signal(true);
 const _autoCalculateFolderSizes = signal(false);
@@ -367,6 +372,8 @@ function persistPrefs() {
     globalHotkeyCombo: _globalHotkeyCombo(),
     floatingLauncher: _floatingLauncher(),
     minimizeToTray: _minimizeToTray(),
+    showTrayIcon: _showTrayIcon(),
+    defaultOpenLocation: _defaultOpenLocation(),
     restoreTabsOnStartup: _restoreTabsOnStartup(),
     fileTagsEnabled: _fileTagsEnabled(),
     autoCalculateFolderSizes: _autoCalculateFolderSizes(),
@@ -465,6 +472,18 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (typeof saved.minimizeToTray === "boolean") {
         _minimizeToTray.set(saved.minimizeToTray);
+      }
+      if (typeof saved.showTrayIcon === "boolean") {
+        _showTrayIcon.set(saved.showTrayIcon);
+      }
+      if (
+        saved.defaultOpenLocation === "home" ||
+        saved.defaultOpenLocation === "desktop" ||
+        saved.defaultOpenLocation === "downloads" ||
+        saved.defaultOpenLocation === "documents" ||
+        saved.defaultOpenLocation === "user"
+      ) {
+        _defaultOpenLocation.set(saved.defaultOpenLocation);
       }
       if (typeof saved.restoreTabsOnStartup === "boolean") {
         _restoreTabsOnStartup.set(saved.restoreTabsOnStartup);
@@ -624,6 +643,8 @@ export const globalHotkeyEnabled = () => _globalHotkeyEnabled();
 export const globalHotkeyCombo = () => _globalHotkeyCombo();
 export const floatingLauncher = () => _floatingLauncher();
 export const minimizeToTray = () => _minimizeToTray();
+export const showTrayIcon = () => _showTrayIcon();
+export const defaultOpenLocation = () => _defaultOpenLocation();
 export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
 export const fileTagsEnabled = () => _fileTagsEnabled();
 export const autoCalculateFolderSizes = () => _autoCalculateFolderSizes();
@@ -890,6 +911,16 @@ export function setFloatingLauncher(enabled: boolean) {
 
 export function setMinimizeToTray(enabled: boolean) {
   _minimizeToTray.set(enabled);
+  persistPrefs();
+}
+
+export function setShowTrayIcon(enabled: boolean) {
+  _showTrayIcon.set(enabled);
+  persistPrefs();
+}
+
+export function setDefaultOpenLocation(location: DefaultOpenLocation) {
+  _defaultOpenLocation.set(location);
   persistPrefs();
 }
 

@@ -276,7 +276,7 @@ export function TopTabTitleBar() {
               accessibilityLabel={t("tabs.newTab")}
               tooltip={t("tabs.newTab")}
               shortcut="Ctrl+T"
-              onPress={() => openNewTab(HOME_VIEW_PATH)}
+              onPress={() => openNewTab()}
               class="size-6 rounded-full"
             />
           </View>
