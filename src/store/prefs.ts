@@ -42,9 +42,16 @@ export interface FavoriteFolder {
   label: string;
 }
 
+export type ShellMenuContextKind = "file" | "dir" | "background";
+
 export interface PinnedShellVerb {
   key: string;
   label: string;
+  iconUri?: string;
+  shortcut?: string;
+  hasSubmenu?: boolean;
+  /** Contexts where Windows did NOT return this verb, so Frame-0 skips optimistic display there. */
+  absentContexts?: ShellMenuContextKind[];
 }
 
 export interface DetailsColumnWidths {
@@ -450,13 +457,27 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
         _diskTreeWorkerPreset.set(saved.diskTreeWorkerPreset);
       }
       if (Array.isArray(saved.pinnedShellVerbs)) {
-        const cleanVerbs = saved.pinnedShellVerbs.filter(
-          (v): v is PinnedShellVerb =>
-            typeof v?.key === "string" &&
-            v.key.length > 0 &&
-            typeof v?.label === "string" &&
-            v.label.length > 0,
-        );
+        const cleanVerbs = saved.pinnedShellVerbs
+          .filter(
+            (v): v is PinnedShellVerb =>
+              typeof v?.key === "string" &&
+              v.key.length > 0 &&
+              typeof v?.label === "string" &&
+              v.label.length > 0,
+          )
+          .map((v) => ({
+            key: v.key,
+            label: v.label,
+            iconUri: typeof v.iconUri === "string" && v.iconUri.length > 0 ? v.iconUri : undefined,
+            shortcut: typeof v.shortcut === "string" && v.shortcut.length > 0 ? v.shortcut : undefined,
+            hasSubmenu: typeof v.hasSubmenu === "boolean" ? v.hasSubmenu : undefined,
+            absentContexts: Array.isArray(v.absentContexts)
+              ? v.absentContexts.filter(
+                  (c): c is ShellMenuContextKind =>
+                    c === "file" || c === "dir" || c === "background",
+                )
+              : undefined,
+          }));
         _pinnedShellVerbs.set(cleanVerbs);
       }
       if (saved.detailsColumns && typeof saved.detailsColumns === "object") {
@@ -816,15 +837,88 @@ export function isShellVerbPinned(key: string): boolean {
   return _pinnedShellVerbs().some((v) => v.key === key);
 }
 
-export function togglePinnedShellVerb(key: string, label: string) {
+export function togglePinnedShellVerb(
+  key: string,
+  label: string,
+  meta?: {
+    iconUri?: string | null;
+    shortcut?: string | null;
+    hasSubmenu?: boolean;
+    context?: ShellMenuContextKind;
+  },
+) {
   if (!key) return;
   _pinnedShellVerbs.update((list) => {
     if (list.some((v) => v.key === key)) {
       return list.filter((v) => v.key !== key);
     }
-    return [...list, { key, label }];
+    return [
+      ...list,
+      {
+        key,
+        label,
+        iconUri: meta?.iconUri || undefined,
+        shortcut: meta?.shortcut || undefined,
+        hasSubmenu: meta?.hasSubmenu || undefined,
+      },
+    ];
   });
   persistPrefs();
+}
+
+/** Updates cached icon/submenu/shortcut/presence metadata for pinned verbs so Frame-0 matches live items with zero jump. */
+export function syncPinnedShellVerbMetadata(
+  liveItems: {
+    key: string;
+    label: string;
+    iconUri?: string | null;
+    shortcut?: string | null;
+    hasSubmenu: boolean;
+  }[],
+  context: ShellMenuContextKind,
+) {
+  const current = _pinnedShellVerbs();
+  if (current.length === 0) return;
+  const byKey = new Map(liveItems.map((it) => [it.key, it]));
+  let changed = false;
+  const next = current.map((v) => {
+    const hit = byKey.get(v.key);
+    const prevAbsent = v.absentContexts ?? [];
+    if (!hit) {
+      if (liveItems.length > 0 && !prevAbsent.includes(context)) {
+        changed = true;
+        return { ...v, absentContexts: [...prevAbsent, context] };
+      }
+      return v;
+    }
+    const nextIcon = hit.iconUri || v.iconUri;
+    const nextShortcut = hit.shortcut || undefined;
+    const nextSub = hit.hasSubmenu || undefined;
+    const filteredAbsent = prevAbsent.filter((c) => c !== context);
+    const nextAbsent = filteredAbsent.length > 0 ? filteredAbsent : undefined;
+    if (
+      v.label !== hit.label ||
+      v.iconUri !== nextIcon ||
+      v.shortcut !== nextShortcut ||
+      v.hasSubmenu !== nextSub ||
+      prevAbsent.length !== filteredAbsent.length
+    ) {
+      changed = true;
+      return {
+        key: v.key,
+        label: hit.label,
+        iconUri: nextIcon,
+        shortcut: nextShortcut,
+        hasSubmenu: nextSub,
+        absentContexts: nextAbsent,
+      };
+    }
+    return v;
+  });
+  if (changed) {
+    _pinnedShellVerbs.set(next);
+    persistPrefs();
+  }
 }
 
 export const detailsColumnWidths = () => _detailsColumnWidths();

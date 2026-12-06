@@ -420,17 +420,23 @@ function EntryContextMenuItems(props: {
           onSelect={() => moveToOtherPane(props.pane, multiPaths())}
         />
       </If>
-      <MenuItem
-        label={`Compress to ZIP${countSuffix()}`}
-        icon="file-archive"
-        onSelect={() => void compressToZip(multiPaths(), props.pane)}
-      />
-      <MenuItem
-        label={`Compress as…${countSuffix()}`}
-        icon="file-archive"
-        onSelect={() => openCompressDialog(multiPaths(), props.pane)}
-      />
-      <If when={!props.entry().isDir && FileSystem.isSupportedArchive(props.entry().path)}>
+      <If
+        when={singleFile() && FileSystem.isSupportedArchive(props.entry().path)}
+        else={
+          <>
+            <MenuItem
+              label={`Compress to ZIP${countSuffix()}`}
+              icon="file-archive"
+              onSelect={() => void compressToZip(multiPaths(), props.pane)}
+            />
+            <MenuItem
+              label={`Compress as…${countSuffix()}`}
+              icon="file-archive"
+              onSelect={() => openCompressDialog(multiPaths(), props.pane)}
+            />
+          </>
+        }
+      >
         <MenuItem
           label="Extract to folder"
           icon="folder-plus"
@@ -442,13 +448,6 @@ function EntryContextMenuItems(props: {
           onSelect={() => void extractArchiveEntry(props.entry(), false, props.pane)}
         />
       </If>
-      <MenuItem
-        label={`Delete permanently…${countSuffix()}`}
-        icon="trash-2"
-        shortcut="Shift+Del"
-        destructive
-        onSelect={() => void confirmDelete(multiEntries(), true)}
-      />
       {/* 4. Pinned Third-Party Extensions (only shown when pinned) */}
       <PinnedShellMenuItems shell={props.shell} />
       <MenuSeparator />
@@ -1581,7 +1580,7 @@ export function FileListView(props: { pane?: PaneId }) {
       class="flex-1 min-w-0"
       getTarget={() =>
         !isArchiveView(state().path) && !isNonDirectoryPath(state().path)
-          ? { paths: [state().path], background: true }
+          ? { paths: [state().path], background: true, context: "background" }
           : null
       }
       onBeforeOpen={() => setActivePane(pane())}
@@ -1713,6 +1712,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                                 ? {
                                                     paths: entryMenuPaths(entry()),
                                                     background: false,
+                                                    context: entry().isDir ? "dir" : "file",
                                                   }
                                                 : null
                                             }
@@ -1966,7 +1966,11 @@ export function FileListView(props: { pane?: PaneId }) {
                                     style={{ width: detailsCols().rowWidth }}
                                     getTarget={() =>
                                       !isArchiveView(state().path)
-                                        ? { paths: entryMenuPaths(entry()), background: false }
+                                        ? {
+                                            paths: entryMenuPaths(entry()),
+                                            background: false,
+                                            context: entry().isDir ? "dir" : "file",
+                                          }
                                         : null
                                     }
                                     onBeforeOpen={() => ensureEntrySelectedForMenu(entry())}

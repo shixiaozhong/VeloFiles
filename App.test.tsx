@@ -2159,6 +2159,7 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     const imgPath = FileSystem.createFile(root, "wallpaper.png");
     FileSystem.createFile(root, "script.bat");
     FileSystem.createFile(root, "shortcut.lnk");
+    FileSystem.createFile(root, "pack.zip");
 
     const app = await open("./App.tsx", DESKTOP);
     await app.waitFor("App.tsx");
@@ -2179,6 +2180,7 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     expect(app.shows("label:Calculate size")).toBe(false);
     expect(app.shows("label:Open in Terminal")).toBe(false);
     expect(app.shows("label:Reveal in File Explorer")).toBe(false);
+    expect(app.shows("label:Delete permanently…")).toBe(false);
     const propsBox = app.layout("label:Properties")!;
     const moreBox = app.layout("More options")!;
     expect(propsBox).not.toBeNull();
@@ -2198,6 +2200,15 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     await app.waitFor("label:Open file location");
     await app.keyboard.press("Escape");
     await app.waitFor("label:Open file location", { state: "gone" });
+
+    // 3b. Archive file context menu: shows Extract actions only (no Compress actions)
+    await app.rightClick("label:pack.zip");
+    await app.waitFor("label:Extract to folder");
+    await app.waitFor("label:Extract here");
+    expect(app.shows("label:Compress to ZIP")).toBe(false);
+    expect(app.shows("label:Compress as…")).toBe(false);
+    await app.keyboard.press("Escape");
+    await app.waitFor("label:Extract to folder", { state: "gone" });
 
     // 4. Compact Details columns leave right-side blank gutter & support drag-resizing columns
     const rowBox = app.layout("label:wallpaper.png")!;
