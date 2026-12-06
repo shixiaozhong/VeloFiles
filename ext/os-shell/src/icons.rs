@@ -1,6 +1,21 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
+use nsh_core::prelude::JsObject;
+
+#[derive(Debug, Clone, JsObject)]
+pub struct SystemIconRequest {
+    pub key: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub extension: String,
+}
+
+#[derive(Debug, Clone, JsObject)]
+pub struct SystemIconResult {
+    pub key: String,
+    pub uri: Option<String>,
+}
 
 fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
@@ -130,6 +145,36 @@ pub fn extract_system_icon(path: &str, is_dir: bool, extension: &str) -> Option<
 }
 
 #[cfg(windows)]
+pub fn extract_system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<SystemIconResult> {
+    let mut seen: HashMap<String, Option<String>> = HashMap::with_capacity(requests.len());
+    let mut results = Vec::with_capacity(requests.len());
+    for req in requests {
+        if let Some(uri) = seen.get(&req.key) {
+            results.push(SystemIconResult {
+                key: req.key,
+                uri: uri.clone(),
+            });
+            continue;
+        }
+        let uri = extract_system_icon(&req.path, req.is_dir, &req.extension);
+        seen.insert(req.key.clone(), uri.clone());
+        results.push(SystemIconResult { key: req.key, uri });
+    }
+    results
+}
+
+#[cfg(not(windows))]
+pub fn extract_system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<SystemIconResult> {
+    requests
+        .into_iter()
+        .map(|req| SystemIconResult {
+            key: req.key,
+            uri: None,
+        })
+        .collect()
+}
+
+#[cfg(windows)]
 fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Option<String> {
     const SHGFI_ICON: u32 = 0x0000_0100;
     const SHGFI_LARGEICON: u32 = 0x0000_0000;
@@ -176,8 +221,10 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
         );
     }
 
-    let exists = Path::new(path).exists();
-    let (query_path, attrs, flags) = if exists && (per_file || !is_dir) {
+    // Only per-file executable/shortcut types (.exe, .lnk, .ico, ...) need to open the real file.
+    // All regular extensions and folders use SHGFI_USEFILEATTRIBUTES for instant registry-only lookup
+    // with zero disk I/O or antivirus scan overhead.
+    let (query_path, attrs, flags) = if per_file && Path::new(path).exists() {
         (path.replace('/', "\\"), 0, SHGFI_ICON | SHGFI_LARGEICON)
     } else if is_dir {
         (

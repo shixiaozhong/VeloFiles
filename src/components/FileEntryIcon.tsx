@@ -1,6 +1,7 @@
-import { Image } from "nsh";
+import type { Signal } from "nsh";
+import { batch, Image, signal } from "nsh";
 import type { FileEntry } from "explorer-fs";
-import { OsShell } from "os-shell";
+import { OsShell, type SystemIconRequest, type SystemIconResult } from "os-shell";
 import { isArchiveView } from "../archivePath";
 import { fileIconForEntry } from "../format";
 import { iconStyle } from "../store";
@@ -8,9 +9,19 @@ import { Icon } from "../ui";
 
 // Client-side cache so repeated rows of the same extension never cross FFI twice.
 const jsIconCache = new Map<string, string | null>();
+// Per-key reactive signals only for icons currently being fetched asynchronously;
+// removed once resolved so warm rows pay zero signal/subscription overhead.
+const pendingSignals = new Map<string, Signal<number>>();
+const queuedRequests = new Map<string, SystemIconRequest>();
+const inFlightKeys = new Set<string>();
+
+let flushScheduled = false;
+let workerRunning = false;
+const BATCH_CHUNK_SIZE = 24;
+
 const PER_FILE_EXTS = new Set(["exe", "ico", "lnk", "url", "cur", "scr", "appref-ms"]);
 
-function resolveSystemIcon(entry: FileEntry): string | null {
+function iconCacheKey(entry: FileEntry): { key: string; isPerFile: boolean } | null {
   const ext = entry.extension.toLowerCase();
   const isPerFile = !entry.isDir && PER_FILE_EXTS.has(ext);
   if (isPerFile && isArchiveView(entry.path)) {
@@ -23,19 +34,126 @@ function resolveSystemIcon(entry: FileEntry): string | null {
       : ext
         ? `ext:${ext}`
         : "__file__";
+  return { key, isPerFile };
+}
 
+function scheduleBatchFlush() {
+  if (flushScheduled) return;
+  flushScheduled = true;
+  setTimeout(() => {
+    flushScheduled = false;
+    void pumpIconQueue();
+  }, 0);
+}
+
+async function pumpIconQueue() {
+  if (workerRunning || queuedRequests.size === 0) return;
+  workerRunning = true;
+  try {
+    while (queuedRequests.size > 0) {
+      const chunk: SystemIconRequest[] = [];
+      for (const [k, req] of queuedRequests) {
+        queuedRequests.delete(k);
+        if (jsIconCache.has(k)) continue;
+        inFlightKeys.add(k);
+        chunk.push(req);
+        if (chunk.length >= BATCH_CHUNK_SIZE) break;
+      }
+      if (chunk.length === 0) continue;
+
+      let results: SystemIconResult[] = [];
+      try {
+        results = await OsShell.systemIconsBatch(chunk);
+      } catch {
+        results = chunk.map((r) => ({ key: r.key, uri: null }));
+      }
+
+      batch(() => {
+        for (const r of results) {
+          jsIconCache.set(r.key, r.uri ?? null);
+          inFlightKeys.delete(r.key);
+          const sig = pendingSignals.get(r.key);
+          if (sig) {
+            sig.update((n) => n + 1);
+            pendingSignals.delete(r.key);
+          }
+        }
+        // Clean up any request that wasn't echoed back so it never stays stuck in-flight.
+        for (const req of chunk) {
+          if (inFlightKeys.delete(req.key)) {
+            if (!jsIconCache.has(req.key)) jsIconCache.set(req.key, null);
+            const sig = pendingSignals.get(req.key);
+            if (sig) {
+              sig.update((n) => n + 1);
+              pendingSignals.delete(req.key);
+            }
+          }
+        }
+      });
+    }
+  } finally {
+    workerRunning = false;
+    if (queuedRequests.size > 0) {
+      scheduleBatchFlush();
+    }
+  }
+}
+
+function enqueueIconRequest(key: string, path: string, isDir: boolean, extension: string) {
+  if (jsIconCache.has(key) || inFlightKeys.has(key) || queuedRequests.has(key)) return;
+  queuedRequests.set(key, { key, path, isDir, extension });
+  scheduleBatchFlush();
+}
+
+/** Background-warms folder & common extension icons on startup so initial folders render instantly. */
+export function prewarmCommonSystemIcons() {
+  const commonExts = [
+    "txt",
+    "pdf",
+    "zip",
+    "7z",
+    "rar",
+    "png",
+    "jpg",
+    "mp4",
+    "mp3",
+    "docx",
+    "xlsx",
+    "pptx",
+    "msi",
+    "3mf",
+    "json",
+    "md",
+  ];
+  enqueueIconRequest("__dir__", "", true, "");
+  enqueueIconRequest("__file__", "", false, "");
+  for (const ext of commonExts) {
+    enqueueIconRequest(`ext:${ext}`, "", false, ext);
+  }
+}
+
+function resolveSystemIconAsync(entry: FileEntry): string | null {
+  const info = iconCacheKey(entry);
+  if (!info) return null;
+  const { key } = info;
   if (jsIconCache.has(key)) {
     return jsIconCache.get(key) ?? null;
   }
-  const uri = OsShell.systemIcon(entry.path, entry.isDir, entry.extension);
-  jsIconCache.set(key, uri);
-  return uri;
+  let sig = pendingSignals.get(key);
+  if (!sig) {
+    sig = signal(0);
+    pendingSignals.set(key, sig);
+  }
+  // Track this key's pending signal so only rows waiting on this exact icon update on arrival.
+  sig();
+  enqueueIconRequest(key, entry.path, entry.isDir, entry.extension);
+  return null;
 }
 
 /**
  * Renders a file/folder icon using either the OS native shell icon (default) or Lucide vectors.
- * Executable & shortcut files (`.exe`, `.lnk`, `.url`, `.ico`, etc.) always prefer their
- * real Windows application icon so desktop/app folders match Windows File Explorer.
+ * Never blocks the UI thread during virtualized scrolling: cache misses show a crisp Lucide
+ * placeholder immediately and swap to the Windows native shell icon once background extraction finishes.
  */
 export function FileEntryIcon(props: { entry: FileEntry; size?: number }) {
   const size = () => props.size ?? 16;
@@ -44,7 +162,7 @@ export function FileEntryIcon(props: { entry: FileEntry; size?: number }) {
     const entry = props.entry;
     const isPerFile = !entry.isDir && PER_FILE_EXTS.has(entry.extension.toLowerCase());
     if (iconStyle() === "system" || isPerFile) {
-      return resolveSystemIcon(entry);
+      return resolveSystemIconAsync(entry);
     }
     return null;
   };

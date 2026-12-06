@@ -1735,9 +1735,13 @@ export function FileListView(props: { pane?: PaneId }) {
                                   <View class="w-full flex-row items-start gap-2">
                                     <Each of={items()} key={(e) => e.path}>
                                       {(entry) => {
-                                        const dropSlotId = `folder:${pane()}:grid:${nextDropSlot++}`;
-                                        cleanup(() => unregisterDropTarget(dropSlotId));
-                                        const dropHovered = () => isDropTargetHovered(dropSlotId);
+                                        const canAcceptDrop = () => entry().isDir && !isArchiveView(entry().path);
+                                        let dropSlotId: string | null = null;
+                                        cleanup(() => {
+                                          if (dropSlotId) unregisterDropTarget(dropSlotId);
+                                        });
+                                        const dropHovered = () =>
+                                          dropSlotId !== null && isDropTargetHovered(dropSlotId);
                                         const dragged = () => isPathBeingDragged(entry().path);
                                         const renaming = () => isInlineRenaming(pane(), entry().path);
                                         return (
@@ -1759,7 +1763,11 @@ export function FileListView(props: { pane?: PaneId }) {
                                             trigger={(onContextMenu) => (
                                               <View
                                                 onContextMenu={onContextMenu}
-                                                ref={(r) =>
+                                                ref={(r) => {
+                                                  if (!canAcceptDrop()) return;
+                                                  if (!dropSlotId) {
+                                                    dropSlotId = `folder:${pane()}:grid:${nextDropSlot++}`;
+                                                  }
                                                   registerDropTarget({
                                                     id: dropSlotId,
                                                     kind: "folder",
@@ -1767,8 +1775,8 @@ export function FileListView(props: { pane?: PaneId }) {
                                                     ref: r,
                                                     getDestPath: () => entryDropDest(entry()),
                                                     getLabel: () => entry().name,
-                                                  })
-                                                }
+                                                  });
+                                                }}
                                                 accessible={!renaming()}
                                                 focusable={!renaming()}
                                                 role="option"
@@ -1991,9 +1999,13 @@ export function FileListView(props: { pane?: PaneId }) {
                                 }
                               >
                                 {(entry) => {
-                                  const dropSlotId = `folder:${pane()}:list:${nextDropSlot++}`;
-                                  cleanup(() => unregisterDropTarget(dropSlotId));
-                                  const dropHovered = () => isDropTargetHovered(dropSlotId);
+                                  const canAcceptDrop = () => entry().isDir && !isArchiveView(entry().path);
+                                  let dropSlotId: string | null = null;
+                                  cleanup(() => {
+                                    if (dropSlotId) unregisterDropTarget(dropSlotId);
+                                  });
+                                  const dropHovered = () =>
+                                    dropSlotId !== null && isDropTargetHovered(dropSlotId);
                                   const dragged = () => isPathBeingDragged(entry().path);
                                   const renaming = () => isInlineRenaming(pane(), entry().path);
                                   return (
@@ -2016,7 +2028,11 @@ export function FileListView(props: { pane?: PaneId }) {
                                     trigger={(onContextMenu) => (
                                       <View
                                         onContextMenu={onContextMenu}
-                                        ref={(r) =>
+                                        ref={(r) => {
+                                          if (!canAcceptDrop()) return;
+                                          if (!dropSlotId) {
+                                            dropSlotId = `folder:${pane()}:list:${nextDropSlot++}`;
+                                          }
                                           registerDropTarget({
                                             id: dropSlotId,
                                             kind: "folder",
@@ -2024,8 +2040,8 @@ export function FileListView(props: { pane?: PaneId }) {
                                             ref: r,
                                             getDestPath: () => entryDropDest(entry()),
                                             getLabel: () => entry().name,
-                                          })
-                                        }
+                                          });
+                                        }}
                                         accessible={!renaming()}
                                         focusable={!renaming()}
                                         role="option"
@@ -2082,6 +2098,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                               <TruncatedText
                                                 text={displayEntryName(entry(), showFileExtensions())}
                                                 tooltipText={entry().name}
+                                                knownWidth={Math.max(40, detailsCols().name - 32)}
                                                 class="flex-1 truncate text-sm text-foreground"
                                               />
                                             }

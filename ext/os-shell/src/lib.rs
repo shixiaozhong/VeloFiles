@@ -18,6 +18,7 @@ use nsh_core::prelude::*;
 
 pub use context_menu::ShellMenuResult;
 pub use drives::DriveInfo;
+pub use icons::{SystemIconRequest, SystemIconResult};
 pub use quick_access::PinnedFolder;
 pub use trash::TrashItem;
 
@@ -69,6 +70,22 @@ impl OsShell {
     /// Returns `null` when unavailable.
     pub fn system_icon(path: String, is_dir: bool, extension: String) -> Option<String> {
         icons::extract_system_icon(&path, is_dir, &extension)
+    }
+
+    /// Asynchronously extracts a batch of OS native shell icons on a background blocking thread
+    /// so virtualized file lists never stall the UI thread while scrolling cold folders.
+    pub async fn system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<SystemIconResult> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || icons::extract_system_icons_batch(requests))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = requests;
+            Vec::new()
+        }
     }
 
     /// Opens `path` with the operating system's default application.
@@ -215,6 +232,30 @@ mod tests {
                     .unwrap_or("")
                     .starts_with("data:image/png;base64,iVBORw0KGgo")
             );
+            let batch = icons::extract_system_icons_batch(vec![
+                SystemIconRequest {
+                    key: "__dir__".to_owned(),
+                    path: String::new(),
+                    is_dir: true,
+                    extension: String::new(),
+                },
+                SystemIconRequest {
+                    key: "ext:txt".to_owned(),
+                    path: String::new(),
+                    is_dir: false,
+                    extension: "txt".to_owned(),
+                },
+                SystemIconRequest {
+                    key: "ext:txt".to_owned(),
+                    path: String::new(),
+                    is_dir: false,
+                    extension: "txt".to_owned(),
+                },
+            ]);
+            assert_eq!(batch.len(), 3);
+            assert!(batch[0].uri.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+            assert!(batch[1].uri.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+            assert_eq!(batch[1].uri, batch[2].uri);
         }
     }
 

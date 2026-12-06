@@ -111,6 +111,14 @@ function parseShellItems(json: string): ShellMenuItem[] {
   }
 }
 
+let nextShellMenuHostId = 1;
+// Only one context menu can be open at a time across the app, so sharing reactive query state
+// avoids allocating 4 signals per virtualized file row during rapid scrolling.
+const activeShellMenuHostId = signal<number>(0);
+const sharedShellLoading = signal(true);
+const sharedShellItems = signal<ShellMenuItem[]>([]);
+const sharedShellError = signal<string | null>(null);
+
 /**
  * ContextMenu host that adds:
  * 1. Instant 0ms NSH menu opening with async background `OsShell.queryShellMenu` population.
@@ -128,10 +136,8 @@ export function ShellContextMenuHost(props: {
   trigger: (onContextMenu: (e: ContextMenuEvent) => void) => JSX.Element;
   children: (shell: ShellMenuController) => JSX.Element;
 }) {
-  const menuOpen = signal(false);
-  const loading = signal(true);
-  const items = signal<ShellMenuItem[]>([]);
-  const error = signal<string | null>(null);
+  const hostId = nextShellMenuHostId++;
+  const isOpen = () => activeShellMenuHostId() === hostId;
 
   let sessionId = 0;
   let querySeq = 0;
@@ -203,17 +209,25 @@ export function ShellContextMenuHost(props: {
     queryStarted = true;
     const target = props.getTarget();
     if (!target || target.paths.length === 0) {
-      loading.set(false);
-      items.set([]);
-      error.set(null);
+      if (isOpen()) {
+        batch(() => {
+          sharedShellLoading.set(false);
+          sharedShellItems.set([]);
+          sharedShellError.set(null);
+        });
+      }
       return;
     }
     activeContext = target.context;
     releaseNow();
     const seq = ++querySeq;
-    loading.set(true);
-    error.set(null);
-    items.set([]);
+    if (isOpen()) {
+      batch(() => {
+        sharedShellLoading.set(true);
+        sharedShellError.set(null);
+        sharedShellItems.set([]);
+      });
+    }
 
     void OsShell.queryShellMenu(target.paths, target.background, false)
       .then((res) => {
@@ -230,14 +244,14 @@ export function ShellContextMenuHost(props: {
           if (res.sessionId > 0) OsShell.releaseShellMenu(res.sessionId);
           return;
         }
-        if (seq !== querySeq || !menuOpen()) {
+        if (seq !== querySeq || !isOpen()) {
           if (res.sessionId > 0) OsShell.releaseShellMenu(res.sessionId);
           return;
         }
         sessionId = res.sessionId;
         batch(() => {
-          items.set(parsed);
-          loading.set(false);
+          sharedShellItems.set(parsed);
+          sharedShellLoading.set(false);
         });
         syncPinnedShellVerbMetadata(
           parsed
@@ -254,15 +268,17 @@ export function ShellContextMenuHost(props: {
       })
       .catch((err) => {
         pendingInvokeKey = null;
-        if (seq !== querySeq) return;
-        loading.set(false);
-        error.set(err instanceof Error ? err.message : String(err));
+        if (seq !== querySeq || !isOpen()) return;
+        batch(() => {
+          sharedShellLoading.set(false);
+          sharedShellError.set(err instanceof Error ? err.message : String(err));
+        });
       });
   };
 
   const invokeItem = (item: ShellMenuItem) => {
     // Frame-0 optimistic pinned item clicked before query resolved: queue invoke on completion!
-    if (item.id <= 0 && item.key && loading()) {
+    if (item.id <= 0 && item.key && sharedShellLoading()) {
       pendingInvokeKey = item.key;
       startQuery();
       return;
@@ -278,7 +294,7 @@ export function ShellContextMenuHost(props: {
     const target = props.getTarget();
     if (!target || target.paths.length === 0) return;
     releaseNow();
-    menuOpen.set(false);
+    if (isOpen()) activeShellMenuHostId.set(0);
     void showNativeShellMenu(
       target.paths,
       target.background,
@@ -294,7 +310,7 @@ export function ShellContextMenuHost(props: {
       const target = props.getTarget();
       if (target && target.paths.length > 0) {
         suppressUntil = Date.now() + 300;
-        menuOpen.set(false);
+        if (isOpen()) activeShellMenuHostId.set(0);
         void showNativeShellMenu(
           target.paths,
           target.background,
@@ -308,30 +324,30 @@ export function ShellContextMenuHost(props: {
   const handleOpenChange = (open: boolean) => {
     if (open) {
       if (Date.now() < suppressUntil) {
-        menuOpen.set(false);
+        if (isOpen()) activeShellMenuHostId.set(0);
         return;
       }
       const target = props.getTarget();
       if (target) activeContext = target.context;
       pendingInvokeKey = null;
       queryStarted = false;
-      // Set loading=true BEFORE/WITH menuOpen=true in one atomic batch so Frame 0 immediately
+      // Set loading=true BEFORE/WITH opening in one atomic batch so Frame 0 immediately
       // includes optimistic pinned items at their final height with zero layout jump.
       batch(() => {
-        loading.set(true);
-        error.set(null);
-        items.set([]);
-        menuOpen.set(true);
+        sharedShellLoading.set(true);
+        sharedShellError.set(null);
+        sharedShellItems.set([]);
+        activeShellMenuHostId.set(hostId);
       });
       // Let Frame 0 paint the popup immediately before updating selection or starting COM pre-warm.
       prewarmTimer = setTimeout(() => {
         prewarmTimer = null;
-        if (!menuOpen()) return;
+        if (!isOpen()) return;
         props.onBeforeOpen?.();
         startQuery();
       }, pinnedShellVerbs().length > 0 ? 0 : 60);
     } else {
-      menuOpen.set(false);
+      if (isOpen()) activeShellMenuHostId.set(0);
       queryStarted = false;
       if (pendingInvokeKey === null) {
         querySeq++;
@@ -341,15 +357,18 @@ export function ShellContextMenuHost(props: {
   };
 
   cleanup(() => {
-    pendingInvokeKey = null;
-    querySeq++;
-    releaseNow();
+    if (sessionId > 0 || prewarmTimer !== null || releaseTimer !== null || isOpen()) {
+      pendingInvokeKey = null;
+      querySeq++;
+      if (isOpen()) activeShellMenuHostId.set(0);
+      releaseNow();
+    }
   });
 
   const controller: ShellMenuController = {
-    loading,
-    items,
-    error,
+    loading: () => (isOpen() ? sharedShellLoading() : true),
+    items: () => (isOpen() ? sharedShellItems() : []),
+    error: () => (isOpen() ? sharedShellError() : null),
     context: () => props.getTarget()?.context ?? activeContext,
     ensureLoaded: startQuery,
     invoke: invokeItem,
@@ -358,7 +377,7 @@ export function ShellContextMenuHost(props: {
 
   return (
     <ContextMenu
-      open={menuOpen()}
+      open={isOpen()}
       disabled={props.disabled}
       class={props.class}
       style={props.style}

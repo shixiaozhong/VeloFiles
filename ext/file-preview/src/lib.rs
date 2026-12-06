@@ -39,12 +39,30 @@ pub struct FilePreview;
 impl FilePreview {
     /// Inspects `path` and returns a unified preview payload.
     pub async fn inspect(path: String, max_bytes: u32) -> Result<FilePreviewResult, String> {
-        inspect::inspect(&path, max_bytes)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || inspect::inspect(&path, max_bytes))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inspect::inspect(&path, max_bytes)
+        }
     }
 
     /// Reads up to `max_bytes` of a file for inline text preview.
     pub async fn read_text(path: String, max_bytes: u32) -> Result<TextPreview, String> {
-        inspect::read_text(&path, max_bytes)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || inspect::read_text(&path, max_bytes))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inspect::read_text(&path, max_bytes)
+        }
     }
 
     /// Returns `true` when `extension` is a raster image directly renderable by NSH `<Image>`.
@@ -58,7 +76,16 @@ impl FilePreview {
         page_index: u32,
         max_width: u32,
     ) -> Result<PdfPageResult, String> {
-        pdf::render_pdf_page(Path::new(&path), page_index, max_width)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || pdf::render_pdf_page(Path::new(&path), page_index, max_width))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            pdf::render_pdf_page(Path::new(&path), page_index, max_width)
+        }
     }
 
     /// Inspects a single file inside an archive (`.3mf`, `.zip`, `.tar`, `.tar.gz`) for inline viewing.
@@ -67,12 +94,33 @@ impl FilePreview {
         entry_name: String,
         max_bytes: u32,
     ) -> Result<FilePreviewResult, String> {
-        archive::inspect_archive_entry(Path::new(&archive_path), &entry_name, max_bytes)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || {
+                archive::inspect_archive_entry(Path::new(&archive_path), &entry_name, max_bytes)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::inspect_archive_entry(Path::new(&archive_path), &entry_name, max_bytes)
+        }
     }
 
     /// Extracts an embedded thumbnail URL (`file:///...`) from supported container files (e.g. `.3mf`).
     pub async fn thumbnail_url(path: String) -> Option<String> {
-        archive::extract_3mf_thumbnail(Path::new(&path))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || archive::extract_3mf_thumbnail(Path::new(&path)))
+                .await
+                .ok()
+                .flatten()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::extract_3mf_thumbnail(Path::new(&path))
+        }
     }
 
     /// Extracts a single archive entry to a temporary file (preserving its filename & extension)
@@ -81,12 +129,32 @@ impl FilePreview {
         archive_path: String,
         entry_name: String,
     ) -> Result<String, String> {
-        archive::extract_entry_to_temp(Path::new(&archive_path), &entry_name)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || {
+                archive::extract_entry_to_temp(Path::new(&archive_path), &entry_name)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::extract_entry_to_temp(Path::new(&archive_path), &entry_name)
+        }
     }
 
     /// Inspects a `.3mf` container for embedded thumbnail, slicer/model metadata, and structure stats.
     pub async fn inspect_3mf_summary(path: String) -> Result<ThreeMfSummary, String> {
-        archive::inspect_3mf_summary(Path::new(&path))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || archive::inspect_3mf_summary(Path::new(&path)))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::inspect_3mf_summary(Path::new(&path))
+        }
     }
 }
 

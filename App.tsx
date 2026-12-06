@@ -11,6 +11,7 @@ import { DetailsPane } from "./src/components/DetailsPane";
 import { DiskTreeView } from "./src/components/DiskTreeView";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileDragGhost } from "./src/components/FileDragGhost";
+import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
@@ -209,6 +210,7 @@ function QuickLookSpaceKey() {
 
 function App() {
   applyCurrentAppearance();
+  prewarmCommonSystemIcons();
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
 

@@ -80,15 +80,38 @@ export function isTextLayoutTruncated(
 /**
  * Text element that attaches a `TooltipBubble` hover tooltip ONLY when the rendered
  * text actually overflows its laid-out box or line clamp.
+ * When `knownWidth` is supplied (e.g. a fixed-width table column), truncation is computed
+ * purely from the known width with zero per-row signals, effects, or layout callbacks.
  */
 export function TruncatedText(props: {
   text: string;
   tooltipText?: string;
   maxLines?: number;
+  knownWidth?: number;
   class?: string;
   style?: StyleProp<TextStyle>;
   disabled?: boolean;
 }) {
+  if (props.knownWidth !== undefined) {
+    const isClipped = () => {
+      if (props.disabled) return false;
+      const w = props.knownWidth ?? 0;
+      if (w <= 0) return false;
+      const estimated = estimateRenderedTextWidth(props.text.trim(), props.class);
+      const maxL = props.maxLines ?? 1;
+      return maxL <= 1 ? estimated > w + 6 : estimated > w * maxL * 0.88 + 8;
+    };
+    return (
+      <Text
+        class={props.class}
+        style={props.style}
+        tooltip={isClipped() ? <TooltipBubble label={props.tooltipText ?? props.text} /> : undefined}
+      >
+        {props.text}
+      </Text>
+    );
+  }
+
   const truncated = signal(false);
   let boxWidth = 0;
   let lastLines: TextLayoutLine[] = [];
