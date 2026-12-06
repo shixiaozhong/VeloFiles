@@ -118,13 +118,21 @@ export function getDiskTreeSession(tabId: string): DiskTreeTabSession | undefine
   return _diskTreeSessions.get(tabId);
 }
 
-const _gridColumnCount = signal(6);
-export const gridColumnCount = () => _gridColumnCount();
-export function setGridColumnCount(cols: number) {
+const _leftGridColumnCount = signal(6);
+const _rightGridColumnCount = signal(6);
+export const paneGridColumnCount = (pane: PaneId) =>
+  pane === "left" ? _leftGridColumnCount() : _rightGridColumnCount();
+export const gridColumnCount = () => paneGridColumnCount(activePane());
+export function setPaneGridColumnCount(pane: PaneId, cols: number) {
   const clamped = Math.max(2, Math.min(14, Math.floor(cols)));
-  if (clamped !== _gridColumnCount()) {
-    _gridColumnCount.set(clamped);
+  if (pane === "left") {
+    _leftGridColumnCount.set(clamped);
+  } else {
+    _rightGridColumnCount.set(clamped);
   }
+}
+export function setGridColumnCount(cols: number) {
+  setPaneGridColumnCount(activePane(), cols);
 }
 
 export function setDiskTreeSession(tabId: string, session: DiskTreeTabSession): void {
@@ -403,14 +411,17 @@ export const currentPaneState = (): PaneState => activeTab()[activePane()];
 export const currentPath = () => currentPaneState().path;
 export const searchQuery = () => currentPaneState().searchQuery;
 export const selectedPaths = () => currentPaneState().selectedPaths;
-export const canGoBack = () => currentPaneState().historyIndex > 0;
-export const canGoForward = () =>
-  currentPaneState().historyIndex < currentPaneState().history.length - 1;
-export const canGoUp = () => {
-  const cur = currentPath();
+export const paneCanGoBack = (pane: PaneId) => paneState(pane).historyIndex > 0;
+export const paneCanGoForward = (pane: PaneId) =>
+  paneState(pane).historyIndex < paneState(pane).history.length - 1;
+export const paneCanGoUp = (pane: PaneId) => {
+  const cur = paneState(pane).path;
   if (isArchiveView(cur)) return true;
   return !isNonDirectoryPath(cur) && FileSystem.parentDir(cur) !== null;
 };
+export const canGoBack = () => paneCanGoBack(activePane());
+export const canGoForward = () => paneCanGoForward(activePane());
+export const canGoUp = () => paneCanGoUp(activePane());
 export const settingsOpen = () => isSettingsView(currentPath());
 
 export const recentPaths = () => _recentPaths();
@@ -418,8 +429,7 @@ export const editingPath = () => _editingPath();
 export const quickAccessItems = () => _quickAccess();
 export const drives = () => _drives();
 
-export const pathSegments = computed<PathSegment[]>(() => {
-  const cur = currentPath();
+export function pathSegmentsForPath(cur: string): PathSegment[] {
   const archive = parseArchiveViewPath(cur);
   if (archive) {
     const parent = FileSystem.parentDir(archive.archivePath);
@@ -427,7 +437,12 @@ export const pathSegments = computed<PathSegment[]>(() => {
     return buildArchiveBreadcrumbs(archive.archivePath, archive.innerPath, hostSegs);
   }
   return isNonDirectoryPath(cur) ? [] : FileSystem.pathSegments(cur);
-});
+}
+
+export const panePathSegments = (pane: PaneId): PathSegment[] =>
+  pathSegmentsForPath(paneState(pane).path);
+
+export const pathSegments = computed<PathSegment[]>(() => pathSegmentsForPath(currentPath()));
 
 async function loadPaneListing(path: string, hidden: boolean): Promise<DirListing> {
   const archive = parseArchiveViewPath(path);
@@ -615,6 +630,36 @@ export function setActivePane(pane: PaneId) {
   schedulePersistTabSession();
 }
 
+export function switchActivePane() {
+  if (!activeTab().dualPane) return;
+  const next: PaneId = activeTab().activePane === "left" ? "right" : "left";
+  batch(() => {
+    setActivePane(next);
+    _focusPaneSeq.update((n) => n + 1);
+  });
+}
+
+export function swapDualPanes() {
+  if (!activeTab().dualPane) return;
+  batch(() => {
+    _editingPath.set(false);
+    updateActiveTab((tab) => ({
+      ...tab,
+      left: tab.right,
+      right: tab.left,
+    }));
+  });
+  schedulePersistTabSession();
+}
+
+export function syncPaneToOther(sourcePane: PaneId) {
+  if (!activeTab().dualPane) return;
+  const targetPane: PaneId = sourcePane === "left" ? "right" : "left";
+  const srcPath = paneState(sourcePane).path;
+  if (!srcPath) return;
+  navigate(srcPath, targetPane);
+}
+
 export function toggleDualPane() {
   if (!reduceMotion()) {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -711,64 +756,81 @@ export function navigateAndSelect(parentDir: string, targetPath: string) {
   schedulePersistTabSession();
 }
 
-export function goBack() {
-  if (!canGoBack()) return;
+export function goBack(targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  if (!paneCanGoBack(pane)) return;
   batch(() => {
+    _editingPath.set(false);
     let nextPath = "";
-    updatePane(activePane(), (p) => {
+    updateActiveTab((tab) => {
+      const p = tab[pane];
       const idx = p.historyIndex - 1;
       nextPath = p.history[idx];
       return {
-        ...p,
-        path: nextPath,
-        historyIndex: idx,
-        selectedPaths: [],
-        selectionAnchor: null,
-        selectionFocus: null,
-        searchQuery: "",
+        ...tab,
+        activePane: tab.dualPane ? pane : "left",
+        [pane]: {
+          ...p,
+          path: nextPath,
+          historyIndex: idx,
+          selectedPaths: [],
+          selectionAnchor: null,
+          selectionFocus: null,
+          searchQuery: "",
+        },
       };
     });
     if (!isVirtualView(nextPath)) {
+      _keyboardZone.set("files");
       _focusPaneSeq.update((n) => n + 1);
     }
   });
   schedulePersistTabSession();
 }
 
-export function goForward() {
-  if (!canGoForward()) return;
+export function goForward(targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  if (!paneCanGoForward(pane)) return;
   batch(() => {
+    _editingPath.set(false);
     let nextPath = "";
-    updatePane(activePane(), (p) => {
+    updateActiveTab((tab) => {
+      const p = tab[pane];
       const idx = p.historyIndex + 1;
       nextPath = p.history[idx];
       return {
-        ...p,
-        path: nextPath,
-        historyIndex: idx,
-        selectedPaths: [],
-        selectionAnchor: null,
-        selectionFocus: null,
-        searchQuery: "",
+        ...tab,
+        activePane: tab.dualPane ? pane : "left",
+        [pane]: {
+          ...p,
+          path: nextPath,
+          historyIndex: idx,
+          selectedPaths: [],
+          selectionAnchor: null,
+          selectionFocus: null,
+          searchQuery: "",
+        },
       };
     });
     if (!isVirtualView(nextPath)) {
+      _keyboardZone.set("files");
       _focusPaneSeq.update((n) => n + 1);
     }
   });
   schedulePersistTabSession();
 }
 
-export function goUp() {
-  const cur = currentPath();
+export function goUp(targetPane?: PaneId) {
+  const pane = targetPane ?? activePane();
+  const cur = paneState(pane).path;
   const archive = parseArchiveViewPath(cur);
   if (archive) {
     const target = parentArchiveViewPath(cur, FileSystem.parentDir(archive.archivePath));
-    if (target) navigate(target);
+    if (target) navigate(target, pane);
     return;
   }
   const parent = FileSystem.parentDir(cur);
-  if (parent) navigate(parent);
+  if (parent) navigate(parent, pane);
 }
 
 const _trashVersion = signal(0);

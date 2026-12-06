@@ -117,6 +117,15 @@ test("toggles Dual Pane mode on and off", async () => {
 
   await app.press("label:Close second pane");
   await app.waitFor("label:Close second pane", { state: "gone" });
+
+  // Regression: toggling Dual Pane on -> off while in Grid view must not loop gridColumnCount effects
+  await app.press("label:Grid view >> nth=0");
+  await app.waitFor("id:pane-left-grid");
+  await app.press("label:Dual pane >> nth=0");
+  await app.waitFor("id:pane-right");
+  await app.press("label:Dual pane >> nth=0");
+  await app.waitFor("id:pane-right", { state: "gone" });
+  await app.waitFor("id:pane-left-grid");
 });
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
@@ -1966,6 +1975,64 @@ test("supports CommandBar View menu (icon sizes, compact view, show extensions) 
     await app.waitFor("label:(None)");
     await app.press("label:(None)");
     await app.waitFor("id:group-section-header", { state: "gone" });
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("supports independent Dual Pane navigation, inline path editing, per-pane views, sync, and swap", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "dual-pane-ux-e2e-" + stamp);
+  try {
+    const dirA = FileSystem.createDir(root, "left-side");
+    const dirB = FileSystem.createDir(root, "right-side");
+    FileSystem.createFile(dirA, "left-only.txt");
+    FileSystem.createFile(dirB, "right-only.txt");
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, dirA);
+    await app.waitFor("label:left-only.txt");
+
+    // 1. Open Dual Pane -> both independent headers appear
+    await app.press("label:Dual pane >> nth=0");
+    await app.waitFor("id:pane-left-header");
+    await app.waitFor("id:pane-right-header");
+
+    // 2. Edit right pane's inline path directly -> right moves to dirB while left stays at dirA
+    await app.press("label:Edit right pane path");
+    await app.waitFor("id:pane-right-path-input");
+    await app.keyboard.press("backspace");
+    await app.type("id:pane-right-path-input", dirB);
+    await app.keyboard.press("enter");
+    await app.waitFor("label:right-only.txt");
+    expect(app.shows("label:left-only.txt")).toBe(true);
+
+    // 3. Toggle left pane to Grid view independently while right pane remains in Details view
+    await app.press("label:Toggle left pane view");
+    await app.waitFor("id:pane-left-grid");
+    await app.waitFor("id:pane-right-list");
+
+    // 4. Swap panes -> dirA (Grid) moves to right, dirB (Details) moves to left
+    await app.press("label:Swap panes");
+    await app.waitFor("id:pane-right-grid");
+    await app.waitFor("id:pane-left-list");
+
+    // 5. Per-pane Up and Back work directly on right pane
+    await app.press("label:right pane up");
+    await app.waitFor("label:left-side");
+    await app.press("label:right pane back");
+    await app.waitFor("id:pane-right-grid");
+
+    // 6. Sync left pane (dirB) to right -> right navigates to dirB (Details)
+    await app.press("label:Sync left pane to right");
+    await app.waitFor("id:pane-right-list");
+
+    // Close Dual Pane cleanly
+    await app.press("label:Close second pane");
+    await app.waitFor("id:pane-right-header", { state: "gone" });
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);

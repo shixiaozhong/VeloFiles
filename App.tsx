@@ -96,6 +96,7 @@ import {
   sidebarOpen,
   sidebarWidth,
   stepQuickLook,
+  switchActivePane,
   stopDirWatchers,
   stopTabSessionTimer,
   syncDirWatchers,
@@ -118,7 +119,7 @@ function resolveLaunchTarget(rawArg: string, cwd: string): string {
 
 /** Active only while browsing a real folder; auto-unbinds when dialogs, Settings, Home, or Quick Look open. */
 function FileListKeymap() {
-  const isGridMode = () => viewMode() === "grid" && !dualPaneEnabled();
+  const isGridMode = () => viewMode() === "grid";
   const isColumnsMode = () => viewMode() === "columns" && !dualPaneEnabled();
 
   keymap.bind(
@@ -159,6 +160,9 @@ function FileListKeymap() {
       "shift+home": () => selectEdge("first", true),
       "shift+end": () => selectEdge("last", true),
       backspace: () => goUp(),
+      tab: () => {
+        if (dualPaneEnabled()) switchActivePane();
+      },
     },
     { when: "notEditing", overFocused: true },
   );
@@ -395,7 +399,9 @@ function App() {
                             </ResizablePanel>
 
                             <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
-                              <FileListView pane="right" />
+                              <If when={dualPaneEnabled()}>
+                                <FileListView pane="right" />
+                              </If>
                             </ResizablePanel>
 
                             <ResizablePanel

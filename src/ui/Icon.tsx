@@ -3,6 +3,7 @@ import { Icon as NshIcon } from "nsh-icon";
 import {
   AppWindow,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
@@ -88,6 +89,7 @@ import {
 
 export type IconName =
   | "arrow-left"
+  | "arrow-left-right"
   | "arrow-right"
   | "arrow-up"
   | "arrow-up-down"
@@ -186,6 +188,7 @@ export type IconTone =
 
 const ICONS: Record<IconName, string> = {
   "arrow-left": ArrowLeft,
+  "arrow-left-right": ArrowLeftRight,
   "arrow-right": ArrowRight,
   "arrow-up": ArrowUp,
   "arrow-up-down": ArrowUpDown,

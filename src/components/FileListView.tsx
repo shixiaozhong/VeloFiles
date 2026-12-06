@@ -1,5 +1,5 @@
-import type { ListRef, PressEvent, ViewRef } from "nsh";
-import { cleanup, computed, effect, Image, List, resource, signal, Text, View } from "nsh";
+import type { InputRef, ListRef, PressEvent, ViewRef } from "nsh";
+import { cleanup, computed, effect, Image, keymap, List, resource, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { FilePreview } from "file-preview";
@@ -47,9 +47,11 @@ import {
   focusPaneSeq,
   folderSizeFor,
   folderSizesVersion,
-  gridColumnCount,
+  goBack,
+  goUp,
   hasPasteableFiles,
   hasTag,
+  HOME_VIEW_PATH,
   importDroppedFiles,
   inlineRename,
   is3mfPath,
@@ -80,10 +82,14 @@ import {
   openProperties,
   openQuickLook,
   openRenameDialog,
+  paneCanGoBack,
+  paneCanGoUp,
+  paneGridColumnCount,
   paneGridSize,
   paneGroupBy,
   paneListingError,
   paneListingState,
+  panePathSegments,
   paneSortDir,
   paneSortKey,
   paneState,
@@ -99,11 +105,14 @@ import {
   selectOnly,
   selectRange,
   setActivePane,
-  setGridColumnCount,
+  setPaneGridColumnCount,
   setSearchQuery,
   setSort,
+  setViewMode,
   showFileExtensions,
   startFileDrag,
+  swapDualPanes,
+  syncPaneToOther,
   TAG_COLORS,
   tagColorFromPath,
   tagDef,
@@ -130,6 +139,7 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  Input,
   MenuItem,
   MenuSeparator,
   MenuSub,
@@ -816,6 +826,269 @@ function GroupSectionHeader(props: { label: string; count: number }) {
   );
 }
 
+function PanePathEscapeKey(props: { onEscape: () => void }) {
+  keymap.bind("escape", () => props.onEscape(), { when: "always", forFocus: true, overFocused: true });
+  return null;
+}
+
+/** Independent per-pane navigation strip shown in Dual Pane mode. */
+function DualPaneHeader(props: { pane: PaneId }) {
+  const pane = () => props.pane;
+  const isActive = () => activePane() === pane();
+  const path = () => paneState(pane()).path;
+  const editing = signal(false);
+  const draft = signal("");
+  let inputRef: InputRef | undefined;
+  let selectTimers: ReturnType<typeof setTimeout>[] = [];
+  let didSelectInitial = false;
+  let userEdited = false;
+
+  const clearSelectTimers = () => {
+    for (const id of selectTimers) clearTimeout(id);
+    selectTimers = [];
+  };
+  cleanup(clearSelectTimers);
+
+  const selectAll = () => {
+    if (!inputRef || !editing()) return;
+    const len = draft().length;
+    inputRef.focus();
+    if (len > 0) inputRef.setSelection(0, len);
+  };
+
+  const scheduleSelectAll = () => {
+    clearSelectTimers();
+    for (const delay of [0, 32]) {
+      const id = setTimeout(() => {
+        selectTimers = selectTimers.filter((t) => t !== id);
+        if (!userEdited && editing()) selectAll();
+      }, delay);
+      selectTimers.push(id);
+    }
+  };
+
+  const startEdit = () => {
+    setActivePane(pane());
+    const cur = path();
+    draft.set(isVirtualView(cur) ? "" : (parseArchiveViewPath(cur)?.archivePath ?? cur));
+    didSelectInitial = false;
+    userEdited = false;
+    editing.set(true);
+  };
+
+  const cancelEdit = () => {
+    clearSelectTimers();
+    editing.set(false);
+  };
+
+  const commitEdit = () => {
+    clearSelectTimers();
+    const raw = draft().trim();
+    const picked =
+      raw && !isArchiveView(raw) && isBrowsableArchivePath(raw) ? archiveViewPath(raw) : raw;
+    editing.set(false);
+    if (picked && picked !== path()) {
+      navigate(picked, pane());
+    }
+  };
+
+  const allSegs = () => panePathSegments(pane());
+  const visibleSegs = () => {
+    const segs = allSegs();
+    return segs.length > 3 ? segs.slice(segs.length - 3) : segs;
+  };
+  const hiddenParentPath = () => {
+    const segs = allSegs();
+    return segs.length > 3 ? segs[segs.length - 4].path : null;
+  };
+  const isGrid = () => paneViewMode(pane()) === "grid";
+
+  return (
+    <View
+      testID={`pane-${pane()}-header`}
+      class={`h-9 flex-row items-center gap-1 border-t-2 border-b border-b-border px-1.5 ${
+        isActive()
+          ? "border-t-primary bg-accent/55"
+          : "border-t-transparent bg-background/80"
+      } ${MOTION_CLASSES.hoverWash}`}
+    >
+      <View class="flex-row items-center gap-0.5 shrink-0">
+        <IconButton
+          icon="arrow-left"
+          size="xs"
+          accessibilityLabel={`${pane()} pane back`}
+          tooltip="Back"
+          disabled={!paneCanGoBack(pane())}
+          onPress={() => goBack(pane())}
+          class="size-6"
+        />
+        <IconButton
+          icon="arrow-up"
+          size="xs"
+          accessibilityLabel={`${pane()} pane up`}
+          tooltip="Up to parent folder"
+          disabled={!paneCanGoUp(pane())}
+          onPress={() => goUp(pane())}
+          class="size-6"
+        />
+        <IconButton
+          icon="home"
+          size="xs"
+          iconTone={isHomeView(path()) ? "primary" : "muted"}
+          accessibilityLabel={`${pane()} pane home`}
+          tooltip="Home"
+          onPress={() => navigate(HOME_VIEW_PATH, pane())}
+          class="size-6"
+        />
+      </View>
+
+      <View class="flex-1 min-w-0">
+        <If
+          when={editing()}
+          else={
+            <View class="h-6 flex-row items-center overflow-hidden rounded-md border border-border/70 bg-card/80 px-1.5">
+              <If
+                when={allSegs().length > 0}
+                else={
+                  <Text
+                    class={`truncate text-xs ${
+                      isActive() ? "font-semibold text-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    {isHomeView(path()) ? "Home" : folderTitleFromPath(path())}
+                  </Text>
+                }
+              >
+                <View class="flex-row items-center overflow-hidden">
+                  <If when={hiddenParentPath()}>
+                    {(parentPath) => (
+                      <View class="flex-row items-center shrink-0">
+                        <BaseButton
+                          accessibilityLabel={`Navigate ${pane()} pane up`}
+                          onPress={() => navigate(parentPath(), pane())}
+                          class="h-5 items-center justify-center rounded px-1 hover:bg-muted"
+                        >
+                          <Text class="text-xs text-muted-foreground">…</Text>
+                        </BaseButton>
+                        <Icon name="chevron-right" size={11} tone="muted" />
+                      </View>
+                    )}
+                  </If>
+                  <Each of={visibleSegs()} key={(seg) => seg.path}>
+                    {(seg, idx) => (
+                      <View class="flex-row items-center min-w-0">
+                        <If when={idx() > 0}>
+                          <Icon name="chevron-right" size={11} tone="muted" />
+                        </If>
+                        <BaseButton
+                          accessibilityLabel={`${pane()} pane: ${seg().label}`}
+                          onPress={() => navigate(seg().path, pane())}
+                          class="h-5 max-w-32 items-center justify-center rounded px-1 hover:bg-muted active:bg-accent"
+                        >
+                          <Text
+                            class={`truncate text-xs ${
+                              idx() === visibleSegs().length - 1 && isActive()
+                                ? "font-semibold text-foreground"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {seg().label}
+                          </Text>
+                        </BaseButton>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+              <BaseButton
+                accessibilityLabel={`Edit ${pane()} pane path`}
+                tooltip="Click to edit path"
+                onPress={startEdit}
+                class="flex-1 h-full min-w-4"
+              />
+            </View>
+          }
+        >
+          <Input
+            ref={(r) => {
+              inputRef = r;
+              scheduleSelectAll();
+            }}
+            value={draft()}
+            onChange={(v) => {
+              userEdited = true;
+              clearSelectTimers();
+              draft.set(v);
+            }}
+            onFocus={() => {
+              if (!didSelectInitial && !userEdited) {
+                didSelectInitial = true;
+                scheduleSelectAll();
+              }
+            }}
+            onSubmit={commitEdit}
+            onBlur={cancelEdit}
+            autoFocus
+            selectTextOnFocus
+            placeholder="Enter folder path…"
+            accessibilityLabel={`${pane()} pane path input`}
+            returnKeyType="done"
+            testID={`pane-${pane()}-path-input`}
+            class="h-6 rounded-md px-1.5 text-xs"
+          />
+          <PanePathEscapeKey onEscape={cancelEdit} />
+        </If>
+      </View>
+
+      <View class="flex-row items-center gap-0.5 shrink-0">
+        <If when={!isVirtualView(path())}>
+          <IconButton
+            icon={isGrid() ? "list" : "layout-grid"}
+            size="xs"
+            accessibilityLabel={`Toggle ${pane()} pane view`}
+            tooltip={isGrid() ? "Switch pane to Details view" : "Switch pane to Grid view"}
+            onPress={() => {
+              setActivePane(pane());
+              setViewMode(isGrid() ? "details" : "grid", pane());
+            }}
+            class="size-6"
+          />
+        </If>
+        <IconButton
+          icon={pane() === "left" ? "arrow-right" : "arrow-left"}
+          size="xs"
+          accessibilityLabel={
+            pane() === "left" ? "Sync left pane to right" : "Sync right pane to left"
+          }
+          tooltip={
+            pane() === "left" ? "Open this folder in right pane" : "Open this folder in left pane"
+          }
+          onPress={() => syncPaneToOther(pane())}
+          class="size-6"
+        />
+        <If when={pane() === "right"}>
+          <IconButton
+            icon="arrow-left-right"
+            size="xs"
+            accessibilityLabel="Swap panes"
+            tooltip="Swap left and right panes"
+            onPress={swapDualPanes}
+            class="size-6"
+          />
+          <IconButton
+            icon="x"
+            size="xs"
+            accessibilityLabel="Close second pane"
+            tooltip="Close second pane"
+            onPress={toggleDualPane}
+            class="size-6"
+          />
+        </If>
+      </View>
+    </View>
+  );
+}
+
 export function FileListView(props: { pane?: PaneId }) {
   const pane = (): PaneId => props.pane ?? "left";
   const state = () => paneState(pane());
@@ -825,11 +1098,11 @@ export function FileListView(props: { pane?: PaneId }) {
   const gridViewportWidth = signal(880);
 
   effect(() => {
-    if (paneViewMode(pane()) !== "grid" || dualPaneEnabled()) return;
+    if (paneViewMode(pane()) !== "grid") return;
     const w = gridViewportWidth();
     const metrics = gridMetrics();
     if (w > 0) {
-      setGridColumnCount(Math.floor((w - 24) / metrics.cellWidth));
+      setPaneGridColumnCount(pane(), Math.floor((w - 24) / metrics.cellWidth));
     }
   });
 
@@ -859,7 +1132,7 @@ export function FileListView(props: { pane?: PaneId }) {
   });
 
   const gridRows = computed<GridListRow[]>(() => {
-    const cols = gridColumnCount();
+    const cols = paneGridColumnCount(pane());
     const sizeKey = paneGridSize(pane());
     const pushChunks = (rows: GridListRow[], list: FileEntry[], prefix: string) => {
       for (let i = 0; i < list.length; i += cols) {
@@ -959,7 +1232,7 @@ export function FileListView(props: { pane?: PaneId }) {
     if (!focusPath) return;
 
     const mode = paneViewMode(pane());
-    const isDetails = mode === "details" || dualPaneEnabled();
+    const isDetails = mode !== "grid";
     if (isDetails && detailsListRef) {
       const idx = detailsRows().findIndex((r) => r.kind === "entry" && r.entry.path === focusPath);
       if (idx === -1) return;
@@ -1064,42 +1337,9 @@ export function FileListView(props: { pane?: PaneId }) {
             isDropTargetHovered(paneDropId()) ? "ring-2 ring-inset ring-primary/60" : ""
           }`}
         >
-      {/* Dual-pane header strip showing pane identity & active focus */}
+      {/* Independent per-pane navigation bar & active focus highlight in Dual Pane mode */}
       <If when={dualPaneEnabled()}>
-        <View
-          class={`h-8 flex-row items-center justify-between gap-2 border-b border-border px-2.5 ${
-            isActive() ? "bg-accent/60" : "bg-background"
-          } ${MOTION_CLASSES.hoverWash}`}
-        >
-          <BaseButton
-            accessibilityLabel={`Focus ${pane()} pane: ${folderTitleFromPath(state().path)}`}
-            onPress={() => setActivePane(pane())}
-            class="flex-1 min-w-0 flex-row items-center gap-2 py-1"
-          >
-            <Icon
-              name="folder"
-              size={14}
-              tone={isActive() ? "primary" : "muted"}
-            />
-            <Text
-              class={`truncate text-xs ${
-                isActive() ? "font-semibold text-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {folderTitleFromPath(state().path)}
-            </Text>
-          </BaseButton>
-          <If when={pane() === "right"}>
-            <IconButton
-              icon="x"
-              size="xs"
-              accessibilityLabel="Close second pane"
-              tooltip="Close second pane"
-              onPress={toggleDualPane}
-              class="size-5"
-            />
-          </If>
-        </View>
+        <DualPaneHeader pane={pane()} />
       </If>
 
       <If
@@ -1122,7 +1362,7 @@ export function FileListView(props: { pane?: PaneId }) {
                   when={paneViewMode(pane()) === "columns" && !dualPaneEnabled()}
                   else={
                     <If
-                      when={paneViewMode(pane()) === "details" || dualPaneEnabled()}
+                      when={paneViewMode(pane()) !== "grid"}
                       else={
                         /* Grid View (responsive virtualized rows with icon size presets & grouping) */
                       <List
@@ -1300,10 +1540,10 @@ export function FileListView(props: { pane?: PaneId }) {
                                         );
                                       }}
                                     </Each>
-                                    <If when={items().length < gridColumnCount()}>
+                                    <If when={items().length < paneGridColumnCount(pane())}>
                                       <Each
                                         of={Array.from({
-                                          length: Math.max(0, gridColumnCount() - items().length),
+                                          length: Math.max(0, paneGridColumnCount(pane()) - items().length),
                                         })}
                                         key={(_, i) => `pad-${i}`}
                                       >
