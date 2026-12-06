@@ -347,7 +347,7 @@ export async function copyPathsToClipboard(overridePaths?: string[]) {
     await Clipboard.writeText(paths.join("\n"));
     showNotice(
       paths.length === 1
-        ? `Copied path “${folderTitleFromPath(paths[0])}”`
+        ? `Copied path “${paths[0]}”`
         : `Copied ${paths.length} paths to clipboard`,
     );
   } catch (err) {

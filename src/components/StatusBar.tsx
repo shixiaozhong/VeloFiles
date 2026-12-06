@@ -30,16 +30,16 @@ export function StatusBar() {
   return (
     <View class="h-7 flex-row items-center justify-between border-t border-border bg-background px-3">
       {/* Left: counts & selection size */}
-      <View class="flex-row items-center gap-2">
-        <Text class="text-xs text-muted-foreground tabular-nums">
+      <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
+        <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
           {shownCount() === totalCount()
             ? `${totalCount()} ${totalCount() === 1 ? "item" : "items"}`
             : `${shownCount()} of ${totalCount()} items`}
         </Text>
 
         <If when={selCount() > 0}>
-          <Separator vertical class="h-3" />
-          <Text class="text-xs text-foreground tabular-nums">
+          <Separator vertical class="h-3 shrink-0" />
+          <Text class="shrink-0 text-xs text-foreground tabular-nums">
             {selCount()} selected
             {selBytes() > 0 ? ` (${formatBytes(selBytes())})` : ""}
           </Text>
@@ -48,8 +48,8 @@ export function StatusBar() {
         <If when={clipboard()}>
           {(clip) => (
             <>
-              <Separator vertical class="h-3" />
-              <Text class="text-xs text-muted-foreground">
+              <Separator vertical class="h-3 shrink-0" />
+              <Text class="shrink-0 text-xs text-muted-foreground">
                 {clip().paths.length} {clip().mode === "cut" ? "cut" : "copied"}
               </Text>
             </>
@@ -59,10 +59,10 @@ export function StatusBar() {
         <If when={notice()}>
           {(n) => (
             <>
-              <Separator vertical class="h-3" />
-              <View class="flex-row items-center gap-1">
+              <Separator vertical class="h-3 shrink-0" />
+              <View class="flex-1 min-w-0 flex-row items-center gap-1">
                 <Text
-                  class={`text-xs ${
+                  class={`min-w-0 truncate text-xs ${
                     n().isError ? "text-destructive" : "text-primary"
                   }`}
                 >
@@ -73,7 +73,7 @@ export function StatusBar() {
                   size="xs"
                   accessibilityLabel="Dismiss notice"
                   onPress={dismissNotice}
-                  class="size-4"
+                  class="size-4 shrink-0"
                 />
               </View>
             </>
@@ -82,7 +82,7 @@ export function StatusBar() {
       </View>
 
       {/* Right: compact view & details toggles */}
-      <View class="flex-row items-center gap-1">
+      <View class="shrink-0 flex-row items-center gap-1">
         <IconButton
           icon="list"
           size="xs"

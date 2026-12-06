@@ -1,12 +1,13 @@
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
 import type { JSX } from "nsh";
-import { colorScheme, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, Image, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
 import {
   accentColor,
   autoCalculateFolderSizes,
+  clearPinnedShellVerbs,
   closeAllDiskTreeTabs,
   diskTreeApparentSize,
   diskTreeDepth,
@@ -25,10 +26,13 @@ import {
   indexStatus,
   installIndexService,
   minimizeToTray,
+  movePinnedShellVerb,
+  pinnedShellVerbs,
   quickAccessSyncing,
   quickAccessSyncStatus,
   quickSearchEnabled,
   rebuildSearchIndex,
+  reorderPinnedShellVerb,
   resolveDiskTreeWorkers,
   restoreTabsOnStartup,
   setAccentColor,
@@ -53,6 +57,7 @@ import {
   showHidden,
   syncWindowsQuickAccessNow,
   themePref,
+  togglePinnedShellVerb,
   toggleShowHidden,
   uninstallIndexService,
   windowBackdrop,
@@ -249,6 +254,9 @@ export function SettingsView() {
   const launchAtLogin = signal(false);
   const launchAtLoginBusy = signal(false);
   const launchAtLoginNote = signal<string | null>(null);
+  const draggingVerbKey = signal<string | null>(null);
+  const draggingVerbOffsetY = signal(0);
+  const PINNED_ROW_PITCH = 42; // h-9 (36px) + gap-1.5 (6px)
 
   if (desktopAvailable) {
     void Application.launchAtLogin()
@@ -296,6 +304,7 @@ export function SettingsView() {
     showCard("files", "colored file tags finder color labels sidebar") ||
     showCard("files", "restore tabs session startup reopen closed tabs") ||
     showCard("files", "auto-calculate folder size calculate auto details column recursive") ||
+    showCard("files", "context menu pinned shell extensions order sort reorder drag more options") ||
     showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login") ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
     showCard("shortcuts", "keyboard shortcuts keybindings about version");
@@ -607,6 +616,153 @@ export function SettingsView() {
                   </View>
                 }
               />
+            </If>
+
+            <If when={showCard("files", "context menu pinned shell extensions order sort reorder drag more options")}>
+              <SettingCard
+                title="Pinned context menu items"
+                description="Drag items to customize the order of third-party extensions pinned from More options ▸."
+                right={
+                  <If when={pinnedShellVerbs().length > 0}>
+                    <View class="flex-row items-center gap-2">
+                      <Badge label={`${pinnedShellVerbs().length}`} />
+                      <Button
+                        label="Clear all"
+                        variant="ghost"
+                        size="xs"
+                        accessibilityLabel="Clear all pinned context menu items"
+                        onPress={clearPinnedShellVerbs}
+                      />
+                    </View>
+                  </If>
+                }
+              >
+                <If
+                  when={pinnedShellVerbs().length > 0}
+                  else={
+                    <Text class="text-xs text-muted-foreground">
+                      No pinned extensions yet. Open More options ▸ in any right-click menu and click the pin icon beside an item.
+                    </Text>
+                  }
+                >
+                  <View class="gap-1.5 border-t border-border pt-3">
+                    <Each of={pinnedShellVerbs()} key={(v) => v.key}>
+                      {(verb) => {
+                        let dragStartPageY = 0;
+                        let dragOriginIdx = 0;
+                        const isDragging = () => draggingVerbKey() === verb().key;
+                        return (
+                          <View
+                            testID={`pinned-verb-row-${verb().key}`}
+                            style={{
+                              zIndex: isDragging() ? 10 : 0,
+                              transform: isDragging()
+                                ? [{ translateY: draggingVerbOffsetY() }]
+                                : undefined,
+                            }}
+                            class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-2 ${
+                              isDragging()
+                                ? "border-primary bg-accent shadow-md"
+                                : "border-border bg-card hover:bg-muted/60"
+                            }`}
+                          >
+                            {/* Drag handle + draggable label area */}
+                            <View
+                              testID={`pinned-verb-drag-${verb().key}`}
+                              focusable
+                              accessibilityLabel={`Drag to reorder ${verb().label}`}
+                              style={{ cursor: isDragging() ? "grabbing" : "grab" }}
+                              onStartShouldSetResponder={() => pinnedShellVerbs().length > 1}
+                              onMoveShouldSetResponder={() => pinnedShellVerbs().length > 1}
+                              onResponderTerminationRequest={() => false}
+                              onResponderGrant={(e) => {
+                                dragStartPageY = e.pageY;
+                                dragOriginIdx = pinnedShellVerbs().findIndex(
+                                  (v) => v.key === verb().key,
+                                );
+                                draggingVerbKey.set(verb().key);
+                                draggingVerbOffsetY.set(0);
+                                return true;
+                              }}
+                              onResponderMove={(e) => {
+                                const list = pinnedShellVerbs();
+                                if (list.length <= 1) return;
+                                const dy = e.pageY - dragStartPageY;
+                                const targetIdx = Math.max(
+                                  0,
+                                  Math.min(
+                                    list.length - 1,
+                                    dragOriginIdx + Math.round(dy / PINNED_ROW_PITCH),
+                                  ),
+                                );
+                                reorderPinnedShellVerb(verb().key, targetIdx, false);
+                                const residual = dy - (targetIdx - dragOriginIdx) * PINNED_ROW_PITCH;
+                                draggingVerbOffsetY.set(
+                                  Math.max(-PINNED_ROW_PITCH * 0.6, Math.min(PINNED_ROW_PITCH * 0.6, residual)),
+                                );
+                              }}
+                              onResponderRelease={() => {
+                                const idx = pinnedShellVerbs().findIndex(
+                                  (v) => v.key === verb().key,
+                                );
+                                draggingVerbKey.set(null);
+                                draggingVerbOffsetY.set(0);
+                                if (idx >= 0) {
+                                  reorderPinnedShellVerb(verb().key, idx, true);
+                                }
+                              }}
+                              onResponderTerminate={() => {
+                                draggingVerbKey.set(null);
+                                draggingVerbOffsetY.set(0);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "ArrowUp") {
+                                  movePinnedShellVerb(verb().key, "up");
+                                } else if (e.key === "ArrowDown") {
+                                  movePinnedShellVerb(verb().key, "down");
+                                }
+                              }}
+                              class="flex-1 min-w-0 h-full flex-row items-center gap-2 focus-visible:outline-none"
+                            >
+                              <View class="w-4 items-center justify-center opacity-60">
+                                <Icon name="grip-vertical" size={14} tone="muted" />
+                              </View>
+                              <View class="w-4 items-center justify-center">
+                                <If
+                                  when={verb().iconUri}
+                                  else={<Icon name="pin" size={13} tone="muted" />}
+                                >
+                                  {(uri) => (
+                                    <Image
+                                      src={uri()}
+                                      accessibilityElementsHidden
+                                      class="object-contain"
+                                      style={{ width: 14, height: 14 }}
+                                    />
+                                  )}
+                                </If>
+                              </View>
+                              <Text class="flex-1 truncate text-xs font-medium text-foreground">
+                                {verb().label}
+                              </Text>
+                              <If when={verb().hasSubmenu}>
+                                <Badge label="Submenu" />
+                              </If>
+                            </View>
+                            <IconButton
+                              icon="pin-off"
+                              size="xs"
+                              accessibilityLabel={`Unpin ${verb().label}`}
+                              tooltip="Unpin"
+                              onPress={() => togglePinnedShellVerb(verb().key, verb().label)}
+                            />
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </If>
+              </SettingCard>
             </If>
 
             {/* === Quick Launcher & Search Cards === */}

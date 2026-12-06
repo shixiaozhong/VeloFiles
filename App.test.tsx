@@ -22,6 +22,13 @@ import {
   sortEntries,
 } from "./src/format";
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
+import {
+  clearPinnedShellVerbs,
+  movePinnedShellVerb,
+  pinnedShellVerbs,
+  reorderPinnedShellVerb,
+  togglePinnedShellVerb,
+} from "./src/store";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
@@ -2249,7 +2256,49 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     const items = JSON.parse(shellMenu.itemsJson) as unknown[];
     expect(Array.isArray(items)).toBe(true);
     OsShell.releaseShellMenu(shellMenu.sessionId);
+
+    // 6. Custom reordering of pinned shell items (store logic + Settings UI card)
+    clearPinnedShellVerbs();
+    togglePinnedShellVerb("verb:alpha", "Alpha Ext");
+    togglePinnedShellVerb("verb:beta", "Beta Ext");
+    togglePinnedShellVerb("verb:gamma", "Gamma Ext");
+    expect(pinnedShellVerbs().map((v) => v.key)).toEqual([
+      "verb:alpha",
+      "verb:beta",
+      "verb:gamma",
+    ]);
+
+    movePinnedShellVerb("verb:gamma", "up");
+    expect(pinnedShellVerbs().map((v) => v.key)).toEqual([
+      "verb:alpha",
+      "verb:gamma",
+      "verb:beta",
+    ]);
+
+    // Visible-subset reorder (e.g. inside a context menu where gamma is absent)
+    movePinnedShellVerb("verb:beta", "up", ["verb:alpha", "verb:beta"]);
+    expect(pinnedShellVerbs().map((v) => v.key)).toEqual([
+      "verb:beta",
+      "verb:alpha",
+      "verb:gamma",
+    ]);
+    // Direct drag-to-index reorder
+    reorderPinnedShellVerb("verb:gamma", 0);
+    expect(pinnedShellVerbs().map((v) => v.key)).toEqual([
+      "verb:gamma",
+      "verb:beta",
+      "verb:alpha",
+    ]);
+    clearPinnedShellVerbs();
+    expect(pinnedShellVerbs().length).toBe(0);
+
+    // Settings UI card for pinned context menu items is searchable and rendered
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.type("id:settings-search-input", "pinned context");
+    await app.waitFor("Pinned context menu items");
   } finally {
+    clearPinnedShellVerbs();
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);
   }

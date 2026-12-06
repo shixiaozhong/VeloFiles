@@ -49,6 +49,7 @@ import {
   FolderPlus,
   FolderSymlink,
   GitBranch,
+  GripVertical,
   HardDrive,
   House,
   Image as ImageIcon,
@@ -148,6 +149,7 @@ export type IconName =
   | "book-open"
   | "database"
   | "git-branch"
+  | "grip-vertical"
   | "terminal"
   | "info"
   | "alert-circle"
@@ -249,6 +251,7 @@ const ICONS: Record<IconName, string> = {
   "book-open": BookOpen,
   database: Database,
   "git-branch": GitBranch,
+  "grip-vertical": GripVertical,
   terminal: Terminal,
   info: Info,
   "alert-circle": CircleAlert,

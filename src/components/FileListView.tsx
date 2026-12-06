@@ -292,12 +292,6 @@ function EntryContextMenuItems(props: {
           }
         />
         <MenuQuickAction
-          label={`Copy path${countSuffix()}`}
-          icon="link-2"
-          shortcut="Ctrl+Shift+C"
-          onSelect={() => void copyPathsToClipboard(multiPaths())}
-        />
-        <MenuQuickAction
           label={`Move to Recycle Bin…${countSuffix()}`}
           icon="trash-2"
           shortcut="Del"
@@ -370,7 +364,13 @@ function EntryContextMenuItems(props: {
         />
       </If>
       <MenuSeparator />
-      {/* 3. Organize, Archive & Permanent Delete */}
+      {/* 3. Path, Organize & Archive */}
+      <MenuItem
+        label={`Copy path${countSuffix()}`}
+        icon="link-2"
+        shortcut="Ctrl+Shift+C"
+        onSelect={() => void copyPathsToClipboard(multiPaths())}
+      />
       <If when={fileTagsEnabled()}>
         <MenuSub label={`Tags${countSuffix()}`} icon="tag">
           <Each of={TAG_COLORS} key={(t) => t.id}>
@@ -493,12 +493,6 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
           shortcut="Ctrl+Y"
           disabled={!canRedo()}
           onSelect={() => redoLastAction()}
-        />
-        <MenuQuickAction
-          label="Copy folder path"
-          icon="link-2"
-          shortcut="Ctrl+Shift+C"
-          onSelect={() => void copyPathsToClipboard([folderPath()])}
         />
         <MenuQuickAction
           label="Refresh"
@@ -629,6 +623,12 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
           }}
         />
       </MenuSub>
+      <MenuItem
+        label="Copy folder path"
+        icon="link-2"
+        shortcut="Ctrl+Shift+C"
+        onSelect={() => void copyPathsToClipboard([folderPath()])}
+      />
       <If when={diskTreeEnabled()}>
         <MenuSeparator />
         <MenuItem
