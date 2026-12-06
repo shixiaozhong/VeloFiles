@@ -35,8 +35,8 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
   - Interactive squarified **Treemap** (`Depth 1–3`) with context menu, **category pill filtering**, **subtree file search**, `Size` / `Files` metrics, `Largest` / `Oldest` / `Newest` (Age) sorting, `Items` / `Largest files` / `Most files` panels, keyboard shortcuts (`Backspace` / `Alt+Up` / `F5`), `Hidden files` / `Apparent size` toggles, and worker presets (`Miser`, `Balanced`, `Aggressive`, `Drain My Battery`)
 
 - **Listary-Style Quick Launcher & Full-Disk Search (`Ctrl+K` / `Alt+Space`)**
-  - **Zero-UAC Full-Disk Background Service (`nsh-index-service.exe`)**: one-time UAC install runs a `LocalSystem` Windows service that enumerates NTFS MFT (`FSCTL_ENUM_USN_DATA`) + live USN Journal (`FSCTL_READ_USN_JOURNAL`) AND parallel-indexes ReFS Dev Drives / exFAT with `ReadDirectoryChangesW`, serving queries over a local-only Named Pipe
-  - **Compact 16-Byte Arena Index**: ~190 MB RAM for 2.8M+ live-indexed files at 0% idle CPU, with multi-core chunked top-K scanning
+  - **Zero-UAC Full-Disk Background Service (`VeloFilesIndexService.exe`)**: one-time UAC install runs a `LocalSystem` Windows service that enumerates NTFS MFT (`FSCTL_ENUM_USN_DATA`) + live USN Journal (`FSCTL_READ_USN_JOURNAL`) AND parallel-indexes ReFS Dev Drives / exFAT with `ReadDirectoryChangesW`, serving queries over a local-only Named Pipe with automatic light-sleep working-set trimming (~5–15 MB idle)
+  - **Compact 12-Byte Arena Index**: compact 12-byte file records + 10-byte sorted FRN lookup table for 2.8M+ live-indexed files at 0% idle CPU, with multi-core chunked top-K scanning
   - **Windows App Launcher**: indexes Start Menu, Desktop shortcuts, and built-in system tools with native Windows icons, MRU frequency ranking, Chinese pinyin initials/full matching, acronym matching (`vcode`, `vscode`, `vs`, `qlm`), prefixes (`a:`, `f:`, `d:`, `in:`, `ext:stl`, `tag:red`, `>` commands), and inline calculator (`= (128 + 32) * 2`)
   - Optional Windows **Global Wake Hotkey** (`Alt+Space`, `Ctrl+Shift+Space`, `Ctrl+Alt+Space`, `Alt+Q`)
 
@@ -64,7 +64,7 @@ ext/
 ├── file-preview/               3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/3MF/CSV/MD preview
 ├── os-shell/                   Drives, Recycle Bin (`list/restore/delete/empty`), Win32 shell icons, Open With, Quick Access COM
 └── quick-search/               Quick Launcher engine, NTFS MFT/USN + ReFS indexer, pinyin matcher,
-                                global hotkey, and standalone `nsh-index-service` Windows service binary
+                                global hotkey, and standalone `VeloFilesIndexService` Windows service binary
 ```
 
 ## Development
@@ -73,7 +73,7 @@ Prerequisites: [NSH CLI](https://nsh.dev) (`nsh 0.8.0`) and Rust toolchain (`car
 
 ```powershell
 # Build the optional Windows background index service binary (for full-disk NTFS/ReFS search)
-cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin nsh-index-service
+cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin VeloFilesIndexService
 
 # Type-check Rust + TSX
 nsh check
@@ -87,6 +87,6 @@ nsh test
 # Launch desktop app
 nsh run
 
-# Build Windows release directory, portable ZIP, and Inno Setup installer with `nsh-index-service.exe` bundled
+# Build Windows release directory, portable ZIP, and Inno Setup installer with `VeloFilesIndexService.exe` bundled
 pwsh -File scripts/package-windows.ps1
 ```

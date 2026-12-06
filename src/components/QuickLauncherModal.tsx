@@ -64,16 +64,42 @@ function itemIconTone(item: LauncherItem): IconTone {
 }
 
 const launcherIconCache = new Map<string, string | null>();
+const MAX_LAUNCHER_PER_FILE_ICONS = 128;
+let launcherPerFileCount = 0;
+
+const LAUNCHER_PER_FILE_EXTS = new Set(["exe", "ico", "lnk", "url", "cur", "scr", "appref-ms"]);
+
+/** Drops cached per-file icons from Quick Launcher while preserving shared folder/extension icons. */
+export function trimLauncherIconCache() {
+  for (const key of launcherIconCache.keys()) {
+    if (key.startsWith("file:")) {
+      launcherIconCache.delete(key);
+    }
+  }
+  launcherPerFileCount = 0;
+}
 
 function cachedSystemIcon(path: string, isDir: boolean, ext: string): string | null {
-  const key = `${isDir ? "d" : "f"}:${path.toLowerCase()}`;
+  const lowerExt = ext.toLowerCase();
+  const isPerFile = !isDir && LAUNCHER_PER_FILE_EXTS.has(lowerExt);
+  const key = isDir
+    ? "__dir__"
+    : isPerFile
+      ? `file:${path.toLowerCase()}`
+      : lowerExt
+        ? `ext:${lowerExt}`
+        : "__file__";
   if (launcherIconCache.has(key)) return launcherIconCache.get(key) ?? null;
-  const uri = OsShell.systemIcon(path, isDir, ext);
+  const uri = OsShell.systemIcon(path, isDir, lowerExt);
+  if (isPerFile) {
+    if (launcherPerFileCount >= MAX_LAUNCHER_PER_FILE_ICONS) {
+      trimLauncherIconCache();
+    }
+    launcherPerFileCount += 1;
+  }
   launcherIconCache.set(key, uri);
   return uri;
 }
-
-const LAUNCHER_PER_FILE_EXTS = new Set(["exe", "ico", "lnk", "url", "cur", "scr", "appref-ms"]);
 
 function LauncherItemIcon(props: { item: LauncherItem }) {
   const nativeIcon = () => {

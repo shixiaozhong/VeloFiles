@@ -842,7 +842,6 @@
       "desc": "Powers in-explorer full-disk search (Ctrl+K) and the standalone floating Quick Launcher (Alt+Space).",
       "enableA11y": "Enable Quick Launcher and Search",
       "serviceActive": "Service Active",
-      "repairService": "Repair Service",
       "uninstallService": "Uninstall Service",
       "uninstallServiceA11y": "Uninstall background NTFS index service",
       "summaryServiceScanning": "Background service is scanning fixed drives…",

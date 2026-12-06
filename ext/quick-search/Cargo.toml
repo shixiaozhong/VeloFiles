@@ -7,8 +7,8 @@ publish = false
 [workspace]
 
 [[bin]]
-name = "nsh-index-service"
-path = "src/bin/nsh_index_service.rs"
+name = "VeloFilesIndexService"
+path = "src/bin/velofiles_index_service.rs"
 
 [dependencies]
 nsh-core = "0.8.0"

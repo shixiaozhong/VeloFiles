@@ -3,7 +3,9 @@
 //!
 //! Designed for 2M–5M+ files with minimal resident memory:
 //! - Every filename lives contiguously in a single `Vec<u8>` arena (zero per-file heap allocations).
-//! - Each [`FileRecord`] is exactly 16 bytes (`parent_frn: u64`, `name_off: u32`, `name_len: u16`, `flags: u16`).
+//! - Each [`FileRecord`] is exactly 12 bytes (`name_off: u32`, 48-bit `parent_frn`, 12-bit `name_len` + 4-bit flags).
+//! - FRN-to-index lookup uses a compact 10-byte-per-entry sorted [`FrnEntry`] table (no 4M-bucket HashMap overhead)
+//!   paired with a tiny `frn_delta` map for post-scan incremental USN inserts.
 //! - No duplicate `name_lower` copy is stored; ASCII case-insensitive matching runs on the fly.
 //! - Chinese pinyin initials are stored in a sparse side-table only for entries containing CJK chars.
 
@@ -17,9 +19,37 @@ pub const FRN_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 /// Well-known NTFS root directory MFT record number.
 pub const NTFS_ROOT_FRN: u64 = 5;
 
-const FLAG_IS_DIR: u16 = 1 << 0;
-const FLAG_DELETED: u16 = 1 << 1;
-const FLAG_HAS_PINYIN: u16 = 1 << 2;
+const NAME_LEN_MASK: u16 = 0x0FFF;
+const FLAG_IS_DIR: u16 = 1 << 12;
+const FLAG_DELETED: u16 = 1 << 13;
+const FLAG_HAS_PINYIN: u16 = 1 << 14;
+
+/// Compact 10-byte `(48-bit FRN, 32-bit entry index)` slot with zero alignment padding.
+#[derive(Debug, Clone, Copy)]
+pub struct FrnEntry([u8; 10]);
+
+impl FrnEntry {
+    #[inline]
+    pub fn new(frn: u64, idx: u32) -> Self {
+        let f = frn.to_le_bytes();
+        let i = idx.to_le_bytes();
+        Self([f[0], f[1], f[2], f[3], f[4], f[5], i[0], i[1], i[2], i[3]])
+    }
+
+    #[inline]
+    pub fn frn(self) -> u64 {
+        u64::from_le_bytes([
+            self.0[0], self.0[1], self.0[2], self.0[3], self.0[4], self.0[5], 0, 0,
+        ])
+    }
+
+    #[inline]
+    pub fn idx(self) -> u32 {
+        u32::from_le_bytes([self.0[6], self.0[7], self.0[8], self.0[9]])
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<FrnEntry>() == 10);
 
 /// Deterministic 48-bit synthetic FRN derived from `(parent_frn, lowercase_name)`
 /// so non-NTFS drives (ReFS / exFAT / FAT32) can upsert and delete paths in O(1).
@@ -37,44 +67,87 @@ pub fn stable_path_frn(parent_frn: u64, name: &str) -> u64 {
     }
 }
 
-/// Ultra-compact 16-byte file/folder entry stored in the flat scan slice.
+/// Ultra-compact 12-byte file/folder entry stored in the flat scan slice.
 ///
 /// Full paths are NOT stored per file — they are reconstructed on demand from `dirs`
 /// only for the top-K search hits.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct FileRecord {
-    pub parent_frn: u64,
     pub name_off: u32,
-    pub name_len: u16,
-    pub flags: u16,
+    parent_lo: u32,
+    parent_hi: u16,
+    len_and_flags: u16,
 }
+
+const _: () = assert!(std::mem::size_of::<FileRecord>() == 12);
 
 impl FileRecord {
     #[inline]
+    pub fn new(parent_frn: u64, name_off: u32, name_len: u16, flags: u16) -> Self {
+        let p = parent_frn & FRN_MASK;
+        Self {
+            name_off,
+            parent_lo: p as u32,
+            parent_hi: (p >> 32) as u16,
+            len_and_flags: (name_len & NAME_LEN_MASK) | (flags & !NAME_LEN_MASK),
+        }
+    }
+
+    #[inline]
+    pub fn parent_frn(&self) -> u64 {
+        (self.parent_lo as u64) | ((self.parent_hi as u64) << 32)
+    }
+
+    #[inline]
+    pub fn name_len(&self) -> u16 {
+        self.len_and_flags & NAME_LEN_MASK
+    }
+
+    #[inline]
     pub fn is_dir(&self) -> bool {
-        (self.flags & FLAG_IS_DIR) != 0
+        (self.len_and_flags & FLAG_IS_DIR) != 0
     }
 
     #[inline]
     pub fn is_deleted(&self) -> bool {
-        (self.flags & FLAG_DELETED) != 0
+        (self.len_and_flags & FLAG_DELETED) != 0
     }
 
     #[inline]
     pub fn has_pinyin(&self) -> bool {
-        (self.flags & FLAG_HAS_PINYIN) != 0
+        (self.len_and_flags & FLAG_HAS_PINYIN) != 0
     }
 }
 
-/// Compact 16-byte directory parent link referencing the shared `name_arena`.
+/// Compact 12-byte directory parent link referencing the shared `name_arena`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct DirNode {
-    pub parent_frn: u64,
     pub name_off: u32,
+    parent_lo: u32,
+    parent_hi: u16,
     pub name_len: u16,
-    _pad: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<DirNode>() == 12);
+
+impl DirNode {
+    #[inline]
+    pub fn new(parent_frn: u64, name_off: u32, name_len: u16) -> Self {
+        let p = parent_frn & FRN_MASK;
+        Self {
+            name_off,
+            parent_lo: p as u32,
+            parent_hi: (p >> 32) as u16,
+            name_len,
+        }
+    }
+
+    #[inline]
+    pub fn parent_frn(&self) -> u64 {
+        (self.parent_lo as u64) | ((self.parent_hi as u64) << 32)
+    }
 }
 
 /// Indexed entries for a single NTFS volume (e.g. `C:\`), ReFS Dev Drive, or fallback root.
@@ -88,10 +161,12 @@ pub struct VolumeIndex {
     pub name_arena: Vec<u8>,
     /// Directory FRN -> `(parent_frn, name_off, name_len)` map. Root FRN is [`NTFS_ROOT_FRN`].
     pub dirs: HashMap<u64, DirNode>,
-    /// Flat 16-byte-per-entry table scanned linearly in parallel during search.
+    /// Flat 12-byte-per-entry table scanned linearly in parallel during search.
     pub entries: Vec<FileRecord>,
-    /// Lookup from FRN -> `u32` index in `entries` for O(1) USN / watcher incremental updates.
-    pub frn_to_idx: HashMap<u64, u32>,
+    /// Sorted 10-byte-per-entry `(FRN, idx)` table built once per volume scan for low-RAM O(log N) USN lookups.
+    pub frn_sorted: Vec<FrnEntry>,
+    /// Tiny post-scan incremental FRN -> `u32` overlay for live USN / watcher creates.
+    pub frn_delta: HashMap<u64, u32>,
     /// Sparse Chinese pinyin initials map, populated ONLY for entries containing CJK characters.
     pub pinyin_map: HashMap<u32, Box<str>>,
     /// Count of non-deleted entries (O(1) status queries).
@@ -121,7 +196,8 @@ impl VolumeIndex {
             name_arena: Vec::new(),
             dirs: HashMap::new(),
             entries: Vec::new(),
-            frn_to_idx: HashMap::new(),
+            frn_sorted: Vec::new(),
+            frn_delta: HashMap::new(),
             pinyin_map: HashMap::new(),
             live_count: 0,
             journal_id: 0,
@@ -145,7 +221,7 @@ impl VolumeIndex {
     /// Borrows the filename of a [`FileRecord`].
     #[inline]
     pub fn record_name(&self, rec: &FileRecord) -> &str {
-        self.slice_name(rec.name_off, rec.name_len)
+        self.slice_name(rec.name_off, rec.name_len())
     }
 
     /// Looks up optional precomputed Chinese pinyin initials for entry index `idx`.
@@ -160,14 +236,80 @@ impl VolumeIndex {
     #[inline]
     fn push_arena_name(&mut self, name: &str) -> Option<(u32, u16)> {
         let bytes = name.as_bytes();
-        let len = u16::try_from(bytes.len()).ok()?;
+        if bytes.len() > NAME_LEN_MASK as usize {
+            return None;
+        }
+        let len = bytes.len() as u16;
         let off = u32::try_from(self.name_arena.len()).ok()?;
         self.name_arena.extend_from_slice(bytes);
         Some((off, len))
     }
 
+    #[inline]
+    fn lookup_frn(&self, frn: u64) -> Option<u32> {
+        let masked = frn & FRN_MASK;
+        if !self.frn_delta.is_empty() {
+            if let Some(&idx) = self.frn_delta.get(&masked) {
+                return Some(idx);
+            }
+        }
+        if !self.frn_sorted.is_empty() {
+            if let Ok(pos) = self.frn_sorted.binary_search_by_key(&masked, |e| e.frn()) {
+                return Some(self.frn_sorted[pos].idx());
+            }
+        }
+        None
+    }
+
+    /// Fast bulk append used during initial MFT / directory volume scan (avoids building a 4M-bucket HashMap).
+    ///
+    /// Call [`finalize_scan`](Self::finalize_scan) once all initial records have been pushed.
+    pub fn push_bulk(&mut self, frn: u64, parent_frn: u64, name: &str, is_dir: bool) {
+        let Some((name_off, name_len)) = self.push_arena_name(name) else {
+            return;
+        };
+        let Ok(idx_u32) = u32::try_from(self.entries.len()) else {
+            return;
+        };
+        let pinyin_init = pinyin_initials(name);
+        let mut flags: u16 = 0;
+        if is_dir {
+            flags |= FLAG_IS_DIR;
+        }
+        if pinyin_init.is_some() {
+            flags |= FLAG_HAS_PINYIN;
+        }
+        let masked_frn = frn & FRN_MASK;
+        self.entries
+            .push(FileRecord::new(parent_frn, name_off, name_len, flags));
+        self.frn_sorted.push(FrnEntry::new(masked_frn, idx_u32));
+        self.live_count = self.live_count.saturating_add(1);
+        if let Some(py) = pinyin_init {
+            self.pinyin_map.insert(idx_u32, py);
+        }
+        if is_dir {
+            self.dirs
+                .insert(masked_frn, DirNode::new(parent_frn, name_off, name_len));
+        }
+    }
+
+    /// Finalizes the sorted FRN table after initial bulk scan and releases all excess capacity.
+    pub fn finalize_scan(&mut self) {
+        if self.frn_sorted.len() > 1 {
+            let already_sorted = self
+                .frn_sorted
+                .windows(2)
+                .all(|w| w[0].frn() <= w[1].frn());
+            if !already_sorted {
+                self.frn_sorted.sort_unstable_by_key(|e| e.frn());
+            }
+        }
+        self.shrink_to_fit();
+    }
+
     /// Inserts or updates a record in this volume.
     pub fn upsert(&mut self, frn: u64, parent_frn: u64, name: String, is_dir: bool) {
+        let masked_frn = frn & FRN_MASK;
         let pinyin_init = pinyin_initials(&name);
         let mut flags: u16 = 0;
         if is_dir {
@@ -177,13 +319,13 @@ impl VolumeIndex {
             flags |= FLAG_HAS_PINYIN;
         }
 
-        if let Some(&idx_u32) = self.frn_to_idx.get(&frn) {
+        if let Some(idx_u32) = self.lookup_frn(masked_frn) {
             let idx = idx_u32 as usize;
             if idx < self.entries.len() {
                 let existing = self.entries[idx];
-                let existing_name = self.slice_name(existing.name_off, existing.name_len);
+                let existing_name = self.slice_name(existing.name_off, existing.name_len());
                 let (name_off, name_len) = if existing_name == name.as_str() {
-                    (existing.name_off, existing.name_len)
+                    (existing.name_off, existing.name_len())
                 } else {
                     let Some(pair) = self.push_arena_name(&name) else {
                         return;
@@ -194,29 +336,17 @@ impl VolumeIndex {
                 if existing.is_deleted() {
                     self.live_count = self.live_count.saturating_add(1);
                 }
-                self.entries[idx] = FileRecord {
-                    parent_frn,
-                    name_off,
-                    name_len,
-                    flags,
-                };
+                self.entries[idx] = FileRecord::new(parent_frn, name_off, name_len, flags);
                 if let Some(py) = pinyin_init {
                     self.pinyin_map.insert(idx_u32, py);
                 } else if existing.has_pinyin() {
                     self.pinyin_map.remove(&idx_u32);
                 }
                 if is_dir {
-                    self.dirs.insert(
-                        frn,
-                        DirNode {
-                            parent_frn,
-                            name_off,
-                            name_len,
-                            _pad: 0,
-                        },
-                    );
+                    self.dirs
+                        .insert(masked_frn, DirNode::new(parent_frn, name_off, name_len));
                 } else if existing.is_dir() {
-                    self.dirs.remove(&frn);
+                    self.dirs.remove(&masked_frn);
                 }
                 return;
             }
@@ -229,42 +359,32 @@ impl VolumeIndex {
             return;
         };
 
-        self.entries.push(FileRecord {
-            parent_frn,
-            name_off,
-            name_len,
-            flags,
-        });
-        self.frn_to_idx.insert(frn, idx_u32);
+        self.entries
+            .push(FileRecord::new(parent_frn, name_off, name_len, flags));
+        self.frn_delta.insert(masked_frn, idx_u32);
         self.live_count = self.live_count.saturating_add(1);
         if let Some(py) = pinyin_init {
             self.pinyin_map.insert(idx_u32, py);
         }
         if is_dir {
-            self.dirs.insert(
-                frn,
-                DirNode {
-                    parent_frn,
-                    name_off,
-                    name_len,
-                    _pad: 0,
-                },
-            );
+            self.dirs
+                .insert(masked_frn, DirNode::new(parent_frn, name_off, name_len));
         }
     }
 
     /// Marks an entry deleted by FRN (used by real-time USN Journal updates).
     pub fn remove(&mut self, frn: u64) {
-        self.dirs.remove(&frn);
-        if let Some(&idx_u32) = self.frn_to_idx.get(&frn) {
+        let masked_frn = frn & FRN_MASK;
+        self.dirs.remove(&masked_frn);
+        if let Some(idx_u32) = self.lookup_frn(masked_frn) {
             let idx = idx_u32 as usize;
             if let Some(slot) = self.entries.get_mut(idx) {
                 if !slot.is_deleted() {
-                    slot.flags |= FLAG_DELETED;
+                    slot.len_and_flags |= FLAG_DELETED;
                     self.live_count = self.live_count.saturating_sub(1);
                 }
                 if slot.has_pinyin() {
-                    slot.flags &= !FLAG_HAS_PINYIN;
+                    slot.len_and_flags &= !FLAG_HAS_PINYIN;
                     self.pinyin_map.remove(&idx_u32);
                 }
             }
@@ -276,7 +396,8 @@ impl VolumeIndex {
         self.name_arena.shrink_to_fit();
         self.entries.shrink_to_fit();
         self.dirs.shrink_to_fit();
-        self.frn_to_idx.shrink_to_fit();
+        self.frn_sorted.shrink_to_fit();
+        self.frn_delta.shrink_to_fit();
         self.pinyin_map.shrink_to_fit();
     }
 
@@ -325,7 +446,7 @@ impl VolumeIndex {
     /// Returns `None` if the entry is an orphaned NTFS record whose ancestor chain does not reach root.
     pub fn resolve_paths(&self, rec: &FileRecord) -> Option<(String, String)> {
         let mut chain: Vec<&str> = Vec::with_capacity(8);
-        let mut cur = rec.parent_frn;
+        let mut cur = rec.parent_frn();
         let mut hops = 0u32;
 
         while cur != NTFS_ROOT_FRN {
@@ -335,18 +456,19 @@ impl VolumeIndex {
             }
             let node = self.dirs.get(&cur)?;
             let dir_name = self.slice_name(node.name_off, node.name_len);
+            let node_parent = node.parent_frn();
             // Skip deleted Windows Recycle Bin or NTFS internal $Extend subtrees.
             if dir_name.eq_ignore_ascii_case("$Recycle.Bin")
                 || dir_name.eq_ignore_ascii_case("System Volume Information")
-                || (node.parent_frn == NTFS_ROOT_FRN && dir_name.starts_with('$'))
+                || (node_parent == NTFS_ROOT_FRN && dir_name.starts_with('$'))
             {
                 return None;
             }
             chain.push(dir_name);
-            if node.parent_frn == cur {
+            if node_parent == cur {
                 return None;
             }
-            cur = node.parent_frn;
+            cur = node_parent;
         }
 
         let base = self.root.trim_end_matches('\\');

@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -55,6 +55,7 @@ struct SearchEngine {
 }
 
 static ENGINE: OnceLock<SearchEngine> = OnceLock::new();
+static UI_IDLE: AtomicBool = AtomicBool::new(false);
 
 fn engine() -> &'static SearchEngine {
     ENGINE.get_or_init(|| SearchEngine {
@@ -63,7 +64,28 @@ fn engine() -> &'static SearchEngine {
     })
 }
 
-/// Probes the local `NshIndexService` Named Pipe and syncs cached status into `EngineState` if online.
+/// Updates whether the desktop UI is currently idle in the system tray and notifies
+/// `VeloFilesIndexService` immediately so it can enter/leave light sleep.
+pub fn set_idle(idle: bool) {
+    let prev = UI_IDLE.swap(idle, Ordering::AcqRel);
+    if prev == idle {
+        return;
+    }
+    let eng = engine();
+    let is_service = {
+        let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
+        guard.mode == "service"
+    };
+    if is_service {
+        let _ = std::thread::Builder::new()
+            .name("velofiles-set-idle".to_owned())
+            .spawn(move || {
+                let _ = service_ipc::send_request(&PipeRequest::SetIdle { idle });
+            });
+    }
+}
+
+/// Probes the local `VeloFilesIndexService` Named Pipe and syncs cached status into `EngineState` if online.
 fn probe_and_sync_service(eng: &SearchEngine) -> bool {
     let Ok(PipeResponse::Status {
         state,
@@ -96,7 +118,7 @@ fn probe_and_sync_service(eng: &SearchEngine) -> bool {
         let epoch = eng.generation.load(Ordering::Acquire);
         let gen_arc = Arc::clone(&eng.generation);
         let _ = std::thread::Builder::new()
-            .name("nsh-service-heartbeat".to_owned())
+            .name("velofiles-service-heartbeat".to_owned())
             .spawn(move || run_service_heartbeat_loop(gen_arc, epoch));
     }
     true
@@ -155,7 +177,7 @@ pub fn status() -> IndexStatus {
 }
 
 /// Starts or restarts background indexing:
-/// 1. Prefers the live `NshIndexService` Named Pipe (zero-UAC full-disk NTFS MFT + USN).
+/// 1. Prefers the live `VeloFilesIndexService` Named Pipe (zero-UAC full-disk NTFS MFT + USN).
 /// 2. Else uses in-process NTFS MFT if elevated as Administrator.
 /// 3. Else uses graceful non-elevated user-folder fallback.
 pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
@@ -189,7 +211,7 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                 guard.apps = apps;
             }
 
-            // 2. If NshIndexService is online, attach directly (or trigger service rebuild when requested).
+            // 2. If VeloFilesIndexService is online, attach directly (or trigger service rebuild when requested).
             if was_service {
                 let _ = service_ipc::send_request(&PipeRequest::Rebuild {
                     include_drives: include_drives.clone(),
@@ -348,11 +370,12 @@ pub fn hydrate_mru(entries: Vec<MruEntry>) {
 
 fn run_service_heartbeat_loop(generation: Arc<AtomicU64>, my_gen: u64) {
     loop {
-        std::thread::sleep(Duration::from_secs(4));
+        std::thread::sleep(Duration::from_secs(6));
         if generation.load(Ordering::Acquire) != my_gen {
             break;
         }
-        if service_ipc::send_request(&PipeRequest::Heartbeat).is_err() {
+        let idle = UI_IDLE.load(Ordering::Acquire);
+        if service_ipc::send_request(&PipeRequest::Heartbeat { idle }).is_err() {
             // Service stopped or uninstalled; stop heartbeating until next start_index.
             break;
         }
@@ -368,6 +391,9 @@ fn run_usn_watcher_loop(
         std::thread::sleep(Duration::from_millis(1500));
         if generation.load(Ordering::Acquire) != my_gen {
             break;
+        }
+        if UI_IDLE.load(Ordering::Acquire) {
+            continue;
         }
         let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
         if generation.load(Ordering::Acquire) != my_gen {
@@ -403,7 +429,7 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
         search_apps(&guard.apps, &guard.mru, &parsed, limit, &mut hits);
     }
 
-    // 2. Search Indexed Files & Folders (either via NshIndexService Named Pipe or in-process volumes).
+    // 2. Search Indexed Files & Folders (either via VeloFilesIndexService Named Pipe or in-process volumes).
     let include_files = matches!(
         parsed.scope,
         QueryScope::All | QueryScope::Files | QueryScope::CurrentFolder
@@ -477,7 +503,7 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
     }
 }
 
-/// Shared parallel top-K volume search used both in-process and by `nsh-index-service.exe`.
+/// Shared parallel top-K volume search used both in-process and by `VeloFilesIndexService.exe`.
 pub fn search_volumes_raw(
     volumes: &[VolumeIndex],
     mru: &HashMap<String, u32>,

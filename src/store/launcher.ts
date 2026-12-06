@@ -249,6 +249,15 @@ export function cleanupQuickSearchTimers() {
   clearQueryDebounce();
 }
 
+/** Notifies the background index service whether the UI is idle in the system tray (light sleep). */
+export function setQuickSearchIdle(idle: boolean) {
+  try {
+    QuickSearch.setIdle(idle);
+  } catch {
+    // ignore on platforms without background index service
+  }
+}
+
 function scoreSimpleText(haystack: string, query: string): number {
   const h = haystack.toLowerCase();
   const q = query.toLowerCase().trim();

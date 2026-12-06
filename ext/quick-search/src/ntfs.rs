@@ -140,7 +140,7 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
             }
             let is_dir = ft.is_dir();
             let frn = stable_path_frn(NTFS_ROOT_FRN, &name);
-            vol.upsert(frn, NTFS_ROOT_FRN, name, is_dir);
+            vol.push_bulk(frn, NTFS_ROOT_FRN, &name, is_dir);
             if is_dir {
                 let p = entry.path();
                 if let Ok(sub_rd) = fs::read_dir(&p) {
@@ -157,7 +157,7 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
                         }
                         let s_is_dir = sft.is_dir();
                         let sfrn = stable_path_frn(frn, &sname);
-                        vol.upsert(sfrn, frn, sname, s_is_dir);
+                        vol.push_bulk(sfrn, frn, &sname, s_is_dir);
                         if s_is_dir {
                             seeds.push((sub.path(), sfrn));
                         }
@@ -168,6 +168,7 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
     }
 
     if seeds.is_empty() {
+        vol.finalize_scan();
         return vol;
     }
 
@@ -234,14 +235,14 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
 
     let extra: usize = batches.iter().map(|b| b.len()).sum();
     vol.entries.reserve(extra);
-    vol.frn_to_idx.reserve(extra);
+    vol.frn_sorted.reserve(extra);
     vol.name_arena.reserve(extra.saturating_mul(20));
     for batch in batches {
         for (frn, parent_frn, name, is_dir) in batch {
-            vol.upsert(frn, parent_frn, name, is_dir);
+            vol.push_bulk(frn, parent_frn, &name, is_dir);
         }
     }
-    vol.shrink_to_fit();
+    vol.finalize_scan();
 
     vol
 }
@@ -413,7 +414,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
         let mut vol = VolumeIndex::new(format!("{letter}:\\"));
         vol.dirs.reserve(32_768);
         vol.entries.reserve(262_144);
-        vol.frn_to_idx.reserve(262_144);
+        vol.frn_sorted.reserve(262_144);
         vol.name_arena.reserve(6 * 1024 * 1024);
 
         if has_journal {
@@ -484,7 +485,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
                         && name != ".."
                         && !(parent_frn == NTFS_ROOT_FRN && name.starts_with('$'))
                     {
-                        vol.upsert(frn, parent_frn, name, is_dir);
+                        vol.push_bulk(frn, parent_frn, &name, is_dir);
                     }
                 }
 
@@ -496,7 +497,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
             let _ = CloseHandle(handle);
         }
 
-        vol.shrink_to_fit();
+        vol.finalize_scan();
         Ok(vol)
     }
     #[cfg(not(windows))]

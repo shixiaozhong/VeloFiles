@@ -220,6 +220,19 @@ impl OsShell {
     pub fn set_win_e_handler(enabled: bool) -> Result<bool, String> {
         default_handler::set_win_e_handler(enabled)
     }
+
+    /// Releases transient per-file icon caches and asks the OS to trim the process working set
+    /// when VeloFiles is sitting idle in the background/system tray.
+    pub fn trim_memory() {
+        icons::trim_icon_cache();
+        #[cfg(windows)]
+        {
+            use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+            unsafe {
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

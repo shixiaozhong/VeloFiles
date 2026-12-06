@@ -17,9 +17,20 @@ pub struct SystemIconResult {
     pub uri: Option<String>,
 }
 
+const MAX_PER_FILE_ICON_CACHE: usize = 256;
+
 fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Releases cached per-file icons (`file:*`) while preserving folder & extension icons,
+/// and shrinks the underlying map allocation.
+pub fn trim_icon_cache() {
+    if let Ok(mut cache) = icon_cache().lock() {
+        cache.retain(|k, _| !k.starts_with("file:"));
+        cache.shrink_to_fit();
+    }
 }
 
 pub fn encode_rgba_to_png_data_uri(width: u32, height: u32, rgba: &[u8]) -> String {
@@ -139,6 +150,12 @@ pub fn extract_system_icon(path: &str, is_dir: bool, extension: &str) -> Option<
 
     let result = query_win32_icon(path, is_dir, &ext, per_file);
     if let Ok(mut cache) = icon_cache().lock() {
+        if per_file {
+            let per_file_count = cache.keys().filter(|k| k.starts_with("file:")).count();
+            if per_file_count >= MAX_PER_FILE_ICON_CACHE {
+                cache.retain(|k, _| !k.starts_with("file:"));
+            }
+        }
         cache.insert(cache_key, result.clone());
     }
     result

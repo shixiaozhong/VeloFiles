@@ -2,7 +2,7 @@
 //!
 //! Exports [`QuickSearch`] to TSX:
 //! - Windows NTFS MFT direct enumeration (`FSCTL_ENUM_USN_DATA`) with real-time USN Journal sync
-//!   via the background `NshIndexService` or when elevated, plus automatic non-elevated fallback.
+//!   via the background `VeloFilesIndexService` or when elevated, plus automatic non-elevated fallback.
 //! - Windows Start Menu, Desktop shortcut, and curated system tool launcher.
 //! - Multi-token fuzzy, acronym, extension (`ext:stl`), scope (`a:`, `f:`, `d:`, `in:`),
 //!   Chinese pinyin initials/full matching, and inline math calculator (`= 128 * 3`).
@@ -23,7 +23,7 @@ use nsh_core::prelude::*;
 
 pub use types::{IndexStatus, MruEntry, SearchHit, SearchResponse};
 
-/// Internal shared runtime helpers consumed by the standalone `nsh-index-service` binary.
+/// Internal shared runtime helpers consumed by the standalone `VeloFilesIndexService` binary.
 #[doc(hidden)]
 pub mod svc_runtime {
     pub use crate::index::search_volumes_raw;
@@ -32,8 +32,8 @@ pub mod svc_runtime {
         FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,
     };
     pub use crate::service_ipc::{
-        PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME,
-        installed_service_exe_path,
+        LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME,
+        SERVICE_NAME, installed_service_exe_path, legacy_service_exe_path,
     };
     pub use crate::volume::VolumeIndex;
 }
@@ -65,6 +65,13 @@ impl QuickSearch {
     /// Stops background indexing and USN Journal monitoring and releases index memory.
     pub fn stop_index() {
         index::stop_index();
+    }
+
+    /// Notifies the background index service whether the UI is idle in the system tray so it can
+    /// enter low-memory light sleep (pausing periodic USN polls and trimming working set) while
+    /// preserving instant search readiness.
+    pub fn set_idle(idle: bool) {
+        index::set_idle(idle);
     }
 
     /// Queries the in-memory application and file index with fuzzy, acronym, and Chinese pinyin matching.
@@ -105,13 +112,13 @@ impl QuickSearch {
         elevation::relaunch_as_admin()
     }
 
-    /// Prompts once via Windows UAC to install and start the `NshIndexService` background Windows
+    /// Prompts once via Windows UAC to install and start the `VeloFilesIndexService` background Windows
     /// service so normal non-elevated runs get instant full-disk NTFS MFT search with zero UAC.
     pub fn install_service() -> Result<(), String> {
         service_ipc::install_service()
     }
 
-    /// Prompts via Windows UAC to stop and remove the `NshIndexService` background Windows service.
+    /// Prompts via Windows UAC to stop and remove the `VeloFilesIndexService` background Windows service.
     pub fn uninstall_service() -> Result<(), String> {
         service_ipc::uninstall_service()
     }
@@ -223,15 +230,17 @@ mod tests {
 
     #[test]
     fn reconstructs_volume_paths_and_handles_deletes() {
-        use crate::volume::{DirNode, FileRecord};
+        use crate::volume::{DirNode, FileRecord, FrnEntry};
         // Guard against struct size regressions on 2M+ entry corpora.
-        assert_eq!(std::mem::size_of::<FileRecord>(), 16);
-        assert_eq!(std::mem::size_of::<DirNode>(), 16);
+        assert_eq!(std::mem::size_of::<FileRecord>(), 12);
+        assert_eq!(std::mem::size_of::<DirNode>(), 12);
+        assert_eq!(std::mem::size_of::<FrnEntry>(), 10);
 
         let mut vol = VolumeIndex::new("F:\\".to_owned());
-        vol.upsert(100, NTFS_ROOT_FRN, "repos".to_owned(), true);
-        vol.upsert(101, 100, "nsh-file-explorer".to_owned(), true);
-        vol.upsert(102, 101, "App.tsx".to_owned(), false);
+        vol.push_bulk(101, 100, "nsh-file-explorer", true);
+        vol.push_bulk(100, NTFS_ROOT_FRN, "repos", true);
+        vol.push_bulk(102, 101, "App.tsx", false);
+        vol.finalize_scan();
         assert_eq!(vol.live_count, 3);
 
         let rec = vol.entries[2];
@@ -239,8 +248,19 @@ mod tests {
         assert_eq!(full, r"F:\repos\nsh-file-explorer\App.tsx");
         assert_eq!(parent, r"F:\repos\nsh-file-explorer");
 
+        // Update existing bulk-scanned entry in place via sorted FRN lookup
+        vol.upsert(102, 101, "Main.tsx".to_owned(), false);
+        assert_eq!(vol.live_count, 3);
+        let (renamed, _) = vol.resolve_paths(&vol.entries[2]).expect("renamed path");
+        assert_eq!(renamed, r"F:\repos\nsh-file-explorer\Main.tsx");
+
+        // Insert new entry via delta map and then remove both
+        vol.upsert(103, 101, "NewFile.rs".to_owned(), false);
+        assert_eq!(vol.live_count, 4);
         vol.remove(102);
+        vol.remove(103);
         assert!(vol.entries[2].is_deleted());
+        assert!(vol.entries[3].is_deleted());
         assert_eq!(vol.live_count, 2);
     }
 
@@ -268,6 +288,16 @@ mod tests {
             }
             _ => panic!("unexpected variant"),
         }
+
+        let hb: PipeRequest =
+            serde_json::from_str(r#"{"cmd":"heartbeat","idle":true}"#).expect("heartbeat idle");
+        assert!(matches!(hb, PipeRequest::Heartbeat { idle: true }));
+        let set_idle_raw =
+            serde_json::to_string(&PipeRequest::SetIdle { idle: true }).expect("set_idle");
+        assert!(matches!(
+            serde_json::from_str::<PipeRequest>(&set_idle_raw).expect("parse set_idle"),
+            PipeRequest::SetIdle { idle: true }
+        ));
 
         let resp = PipeResponse::Status {
             state: "ready".to_owned(),

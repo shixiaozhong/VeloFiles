@@ -9,11 +9,35 @@ import { Icon } from "../ui";
 
 // Client-side cache so repeated rows of the same extension never cross FFI twice.
 const jsIconCache = new Map<string, string | null>();
+const MAX_PER_FILE_JS_ICON_CACHE = 256;
+let perFileCachedCount = 0;
 // Per-key reactive signals only for icons currently being fetched asynchronously;
 // removed once resolved so warm rows pay zero signal/subscription overhead.
 const pendingSignals = new Map<string, Signal<number>>();
 const queuedRequests = new Map<string, SystemIconRequest>();
 const inFlightKeys = new Set<string>();
+
+function setJsIconCache(key: string, uri: string | null) {
+  if (key.startsWith("file:")) {
+    if (!jsIconCache.has(key)) {
+      if (perFileCachedCount >= MAX_PER_FILE_JS_ICON_CACHE) {
+        trimSystemIconCache();
+      }
+      perFileCachedCount += 1;
+    }
+  }
+  jsIconCache.set(key, uri);
+}
+
+/** Drops cached per-file icons (`.exe`/`.lnk`/`.ico`) while keeping folder & extension icons warm. */
+export function trimSystemIconCache() {
+  for (const key of jsIconCache.keys()) {
+    if (key.startsWith("file:")) {
+      jsIconCache.delete(key);
+    }
+  }
+  perFileCachedCount = 0;
+}
 
 let flushScheduled = false;
 let workerRunning = false;
@@ -70,7 +94,7 @@ async function pumpIconQueue() {
 
       batch(() => {
         for (const r of results) {
-          jsIconCache.set(r.key, r.uri ?? null);
+          setJsIconCache(r.key, r.uri ?? null);
           inFlightKeys.delete(r.key);
           const sig = pendingSignals.get(r.key);
           if (sig) {
@@ -81,7 +105,7 @@ async function pumpIconQueue() {
         // Clean up any request that wasn't echoed back so it never stays stuck in-flight.
         for (const req of chunk) {
           if (inFlightKeys.delete(req.key)) {
-            if (!jsIconCache.has(req.key)) jsIconCache.set(req.key, null);
+            if (!jsIconCache.has(req.key)) setJsIconCache(req.key, null);
             const sig = pendingSignals.get(req.key);
             if (sig) {
               sig.update((n) => n + 1);

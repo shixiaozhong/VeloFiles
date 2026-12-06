@@ -1467,7 +1467,7 @@ export function SettingsView() {
                           <Icon name="refresh-cw" size={13} tone="muted" class="shrink-0" />
                           <Text class="truncate text-xs text-foreground">{t("launcher.rebuildIndex")}</Text>
                         </BaseButton>
-                        <If when={!indexStatus().serviceConnected}>
+                        <If when={!indexStatus().serviceInstalled}>
                           <BaseButton
                             accessibilityLabel={t("launcher.installServiceA11y")}
                             onPress={installIndexService}
@@ -1475,9 +1475,7 @@ export function SettingsView() {
                           >
                             <Icon name="shield" size={13} tone="primary" class="shrink-0" />
                             <Text class="truncate text-xs font-medium text-primary">
-                              {indexStatus().serviceInstalled
-                                ? t("settings.launcher.repairService")
-                                : t("launcher.installService")}
+                              {t("launcher.installService")}
                             </Text>
                           </BaseButton>
                         </If>

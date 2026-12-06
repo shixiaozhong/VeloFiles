@@ -1,13 +1,14 @@
-//! Standalone Windows Background Index Service (`nsh-index-service.exe`).
+//! Standalone Windows Background Index Service (`VeloFilesIndexService.exe`).
 //!
 //! Runs under `LocalSystem` via Windows SCM to maintain a real-time full-disk NTFS MFT + USN
-//! Journal file index and serve millisecond queries to the non-elevated NSH File Explorer UI over
-//! a local-only Named Pipe (`\\.\pipe\nsh-file-explorer-index-v1`).
+//! Journal file index and serve millisecond queries to the non-elevated VeloFiles UI over
+//! a local-only Named Pipe (`\\.\pipe\velofiles-index-v1`).
 //!
 //! Modes:
 //! - (no args): Windows Service Control Manager entry point
-//! - `--install`: Copy to `%ProgramData%\NshFileExplorer\nsh-index-service.exe`, register SCM service, and start it
-//! - `--uninstall`: Stop and delete `NshIndexService`
+//! - `--install`: Copy to `%ProgramData%\VeloFiles\VeloFilesIndexService.exe`, remove any legacy
+//!   `NshIndexService`, register SCM service, and start it
+//! - `--uninstall`: Stop and delete `VeloFilesIndexService` (and any legacy `NshIndexService`)
 //! - `--console`: Run the index + Named Pipe server in the foreground for diagnostics
 
 #[cfg(windows)]
@@ -25,9 +26,10 @@ mod service_app {
     use std::time::{Duration, Instant};
 
     use quick_search::svc_runtime::{
-        PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME,
-        VolumeIndex, installed_service_exe_path, list_fixed_drives, parse_query, poll_usn_updates,
-        scan_fixed_volume, search_volumes_raw, watch_non_ntfs_volume,
+        LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME,
+        SERVICE_NAME, VolumeIndex, installed_service_exe_path, legacy_service_exe_path,
+        list_fixed_drives, parse_query, poll_usn_updates, scan_fixed_volume, search_volumes_raw,
+        watch_non_ntfs_volume,
     };
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_PIPE_CONNECTED, FALSE, GetLastError, HANDLE, HLOCAL,
@@ -53,8 +55,12 @@ mod service_app {
     use windows::core::{PCWSTR, PWSTR};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    /// Release the in-memory index back to ~3-5 MB standby after 12s with no UI heartbeat.
-    const IDLE_STANDBY_MS: u64 = 12_000;
+    /// Release the in-memory index back to ~3-5 MB standby after 20s with no UI heartbeat
+    /// (i.e. when VeloFiles has completely exited).
+    const IDLE_STANDBY_MS: u64 = 20_000;
+    /// Enter low-memory light sleep (pause periodic USN polling & trim working set to ~5-15 MB)
+    /// after 15s without searches, or immediately when the UI signals it is hidden in the tray.
+    const LIGHT_SLEEP_IDLE_MS: u64 = 15_000;
 
     static STOP_FLAG: AtomicBool = AtomicBool::new(false);
     static STATUS_HANDLE: std::sync::Mutex<Option<isize>> = std::sync::Mutex::new(None);
@@ -94,6 +100,11 @@ mod service_app {
         epoch: Arc<AtomicU64>,
         boot: Instant,
         last_activity_ms: Arc<AtomicU64>,
+        last_search_ms: Arc<AtomicU64>,
+        is_standby: Arc<AtomicBool>,
+        ui_idle: Arc<AtomicBool>,
+        usn_needs_catchup: Arc<AtomicBool>,
+        trimmed_since_activity: Arc<AtomicBool>,
     }
 
     impl SharedService {
@@ -103,6 +114,11 @@ mod service_app {
                 epoch: Arc::new(AtomicU64::new(0)),
                 boot: Instant::now(),
                 last_activity_ms: Arc::new(AtomicU64::new(0)),
+                last_search_ms: Arc::new(AtomicU64::new(0)),
+                is_standby: Arc::new(AtomicBool::new(true)),
+                ui_idle: Arc::new(AtomicBool::new(false)),
+                usn_needs_catchup: Arc::new(AtomicBool::new(false)),
+                trimmed_since_activity: Arc::new(AtomicBool::new(true)),
             }
         }
 
@@ -111,14 +127,41 @@ mod service_app {
                 .store(monotonic_ms(self.boot), Ordering::Release);
         }
 
+        fn touch_search_activity(&self) {
+            let now = monotonic_ms(self.boot);
+            self.last_activity_ms.store(now, Ordering::Release);
+            self.last_search_ms.store(now, Ordering::Release);
+            self.trimmed_since_activity.store(false, Ordering::Release);
+        }
+
+        fn is_light_sleeping(&self) -> bool {
+            if self.ui_idle.load(Ordering::Acquire) {
+                return true;
+            }
+            let now = monotonic_ms(self.boot);
+            let last_search = self.last_search_ms.load(Ordering::Acquire);
+            now.saturating_sub(last_search) >= LIGHT_SLEEP_IDLE_MS
+        }
+
+        fn maybe_trim_for_light_sleep(&self) {
+            if self.is_standby.load(Ordering::Acquire) {
+                return;
+            }
+            if !self.trimmed_since_activity.swap(true, Ordering::AcqRel) {
+                trim_working_set();
+            }
+        }
+
         fn wake_if_standby(&self) {
             self.touch_activity();
-            let needs_wake = {
-                let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
-                guard.state == "standby"
-            };
-            if needs_wake {
-                self.trigger_scan(Vec::new());
+            if self.is_standby.load(Ordering::Acquire) {
+                let needs_wake = {
+                    let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
+                    guard.state == "standby"
+                };
+                if needs_wake {
+                    self.trigger_scan(Vec::new());
+                }
             }
         }
 
@@ -127,6 +170,7 @@ mod service_app {
             {
                 let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
                 if guard.state == "standby" && guard.volumes.is_empty() {
+                    self.is_standby.store(true, Ordering::Release);
                     return;
                 }
                 guard.volumes = Vec::new();
@@ -135,11 +179,29 @@ mod service_app {
                 guard.usn_watching = false;
                 guard.error = None;
             }
+            self.is_standby.store(true, Ordering::Release);
+            self.usn_needs_catchup.store(false, Ordering::Release);
+            self.trimmed_since_activity.store(true, Ordering::Release);
             trim_working_set();
+        }
+
+        fn catch_up_usn_if_needed(&self) {
+            if !self.usn_needs_catchup.swap(false, Ordering::AcqRel) {
+                return;
+            }
+            let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
+            for vol in &mut guard.volumes {
+                if vol.journal_id != 0 {
+                    let _ = poll_usn_updates(vol);
+                }
+            }
         }
 
         fn trigger_scan(&self, include_drives: Vec<String>) {
             let my_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+            self.is_standby.store(false, Ordering::Release);
+            self.usn_needs_catchup.store(false, Ordering::Release);
+            self.trimmed_since_activity.store(false, Ordering::Release);
             {
                 let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
                 guard.state = "indexing".to_owned();
@@ -151,6 +213,10 @@ mod service_app {
             let epoch = Arc::clone(&self.epoch);
             let boot = self.boot;
             let last_activity_ms = Arc::clone(&self.last_activity_ms);
+            let last_search_ms = Arc::clone(&self.last_search_ms);
+            let ui_idle = Arc::clone(&self.ui_idle);
+            let usn_needs_catchup = Arc::clone(&self.usn_needs_catchup);
+            let trimmed_since_activity = Arc::clone(&self.trimmed_since_activity);
 
             let _ = std::thread::Builder::new()
                 .name("svc-mft-scanner".to_owned())
@@ -204,7 +270,11 @@ mod service_app {
                             Some(errs.join("; "))
                         };
                     }
-                    last_activity_ms.store(monotonic_ms(boot), Ordering::Release);
+                    let now = monotonic_ms(boot);
+                    last_activity_ms.store(now, Ordering::Release);
+                    // Trim temporary scan buffers right after initial indexing completes.
+                    trimmed_since_activity.store(true, Ordering::Release);
+                    trim_working_set();
 
                     // Spawn live ReadDirectoryChangesW watchers for non-NTFS fixed drives (e.g. ReFS Dev Drive).
                     for root in non_ntfs_roots {
@@ -242,12 +312,29 @@ mod service_app {
                         while !STOP_FLAG.load(Ordering::Acquire)
                             && epoch.load(Ordering::Acquire) == my_epoch
                         {
-                            std::thread::sleep(Duration::from_millis(1200));
+                            let quiet = ui_idle.load(Ordering::Acquire)
+                                || monotonic_ms(boot)
+                                    .saturating_sub(last_search_ms.load(Ordering::Acquire))
+                                    >= LIGHT_SLEEP_IDLE_MS;
+                            if quiet {
+                                // Light sleep: stop touching index pages every 1.2s; catch up on demand
+                                // right before the next Search executes.
+                                usn_needs_catchup.store(true, Ordering::Release);
+                                std::thread::sleep(Duration::from_secs(2));
+                                continue;
+                            }
+
+                            std::thread::sleep(Duration::from_millis(1500));
                             if STOP_FLAG.load(Ordering::Acquire)
                                 || epoch.load(Ordering::Acquire) != my_epoch
                             {
                                 break;
                             }
+                            if ui_idle.load(Ordering::Acquire) {
+                                usn_needs_catchup.store(true, Ordering::Release);
+                                continue;
+                            }
+                            usn_needs_catchup.store(false, Ordering::Release);
                             let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
                             for vol in &mut guard.volumes {
                                 if vol.journal_id != 0 {
@@ -261,10 +348,25 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest) -> PipeResponse {
             match req {
-                PipeRequest::Heartbeat => {
+                PipeRequest::Heartbeat { idle } => {
+                    let prev_idle = self.ui_idle.swap(idle, Ordering::AcqRel);
                     self.wake_if_standby();
+                    if idle && (!prev_idle || !self.trimmed_since_activity.load(Ordering::Acquire)) {
+                        self.maybe_trim_for_light_sleep();
+                    }
                     PipeResponse::Ack {
                         message: "ok".to_owned(),
+                    }
+                }
+                PipeRequest::SetIdle { idle } => {
+                    self.ui_idle.store(idle, Ordering::Release);
+                    self.touch_activity();
+                    if idle {
+                        self.usn_needs_catchup.store(true, Ordering::Release);
+                        self.maybe_trim_for_light_sleep();
+                    }
+                    PipeResponse::Ack {
+                        message: if idle { "idle" } else { "active" }.to_owned(),
                     }
                 }
                 PipeRequest::Status => {
@@ -286,7 +388,7 @@ mod service_app {
                     }
                 }
                 PipeRequest::Rebuild { include_drives } => {
-                    self.touch_activity();
+                    self.touch_search_activity();
                     self.trigger_scan(include_drives);
                     PipeResponse::Ack {
                         message: "Rebuild triggered".to_owned(),
@@ -298,7 +400,9 @@ mod service_app {
                     current_dir,
                     limit,
                 } => {
+                    self.touch_search_activity();
                     self.wake_if_standby();
+                    self.catch_up_usn_if_needed();
                     let started = Instant::now();
                     let parsed = parse_query(&query, &scope);
                     let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
@@ -353,7 +457,23 @@ mod service_app {
             .status()
     }
 
-    /// Copies the service binary into `%ProgramData%\NshFileExplorer`, registers, and starts SCM service.
+    /// Removes the legacy `NshIndexService` and `%ProgramData%\NshFileExplorer\nsh-index-service.exe`
+    /// if present so upgraded machines only run `VeloFilesIndexService`.
+    fn cleanup_legacy_service() {
+        let _ = run_sc(&["stop", LEGACY_SERVICE_NAME]);
+        std::thread::sleep(Duration::from_millis(250));
+        let _ = run_sc(&["delete", LEGACY_SERVICE_NAME]);
+        let legacy_exe = legacy_service_exe_path();
+        if legacy_exe.exists() {
+            let _ = fs::remove_file(&legacy_exe);
+        }
+        if let Some(parent) = legacy_exe.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+
+    /// Copies the service binary into `%ProgramData%\VeloFiles`, migrates any legacy service,
+    /// registers, and starts the SCM service.
     pub fn install_self() -> Result<(), String> {
         let current = std::env::current_exe()
             .map_err(|e| format!("Failed to locate current binary: {e}"))?;
@@ -362,6 +482,8 @@ mod service_app {
         let same_binary = current
             .to_string_lossy()
             .eq_ignore_ascii_case(&target.to_string_lossy());
+
+        cleanup_legacy_service();
 
         // Stop any existing instance before overwriting binary.
         let _ = run_sc(&["stop", SERVICE_NAME]);
@@ -409,7 +531,7 @@ mod service_app {
         let _ = run_sc(&[
             "description",
             SERVICE_NAME,
-            "Maintains a real-time NTFS MFT/USN file index for NSH File Explorer Quick Search.",
+            "Maintains a real-time NTFS MFT/USN file index for VeloFiles Quick Search.",
         ]);
         let _ = run_sc(&[
             "failure",
@@ -432,7 +554,7 @@ mod service_app {
         Ok(())
     }
 
-    /// Stops and deletes `NshIndexService` and removes the installed executable when possible.
+    /// Stops and deletes `VeloFilesIndexService` (and any legacy `NshIndexService`) and removes the installed executable.
     pub fn uninstall_self() -> Result<(), String> {
         let _ = run_sc(&["stop", SERVICE_NAME]);
         std::thread::sleep(Duration::from_millis(400));
@@ -441,18 +563,21 @@ mod service_app {
         if target.exists() {
             let _ = fs::remove_file(&target);
         }
+        cleanup_legacy_service();
         Ok(())
     }
 
     /// Runs the Named Pipe server + on-demand NTFS/ReFS indexer until `STOP_FLAG` is set.
     ///
-    /// Starts in low-memory `"standby"` (~3-5 MB), wakes automatically when VeloFiles connects,
-    /// and releases all index memory back to standby 12s after the last UI heartbeat.
+    /// - Starts in low-memory `"standby"` (~3-5 MB) and wakes automatically when VeloFiles connects.
+    /// - Enters light sleep (pausing periodic USN polls and trimming working set to ~5-15 MB) when
+    ///   VeloFiles is idle in the tray or no searches have occurred for 15s, keeping instant search ready.
+    /// - Releases all index memory back to standby 20s after VeloFiles exits (no heartbeats).
     pub fn run_server_loop() {
         let svc = Arc::new(SharedService::new());
         trim_working_set();
 
-        // Idle watchdog: releases index memory shortly after VeloFiles exits.
+        // Idle watchdog: handles light-sleep working-set trimming and full standby after UI exit.
         {
             let svc_watch = Arc::clone(&svc);
             let _ = std::thread::Builder::new()
@@ -463,20 +588,17 @@ mod service_app {
                         if STOP_FLAG.load(Ordering::Acquire) {
                             break;
                         }
-                        let is_active = {
-                            let guard = svc_watch
-                                .corpus
-                                .read()
-                                .unwrap_or_else(|e| e.into_inner());
-                            guard.state != "standby"
-                        };
-                        if !is_active {
+                        if svc_watch.is_standby.load(Ordering::Acquire) {
                             continue;
                         }
                         let now = monotonic_ms(svc_watch.boot);
                         let last = svc_watch.last_activity_ms.load(Ordering::Acquire);
                         if now.saturating_sub(last) >= IDLE_STANDBY_MS {
                             svc_watch.enter_standby();
+                            continue;
+                        }
+                        if svc_watch.is_light_sleeping() {
+                            svc_watch.maybe_trim_for_light_sleep();
                         }
                     }
                 });
@@ -698,7 +820,7 @@ fn main() {
             return;
         }
         if args.iter().any(|a| a == "--console") {
-            eprintln!("Running NSH Index Service in console mode…");
+            eprintln!("Running VeloFiles Index Service in console mode…");
             service_app::run_server_loop();
             return;
         }
@@ -709,6 +831,6 @@ fn main() {
     }
     #[cfg(not(windows))]
     {
-        eprintln!("nsh-index-service is only supported on Windows.");
+        eprintln!("VeloFilesIndexService is only supported on Windows.");
     }
 }

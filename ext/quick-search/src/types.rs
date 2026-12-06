@@ -9,9 +9,9 @@ pub struct IndexStatus {
     pub mode: String,
     /// Whether the current process has Windows Administrator elevation.
     pub is_elevated: bool,
-    /// Whether the background `NshIndexService` Windows service is installed on this machine.
+    /// Whether the background `VeloFilesIndexService` Windows service is installed on this machine.
     pub service_installed: bool,
-    /// Whether the UI is currently connected to the live `NshIndexService` Named Pipe.
+    /// Whether the UI is currently connected to the live `VeloFilesIndexService` Named Pipe.
     pub service_connected: bool,
     /// Number of indexed files and folders currently searchable in memory.
     pub indexed_files: u32,

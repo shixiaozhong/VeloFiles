@@ -842,7 +842,6 @@
       "desc": "提供文件管理器内全盘搜索（Ctrl+K）以及独立悬浮快速启动器（Alt+Space）。",
       "enableA11y": "启用快速启动器与搜索",
       "serviceActive": "服务运行中",
-      "repairService": "修复服务",
       "uninstallService": "卸载服务",
       "uninstallServiceA11y": "卸载后台 NTFS 索引服务",
       "summaryServiceScanning": "后台服务正在扫描本地固定驱动器…",

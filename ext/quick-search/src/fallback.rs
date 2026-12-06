@@ -96,7 +96,7 @@ fn scan_single_root(root: &Path) -> VolumeIndex {
             let frn = next_frn;
             next_frn += 1;
 
-            vol.upsert(frn, parent_frn, name.clone(), is_dir);
+            vol.push_bulk(frn, parent_frn, &name, is_dir);
 
             if is_dir && depth < MAX_FALLBACK_DEPTH && !should_skip_dir(&name) {
                 stack.push((entry.path(), frn, depth + 1));
@@ -104,6 +104,6 @@ fn scan_single_root(root: &Path) -> VolumeIndex {
         }
     }
 
-    vol.shrink_to_fit();
+    vol.finalize_scan();
     vol
 }

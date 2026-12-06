@@ -3,8 +3,8 @@
 Builds VeloFiles for Windows with the background NTFS/ReFS indexing service bundled.
 
 .DESCRIPTION
-Builds `nsh-index-service.exe` in release mode, runs `nsh package --target windows`,
-copies `nsh-index-service.exe` alongside `VeloFiles.exe`, refreshes `VeloFiles.zip`,
+Builds `VeloFilesIndexService.exe` in release mode, runs `nsh package --target windows`,
+copies `VeloFilesIndexService.exe` alongside `VeloFiles.exe`, refreshes `VeloFiles.zip`,
 and compiles the Inno Setup installer (`VeloFiles-setup.exe`) when `ISCC.exe` is available.
 #>
 param(
@@ -49,16 +49,16 @@ function Resolve-IsccExecutable([string]$ExplicitPath) {
 Push-Location $repoRoot
 try {
   if (-not $SkipServiceBuild) {
-    Write-Host "[1/5] Building nsh-index-service (release)..."
-    & cargo build --release --manifest-path "ext\quick-search\Cargo.toml" --bin "nsh-index-service"
+    Write-Host "[1/5] Building VeloFilesIndexService (release)..."
+    & cargo build --release --manifest-path "ext\quick-search\Cargo.toml" --bin "VeloFilesIndexService"
     if ($LASTEXITCODE -ne 0) {
-      throw "cargo build failed for nsh-index-service (exit code $LASTEXITCODE)."
+      throw "cargo build failed for VeloFilesIndexService (exit code $LASTEXITCODE)."
     }
   } else {
-    Write-Host "[1/5] Skipping nsh-index-service build (-SkipServiceBuild)."
+    Write-Host "[1/5] Skipping VeloFilesIndexService build (-SkipServiceBuild)."
   }
 
-  $serviceSrc = Join-Path $repoRoot "ext\quick-search\target\release\nsh-index-service.exe"
+  $serviceSrc = Join-Path $repoRoot "ext\quick-search\target\release\VeloFilesIndexService.exe"
   if (-not (Test-Path -LiteralPath $serviceSrc -PathType Leaf)) {
     throw "Missing service binary at '$serviceSrc'. Run without -SkipServiceBuild first."
   }
@@ -74,8 +74,8 @@ try {
     throw "Expected packaged directory at '$stageDir'."
   }
 
-  Write-Host "[3/5] Bundling nsh-index-service.exe into VeloFiles directory..."
-  $bundledService = Join-Path $stageDir "nsh-index-service.exe"
+  Write-Host "[3/5] Bundling VeloFilesIndexService.exe into VeloFiles directory..."
+  $bundledService = Join-Path $stageDir "VeloFilesIndexService.exe"
   Copy-Item -LiteralPath $serviceSrc -Destination $bundledService -Force
 
   Write-Host "[4/5] Rebuilding portable ZIP with bundled service binary..."
@@ -95,13 +95,13 @@ try {
   try {
     $hasServiceEntry = $false
     foreach ($entry in $zipArchive.Entries) {
-      if ($entry.FullName -replace '\\', '/' -eq "VeloFiles/nsh-index-service.exe") {
+      if ($entry.FullName -replace '\\', '/' -eq "VeloFiles/VeloFilesIndexService.exe") {
         $hasServiceEntry = $true
         break
       }
     }
     if (-not $hasServiceEntry) {
-      throw "Verification failed: VeloFiles/nsh-index-service.exe missing from '$zipPath'."
+      throw "Verification failed: VeloFiles/VeloFilesIndexService.exe missing from '$zipPath'."
     }
   } finally {
     $zipArchive.Dispose()

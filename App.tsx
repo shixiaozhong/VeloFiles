@@ -3,6 +3,7 @@ import { cleanup, effect, keymap, lifecycle, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
+import { OsShell } from "os-shell";
 import { t } from "./src/i18n";
 import { AddressBar } from "./src/components/AddressBar";
 import { BatchRenameDialog } from "./src/components/BatchRenameDialog";
@@ -11,10 +12,14 @@ import { DetailsPane } from "./src/components/DetailsPane";
 import { DiskTreeView } from "./src/components/DiskTreeView";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileDragGhost } from "./src/components/FileDragGhost";
-import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
+import { prewarmCommonSystemIcons, trimSystemIconCache } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
-import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
+import {
+  QuickLauncherModal,
+  QuickLauncherPanel,
+  trimLauncherIconCache,
+} from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { SettingsView } from "./src/components/SettingsView";
 import { Sidebar } from "./src/components/Sidebar";
@@ -110,6 +115,7 @@ import {
   setDetailsWidth,
   setEditingPath,
   setFocusedWindowId,
+  setQuickSearchIdle,
   setSearchQuery,
   setSearchScope,
   setSidebarWidth,
@@ -676,6 +682,34 @@ function Root() {
     syncQuickSearchLifecycle();
   });
 
+  // Notify VeloFilesIndexService to enter light sleep and trim main-process idle memory when hidden in tray.
+  let idleTrimTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearIdleTrimTimer = () => {
+    if (idleTrimTimer !== null) {
+      clearTimeout(idleTrimTimer);
+      idleTrimTimer = null;
+    }
+  };
+  effect(() => {
+    const isBackgroundIdle = lifecycle() === "background" && !launcherOpen();
+    setQuickSearchIdle(isBackgroundIdle);
+    clearIdleTrimTimer();
+    if (isBackgroundIdle) {
+      idleTrimTimer = setTimeout(() => {
+        idleTrimTimer = null;
+        if (lifecycle() === "background" && !launcherOpen()) {
+          trimSystemIconCache();
+          trimLauncherIconCache();
+          try {
+            OsShell.trimMemory();
+          } catch {
+            // ignore on non-desktop runtimes
+          }
+        }
+      }, 5000);
+    }
+  });
+
   // Sync quit mode and system tray icon independently with background & tray preferences.
   effect(() => {
     const stayInTray = minimizeToTray();
@@ -764,6 +798,7 @@ function Root() {
   Application.setQuitRequestOptions({ system: true });
 
   const stopQuit = Application.on("quit", () => {
+    clearIdleTrimTimer();
     Tray.set(null);
     flushTabSession();
     stopDirWatchers();
@@ -773,6 +808,7 @@ function Root() {
   });
 
   cleanup(() => {
+    clearIdleTrimTimer();
     Tray.set(null);
     stopTabSessionTimer();
     stopDirWatchers();
