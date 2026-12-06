@@ -135,8 +135,8 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
   await app.waitFor("File icons");
-  await app.press("label:Windows System");
-  await app.press("label:Lucide (Default)");
+  await app.press("label:Lucide");
+  await app.press("label:Windows System (Default)");
 
   // Switch appearance preset, accent color, & window material
   await app.press("label:Dark Gray theme");

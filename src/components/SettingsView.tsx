@@ -501,18 +501,18 @@ export function SettingsView() {
             <If when={showCard("appearance", "file icons lucide windows system native")}>
               <SettingCard
                 title="File icons"
-                description="Choose between crisp Lucide vectors (default) or Windows native shell icons."
+                description="Choose between Windows native shell icons (default) or crisp Lucide vectors."
               >
                 <View class="flex-row gap-2">
                   <OptionChip
-                    label="Lucide (Default)"
-                    selected={iconStyle() === "lucide"}
-                    onPress={() => pickIcons("lucide")}
-                  />
-                  <OptionChip
-                    label="Windows System"
+                    label="Windows System (Default)"
                     selected={iconStyle() === "system"}
                     onPress={() => pickIcons("system")}
+                  />
+                  <OptionChip
+                    label="Lucide"
+                    selected={iconStyle() === "lucide"}
+                    onPress={() => pickIcons("lucide")}
                   />
                 </View>
               </SettingCard>

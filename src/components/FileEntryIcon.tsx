@@ -33,7 +33,7 @@ function resolveSystemIcon(entry: FileEntry): string | null {
 }
 
 /**
- * Renders a file/folder icon using either Lucide (default) or the OS native shell icon.
+ * Renders a file/folder icon using either the OS native shell icon (default) or Lucide vectors.
  * Executable & shortcut files (`.exe`, `.lnk`, `.url`, `.ico`, etc.) always prefer their
  * real Windows application icon so desktop/app folders match Windows File Explorer.
  */
