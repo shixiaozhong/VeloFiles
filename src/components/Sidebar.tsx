@@ -54,6 +54,7 @@ import {
   ProgressBar,
   Separator,
   Text,
+  TooltipBubble,
   TruncatedText,
 } from "../ui";
 
@@ -1175,6 +1176,16 @@ export function Sidebar() {
                             <BaseButton
                               selected={active()}
                               accessibilityLabel={row().label}
+                              tooltip={
+                                drive() && (drive()?.totalBytes ?? 0) > 0 ? (
+                                  <TooltipBubble
+                                    label={t("home.freeOf", {
+                                      free: formatBytes(drive()!.freeBytes),
+                                      total: formatBytes(drive()!.totalBytes),
+                                    })}
+                                  />
+                                ) : undefined
+                              }
                               onPress={selectRow}
                               class="flex-1 min-w-0 min-h-7 justify-center gap-1 ps-0.5 pe-1.5 py-1 focus-visible:outline-none"
                             >
@@ -1186,6 +1197,7 @@ export function Sidebar() {
                                 />
                                 <TruncatedText
                                   text={row().label}
+                                  disabled={Boolean(drive() && (drive()?.totalBytes ?? 0) > 0)}
                                   class="flex-1 truncate text-xs text-sidebar-foreground"
                                 />
                                 <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>

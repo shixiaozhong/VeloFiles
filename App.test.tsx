@@ -2413,6 +2413,14 @@ test("Sidebar This PC rows fill full row height and never drop rapid back-and-fo
     expect(app.texts()[0]).toBe(homeName);
   }
 
+  // Hovering a This PC drive shows free/total capacity tooltip
+  if (firstDrive.totalBytes > 0) {
+    const expectedCapacity = `${formatBytes(firstDrive.freeBytes)} free of ${formatBytes(firstDrive.totalBytes)}`;
+    await app.hover(driveSel);
+    await app.wait(700);
+    expect(app.texts()).toContain(expectedCapacity);
+  }
+
   // Clicking Recycle Bin after a This PC drive must clear the sidebar-tree keyboard zone focus
   await app.press(driveSel);
   expect(app.texts()[0]).toBe(driveTabTitle);
