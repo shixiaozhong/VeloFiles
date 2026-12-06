@@ -20,7 +20,6 @@ import {
   activePane,
   archiveViewPath,
   autoCalculateFolderSizes,
-  calculateCurrentFolderSizes,
   calculateFolderSizes,
   cancelFileDrag,
   cancelFolderSizeChannel,
@@ -37,6 +36,7 @@ import {
   copySelected,
   copyToOtherPane,
   cutSelected,
+  detailsColumnWidths,
   diskTreeEnabled,
   dualPaneEnabled,
   editingPath,
@@ -79,8 +79,7 @@ import {
   openDiskTree,
   openEntry,
   openFileLocation,
-  openInTerminal,
-  openInVsCode,
+  openFolderProperties,
   openNewFileDialog,
   openNewFolderDialog,
   openProperties,
@@ -105,16 +104,20 @@ import {
   redoLastAction,
   refresh,
   registerDropTarget,
-  revealInFileExplorer,
+  resetDetailsColumnWidth,
   runAsAdministrator,
   selectionScrollSeq,
   selectOnly,
   selectRange,
   setActivePane,
   setAsDesktopWallpaper,
+  setDetailsColumnWidth,
+  setGridSize,
+  setGroupBy,
   setPaneGridColumnCount,
   setSearchQuery,
   setSort,
+  setSortDirection,
   setViewMode,
   showFileExtensions,
   splitPaneToNewTab,
@@ -126,6 +129,7 @@ import {
   tagColorFromPath,
   tagDef,
   tagsForPath,
+  toggleCompactView,
   toggleDualPane,
   toggleFavorite,
   toggleSelect,
@@ -135,6 +139,7 @@ import {
   unregisterDropTarget,
   updateFileDrag,
   updatePaneDrag,
+  type DetailsColumnKey,
   type GridIconSize,
   type PaneId,
 } from "../store";
@@ -301,6 +306,7 @@ function EntryContextMenuItems(props: {
         />
       </MenuQuickBar>
       <MenuSeparator />
+      {/* 2. Open & Preview (+ type-specific native actions) */}
       <If
         when={!props.entry().isDir && isBrowsableArchivePath(props.entry().path)}
         else={
@@ -364,21 +370,7 @@ function EntryContextMenuItems(props: {
         />
       </If>
       <MenuSeparator />
-      <MenuItem
-        label="Open in Terminal"
-        icon="terminal"
-        onSelect={() => openInTerminal(props.entry().path)}
-      />
-      <MenuItem
-        label="Open in VS Code"
-        icon="file-code"
-        onSelect={() => openInVsCode(props.entry().path)}
-      />
-      <MenuItem
-        label="Reveal in File Explorer"
-        icon="external-link"
-        onSelect={() => revealInFileExplorer(props.entry().path)}
-      />
+      {/* 3. Organize, Archive & Permanent Delete */}
       <If when={fileTagsEnabled()}>
         <MenuSub label={`Tags${countSuffix()}`} icon="tag">
           <Each of={TAG_COLORS} key={(t) => t.id}>
@@ -408,16 +400,6 @@ function EntryContextMenuItems(props: {
           icon={isFavorite(props.entry().path) ? "pin-off" : "pin"}
           onSelect={() => toggleFavorite(props.entry().path, props.entry().name)}
         />
-        <MenuItem
-          label={`Calculate size${countSuffix()}`}
-          icon="calculator"
-          onSelect={() =>
-            calculateFolderSizes(
-              multiEntries().filter((e) => e.isDir),
-              { force: true, channel: props.pane },
-            )
-          }
-        />
         <If when={diskTreeEnabled()}>
           <MenuItem
             label="Analyze space (DiskTree)"
@@ -427,7 +409,6 @@ function EntryContextMenuItems(props: {
         </If>
       </If>
       <If when={dualPaneEnabled()}>
-        <MenuSeparator />
         <MenuItem
           label={`Copy to other pane${countSuffix()}`}
           icon="copy"
@@ -439,7 +420,6 @@ function EntryContextMenuItems(props: {
           onSelect={() => moveToOtherPane(props.pane, multiPaths())}
         />
       </If>
-      <MenuSeparator />
       <MenuItem
         label={`Compress to ZIP${countSuffix()}`}
         icon="file-archive"
@@ -469,21 +449,28 @@ function EntryContextMenuItems(props: {
         destructive
         onSelect={() => void confirmDelete(multiEntries(), true)}
       />
+      {/* 4. Pinned Third-Party Extensions (only shown when pinned) */}
       <PinnedShellMenuItems shell={props.shell} />
       <MenuSeparator />
-      <MoreOptionsSubmenu shell={props.shell} />
+      {/* 5. Properties & More Options */}
       <MenuItem
         label="Properties"
         icon="info"
         shortcut="Alt+Enter"
         onSelect={() => openProperties(props.entry())}
       />
+      <MoreOptionsSubmenu shell={props.shell} />
     </>
   );
 }
 
 function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuController }) {
   const folderPath = () => paneState(props.pane).path;
+  const viewMode = () => paneViewMode(props.pane);
+  const gridSize = () => paneGridSize(props.pane);
+  const sortKey = () => paneSortKey(props.pane);
+  const sortDir = () => paneSortDir(props.pane);
+  const groupBy = () => paneGroupBy(props.pane);
   return (
     <>
       <MenuQuickBar>
@@ -522,45 +509,129 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
         />
       </MenuQuickBar>
       <MenuSeparator />
-      <MenuItem
-        label="New folder…"
-        icon="folder-plus"
-        shortcut="Ctrl+Shift+N"
-        onSelect={() => {
-          setActivePane(props.pane);
-          openNewFolderDialog();
-        }}
-      />
-      <MenuItem
-        label="New text file…"
-        icon="file-plus"
-        onSelect={() => {
-          setActivePane(props.pane);
-          openNewFileDialog();
-        }}
-      />
+      <MenuSub label="View" icon="monitor">
+        <MenuItem
+          label="Extra large icons"
+          checked={viewMode() === "grid" && gridSize() === "xl"}
+          onSelect={() => setGridSize("xl", props.pane)}
+        />
+        <MenuItem
+          label="Large icons"
+          checked={viewMode() === "grid" && gridSize() === "lg"}
+          onSelect={() => setGridSize("lg", props.pane)}
+        />
+        <MenuItem
+          label="Medium icons"
+          checked={viewMode() === "grid" && gridSize() === "md"}
+          onSelect={() => setGridSize("md", props.pane)}
+        />
+        <MenuItem
+          label="Small icons"
+          checked={viewMode() === "grid" && gridSize() === "sm"}
+          onSelect={() => setGridSize("sm", props.pane)}
+        />
+        <MenuSeparator />
+        <MenuItem
+          label="Details"
+          checked={viewMode() === "details"}
+          onSelect={() => setViewMode("details", props.pane)}
+        />
+        <If when={!dualPaneEnabled()}>
+          <MenuItem
+            label="Columns"
+            checked={viewMode() === "columns"}
+            onSelect={() => setViewMode("columns", props.pane)}
+          />
+        </If>
+        <MenuSeparator />
+        <MenuItem
+          label="Compact view"
+          checked={compactView()}
+          onSelect={toggleCompactView}
+        />
+      </MenuSub>
+      <MenuSub label="Sort by" icon="arrow-up-down">
+        <MenuItem
+          label="Name"
+          checked={sortKey() === "name"}
+          onSelect={() => setSort("name", props.pane)}
+        />
+        <MenuItem
+          label="Date modified"
+          checked={sortKey() === "modified"}
+          onSelect={() => setSort("modified", props.pane)}
+        />
+        <MenuItem
+          label="Type"
+          checked={sortKey() === "kind"}
+          onSelect={() => setSort("kind", props.pane)}
+        />
+        <MenuItem
+          label="Size"
+          checked={sortKey() === "size"}
+          onSelect={() => setSort("size", props.pane)}
+        />
+        <MenuSeparator />
+        <MenuItem
+          label="Ascending"
+          checked={sortDir() === "asc"}
+          onSelect={() => setSortDirection("asc", props.pane)}
+        />
+        <MenuItem
+          label="Descending"
+          checked={sortDir() === "desc"}
+          onSelect={() => setSortDirection("desc", props.pane)}
+        />
+      </MenuSub>
+      <MenuSub label="Group by" icon="list">
+        <MenuItem
+          label="(None)"
+          checked={groupBy() === "none"}
+          onSelect={() => setGroupBy("none", props.pane)}
+        />
+        <MenuItem
+          label="Name"
+          checked={groupBy() === "name"}
+          onSelect={() => setGroupBy("name", props.pane)}
+        />
+        <MenuItem
+          label="Date modified"
+          checked={groupBy() === "modified"}
+          onSelect={() => setGroupBy("modified", props.pane)}
+        />
+        <MenuItem
+          label="Type"
+          checked={groupBy() === "kind"}
+          onSelect={() => setGroupBy("kind", props.pane)}
+        />
+        <MenuItem
+          label="Size"
+          checked={groupBy() === "size"}
+          onSelect={() => setGroupBy("size", props.pane)}
+        />
+      </MenuSub>
       <MenuSeparator />
-      <MenuItem
-        label="Open in Terminal"
-        icon="terminal"
-        onSelect={() => openInTerminal(folderPath())}
-      />
-      <MenuItem
-        label="Open in VS Code"
-        icon="file-code"
-        onSelect={() => openInVsCode(folderPath())}
-      />
-      <MenuItem
-        label="Reveal in File Explorer"
-        icon="external-link"
-        onSelect={() => revealInFileExplorer(folderPath())}
-      />
-      <MenuItem
-        label="Calculate all folder sizes"
-        icon="calculator"
-        onSelect={() => calculateCurrentFolderSizes(props.pane, true)}
-      />
+      <MenuSub label="New" icon="plus">
+        <MenuItem
+          label="New folder…"
+          icon="folder-plus"
+          shortcut="Ctrl+Shift+N"
+          onSelect={() => {
+            setActivePane(props.pane);
+            openNewFolderDialog();
+          }}
+        />
+        <MenuItem
+          label="New text file…"
+          icon="file-plus"
+          onSelect={() => {
+            setActivePane(props.pane);
+            openNewFileDialog();
+          }}
+        />
+      </MenuSub>
       <If when={diskTreeEnabled()}>
+        <MenuSeparator />
         <MenuItem
           label="Analyze folder space (DiskTree)"
           icon="chart-pie"
@@ -569,6 +640,13 @@ function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellMenuCont
       </If>
       <PinnedShellMenuItems shell={props.shell} />
       <MenuSeparator />
+      {/* Properties & More Options */}
+      <MenuItem
+        label="Properties"
+        icon="info"
+        shortcut="Alt+Enter"
+        onSelect={() => void openFolderProperties(folderPath())}
+      />
       <MoreOptionsSubmenu shell={props.shell} />
     </>
   );
@@ -801,31 +879,108 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
   );
 }
 
+function ColumnResizeHandle(props: {
+  col: DetailsColumnKey;
+  label: string;
+  getWidth: () => number;
+}) {
+  const dragging = signal(false);
+  let startX = 0;
+  let startW = 0;
+  let moved = false;
+  let lastClickAt = 0;
+
+  return (
+    <View
+      testID={`col-resize-${props.col}`}
+      accessibilityLabel={`Resize ${props.label} column`}
+      style={{
+        position: "absolute",
+        right: -4,
+        top: 0,
+        bottom: 0,
+        width: 9,
+        cursor: "col-resize",
+        zIndex: 2,
+      }}
+      onStartShouldSetResponder={() => true}
+      onMoveShouldSetResponder={() => true}
+      onResponderTerminationRequest={() => false}
+      onResponderGrant={(e) => {
+        startX = e.pageX;
+        startW = props.getWidth();
+        moved = false;
+        dragging.set(true);
+        return true;
+      }}
+      onResponderMove={(e) => {
+        const dx = e.pageX - startX;
+        if (Math.abs(dx) >= 2) moved = true;
+        setDetailsColumnWidth(props.col, startW + dx, false);
+      }}
+      onResponderRelease={(e) => {
+        dragging.set(false);
+        const dx = e.pageX - startX;
+        if (!moved && Math.abs(dx) < 3) {
+          const now = Date.now();
+          if (now - lastClickAt < 380) {
+            lastClickAt = 0;
+            resetDetailsColumnWidth(props.col);
+            return;
+          }
+          lastClickAt = now;
+        }
+        setDetailsColumnWidth(props.col, startW + dx, true);
+      }}
+      onResponderTerminate={() => {
+        dragging.set(false);
+        setDetailsColumnWidth(props.col, props.getWidth(), true);
+      }}
+      class="group items-center justify-center"
+    >
+      <View
+        class={
+          dragging()
+            ? "h-full w-0.5 bg-primary"
+            : "h-3.5 w-px bg-border/80 group-hover:h-full group-hover:w-0.5 group-hover:bg-primary/70"
+        }
+      />
+    </View>
+  );
+}
+
 function ColumnHeader(props: {
   pane: PaneId;
   label: string;
   sortBy: SortKey;
+  col: DetailsColumnKey;
+  width: () => number;
   alignEnd?: boolean;
-  class?: string;
 }) {
   const active = () => paneSortKey(props.pane) === props.sortBy;
   return (
-    <BaseButton
-      accessibilityLabel={`Sort by ${props.label}`}
-      onPress={() => setSort(props.sortBy, props.pane)}
-      class={`h-8 flex-row items-center gap-1 px-2 hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring ${
-        props.alignEnd ? "justify-end" : "justify-start"
-      } ${MOTION_CLASSES.hoverWash} ${props.class ?? ""}`}
+    <View
+      style={{ width: props.width() }}
+      class="relative shrink-0"
     >
-      <Text class="text-xs font-medium text-muted-foreground">{props.label}</Text>
-      <If when={active()}>
-        <Icon
-          name={paneSortDir(props.pane) === "asc" ? "chevron-up" : "chevron-down"}
-          size={12}
-          tone="muted"
-        />
-      </If>
-    </BaseButton>
+      <BaseButton
+        accessibilityLabel={`Sort by ${props.label}`}
+        onPress={() => setSort(props.sortBy, props.pane)}
+        class={`h-7 w-full flex-row items-center gap-1 px-2 hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring ${
+          props.alignEnd ? "justify-end" : "justify-start"
+        } ${MOTION_CLASSES.hoverWash}`}
+      >
+        <Text class="truncate text-xs font-medium text-muted-foreground">{props.label}</Text>
+        <If when={active()}>
+          <Icon
+            name={paneSortDir(props.pane) === "asc" ? "chevron-up" : "chevron-down"}
+            size={12}
+            tone="muted"
+          />
+        </If>
+      </BaseButton>
+      <ColumnResizeHandle col={props.col} label={props.label} getWidth={props.width} />
+    </View>
   );
 }
 
@@ -887,7 +1042,7 @@ function GroupSectionHeader(props: { label: string; count: number }) {
   return (
     <View
       testID="group-section-header"
-      class="flex-row items-center gap-2 px-2 pb-1 pt-2.5"
+      class="flex-row items-center gap-2 px-2 pb-0.5 pt-2"
     >
       <Text class="text-xs font-semibold text-primary">{props.label}</Text>
       <Text class="text-xs text-muted-foreground tabular-nums">({props.count})</Text>
@@ -1245,6 +1400,27 @@ export function FileListView(props: { pane?: PaneId }) {
   });
 
   const externalDropActive = signal(false);
+  const detailsViewportWidth = signal(0);
+  const detailsCols = computed(() => {
+    const raw = detailsColumnWidths();
+    const showKind = !dualPaneEnabled();
+    const nonName = raw.modified + (showKind ? raw.kind : 0) + raw.size + 18;
+    const avail = detailsViewportWidth();
+    // Shrink Name column gracefully when pane is narrower than total columns so nothing clips;
+    // when wider, keep exact user-sized column widths and leave the right-hand empty gutter.
+    const nameWidth =
+      avail > 0 && raw.name + nonName > avail - 16
+        ? Math.max(120, Math.floor(avail - 16 - nonName))
+        : raw.name;
+    const rowWidth = nameWidth + nonName;
+    return {
+      name: nameWidth,
+      modified: raw.modified,
+      kind: raw.kind,
+      size: raw.size,
+      rowWidth,
+    };
+  });
   let paneFocusRef: ViewRef | undefined;
   let detailsListRef: ListRef | undefined;
   let gridListRef: ListRef | undefined;
@@ -1695,22 +1871,61 @@ export function FileListView(props: { pane?: PaneId }) {
                       </List>
                     }
                   >
-                    {/* Details View: Sortable Header + Virtualized List (with optional grouping) */}
-                    <View class="flex-1 min-w-0">
-                      <View class="flex-row items-center border-b border-border bg-card px-3">
-                        <ColumnHeader pane={pane()} label="Name" sortBy="name" class="flex-1 min-w-40" />
-                        <ColumnHeader pane={pane()} label="Date modified" sortBy="modified" class="w-32" />
-                        <If when={!dualPaneEnabled()}>
-                          <ColumnHeader pane={pane()} label="Type" sortBy="kind" class="w-24" />
-                        </If>
-                        <ColumnHeader pane={pane()} label="Size" sortBy="size" alignEnd class="w-24" />
+                    {/* Details View: Resizable Left-Packed Columns + Right-Side Folder Empty Gutter */}
+                    <View
+                      class="flex-1 min-w-0"
+                      onLayout={(e) => {
+                        const w = e.bounds.size.width;
+                        if (w > 0 && Math.abs(w - detailsViewportWidth()) >= 2) {
+                          detailsViewportWidth.set(w);
+                        }
+                      }}
+                    >
+                      <View class="flex-row items-center border-b border-border bg-card px-2">
+                        <View
+                          style={{ width: detailsCols().rowWidth }}
+                          class="shrink-0 flex-row items-center px-2"
+                        >
+                          <ColumnHeader
+                            pane={pane()}
+                            label="Name"
+                            sortBy="name"
+                            col="name"
+                            width={() => detailsCols().name}
+                          />
+                          <ColumnHeader
+                            pane={pane()}
+                            label="Date modified"
+                            sortBy="modified"
+                            col="modified"
+                            width={() => detailsCols().modified}
+                          />
+                          <If when={!dualPaneEnabled()}>
+                            <ColumnHeader
+                              pane={pane()}
+                              label="Type"
+                              sortBy="kind"
+                              col="kind"
+                              width={() => detailsCols().kind}
+                            />
+                          </If>
+                          <ColumnHeader
+                            pane={pane()}
+                            label="Size"
+                            sortBy="size"
+                            col="size"
+                            width={() => detailsCols().size}
+                            alignEnd
+                          />
+                        </View>
+                        <View class="flex-1 min-w-0" />
                       </View>
                       <List
                         ref={(r) => (detailsListRef = r)}
                         testID={`pane-${pane()}-list`}
                         each={detailsRows()}
                         keyExtractor={(row) => row.id}
-                        estimatedItemSize={compactView() ? 26 : 34}
+                        estimatedItemSize={compactView() ? 24 : 28}
                         onPress={() => {
                           setActivePane(pane());
                           clearSelection(pane());
@@ -1720,7 +1935,7 @@ export function FileListView(props: { pane?: PaneId }) {
                           if (e.size.height > 0) detailsViewportH = e.size.height;
                         }}
                         class="flex-1"
-                        contentClass={compactView() ? "px-2 py-0.5 gap-0" : "px-2 py-1 gap-0.5"}
+                        contentClass="px-2 py-0.5 gap-0"
                       >
                         {(row) => (
                           <If
@@ -1744,8 +1959,11 @@ export function FileListView(props: { pane?: PaneId }) {
                                   const dragged = () => isPathBeingDragged(entry().path);
                                   const renaming = () => isInlineRenaming(pane(), entry().path);
                                   return (
+                                  <View class="w-full flex-row items-center">
                                   <ShellContextMenuHost
                                     pane={pane()}
+                                    class="shrink-0"
+                                    style={{ width: detailsCols().rowWidth }}
                                     getTarget={() =>
                                       !isArchiveView(state().path)
                                         ? { paths: entryMenuPaths(entry()), background: false }
@@ -1793,8 +2011,8 @@ export function FileListView(props: { pane?: PaneId }) {
                                         onResponderTerminate={cancelFileDrag}
                                         onResponderTerminationRequest={() => false}
                                         class={`${
-                                          compactView() ? "h-6" : "h-8"
-                                        } flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
+                                          compactView() ? "h-6" : "h-7"
+                                        } w-full flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
                                           dropHovered()
                                             ? "border-primary bg-primary/15"
                                             : isSelected(entry().path)
@@ -1806,11 +2024,14 @@ export function FileListView(props: { pane?: PaneId }) {
                                           isCut(entry().path) || dragged() ? "opacity-45" : ""
                                         } ${MOTION_CLASSES.hoverWash}`}
                                       >
-                                        <View class="flex-1 min-w-40 flex-row items-center gap-2.5 pe-2">
+                                        <View
+                                          style={{ width: detailsCols().name }}
+                                          class="shrink-0 flex-row items-center gap-2 pe-2"
+                                        >
                                           <View class="w-4 items-center justify-center">
                                             <FileEntryIcon
                                               entry={entry()}
-                                              size={compactView() ? 14 : 16}
+                                              size={compactView() ? 14 : 15}
                                             />
                                           </View>
                                           <If
@@ -1825,15 +2046,24 @@ export function FileListView(props: { pane?: PaneId }) {
                                           </If>
                                           <TagDots path={entry().path} />
                                         </View>
-                                        <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">
+                                        <Text
+                                          style={{ width: detailsCols().modified }}
+                                          class="shrink-0 truncate px-2 text-xs text-muted-foreground tabular-nums"
+                                        >
                                           {formatDate(entry().modifiedMs)}
                                         </Text>
                                         <If when={!dualPaneEnabled()}>
-                                          <Text class="w-24 truncate px-2 text-xs text-muted-foreground">
+                                          <Text
+                                            style={{ width: detailsCols().kind }}
+                                            class="shrink-0 truncate px-2 text-xs text-muted-foreground"
+                                          >
                                             {kindLabel(entry())}
                                           </Text>
                                         </If>
-                                        <Text class="w-24 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
+                                        <Text
+                                          style={{ width: detailsCols().size }}
+                                          class="shrink-0 truncate px-2 text-right text-xs text-muted-foreground tabular-nums"
+                                        >
                                           {entry().isDir
                                             ? (() => {
                                                 const cached = folderSizeFor(
@@ -1866,6 +2096,15 @@ export function FileListView(props: { pane?: PaneId }) {
                                       </If>
                                     )}
                                   </ShellContextMenuHost>
+                                  <View
+                                    testID={`pane-${pane()}-row-gutter`}
+                                    onPress={() => {
+                                      setActivePane(pane());
+                                      clearSelection(pane());
+                                    }}
+                                    class="flex-1 min-w-0 self-stretch"
+                                  />
+                                  </View>
                                   );
                                 }}
                               </If>

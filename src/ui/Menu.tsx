@@ -1,4 +1,4 @@
-import type { JSX } from "nsh";
+import type { JSX, StyleProp, ViewStyle } from "nsh";
 import { Image, Text, View } from "nsh";
 import {
   Button as BaseButton,
@@ -44,6 +44,7 @@ export function ContextMenu(props: {
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
   class?: string;
+  style?: StyleProp<ViewStyle>;
   children?: JSX.Element;
 }) {
   return (
@@ -53,6 +54,7 @@ export function ContextMenu(props: {
       onOpenChange={(e) => props.onOpenChange?.(e.open)}
       offset={4}
       class={props.class}
+      style={props.style}
       popupClass={MOTION_CLASSES.popupSurface}
       popupStartingClass={MOTION_CLASSES.popupStarting}
       popupEndingClass={MOTION_CLASSES.popupEnding}

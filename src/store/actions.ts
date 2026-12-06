@@ -481,6 +481,29 @@ export function openProperties(entry?: FileEntry) {
   _propertiesEntry.set(target);
 }
 
+export async function openFolderProperties(folderPath: string) {
+  if (!folderPath || isNonDirectoryPath(folderPath)) return;
+  try {
+    const entries = await FileSystem.statEntries([folderPath]);
+    if (entries.length > 0) {
+      _propertiesEntry.set(entries[0]);
+      return;
+    }
+  } catch {
+    // Fall back to synthetic folder entry below.
+  }
+  _propertiesEntry.set({
+    name: folderTitleFromPath(folderPath),
+    path: folderPath,
+    isDir: true,
+    size: 0,
+    modifiedMs: 0,
+    extension: "",
+    kind: "folder",
+    isHidden: false,
+  });
+}
+
 export function closeProperties() {
   _propertiesEntry.set(null);
 }

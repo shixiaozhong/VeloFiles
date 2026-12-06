@@ -180,13 +180,6 @@ mod win {
     const BLOCKED_KEY: &str =
         r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
 
-    /// Windows Terminal's "Open in Terminal" CLSIDs (VeloFiles already has built-in Open in Terminal).
-    const TERMINAL_HERE: [&str; 3] = [
-        "9f156763-7844-4dc4-b2b1-901f640f5155",
-        "02db545a-3e20-46de-83a5-1329b1e88b6b",
-        "52065414-e077-47ec-a3ac-1cc5455e1b54",
-    ];
-
     const ECS_DISABLED: u32 = 0x1;
     const ECS_HIDDEN: u32 = 0x2;
     const ECF_HASSUBCOMMANDS: u32 = 0x1;
@@ -643,9 +636,6 @@ mod win {
             .into_iter()
             .filter(|d| {
                 applies(&d.types, items, background)
-                    && !TERMINAL_HERE
-                        .iter()
-                        .any(|t| t.eq_ignore_ascii_case(&d.clsid_str))
                     && !blocked
                         .iter()
                         .any(|b| b.eq_ignore_ascii_case(&d.clsid_str))

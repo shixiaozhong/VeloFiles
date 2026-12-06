@@ -1,6 +1,6 @@
 // Windows Shell context menu integration (`More options ▸`, Arke-style pinned verbs,
 // and `Shift + Right-Click` native classic Win32 context menu fallback).
-import type { ContextMenuEvent, JSX } from "nsh";
+import type { ContextMenuEvent, JSX, StyleProp, ViewStyle } from "nsh";
 import { cleanup, signal } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -116,6 +116,7 @@ export function ShellContextMenuHost(props: {
   pane: PaneId;
   disabled?: boolean;
   class?: string;
+  style?: StyleProp<ViewStyle>;
   getTarget: () => ShellMenuTarget | null;
   onBeforeOpen?: () => void;
   renameEntry?: () => FileEntry | null;
@@ -303,6 +304,7 @@ export function ShellContextMenuHost(props: {
       open={menuOpen()}
       disabled={props.disabled}
       class={props.class}
+      style={props.style}
       onOpenChange={handleOpenChange}
       trigger={props.trigger(handleContextMenu)}
     >

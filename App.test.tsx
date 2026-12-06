@@ -1106,8 +1106,13 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
       await app.waitFor("label:dest-sub");
       await app.waitFor("label:dragme.txt");
 
-      // 1. Drag dragme.txt up one row (34px) onto dest-sub -> shows ghost + moves file
-      await app.dragAndHold("label:dragme.txt", { x: 0, y: -34 });
+      // 1. Drag dragme.txt up onto dest-sub -> shows ghost + moves file
+      const srcBox1 = app.layout("label:dragme.txt")!;
+      const subBox1 = app.layout("label:dest-sub")!;
+      await app.dragAndHold("label:dragme.txt", {
+        x: subBox1.x + subBox1.width / 2 - (srcBox1.x + srcBox1.width / 2),
+        y: subBox1.y + subBox1.height / 2 - (srcBox1.y + srcBox1.height / 2),
+      });
       await app.waitFor("id:file-drag-ghost");
       await app.waitFor("Move to dest-sub");
       await app.drop();
@@ -1123,8 +1128,13 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
       expect((await FileSystem.listDir(destSub, true)).entries.length).toBe(0);
 
       // 2. Ctrl-drag copies dragme.txt into dest-sub while keeping source
+      const srcBox2 = app.layout("label:dragme.txt")!;
+      const subBox2 = app.layout("label:dest-sub")!;
       await app.keyboard.down("ctrl");
-      await app.dragAndHold("label:dragme.txt", { x: 0, y: -34 });
+      await app.dragAndHold("label:dragme.txt", {
+        x: subBox2.x + subBox2.width / 2 - (srcBox2.x + srcBox2.width / 2),
+        y: subBox2.y + subBox2.height / 2 - (srcBox2.y + srcBox2.height / 2),
+      });
       await app.waitFor("Copy to dest-sub");
       await app.drop();
       await app.keyboard.up("ctrl");
@@ -1161,7 +1171,13 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
       await app.press(`label:${rootName}`);
       await app.waitFor("label:dragme.txt");
 
-      await app.dragAndHold("label:dragme.txt", { x: -380, y: -184 });
+      const srcBox3 = app.layout("label:dragme.txt")!;
+      const tabBox = app.layout(`role:tab[${otherName}]`)!;
+      expect(tabBox).not.toBeNull();
+      await app.dragAndHold("label:dragme.txt", {
+        x: tabBox.x + tabBox.width / 2 - (srcBox3.x + srcBox3.width / 2),
+        y: tabBox.y + tabBox.height / 2 - (srcBox3.y + srcBox3.height / 2),
+      });
       await app.waitFor("id:file-drag-ghost");
       await app.waitFor(`Move to ${otherName}`);
       await app.drop();
@@ -1447,14 +1463,10 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
     await app.waitFor("label:small-dir");
     await app.waitFor("label:large-dir");
 
-    // 1. On-demand folder size calculation via context menu for a single folder
-    await app.rightClick("label:large-dir");
-    await app.press("label:Calculate size");
-    await app.waitFor(largeFormatted);
-
-    // 2. Calculate all folder sizes via CommandBar Sort menu and sort by Size
+    // 1. Calculate all folder sizes via CommandBar Sort menu and sort by Size
     await app.press("label:Sort");
     await app.press("label:Calculate folder sizes");
+    await app.waitFor(largeFormatted);
     await app.waitFor("0 B");
 
     await app.press("label:Sort by Size");
@@ -2161,8 +2173,17 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     await app.waitFor("label:Copy path");
     await app.waitFor("label:Move to Recycle Bin…");
     await app.waitFor("label:Set as desktop background");
-    await app.waitFor("label:Reveal in File Explorer");
+    await app.waitFor("label:Properties");
     await app.waitFor("More options");
+    expect(app.shows("label:Open in VS Code")).toBe(false);
+    expect(app.shows("label:Calculate size")).toBe(false);
+    expect(app.shows("label:Open in Terminal")).toBe(false);
+    expect(app.shows("label:Reveal in File Explorer")).toBe(false);
+    const propsBox = app.layout("label:Properties")!;
+    const moreBox = app.layout("More options")!;
+    expect(propsBox).not.toBeNull();
+    expect(moreBox).not.toBeNull();
+    expect(propsBox.y).toBeLessThan(moreBox.y);
     await app.keyboard.press("Escape");
     await app.waitFor("label:Set as desktop background", { state: "gone" });
 
@@ -2178,7 +2199,40 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     await app.keyboard.press("Escape");
     await app.waitFor("label:Open file location", { state: "gone" });
 
-    // 4. Native shell menu query & release round-trip through OsShell STA thread
+    // 4. Compact Details columns leave right-side blank gutter & support drag-resizing columns
+    const rowBox = app.layout("label:wallpaper.png")!;
+    const gutterBox = app.layout("id:pane-left-row-gutter >> nth=0")!;
+    expect(rowBox).not.toBeNull();
+    expect(gutterBox).not.toBeNull();
+    expect(rowBox.width).toBeLessThanOrEqual(645);
+    expect(gutterBox.width).toBeGreaterThanOrEqual(100);
+
+    // Drag Name column resize handle +80px and verify both header & rows grow together
+    await app.drag("id:col-resize-name", { x: 80, y: 0 });
+    await app.waitUntil(() => (app.layout("label:wallpaper.png")?.width ?? 0) > rowBox.width + 60);
+    const resizedRowBox = app.layout("label:wallpaper.png")!;
+    expect(resizedRowBox.width).toBeGreaterThanOrEqual(rowBox.width + 70);
+    // Drag back -80px so persisted default stays clean
+    await app.drag("id:col-resize-name", { x: -80, y: 0 });
+    await app.waitUntil(() => (app.layout("label:wallpaper.png")?.width ?? 9999) <= rowBox.width + 10);
+
+    await app.rightClick("id:pane-left-row-gutter >> nth=0");
+    await app.waitFor("View");
+    await app.waitFor("Sort by");
+    await app.waitFor("Group by");
+    await app.waitFor("New");
+    await app.waitFor("label:Properties");
+    await app.waitFor("More options");
+    expect(app.shows("label:Open in VS Code")).toBe(false);
+    expect(app.shows("label:Calculate all folder sizes")).toBe(false);
+    expect(app.shows("label:Open in Terminal")).toBe(false);
+    expect(app.shows("label:Reveal in File Explorer")).toBe(false);
+    const blankPropsBox = app.layout("label:Properties")!;
+    const blankMoreBox = app.layout("More options")!;
+    expect(blankPropsBox.y).toBeLessThan(blankMoreBox.y);
+    await app.keyboard.press("Escape");
+
+    // 5. Native shell menu query & release round-trip through OsShell STA thread
     const shellMenu = await OsShell.queryShellMenu([imgPath], false, false);
     expect(shellMenu.sessionId).toBeGreaterThan(0);
     const items = JSON.parse(shellMenu.itemsJson) as unknown[];

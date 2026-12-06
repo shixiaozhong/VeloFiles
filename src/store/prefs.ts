@@ -47,6 +47,34 @@ export interface PinnedShellVerb {
   label: string;
 }
 
+export interface DetailsColumnWidths {
+  name: number;
+  modified: number;
+  kind: number;
+  size: number;
+}
+
+export type DetailsColumnKey = keyof DetailsColumnWidths;
+
+export const DEFAULT_DETAILS_COLUMN_WIDTHS: DetailsColumnWidths = {
+  name: 280,
+  modified: 128,
+  kind: 112,
+  size: 96,
+};
+
+const DETAILS_COLUMN_BOUNDS: Record<DetailsColumnKey, { min: number; max: number }> = {
+  name: { min: 140, max: 800 },
+  modified: { min: 88, max: 280 },
+  kind: { min: 64, max: 260 },
+  size: { min: 64, max: 220 },
+};
+
+function clampColumnWidth(col: DetailsColumnKey, width: number): number {
+  const { min, max } = DETAILS_COLUMN_BOUNDS[col];
+  return Math.max(min, Math.min(max, Math.round(width)));
+}
+
 export type ShortcutZone = "grid" | "favorites";
 
 export interface FolderLayoutPref {
@@ -93,6 +121,7 @@ interface SavedPrefs {
   diskTreeDepth?: number;
   diskTreeWorkerPreset?: DiskTreeWorkerPreset;
   pinnedShellVerbs?: PinnedShellVerb[];
+  detailsColumns?: Partial<DetailsColumnWidths>;
 }
 
 function defaultQuickGrid(): FavoriteFolder[] {
@@ -139,6 +168,7 @@ const _diskTreeApparentSize = signal(false);
 const _diskTreeDepth = signal(2);
 const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
 const _pinnedShellVerbs = signal<PinnedShellVerb[]>([]);
+const _detailsColumnWidths = signal<DetailsColumnWidths>({ ...DEFAULT_DETAILS_COLUMN_WIDTHS });
 
 function normalizeFavPath(path: string): string {
   return path.replace(/[\\/]+$/, "").toLowerCase();
@@ -300,6 +330,7 @@ function persistPrefs() {
     diskTreeDepth: _diskTreeDepth(),
     diskTreeWorkerPreset: _diskTreeWorkerPreset(),
     pinnedShellVerbs: _pinnedShellVerbs(),
+    detailsColumns: _detailsColumnWidths(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
 }
@@ -427,6 +458,16 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
             v.label.length > 0,
         );
         _pinnedShellVerbs.set(cleanVerbs);
+      }
+      if (saved.detailsColumns && typeof saved.detailsColumns === "object") {
+        const next: DetailsColumnWidths = { ...DEFAULT_DETAILS_COLUMN_WIDTHS };
+        for (const col of ["name", "modified", "kind", "size"] as const) {
+          const val = saved.detailsColumns[col];
+          if (typeof val === "number" && Number.isFinite(val)) {
+            next[col] = clampColumnWidth(col, val);
+          }
+        }
+        _detailsColumnWidths.set(next);
       }
     });
     if (isThemePreference(saved.theme) || isAccentColor(saved.accentColor)) {
@@ -784,4 +825,20 @@ export function togglePinnedShellVerb(key: string, label: string) {
     return [...list, { key, label }];
   });
   persistPrefs();
+}
+
+export const detailsColumnWidths = () => _detailsColumnWidths();
+
+export function setDetailsColumnWidth(col: DetailsColumnKey, width: number, persist = true) {
+  const clamped = clampColumnWidth(col, width);
+  _detailsColumnWidths.update((prev) =>
+    prev[col] === clamped ? prev : { ...prev, [col]: clamped },
+  );
+  if (persist) {
+    persistPrefs();
+  }
+}
+
+export function resetDetailsColumnWidth(col: DetailsColumnKey) {
+  setDetailsColumnWidth(col, DEFAULT_DETAILS_COLUMN_WIDTHS[col], true);
 }
