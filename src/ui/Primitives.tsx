@@ -1,6 +1,133 @@
-import type { JSX } from "nsh";
-import { Text, View } from "nsh";
+import type { JSX, StyleProp, TextLayoutLine, TextStyle } from "nsh";
+import { signal, Text, View } from "nsh";
+import { TooltipBubble } from "./Button";
 import { Icon, type IconName } from "./Icon";
+
+function fontMetricsFromClass(className?: string): { fontSize: number; weightScale: number } {
+  const cls = className ?? "";
+  let fontSize = 14;
+  if (/\btext-xs\b/.test(cls)) fontSize = 12;
+  else if (/\btext-sm\b/.test(cls)) fontSize = 14;
+  else if (/\btext-base\b/.test(cls)) fontSize = 16;
+  else if (/\btext-lg\b/.test(cls)) fontSize = 18;
+  const weightScale = /\bfont-(medium|semibold|bold)\b/.test(cls) ? 1.04 : 1.0;
+  return { fontSize, weightScale };
+}
+
+/**
+ * Estimates single-line rendered width (in points) for proportional UI sans-serif text
+ * (Segoe UI / SF Pro / Inter + CJK fallback), calibrated conservatively so non-truncated
+ * strings do not false-positive when a `<Text>` shrinks to its own intrinsic width.
+ */
+export function estimateRenderedTextWidth(text: string, className?: string): number {
+  if (!text) return 0;
+  const { fontSize, weightScale } = fontMetricsFromClass(className);
+  let units = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (
+      (code >= 0x2e80 && code <= 0x9fff) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xff00 && code <= 0xffef) ||
+      (code >= 0xac00 && code <= 0xd7af)
+    ) {
+      units += 0.96;
+    } else if ("ilI1.,:;!|'`()[] ".includes(text[i])) {
+      units += 0.27;
+    } else if ("fjrt-·".includes(text[i])) {
+      units += 0.35;
+    } else if ("mwMWQG@%".includes(text[i])) {
+      units += 0.78;
+    } else if (code >= 65 && code <= 90) {
+      units += 0.63;
+    } else {
+      units += 0.51;
+    }
+  }
+  return units * fontSize * weightScale;
+}
+
+export function isTextLayoutTruncated(
+  fullText: string,
+  lines: TextLayoutLine[],
+  availableWidth: number,
+  maxLines = 1,
+  className?: string,
+): boolean {
+  const trimmed = fullText.trim();
+  if (!trimmed) return false;
+  if (lines.length > maxLines) return true;
+
+  const renderedRaw = lines.map((l) => l.text).join("");
+  const expectedCompact = trimmed.replace(/\s+/g, "");
+  const renderedCompact = renderedRaw.replace(/\s+/g, "");
+  if (renderedCompact && renderedCompact.length < expectedCompact.length) {
+    return true;
+  }
+
+  const measuredWidth =
+    availableWidth > 0
+      ? availableWidth
+      : lines.reduce((m, l) => Math.max(m, l.bounds.size.width), 0);
+  if (measuredWidth <= 0) return false;
+
+  const estimated = estimateRenderedTextWidth(trimmed, className);
+  if (maxLines <= 1) {
+    return estimated > measuredWidth + 6;
+  }
+  return estimated > measuredWidth * maxLines * 0.88 + 8;
+}
+
+/**
+ * Text element that attaches a `TooltipBubble` hover tooltip ONLY when the rendered
+ * text actually overflows its laid-out box or line clamp.
+ */
+export function TruncatedText(props: {
+  text: string;
+  tooltipText?: string;
+  maxLines?: number;
+  class?: string;
+  style?: StyleProp<TextStyle>;
+  disabled?: boolean;
+}) {
+  const truncated = signal(false);
+  let boxWidth = 0;
+  let lastLines: TextLayoutLine[] = [];
+
+  const recompute = () => {
+    truncated.set(
+      isTextLayoutTruncated(
+        props.text,
+        lastLines,
+        boxWidth,
+        props.maxLines ?? 1,
+        props.class,
+      ),
+    );
+  };
+
+  return (
+    <Text
+      class={props.class}
+      style={props.style}
+      tooltip={
+        !props.disabled && truncated() ? (
+          <TooltipBubble label={props.tooltipText ?? props.text} />
+        ) : undefined
+      }
+      onLayout={(e) => {
+        boxWidth = e.bounds.size.width;
+        recompute();
+      }}
+      onTextLayout={(e) => {
+        lastLines = e.lines;
+        recompute();
+      }}
+    >
+      {props.text}
+    </Text>
+  );
+}
 
 export function Separator(props: { vertical?: boolean; class?: string }) {
   return (

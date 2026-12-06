@@ -24,7 +24,7 @@ import {
   sortKeyForPath,
   type PaneId,
 } from "../store";
-import { Icon, MOTION_CLASSES } from "../ui";
+import { Icon, MOTION_CLASSES, TruncatedText } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { InlineRenameInput } from "./InlineRenameInput";
 
@@ -91,15 +91,15 @@ function AncestorColumn(props: {
                 } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
               >
                 <FileEntryIcon entry={entry()} size={compactView() ? 14 : 15} />
-                <Text
+                <TruncatedText
+                  text={displayEntryName(entry(), showFileExtensions())}
+                  tooltipText={entry().name}
                   class={`flex-1 truncate text-xs ${
                     isHighlighted(entry().path)
                       ? "font-medium text-foreground"
                       : "text-foreground"
                   }`}
-                >
-                  {displayEntryName(entry(), showFileExtensions())}
-                </Text>
+                />
                 <If when={entry().isDir}>
                   <Icon name="chevron-right" size={12} tone="muted" />
                 </If>
@@ -198,9 +198,11 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
                 <If
                   when={renaming()}
                   else={
-                    <Text class="flex-1 truncate text-xs text-foreground">
-                      {displayEntryName(entry(), showFileExtensions())}
-                    </Text>
+                    <TruncatedText
+                      text={displayEntryName(entry(), showFileExtensions())}
+                      tooltipText={entry().name}
+                      class="flex-1 truncate text-xs text-foreground"
+                    />
                   }
                 >
                   <InlineRenameInput entry={entry()} variant="columns" />

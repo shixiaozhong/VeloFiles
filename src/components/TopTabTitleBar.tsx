@@ -49,6 +49,7 @@ import {
   MenuItem,
   MenuSeparator,
   MOTION_CLASSES,
+  TruncatedText,
 } from "../ui";
 
 /** Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab button. */
@@ -172,15 +173,14 @@ export function TopTabTitleBar() {
                               : "muted"
                           }
                         />
-                        <Text
+                        <TruncatedText
+                          text={title()}
                           class={`flex-1 truncate text-xs ${
                             isActive()
                               ? "font-medium text-foreground"
                               : "text-muted-foreground"
                           }`}
-                        >
-                          {title()}
-                        </Text>
+                        />
                       </BaseButton>
                       <If when={tab().pinned}>
                         <IconButton

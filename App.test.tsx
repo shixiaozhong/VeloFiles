@@ -1656,6 +1656,15 @@ test("browses .zip, .7z, and .3mf archives as virtual folders with Quick Look an
     await app.waitFor("id:threemf-jump-3d");
     await app.waitFor("id:threemf-jump-metadata");
 
+    // Info column and action buttons must never overlap horizontally or vertically
+    const infoBox = app.layout("id:threemf-banner-info");
+    const actionsBox = app.layout("id:threemf-banner-actions");
+    expect(infoBox).not.toBeNull();
+    expect(actionsBox).not.toBeNull();
+    const separatedHorizontally = infoBox!.x + infoBox!.width <= actionsBox!.x + 1;
+    const separatedVertically = infoBox!.y + infoBox!.height <= actionsBox!.y + 1;
+    expect(separatedHorizontally || separatedVertically).toBe(true);
+
     await app.press("id:threemf-jump-metadata");
     await app.waitFor("label:plate_1.png");
     await app.waitFor("label:slice_info.config");
@@ -2411,4 +2420,39 @@ test("Sidebar This PC rows fill full row height and never drop rapid back-and-fo
   expect(app.texts()[0]).toBe("Recycle Bin");
 
   FileSystem.stopAllWatchers();
+});
+
+test("TruncatedText only shows hover tooltip when text is actually truncated", async () => {
+  const dirName = `trunc-tooltip-${Date.now()}`;
+  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, dirName);
+  const shortName = "short.txt";
+  const longName =
+    "VeryLongFilenameThatDefinitelyExceedsTheDefaultDetailsNameColumnWidthByALot_HalloweenSkullPotionBottleSpookyWitchDecor.txt";
+  FileSystem.writeTextFile(`${root}\\${shortName}`, "a");
+  FileSystem.writeTextFile(`${root}\\${longName}`, "b");
+
+  try {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+
+    await app.keyboard.press("mod+l");
+    await app.clear("id:path-input");
+    await app.type("id:path-input", root);
+    await app.submit("id:path-input");
+    await app.waitFor(shortName);
+    await app.waitFor(longName);
+
+    // Hovering a short filename that fits completely must NOT spawn a duplicate tooltip
+    await app.hover(`text:${shortName}`);
+    await app.wait(700);
+    expect(app.texts().filter((t) => t === shortName).length).toBe(1);
+
+    // Hovering a long truncated filename MUST show its full name in a hover tooltip
+    await app.hover(`text:${longName}`);
+    await app.wait(700);
+    expect(app.texts().filter((t) => t === longName).length).toBeGreaterThanOrEqual(2);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
 });

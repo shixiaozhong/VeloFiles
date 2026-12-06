@@ -15,7 +15,7 @@ export {
   MenuSub,
 } from "./Menu";
 export { MOTION, MOTION_CLASSES } from "./motion";
-export { Badge, EmptyState, ProgressBar, Separator } from "./Primitives";
+export { Badge, EmptyState, ProgressBar, Separator, TruncatedText } from "./Primitives";
 export { ToggleGroup, ToggleIcon } from "./Toggle";
 export {
   ACCENT_PRESETS,

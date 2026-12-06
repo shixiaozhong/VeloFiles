@@ -53,6 +53,7 @@ import {
   MOTION_CLASSES,
   ProgressBar,
   Separator,
+  TruncatedText,
 } from "../ui";
 
 const LOADING_SUFFIX = "::__loading";
@@ -972,9 +973,10 @@ export function Sidebar() {
                                   size={14}
                                   tone={quickTone(entry().item.id)}
                                 />
-                                <Text class="flex-1 truncate text-xs text-sidebar-foreground">
-                                  {localizedQuickAccessLabel(entry().item.id, entry().item.label)}
-                                </Text>
+                                <TruncatedText
+                                  text={localizedQuickAccessLabel(entry().item.id, entry().item.label)}
+                                  class="flex-1 truncate text-xs text-sidebar-foreground"
+                                />
                                 <Icon name="pin" size={11} tone="muted" />
                               </BaseButton>
                             }
@@ -1181,9 +1183,10 @@ export function Sidebar() {
                                   size={14}
                                   tone={drive() ? "primary" : "folder"}
                                 />
-                                <Text class="flex-1 truncate text-xs text-sidebar-foreground">
-                                  {row().label}
-                                </Text>
+                                <TruncatedText
+                                  text={row().label}
+                                  class="flex-1 truncate text-xs text-sidebar-foreground"
+                                />
                                 <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
                                   <Text class="text-xs text-muted-foreground tabular-nums">
                                     {formatBytes(drive()!.freeBytes)}

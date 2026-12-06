@@ -52,11 +52,11 @@ export function TooltipBubble(props: { label: string; shortcut?: string }) {
     <Tooltip
       placement="bottom"
       offset={6}
-      class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-popover px-2.5 py-1 shadow-md"
+      class="max-w-96 flex-row items-center gap-2 rounded-(--radius) border border-border bg-popover px-2.5 py-1 shadow-md"
       startingClass="opacity-0 scale-95"
       endingClass="opacity-0 scale-95"
     >
-      <Text class="text-xs text-popover-foreground">{props.label}</Text>
+      <Text class="shrink text-xs text-popover-foreground">{props.label}</Text>
       <If when={props.shortcut}>
         {(sc) => <Text class="text-xs text-muted-foreground">{sc()}</Text>}
       </If>

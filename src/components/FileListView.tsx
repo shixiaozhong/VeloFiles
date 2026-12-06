@@ -170,6 +170,7 @@ import {
   MenuSeparator,
   MenuSub,
   MOTION_CLASSES,
+  TruncatedText,
 } from "../ui";
 
 function TagDots(props: { path: string }) {
@@ -749,6 +750,22 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
     () => (isThreeMf() && archivePath() ? archivePath() : undefined),
     async (p) => FilePreview.inspect3mfSummary(p),
   );
+  const archiveTitle = () => folderTitleFromPath(archivePath());
+  const archiveSubline = () =>
+    innerPath()
+      ? t("fileList.archiveInnerReadOnly", { path: innerPath() })
+      : t("fileList.archiveRootReadOnly");
+  const threeMfTitle = () => threeMfRes()?.title || archiveTitle();
+  const threeMfApp = () => threeMfRes()?.application || t("fileList.threeMfPackage");
+  const threeMfSummaryText = () =>
+    threeMfRes()
+      ? t("fileList.threeMfSummary", {
+          models: threeMfRes()!.modelCount,
+          gcode: threeMfRes()!.gcodeCount,
+          images: threeMfRes()!.imageCount,
+          size: formatBytes(threeMfRes()!.totalUncompressedBytes),
+        })
+      : t("fileList.inspecting3mf");
 
   return (
     <If when={info()}>
@@ -757,22 +774,22 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
         else={
           <View
             testID="archive-view-banner"
-            class="flex-row items-center justify-between gap-3 border-b border-border bg-background/60 px-3 py-2"
+            class="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background/60 px-3 py-2"
           >
-            <View class="flex-1 min-w-0 flex-row items-center gap-2">
+            <View class="flex-1 min-w-52 overflow-hidden flex-row items-center gap-2">
               <Icon name="file-archive" size={16} tone="archive" />
-              <View class="flex-1 min-w-0">
-                <Text class="truncate text-xs font-semibold text-foreground">
-                  {folderTitleFromPath(archivePath())}
-                </Text>
-                <Text class="truncate text-xs text-muted-foreground">
-                  {innerPath()
-                    ? t("fileList.archiveInnerReadOnly", { path: innerPath() })
-                    : t("fileList.archiveRootReadOnly")}
-                </Text>
+              <View class="flex-1 min-w-0 overflow-hidden">
+                <TruncatedText
+                  text={archiveTitle()}
+                  class="truncate text-xs font-semibold text-foreground"
+                />
+                <TruncatedText
+                  text={archiveSubline()}
+                  class="truncate text-xs text-muted-foreground"
+                />
               </View>
             </View>
-            <View class="flex-row items-center gap-1.5">
+            <View class="shrink-0 flex-row items-center gap-1.5">
               <Button
                 label={t("commandBar.extractAll")}
                 icon="folder-plus"
@@ -796,9 +813,13 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
       >
         <View
           testID="threemf-archive-banner"
-          class="flex-row items-center justify-between gap-3 border-b border-border bg-background/70 px-3 py-2.5"
+          class="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background/70 px-3 py-2.5"
         >
-          <View class="flex-1 min-w-0 flex-row items-center gap-3">
+          <View
+            testID="threemf-banner-info"
+            style={{ minWidth: 320 }}
+            class="flex-1 overflow-hidden flex-row items-center gap-3"
+          >
             <If
               when={threeMfRes()?.thumbnailUrl}
               else={
@@ -813,34 +834,36 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
                 </View>
               )}
             </If>
-            <View class="flex-1 min-w-0 gap-1">
-              <View class="flex-row items-center gap-2">
-                <Text class="truncate text-sm font-semibold text-foreground">
-                  {threeMfRes()?.title || folderTitleFromPath(archivePath())}
-                </Text>
-                <Badge label={threeMfRes()?.application || t("fileList.threeMfPackage")} />
+            <View class="flex-1 min-w-0 overflow-hidden gap-1">
+              <View class="min-w-0 overflow-hidden flex-row items-center gap-2">
+                <TruncatedText
+                  text={threeMfTitle()}
+                  class="min-w-0 shrink truncate text-sm font-semibold text-foreground"
+                />
+                <Badge label={threeMfApp()} class="shrink-0" />
+              </View>
+              <View class="min-w-0 overflow-hidden flex-row items-center gap-1.5">
                 <If when={threeMfRes()?.designer}>
                   {(designer) => (
-                    <Text class="truncate text-xs text-muted-foreground">
-                      {t("fileList.threeMfBy", { designer: designer() })}
-                    </Text>
+                    <TruncatedText
+                      text={`${t("fileList.threeMfBy", { designer: designer() })} ·`}
+                      tooltipText={t("fileList.threeMfBy", { designer: designer() })}
+                      class="max-w-44 shrink truncate text-xs text-muted-foreground"
+                    />
                   )}
                 </If>
+                <TruncatedText
+                  text={threeMfSummaryText()}
+                  class="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums"
+                />
               </View>
-              <Text class="truncate text-xs text-muted-foreground tabular-nums">
-                {threeMfRes()
-                  ? t("fileList.threeMfSummary", {
-                      models: threeMfRes()!.modelCount,
-                      gcode: threeMfRes()!.gcodeCount,
-                      images: threeMfRes()!.imageCount,
-                      size: formatBytes(threeMfRes()!.totalUncompressedBytes),
-                    })
-                  : t("fileList.inspecting3mf")}
-              </Text>
             </View>
           </View>
 
-          <View class="shrink-0 flex-row items-center gap-1.5">
+          <View
+            testID="threemf-banner-actions"
+            class="shrink-0 flex-row flex-wrap items-center gap-1.5"
+          >
             <If when={innerPath().length > 0}>
               <Button
                 label={t("fileList.root")}
@@ -1748,7 +1771,6 @@ export function FileListView(props: { pane?: PaneId }) {
                                                 accessible={!renaming()}
                                                 focusable={!renaming()}
                                                 role="option"
-                                                tooltip={entry().name}
                                                 accessibilityLabel={entry().name}
                                                 accessibilityState={{ selected: isSelected(entry().path) }}
                                                 onPress={(e) => {
@@ -1827,11 +1849,12 @@ export function FileListView(props: { pane?: PaneId }) {
                                                   else={
                                                     <View class="min-h-8 w-full min-w-0 overflow-hidden flex-row items-start justify-center gap-1">
                                                       <TagDots path={entry().path} />
-                                                      <Text
+                                                      <TruncatedText
+                                                        text={displayEntryName(entry(), showFileExtensions())}
+                                                        tooltipText={entry().name}
+                                                        maxLines={4}
                                                         class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-xs leading-4 text-foreground"
-                                                      >
-                                                        {displayEntryName(entry(), showFileExtensions())}
-                                                      </Text>
+                                                      />
                                                     </View>
                                                   }
                                                 >
@@ -2055,9 +2078,11 @@ export function FileListView(props: { pane?: PaneId }) {
                                           <If
                                             when={renaming()}
                                             else={
-                                              <Text class="flex-1 truncate text-sm text-foreground">
-                                                {displayEntryName(entry(), showFileExtensions())}
-                                              </Text>
+                                              <TruncatedText
+                                                text={displayEntryName(entry(), showFileExtensions())}
+                                                tooltipText={entry().name}
+                                                class="flex-1 truncate text-sm text-foreground"
+                                              />
                                             }
                                           >
                                             <InlineRenameInput entry={entry()} variant="list" />
