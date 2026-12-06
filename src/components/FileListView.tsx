@@ -762,36 +762,36 @@ interface GridSizeMetrics {
 
 const GRID_SIZE_METRICS: Record<GridIconSize, GridSizeMetrics> = {
   xl: {
-    cellWidth: 188,
-    iconSize: 84,
-    thumbClass: "h-28 w-36",
-    iconBoxClass: "h-28 w-32",
-    rowHeight: 196,
-    compactRowHeight: 184,
+    cellWidth: 192,
+    iconSize: 104,
+    thumbClass: "h-40 w-full max-w-40",
+    iconBoxClass: "h-40 w-full max-w-40",
+    rowHeight: 244,
+    compactRowHeight: 232,
   },
   lg: {
     cellWidth: 148,
-    iconSize: 60,
-    thumbClass: "h-20 w-28",
-    iconBoxClass: "h-20 w-24",
-    rowHeight: 164,
-    compactRowHeight: 152,
+    iconSize: 72,
+    thumbClass: "h-28 w-full max-w-28",
+    iconBoxClass: "h-28 w-full max-w-28",
+    rowHeight: 196,
+    compactRowHeight: 184,
   },
   md: {
     cellWidth: 116,
-    iconSize: 44,
-    thumbClass: "h-14 w-20",
-    iconBoxClass: "h-14 w-16",
-    rowHeight: 148,
-    compactRowHeight: 136,
+    iconSize: 48,
+    thumbClass: "h-20 w-full max-w-20",
+    iconBoxClass: "h-20 w-full max-w-20",
+    rowHeight: 164,
+    compactRowHeight: 152,
   },
   sm: {
     cellWidth: 92,
-    iconSize: 28,
-    thumbClass: "h-10 w-12",
-    iconBoxClass: "h-10 w-12",
-    rowHeight: 116,
-    compactRowHeight: 104,
+    iconSize: 32,
+    thumbClass: "h-12 w-full max-w-12",
+    iconBoxClass: "h-12 w-full max-w-12",
+    rowHeight: 124,
+    compactRowHeight: 112,
   },
 };
 
@@ -1249,7 +1249,7 @@ export function FileListView(props: { pane?: PaneId }) {
                                                   }
                                                   else={
                                                     <View
-                                                      class={`${gridMetrics().iconBoxClass} items-center justify-center`}
+                                                      class={`${gridMetrics().iconBoxClass} items-center justify-end pb-0.5`}
                                                     >
                                                       <FileEntryIcon
                                                         entry={entry()}
@@ -1259,11 +1259,12 @@ export function FileListView(props: { pane?: PaneId }) {
                                                   }
                                                 >
                                                   <View
-                                                    class={`${gridMetrics().thumbClass} items-center justify-center overflow-hidden rounded-(--radius) border border-border bg-background`}
+                                                    class={`${gridMetrics().thumbClass} items-center justify-end`}
                                                   >
                                                     <Image
                                                       src={pathToFileUrl(entry().path)}
                                                       onError={() => markThumbnailFailed(entry().path)}
+                                                      style={{ objectPosition: "center bottom" }}
                                                       class="size-full object-contain"
                                                     />
                                                   </View>
