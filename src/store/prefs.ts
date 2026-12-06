@@ -257,8 +257,10 @@ export async function syncWindowsQuickAccessNow(): Promise<number> {
 }
 
 function applyAppearance(pref: ThemePreference, accent: AccentColor) {
-  setTheme(buildExplorerTheme(pref, accent));
-  setColorScheme(pref === "dark-gray" ? "dark" : pref);
+  batch(() => {
+    setTheme(buildExplorerTheme(pref, accent));
+    setColorScheme(pref === "dark-gray" ? "dark" : pref);
+  });
 }
 
 function persistPrefs() {
@@ -628,14 +630,20 @@ export function setIconStyle(style: IconStyle) {
 }
 
 export function setThemePreference(pref: ThemePreference) {
-  _themePref.set(pref);
-  applyAppearance(pref, _accentColor());
+  if (_themePref() === pref) return;
+  batch(() => {
+    _themePref.set(pref);
+    applyAppearance(pref, _accentColor());
+  });
   persistPrefs();
 }
 
 export function setAccentColor(accent: AccentColor) {
-  _accentColor.set(accent);
-  applyAppearance(_themePref(), accent);
+  if (_accentColor() === accent) return;
+  batch(() => {
+    _accentColor.set(accent);
+    applyAppearance(_themePref(), accent);
+  });
   persistPrefs();
 }
 

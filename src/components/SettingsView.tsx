@@ -528,7 +528,7 @@ export function SettingsView() {
                     checked={showHidden()}
                     onChange={() => toggleShowHidden()}
                     accessibilityLabel="Show hidden items"
-                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 }
@@ -544,7 +544,7 @@ export function SettingsView() {
                     checked={fileTagsEnabled()}
                     onChange={({ checked }) => setFileTagsEnabled(checked)}
                     accessibilityLabel="Enable colored file tags"
-                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 }
@@ -563,7 +563,7 @@ export function SettingsView() {
                       flushTabSession();
                     }}
                     accessibilityLabel="Restore tabs on startup"
-                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 }
@@ -579,7 +579,7 @@ export function SettingsView() {
                     checked={autoCalculateFolderSizes()}
                     onChange={({ checked }) => setAutoCalculateFolderSizes(checked)}
                     accessibilityLabel="Auto-calculate folder sizes"
-                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                     thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 }
@@ -620,7 +620,7 @@ export function SettingsView() {
                       checked={quickSearchEnabled()}
                       onChange={(e) => setQuickSearchEnabled(e.checked)}
                       accessibilityLabel="Enable Quick Launcher and Search"
-                      trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                      trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                       thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                     />
                   }
@@ -680,7 +680,7 @@ export function SettingsView() {
                         checked={floatingLauncher()}
                         onChange={(e) => setFloatingLauncher(e.checked)}
                         accessibilityLabel="Use floating launcher window"
-                        trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                         thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                       />
                     }
@@ -698,7 +698,7 @@ export function SettingsView() {
                         checked={globalHotkeyEnabled()}
                         onChange={(e) => setGlobalHotkeyEnabled(e.checked)}
                         accessibilityLabel="Enable global wake hotkey"
-                        trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                         thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                       />
                     }
@@ -733,7 +733,7 @@ export function SettingsView() {
                       checked={minimizeToTray()}
                       onChange={(e) => setMinimizeToTray(e.checked)}
                       accessibilityLabel="Minimize to system tray on close"
-                      trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                      trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                       thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                     />
                   }
@@ -749,7 +749,7 @@ export function SettingsView() {
                         disabled={launchAtLoginBusy()}
                         onChange={(e) => void toggleLaunchAtLogin(e.checked)}
                         accessibilityLabel="Launch VeloFiles at login"
-                        trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                        trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                         thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                       />
                     }
@@ -778,7 +778,7 @@ export function SettingsView() {
                         if (!checked) closeAllDiskTreeTabs();
                       }}
                       accessibilityLabel="Enable Disk Space Analyzer"
-                      trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                      trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                       thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                     />
                   }
@@ -852,7 +852,7 @@ export function SettingsView() {
                           checked={diskTreeShowHidden()}
                           onChange={({ checked }) => setDiskTreeShowHidden(checked)}
                           accessibilityLabel="DiskTree include hidden files"
-                          trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                          trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                           thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                         />
                       </View>
@@ -870,7 +870,7 @@ export function SettingsView() {
                           checked={diskTreeApparentSize()}
                           onChange={({ checked }) => setDiskTreeApparentSize(checked)}
                           accessibilityLabel="DiskTree apparent size"
-                          trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                          trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                           thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                         />
                       </View>
