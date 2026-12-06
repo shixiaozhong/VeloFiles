@@ -1139,6 +1139,17 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
         "dragme.txt",
       );
 
+      // 2b. Ctrl-dragging back onto the same source pane must NOT duplicate the file in place
+      await app.keyboard.down("ctrl");
+      await app.dragAndHold("label:dragme.txt", { x: 0, y: 120 });
+      await app.waitFor("id:file-drag-ghost");
+      await app.drop();
+      await app.keyboard.up("ctrl");
+      expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name).sort()).toEqual([
+        "dest-sub",
+        "dragme.txt",
+      ]);
+
       // 3. Open second tab at otherTabDir, switch back to root tab, and drag dragme.txt onto second tab
       await app.press("label:New tab");
       await app.waitFor("Recent locations");
@@ -2033,6 +2044,94 @@ test("supports independent Dual Pane navigation, inline path editing, per-pane v
     // Close Dual Pane cleanly
     await app.press("label:Close second pane");
     await app.waitFor("id:pane-right-header", { state: "gone" });
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("drags a top tab onto another tab or workspace half to split into Dual Pane and detaches back", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "tab-drag-split-e2e-" + stamp);
+  try {
+    const dirA = FileSystem.createDir(root, "tab-alpha");
+    const dirB = FileSystem.createDir(root, "tab-beta");
+    FileSystem.createFile(dirA, "alpha-item.txt");
+    FileSystem.createFile(dirB, "beta-item.txt");
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+
+    // Tab 1 -> tab-alpha
+    await enterFolder(app, dirA);
+    await app.waitFor("label:alpha-item.txt");
+
+    // Tab 2 -> tab-beta
+    await app.press("label:New tab");
+    await app.waitFor("Recent locations");
+    await enterFolder(app, dirB);
+    await app.waitFor("label:beta-item.txt");
+
+    // Switch back to Tab 1 (tab-alpha)
+    await app.press("role:tab[tab-alpha]");
+    await app.waitFor("label:alpha-item.txt");
+
+    // 1. Drag Tab 2 (tab-beta) directly onto Tab 1 (tab-alpha) -> merges into Dual Pane
+    const tabA = app.layout("role:tab[tab-alpha]")!;
+    const tabB = app.layout("role:tab[tab-beta]")!;
+    expect(tabA).not.toBeNull();
+    expect(tabB).not.toBeNull();
+    await app.drag("role:tab[tab-beta]", {
+      x: tabA.x + tabA.width / 2 - (tabB.x + tabB.width / 2),
+      y: tabA.y + tabA.height / 2 - (tabB.y + tabB.height / 2),
+    });
+
+    await app.waitFor("id:pane-right-header");
+    await app.waitFor("role:tab[tab-alpha | tab-beta]");
+    await app.waitFor("label:alpha-item.txt");
+    await app.waitFor("label:beta-item.txt");
+    expect(app.shows("role:tab[tab-beta]")).toBe(false);
+
+    // 2. Detach right pane back into its own standalone tab
+    await app.press("label:Open right pane as new tab");
+    await app.waitFor("id:pane-right-header", { state: "gone" });
+    await app.waitFor("role:tab[tab-alpha]");
+    await app.waitFor("role:tab[tab-beta]");
+    await app.waitFor("label:beta-item.txt");
+
+    // 3. Switch to tab-alpha and drag tab-beta down into the LEFT half of the workspace
+    await app.press("role:tab[tab-alpha]");
+    await app.waitFor("label:alpha-item.txt");
+    const tabB2 = app.layout("role:tab[tab-beta]")!;
+    const pane = app.layout("id:pane-left")!;
+    expect(tabB2).not.toBeNull();
+    expect(pane).not.toBeNull();
+
+    await app.drag("role:tab[tab-beta]", {
+      x: pane.x + pane.width * 0.25 - (tabB2.x + tabB2.width / 2),
+      y: pane.y + pane.height * 0.5 - (tabB2.y + tabB2.height / 2),
+    });
+
+    await app.waitFor("id:pane-right-header");
+    await app.waitFor("role:tab[tab-beta | tab-alpha]");
+    await app.waitFor("label:alpha-item.txt");
+    await app.waitFor("label:beta-item.txt");
+    await app.waitFor("label:left pane: tab-beta");
+    await app.waitFor("label:right pane: tab-alpha");
+
+    // 4. Drag right pane header STRAIGHT UP into empty space of the top tab bar -> detaches tab-alpha
+    const rightHeader = app.layout("id:pane-right-header")!;
+    expect(rightHeader).not.toBeNull();
+    await app.drag("id:pane-right-header", {
+      x: 0,
+      y: 20 - (rightHeader.y + rightHeader.height / 2),
+    });
+
+    await app.waitFor("id:pane-right-header", { state: "gone" });
+    await app.waitFor("role:tab[tab-alpha]");
+    await app.waitFor("role:tab[tab-beta]");
+    await app.waitFor("label:alpha-item.txt");
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);

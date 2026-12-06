@@ -1,10 +1,16 @@
 import { cleanup, Text, View } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import {
+  activePaneDrag,
+  activeTab,
   activeTabId,
+  cancelTabDrag,
   canReopenClosedTab,
+  canTabAcceptSplit,
+  canTabMergeIntoDualPane,
   closeTab,
   duplicateTab,
+  finishTabDrag,
   HOME_VIEW_PATH,
   isArchiveView,
   isDiskTreeView,
@@ -12,17 +18,27 @@ import {
   isHomeView,
   isNonDirectoryPath,
   isSettingsView,
+  isTabBarDetachHovered,
+  isTabBeingDragged,
+  isTabSplitDropHovered,
   isTrashView,
+  mergeTabIntoDualPane,
   openNewTab,
   registerDropTarget,
+  registerTabBarDropRef,
+  registerTabElement,
   reopenClosedTab,
   selectTab,
   sidebarOpen,
+  splitPaneToNewTab,
+  startTabDrag,
   tabs,
   tabTitle,
   togglePinTab,
   toggleSidebar,
   unregisterDropTarget,
+  unregisterTabElement,
+  updateTabDrag,
   windowBackdrop,
 } from "../store";
 import {
@@ -36,6 +52,8 @@ import {
 
 /** Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab button. */
 export function TopTabTitleBar() {
+  cleanup(() => registerTabBarDropRef(null));
+
   return (
     <TitleBar class={windowBackdrop() !== "none" ? "h-10 bg-transparent" : "h-10 bg-background"}>
       {/* Inner container holds our own padding so TitleBar's native window-control inset stays intact */}
@@ -49,7 +67,12 @@ export function TopTabTitleBar() {
           />
         </View>
 
-        <View class="flex-1 min-w-0 flex-row items-end gap-1 overflow-hidden">
+        <View
+          ref={(r) => registerTabBarDropRef(r)}
+          class={`flex-1 min-w-0 flex-row items-end gap-1 overflow-hidden rounded-t-lg ${
+            isTabBarDetachHovered() ? "bg-primary/10" : ""
+          }`}
+        >
           <Each of={tabs()} key={(t) => t.id}>
             {(tab) => {
               const isActive = () => tab().id === activeTabId();
@@ -63,14 +86,39 @@ export function TopTabTitleBar() {
               const onDiskTree = () => isDiskTreeView(activePath());
               const onArchive = () => isArchiveView(activePath());
               const dropId = `tab:${tab().id}`;
-              cleanup(() => unregisterDropTarget(dropId));
-              const dropHovered = () => isDropTargetHovered(dropId);
+              cleanup(() => {
+                unregisterDropTarget(dropId);
+                unregisterTabElement(tab().id);
+              });
+              const dropHovered = () =>
+                isDropTargetHovered(dropId) || isTabSplitDropHovered(tab().id);
+              const draggingTab = () => isTabBeingDragged(tab().id);
+              const canDragToSplit = () => canTabMergeIntoDualPane(tab()) && tabs().length > 1;
+              const canSplitIntoCurrent = () =>
+                !isActive() &&
+                canTabMergeIntoDualPane(tab()) &&
+                canTabAcceptSplit(activeTab());
 
               return (
+                <View
+                  onMoveShouldSetResponder={(_e, g) =>
+                    canDragToSplit() && Math.hypot(g.dx, g.dy) > 8
+                  }
+                  onResponderGrant={(e) => {
+                    startTabDrag(tab().id, title(), e.pageX, e.pageY);
+                    return true;
+                  }}
+                  onResponderMove={(e) => updateTabDrag(e.pageX, e.pageY)}
+                  onResponderRelease={finishTabDrag}
+                  onResponderTerminate={cancelTabDrag}
+                  onResponderTerminationRequest={() => false}
+                  class={draggingTab() ? "opacity-45" : ""}
+                >
                 <ContextMenu
                   trigger={
                     <View
-                      ref={(r) =>
+                      ref={(r) => {
+                        registerTabElement(tab().id, r);
                         registerDropTarget({
                           id: dropId,
                           kind: "tab",
@@ -79,8 +127,8 @@ export function TopTabTitleBar() {
                           getDestPath: () =>
                             isNonDirectoryPath(activePath()) ? "" : activePath(),
                           getLabel: () => title(),
-                        })
-                      }
+                        });
+                      }}
                       class={`h-8 max-w-52 min-w-32 flex-row items-center rounded-t-lg border-x border-t px-2.5 gap-1.5 ${
                         dropHovered()
                           ? "border-primary bg-primary/15"
@@ -157,6 +205,20 @@ export function TopTabTitleBar() {
                     </View>
                   }
                 >
+                  <If when={canSplitIntoCurrent()}>
+                    <MenuItem
+                      label="Split into current tab"
+                      icon="columns-2"
+                      onSelect={() => mergeTabIntoDualPane(tab().id, activeTabId(), "right")}
+                    />
+                  </If>
+                  <If when={tab().dualPane}>
+                    <MenuItem
+                      label="Split into separate tabs"
+                      icon="columns-2"
+                      onSelect={() => splitPaneToNewTab("right", tab().id)}
+                    />
+                  </If>
                   <MenuItem
                     label={tab().pinned ? "Unpin tab" : "Pin tab"}
                     icon={tab().pinned ? "pin-off" : "pin"}
@@ -183,9 +245,26 @@ export function TopTabTitleBar() {
                     onSelect={() => closeTab(tab().id)}
                   />
                 </ContextMenu>
+                </View>
               );
             }}
           </Each>
+
+          <If when={activePaneDrag()}>
+            <View
+              testID="tabbar-detach-indicator"
+              class={`h-8 min-w-28 flex-row items-center justify-center gap-1.5 rounded-t-lg border-x border-t border-dashed px-2.5 ${
+                isTabBarDetachHovered()
+                  ? "border-primary bg-primary/15"
+                  : "border-primary/45 bg-primary/5"
+              }`}
+            >
+              <Icon name="plus" size={12} tone="primary" />
+              <Text class="text-xs font-medium text-primary">
+                {isTabBarDetachHovered() ? "Drop to detach tab" : "Drop here for new tab"}
+              </Text>
+            </View>
+          </If>
 
           <View class="pb-1 ps-0.5">
             <IconButton

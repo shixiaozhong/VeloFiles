@@ -1,5 +1,5 @@
 import type { InputRef } from "nsh";
-import { cleanup, effect, keymap, lifecycle, mount, View } from "nsh";
+import { cleanup, effect, keymap, lifecycle, mount, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
@@ -24,12 +24,16 @@ import { TrashView } from "./src/components/TrashView";
 import {
   activeDialog,
   activeFileDrag,
+  activePaneDrag,
+  activeTabDrag,
   activeTabId,
   activeTaskCount,
   bumpRefreshTick,
   cancelConflictPrompt,
   cancelFileDrag,
   cancelInlineRename,
+  cancelPaneDrag,
+  cancelTabDrag,
   cleanupActionResources,
   cleanupDiskTreeScans,
   cleanupQuickSearchTimers,
@@ -84,6 +88,7 @@ import {
   redoLastAction,
   refresh,
   refreshSystemClipboard,
+  registerWorkspaceDropRef,
   reopenClosedTab,
   searchQuery,
   selectAll,
@@ -107,7 +112,10 @@ import {
   undoLastAction,
   viewMode,
   windowBackdrop,
+  workspaceSplitDropSide,
+  workspaceSwapDropSide,
 } from "./src/store";
+import { Icon } from "./src/ui";
 
 function resolveLaunchTarget(rawArg: string, cwd: string): string {
   const trimmed = rawArg.trim().replace(/^"(.*)"$/, "$1");
@@ -311,6 +319,10 @@ function App() {
           cancelInlineRename();
         } else if (activeFileDrag()) {
           cancelFileDrag();
+        } else if (activeTabDrag()) {
+          cancelTabDrag();
+        } else if (activePaneDrag()) {
+          cancelPaneDrag();
         } else if (quickLookEntry()) {
           closeQuickLook();
         } else if (propertiesEntry()) {
@@ -332,6 +344,7 @@ function App() {
   );
 
   const hasBackdrop = () => windowBackdrop() !== "none";
+  cleanup(() => registerWorkspaceDropRef(null));
 
   return (
     <View class={hasBackdrop() ? "flex-1 bg-background/65" : "flex-1 bg-background"}>
@@ -387,36 +400,71 @@ function App() {
                             <CommandBar />
                           </If>
 
-                          <ResizablePanelGroup
-                            axis="horizontal"
-                            class="flex-1 min-h-0"
-                            handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
-                            handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
-                            handleAccessibilityLabel="Resize pane"
+                          <View
+                            ref={(r) => registerWorkspaceDropRef(r)}
+                            class="relative flex-1 min-h-0 min-w-0"
                           >
-                            <ResizablePanel minSize={260}>
-                              <FileListView pane="left" />
-                            </ResizablePanel>
-
-                            <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
-                              <If when={dualPaneEnabled()}>
-                                <FileListView pane="right" />
-                              </If>
-                            </ResizablePanel>
-
-                            <ResizablePanel
-                              fixed
-                              visible={detailsOpen()}
-                              size={detailsWidth()}
-                              minSize={220}
-                              maxSize={380}
-                              onResize={({ size }) => setDetailsWidth(size)}
+                            <ResizablePanelGroup
+                              axis="horizontal"
+                              class="flex-1 min-h-0"
+                              handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
+                              handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
+                              handleAccessibilityLabel="Resize pane"
                             >
-                              <If when={detailsOpen()}>
-                                <DetailsPane />
-                              </If>
-                            </ResizablePanel>
-                          </ResizablePanelGroup>
+                              <ResizablePanel minSize={260}>
+                                <FileListView pane="left" />
+                              </ResizablePanel>
+
+                              <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
+                                <If when={dualPaneEnabled()}>
+                                  <FileListView pane="right" />
+                                </If>
+                              </ResizablePanel>
+
+                              <ResizablePanel
+                                fixed
+                                visible={detailsOpen()}
+                                size={detailsWidth()}
+                                minSize={220}
+                                maxSize={380}
+                                onResize={({ size }) => setDetailsWidth(size)}
+                              >
+                                <If when={detailsOpen()}>
+                                  <DetailsPane />
+                                </If>
+                              </ResizablePanel>
+                            </ResizablePanelGroup>
+
+                            <If when={workspaceSplitDropSide() ?? workspaceSwapDropSide()}>
+                              {(side) => {
+                                const isSwap = () => workspaceSwapDropSide() !== null;
+                                return (
+                                  <View
+                                    testID="tab-split-drop-preview"
+                                    style={{ pointerEvents: "none" }}
+                                    class={`absolute inset-y-2 z-20 items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10 ${
+                                      side() === "left" ? "left-2 right-1/2 mr-1" : "left-1/2 right-2 ml-1"
+                                    }`}
+                                  >
+                                    <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
+                                      <Icon
+                                        name={isSwap() ? "arrow-left-right" : "columns-2"}
+                                        size={16}
+                                        tone="primary"
+                                      />
+                                      <Text class="text-xs font-semibold text-foreground">
+                                        {isSwap()
+                                          ? "Drop to swap panes"
+                                          : side() === "left"
+                                            ? "Drop to split left"
+                                            : "Drop to split right"}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                );
+                              }}
+                            </If>
+                          </View>
 
                           <TransferProgressBanner />
                           <StatusBar />

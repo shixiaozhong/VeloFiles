@@ -24,6 +24,7 @@ import {
   calculateFolderSizes,
   cancelFileDrag,
   cancelFolderSizeChannel,
+  cancelPaneDrag,
   canRedo,
   canUndo,
   clearSelection,
@@ -44,6 +45,7 @@ import {
   extractSelectedArchiveItems,
   fileTagsEnabled,
   finishFileDrag,
+  finishPaneDrag,
   focusPaneSeq,
   folderSizeFor,
   folderSizesVersion,
@@ -63,6 +65,7 @@ import {
   isHomeView,
   isInlineRenaming,
   isNonDirectoryPath,
+  isPaneBeingDragged,
   isPathBeingDragged,
   isTagView,
   isVirtualView,
@@ -110,7 +113,9 @@ import {
   setSort,
   setViewMode,
   showFileExtensions,
+  splitPaneToNewTab,
   startFileDrag,
+  startPaneDrag,
   swapDualPanes,
   syncPaneToOther,
   TAG_COLORS,
@@ -125,6 +130,7 @@ import {
   undoLastAction,
   unregisterDropTarget,
   updateFileDrag,
+  updatePaneDrag,
   type GridIconSize,
   type PaneId,
 } from "../store";
@@ -895,22 +901,32 @@ function DualPaneHeader(props: { pane: PaneId }) {
   const allSegs = () => panePathSegments(pane());
   const visibleSegs = () => {
     const segs = allSegs();
-    return segs.length > 3 ? segs.slice(segs.length - 3) : segs;
+    return segs.length > 2 ? segs.slice(segs.length - 2) : segs;
   };
   const hiddenParentPath = () => {
     const segs = allSegs();
-    return segs.length > 3 ? segs[segs.length - 4].path : null;
+    return segs.length > 2 ? segs[segs.length - 3].path : null;
   };
   const isGrid = () => paneViewMode(pane()) === "grid";
 
   return (
     <View
       testID={`pane-${pane()}-header`}
+      onMoveShouldSetResponder={(_e, g) => !editing() && Math.hypot(g.dx, g.dy) > 8}
+      onResponderGrant={(e) => {
+        const title = isHomeView(path()) ? "Home" : folderTitleFromPath(path());
+        startPaneDrag(pane(), title, e.pageX, e.pageY);
+        return true;
+      }}
+      onResponderMove={(e) => updatePaneDrag(e.pageX, e.pageY)}
+      onResponderRelease={finishPaneDrag}
+      onResponderTerminate={cancelPaneDrag}
+      onResponderTerminationRequest={() => false}
       class={`h-9 flex-row items-center gap-1 border-t-2 border-b border-b-border px-1.5 ${
         isActive()
           ? "border-t-primary bg-accent/55"
           : "border-t-transparent bg-background/80"
-      } ${MOTION_CLASSES.hoverWash}`}
+      } ${isPaneBeingDragged(pane()) ? "opacity-50" : ""} ${MOTION_CLASSES.hoverWash}`}
     >
       <View class="flex-row items-center gap-0.5 shrink-0">
         <IconButton
@@ -959,7 +975,7 @@ function DualPaneHeader(props: { pane: PaneId }) {
                   </Text>
                 }
               >
-                <View class="flex-row items-center overflow-hidden">
+                <View class="min-w-0 shrink flex-row items-center overflow-hidden">
                   <If when={hiddenParentPath()}>
                     {(parentPath) => (
                       <View class="flex-row items-center shrink-0">
@@ -983,7 +999,7 @@ function DualPaneHeader(props: { pane: PaneId }) {
                         <BaseButton
                           accessibilityLabel={`${pane()} pane: ${seg().label}`}
                           onPress={() => navigate(seg().path, pane())}
-                          class="h-5 max-w-32 items-center justify-center rounded px-1 hover:bg-muted active:bg-accent"
+                          class="h-5 max-w-28 items-center justify-center rounded px-1 hover:bg-muted active:bg-accent"
                         >
                           <Text
                             class={`truncate text-xs ${
@@ -1004,7 +1020,7 @@ function DualPaneHeader(props: { pane: PaneId }) {
                 accessibilityLabel={`Edit ${pane()} pane path`}
                 tooltip="Click to edit path"
                 onPress={startEdit}
-                class="flex-1 h-full min-w-4"
+                class="flex-1 shrink-0 h-full min-w-6"
               />
             </View>
           }
@@ -1073,6 +1089,14 @@ function DualPaneHeader(props: { pane: PaneId }) {
             accessibilityLabel="Swap panes"
             tooltip="Swap left and right panes"
             onPress={swapDualPanes}
+            class="size-6"
+          />
+          <IconButton
+            icon="external-link"
+            size="xs"
+            accessibilityLabel="Open right pane as new tab"
+            tooltip="Detach pane to separate tab"
+            onPress={() => splitPaneToNewTab("right")}
             class="size-6"
           />
           <IconButton

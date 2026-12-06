@@ -660,6 +660,148 @@ export function syncPaneToOther(sourcePane: PaneId) {
   navigate(srcPath, targetPane);
 }
 
+/** True when a path can live inside a Dual Pane split (excludes full-page virtual views). */
+export function isSplitEligiblePath(path: string): boolean {
+  return !isSettingsView(path) && !isTrashView(path) && !isDiskTreeView(path);
+}
+
+/** True when a tab can be dragged/merged into another tab as a Dual Pane side. */
+export function canTabMergeIntoDualPane(tab: ExplorerTab): boolean {
+  return !tab.dualPane && isSplitEligiblePath(tab.left.path);
+}
+
+/** True when a tab can accept another tab merged into it as a Dual Pane side. */
+export function canTabAcceptSplit(tab: ExplorerTab): boolean {
+  const curPath = tab.dualPane ? tab[tab.activePane].path : tab.left.path;
+  return isSplitEligiblePath(curPath);
+}
+
+/**
+ * Merges `sourceTabId` into `targetTabId` as a Dual Pane side (`"left"` or `"right"`),
+ * preserving the dragged tab's path and history and removing the source tab from the tab bar.
+ */
+export function mergeTabIntoDualPane(
+  sourceTabId: string,
+  targetTabId: string,
+  side: PaneId = "right",
+): boolean {
+  if (sourceTabId === targetTabId) return false;
+  const list = _tabs();
+  const sourceTab = list.find((t) => t.id === sourceTabId);
+  const targetTab = list.find((t) => t.id === targetTabId);
+  if (!sourceTab || !targetTab) return false;
+  if (!canTabMergeIntoDualPane(sourceTab) || !canTabAcceptSplit(targetTab)) return false;
+
+  if (!reduceMotion()) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }
+
+  const incomingPane: PaneState = {
+    ...sourceTab.left,
+    history: [...sourceTab.left.history],
+    selectedPaths: [],
+    selectionAnchor: null,
+    selectionFocus: null,
+  };
+
+  batch(() => {
+    _editingPath.set(false);
+    _tabs.update((curList) =>
+      curList
+        .filter((t) => t.id !== sourceTabId)
+        .map((t) => {
+          if (t.id !== targetTabId) return t;
+          if (t.dualPane) {
+            return {
+              ...t,
+              activePane: side,
+              [side]: incomingPane,
+            };
+          }
+          return side === "left"
+            ? {
+                ...t,
+                dualPane: true,
+                activePane: "left",
+                left: incomingPane,
+                right: t.left,
+              }
+            : {
+                ...t,
+                dualPane: true,
+                activePane: "right",
+                left: t.left,
+                right: incomingPane,
+              };
+        }),
+    );
+    _activeTabId.set(targetTabId);
+    pruneDiskTreeSessions(_tabs());
+    _keyboardZone.set("files");
+    _focusPaneSeq.update((n) => n + 1);
+  });
+  schedulePersistTabSession();
+  return true;
+}
+
+/** Detaches one side of a Dual Pane tab into its own standalone tab right next to the current tab. */
+export function splitPaneToNewTab(pane: PaneId = "right", targetTabId?: string): boolean {
+  const id = targetTabId ?? activeTab().id;
+  const list = _tabs();
+  const idx = list.findIndex((t) => t.id === id);
+  if (idx === -1) return false;
+  const tab = list[idx];
+  if (!tab.dualPane) return false;
+
+  const detachedPane: PaneState = {
+    ...tab[pane],
+    history: [...tab[pane].history],
+    selectedPaths: [],
+    selectionAnchor: null,
+    selectionFocus: null,
+  };
+  const remainingPane: PaneState = tab[pane === "right" ? "left" : "right"];
+  const newTab: ExplorerTab = {
+    id: `tab-${nextTabNumber++}`,
+    pinned: false,
+    dualPane: false,
+    activePane: "left",
+    left: detachedPane,
+    right: makePane(FileSystem.homeDir()),
+  };
+
+  if (!reduceMotion()) {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }
+
+  batch(() => {
+    _editingPath.set(false);
+    _tabs.update((curList) => {
+      const nextList: ExplorerTab[] = [];
+      for (const t of curList) {
+        if (t.id === id) {
+          nextList.push({
+            ...t,
+            dualPane: false,
+            activePane: "left",
+            left: remainingPane,
+          });
+          nextList.push(newTab);
+        } else {
+          nextList.push(t);
+        }
+      }
+      return nextList;
+    });
+    _activeTabId.set(newTab.id);
+    pruneDiskTreeSessions(_tabs());
+    _keyboardZone.set("files");
+    _focusPaneSeq.update((n) => n + 1);
+  });
+  schedulePersistTabSession();
+  return true;
+}
+
 export function toggleDualPane() {
   if (!reduceMotion()) {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -1040,21 +1182,29 @@ export function duplicateTab(id: string) {
   schedulePersistTabSession();
 }
 
-export function tabTitle(tab: ExplorerTab): string {
-  const active = tab.dualPane ? tab[tab.activePane] : tab.left;
-  if (isSettingsView(active.path)) return "Settings";
-  if (isTrashView(active.path)) return "Recycle Bin";
-  const dtTarget = diskTreeTargetFromPath(active.path);
+function paneTitle(path: string): string {
+  if (isSettingsView(path)) return "Settings";
+  if (isTrashView(path)) return "Recycle Bin";
+  const dtTarget = diskTreeTargetFromPath(path);
   if (dtTarget !== null) return `DiskTree · ${folderTitleFromPath(dtTarget)}`;
-  const archive = parseArchiveViewPath(active.path);
+  const archive = parseArchiveViewPath(path);
   if (archive) {
     return archive.innerPath
       ? folderTitleFromPath(archive.innerPath)
       : folderTitleFromPath(archive.archivePath);
   }
-  const tagColor = tagColorFromPath(active.path);
+  const tagColor = tagColorFromPath(path);
   if (tagColor) return `${tagDef(tagColor).label} Tag`;
-  return isHomeView(active.path) ? "Home" : folderTitleFromPath(active.path);
+  return isHomeView(path) ? "Home" : folderTitleFromPath(path);
+}
+
+export function tabTitle(tab: ExplorerTab): string {
+  if (tab.dualPane) {
+    const leftTitle = paneTitle(tab.left.path);
+    const rightTitle = paneTitle(tab.right.path);
+    return leftTitle === rightTitle ? leftTitle : `${leftTitle} | ${rightTitle}`;
+  }
+  return paneTitle(tab.left.path);
 }
 
 export function setSearchQuery(query: string) {
