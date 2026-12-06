@@ -364,6 +364,26 @@ mod service_app {
                     if idle {
                         self.usn_needs_catchup.store(true, Ordering::Release);
                         self.maybe_trim_for_light_sleep();
+                    } else if !self.is_standby.load(Ordering::Acquire)
+                        && self.usn_needs_catchup.load(Ordering::Acquire)
+                    {
+                        // Pre-drain pending USN journal updates in the background as soon as the
+                        // user wakes VeloFiles / Alt+Space so the first search hits zero USN delay.
+                        let corpus = Arc::clone(&self.corpus);
+                        let catchup_flag = Arc::clone(&self.usn_needs_catchup);
+                        let _ = std::thread::Builder::new()
+                            .name("svc-usn-prewake".to_owned())
+                            .spawn(move || {
+                                if !catchup_flag.swap(false, Ordering::AcqRel) {
+                                    return;
+                                }
+                                let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
+                                for vol in &mut guard.volumes {
+                                    if vol.journal_id != 0 {
+                                        let _ = poll_usn_updates(vol);
+                                    }
+                                }
+                            });
                     }
                     PipeResponse::Ack {
                         message: if idle { "idle" } else { "active" }.to_owned(),

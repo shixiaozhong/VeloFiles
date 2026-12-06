@@ -45,20 +45,28 @@ const BATCH_CHUNK_SIZE = 24;
 
 const PER_FILE_EXTS = new Set(["exe", "ico", "lnk", "url", "cur", "scr", "appref-ms"]);
 
-function iconCacheKey(entry: FileEntry): { key: string; isPerFile: boolean } | null {
-  const ext = entry.extension.toLowerCase();
-  const isPerFile = !entry.isDir && PER_FILE_EXTS.has(ext);
-  if (isPerFile && isArchiveView(entry.path)) {
+function iconCacheKeyForParts(
+  path: string,
+  isDir: boolean,
+  extension: string,
+): { key: string; isPerFile: boolean } | null {
+  const ext = extension.toLowerCase();
+  const isPerFile = !isDir && PER_FILE_EXTS.has(ext);
+  if (isPerFile && isArchiveView(path)) {
     return null;
   }
-  const key = entry.isDir
+  const key = isDir
     ? "__dir__"
     : isPerFile
-      ? `file:${entry.path}`
+      ? `file:${path.toLowerCase()}`
       : ext
         ? `ext:${ext}`
         : "__file__";
   return { key, isPerFile };
+}
+
+function iconCacheKey(entry: FileEntry): { key: string; isPerFile: boolean } | null {
+  return iconCacheKeyForParts(entry.path, entry.isDir, entry.extension);
 }
 
 function scheduleBatchFlush() {
@@ -156,8 +164,30 @@ export function prewarmCommonSystemIcons() {
   }
 }
 
-function resolveSystemIconAsync(entry: FileEntry): string | null {
-  const info = iconCacheKey(entry);
+/** Background-warms a list of file/app paths (e.g. top Quick Launcher apps) without blocking UI. */
+export function prewarmSystemIconPaths(
+  items: { path: string; isDir?: boolean; extension: string }[],
+) {
+  for (const it of items) {
+    if (!it.path) continue;
+    const isDir = Boolean(it.isDir);
+    const info = iconCacheKeyForParts(it.path, isDir, it.extension);
+    if (!info) continue;
+    enqueueIconRequest(info.key, it.path, isDir, it.extension);
+  }
+}
+
+/**
+ * Resolves a Windows shell icon asynchronously using the shared batched worker queue.
+ * Never blocks the UI thread: returns `null` on cache miss and reactively updates only the caller
+ * once background extraction completes.
+ */
+export function resolveSystemIconByPathAsync(
+  path: string,
+  isDir: boolean,
+  extension: string,
+): string | null {
+  const info = iconCacheKeyForParts(path, isDir, extension);
   if (!info) return null;
   const { key } = info;
   if (jsIconCache.has(key)) {
@@ -170,8 +200,12 @@ function resolveSystemIconAsync(entry: FileEntry): string | null {
   }
   // Track this key's pending signal so only rows waiting on this exact icon update on arrival.
   sig();
-  enqueueIconRequest(key, entry.path, entry.isDir, entry.extension);
+  enqueueIconRequest(key, path, isDir, extension);
   return null;
+}
+
+function resolveSystemIconAsync(entry: FileEntry): string | null {
+  return resolveSystemIconByPathAsync(entry.path, entry.isDir, entry.extension);
 }
 
 /**

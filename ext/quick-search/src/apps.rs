@@ -145,6 +145,141 @@ fn is_obscure_windows_applet(parent_hint: &str, depth: u32) -> bool {
         || p == "vc"
 }
 
+const LNK_CLSID: [u8; 16] = [
+    0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+];
+const LNK_FLAG_HAS_ID_LIST: u32 = 1 << 0;
+const LNK_FLAG_HAS_LINK_INFO: u32 = 1 << 1;
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+
+/// Inspects raw `.lnk` bytes (MS-SHLLINK format) and returns `false` when the shortcut points to
+/// a directory or a non-executable document (e.g. `.pdf`, `.txt`, `.html`, `.3mf`), while keeping
+/// executable targets and UWP/AppUserModelID shortcuts that have no local `LinkInfo`.
+pub(crate) fn is_app_lnk_bytes(bytes: &[u8]) -> bool {
+    if bytes.len() < 76 {
+        return true;
+    }
+    let header_size = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if header_size != 0x4C || bytes[4..20] != LNK_CLSID {
+        return true;
+    }
+    let file_attrs = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+    if (file_attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        return false;
+    }
+
+    let link_flags = u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    let mut pos = 76usize;
+    if (link_flags & LNK_FLAG_HAS_ID_LIST) != 0 {
+        if pos + 2 > bytes.len() {
+            return true;
+        }
+        let id_list_size = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]) as usize;
+        pos = pos.saturating_add(2).saturating_add(id_list_size);
+    }
+
+    if (link_flags & LNK_FLAG_HAS_LINK_INFO) == 0 || pos + 28 > bytes.len() {
+        return true;
+    }
+
+    let info_size = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+    let info_header_size =
+        u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+    let info_flags =
+        u32::from_le_bytes([bytes[pos + 8], bytes[pos + 9], bytes[pos + 10], bytes[pos + 11]]);
+    if info_size < 28 || pos + info_size > bytes.len() || (info_flags & 1) == 0 {
+        return true;
+    }
+
+    let info_slice = &bytes[pos..pos + info_size];
+    let target_path = if info_header_size >= 0x24 && info_slice.len() >= 32 {
+        let u_off = u32::from_le_bytes([
+            info_slice[28],
+            info_slice[29],
+            info_slice[30],
+            info_slice[31],
+        ]) as usize;
+        read_utf16_z(info_slice, u_off)
+    } else {
+        None
+    }
+    .or_else(|| {
+        let a_off = u32::from_le_bytes([
+            info_slice[16],
+            info_slice[17],
+            info_slice[18],
+            info_slice[19],
+        ]) as usize;
+        read_ansi_z(info_slice, a_off)
+    });
+
+    let Some(target) = target_path else {
+        return true;
+    };
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.ends_with('\\') || trimmed.ends_with('/') {
+        return false;
+    }
+    let target_p = Path::new(trimmed);
+    if target_p.is_dir() {
+        return false;
+    }
+    match target_p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+    {
+        Some(ext) => matches!(
+            ext.as_str(),
+            "exe" | "com" | "bat" | "cmd" | "msc" | "cpl" | "ps1" | "vbs" | "wsf" | "msi" | "jar" | "appref-ms" | "lnk"
+        ),
+        // No extension and not a known directory (could be a non-existent folder path).
+        None => false,
+    }
+}
+
+fn read_ansi_z(buf: &[u8], offset: usize) -> Option<String> {
+    if offset == 0 || offset >= buf.len() {
+        return None;
+    }
+    let slice = &buf[offset..];
+    let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+    if end == 0 {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&slice[..end]).into_owned())
+}
+
+fn read_utf16_z(buf: &[u8], offset: usize) -> Option<String> {
+    if offset == 0 || offset + 2 > buf.len() {
+        return None;
+    }
+    let mut units = Vec::new();
+    let mut i = offset;
+    while i + 1 < buf.len() {
+        let u = u16::from_le_bytes([buf[i], buf[i + 1]]);
+        if u == 0 {
+            break;
+        }
+        units.push(u);
+        i += 2;
+    }
+    if units.is_empty() {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&units))
+}
+
+fn is_app_lnk_file(path: &Path) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return true;
+    };
+    is_app_lnk_bytes(&bytes)
+}
+
 fn collect_shortcuts(
     dir: &Path,
     subtitle: &str,
@@ -174,6 +309,9 @@ fn collect_shortcuts(
             .map(|e| e.to_ascii_lowercase())
             .unwrap_or_default();
         if !matches!(ext.as_str(), "lnk" | "url" | "appref-ms" | "exe") {
+            continue;
+        }
+        if ext == "lnk" && !is_app_lnk_file(&path) {
             continue;
         }
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {

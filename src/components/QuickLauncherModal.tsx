@@ -1,9 +1,9 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search panel/window.
 import type { InputRef, ListRef } from "nsh";
-import { effect, Image, keymap, List, platform, View } from "nsh";
+import { cleanup, effect, Image, keymap, List, platform, View } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
-import { OsShell } from "os-shell";
+import { resolveSystemIconByPathAsync } from "./FileEntryIcon";
 import { t } from "../i18n";
 import {
   activateLauncherItem,
@@ -13,12 +13,14 @@ import {
   iconStyle,
   indexStatus,
   installIndexService,
+  launcherFocusSeq,
   launcherNotice,
   launcherOpen,
   launcherQuery,
   launcherResults,
   launcherScope,
   launcherSearchMeta,
+  launcherAwaitingFirstFileResult,
   launcherSelectedIndex,
   moveLauncherSelection,
   rebuildSearchIndex,
@@ -63,43 +65,7 @@ function itemIconTone(item: LauncherItem): IconTone {
   }
 }
 
-const launcherIconCache = new Map<string, string | null>();
-const MAX_LAUNCHER_PER_FILE_ICONS = 128;
-let launcherPerFileCount = 0;
-
 const LAUNCHER_PER_FILE_EXTS = new Set(["exe", "ico", "lnk", "url", "cur", "scr", "appref-ms"]);
-
-/** Drops cached per-file icons from Quick Launcher while preserving shared folder/extension icons. */
-export function trimLauncherIconCache() {
-  for (const key of launcherIconCache.keys()) {
-    if (key.startsWith("file:")) {
-      launcherIconCache.delete(key);
-    }
-  }
-  launcherPerFileCount = 0;
-}
-
-function cachedSystemIcon(path: string, isDir: boolean, ext: string): string | null {
-  const lowerExt = ext.toLowerCase();
-  const isPerFile = !isDir && LAUNCHER_PER_FILE_EXTS.has(lowerExt);
-  const key = isDir
-    ? "__dir__"
-    : isPerFile
-      ? `file:${path.toLowerCase()}`
-      : lowerExt
-        ? `ext:${lowerExt}`
-        : "__file__";
-  if (launcherIconCache.has(key)) return launcherIconCache.get(key) ?? null;
-  const uri = OsShell.systemIcon(path, isDir, lowerExt);
-  if (isPerFile) {
-    if (launcherPerFileCount >= MAX_LAUNCHER_PER_FILE_ICONS) {
-      trimLauncherIconCache();
-    }
-    launcherPerFileCount += 1;
-  }
-  launcherIconCache.set(key, uri);
-  return uri;
-}
 
 function LauncherItemIcon(props: { item: LauncherItem }) {
   const nativeIcon = () => {
@@ -107,13 +73,13 @@ function LauncherItemIcon(props: { item: LauncherItem }) {
     if (!it.path) return null;
     const ext = (it.extension ?? "").toLowerCase();
     if (it.kind === "app" && (it.path.includes("\\") || it.path.includes("/"))) {
-      return cachedSystemIcon(it.path, false, ext);
+      return resolveSystemIconByPathAsync(it.path, false, ext);
     }
     if (
       (iconStyle() === "system" || (it.kind === "file" && LAUNCHER_PER_FILE_EXTS.has(ext))) &&
       (it.kind === "file" || it.kind === "folder")
     ) {
-      return cachedSystemIcon(it.path, it.kind === "folder", ext);
+      return resolveSystemIconByPathAsync(it.path, it.kind === "folder", ext);
     }
     return null;
   };
@@ -175,11 +141,32 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
   let resultsList: ListRef | undefined;
   let scrollTop = 0;
   let viewportHeight = 380;
+  let focusTimers: ReturnType<typeof setTimeout>[] = [];
+
+  const clearFocusTimers = () => {
+    for (const id of focusTimers) clearTimeout(id);
+    focusTimers = [];
+  };
+
+  const focusInputNow = () => {
+    if (!launcherOpen()) return;
+    queryInput?.focus();
+  };
+
+  cleanup(clearFocusTimers);
 
   effect(() => {
-    if (launcherOpen()) {
-      scrollTop = 0;
-      setTimeout(() => queryInput?.focus(), 0);
+    const open = launcherOpen();
+    void launcherFocusSeq();
+    clearFocusTimers();
+    if (!open) return;
+
+    scrollTop = 0;
+    // Focus immediately plus two short retries to survive Windows Alt+Space popup activation timing.
+    focusInputNow();
+    for (const delay of [0, 24, 75]) {
+      const id = setTimeout(focusInputNow, delay);
+      focusTimers.push(id);
     }
   });
 
@@ -248,6 +235,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
           <Icon name="zap" size={18} tone="primary" />
           <Input
             ref={(r) => (queryInput = r)}
+            autoFocus
             value={launcherQuery()}
             onChange={setLauncherQuery}
             onSubmit={() => activateLauncherItem(false)}
@@ -352,19 +340,21 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             if (e.size.height > 0) viewportHeight = e.size.height;
           }}
           empty={
-            <View class="items-center justify-center gap-1.5 py-12 px-4">
-              <Icon name="search" size={22} tone="muted" />
-              <Text class="text-sm font-medium text-foreground">
-                {indexStatus().state === "indexing"
-                  ? t("launcher.buildingIndex")
-                  : t("launcher.noResults")}
-              </Text>
-              <Text class="text-center text-xs text-muted-foreground">
-                {indexStatus().mode === "fallback"
-                  ? t("launcher.fallbackHint")
-                  : t("launcher.searchHint")}
-              </Text>
-            </View>
+            <If when={!launcherAwaitingFirstFileResult()}>
+              <View class="items-center justify-center gap-1.5 py-12 px-4">
+                <Icon name="search" size={22} tone="muted" />
+                <Text class="text-sm font-medium text-foreground">
+                  {indexStatus().state === "indexing"
+                    ? t("launcher.buildingIndex")
+                    : t("launcher.noResults")}
+                </Text>
+                <Text class="text-center text-xs text-muted-foreground">
+                  {indexStatus().mode === "fallback"
+                    ? t("launcher.fallbackHint")
+                    : t("launcher.searchHint")}
+                </Text>
+              </View>
+            </If>
           }
           class={props.standalone ? "flex-1 min-h-0" : "h-[380px]"}
           contentClass="p-1.5 gap-0.5"

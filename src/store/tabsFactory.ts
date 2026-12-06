@@ -408,27 +408,30 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     if (!q) {
       return { query: "", entries: [], elapsedMs: 0, totalIndexed: 0 };
     }
-    const st = QuickSearch.status();
+    const st = await QuickSearch.statusAsync();
     if (st.state === "idle") {
       QuickSearch.startIndex([]);
     }
     const dirArg = isNonDirectoryPath(dirHint) ? "" : dirHint;
-    const res = QuickSearch.search(q, "files", dirArg, 200);
+    const res = await QuickSearch.searchAsync(q, "files", dirArg, 200);
     const fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
 
-    if (fileHits.length === 0 && QuickSearch.status().state === "indexing" && !disposed) {
-      if (pane === "left") {
-        if (leftGlobalRetryTimer) clearTimeout(leftGlobalRetryTimer);
-        leftGlobalRetryTimer = setTimeout(() => {
-          leftGlobalRetryTimer = null;
-          if (!disposed) _leftGlobalRetryTick.update((n) => n + 1);
-        }, 450);
-      } else {
-        if (rightGlobalRetryTimer) clearTimeout(rightGlobalRetryTimer);
-        rightGlobalRetryTimer = setTimeout(() => {
-          rightGlobalRetryTimer = null;
-          if (!disposed) _rightGlobalRetryTick.update((n) => n + 1);
-        }, 450);
+    if (fileHits.length === 0 && !disposed) {
+      const latestSt = await QuickSearch.statusAsync();
+      if (latestSt.state === "indexing" && !disposed) {
+        if (pane === "left") {
+          if (leftGlobalRetryTimer) clearTimeout(leftGlobalRetryTimer);
+          leftGlobalRetryTimer = setTimeout(() => {
+            leftGlobalRetryTimer = null;
+            if (!disposed) _leftGlobalRetryTick.update((n) => n + 1);
+          }, 450);
+        } else {
+          if (rightGlobalRetryTimer) clearTimeout(rightGlobalRetryTimer);
+          rightGlobalRetryTimer = setTimeout(() => {
+            rightGlobalRetryTimer = null;
+            if (!disposed) _rightGlobalRetryTick.update((n) => n + 1);
+          }, 450);
+        }
       }
     }
 
@@ -510,7 +513,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
       loading: res.state() === "pending",
       query: paneState(pane).searchQuery.trim(),
       elapsedMs: val?.elapsedMs ?? 0,
-      totalIndexed: val?.totalIndexed ?? QuickSearch.status().indexedFiles,
+      totalIndexed: val?.totalIndexed ?? 0,
       hitCount: val?.entries.length ?? 0,
     };
   }

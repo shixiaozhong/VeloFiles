@@ -15,11 +15,7 @@ import { FileDragGhost } from "./src/components/FileDragGhost";
 import { prewarmCommonSystemIcons, trimSystemIconCache } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
-import {
-  QuickLauncherModal,
-  QuickLauncherPanel,
-  trimLauncherIconCache,
-} from "./src/components/QuickLauncherModal";
+import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { SettingsView } from "./src/components/SettingsView";
 import { Sidebar } from "./src/components/Sidebar";
@@ -85,6 +81,7 @@ import {
   minimizeToTray,
   moveSelection,
   navigateAndSelect,
+  notifyLauncherWindowFocused,
   openEntry,
   openExplorerWindow,
   openInTerminal,
@@ -699,7 +696,6 @@ function Root() {
         idleTrimTimer = null;
         if (lifecycle() === "background" && !launcherOpen()) {
           trimSystemIconCache();
-          trimLauncherIconCache();
           try {
             OsShell.trimMemory();
           } catch {
@@ -847,6 +843,9 @@ function Root() {
         restoreBounds
         onOpenChange={(e) => {
           if (!e.open) closeLauncher();
+        }}
+        onFocusChange={(e) => {
+          if (e.focused) notifyLauncherWindowFocused();
         }}
       >
         <QuickLauncherPanel standalone />

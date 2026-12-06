@@ -56,6 +56,21 @@ impl QuickSearch {
         index::status()
     }
 
+    /// Asynchronously probes the background index service and returns current indexing status
+    /// without blocking the UI thread.
+    pub async fn status_async() -> IndexStatus {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(index::status)
+                .await
+                .unwrap_or_else(|_| index::status())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            index::status()
+        }
+    }
+
     /// Starts or restarts background indexing for the optional list of NTFS drive letters
     /// (empty means all local fixed NTFS drives) plus installed Windows applications.
     pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
@@ -85,6 +100,31 @@ impl QuickSearch {
         limit: u32,
     ) -> SearchResponse {
         index::search(&query, &scope, &current_dir, limit)
+    }
+
+    /// Runs `search` on a background worker thread so full-disk Named Pipe IPC and 2M+ file scans
+    /// never stall keyboard input or UI animations.
+    pub async fn search_async(
+        query: String,
+        scope: String,
+        current_dir: String,
+        limit: u32,
+    ) -> SearchResponse {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || index::search(&query, &scope, &current_dir, limit))
+                .await
+                .unwrap_or(SearchResponse {
+                    items: Vec::new(),
+                    elapsed_ms: 0.0,
+                    total_indexed: 0,
+                    calc_result: None,
+                })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            index::search(&query, &scope, &current_dir, limit)
+        }
     }
 
     /// Launches an application, `.lnk` shortcut, `.url`, or shell URI (`ms-settings:`).
@@ -268,6 +308,45 @@ mod tests {
     fn scans_builtin_apps() {
         let list = apps::scan_applications();
         assert!(list.iter().any(|a| a.name.as_ref() == "Calculator"));
+    }
+
+    #[test]
+    fn filters_folder_and_document_lnk_shortcuts_from_apps() {
+        fn build_lnk(file_attrs: u32, local_path: Option<&str>) -> Vec<u8> {
+            let mut buf = vec![0u8; 76];
+            buf[0..4].copy_from_slice(&0x4Cu32.to_le_bytes());
+            buf[4..20].copy_from_slice(&[
+                0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x46,
+            ]);
+            let flags: u32 = if local_path.is_some() { 1 << 1 } else { 0 };
+            buf[20..24].copy_from_slice(&flags.to_le_bytes());
+            buf[24..28].copy_from_slice(&file_attrs.to_le_bytes());
+            if let Some(p) = local_path {
+                let mut info = vec![0u8; 28];
+                let path_off = 28u32;
+                info.extend_from_slice(p.as_bytes());
+                info.push(0);
+                let total_len = info.len() as u32;
+                info[0..4].copy_from_slice(&total_len.to_le_bytes());
+                info[4..8].copy_from_slice(&28u32.to_le_bytes());
+                info[8..12].copy_from_slice(&1u32.to_le_bytes()); // VolumeIDAndLocalBasePath
+                info[16..20].copy_from_slice(&path_off.to_le_bytes());
+                buf.extend_from_slice(&info);
+            }
+            buf
+        }
+
+        // Folder shortcut (FILE_ATTRIBUTE_DIRECTORY = 0x10) must be excluded.
+        assert!(!apps::is_app_lnk_bytes(&build_lnk(0x10, Some(r"E:\3mf"))));
+        // Folder path even without attribute flag must be excluded.
+        assert!(!apps::is_app_lnk_bytes(&build_lnk(0x00, Some(r"E:\3mf\"))));
+        // Document shortcut (.pdf / .3mf) must be excluded.
+        assert!(!apps::is_app_lnk_bytes(&build_lnk(0x20, Some(r"D:\docs\manual.pdf"))));
+        // Executable shortcut must be kept.
+        assert!(apps::is_app_lnk_bytes(&build_lnk(0x20, Some(r"C:\Program Files\Orca\orca-slicer.exe"))));
+        // UWP / MSIX AppUserModelID shortcut (no LinkInfo, non-dir) must be kept.
+        assert!(apps::is_app_lnk_bytes(&build_lnk(0x00, None)));
     }
 
     #[test]
