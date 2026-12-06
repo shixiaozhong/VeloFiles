@@ -9,7 +9,7 @@ import {
 } from "explorer-fs";
 import { OsShell, type DriveInfo } from "os-shell";
 import { DiskTree } from "disk-tree";
-import { folderTitleFromPath, sortEntries } from "../format";
+import { folderTitleFromPath, groupEntries, sortEntries } from "../format";
 import {
   ARCHIVE_VIEW_PREFIX,
   archiveViewPath,
@@ -21,7 +21,26 @@ import {
   parseArchiveViewPath,
 } from "../archivePath";
 import { folderSizeFor, folderSizesVersion, invalidateFolderSizesForDir } from "./folderSizes";
-import { diskTreeEnabled, prefsHydrated, restoreTabsOnStartup, showHidden, sortDir, sortKey } from "./prefs";
+import {
+  diskTreeEnabled,
+  gridSizeForPath,
+  groupByForPath,
+  prefsHydrated,
+  restoreTabsOnStartup,
+  setFolderGridSize,
+  setFolderGroupBy,
+  setFolderSort,
+  setFolderSortDirection,
+  setFolderViewMode,
+  showHidden,
+  sortDirForPath,
+  sortKeyForPath,
+  viewModeForPath,
+  type GridIconSize,
+  type GroupByKey,
+  type ViewMode,
+} from "./prefs";
+import type { SortDir, SortKey } from "../format";
 import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor, tagsVersion } from "./tags";
 
 export type PaneId = "left" | "right";
@@ -102,7 +121,7 @@ export function getDiskTreeSession(tabId: string): DiskTreeTabSession | undefine
 const _gridColumnCount = signal(6);
 export const gridColumnCount = () => _gridColumnCount();
 export function setGridColumnCount(cols: number) {
-  const clamped = Math.max(3, Math.min(10, Math.floor(cols)));
+  const clamped = Math.max(2, Math.min(14, Math.floor(cols)));
   if (clamped !== _gridColumnCount()) {
     _gridColumnCount.set(clamped);
   }
@@ -462,28 +481,63 @@ export function paneListingError(pane: PaneId): string | null {
 const _leftRawEntries = computed<FileEntry[]>(() => _leftListing()?.entries ?? []);
 const _rightRawEntries = computed<FileEntry[]>(() => _rightListing()?.entries ?? []);
 
-const _leftVisibleEntries = computed<FileEntry[]>(() => {
-  const q = activeTab().left.searchQuery.trim().toLowerCase();
-  const list = _leftRawEntries();
+export const paneViewMode = (pane: PaneId): ViewMode => viewModeForPath(paneState(pane).path);
+export const paneGridSize = (pane: PaneId): GridIconSize => gridSizeForPath(paneState(pane).path);
+export const paneSortKey = (pane: PaneId): SortKey => sortKeyForPath(paneState(pane).path);
+export const paneSortDir = (pane: PaneId): SortDir => sortDirForPath(paneState(pane).path);
+export const paneGroupBy = (pane: PaneId): GroupByKey => groupByForPath(paneState(pane).path);
+
+export const viewMode = (): ViewMode => viewModeForPath(currentPath());
+export const gridSize = (): GridIconSize => gridSizeForPath(currentPath());
+export const sortKey = (): SortKey => sortKeyForPath(currentPath());
+export const sortDir = (): SortDir => sortDirForPath(currentPath());
+export const groupBy = (): GroupByKey => groupByForPath(currentPath());
+
+export function setViewMode(mode: ViewMode, pane?: PaneId) {
+  setFolderViewMode(pane ? paneState(pane).path : currentPath(), mode);
+}
+
+export function setGridSize(size: GridIconSize, pane?: PaneId) {
+  setFolderGridSize(pane ? paneState(pane).path : currentPath(), size);
+}
+
+export function setSort(key: SortKey, pane?: PaneId) {
+  setFolderSort(pane ? paneState(pane).path : currentPath(), key);
+}
+
+export function setSortDirection(dir: SortDir, pane?: PaneId) {
+  setFolderSortDirection(pane ? paneState(pane).path : currentPath(), dir);
+}
+
+export function setGroupBy(key: GroupByKey, pane?: PaneId) {
+  setFolderGroupBy(pane ? paneState(pane).path : currentPath(), key);
+}
+
+function orderPaneEntries(path: string, list: FileEntry[], searchQuery: string): FileEntry[] {
+  const q = searchQuery.trim().toLowerCase();
   const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
-  const key = sortKey();
-  if (key === "size") {
+  const key = sortKeyForPath(path);
+  const dir = sortDirForPath(path);
+  const group = groupByForPath(path);
+  const needsFolderSizes = key === "size" || group === "size";
+  let sizeLookup: ((entry: FileEntry) => number | null) | undefined;
+  if (needsFolderSizes) {
     void folderSizesVersion();
-    return sortEntries(filtered, key, sortDir(), (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null);
+    sizeLookup = (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null;
   }
-  return sortEntries(filtered, key, sortDir());
+  const sorted = sortEntries(filtered, key, dir, sizeLookup);
+  if (group === "none") return sorted;
+  return groupEntries(sorted, group, sizeLookup).flatMap((g) => g.items);
+}
+
+const _leftVisibleEntries = computed<FileEntry[]>(() => {
+  const left = activeTab().left;
+  return orderPaneEntries(left.path, _leftRawEntries(), left.searchQuery);
 });
 
 const _rightVisibleEntries = computed<FileEntry[]>(() => {
-  const q = activeTab().right.searchQuery.trim().toLowerCase();
-  const list = _rightRawEntries();
-  const filtered = q ? list.filter((e) => e.name.toLowerCase().includes(q)) : list;
-  const key = sortKey();
-  if (key === "size") {
-    void folderSizesVersion();
-    return sortEntries(filtered, key, sortDir(), (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null);
-  }
-  return sortEntries(filtered, key, sortDir());
+  const right = activeTab().right;
+  return orderPaneEntries(right.path, _rightRawEntries(), right.searchQuery);
 });
 
 export function paneVisibleEntries(pane: PaneId): FileEntry[] {

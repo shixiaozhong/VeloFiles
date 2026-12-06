@@ -13,7 +13,14 @@ import {
 } from "./src/archivePath";
 import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
 import { renameSelectionEnd } from "./src/components/InlineRenameInput";
-import { fileUrlsToPaths, fileUrlToPath, formatBytes, sortEntries } from "./src/format";
+import {
+  displayEntryName,
+  fileUrlsToPaths,
+  fileUrlToPath,
+  formatBytes,
+  groupEntries,
+  sortEntries,
+} from "./src/format";
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
@@ -1757,6 +1764,210 @@ test("constrains long unbroken filenames inside Grid view cards without overlapp
     await app.submit("id:inline-rename-input");
     await app.waitFor("id:inline-rename-input", { state: "gone" });
     await app.waitFor("label:renamed-grid-pic.gif");
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("remembers view mode and sort per folder while un-customized folders default to Details", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "per-folder-view-e2e-" + stamp);
+  try {
+    const dirA = FileSystem.createDir(root, "gallery");
+    const dirB = FileSystem.createDir(root, "docs");
+    FileSystem.createFile(dirA, "photo.txt");
+    FileSystem.createFile(dirB, "notes.txt");
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+
+    // 1. Open gallery (starts in default Details view), switch it to Grid view
+    await enterFolder(app, dirA);
+    await app.waitFor("id:pane-left-list");
+    await app.press("label:Grid view >> nth=0");
+    await app.waitFor("id:pane-left-grid");
+
+    // 2. Navigate to docs -> remains in default Details view (unaffected by gallery)
+    await enterFolder(app, dirB);
+    await app.waitFor("id:pane-left-list");
+    await app.waitFor("label:notes.txt");
+
+    // 3. Return to gallery -> remembers Grid view automatically
+    await enterFolder(app, dirA);
+    await app.waitFor("id:pane-left-grid");
+    await app.waitFor("label:photo.txt");
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("formats displayEntryName with extension toggle and groups entries like Windows Explorer", () => {
+  const mk = (overrides: Partial<FileEntry>): FileEntry => ({
+    name: "file.txt",
+    path: "C:\\demo\\file.txt",
+    isDir: false,
+    isHidden: false,
+    size: 0,
+    modifiedMs: 0,
+    extension: "txt",
+    kind: "document",
+    ...overrides,
+  });
+
+  const file = mk({ name: "report.pdf", extension: "pdf" });
+  const multiDot = mk({ name: "archive.tar.gz", extension: "gz" });
+  const dotfile = mk({ name: ".gitignore", extension: "" });
+  const folder = mk({ name: "v1.2.3", isDir: true, extension: "", kind: "folder" });
+
+  expect(displayEntryName(file, true)).toBe("report.pdf");
+  expect(displayEntryName(file, false)).toBe("report");
+  expect(displayEntryName(multiDot, false)).toBe("archive.tar");
+  expect(displayEntryName(dotfile, false)).toBe(".gitignore");
+  expect(displayEntryName(folder, false)).toBe("v1.2.3");
+
+  const now = new Date(2026, 11, 6, 14, 0, 0).getTime(); // Sun Dec 6, 2026
+  const day = 24 * 60 * 60 * 1000;
+  const entries: FileEntry[] = [
+    mk({ name: "Docs", path: "C:\\d\\Docs", isDir: true, extension: "", kind: "folder", modifiedMs: now - 1000 }),
+    mk({ name: "01-intro.md", path: "C:\\d\\01-intro.md", extension: "md", size: 0, modifiedMs: now - day }),
+    mk({ name: "alpha.txt", path: "C:\\d\\alpha.txt", extension: "txt", size: 4096, modifiedMs: now - 2 * day }),
+    mk({ name: "notes.txt", path: "C:\\d\\notes.txt", extension: "txt", size: 500_000, modifiedMs: now - 20 * day }),
+    mk({ name: "zebra.png", path: "C:\\d\\zebra.png", extension: "png", kind: "image", size: 5_000_000, modifiedMs: now - 400 * day }),
+    mk({ name: "中文.txt", path: "C:\\d\\中文.txt", extension: "txt", size: 200_000_000, modifiedMs: 0 }),
+  ];
+
+  expect(groupEntries(entries, "none", undefined, now)).toEqual([]);
+
+  const byName = groupEntries(entries, "name", undefined, now);
+  expect(byName.map((g) => g.label)).toEqual(["0–9", "A–H", "I–P", "Q–Z", "Other"]);
+
+  const byKind = groupEntries(entries, "kind", undefined, now);
+  expect(byKind[0].label).toBe("Folder");
+  expect(byKind.map((g) => g.label)).toEqual(["Folder", "MD File", "PNG File", "TXT File"]);
+
+  const bySize = groupEntries(entries, "size", undefined, now);
+  expect(bySize.map((g) => g.label)).toEqual([
+    "Unspecified",
+    "Empty (0 B)",
+    "Tiny (0 – 16 KB)",
+    "Small (16 KB – 1 MB)",
+    "Medium (1 MB – 128 MB)",
+    "Large (128 MB – 1 GB)",
+  ]);
+
+  const byMod = groupEntries(entries, "modified", undefined, now);
+  expect(byMod.map((g) => g.label)).toEqual([
+    "Today",
+    "Yesterday",
+    "Earlier this week",
+    "Last month",
+    "A long time ago",
+    "Unspecified",
+  ]);
+});
+
+test("supports CommandBar View menu (icon sizes, compact view, show extensions) and Sort Group by per folder", async () => {
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "sort-view-menus-e2e-" + stamp);
+  try {
+    const dirA = FileSystem.createDir(root, "workspace");
+    const dirB = FileSystem.createDir(root, "plain");
+    FileSystem.createDir(dirA, "SubFolder");
+    FileSystem.createFile(dirA, "alpha.txt");
+    FileSystem.createFile(dirA, "photo.png");
+    FileSystem.createFile(dirB, "readme.txt");
+
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, dirA);
+    await app.waitFor("label:alpha.txt");
+
+    // 1. Toggle Compact view from View menu and verify Details row height shrinks
+    const normalRow = app.layout("label:alpha.txt");
+    expect(normalRow).not.toBeNull();
+
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("label:Compact view");
+    await app.press("label:Compact view");
+
+    const compactRow = app.layout("label:alpha.txt");
+    expect(compactRow).not.toBeNull();
+    expect(compactRow!.height).toBeLessThan(normalRow!.height);
+
+    // Restore normal density
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("label:Compact view");
+    await app.press("label:Compact view");
+
+    // 2. Toggle File name extensions off via View -> Show -> File name extensions
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("Show");
+    await app.press("Show");
+    await app.waitFor("label:File name extensions");
+    await app.press("label:File name extensions");
+    await app.waitFor("text:alpha");
+    expect(app.shows("text:alpha.txt")).toBe(false);
+
+    // Turn extensions back on so later tests keep default state
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("Show");
+    await app.press("Show");
+    await app.waitFor("label:File name extensions");
+    await app.press("label:File name extensions");
+    await app.waitFor("text:alpha.txt");
+
+    // 3. Switch Grid icon sizes via View menu (Extra large vs Small) and check card widths
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("label:Extra large icons");
+    await app.press("label:Extra large icons");
+    await app.waitFor("id:pane-left-grid");
+    const xlCard = app.layout("label:alpha.txt");
+    expect(xlCard).not.toBeNull();
+
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("label:Small icons");
+    await app.press("label:Small icons");
+    await app.waitFor("label:alpha.txt");
+    const smCard = app.layout("label:alpha.txt");
+    expect(smCard).not.toBeNull();
+    expect(smCard!.width).toBeLessThan(xlCard!.width);
+
+    // Return to Details view before testing Group by
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("label:Details");
+    await app.press("label:Details");
+    await app.waitFor("id:pane-left-list");
+
+    // 4. Enable Sort -> Group by -> Type in dirA and verify group headers render
+    await app.press("id:sort-menu-trigger");
+    await app.waitFor("Group by");
+    await app.press("Group by");
+    await app.waitFor("label:Type >> nth=1");
+    await app.press("label:Type >> nth=1");
+    await app.waitFor("id:group-section-header >> nth=0");
+    expect(app.texts()).toContain("Folder");
+    expect(app.texts()).toContain("PNG File");
+    expect(app.texts()).toContain("TXT File");
+
+    // 5. Group by is remembered per folder: dirB has no group headers, returning to dirA restores them
+    await enterFolder(app, dirB);
+    await app.waitFor("label:readme.txt");
+    expect(app.shows("id:group-section-header")).toBe(false);
+
+    await enterFolder(app, dirA);
+    await app.waitFor("id:group-section-header >> nth=0");
+
+    // Clear grouping back to (None)
+    await app.press("id:sort-menu-trigger");
+    await app.waitFor("Group by");
+    await app.press("Group by");
+    await app.waitFor("label:(None)");
+    await app.press("label:(None)");
+    await app.waitFor("id:group-section-header", { state: "gone" });
   } finally {
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);

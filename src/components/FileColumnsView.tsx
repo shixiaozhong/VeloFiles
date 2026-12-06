@@ -2,11 +2,12 @@ import type { ListRef, ScrollRef } from "nsh";
 import { computed, effect, List, resource, Scroll, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
-import { sortEntries } from "../format";
+import { displayEntryName, sortEntries } from "../format";
 import {
   activePane,
   clearSelection,
   clipboard,
+  compactView,
   detailsOpen,
   isInlineRenaming,
   navigate,
@@ -15,10 +16,11 @@ import {
   paneVisibleEntries,
   selectionScrollSeq,
   selectOnly,
+  showFileExtensions,
   showHidden,
   sidebarOpen,
-  sortDir,
-  sortKey,
+  sortDirForPath,
+  sortKeyForPath,
   type PaneId,
 } from "../store";
 import { Icon, MOTION_CLASSES } from "../ui";
@@ -43,7 +45,11 @@ function AncestorColumn(props: {
   );
 
   const sorted = computed<FileEntry[]>(() =>
-    sortEntries(listing()?.entries ?? [], sortKey(), sortDir()),
+    sortEntries(
+      listing()?.entries ?? [],
+      sortKeyForPath(props.dirPath),
+      sortDirForPath(props.dirPath),
+    ),
   );
 
   const isHighlighted = (entryPath: string) =>
@@ -62,9 +68,9 @@ function AncestorColumn(props: {
           <List
             each={sorted()}
             keyExtractor={(e) => e.path}
-            estimatedItemSize={32}
+            estimatedItemSize={compactView() ? 26 : 32}
             class="flex-1"
-            contentClass="p-1.5 gap-0.5"
+            contentClass={compactView() ? "p-1 gap-0" : "p-1.5 gap-0.5"}
           >
             {(entry) => (
               <BaseButton
@@ -79,9 +85,11 @@ function AncestorColumn(props: {
                     selectOnly(item.path, props.pane);
                   }
                 }}
-                class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                class={`${
+                  compactView() ? "h-6" : "h-7"
+                } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
               >
-                <FileEntryIcon entry={entry()} size={15} />
+                <FileEntryIcon entry={entry()} size={compactView() ? 14 : 15} />
                 <Text
                   class={`flex-1 truncate text-xs ${
                     isHighlighted(entry().path)
@@ -89,7 +97,7 @@ function AncestorColumn(props: {
                       : "text-foreground"
                   }`}
                 >
-                  {entry().name}
+                  {displayEntryName(entry(), showFileExtensions())}
                 </Text>
                 <If when={entry().isDir}>
                   <Icon name="chevron-right" size={12} tone="muted" />
@@ -165,10 +173,10 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
           ref={(r) => (listRef = r)}
           each={entries()}
           keyExtractor={(e) => e.path}
-          estimatedItemSize={32}
+          estimatedItemSize={compactView() ? 26 : 32}
           onPress={() => clearSelection(props.pane)}
           class="flex-1"
-          contentClass="p-1.5 gap-0.5"
+          contentClass={compactView() ? "p-1 gap-0" : "p-1.5 gap-0.5"}
         >
           {(entry) => {
             const renaming = () => isInlineRenaming(props.pane, entry().path);
@@ -179,16 +187,18 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
                 onPress={() => {
                   if (!renaming()) handlePress(entry());
                 }}
-                class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
+                class={`${
+                  compactView() ? "h-6" : "h-7"
+                } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${
                   isCut(entry().path) ? "opacity-50" : ""
                 } ${MOTION_CLASSES.hoverWash}`}
               >
-                <FileEntryIcon entry={entry()} size={15} />
+                <FileEntryIcon entry={entry()} size={compactView() ? 14 : 15} />
                 <If
                   when={renaming()}
                   else={
                     <Text class="flex-1 truncate text-xs text-foreground">
-                      {entry().name}
+                      {displayEntryName(entry(), showFileExtensions())}
                     </Text>
                   }
                 >

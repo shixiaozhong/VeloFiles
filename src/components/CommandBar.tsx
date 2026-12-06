@@ -7,14 +7,18 @@ import {
   canRedo,
   canUndo,
   clearTagsOnPaths,
+  compactView,
   confirmDelete,
   copySelected,
   currentPath,
   cutSelected,
+  detailsOpen,
   diskTreeEnabled,
   extractCurrentArchiveAll,
   extractSelectedArchiveItems,
   fileTagsEnabled,
+  gridSize,
+  groupBy,
   hasPasteableFiles,
   hasTag,
   is3mfPath,
@@ -31,14 +35,20 @@ import {
   redoLabel,
   redoLastAction,
   selectedPaths,
+  setGridSize,
+  setGroupBy,
   setSort,
   setSortDirection,
   setViewMode,
+  showFileExtensions,
   showHidden,
   sortDir,
   sortKey,
   TAG_COLORS,
+  toggleCompactView,
+  toggleDetailsPane,
   toggleFavorite,
+  toggleShowFileExtensions,
   toggleShowHidden,
   toggleTagOnPaths,
   undoLabel,
@@ -51,8 +61,7 @@ import {
   Menu,
   MenuItem,
   MenuSeparator,
-  ToggleGroup,
-  ToggleIcon,
+  MenuSub,
 } from "../ui";
 
 /** Compact Command Bar inside the main canvas when browsing a folder. */
@@ -203,58 +212,6 @@ export function CommandBar() {
             onPress={() => redoLastAction()}
           />
         </ToolbarGroup>
-
-        <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
-
-        <Menu
-          trigger={
-            <Button
-              label="Sort"
-              icon="arrow-up-down"
-              trailingIcon="chevron-down"
-              variant="ghost"
-              size="xs"
-            />
-          }
-        >
-          <MenuItem
-            label="Name"
-            checked={sortKey() === "name"}
-            onSelect={() => setSort("name")}
-          />
-          <MenuItem
-            label="Date modified"
-            checked={sortKey() === "modified"}
-            onSelect={() => setSort("modified")}
-          />
-          <MenuItem
-            label="Type"
-            checked={sortKey() === "kind"}
-            onSelect={() => setSort("kind")}
-          />
-          <MenuItem
-            label="Size"
-            checked={sortKey() === "size"}
-            onSelect={() => setSort("size")}
-          />
-          <MenuSeparator />
-          <MenuItem
-            label="Ascending"
-            checked={sortDir() === "asc"}
-            onSelect={() => setSortDirection("asc")}
-          />
-          <MenuItem
-            label="Descending"
-            checked={sortDir() === "desc"}
-            onSelect={() => setSortDirection("desc")}
-          />
-          <MenuSeparator />
-          <MenuItem
-            label="Calculate folder sizes"
-            icon="calculator"
-            onSelect={() => calculateCurrentFolderSizes(undefined, true)}
-          />
-        </Menu>
             </>
           }
         >
@@ -303,38 +260,166 @@ export function CommandBar() {
             </If>
           </View>
         </If>
+
+        <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+
+        <Menu
+          trigger={
+            <Button
+              label="Sort"
+              icon="arrow-up-down"
+              trailingIcon="chevron-down"
+              variant="ghost"
+              size="xs"
+              testID="sort-menu-trigger"
+            />
+          }
+        >
+          <MenuItem
+            label="Name"
+            checked={sortKey() === "name"}
+            onSelect={() => setSort("name")}
+          />
+          <MenuItem
+            label="Date modified"
+            checked={sortKey() === "modified"}
+            onSelect={() => setSort("modified")}
+          />
+          <MenuItem
+            label="Type"
+            checked={sortKey() === "kind"}
+            onSelect={() => setSort("kind")}
+          />
+          <MenuItem
+            label="Size"
+            checked={sortKey() === "size"}
+            onSelect={() => setSort("size")}
+          />
+          <MenuSeparator />
+          <MenuItem
+            label="Ascending"
+            checked={sortDir() === "asc"}
+            onSelect={() => setSortDirection("asc")}
+          />
+          <MenuItem
+            label="Descending"
+            checked={sortDir() === "desc"}
+            onSelect={() => setSortDirection("desc")}
+          />
+          <MenuSeparator />
+          <MenuSub label="Group by">
+            <MenuItem
+              label="(None)"
+              checked={groupBy() === "none"}
+              onSelect={() => setGroupBy("none")}
+            />
+            <MenuItem
+              label="Name"
+              checked={groupBy() === "name"}
+              onSelect={() => setGroupBy("name")}
+            />
+            <MenuItem
+              label="Date modified"
+              checked={groupBy() === "modified"}
+              onSelect={() => setGroupBy("modified")}
+            />
+            <MenuItem
+              label="Type"
+              checked={groupBy() === "kind"}
+              onSelect={() => setGroupBy("kind")}
+            />
+            <MenuItem
+              label="Size"
+              checked={groupBy() === "size"}
+              onSelect={() => setGroupBy("size")}
+            />
+          </MenuSub>
+          <If when={!inArchive()}>
+            <>
+              <MenuSeparator />
+              <MenuItem
+                label="Calculate folder sizes"
+                icon="calculator"
+                onSelect={() => calculateCurrentFolderSizes(undefined, true)}
+              />
+            </>
+          </If>
+        </Menu>
+
+        <Menu
+          trigger={
+            <Button
+              label="View"
+              icon="monitor"
+              trailingIcon="chevron-down"
+              variant="ghost"
+              size="xs"
+              testID="view-menu-trigger"
+            />
+          }
+        >
+          <MenuItem
+            label="Extra large icons"
+            checked={viewMode() === "grid" && gridSize() === "xl"}
+            onSelect={() => setGridSize("xl")}
+          />
+          <MenuItem
+            label="Large icons"
+            checked={viewMode() === "grid" && gridSize() === "lg"}
+            onSelect={() => setGridSize("lg")}
+          />
+          <MenuItem
+            label="Medium icons"
+            checked={viewMode() === "grid" && gridSize() === "md"}
+            onSelect={() => setGridSize("md")}
+          />
+          <MenuItem
+            label="Small icons"
+            checked={viewMode() === "grid" && gridSize() === "sm"}
+            onSelect={() => setGridSize("sm")}
+          />
+          <MenuSeparator />
+          <MenuItem
+            label="Details"
+            checked={viewMode() === "details"}
+            onSelect={() => setViewMode("details")}
+          />
+          <If when={!inArchive()}>
+            <MenuItem
+              label="Columns"
+              checked={viewMode() === "columns"}
+              onSelect={() => setViewMode("columns")}
+            />
+          </If>
+          <MenuSeparator />
+          <MenuItem
+            label="Compact view"
+            checked={compactView()}
+            onSelect={toggleCompactView}
+          />
+          <MenuSub label="Show">
+            <MenuItem
+              label="File name extensions"
+              checked={showFileExtensions()}
+              onSelect={toggleShowFileExtensions}
+            />
+            <If when={!inArchive()}>
+              <MenuItem
+                label="Hidden items"
+                checked={showHidden()}
+                onSelect={toggleShowHidden}
+              />
+            </If>
+            <MenuItem
+              label="Details pane"
+              checked={detailsOpen()}
+              onSelect={toggleDetailsPane}
+            />
+          </MenuSub>
+        </Menu>
       </View>
 
       <View class="flex-row items-center gap-1.5">
-        <ToggleGroup>
-          <ToggleIcon
-            icon="list"
-            pressed={viewMode() === "details"}
-            accessibilityLabel="Details view"
-            onChange={(on) => {
-              if (on) setViewMode("details");
-            }}
-          />
-          <ToggleIcon
-            icon="layout-grid"
-            pressed={viewMode() === "grid"}
-            accessibilityLabel="Grid view"
-            onChange={(on) => {
-              if (on) setViewMode("grid");
-            }}
-          />
-          <If when={!inArchive()}>
-            <ToggleIcon
-              icon="columns-3"
-              pressed={viewMode() === "columns"}
-              accessibilityLabel="Columns view"
-              onChange={(on) => {
-                if (on) setViewMode("columns");
-              }}
-            />
-          </If>
-        </ToggleGroup>
-
         <If when={!inArchive()}>
           <>
             <If when={diskTreeEnabled()}>
@@ -359,14 +444,6 @@ export function CommandBar() {
               }
               selected={isFavorite(currentPath())}
               onPress={() => toggleFavorite(currentPath())}
-            />
-
-            <IconButton
-              icon={showHidden() ? "eye" : "eye-off"}
-              size="xs"
-              accessibilityLabel={showHidden() ? "Hide hidden items" : "Show hidden items"}
-              selected={showHidden()}
-              onPress={toggleShowHidden}
             />
           </>
         </If>

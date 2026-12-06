@@ -1115,4 +1115,60 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn list_dir_hides_protected_os_files_even_when_show_hidden_is_true() {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetFileAttributesW(lp_file_name: *const u16, dw_file_attributes: u32) -> i32;
+        }
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+
+        let set_attrs = |p: &std::path::Path, attrs: u32| {
+            let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+            let ok = unsafe { SetFileAttributesW(wide.as_ptr(), attrs) };
+            assert_ne!(ok, 0, "SetFileAttributesW failed for {}", p.display());
+        };
+
+        let root = make_temp_dir("protected_os_files");
+        let normal = root.join("photo.jpg");
+        let hidden_only = root.join("secret.txt");
+        let desktop_ini = root.join("desktop.ini");
+        let system_only = root.join("Pictures");
+
+        fs::write(&normal, "img").unwrap();
+        fs::write(&hidden_only, "hidden").unwrap();
+        fs::write(&desktop_ini, "[.ShellClassInfo]\r\n").unwrap();
+        fs::create_dir(&system_only).unwrap();
+
+        set_attrs(&hidden_only, FILE_ATTRIBUTE_HIDDEN);
+        set_attrs(&desktop_ini, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+        set_attrs(&system_only, FILE_ATTRIBUTE_SYSTEM);
+
+        let root_str = root.to_string_lossy().into_owned();
+
+        let without_hidden = ops::list_dir(&root_str, false).unwrap();
+        let names_off: Vec<&str> = without_hidden.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(names_off.contains(&"photo.jpg"));
+        assert!(names_off.contains(&"Pictures"));
+        assert!(!names_off.contains(&"secret.txt"));
+        assert!(!names_off.contains(&"desktop.ini"));
+
+        let with_hidden = ops::list_dir(&root_str, true).unwrap();
+        let names_on: Vec<&str> = with_hidden.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(names_on.contains(&"photo.jpg"));
+        assert!(names_on.contains(&"Pictures"));
+        assert!(names_on.contains(&"secret.txt"));
+        assert!(!names_on.contains(&"desktop.ini"));
+
+        // Clear attributes before cleanup so remove_dir_all always succeeds cleanly.
+        const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+        set_attrs(&hidden_only, FILE_ATTRIBUTE_NORMAL);
+        set_attrs(&desktop_ini, FILE_ATTRIBUTE_NORMAL);
+        set_attrs(&system_only, FILE_ATTRIBUTE_NORMAL);
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

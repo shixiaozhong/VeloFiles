@@ -2,7 +2,7 @@
 import { batch, setColorScheme, setTheme, signal, Storage } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
-import { folderTitleFromPath, type SortDir, type SortKey } from "../format";
+import { folderTitleFromPath, type GroupByKey, type SortDir, type SortKey } from "../format";
 import {
   buildExplorerTheme,
   isAccentColor,
@@ -12,6 +12,8 @@ import {
 } from "../ui";
 
 export type ViewMode = "details" | "grid" | "columns";
+export type GridIconSize = "xl" | "lg" | "md" | "sm";
+export type { GroupByKey };
 export type IconStyle = "lucide" | "system";
 export type GlobalHotkeyCombo = "alt+space" | "ctrl+shift+space" | "ctrl+alt+space" | "alt+q";
 export type WindowBackdropPreference = "none" | "window" | "sidebar";
@@ -42,13 +44,25 @@ export interface FavoriteFolder {
 
 export type ShortcutZone = "grid" | "favorites";
 
+export interface FolderLayoutPref {
+  viewMode?: ViewMode;
+  gridSize?: GridIconSize;
+  sortKey?: SortKey;
+  sortDir?: SortDir;
+  groupBy?: GroupByKey;
+}
+
 const PREFS_KEY = "explorer.prefs.v1";
+const FOLDER_LAYOUTS_KEY = "explorer.folderLayouts.v1";
+const MAX_FOLDER_LAYOUTS = 500;
 
 interface SavedPrefs {
   viewMode?: ViewMode;
   sortKey?: SortKey;
   sortDir?: SortDir;
   showHidden?: boolean;
+  showFileExtensions?: boolean;
+  compactView?: boolean;
   iconStyle?: IconStyle;
   sidebarOpen?: boolean;
   sidebarWidth?: number;
@@ -82,10 +96,15 @@ function defaultQuickGrid(): FavoriteFolder[] {
     .map((i) => ({ id: i.id, label: i.label, path: i.path }));
 }
 
-const _viewMode = signal<ViewMode>("details");
-const _sortKey = signal<SortKey>("name");
-const _sortDir = signal<SortDir>("asc");
+const DEFAULT_VIEW_MODE: ViewMode = "details";
+const DEFAULT_GRID_SIZE: GridIconSize = "md";
+const DEFAULT_SORT_KEY: SortKey = "name";
+const DEFAULT_SORT_DIR: SortDir = "asc";
+const DEFAULT_GROUP_BY: GroupByKey = "none";
+const _folderLayouts = signal<Record<string, FolderLayoutPref>>({});
 const _showHidden = signal(false);
+const _showFileExtensions = signal(true);
+const _compactView = signal(false);
 const _iconStyle = signal<IconStyle>("lucide");
 const _sidebarOpen = signal(true);
 const _detailsOpen = signal(false);
@@ -116,6 +135,84 @@ const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
 
 function normalizeFavPath(path: string): string {
   return path.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+/** Normalizes a folder path into a stable storage key for per-folder view/sort memory. */
+export function folderLayoutKey(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === "home://" ||
+    lower === "settings://" ||
+    lower === "trash://" ||
+    lower.startsWith("disktree://")
+  ) {
+    return "";
+  }
+  if (lower.startsWith("tag://") || lower.startsWith("archive://")) {
+    return lower.replace(/[\\/]+$/, "");
+  }
+  const clean = trimmed.replace(/[\\/]+$/, "");
+  if (/^[a-zA-Z]:$/.test(clean)) {
+    return `${clean.toLowerCase()}\\`;
+  }
+  return clean ? clean.toLowerCase() : trimmed.toLowerCase();
+}
+
+function isValidViewMode(v: unknown): v is ViewMode {
+  return v === "details" || v === "grid" || v === "columns";
+}
+
+function isValidGridSize(v: unknown): v is GridIconSize {
+  return v === "xl" || v === "lg" || v === "md" || v === "sm";
+}
+
+function isValidSortKey(v: unknown): v is SortKey {
+  return v === "name" || v === "modified" || v === "kind" || v === "size";
+}
+
+function isValidSortDir(v: unknown): v is SortDir {
+  return v === "asc" || v === "desc";
+}
+
+function isValidGroupBy(v: unknown): v is GroupByKey {
+  return v === "none" || v === "name" || v === "modified" || v === "kind" || v === "size";
+}
+
+function hasFolderLayoutOverride(pref: FolderLayoutPref | null | undefined): pref is FolderLayoutPref {
+  return Boolean(
+    pref && (pref.viewMode || pref.gridSize || pref.sortKey || pref.sortDir || pref.groupBy),
+  );
+}
+
+function persistFolderLayouts() {
+  void Storage.setItem(FOLDER_LAYOUTS_KEY, JSON.stringify(_folderLayouts())).catch(() => {});
+}
+
+function updateFolderLayoutEntry(
+  path: string,
+  updater: (prev: FolderLayoutPref | undefined) => FolderLayoutPref | null,
+) {
+  const key = folderLayoutKey(path);
+  if (!key) return;
+  _folderLayouts.update((prevMap) => {
+    const nextMap: Record<string, FolderLayoutPref> = { ...prevMap };
+    const existing = nextMap[key];
+    delete nextMap[key];
+    const updated = updater(existing);
+    if (hasFolderLayoutOverride(updated)) {
+      nextMap[key] = updated;
+    }
+    const keys = Object.keys(nextMap);
+    if (keys.length > MAX_FOLDER_LAYOUTS) {
+      for (let i = 0; i < keys.length - MAX_FOLDER_LAYOUTS; i++) {
+        delete nextMap[keys[i]];
+      }
+    }
+    return nextMap;
+  });
+  persistFolderLayouts();
 }
 
 /** Reads Windows Quick Access pinned folders and imports them into local Storage favorites. */
@@ -166,10 +263,9 @@ function applyAppearance(pref: ThemePreference, accent: AccentColor) {
 
 function persistPrefs() {
   const payload: SavedPrefs = {
-    viewMode: _viewMode(),
-    sortKey: _sortKey(),
-    sortDir: _sortDir(),
     showHidden: _showHidden(),
+    showFileExtensions: _showFileExtensions(),
+    compactView: _compactView(),
     iconStyle: _iconStyle(),
     sidebarOpen: _sidebarOpen(),
     sidebarWidth: _sidebarWidth(),
@@ -204,19 +300,11 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
     if (!raw) return;
     const saved = JSON.parse(raw) as SavedPrefs;
     batch(() => {
-      if (saved.viewMode === "details" || saved.viewMode === "grid" || saved.viewMode === "columns") {
-        _viewMode.set(saved.viewMode);
-      }
-      if (
-        saved.sortKey === "name" ||
-        saved.sortKey === "modified" ||
-        saved.sortKey === "kind" ||
-        saved.sortKey === "size"
-      ) {
-        _sortKey.set(saved.sortKey);
-      }
-      if (saved.sortDir === "asc" || saved.sortDir === "desc") _sortDir.set(saved.sortDir);
       if (typeof saved.showHidden === "boolean") _showHidden.set(saved.showHidden);
+      if (typeof saved.showFileExtensions === "boolean") {
+        _showFileExtensions.set(saved.showFileExtensions);
+      }
+      if (typeof saved.compactView === "boolean") _compactView.set(saved.compactView);
       if (saved.iconStyle === "lucide" || saved.iconStyle === "system") _iconStyle.set(saved.iconStyle);
       if (typeof saved.sidebarOpen === "boolean") _sidebarOpen.set(saved.sidebarOpen);
       if (typeof saved.sidebarWidth === "number" && saved.sidebarWidth >= 180 && saved.sidebarWidth <= 360) {
@@ -327,10 +415,57 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
   })
   .catch(() => {});
 
-export const viewMode = () => _viewMode();
-export const sortKey = () => _sortKey();
-export const sortDir = () => _sortDir();
+void Storage.getItem(FOLDER_LAYOUTS_KEY)
+  .then((raw) => {
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, FolderLayoutPref>;
+    if (!parsed || typeof parsed !== "object") return;
+    const clean: Record<string, FolderLayoutPref> = {};
+    for (const [rawKey, pref] of Object.entries(parsed)) {
+      const key = folderLayoutKey(rawKey);
+      if (!key || !pref || typeof pref !== "object") continue;
+      const entry: FolderLayoutPref = {};
+      if (isValidViewMode(pref.viewMode)) entry.viewMode = pref.viewMode;
+      if (isValidGridSize(pref.gridSize)) entry.gridSize = pref.gridSize;
+      if (isValidSortKey(pref.sortKey)) entry.sortKey = pref.sortKey;
+      if (isValidSortDir(pref.sortDir)) entry.sortDir = pref.sortDir;
+      if (isValidGroupBy(pref.groupBy) && pref.groupBy !== "none") entry.groupBy = pref.groupBy;
+      if (hasFolderLayoutOverride(entry)) {
+        clean[key] = entry;
+      }
+    }
+    // Preserve any overrides modified before hydration finished.
+    _folderLayouts.update((current) => ({ ...clean, ...current }));
+  })
+  .catch(() => {});
+
+export function viewModeForPath(path: string): ViewMode {
+  const key = folderLayoutKey(path);
+  return (key ? _folderLayouts()[key]?.viewMode : undefined) ?? DEFAULT_VIEW_MODE;
+}
+
+export function gridSizeForPath(path: string): GridIconSize {
+  const key = folderLayoutKey(path);
+  return (key ? _folderLayouts()[key]?.gridSize : undefined) ?? DEFAULT_GRID_SIZE;
+}
+
+export function sortKeyForPath(path: string): SortKey {
+  const key = folderLayoutKey(path);
+  return (key ? _folderLayouts()[key]?.sortKey : undefined) ?? DEFAULT_SORT_KEY;
+}
+
+export function sortDirForPath(path: string): SortDir {
+  const key = folderLayoutKey(path);
+  return (key ? _folderLayouts()[key]?.sortDir : undefined) ?? DEFAULT_SORT_DIR;
+}
+
+export function groupByForPath(path: string): GroupByKey {
+  const key = folderLayoutKey(path);
+  return (key ? _folderLayouts()[key]?.groupBy : undefined) ?? DEFAULT_GROUP_BY;
+}
 export const showHidden = () => _showHidden();
+export const showFileExtensions = () => _showFileExtensions();
+export const compactView = () => _compactView();
 export const iconStyle = () => _iconStyle();
 export const sidebarOpen = () => _sidebarOpen();
 export const detailsOpen = () => _detailsOpen();
@@ -425,30 +560,65 @@ export function removeFavorite(path: string) {
   persistPrefs();
 }
 
-export function setViewMode(mode: ViewMode) {
-  _viewMode.set(mode);
-  persistPrefs();
+export function setFolderViewMode(path: string, mode: ViewMode) {
+  if (!folderLayoutKey(path)) return;
+  updateFolderLayoutEntry(path, (prev) => ({ ...prev, viewMode: mode }));
 }
 
-export function setSort(key: SortKey) {
-  batch(() => {
-    if (_sortKey() === key) {
-      _sortDir.update((d) => (d === "asc" ? "desc" : "asc"));
+export function setFolderGridSize(path: string, size: GridIconSize) {
+  if (!folderLayoutKey(path)) return;
+  updateFolderLayoutEntry(path, (prev) => ({ ...prev, viewMode: "grid", gridSize: size }));
+}
+
+export function setFolderSort(path: string, key: SortKey) {
+  if (!folderLayoutKey(path)) return;
+  const curKey = sortKeyForPath(path);
+  const curDir = sortDirForPath(path);
+  const nextDir: SortDir = curKey === key ? (curDir === "asc" ? "desc" : "asc") : "asc";
+  updateFolderLayoutEntry(path, (prev) => ({ ...prev, sortKey: key, sortDir: nextDir }));
+}
+
+export function setFolderSortDirection(path: string, dir: SortDir) {
+  if (!folderLayoutKey(path)) return;
+  const curKey = sortKeyForPath(path);
+  updateFolderLayoutEntry(path, (prev) => ({ ...prev, sortKey: curKey, sortDir: dir }));
+}
+
+export function setFolderGroupBy(path: string, groupBy: GroupByKey) {
+  if (!folderLayoutKey(path)) return;
+  updateFolderLayoutEntry(path, (prev) => {
+    const next: FolderLayoutPref = { ...prev };
+    if (groupBy === "none") {
+      delete next.groupBy;
     } else {
-      _sortKey.set(key);
-      _sortDir.set("asc");
+      next.groupBy = groupBy;
     }
+    return next;
   });
-  persistPrefs();
-}
-
-export function setSortDirection(dir: SortDir) {
-  _sortDir.set(dir);
-  persistPrefs();
 }
 
 export function toggleShowHidden() {
   _showHidden.update((v) => !v);
+  persistPrefs();
+}
+
+export function setShowFileExtensions(enabled: boolean) {
+  _showFileExtensions.set(enabled);
+  persistPrefs();
+}
+
+export function toggleShowFileExtensions() {
+  _showFileExtensions.update((v) => !v);
+  persistPrefs();
+}
+
+export function setCompactView(enabled: boolean) {
+  _compactView.set(enabled);
+  persistPrefs();
+}
+
+export function toggleCompactView() {
+  _compactView.update((v) => !v);
   persistPrefs();
 }
 

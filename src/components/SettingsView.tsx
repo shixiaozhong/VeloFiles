@@ -4,7 +4,6 @@ import { colorScheme, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
-import type { SortDir, SortKey } from "../format";
 import {
   accentColor,
   autoCalculateFolderSizes,
@@ -49,19 +48,13 @@ import {
   setMinimizeToTray,
   setQuickSearchEnabled,
   setRestoreTabsOnStartup,
-  setSort,
-  setSortDirection,
   setThemePreference,
-  setViewMode,
   setWindowBackdrop,
   showHidden,
-  sortDir,
-  sortKey,
   syncWindowsQuickAccessNow,
   themePref,
   toggleShowHidden,
   uninstallIndexService,
-  viewMode,
   windowBackdrop,
   type DiskTreeMetric,
   type DiskTreeSort,
@@ -69,7 +62,6 @@ import {
   type GlobalHotkeyCombo,
   type IconStyle,
   type ThemePreference,
-  type ViewMode,
   type WindowBackdropPreference,
 } from "../store";
 import {
@@ -105,7 +97,7 @@ const SECTIONS: {
     id: "files",
     label: "Files and folders",
     icon: "file-text",
-    description: "Hidden items, default view layout, sorting, and Windows Quick Access sync.",
+    description: "Hidden items, file tags, folder sizes, tab restore, and Windows Quick Access sync.",
   },
   {
     id: "launcher",
@@ -155,19 +147,6 @@ const APPEARANCE_OPTIONS: {
   { id: "light", label: "Light", a11y: "Light theme", icon: "sun" },
   { id: "dark", label: "Dark", a11y: "Dark theme", icon: "moon" },
   { id: "dark-gray", label: "Dark Gray", a11y: "Dark Gray theme", icon: "contrast" },
-];
-
-const VIEW_OPTIONS: { id: ViewMode; label: string; icon: IconName }[] = [
-  { id: "details", label: "Details", icon: "list" },
-  { id: "grid", label: "Grid", icon: "layout-grid" },
-  { id: "columns", label: "Columns", icon: "columns-3" },
-];
-
-const SORT_OPTIONS: { id: SortKey; label: string }[] = [
-  { id: "name", label: "Name" },
-  { id: "modified", label: "Date modified" },
-  { id: "kind", label: "Type" },
-  { id: "size", label: "Size" },
 ];
 
 const HOTKEY_OPTIONS: { id: GlobalHotkeyCombo; label: string }[] = [
@@ -313,16 +292,15 @@ export function SettingsView() {
     showCard("appearance", "window material backdrop mica translucent solid") ||
     showCard("appearance", "file icons lucide windows system native") ||
     showCard("files", "show hidden items dotfiles system folders") ||
-    showCard("files", "default view mode details grid columns miller sorting") ||
     showCard("files", "windows quick access sync pinned favorites") ||
     showCard("files", "colored file tags finder color labels sidebar") ||
     showCard("files", "restore tabs session startup reopen closed tabs") ||
+    showCard("files", "auto-calculate folder size calculate auto details column recursive") ||
     showCard("launcher", "quick launcher search listary ntfs mft refs service hotkey floating popup tray minimize startup login") ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
     showCard("shortcuts", "keyboard shortcuts keybindings about version");
 
   const pickIcons = (style: IconStyle) => setIconStyle(style);
-  const pickSortDir = (dir: SortDir) => setSortDirection(dir);
 
   const indexSummary = () => {
     const st = indexStatus();
@@ -571,60 +549,6 @@ export function SettingsView() {
                   />
                 }
               />
-            </If>
-
-            <If when={showCard("files", "default view mode details grid columns miller sorting")}>
-              <SettingCard
-                title="Layout and sorting"
-                description="Default folder view mode and file ordering across tabs."
-              >
-                <View class="gap-3">
-                  <View class="gap-1.5">
-                    <Text class="text-xs font-medium text-muted-foreground">View mode</Text>
-                    <View class="flex-row gap-2">
-                      <Each of={VIEW_OPTIONS} key={(v) => v.id}>
-                        {(opt) => (
-                          <OptionChip
-                            label={opt().label}
-                            icon={opt().icon}
-                            selected={viewMode() === opt().id}
-                            onPress={() => setViewMode(opt().id)}
-                          />
-                        )}
-                      </Each>
-                    </View>
-                  </View>
-
-                  <Separator class="my-0" />
-
-                  <View class="gap-1.5">
-                    <Text class="text-xs font-medium text-muted-foreground">Sort by</Text>
-                    <View class="flex-row gap-2">
-                      <Each of={SORT_OPTIONS} key={(s) => s.id}>
-                        {(opt) => (
-                          <OptionChip
-                            label={opt().label}
-                            selected={sortKey() === opt().id}
-                            onPress={() => setSort(opt().id)}
-                          />
-                        )}
-                      </Each>
-                    </View>
-                    <View class="flex-row gap-2 pt-1">
-                      <OptionChip
-                        label="Ascending"
-                        selected={sortDir() === "asc"}
-                        onPress={() => pickSortDir("asc")}
-                      />
-                      <OptionChip
-                        label="Descending"
-                        selected={sortDir() === "desc"}
-                        onPress={() => pickSortDir("desc")}
-                      />
-                    </View>
-                  </View>
-                </View>
-              </SettingCard>
             </If>
 
             <If when={showCard("files", "restore tabs session startup reopen closed tabs")}>

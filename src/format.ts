@@ -4,6 +4,21 @@ import type { IconName, IconTone } from "./ui";
 
 export type SortKey = "name" | "modified" | "kind" | "size";
 export type SortDir = "asc" | "desc";
+export type GroupByKey = "none" | "name" | "modified" | "kind" | "size";
+
+export interface EntryGroup {
+  id: string;
+  label: string;
+  items: FileEntry[];
+}
+
+/** Returns the display label for an entry, optionally hiding file extensions (while preserving dotfiles). */
+export function displayEntryName(entry: FileEntry, showExtensions: boolean): string {
+  if (entry.isDir || showExtensions) return entry.name;
+  const lastDot = entry.name.lastIndexOf(".");
+  if (lastDot <= 0) return entry.name;
+  return entry.name.slice(0, lastDot);
+}
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
@@ -287,4 +302,129 @@ export function sortEntries(
     return a.rank - b.rank;
   });
   return decorated.map((d) => d.entry);
+}
+
+const NAME_BUCKET_ORDER = ["0–9", "A–H", "I–P", "Q–Z", "Other"] as const;
+
+function nameGroupBucket(name: string): (typeof NAME_BUCKET_ORDER)[number] {
+  const ch = name.trim().charAt(0).toUpperCase();
+  if (!ch) return "Other";
+  if (ch >= "0" && ch <= "9") return "0–9";
+  if (ch >= "A" && ch <= "H") return "A–H";
+  if (ch >= "I" && ch <= "P") return "I–P";
+  if (ch >= "Q" && ch <= "Z") return "Q–Z";
+  return "Other";
+}
+
+const MODIFIED_BUCKET_ORDER = [
+  "Today",
+  "Yesterday",
+  "Earlier this week",
+  "Last week",
+  "Earlier this month",
+  "Last month",
+  "Earlier this year",
+  "A long time ago",
+  "Unspecified",
+] as const;
+
+function modifiedGroupBucket(ms: number, nowMs: number): (typeof MODIFIED_BUCKET_ORDER)[number] {
+  if (!ms || !Number.isFinite(ms)) return "Unspecified";
+  const now = new Date(nowMs);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+  if (ms >= startOfToday) return "Today";
+  if (ms >= startOfToday - dayMs) return "Yesterday";
+  const weekday = (now.getDay() + 6) % 7; // Monday = 0
+  const startOfWeek = startOfToday - weekday * dayMs;
+  if (ms >= startOfWeek) return "Earlier this week";
+  if (ms >= startOfWeek - 7 * dayMs) return "Last week";
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  if (ms >= startOfMonth) return "Earlier this month";
+  const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+  if (ms >= startOfLastMonth) return "Last month";
+  const startOfYear = new Date(now.getFullYear(), 0, 1).getTime();
+  if (ms >= startOfYear) return "Earlier this year";
+  return "A long time ago";
+}
+
+const SIZE_BUCKET_ORDER = [
+  "Unspecified",
+  "Empty (0 B)",
+  "Tiny (0 – 16 KB)",
+  "Small (16 KB – 1 MB)",
+  "Medium (1 MB – 128 MB)",
+  "Large (128 MB – 1 GB)",
+  "Huge (> 1 GB)",
+] as const;
+
+function sizeGroupBucket(
+  entry: FileEntry,
+  folderSizeLookup?: (entry: FileEntry) => number | null,
+): (typeof SIZE_BUCKET_ORDER)[number] {
+  const bytes = entry.isDir ? (folderSizeLookup?.(entry) ?? null) : entry.size;
+  if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return "Unspecified";
+  if (bytes === 0) return "Empty (0 B)";
+  if (bytes <= 16 * 1024) return "Tiny (0 – 16 KB)";
+  if (bytes <= 1024 * 1024) return "Small (16 KB – 1 MB)";
+  if (bytes <= 128 * 1024 * 1024) return "Medium (1 MB – 128 MB)";
+  if (bytes <= 1024 * 1024 * 1024) return "Large (128 MB – 1 GB)";
+  return "Huge (> 1 GB)";
+}
+
+/** Groups pre-sorted entries into Windows Explorer-style sections while preserving order within each group. */
+export function groupEntries(
+  entries: FileEntry[],
+  groupBy: GroupByKey,
+  folderSizeLookup?: (entry: FileEntry) => number | null,
+  nowMs: number = Date.now(),
+): EntryGroup[] {
+  if (groupBy === "none" || entries.length === 0) return [];
+
+  const buckets = new Map<string, FileEntry[]>();
+  const push = (label: string, entry: FileEntry) => {
+    const arr = buckets.get(label);
+    if (arr) arr.push(entry);
+    else buckets.set(label, [entry]);
+  };
+
+  if (groupBy === "name") {
+    for (const entry of entries) push(nameGroupBucket(entry.name), entry);
+    return NAME_BUCKET_ORDER.filter((label) => buckets.has(label)).map((label) => ({
+      id: `name:${label}`,
+      label,
+      items: buckets.get(label)!,
+    }));
+  }
+
+  if (groupBy === "modified") {
+    for (const entry of entries) push(modifiedGroupBucket(entry.modifiedMs, nowMs), entry);
+    return MODIFIED_BUCKET_ORDER.filter((label) => buckets.has(label)).map((label) => ({
+      id: `modified:${label}`,
+      label,
+      items: buckets.get(label)!,
+    }));
+  }
+
+  if (groupBy === "size") {
+    for (const entry of entries) push(sizeGroupBucket(entry, folderSizeLookup), entry);
+    return SIZE_BUCKET_ORDER.filter((label) => buckets.has(label)).map((label) => ({
+      id: `size:${label}`,
+      label,
+      items: buckets.get(label)!,
+    }));
+  }
+
+  // groupBy === "kind"
+  for (const entry of entries) push(kindLabel(entry), entry);
+  const labels = Array.from(buckets.keys()).sort((a, b) => {
+    if (a === "Folder" && b !== "Folder") return -1;
+    if (b === "Folder" && a !== "Folder") return 1;
+    return a.localeCompare(b);
+  });
+  return labels.map((label) => ({
+    id: `kind:${label}`,
+    label,
+    items: buckets.get(label)!,
+  }));
 }

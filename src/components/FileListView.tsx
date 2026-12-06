@@ -5,12 +5,15 @@ import { FileSystem, type FileEntry } from "explorer-fs";
 import { FilePreview } from "file-preview";
 import { OsShell } from "os-shell";
 import {
+  displayEntryName,
   folderTitleFromPath,
   formatBytes,
   formatDate,
+  groupEntries,
   isPreviewableImage,
   kindLabel,
   pathToFileUrl,
+  type EntryGroup,
   type SortKey,
 } from "../format";
 import {
@@ -26,6 +29,7 @@ import {
   clearSelection,
   clearTagsOnPaths,
   clipboard,
+  compactView,
   compressToZip,
   confirmDelete,
   copyPathsToClipboard,
@@ -42,6 +46,7 @@ import {
   finishFileDrag,
   focusPaneSeq,
   folderSizeFor,
+  folderSizesVersion,
   gridColumnCount,
   hasPasteableFiles,
   hasTag,
@@ -75,9 +80,14 @@ import {
   openProperties,
   openQuickLook,
   openRenameDialog,
+  paneGridSize,
+  paneGroupBy,
   paneListingError,
   paneListingState,
+  paneSortDir,
+  paneSortKey,
   paneState,
+  paneViewMode,
   paneVisibleEntries,
   parseArchiveViewPath,
   pasteHere,
@@ -92,8 +102,7 @@ import {
   setGridColumnCount,
   setSearchQuery,
   setSort,
-  sortDir,
-  sortKey,
+  showFileExtensions,
   startFileDrag,
   TAG_COLORS,
   tagColorFromPath,
@@ -107,7 +116,7 @@ import {
   undoLastAction,
   unregisterDropTarget,
   updateFileDrag,
-  viewMode,
+  type GridIconSize,
   type PaneId,
 } from "../store";
 import { FileColumnsView } from "./FileColumnsView";
@@ -713,16 +722,17 @@ function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
 }
 
 function ColumnHeader(props: {
+  pane: PaneId;
   label: string;
   sortBy: SortKey;
   alignEnd?: boolean;
   class?: string;
 }) {
-  const active = () => sortKey() === props.sortBy;
+  const active = () => paneSortKey(props.pane) === props.sortBy;
   return (
     <BaseButton
       accessibilityLabel={`Sort by ${props.label}`}
-      onPress={() => setSort(props.sortBy)}
+      onPress={() => setSort(props.sortBy, props.pane)}
       class={`h-8 flex-row items-center gap-1 px-2 hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring ${
         props.alignEnd ? "justify-end" : "justify-start"
       } ${MOTION_CLASSES.hoverWash} ${props.class ?? ""}`}
@@ -730,7 +740,7 @@ function ColumnHeader(props: {
       <Text class="text-xs font-medium text-muted-foreground">{props.label}</Text>
       <If when={active()}>
         <Icon
-          name={sortDir() === "asc" ? "chevron-up" : "chevron-down"}
+          name={paneSortDir(props.pane) === "asc" ? "chevron-up" : "chevron-down"}
           size={12}
           tone="muted"
         />
@@ -741,9 +751,69 @@ function ColumnHeader(props: {
 
 let nextDropSlot = 1;
 
-interface GridRowChunk {
-  id: string;
-  items: FileEntry[];
+interface GridSizeMetrics {
+  cellWidth: number;
+  iconSize: number;
+  thumbClass: string;
+  iconBoxClass: string;
+  rowHeight: number;
+  compactRowHeight: number;
+}
+
+const GRID_SIZE_METRICS: Record<GridIconSize, GridSizeMetrics> = {
+  xl: {
+    cellWidth: 188,
+    iconSize: 84,
+    thumbClass: "h-28 w-36",
+    iconBoxClass: "h-28 w-32",
+    rowHeight: 196,
+    compactRowHeight: 184,
+  },
+  lg: {
+    cellWidth: 148,
+    iconSize: 60,
+    thumbClass: "h-20 w-28",
+    iconBoxClass: "h-20 w-24",
+    rowHeight: 164,
+    compactRowHeight: 152,
+  },
+  md: {
+    cellWidth: 116,
+    iconSize: 44,
+    thumbClass: "h-14 w-20",
+    iconBoxClass: "h-14 w-16",
+    rowHeight: 148,
+    compactRowHeight: 136,
+  },
+  sm: {
+    cellWidth: 92,
+    iconSize: 28,
+    thumbClass: "h-10 w-12",
+    iconBoxClass: "h-10 w-12",
+    rowHeight: 116,
+    compactRowHeight: 104,
+  },
+};
+
+type DetailsListRow =
+  | { kind: "group"; id: string; label: string; count: number }
+  | { kind: "entry"; id: string; entry: FileEntry };
+
+type GridListRow =
+  | { kind: "group"; id: string; label: string; count: number }
+  | { kind: "items"; id: string; items: FileEntry[] };
+
+function GroupSectionHeader(props: { label: string; count: number }) {
+  return (
+    <View
+      testID="group-section-header"
+      class="flex-row items-center gap-2 px-2 pb-1 pt-2.5"
+    >
+      <Text class="text-xs font-semibold text-primary">{props.label}</Text>
+      <Text class="text-xs text-muted-foreground tabular-nums">({props.count})</Text>
+      <View class="h-px flex-1 bg-border" />
+    </View>
+  );
 }
 
 export function FileListView(props: { pane?: PaneId }) {
@@ -751,17 +821,64 @@ export function FileListView(props: { pane?: PaneId }) {
   const state = () => paneState(pane());
   const entries = () => paneVisibleEntries(pane());
   const isActive = () => activePane() === pane();
+  const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
+  const gridViewportWidth = signal(880);
 
-  const gridChunks = computed<GridRowChunk[]>(() => {
+  effect(() => {
+    if (paneViewMode(pane()) !== "grid" || dualPaneEnabled()) return;
+    const w = gridViewportWidth();
+    const metrics = gridMetrics();
+    if (w > 0) {
+      setGridColumnCount(Math.floor((w - 24) / metrics.cellWidth));
+    }
+  });
+
+  const entryGroups = computed<EntryGroup[]>(() => {
+    const group = paneGroupBy(pane());
+    if (group === "none") return [];
     const list = entries();
+    if (group === "size") {
+      void folderSizesVersion();
+      return groupEntries(list, group, (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null);
+    }
+    return groupEntries(list, group);
+  });
+
+  const detailsRows = computed<DetailsListRow[]>(() => {
+    if (paneGroupBy(pane()) === "none") {
+      return entries().map((entry) => ({ kind: "entry", id: entry.path, entry }));
+    }
+    const rows: DetailsListRow[] = [];
+    for (const grp of entryGroups()) {
+      rows.push({ kind: "group", id: `group:${grp.id}`, label: grp.label, count: grp.items.length });
+      for (const entry of grp.items) {
+        rows.push({ kind: "entry", id: entry.path, entry });
+      }
+    }
+    return rows;
+  });
+
+  const gridRows = computed<GridListRow[]>(() => {
     const cols = gridColumnCount();
-    const rows: GridRowChunk[] = [];
-    for (let i = 0; i < list.length; i += cols) {
-      const slice = list.slice(i, i + cols);
-      rows.push({
-        id: `${cols}:${slice.map((e) => e.path).join("|")}`,
-        items: slice,
-      });
+    const sizeKey = paneGridSize(pane());
+    const pushChunks = (rows: GridListRow[], list: FileEntry[], prefix: string) => {
+      for (let i = 0; i < list.length; i += cols) {
+        const slice = list.slice(i, i + cols);
+        rows.push({
+          kind: "items",
+          id: `${prefix}:${sizeKey}:${cols}:${slice.map((e) => e.path).join("|")}`,
+          items: slice,
+        });
+      }
+    };
+    const rows: GridListRow[] = [];
+    if (paneGroupBy(pane()) === "none") {
+      pushChunks(rows, entries(), "all");
+      return rows;
+    }
+    for (const grp of entryGroups()) {
+      rows.push({ kind: "group", id: `group:${grp.id}`, label: grp.label, count: grp.items.length });
+      pushChunks(rows, grp.items, grp.id);
     }
     return rows;
   });
@@ -840,12 +957,13 @@ export function FileListView(props: { pane?: PaneId }) {
     if (seq === 0 || !isActive()) return;
     const focusPath = state().selectionFocus;
     if (!focusPath) return;
-    const idx = entries().findIndex((e) => e.path === focusPath);
-    if (idx === -1) return;
 
-    const isDetails = viewMode() === "details" || dualPaneEnabled();
+    const mode = paneViewMode(pane());
+    const isDetails = mode === "details" || dualPaneEnabled();
     if (isDetails && detailsListRef) {
-      const rowStep = 34;
+      const idx = detailsRows().findIndex((r) => r.kind === "entry" && r.entry.path === focusPath);
+      if (idx === -1) return;
+      const rowStep = compactView() ? 26 : 34;
       const top = idx * rowStep;
       const bottom = top + rowStep;
       const viewH = detailsViewportH > 0 ? detailsViewportH : 520;
@@ -854,9 +972,13 @@ export function FileListView(props: { pane?: PaneId }) {
       } else if (bottom > detailsScrollTop + viewH) {
         detailsListRef.scrollToIndex({ index: idx, viewPosition: 1, animated: false });
       }
-    } else if (!isDetails && viewMode() === "grid" && gridListRef) {
-      const rowIdx = Math.floor(idx / gridColumnCount());
-      const rowStep = 116;
+    } else if (!isDetails && mode === "grid" && gridListRef) {
+      const rowIdx = gridRows().findIndex(
+        (r) => r.kind === "items" && r.items.some((e) => e.path === focusPath),
+      );
+      if (rowIdx === -1) return;
+      const metrics = gridMetrics();
+      const rowStep = compactView() ? metrics.compactRowHeight : metrics.rowHeight;
       const top = rowIdx * rowStep;
       const bottom = top + rowStep;
       const viewH = gridViewportH > 0 ? gridViewportH : 520;
@@ -997,22 +1119,26 @@ export function FileListView(props: { pane?: PaneId }) {
                 when={entries().length === 0}
                 else={
                 <If
-                  when={viewMode() === "columns" && !dualPaneEnabled()}
+                  when={paneViewMode(pane()) === "columns" && !dualPaneEnabled()}
                   else={
                     <If
-                      when={viewMode() === "details" || dualPaneEnabled()}
+                      when={paneViewMode(pane()) === "details" || dualPaneEnabled()}
                       else={
-                        /* Grid View (responsive virtualized rows) */
+                        /* Grid View (responsive virtualized rows with icon size presets & grouping) */
                       <List
                         ref={(r) => (gridListRef = r)}
                         testID={`pane-${pane()}-grid`}
-                        each={gridChunks()}
-                        keyExtractor={(chunk) => chunk.id}
-                        estimatedItemSize={148}
+                        each={gridRows()}
+                        keyExtractor={(row) => row.id}
+                        estimatedItemSize={
+                          compactView()
+                            ? gridMetrics().compactRowHeight
+                            : gridMetrics().rowHeight
+                        }
                         onLayout={(e) => {
                           const w = e.bounds.size.width;
                           if (w > 0) {
-                            setGridColumnCount(Math.floor((w - 24) / 116));
+                            gridViewportWidth.set(w);
                           }
                         }}
                         onPress={() => {
@@ -1024,21 +1150,226 @@ export function FileListView(props: { pane?: PaneId }) {
                           if (e.size.height > 0) gridViewportH = e.size.height;
                         }}
                         class="flex-1"
-                        contentClass="p-3 gap-2"
+                        contentClass={compactView() ? "p-2 gap-1.5" : "p-3 gap-2"}
                       >
-                        {(chunk) => (
-                          <View class="w-full flex-row items-start gap-2">
-                            <Each of={chunk().items} key={(e) => e.path}>
-                              {(entry) => {
-                                const dropSlotId = `folder:${pane()}:grid:${nextDropSlot++}`;
-                                cleanup(() => unregisterDropTarget(dropSlotId));
-                                const dropHovered = () => isDropTargetHovered(dropSlotId);
-                                const dragged = () => isPathBeingDragged(entry().path);
-                                const renaming = () => isInlineRenaming(pane(), entry().path);
-                                return (
-                                <View class="flex-1 min-w-0 overflow-hidden">
+                        {(row) => (
+                          <If
+                            when={
+                              row().kind === "group"
+                                ? (row() as Extract<GridListRow, { kind: "group" }>)
+                                : undefined
+                            }
+                            else={
+                              <If
+                                when={
+                                  row().kind === "items"
+                                    ? (row() as Extract<GridListRow, { kind: "items" }>).items
+                                    : undefined
+                                }
+                              >
+                                {(items) => (
+                                  <View class="w-full flex-row items-start gap-2">
+                                    <Each of={items()} key={(e) => e.path}>
+                                      {(entry) => {
+                                        const dropSlotId = `folder:${pane()}:grid:${nextDropSlot++}`;
+                                        cleanup(() => unregisterDropTarget(dropSlotId));
+                                        const dropHovered = () => isDropTargetHovered(dropSlotId);
+                                        const dragged = () => isPathBeingDragged(entry().path);
+                                        const renaming = () => isInlineRenaming(pane(), entry().path);
+                                        return (
+                                        <View class="flex-1 min-w-0 overflow-hidden">
+                                          <ContextMenu
+                                            class="w-full min-w-0 overflow-hidden"
+                                            trigger={
+                                              <View
+                                                ref={(r) =>
+                                                  registerDropTarget({
+                                                    id: dropSlotId,
+                                                    kind: "folder",
+                                                    priority: 30,
+                                                    ref: r,
+                                                    getDestPath: () => entryDropDest(entry()),
+                                                    getLabel: () => entry().name,
+                                                  })
+                                                }
+                                                accessible={!renaming()}
+                                                focusable={!renaming()}
+                                                role="option"
+                                                tooltip={entry().name}
+                                                accessibilityLabel={entry().name}
+                                                accessibilityState={{ selected: isSelected(entry().path) }}
+                                                onPress={(e) => {
+                                                  if (!renaming()) handleItemPress(pane(), entry(), e);
+                                                }}
+                                                onMoveShouldSetResponder={(_e, g) =>
+                                                  !renaming() &&
+                                                  canDragEntries() &&
+                                                  Math.hypot(g.dx, g.dy) > 6
+                                                }
+                                                onResponderGrant={(e) => {
+                                                  beginEntryDrag(
+                                                    entry(),
+                                                    e.pageX,
+                                                    e.pageY,
+                                                    Boolean(e.modifiers.control),
+                                                  );
+                                                  return true;
+                                                }}
+                                                onResponderMove={(e) =>
+                                                  updateFileDrag(
+                                                    e.pageX,
+                                                    e.pageY,
+                                                    Boolean(e.modifiers.control),
+                                                  )
+                                                }
+                                                onResponderRelease={finishFileDrag}
+                                                onResponderTerminate={cancelFileDrag}
+                                                onResponderTerminationRequest={() => false}
+                                                class={`w-full min-w-0 overflow-hidden items-center justify-start rounded-(--radius) border focus-visible:outline-none ${
+                                                  compactView()
+                                                    ? "gap-1 px-1.5 py-1.5"
+                                                    : "gap-1.5 px-2 py-2.5"
+                                                } ${
+                                                  dropHovered()
+                                                    ? "border-primary bg-primary/15"
+                                                    : isSelected(entry().path)
+                                                      ? isFocusCursor(entry().path)
+                                                        ? "border-primary bg-accent"
+                                                        : "border-primary/40 bg-accent"
+                                                      : "border-transparent hover:bg-muted active:bg-accent"
+                                                } ${
+                                                  isCut(entry().path) || dragged() ? "opacity-45" : ""
+                                                } ${MOTION_CLASSES.hoverWash}`}
+                                              >
+                                                <If
+                                                  when={
+                                                    isPreviewableImage(entry()) &&
+                                                    !isArchiveView(entry().path) &&
+                                                    !failedThumbnails()[entry().path]
+                                                  }
+                                                  else={
+                                                    <View
+                                                      class={`${gridMetrics().iconBoxClass} items-center justify-center`}
+                                                    >
+                                                      <FileEntryIcon
+                                                        entry={entry()}
+                                                        size={gridMetrics().iconSize}
+                                                      />
+                                                    </View>
+                                                  }
+                                                >
+                                                  <View
+                                                    class={`${gridMetrics().thumbClass} items-center justify-center overflow-hidden rounded-(--radius) border border-border bg-background`}
+                                                  >
+                                                    <Image
+                                                      src={pathToFileUrl(entry().path)}
+                                                      onError={() => markThumbnailFailed(entry().path)}
+                                                      class="size-full object-contain"
+                                                    />
+                                                  </View>
+                                                </If>
+                                                <If
+                                                  when={renaming()}
+                                                  else={
+                                                    <View class="min-h-8 w-full min-w-0 overflow-hidden flex-row items-start justify-center gap-1">
+                                                      <TagDots path={entry().path} />
+                                                      <Text
+                                                        class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-xs leading-4 text-foreground"
+                                                      >
+                                                        {displayEntryName(entry(), showFileExtensions())}
+                                                      </Text>
+                                                    </View>
+                                                  }
+                                                >
+                                                  <View class="w-full min-w-0">
+                                                    <InlineRenameInput entry={entry()} variant="grid" />
+                                                  </View>
+                                                </If>
+                                              </View>
+                                            }
+                                          >
+                                            <If
+                                              when={isArchiveView(state().path)}
+                                              else={<EntryContextMenuItems pane={pane()} entry={entry} />}
+                                            >
+                                              <ArchiveEntryContextMenuItems pane={pane()} entry={entry} />
+                                            </If>
+                                          </ContextMenu>
+                                        </View>
+                                        );
+                                      }}
+                                    </Each>
+                                    <If when={items().length < gridColumnCount()}>
+                                      <Each
+                                        of={Array.from({
+                                          length: Math.max(0, gridColumnCount() - items().length),
+                                        })}
+                                        key={(_, i) => `pad-${i}`}
+                                      >
+                                        {() => <View class="flex-1 min-w-0" />}
+                                      </Each>
+                                    </If>
+                                  </View>
+                                )}
+                              </If>
+                            }
+                          >
+                            {(grp) => <GroupSectionHeader label={grp().label} count={grp().count} />}
+                          </If>
+                        )}
+                      </List>
+                    }
+                  >
+                    {/* Details View: Sortable Header + Virtualized List (with optional grouping) */}
+                    <View class="flex-1 min-w-0">
+                      <View class="flex-row items-center border-b border-border bg-card px-3">
+                        <ColumnHeader pane={pane()} label="Name" sortBy="name" class="flex-1 min-w-40" />
+                        <ColumnHeader pane={pane()} label="Date modified" sortBy="modified" class="w-32" />
+                        <If when={!dualPaneEnabled()}>
+                          <ColumnHeader pane={pane()} label="Type" sortBy="kind" class="w-24" />
+                        </If>
+                        <ColumnHeader pane={pane()} label="Size" sortBy="size" alignEnd class="w-24" />
+                      </View>
+                      <List
+                        ref={(r) => (detailsListRef = r)}
+                        testID={`pane-${pane()}-list`}
+                        each={detailsRows()}
+                        keyExtractor={(row) => row.id}
+                        estimatedItemSize={compactView() ? 26 : 34}
+                        onPress={() => {
+                          setActivePane(pane());
+                          clearSelection(pane());
+                        }}
+                        onScroll={(e) => {
+                          detailsScrollTop = e.offset.y;
+                          if (e.size.height > 0) detailsViewportH = e.size.height;
+                        }}
+                        class="flex-1"
+                        contentClass={compactView() ? "px-2 py-0.5 gap-0" : "px-2 py-1 gap-0.5"}
+                      >
+                        {(row) => (
+                          <If
+                            when={
+                              row().kind === "group"
+                                ? (row() as Extract<DetailsListRow, { kind: "group" }>)
+                                : undefined
+                            }
+                            else={
+                              <If
+                                when={
+                                  row().kind === "entry"
+                                    ? (row() as Extract<DetailsListRow, { kind: "entry" }>).entry
+                                    : undefined
+                                }
+                              >
+                                {(entry) => {
+                                  const dropSlotId = `folder:${pane()}:list:${nextDropSlot++}`;
+                                  cleanup(() => unregisterDropTarget(dropSlotId));
+                                  const dropHovered = () => isDropTargetHovered(dropSlotId);
+                                  const dragged = () => isPathBeingDragged(entry().path);
+                                  const renaming = () => isInlineRenaming(pane(), entry().path);
+                                  return (
                                   <ContextMenu
-                                    class="w-full min-w-0 overflow-hidden"
                                     trigger={
                                       <View
                                         ref={(r) =>
@@ -1054,16 +1385,13 @@ export function FileListView(props: { pane?: PaneId }) {
                                         accessible={!renaming()}
                                         focusable={!renaming()}
                                         role="option"
-                                        tooltip={entry().name}
                                         accessibilityLabel={entry().name}
                                         accessibilityState={{ selected: isSelected(entry().path) }}
                                         onPress={(e) => {
                                           if (!renaming()) handleItemPress(pane(), entry(), e);
                                         }}
                                         onMoveShouldSetResponder={(_e, g) =>
-                                          !renaming() &&
-                                          canDragEntries() &&
-                                          Math.hypot(g.dx, g.dy) > 6
+                                          !renaming() && canDragEntries() && Math.hypot(g.dx, g.dy) > 6
                                         }
                                         onResponderGrant={(e) => {
                                           beginEntryDrag(
@@ -1075,64 +1403,64 @@ export function FileListView(props: { pane?: PaneId }) {
                                           return true;
                                         }}
                                         onResponderMove={(e) =>
-                                          updateFileDrag(
-                                            e.pageX,
-                                            e.pageY,
-                                            Boolean(e.modifiers.control),
-                                          )
+                                          updateFileDrag(e.pageX, e.pageY, Boolean(e.modifiers.control))
                                         }
                                         onResponderRelease={finishFileDrag}
                                         onResponderTerminate={cancelFileDrag}
                                         onResponderTerminationRequest={() => false}
-                                        class={`w-full min-w-0 overflow-hidden items-center justify-start gap-1.5 rounded-(--radius) border px-2 py-2.5 focus-visible:outline-none ${
+                                        class={`${
+                                          compactView() ? "h-6" : "h-8"
+                                        } flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
                                           dropHovered()
                                             ? "border-primary bg-primary/15"
                                             : isSelected(entry().path)
                                               ? isFocusCursor(entry().path)
-                                                ? "border-primary bg-accent"
-                                                : "border-primary/40 bg-accent"
+                                                ? "border-primary/60 bg-accent"
+                                                : "border-transparent bg-accent"
                                               : "border-transparent hover:bg-muted active:bg-accent"
                                         } ${
                                           isCut(entry().path) || dragged() ? "opacity-45" : ""
                                         } ${MOTION_CLASSES.hoverWash}`}
                                       >
-                                        <If
-                                          when={
-                                            isPreviewableImage(entry()) &&
-                                            !isArchiveView(entry().path) &&
-                                            !failedThumbnails()[entry().path]
-                                          }
-                                          else={
-                                            <View class="h-14 w-16 items-center justify-center">
-                                              <FileEntryIcon entry={entry()} size={44} />
-                                            </View>
-                                          }
-                                        >
-                                          <View class="h-14 w-20 items-center justify-center overflow-hidden rounded-(--radius) border border-border bg-background">
-                                            <Image
-                                              src={pathToFileUrl(entry().path)}
-                                              onError={() => markThumbnailFailed(entry().path)}
-                                              class="size-full object-contain"
+                                        <View class="flex-1 min-w-40 flex-row items-center gap-2.5 pe-2">
+                                          <View class="w-4 items-center justify-center">
+                                            <FileEntryIcon
+                                              entry={entry()}
+                                              size={compactView() ? 14 : 16}
                                             />
                                           </View>
-                                        </If>
-                                        <If
-                                          when={renaming()}
-                                          else={
-                                            <View class="min-h-8 w-full min-w-0 overflow-hidden flex-row items-start justify-center gap-1">
-                                              <TagDots path={entry().path} />
-                                              <Text
-                                                class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-xs leading-4 text-foreground"
-                                              >
-                                                {entry().name}
+                                          <If
+                                            when={renaming()}
+                                            else={
+                                              <Text class="flex-1 truncate text-sm text-foreground">
+                                                {displayEntryName(entry(), showFileExtensions())}
                                               </Text>
-                                            </View>
-                                          }
-                                        >
-                                          <View class="w-full min-w-0">
-                                            <InlineRenameInput entry={entry()} variant="grid" />
-                                          </View>
+                                            }
+                                          >
+                                            <InlineRenameInput entry={entry()} variant="list" />
+                                          </If>
+                                          <TagDots path={entry().path} />
+                                        </View>
+                                        <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">
+                                          {formatDate(entry().modifiedMs)}
+                                        </Text>
+                                        <If when={!dualPaneEnabled()}>
+                                          <Text class="w-24 truncate px-2 text-xs text-muted-foreground">
+                                            {kindLabel(entry())}
+                                          </Text>
                                         </If>
+                                        <Text class="w-24 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
+                                          {entry().isDir
+                                            ? (() => {
+                                                const cached = folderSizeFor(
+                                                  entry().path,
+                                                  entry().modifiedMs,
+                                                );
+                                                if (cached) return formatBytes(cached.bytes);
+                                                return isFolderSizeCalculating(entry().path) ? "…" : "—";
+                                              })()
+                                            : formatBytes(entry().size)}
+                                        </Text>
                                       </View>
                                     }
                                   >
@@ -1143,158 +1471,14 @@ export function FileListView(props: { pane?: PaneId }) {
                                       <ArchiveEntryContextMenuItems pane={pane()} entry={entry} />
                                     </If>
                                   </ContextMenu>
-                                </View>
-                                );
-                              }}
-                            </Each>
-                            <If when={chunk().items.length < gridColumnCount()}>
-                              <Each
-                                of={Array.from({
-                                  length: Math.max(0, gridColumnCount() - chunk().items.length),
-                                })}
-                                key={(_, i) => `pad-${i}`}
-                              >
-                                {() => <View class="flex-1 min-w-0" />}
-                              </Each>
-                            </If>
-                          </View>
-                        )}
-                      </List>
-                    }
-                  >
-                    {/* Details View: Sortable Header + Virtualized List */}
-                    <View class="flex-1 min-w-0">
-                      <View class="flex-row items-center border-b border-border bg-card px-3">
-                        <ColumnHeader label="Name" sortBy="name" class="flex-1 min-w-40" />
-                        <ColumnHeader label="Date modified" sortBy="modified" class="w-32" />
-                        <If when={!dualPaneEnabled()}>
-                          <ColumnHeader label="Type" sortBy="kind" class="w-24" />
-                        </If>
-                        <ColumnHeader label="Size" sortBy="size" alignEnd class="w-24" />
-                      </View>
-                      <List
-                        ref={(r) => (detailsListRef = r)}
-                        testID={`pane-${pane()}-list`}
-                        each={entries()}
-                        keyExtractor={(entry) => entry.path}
-                        estimatedItemSize={34}
-                        onPress={() => {
-                          setActivePane(pane());
-                          clearSelection(pane());
-                        }}
-                        onScroll={(e) => {
-                          detailsScrollTop = e.offset.y;
-                          if (e.size.height > 0) detailsViewportH = e.size.height;
-                        }}
-                        class="flex-1"
-                        contentClass="px-2 py-1 gap-0.5"
-                      >
-                        {(entry) => {
-                          const dropSlotId = `folder:${pane()}:list:${nextDropSlot++}`;
-                          cleanup(() => unregisterDropTarget(dropSlotId));
-                          const dropHovered = () => isDropTargetHovered(dropSlotId);
-                          const dragged = () => isPathBeingDragged(entry().path);
-                          const renaming = () => isInlineRenaming(pane(), entry().path);
-                          return (
-                          <ContextMenu
-                            trigger={
-                              <View
-                                ref={(r) =>
-                                  registerDropTarget({
-                                    id: dropSlotId,
-                                    kind: "folder",
-                                    priority: 30,
-                                    ref: r,
-                                    getDestPath: () => entryDropDest(entry()),
-                                    getLabel: () => entry().name,
-                                  })
-                                }
-                                accessible={!renaming()}
-                                focusable={!renaming()}
-                                role="option"
-                                accessibilityLabel={entry().name}
-                                accessibilityState={{ selected: isSelected(entry().path) }}
-                                onPress={(e) => {
-                                  if (!renaming()) handleItemPress(pane(), entry(), e);
-                                }}
-                                onMoveShouldSetResponder={(_e, g) =>
-                                  !renaming() && canDragEntries() && Math.hypot(g.dx, g.dy) > 6
-                                }
-                                onResponderGrant={(e) => {
-                                  beginEntryDrag(
-                                    entry(),
-                                    e.pageX,
-                                    e.pageY,
-                                    Boolean(e.modifiers.control),
                                   );
-                                  return true;
                                 }}
-                                onResponderMove={(e) =>
-                                  updateFileDrag(e.pageX, e.pageY, Boolean(e.modifiers.control))
-                                }
-                                onResponderRelease={finishFileDrag}
-                                onResponderTerminate={cancelFileDrag}
-                                onResponderTerminationRequest={() => false}
-                                class={`h-8 flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
-                                  dropHovered()
-                                    ? "border-primary bg-primary/15"
-                                    : isSelected(entry().path)
-                                      ? isFocusCursor(entry().path)
-                                        ? "border-primary/60 bg-accent"
-                                        : "border-transparent bg-accent"
-                                      : "border-transparent hover:bg-muted active:bg-accent"
-                                } ${
-                                  isCut(entry().path) || dragged() ? "opacity-45" : ""
-                                } ${MOTION_CLASSES.hoverWash}`}
-                              >
-                                <View class="flex-1 min-w-40 flex-row items-center gap-2.5 pe-2">
-                                  <View class="w-4 items-center justify-center">
-                                    <FileEntryIcon entry={entry()} size={16} />
-                                  </View>
-                                  <If
-                                    when={renaming()}
-                                    else={
-                                      <Text class="flex-1 truncate text-sm text-foreground">
-                                        {entry().name}
-                                      </Text>
-                                    }
-                                  >
-                                    <InlineRenameInput entry={entry()} variant="list" />
-                                  </If>
-                                  <TagDots path={entry().path} />
-                                </View>
-                                <Text class="w-32 truncate px-2 text-xs text-muted-foreground tabular-nums">
-                                  {formatDate(entry().modifiedMs)}
-                                </Text>
-                                <If when={!dualPaneEnabled()}>
-                                  <Text class="w-24 truncate px-2 text-xs text-muted-foreground">
-                                    {kindLabel(entry())}
-                                  </Text>
-                                </If>
-                                <Text class="w-24 truncate px-2 text-right text-xs text-muted-foreground tabular-nums">
-                                  {entry().isDir
-                                    ? (() => {
-                                        const cached = folderSizeFor(
-                                          entry().path,
-                                          entry().modifiedMs,
-                                        );
-                                        if (cached) return formatBytes(cached.bytes);
-                                        return isFolderSizeCalculating(entry().path) ? "…" : "—";
-                                      })()
-                                    : formatBytes(entry().size)}
-                                </Text>
-                              </View>
+                              </If>
                             }
                           >
-                            <If
-                              when={isArchiveView(state().path)}
-                              else={<EntryContextMenuItems pane={pane()} entry={entry} />}
-                            >
-                              <ArchiveEntryContextMenuItems pane={pane()} entry={entry} />
-                            </If>
-                          </ContextMenu>
-                          );
-                        }}
+                            {(grp) => <GroupSectionHeader label={grp().label} count={grp().count} />}
+                          </If>
+                        )}
                       </List>
                     </View>
                   </If>

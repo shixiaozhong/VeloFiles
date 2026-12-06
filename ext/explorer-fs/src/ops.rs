@@ -61,6 +61,9 @@ pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
         let name = item.file_name().to_string_lossy().into_owned();
         let meta = item.metadata().ok();
         let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        if is_protected_system_entry(meta.as_ref()) {
+            continue;
+        }
         let is_hidden = is_entry_hidden(&name, meta.as_ref());
 
         if !show_hidden && is_hidden {
@@ -620,6 +623,24 @@ fn validate_entry_name(name: &str) -> Result<(), String> {
         return Err("Name cannot contain path separators.".to_owned());
     }
     Ok(())
+}
+
+/// Matches Windows Explorer's "Hide protected operating system files":
+/// entries marked with both `FILE_ATTRIBUTE_HIDDEN` (0x2) and `FILE_ATTRIBUTE_SYSTEM` (0x4),
+/// such as `desktop.ini`, `Thumbs.db`, `$RECYCLE.BIN`, and `System Volume Information`.
+fn is_protected_system_entry(meta: Option<&fs::Metadata>) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+        const SUPER_HIDDEN: u32 = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+        if let Some(m) = meta {
+            return (m.file_attributes() & SUPER_HIDDEN) == SUPER_HIDDEN;
+        }
+    }
+    let _ = meta;
+    false
 }
 
 fn is_entry_hidden(name: &str, meta: Option<&fs::Metadata>) -> bool {

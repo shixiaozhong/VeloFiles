@@ -6,7 +6,7 @@ A fast, lightweight native Windows desktop file explorer built with **Native She
 
 - **Arke-Inspired Tabbed Shell**
   - Custom integrated TitleBar tabs with pinning, duplication, **startup session restore** (toggleable in Settings), **`Ctrl+Shift+T`** closed-tab reopening, and a Home overview page
-  - Details table, Thumbnail Grid, Miller Columns, and side-by-side **Dual Pane** (`Alt+Shift+P`)
+  - Windows 11-style Command Bar **`Sort ▾`** (with **`Group by`**: None / Name / Date modified / Type / Size) and **`View ▾`** (**Extra large / Large / Medium / Small icons**, Details, Miller Columns, **Compact view**, and **Show** submenu for File name extensions, Hidden items, Details pane), plus side-by-side **Dual Pane** (`Alt+Shift+P`) and **per-folder remembered layout, icon size, sort & grouping**
   - **Address Bar live path autocomplete** (`Ctrl+L`) with `Tab` longest-common-prefix / folder completion and keyboard dropdown navigation
   - **In-App Recycle Bin (`trash://`)** from Sidebar or Quick Launcher to filter, sort, inspect original paths & deletion times, restore, permanently delete, or empty Recycle Bin
   - **Details view folder size calculation** (on-demand per-folder or all-folders scan + optional **Auto-calculate folder sizes** setting) with LRU caching, size-aware sorting, and StatusBar selection totals
