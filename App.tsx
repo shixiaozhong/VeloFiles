@@ -221,8 +221,12 @@ function App() {
   keymap.bind(
     {
       "mod+l": () => {
-        setEditingPath(true);
-        setTimeout(() => pathInput?.focus(), 0);
+        if (editingPath()) {
+          pathInput?.focus();
+          pathInput?.setSelection(0, 99999);
+        } else {
+          setEditingPath(true);
+        }
       },
       "mod+f": () => searchInput?.focus(),
     },

@@ -1214,10 +1214,9 @@ test("autocompletes folder paths in AddressBar with Tab, arrow keys, and Enter",
     FileSystem.createFile(b1, "marker-beta.txt");
     expect(a1.length).toBeGreaterThan(0);
 
-    // 1. Type partial folder name, expand LCP with Tab, pick second match with arrows, press Enter
-    await app.keyboard.press("mod+l");
+    // 1. Click AddressBar to edit -> entire path is auto-selected so a single Backspace clears it
+    await app.press("label:Edit path");
     await app.waitFor("id:path-input");
-    await app.keyboard.press("mod+a");
     await app.keyboard.press("backspace");
     await app.type("id:path-input", `${root}\\alp`);
 
@@ -1234,10 +1233,9 @@ test("autocompletes folder paths in AddressBar with Tab, arrow keys, and Enter",
 
     await app.waitFor("label:marker-two.txt");
 
-    // 2. Type unique prefix, press Tab to complete path + trailing backslash, press Enter
+    // 2. Ctrl+L also auto-selects the whole path so Backspace + typing replaces it directly
     await app.keyboard.press("mod+l");
     await app.waitFor("id:path-input");
-    await app.keyboard.press("mod+a");
     await app.keyboard.press("backspace");
     await app.type("id:path-input", `${root}\\bet`);
 

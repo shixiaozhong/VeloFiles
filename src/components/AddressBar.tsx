@@ -54,6 +54,7 @@ function PathAutocompleteKeys(props: {
   onStep: (delta: -1 | 1) => void;
   onTab: () => void;
   onEscape: () => void;
+  onSelectAll: () => void;
 }) {
   keymap.bind(
     {
@@ -66,6 +67,7 @@ function PathAutocompleteKeys(props: {
     {
       tab: () => props.onTab(),
       escape: () => props.onEscape(),
+      "mod+l": () => props.onSelectAll(),
     },
     { when: "always", forFocus: true, overFocused: true },
   );
@@ -87,6 +89,9 @@ export function AddressBar(props: {
   let cachedEntries: FileEntry[] = [];
   let fetchSeq = 0;
   let blurTimer: ReturnType<typeof setTimeout> | null = null;
+  let selectTimers: ReturnType<typeof setTimeout>[] = [];
+  let didSelectInitial = false;
+  let userEdited = false;
 
   const clearBlurTimer = () => {
     if (blurTimer !== null) {
@@ -95,8 +100,36 @@ export function AddressBar(props: {
     }
   };
 
+  const clearSelectionTimers = () => {
+    for (const id of selectTimers) clearTimeout(id);
+    selectTimers = [];
+  };
+
+  const selectAllPathText = () => {
+    if (!pathInput || !editingPath()) return;
+    const len = pathDraft().length;
+    pathInput.focus();
+    if (len > 0) {
+      pathInput.setSelection(0, len);
+    }
+  };
+
+  const scheduleInitialSelectAll = () => {
+    clearSelectionTimers();
+    for (const delay of [0, 32]) {
+      const id = setTimeout(() => {
+        selectTimers = selectTimers.filter((t) => t !== id);
+        if (!userEdited && editingPath()) {
+          selectAllPathText();
+        }
+      }, delay);
+      selectTimers.push(id);
+    }
+  };
+
   cleanup(() => {
     clearBlurTimer();
+    clearSelectionTimers();
   });
 
   effect(() => {
@@ -109,6 +142,9 @@ export function AddressBar(props: {
   effect(() => {
     const isEditing = editingPath();
     clearBlurTimer();
+    clearSelectionTimers();
+    didSelectInitial = false;
+    userEdited = false;
     if (!isEditing) {
       fetchSeq += 1;
       cachedDirKey = "";
@@ -177,7 +213,6 @@ export function AddressBar(props: {
     const cur = currentPath();
     pathDraft.set(isVirtualView(cur) ? "" : (parseArchiveViewPath(cur)?.archivePath ?? cur));
     setEditingPath(true);
-    setTimeout(() => pathInput?.focus(), 0);
   };
 
   const cancelPathEdit = () => {
@@ -370,11 +405,25 @@ export function AddressBar(props: {
               ref={(r) => {
                 pathInput = r;
                 props.onPathInputRef?.(r);
+                scheduleInitialSelectAll();
               }}
               value={pathDraft()}
-              onChange={pathDraft.set}
+              onChange={(v) => {
+                userEdited = true;
+                clearSelectionTimers();
+                pathDraft.set(v);
+              }}
+              onFocus={() => {
+                clearBlurTimer();
+                if (!didSelectInitial && !userEdited) {
+                  didSelectInitial = true;
+                  scheduleInitialSelectAll();
+                }
+              }}
               onSubmit={commitPathEdit}
               onBlur={handlePathBlur}
+              autoFocus
+              selectTextOnFocus
               placeholder="Enter folder path…"
               accessibilityLabel="Folder path"
               returnKeyType="done"
@@ -385,6 +434,7 @@ export function AddressBar(props: {
               onStep={stepSuggestion}
               onTab={applyTabCompletion}
               onEscape={cancelPathEdit}
+              onSelectAll={selectAllPathText}
             />
           </If>
         </View>

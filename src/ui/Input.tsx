@@ -12,6 +12,7 @@ export function Input(props: {
   accessibilityLabel?: string;
   invalid?: boolean;
   autoFocus?: boolean;
+  selectTextOnFocus?: boolean;
   multiline?: boolean;
   submitBehavior?: "submit" | "blurAndSubmit" | "newline";
   scrollbar?: boolean;
@@ -32,6 +33,7 @@ export function Input(props: {
       accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
       accessibilityState={props.invalid ? { invalid: true } : undefined}
       autoFocus={props.autoFocus}
+      selectTextOnFocus={props.selectTextOnFocus}
       multiline={props.multiline}
       submitBehavior={props.submitBehavior}
       scrollbar={props.scrollbar}
