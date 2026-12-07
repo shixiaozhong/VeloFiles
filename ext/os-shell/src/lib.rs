@@ -41,29 +41,94 @@ impl OsShell {
         drives::list_drives()
     }
 
+    /// Asynchronously lists mounted drives / root volumes on a background worker thread
+    /// so sleeping disks or slow network shares never stall the UI thread.
+    pub async fn drives_async() -> Vec<DriveInfo> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(drives::list_drives)
+                .await
+                .unwrap_or_else(|_| drives::list_drives())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            drives::list_drives()
+        }
+    }
+
     /// Moves all files and folders in `paths` to the system Recycle Bin / Trash, returning the count moved.
     pub fn trash_entries(paths: Vec<String>) -> Result<u32, String> {
         trash::trash_entries(paths)
     }
 
+    /// Asynchronously moves all files and folders in `paths` to the system Recycle Bin / Trash off the UI thread.
+    pub async fn trash_entries_async(paths: Vec<String>) -> Result<u32, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || trash::trash_entries(paths))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            trash::trash_entries(paths)
+        }
+    }
+
     /// Lists all items currently in the user's system Recycle Bin / Trash (newest first).
     pub async fn list_trash() -> Result<Vec<TrashItem>, String> {
-        trash::list_trash()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(trash::list_trash)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            trash::list_trash()
+        }
     }
 
     /// Restores the Recycle Bin / Trash items identified by `ids` back to their original locations.
     pub async fn restore_trash_items(ids: Vec<String>) -> Result<u32, String> {
-        trash::restore_trash_items(ids)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || trash::restore_trash_items(ids))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            trash::restore_trash_items(ids)
+        }
     }
 
     /// Permanently deletes the Recycle Bin / Trash items identified by `ids`.
     pub async fn delete_trash_items(ids: Vec<String>) -> Result<u32, String> {
-        trash::delete_trash_items(ids)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || trash::delete_trash_items(ids))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            trash::delete_trash_items(ids)
+        }
     }
 
     /// Empties the entire system Recycle Bin / Trash without confirmation UI.
     pub async fn empty_trash() -> Result<(), String> {
-        trash::empty_trash()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(trash::empty_trash)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            trash::empty_trash()
+        }
     }
 
     /// Returns a `data:image/png;base64,...` URI for the OS native shell icon of a file or folder.
@@ -177,7 +242,16 @@ impl OsShell {
 
     /// Reads pinned filesystem folders from Windows File Explorer's Quick Access namespace.
     pub async fn windows_quick_access() -> Result<Vec<PinnedFolder>, String> {
-        quick_access::read_windows_quick_access()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(quick_access::read_windows_quick_access)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            quick_access::read_windows_quick_access()
+        }
     }
 
     /// Returns the last-modified timestamp (ms) of Windows Quick Access's Jump List file

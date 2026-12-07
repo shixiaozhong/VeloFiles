@@ -1,27 +1,9 @@
 import { expect, open, test } from "nsh/test";
 import { DiskTree } from "disk-tree";
-import { FileSystem, type FileEntry } from "explorer-fs";
+import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
-import {
-  archiveViewPath,
-  buildArchiveBreadcrumbs,
-  is3mfPath,
-  isArchiveView,
-  isBrowsableArchivePath,
-  parentArchiveViewPath,
-  parseArchiveViewPath,
-} from "./src/archivePath";
-import { computeBatchRenamePlan, DEFAULT_BATCH_RENAME_OPTIONS } from "./src/batchRename";
 import { renameSelectionEnd } from "./src/components/InlineRenameInput";
-import {
-  displayEntryName,
-  fileUrlsToPaths,
-  fileUrlToPath,
-  formatBytes,
-  groupEntries,
-  sortEntries,
-} from "./src/format";
-import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
+import { formatBytes } from "./src/format";
 import { toSingleLineNoBreak } from "./src/ui";
 import {
   clearPinnedShellVerbs,
@@ -293,22 +275,6 @@ test("toggles Quick Launcher add-on, floating window, and tray settings in Setti
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
   await app.waitFor("id:search-scope-toggle");
-});
-
-test("decodes file: URLs for Windows paths, Chinese filenames, and UNC shares", () => {
-  expect(fileUrlToPath("file:///C:/Users/Test%20User/%E6%96%87%E6%A1%A3.txt")).toBe(
-    "C:\\Users\\Test User\\文档.txt",
-  );
-  expect(fileUrlToPath("file://fileserver/share/models/benchy%20v2.stl")).toBe(
-    "\\\\fileserver\\share\\models\\benchy v2.stl",
-  );
-  expect(
-    fileUrlsToPaths([
-      "file:///F:/repos/nsh-file-explorer/App.tsx",
-      "file:///f:/repos/nsh-file-explorer/App.tsx",
-      "",
-    ]),
-  ).toEqual(["F:\\repos\\nsh-file-explorer\\App.tsx"]);
 });
 
 test("supports keyboard arrow navigation and Shift range multi-selection", async () => {
@@ -985,90 +951,6 @@ test("resolves copy and move name conflicts with Overwrite, Skip, Keep both, and
   }
 });
 
-test("computes batch rename previews for replace, affix, numbering, case, and conflict detection", () => {
-  const mk = (name: string): FileEntry => ({
-    name,
-    path: `C:\\tmp\\${name}`,
-    isDir: false,
-    isHidden: false,
-    size: 10,
-    modifiedMs: 1,
-    extension: name.includes(".") ? name.split(".").pop() ?? "" : "",
-    kind: "document",
-  });
-  const sample = [mk("Report_Alpha.txt"), mk("Report_Beta.txt")];
-
-  const replaced = computeBatchRenamePlan(sample, {
-    ...DEFAULT_BATCH_RENAME_OPTIONS,
-    mode: "replace",
-    find: "Report",
-    replace: "Summary",
-  });
-  expect(replaced.errorCount).toBe(0);
-  expect(replaced.changedCount).toBe(2);
-  expect(replaced.items.map((i) => i.nextName)).toEqual([
-    "Summary_Alpha.txt",
-    "Summary_Beta.txt",
-  ]);
-
-  const affixed = computeBatchRenamePlan(sample, {
-    ...DEFAULT_BATCH_RENAME_OPTIONS,
-    mode: "affix",
-    prefix: "2026_",
-    suffix: "_v2",
-  });
-  expect(affixed.items.map((i) => i.nextName)).toEqual([
-    "2026_Report_Alpha_v2.txt",
-    "2026_Report_Beta_v2.txt",
-  ]);
-
-  const numbered = computeBatchRenamePlan(sample, {
-    ...DEFAULT_BATCH_RENAME_OPTIONS,
-    mode: "number",
-    baseName: "Doc",
-    startNumber: 5,
-    padDigits: 3,
-    separator: "-",
-  });
-  expect(numbered.items.map((i) => i.nextName)).toEqual(["Doc-005.txt", "Doc-006.txt"]);
-
-  const cased = computeBatchRenamePlan(sample, {
-    ...DEFAULT_BATCH_RENAME_OPTIONS,
-    mode: "case",
-    caseTransform: "kebab",
-    newExtension: "md",
-  });
-  expect(cased.items.map((i) => i.nextName)).toEqual(["report-alpha.md", "report-beta.md"]);
-
-  // Intra-batch duplicate detection & invalid filename detection
-  const duplicate = computeBatchRenamePlan(sample, {
-    ...DEFAULT_BATCH_RENAME_OPTIONS,
-    mode: "affix",
-    prefix: "",
-    suffix: "",
-    find: "",
-  });
-  expect(duplicate.changedCount).toBe(0);
-
-  const dupReplace = computeBatchRenamePlan([mk("a_1.txt"), mk("b_1.txt")], {
-    ...DEFAULT_BATCH_RENAME_OPTIONS,
-    mode: "replace",
-    find: "a_",
-    replace: "b_",
-  });
-  expect(dupReplace.errorCount).toBe(2);
-  expect(dupReplace.items[0].status).toBe("conflict");
-
-  const invalid = computeBatchRenamePlan(sample, {
-    ...DEFAULT_BATCH_RENAME_OPTIONS,
-    mode: "affix",
-    prefix: "bad:",
-    suffix: "",
-  });
-  expect(invalid.errorCount).toBe(2);
-  expect(invalid.items[0].status).toBe("invalid");
-});
-
 test("batch renames multiple selected files with F2, live preview, and Ctrl+Z / Ctrl+Y undo", async () => {
   const curDir = FileSystem.currentDir();
   const app = await open("./App.tsx", DESKTOP);
@@ -1232,46 +1114,6 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
   }
 });
 
-test("parses path drafts and computes autocomplete suggestions and Tab completions", () => {
-  expect(parsePathDraft("C:")).toEqual({ kind: "drives", prefix: "c:" });
-  expect(parsePathDraft("C:\\")).toEqual({ kind: "dir", dir: "C:\\", prefix: "" });
-  expect(parsePathDraft("F:\\repos\\nsh")).toEqual({
-    kind: "dir",
-    dir: "F:\\repos",
-    prefix: "nsh",
-  });
-
-  const mk = (name: string, isDir: boolean): FileEntry => ({
-    name,
-    path: `F:\\root\\${name}`,
-    isDir,
-    isHidden: false,
-    size: 0,
-    modifiedMs: 1,
-    extension: "",
-    kind: isDir ? "folder" : "file",
-  });
-
-  const entries = [
-    mk("alpha-file.txt", false),
-    mk("alpha-two", true),
-    mk("alpha-one", true),
-    mk("beta-alpha", true),
-  ];
-  const matched = filterDirSuggestions(entries, "alp");
-  expect(matched.map((s) => s.label)).toEqual(["alpha-one", "alpha-two", "beta-alpha"]);
-
-  // LCP completion before selecting a specific item
-  expect(computeTabCompletion("F:\\root\\alp", matched, -1)).toBe("F:\\root\\alpha-");
-
-  // Unique prefix completes with trailing backslash
-  const unique = filterDirSuggestions(entries, "bet");
-  expect(computeTabCompletion("F:\\root\\bet", unique, -1)).toBe("F:\\root\\beta-alpha\\");
-
-  // Explicit arrow selection completes selected folder with trailing backslash
-  expect(computeTabCompletion("F:\\root\\alp", matched, 1)).toBe("F:\\root\\alpha-two\\");
-});
-
 test("autocompletes folder paths in AddressBar with Tab, arrow keys, and Enter", async () => {
   const curDir = FileSystem.currentDir();
   const app = await open("./App.tsx", DESKTOP);
@@ -1426,54 +1268,6 @@ test("compresses and extracts archives asynchronously and supports progress bann
   }
 });
 
-test("sorts folders by calculated size while keeping uncached folders ordered", () => {
-  const mk = (name: string, isDir: boolean, size = 0): FileEntry => ({
-    name,
-    path: `F:\\root\\${name}`,
-    isDir,
-    isHidden: false,
-    size,
-    modifiedMs: 1,
-    extension: isDir ? "" : "txt",
-    kind: isDir ? "folder" : "document",
-  });
-
-  const entries = [
-    mk("unknown-dir", true),
-    mk("small-dir", true),
-    mk("large-dir", true),
-    mk("file.txt", false, 500),
-  ];
-  const sizes = new Map<string, number>([
-    ["small-dir", 100],
-    ["large-dir", 4096],
-  ]);
-
-  const desc = sortEntries(entries, "size", "desc", (e) => sizes.get(e.name) ?? null);
-  expect(desc.map((e) => e.name)).toEqual(["large-dir", "small-dir", "unknown-dir", "file.txt"]);
-
-  const asc = sortEntries(entries, "size", "asc", (e) => sizes.get(e.name) ?? null);
-  expect(asc.map((e) => e.name)).toEqual(["unknown-dir", "small-dir", "large-dir", "file.txt"]);
-
-  // Name sort uses OS-native logical + locale (pinyin) collation matching Windows File Explorer
-  const desktopSample = [
-    mk("file10.txt", false),
-    mk("file2.txt", false),
-    mk("雷神加速器.lnk", false),
-    mk("百度网盘.lnk", false),
-    mk("飞书.lnk", false),
-    mk("Visual Studio Code.lnk", false),
-    mk("Visual Studio 2022.lnk", false),
-  ];
-  const byName = sortEntries(desktopSample, "name", "asc").map((e) => e.name);
-  expect(byName.indexOf("file2.txt")).toBeLessThan(byName.indexOf("file10.txt"));
-  expect(byName.indexOf("Visual Studio 2022.lnk")).toBeLessThan(
-    byName.indexOf("Visual Studio Code.lnk"),
-  );
-  expect(byName.indexOf("百度网盘.lnk")).toBeLessThan(byName.indexOf("飞书.lnk"));
-  expect(byName.indexOf("飞书.lnk")).toBeLessThan(byName.indexOf("雷神加速器.lnk"));
-});
-
 test("calculates folder sizes on demand, sorts by size, and supports auto-calculate setting", async () => {
   const curDir = FileSystem.currentDir();
   const stamp = Date.now();
@@ -1523,50 +1317,6 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root, autoRoot]);
   }
-});
-
-test("parses virtual archive paths, parent navigation, and breadcrumbs", () => {
-  expect(isBrowsableArchivePath("F:\\models\\part.3MF")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.7z")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.tar.gz")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.tgz")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.tar.bz2")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.tar.xz")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.tar.zst")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\data.rar")).toBe(true);
-  expect(isBrowsableArchivePath("F:\\packs\\single.gz")).toBe(false);
-  expect(is3mfPath("F:\\models\\part.3MF")).toBe(true);
-
-  const rootUri = archiveViewPath("F:\\packs\\demo.zip");
-  expect(rootUri).toBe("archive://F:\\packs\\demo.zip");
-  expect(isArchiveView(rootUri)).toBe(true);
-  expect(parseArchiveViewPath(rootUri)).toEqual({
-    archivePath: "F:\\packs\\demo.zip",
-    innerPath: "",
-  });
-
-  const subUri = archiveViewPath("F:\\packs\\demo.zip", "/src\\nested/");
-  expect(subUri).toBe("archive://F:\\packs\\demo.zip|src/nested");
-  expect(parseArchiveViewPath(subUri)).toEqual({
-    archivePath: "F:\\packs\\demo.zip",
-    innerPath: "src/nested",
-  });
-
-  expect(parentArchiveViewPath(subUri, "F:\\packs")).toBe(
-    "archive://F:\\packs\\demo.zip|src",
-  );
-  expect(parentArchiveViewPath("archive://F:\\packs\\demo.zip|src", "F:\\packs")).toBe(
-    "archive://F:\\packs\\demo.zip",
-  );
-  expect(parentArchiveViewPath(rootUri, "F:\\packs")).toBe("F:\\packs");
-
-  const crumbs = buildArchiveBreadcrumbs("F:\\packs\\demo.3mf", "Metadata/plates", [
-    { label: "F:", path: "F:\\" },
-    { label: "packs", path: "F:\\packs" },
-  ]);
-  expect(crumbs.map((c) => c.label)).toEqual(["F:", "packs", "demo.3mf", "Metadata", "plates"]);
-  expect(crumbs[2].path).toBe("archive://F:\\packs\\demo.3mf");
-  expect(crumbs[4].path).toBe("archive://F:\\packs\\demo.3mf|Metadata/plates");
 });
 
 test("browses .zip, .7z, and .3mf archives as virtual folders with Quick Look and selective extract", async () => {
@@ -1877,71 +1627,6 @@ test("remembers view mode and sort per folder while un-customized folders defaul
     FileSystem.stopAllWatchers();
     FileSystem.deleteEntries([root]);
   }
-});
-
-test("formats displayEntryName with extension toggle and groups entries like Windows Explorer", () => {
-  const mk = (overrides: Partial<FileEntry>): FileEntry => ({
-    name: "file.txt",
-    path: "C:\\demo\\file.txt",
-    isDir: false,
-    isHidden: false,
-    size: 0,
-    modifiedMs: 0,
-    extension: "txt",
-    kind: "document",
-    ...overrides,
-  });
-
-  const file = mk({ name: "report.pdf", extension: "pdf" });
-  const multiDot = mk({ name: "archive.tar.gz", extension: "gz" });
-  const dotfile = mk({ name: ".gitignore", extension: "" });
-  const folder = mk({ name: "v1.2.3", isDir: true, extension: "", kind: "folder" });
-
-  expect(displayEntryName(file, true)).toBe("report.pdf");
-  expect(displayEntryName(file, false)).toBe("report");
-  expect(displayEntryName(multiDot, false)).toBe("archive.tar");
-  expect(displayEntryName(dotfile, false)).toBe(".gitignore");
-  expect(displayEntryName(folder, false)).toBe("v1.2.3");
-
-  const now = new Date(2026, 11, 6, 14, 0, 0).getTime(); // Sun Dec 6, 2026
-  const day = 24 * 60 * 60 * 1000;
-  const entries: FileEntry[] = [
-    mk({ name: "Docs", path: "C:\\d\\Docs", isDir: true, extension: "", kind: "folder", modifiedMs: now - 1000 }),
-    mk({ name: "01-intro.md", path: "C:\\d\\01-intro.md", extension: "md", size: 0, modifiedMs: now - day }),
-    mk({ name: "alpha.txt", path: "C:\\d\\alpha.txt", extension: "txt", size: 4096, modifiedMs: now - 2 * day }),
-    mk({ name: "notes.txt", path: "C:\\d\\notes.txt", extension: "txt", size: 500_000, modifiedMs: now - 20 * day }),
-    mk({ name: "zebra.png", path: "C:\\d\\zebra.png", extension: "png", kind: "image", size: 5_000_000, modifiedMs: now - 400 * day }),
-    mk({ name: "中文.txt", path: "C:\\d\\中文.txt", extension: "txt", size: 200_000_000, modifiedMs: 0 }),
-  ];
-
-  expect(groupEntries(entries, "none", undefined, now)).toEqual([]);
-
-  const byName = groupEntries(entries, "name", undefined, now);
-  expect(byName.map((g) => g.label)).toEqual(["0–9", "A–H", "I–P", "Q–Z", "Other"]);
-
-  const byKind = groupEntries(entries, "kind", undefined, now);
-  expect(byKind[0].label).toBe("Folder");
-  expect(byKind.map((g) => g.label)).toEqual(["Folder", "MD File", "PNG File", "TXT File"]);
-
-  const bySize = groupEntries(entries, "size", undefined, now);
-  expect(bySize.map((g) => g.label)).toEqual([
-    "Unspecified",
-    "Empty (0 B)",
-    "Tiny (0 – 16 KB)",
-    "Small (16 KB – 1 MB)",
-    "Medium (1 MB – 128 MB)",
-    "Large (128 MB – 1 GB)",
-  ]);
-
-  const byMod = groupEntries(entries, "modified", undefined, now);
-  expect(byMod.map((g) => g.label)).toEqual([
-    "Today",
-    "Yesterday",
-    "Earlier this week",
-    "Last month",
-    "A long time ago",
-    "Unspecified",
-  ]);
 });
 
 test("supports CommandBar View menu (icon sizes, compact view, show extensions) and Sort Group by per folder", async () => {

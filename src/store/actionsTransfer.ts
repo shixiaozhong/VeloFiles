@@ -1,0 +1,995 @@
+// Async file transfers, archive compress/extract jobs, OS shell commands, and deletion workflows.
+import { batch, Clipboard } from "nsh";
+import { AlertDialog } from "nsh/base";
+import {
+  FileSystem,
+  type ArchiveFormat,
+  type ConflictPolicy,
+  type FileEntry,
+  type TransferKind,
+  type TransferPair,
+  type TransferPlanItem,
+} from "explorer-fs";
+import { FilePreview } from "file-preview";
+import { OsShell } from "os-shell";
+import {
+  archiveViewPath,
+  isArchiveView,
+  isBrowsableArchivePath,
+  parseArchiveViewPath,
+} from "../archivePath";
+import { fileUrlsToPaths, folderTitleFromPath } from "../format";
+import { t } from "../i18n";
+import { calculateFolderSizes, invalidateFolderSizesForDir } from "./folderSizes";
+import { isFavorite, toggleFavorite } from "./prefs";
+import {
+  activePane,
+  bumpRefreshTickAllWindows,
+  bumpTrashVersion,
+  clearAllDiskTreeSessions,
+  currentTabsStore,
+  dualPaneEnabled,
+  isNonDirectoryPath,
+  isVirtualView,
+  navigate,
+  navigateAndSelect,
+  openNewTab,
+  paneState,
+  paneVisibleEntries,
+  primarySelectedEntry,
+  refreshGlobalDrives,
+  selectedPaths,
+  setActivePane,
+  type PaneId,
+} from "./tabs";
+import { migrateMovedTags } from "./tags";
+import { currentWindowId } from "./windows";
+import {
+  askConflictResolution,
+  beginBackgroundTask,
+  captureActionOrigin,
+  clipboard,
+  currentUi,
+  endBackgroundTask,
+  refreshSystemClipboard,
+  removeActiveTransfer,
+  setDialogState,
+  setInternalClipboard,
+  showNotice,
+  upsertActiveTransfer,
+  type ActionOrigin,
+} from "./actionsCore";
+import { historyRecord, pushUndo } from "./actionsHistory";
+
+const TRANSFER_POLL_MS = 40;
+
+interface TransferBatchOutcome {
+  completed: TransferPair[];
+  processedCount: number;
+  cancelled: boolean;
+  error: string | null;
+}
+
+function normalizeDirKey(path: string): string {
+  return path.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+function joinDestPath(destDir: string, name: string): string {
+  const sep = destDir.includes("/") && !destDir.includes("\\") ? "/" : "\\";
+  return `${destDir.replace(/[\\/]+$/, "")}${sep}${name}`;
+}
+
+function isSameOrAncestor(sourcePath: string, destDir: string): boolean {
+  const src = sourcePath.replace(/[\\/]+$/, "").toLowerCase();
+  const dst = destDir.replace(/[\\/]+$/, "").toLowerCase();
+  if (!src || !dst) return false;
+  return src === dst || dst.startsWith(`${src}\\`) || dst.startsWith(`${src}/`);
+}
+
+export function openInTerminal(targetPath?: string) {
+  const path = targetPath ?? paneState(activePane()).path;
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.openInTerminal(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function openInVsCode(targetPath?: string) {
+  const path = targetPath ?? primarySelectedEntry()?.path ?? paneState(activePane()).path;
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.openInVsCode(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function openFileLocation(shortcutPath: string, targetPane?: PaneId) {
+  if (!shortcutPath || isNonDirectoryPath(shortcutPath)) return;
+  try {
+    const resolved = OsShell.resolveShortcutTarget(shortcutPath);
+    if (!resolved) {
+      showNotice(t("actions.shortcutResolveFail"), true);
+      return;
+    }
+    const parent = FileSystem.parentDir(resolved);
+    if (!parent) {
+      navigate(resolved, targetPane ?? activePane());
+      return;
+    }
+    if (targetPane) {
+      setActivePane(targetPane);
+    }
+    navigateAndSelect(parent, resolved);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function runAsAdministrator(path: string) {
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.runAsAdministrator(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function setAsDesktopWallpaper(path: string) {
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.setDesktopWallpaper(path);
+    showNotice(t("actions.setWallpaperOk", { name: folderTitleFromPath(path) }));
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export function revealInFileExplorer(path: string) {
+  if (!path || isNonDirectoryPath(path)) return;
+  try {
+    OsShell.revealInFileExplorer(path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+export async function copyPathsToClipboard(overridePaths?: string[]) {
+  const origin = captureActionOrigin();
+  const activePaneId = origin.tabs.activePane();
+  const paths =
+    overridePaths && overridePaths.length > 0
+      ? overridePaths
+      : origin.tabs.selectedPaths().length > 0
+        ? origin.tabs.selectedPaths()
+        : !isVirtualView(origin.tabs.paneState(activePaneId).path)
+          ? [origin.tabs.paneState(activePaneId).path]
+          : [];
+  if (paths.length === 0) return;
+  try {
+    await Clipboard.writeText(paths.join("\n"));
+    showNotice(
+      paths.length === 1
+        ? t("actions.copiedPath", { path: paths[0] })
+        : t("actions.copiedPathsMany", { count: paths.length }),
+      false,
+      origin.ui,
+    );
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+  }
+}
+
+export function openCompressDialog(overridePaths?: string[], pane?: PaneId) {
+  const p = pane ?? activePane();
+  const targets = overridePaths ?? selectedPaths();
+  if (targets.length === 0) return;
+  const defaultName =
+    targets.length === 1
+      ? folderTitleFromPath(targets[0]).replace(/\.[^.]+$/, "") || "Archive"
+      : "Archive";
+  setDialogState({ kind: "compress", paths: targets, defaultName, pane: p });
+}
+
+/** Extracts a single inner archive entry to temp and opens it with the default OS app. */
+export async function openArchiveInnerEntry(archivePath: string, innerPath: string) {
+  if (!archivePath || !innerPath) return;
+  const originUi = currentUi();
+  showNotice(t("actions.openingInner", { name: folderTitleFromPath(innerPath) }), false, originUi);
+  try {
+    const tempFile = await FilePreview.extractEntryToTemp(archivePath, innerPath);
+    OsShell.openExternal(tempFile);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true, originUi);
+  }
+}
+
+/** Opens an archive file (`.zip`, `.7z`, `.3mf`) as a browsable virtual folder. */
+export function openArchiveInExplorer(archivePath: string, newTab = false, targetPane?: PaneId) {
+  if (!archivePath || !isBrowsableArchivePath(archivePath)) return;
+  const viewPath = archiveViewPath(archivePath);
+  if (newTab) {
+    openNewTab(viewPath);
+  } else {
+    navigate(viewPath, targetPane);
+  }
+}
+
+export function openEntry(entry: FileEntry, targetPane?: PaneId) {
+  if (entry.isDir) {
+    navigate(entry.path, targetPane);
+    return;
+  }
+  const inner = parseArchiveViewPath(entry.path);
+  if (inner && inner.innerPath) {
+    void openArchiveInnerEntry(inner.archivePath, inner.innerPath);
+    return;
+  }
+  if (isBrowsableArchivePath(entry.path)) {
+    navigate(archiveViewPath(entry.path), targetPane);
+    return;
+  }
+  try {
+    OsShell.openExternal(entry.path);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}
+
+async function transferEntries(
+  kind: TransferKind,
+  paths: string[],
+  dest: string,
+  origin: ActionOrigin = captureActionOrigin(),
+): Promise<TransferBatchOutcome> {
+  if (!paths.length || !dest || isNonDirectoryPath(dest)) {
+    return { completed: [], processedCount: 0, cancelled: false, error: null };
+  }
+  if (origin.ui.conflictPrompt()) {
+    showNotice(t("actions.finishConflictFirst"), true, origin.ui);
+    return { completed: [], processedCount: 0, cancelled: false, error: null };
+  }
+
+  const destKey = normalizeDirKey(dest);
+  const probePaths = new Set<string>();
+  const expectedDestByIndex: (string | null)[] = paths.map((src) => {
+    probePaths.add(src);
+    const parent = FileSystem.parentDir(src) ?? "";
+    if (normalizeDirKey(parent) === destKey) return null;
+    const dstPath = joinDestPath(dest, folderTitleFromPath(src));
+    probePaths.add(dstPath);
+    return dstPath;
+  });
+
+  const stats = await FileSystem.statEntries(Array.from(probePaths));
+  const statByPath = new Map<string, FileEntry>();
+  for (const entry of stats) {
+    statByPath.set(entry.path.toLowerCase(), entry);
+  }
+
+  let totalConflicts = 0;
+  for (let i = 0; i < paths.length; i++) {
+    const dstPath = expectedDestByIndex[i];
+    if (!dstPath) continue;
+    if (statByPath.has(paths[i].toLowerCase()) && statByPath.has(dstPath.toLowerCase())) {
+      totalConflicts += 1;
+    }
+  }
+
+  // Stage 1: Resolve all conflict choices before launching background I/O.
+  const plan: TransferPlanItem[] = [];
+  let applyAllPolicy: ConflictPolicy | null = null;
+  let seenConflicts = 0;
+
+  for (let i = 0; i < paths.length; i++) {
+    const src = paths[i];
+    const dstPath = expectedDestByIndex[i];
+    const sameDir = dstPath === null;
+
+    if (sameDir && kind === "move") {
+      plan.push({ source: src, policy: "skip" });
+      continue;
+    }
+
+    let policy: ConflictPolicy = "keepBoth";
+    if (!sameDir && dstPath) {
+      const srcEntry = statByPath.get(src.toLowerCase());
+      const existingEntry = statByPath.get(dstPath.toLowerCase());
+      if (srcEntry && existingEntry) {
+        seenConflicts += 1;
+        if (applyAllPolicy) {
+          policy = applyAllPolicy;
+        } else {
+          const res = await askConflictResolution(
+            {
+              kind,
+              destDir: dest,
+              source: srcEntry,
+              existing: existingEntry,
+              conflictIndex: seenConflicts,
+              totalConflicts,
+            },
+            origin.ui,
+          );
+          if (res.choice === "cancel") {
+            showNotice(t("actions.transferCancelled"), false, origin.ui);
+            return { completed: [], processedCount: 0, cancelled: true, error: null };
+          }
+          policy = res.choice;
+          if (res.applyAll) {
+            applyAllPolicy = policy;
+          }
+        }
+      }
+    }
+    plan.push({ source: src, policy });
+  }
+
+  // Stage 2: Execute chunked copy/move in background thread and stream progress.
+  let jobId = 0;
+  try {
+    jobId = FileSystem.startTransferJob(plan, dest, kind);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    showNotice(msg, true, origin.ui);
+    return { completed: [], processedCount: 0, cancelled: false, error: msg };
+  }
+
+  const taskKey = `transfer:${jobId}`;
+  beginBackgroundTask();
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof FileSystem.pollTransferJob> = null;
+
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = FileSystem.pollTransferJob(jobId);
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.transferredBytes > 0 ? snap.transferredBytes / elapsedSec : 0;
+      upsertActiveTransfer({
+        taskKey,
+        windowId: origin.windowId,
+        jobId,
+        kind,
+        destDir: dest,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.transferredBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: false,
+      });
+    }
+  } finally {
+    FileSystem.releaseTransferJob(jobId);
+    removeActiveTransfer(taskKey);
+    endBackgroundTask(finalSnap?.state === "error");
+  }
+
+  if (!finalSnap) {
+    showNotice(t("actions.transferCancelled"), false, origin.ui);
+    return { completed: [], processedCount: 0, cancelled: true, error: null };
+  }
+
+  const completed = finalSnap.completed;
+  const overwrittenSet = new Set(
+    finalSnap.overwrittenDestinations.map((p) => p.toLowerCase()),
+  );
+  const undoablePairs = completed.filter(
+    (pair) => !overwrittenSet.has(pair.to.toLowerCase()),
+  );
+  const overwrittenCount = finalSnap.overwrittenDestinations.length;
+  const skippedCount = finalSnap.skippedCount;
+  const processedCount = finalSnap.processedItems;
+  const cancelled = finalSnap.state === "cancelled";
+  const error = finalSnap.error ?? null;
+
+  if (completed.length > 0) {
+    invalidateFolderSizesForDir(dest);
+    if (kind === "move") {
+      const srcParents = new Set<string>();
+      for (const pair of completed) {
+        const p = FileSystem.parentDir(pair.from);
+        if (p) srcParents.add(p);
+      }
+      for (const dir of srcParents) {
+        invalidateFolderSizesForDir(dir);
+      }
+    }
+    batch(() => {
+      if (kind === "move") {
+        migrateMovedTags(completed);
+        origin.tabs.removePathsFromSelection(completed.map((pair) => pair.from));
+      }
+      if (undoablePairs.length > 0) {
+        pushUndo(historyRecord(kind, undoablePairs));
+      }
+      bumpRefreshTickAllWindows();
+    });
+  }
+
+  if (error) {
+    showNotice(
+      kind === "copy"
+        ? t("actions.copiedPartialError", {
+            done: completed.length,
+            total: paths.length,
+            error,
+          })
+        : t("actions.movedPartialError", {
+            done: completed.length,
+            total: paths.length,
+            error,
+          }),
+      true,
+      origin.ui,
+    );
+  } else if (cancelled) {
+    if (completed.length === 0) {
+      showNotice(t("actions.transferCancelled"), false, origin.ui);
+    } else if (kind === "copy") {
+      showNotice(
+        completed.length === 1
+          ? t("actions.copiedBeforeCancelOne")
+          : t("actions.copiedBeforeCancelMany", { count: completed.length }),
+        false,
+        origin.ui,
+      );
+    } else {
+      showNotice(
+        completed.length === 1
+          ? t("actions.movedBeforeCancelOne")
+          : t("actions.movedBeforeCancelMany", { count: completed.length }),
+        false,
+        origin.ui,
+      );
+    }
+  } else if (completed.length === 0 && skippedCount > 0) {
+    showNotice(
+      skippedCount === 1
+        ? t("actions.skippedOne")
+        : t("actions.skippedMany", { count: skippedCount }),
+      false,
+      origin.ui,
+    );
+  } else if (completed.length > 0) {
+    const details: string[] = [];
+    if (overwrittenCount > 0) details.push(t("actions.replacedDetail", { count: overwrittenCount }));
+    if (skippedCount > 0) details.push(t("actions.skippedDetail", { count: skippedCount }));
+    const suffix = details.length > 0 ? ` (${details.join(", ")})` : "";
+    const destName = folderTitleFromPath(dest);
+    if (kind === "copy") {
+      showNotice(
+        completed.length === 1
+          ? t("actions.copiedToOne", { dest: destName, suffix })
+          : t("actions.copiedToMany", { count: completed.length, dest: destName, suffix }),
+        false,
+        origin.ui,
+      );
+    } else {
+      showNotice(
+        completed.length === 1
+          ? t("actions.movedToOne", { dest: destName, suffix })
+          : t("actions.movedToMany", { count: completed.length, dest: destName, suffix }),
+        false,
+        origin.ui,
+      );
+    }
+  }
+
+  return { completed, processedCount, cancelled, error };
+}
+
+export async function pasteHere(targetPane?: PaneId) {
+  const origin = captureActionOrigin();
+  const dest = origin.tabs.paneState(targetPane ?? origin.tabs.activePane()).path;
+  if (!dest || isNonDirectoryPath(dest)) return;
+  const clip = clipboard();
+  if (!clip) {
+    await transferEntries("copy", await refreshSystemClipboard(), dest, origin);
+    return;
+  }
+  const kind = clip.mode === "cut" ? "move" : "copy";
+  const result = await transferEntries(kind, clip.paths, dest, origin);
+  if (clip.mode === "cut" && result.processedCount > 0) {
+    const remaining = clip.paths.slice(result.processedCount);
+    setInternalClipboard(remaining.length ? { mode: "cut", paths: remaining } : null);
+  }
+}
+
+function transferToOtherPane(kind: TransferKind, sourcePane: PaneId, paths: string[]) {
+  if (!dualPaneEnabled()) return;
+  const origin = captureActionOrigin();
+  const dest = origin.tabs.paneState(sourcePane === "left" ? "right" : "left").path;
+  void transferEntries(kind, paths, dest, origin);
+}
+
+export function copyToOtherPane(sourcePane: PaneId, paths: string[]) {
+  transferToOtherPane("copy", sourcePane, paths);
+}
+
+export function moveToOtherPane(sourcePane: PaneId, paths: string[]) {
+  transferToOtherPane("move", sourcePane, paths);
+}
+
+/** Drops internally dragged local or virtual-archive items (`dragDrop`) onto `destDir`. */
+export function dropEntriesToFolder(kind: TransferKind, paths: string[], destDir: string) {
+  if (!destDir || isNonDirectoryPath(destDir) || paths.length === 0) return;
+
+  if (paths.every((p) => isArchiveView(p))) {
+    void extractSelectedArchiveItems(paths, destDir);
+    return;
+  }
+
+  const validPaths = paths.filter((p) => !isArchiveView(p) && !isSameOrAncestor(p, destDir));
+  if (validPaths.length > 0) {
+    void transferEntries(kind, validPaths, destDir);
+  }
+}
+
+/** Copies externally dragged local files (`onFileDrop` URIs) into `destDir`. */
+export function importDroppedFiles(uris: readonly string[], destDir: string) {
+  if (!destDir || isNonDirectoryPath(destDir)) return;
+  const paths = fileUrlsToPaths(uris).filter((p) => !isSameOrAncestor(p, destDir));
+  void transferEntries("copy", paths, destDir);
+}
+
+/** Pins externally dragged folders onto the Sidebar Favorites section. */
+export async function pinDroppedFolders(uris: readonly string[]) {
+  const originUi = currentUi();
+  const paths = fileUrlsToPaths(uris);
+  if (paths.length === 0) return;
+
+  let pinnedCount = 0;
+  let alreadyPinned = 0;
+  let skippedNonDir = 0;
+
+  for (const p of paths) {
+    try {
+      const info = await FileSystem.inspectProperties(p);
+      if (!info.isDir) {
+        skippedNonDir += 1;
+        continue;
+      }
+      if (isFavorite(info.path)) {
+        alreadyPinned += 1;
+      } else {
+        toggleFavorite(info.path, info.name);
+        pinnedCount += 1;
+      }
+    } catch {
+      skippedNonDir += 1;
+    }
+  }
+
+  if (pinnedCount > 0) {
+    showNotice(
+      pinnedCount === 1
+        ? t("actions.pinnedOne")
+        : t("actions.pinnedMany", { count: pinnedCount }),
+      false,
+      originUi,
+    );
+  } else if (alreadyPinned > 0) {
+    showNotice(t("actions.alreadyPinned"), false, originUi);
+  } else if (skippedNonDir > 0) {
+    showNotice(t("actions.onlyFoldersPinned"), true, originUi);
+  }
+}
+
+export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
+  const origin = captureActionOrigin();
+  const targets = overrideEntries ?? origin.tabs.selectedEntries();
+  if (targets.length === 0) return;
+  if (targets.some((e) => isArchiveView(e.path))) return;
+
+  const isSingle = targets.length === 1;
+  const title = permanent
+    ? isSingle
+      ? t("actions.deletePermOneTitle", { name: targets[0].name })
+      : t("actions.deletePermManyTitle", { count: targets.length })
+    : isSingle
+      ? t("actions.trashOneTitle", { name: targets[0].name })
+      : t("actions.trashManyTitle", { count: targets.length });
+
+  const description = permanent ? t("actions.deletePermDesc") : t("actions.trashDesc");
+  const confirmLabel = permanent ? t("common.deletePermanently") : t("common.moveToRecycleBin");
+
+  const { action } = await AlertDialog.show({
+    title,
+    description,
+    actions: [
+      { id: "cancel", label: t("common.cancel"), role: "cancel" },
+      { id: "delete", label: confirmLabel, role: "destructive" },
+    ],
+  });
+  if (action !== "delete") return;
+  const paths = targets.map((e) => e.path);
+  let failed = false;
+  beginBackgroundTask();
+  try {
+    if (permanent) {
+      await FileSystem.deleteEntriesAsync(paths);
+    } else {
+      await OsShell.trashEntriesAsync(paths);
+    }
+    const touchedParents = new Set<string>();
+    for (const p of paths) {
+      const parent = FileSystem.parentDir(p);
+      if (parent) touchedParents.add(parent);
+    }
+    for (const dir of touchedParents) {
+      invalidateFolderSizesForDir(dir);
+    }
+    batch(() => {
+      origin.tabs.removePathsFromSelection(paths);
+      void refreshGlobalDrives();
+      bumpRefreshTickAllWindows();
+      bumpTrashVersion();
+    });
+    showNotice(
+      permanent
+        ? targets.length === 1
+          ? t("actions.deletedPermOne")
+          : t("actions.deletedPermMany", { count: targets.length })
+        : targets.length === 1
+          ? t("actions.trashedOne")
+          : t("actions.trashedMany", { count: targets.length }),
+      false,
+      origin.ui,
+    );
+  } catch (err) {
+    failed = true;
+    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+  } finally {
+    endBackgroundTask(failed);
+  }
+}
+
+export async function compressEntries(
+  format: ArchiveFormat,
+  overridePaths?: string[],
+  archiveName?: string,
+  pane?: PaneId,
+) {
+  const origin = captureActionOrigin();
+  const p = pane ?? origin.tabs.activePane();
+  const targets = overridePaths ?? origin.tabs.selectedPaths();
+  if (targets.length === 0) return;
+  if (origin.ui.conflictPrompt()) {
+    showNotice(t("actions.finishConflictFirst"), true, origin.ui);
+    return;
+  }
+
+  const destDir = origin.tabs.paneState(p).path;
+  const label =
+    format === "sevenZ"
+      ? "7z"
+      : format === "tarGz"
+        ? "TAR.GZ"
+        : format === "tarXz"
+          ? "TAR.XZ"
+          : format.toUpperCase();
+
+  let jobId = 0;
+  try {
+    jobId = FileSystem.startCompressJob(targets, destDir, format, archiveName ?? null);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+    return;
+  }
+
+  const taskKey = `archive:${jobId}`;
+  beginBackgroundTask();
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
+
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = FileSystem.pollArchiveJob(jobId);
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
+      upsertActiveTransfer({
+        taskKey,
+        windowId: origin.windowId,
+        jobId,
+        kind: "compress",
+        destDir,
+        targetLabel: label,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.processedBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: false,
+      });
+    }
+  } finally {
+    FileSystem.releaseArchiveJob(jobId);
+    removeActiveTransfer(taskKey);
+    endBackgroundTask(finalSnap?.state === "error");
+  }
+
+  if (!finalSnap || finalSnap.state === "cancelled") {
+    showNotice(t("actions.compressionCancelled"), false, origin.ui);
+    return;
+  }
+  if (finalSnap.state === "error") {
+    showNotice(finalSnap.error ?? t("actions.compressionFailed"), true, origin.ui);
+    return;
+  }
+
+  const outPath = finalSnap.outputPath;
+  invalidateFolderSizesForDir(destDir);
+  batch(() => {
+    bumpRefreshTickAllWindows();
+    if (outPath) {
+      origin.tabs.selectOnly(outPath, p);
+    }
+  });
+  showNotice(
+    outPath
+      ? t("actions.createdNamed", { name: folderTitleFromPath(outPath) })
+      : t("actions.createdArchive", { format: label }),
+    false,
+    origin.ui,
+  );
+}
+
+export async function compressToZip(overridePaths?: string[], pane?: PaneId) {
+  await compressEntries("zip", overridePaths, undefined, pane);
+}
+
+export async function extractArchiveEntry(
+  entry: FileEntry,
+  intoSubfolder: boolean,
+  pane?: PaneId,
+  overrideDestDir?: string,
+) {
+  const origin = captureActionOrigin();
+  const p = pane ?? origin.tabs.activePane();
+  if (origin.ui.conflictPrompt()) {
+    showNotice(t("actions.finishConflictFirst"), true, origin.ui);
+    return;
+  }
+
+  const panePath = origin.tabs.paneState(p).path;
+  const fallbackParent = FileSystem.parentDir(entry.path) ?? "";
+  const destDir =
+    overrideDestDir ?? (isNonDirectoryPath(panePath) ? fallbackParent : panePath);
+  if (!destDir) {
+    showNotice(t("actions.noExtractDest"), true, origin.ui);
+    return;
+  }
+  let jobId = 0;
+  try {
+    jobId = FileSystem.startExtractJob(entry.path, destDir, intoSubfolder);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+    return;
+  }
+
+  const taskKey = `archive:${jobId}`;
+  beginBackgroundTask();
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
+
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = FileSystem.pollArchiveJob(jobId);
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
+      upsertActiveTransfer({
+        taskKey,
+        windowId: origin.windowId,
+        jobId,
+        kind: "extract",
+        destDir,
+        targetLabel: entry.name,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.processedBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: false,
+      });
+    }
+  } finally {
+    FileSystem.releaseArchiveJob(jobId);
+    removeActiveTransfer(taskKey);
+    endBackgroundTask(finalSnap?.state === "error");
+  }
+
+  if (!finalSnap || finalSnap.state === "cancelled") {
+    showNotice(t("actions.extractionCancelled"), false, origin.ui);
+    return;
+  }
+  if (finalSnap.state === "error") {
+    showNotice(finalSnap.error ?? t("actions.extractionFailed"), true, origin.ui);
+    return;
+  }
+
+  const outDir = finalSnap.outputPath;
+  invalidateFolderSizesForDir(destDir);
+  batch(() => {
+    bumpRefreshTickAllWindows();
+    if (intoSubfolder && outDir) {
+      origin.tabs.selectOnly(outDir, p);
+    }
+  });
+  showNotice(
+    intoSubfolder && outDir
+      ? t("actions.extractedTo", { folder: folderTitleFromPath(outDir) })
+      : t("actions.extractedHere", { name: entry.name }),
+    false,
+    origin.ui,
+  );
+}
+
+/** Reveals a file or folder from DiskTree inside a new VeloFiles tab. */
+export async function revealPathInExplorer(targetPath: string) {
+  if (!targetPath) return;
+  const originTabs = currentTabsStore();
+  try {
+    const info = await FileSystem.inspectProperties(targetPath);
+    if (info.isDir) {
+      originTabs.openNewTab(info.path);
+      return;
+    }
+    const parent = info.parentPath ?? FileSystem.parentDir(info.path);
+    if (parent) {
+      originTabs.openNewTab(parent);
+      originTabs.navigateAndSelect(parent, info.path);
+    }
+  } catch {
+    const parent = FileSystem.parentDir(targetPath);
+    if (parent) {
+      originTabs.openNewTab(parent);
+    }
+  }
+}
+
+/** Cancels and releases all DiskTree background scans on app exit. */
+export function cleanupDiskTreeScans() {
+  clearAllDiskTreeSessions();
+}
+
+/** Extracts selected files or folders from the currently opened virtual archive view. */
+export async function extractSelectedArchiveItems(
+  overridePaths?: string[],
+  targetDestDir?: string,
+  pane?: PaneId,
+) {
+  const origin = captureActionOrigin();
+  const p = pane ?? origin.tabs.activePane();
+  const state = origin.tabs.paneState(p);
+  const selected = overridePaths ?? state.selectedPaths;
+  if (selected.length === 0) {
+    showNotice(t("actions.selectToExtract"), false, origin.ui);
+    return;
+  }
+
+  let archivePath = parseArchiveViewPath(state.path)?.archivePath ?? "";
+  const innerTargets: string[] = [];
+  for (const raw of selected) {
+    const parsed = parseArchiveViewPath(raw);
+    if (parsed && parsed.innerPath) {
+      if (!archivePath) archivePath = parsed.archivePath;
+      innerTargets.push(parsed.innerPath);
+    }
+  }
+  if (!archivePath || innerTargets.length === 0) return;
+
+  const destDir = targetDestDir ?? FileSystem.parentDir(archivePath) ?? "";
+  if (!destDir || isNonDirectoryPath(destDir)) {
+    showNotice(t("actions.noDestFolder"), true, origin.ui);
+    return;
+  }
+
+  showNotice(
+    innerTargets.length === 1
+      ? t("actions.extractingOne", { name: folderTitleFromPath(innerTargets[0]) })
+      : t("actions.extractingMany", { count: innerTargets.length }),
+    false,
+    origin.ui,
+  );
+  beginBackgroundTask();
+  let failed = false;
+  try {
+    const extracted = await FileSystem.extractArchiveEntries(
+      archivePath,
+      innerTargets,
+      destDir,
+    );
+    invalidateFolderSizesForDir(destDir);
+    bumpRefreshTickAllWindows();
+    showNotice(
+      extracted.length === 1
+        ? t("actions.extractedNamedTo", {
+            name: folderTitleFromPath(extracted[0]),
+            dest: folderTitleFromPath(destDir),
+          })
+        : t("actions.extractedManyTo", {
+            count: extracted.length,
+            dest: folderTitleFromPath(destDir),
+          }),
+      false,
+      origin.ui,
+    );
+  } catch (err) {
+    failed = true;
+    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+  } finally {
+    endBackgroundTask(failed);
+  }
+}
+
+/** Extracts the entire currently browsed archive into a subfolder beside the archive. */
+export async function extractCurrentArchiveAll(pane?: PaneId) {
+  const originTabs = currentTabsStore();
+  const p = pane ?? originTabs.activePane();
+  const cur = originTabs.currentPath();
+  const parsed = parseArchiveViewPath(cur) ?? parseArchiveViewPath(originTabs.paneState(p).path);
+  if (!parsed) return;
+  const hostParent = FileSystem.parentDir(parsed.archivePath);
+  if (!hostParent) return;
+  const name = folderTitleFromPath(parsed.archivePath);
+  await extractArchiveEntry(
+    {
+      name,
+      path: parsed.archivePath,
+      isDir: false,
+      isHidden: false,
+      size: 0,
+      modifiedMs: 0,
+      extension: name.split(".").pop()?.toLowerCase() ?? "",
+      kind: "archive",
+    },
+    true,
+    p,
+    hostParent,
+  );
+}
+
+/** Triggers recursive size calculation for all visible folders in the target or active pane. */
+export function calculateCurrentFolderSizes(pane?: PaneId, force = false) {
+  const winId = currentWindowId();
+  const p = pane ?? activePane();
+  const dirs = paneVisibleEntries(p).filter((e) => e.isDir);
+  if (dirs.length === 0) {
+    showNotice(t("actions.noFoldersInView"));
+    return;
+  }
+  calculateFolderSizes(dirs, { force, channel: `${winId}:${p}` });
+}

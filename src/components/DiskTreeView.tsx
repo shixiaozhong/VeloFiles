@@ -35,6 +35,7 @@ import { formatBytes } from "../format";
 import { localizedDiskCategoryLabel, t } from "../i18n";
 import {
   activeDialog,
+  bumpTrashVersion,
   closeDiskTree,
   copyPathsToClipboard,
   diskTreeApparentSize,
@@ -600,25 +601,28 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     if (activeScanId === null || busyTrash()) return;
     const id = activeScanId;
     busyTrash.set(true);
-    try {
-      const movedCount = OsShell.trashEntries([itemPath]);
-      if (movedCount > 0) {
-        DiskTree.removePath(id, itemPath);
-        const curFocused = focusedPath();
-        const fallback =
-          curFocused.toLowerCase() === itemPath.toLowerCase()
-            ? (FileSystem.parentDir(itemPath) ?? props.rootPath)
-            : curFocused;
-        inspectCurrent(id, fallback, liveMetric, liveSort, liveDepth);
-        statusMsg.set(t("diskTree.trashedOk", { name: itemName }));
-      } else {
-        statusMsg.set(t("diskTree.trashedFail", { name: itemName }));
+    void (async () => {
+      try {
+        const movedCount = await OsShell.trashEntriesAsync([itemPath]);
+        if (movedCount > 0) {
+          bumpTrashVersion();
+          DiskTree.removePath(id, itemPath);
+          const curFocused = focusedPath();
+          const fallback =
+            curFocused.toLowerCase() === itemPath.toLowerCase()
+              ? (FileSystem.parentDir(itemPath) ?? props.rootPath)
+              : curFocused;
+          inspectCurrent(id, fallback, liveMetric, liveSort, liveDepth);
+          statusMsg.set(t("diskTree.trashedOk", { name: itemName }));
+        } else {
+          statusMsg.set(t("diskTree.trashedFail", { name: itemName }));
+        }
+      } catch (err) {
+        statusMsg.set(err instanceof Error ? err.message : String(err));
+      } finally {
+        busyTrash.set(false);
       }
-    } catch (err) {
-      statusMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busyTrash.set(false);
-    }
+    })();
   };
 
   const childColorMap = computed(() => {

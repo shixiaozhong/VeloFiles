@@ -55,6 +55,7 @@ mod service_app {
     use windows::core::{PCWSTR, PWSTR};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const PIPE_ACCEPTOR_WORKERS: usize = 4;
     /// Release the in-memory index back to ~3-5 MB standby after 20s with no UI heartbeat
     /// (i.e. when VeloFiles has completely exited).
     const IDLE_STANDBY_MS: u64 = 20_000;
@@ -624,6 +625,16 @@ mod service_app {
                 });
         }
 
+        for idx in 1..PIPE_ACCEPTOR_WORKERS {
+            let svc_accept = Arc::clone(&svc);
+            let _ = std::thread::Builder::new()
+                .name(format!("svc-pipe-accept-{idx}"))
+                .spawn(move || run_pipe_acceptor_loop(svc_accept));
+        }
+        run_pipe_acceptor_loop(svc);
+    }
+
+    fn run_pipe_acceptor_loop(svc: Arc<SharedService>) {
         let pipe_w = to_wide(PIPE_NAME);
         // Allow Authenticated Users (normal non-elevated desktop user) Read+Write,
         // LocalSystem & Administrators Full Access; reject remote clients via pipe flag.
@@ -772,8 +783,10 @@ mod service_app {
             SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
                 set_scm_state(SERVICE_STOP_PENDING, 1);
                 STOP_FLAG.store(true, Ordering::Release);
-                // Wake blocked ConnectNamedPipe immediately with a quick local connect.
-                let _ = OpenOptions::new().read(true).write(true).open(PIPE_NAME);
+                // Wake all blocked ConnectNamedPipe acceptors immediately with quick local connects.
+                for _ in 0..PIPE_ACCEPTOR_WORKERS {
+                    let _ = OpenOptions::new().read(true).write(true).open(PIPE_NAME);
+                }
                 NO_ERROR.0
             }
             SERVICE_CONTROL_INTERROGATE => NO_ERROR.0,

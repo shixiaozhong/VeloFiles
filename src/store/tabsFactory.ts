@@ -409,16 +409,34 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
       return { query: "", entries: [], elapsedMs: 0, totalIndexed: 0 };
     }
     const st = await QuickSearch.statusAsync();
-    if (st.state === "idle") {
+    if (st.state === "idle" || st.state === "standby") {
       QuickSearch.startIndex([]);
     }
     const dirArg = isNonDirectoryPath(dirHint) ? "" : dirHint;
-    const res = await QuickSearch.searchAsync(q, "files", dirArg, 200);
-    const fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
+    let res = await QuickSearch.searchAsync(q, "files", dirArg, 200);
+    let fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
 
     if (fileHits.length === 0 && !disposed) {
       const latestSt = await QuickSearch.statusAsync();
-      if (latestSt.state === "indexing" && !disposed) {
+      if (
+        res.totalIndexed === 0 &&
+        latestSt.state === "ready" &&
+        latestSt.indexedFiles > 0 &&
+        !disposed
+      ) {
+        res = await QuickSearch.searchAsync(q, "files", dirArg, 200);
+        fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
+      }
+      if (
+        fileHits.length === 0 &&
+        (latestSt.state === "indexing" ||
+          latestSt.state === "standby" ||
+          latestSt.state === "idle") &&
+        !disposed
+      ) {
+        if (latestSt.state === "idle" || latestSt.state === "standby") {
+          QuickSearch.startIndex([]);
+        }
         if (pane === "left") {
           if (leftGlobalRetryTimer) clearTimeout(leftGlobalRetryTimer);
           leftGlobalRetryTimer = setTimeout(() => {

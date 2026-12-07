@@ -19,6 +19,7 @@ pub fn list_drives() -> Vec<DriveInfo> {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn GetLogicalDrives() -> u32;
         fn GetDiskFreeSpaceExW(
             lp_directory_name: *const u16,
             lp_free_bytes_available_to_caller: *mut u64,
@@ -37,10 +38,14 @@ pub fn list_drives() -> Vec<DriveInfo> {
         ) -> i32;
     }
 
+    let mask = unsafe { GetLogicalDrives() };
     let mut drives = Vec::new();
-    for letter in b'A'..=b'Z' {
+    for (bit, letter) in (b'A'..=b'Z').enumerate() {
+        if mask != 0 && (mask & (1u32 << bit)) == 0 {
+            continue;
+        }
         let root = format!("{}:\\", letter as char);
-        if !Path::new(&root).exists() {
+        if mask == 0 && !Path::new(&root).exists() {
             continue;
         }
         let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();

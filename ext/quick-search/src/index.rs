@@ -30,6 +30,7 @@ struct EngineState {
     mru: HashMap<String, u32>,
     service_indexed_files: u32,
     service_volumes: Vec<String>,
+    heartbeat_epoch: u64,
 }
 
 impl Default for EngineState {
@@ -45,6 +46,7 @@ impl Default for EngineState {
             mru: HashMap::new(),
             service_indexed_files: 0,
             service_volumes: Vec::new(),
+            heartbeat_epoch: 0,
         }
     }
 }
@@ -99,10 +101,10 @@ fn probe_and_sync_service(eng: &SearchEngine) -> bool {
         return false;
     };
 
-    let transitioned_to_service = {
+    let epoch = eng.generation.load(Ordering::Acquire);
+    let spawn_heartbeat = {
         let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
-        let newly_attached = guard.mode != "service";
-        if newly_attached {
+        if guard.mode != "service" {
             guard.volumes.clear();
         }
         guard.mode = "service".to_owned();
@@ -112,10 +114,14 @@ fn probe_and_sync_service(eng: &SearchEngine) -> bool {
         guard.scan_ms = scan_ms;
         guard.usn_watching = usn_watching;
         guard.error = error;
-        newly_attached
+        if guard.heartbeat_epoch != epoch {
+            guard.heartbeat_epoch = epoch;
+            true
+        } else {
+            false
+        }
     };
-    if transitioned_to_service {
-        let epoch = eng.generation.load(Ordering::Acquire);
+    if spawn_heartbeat {
         let gen_arc = Arc::clone(&eng.generation);
         let _ = std::thread::Builder::new()
             .name("velofiles-service-heartbeat".to_owned())
@@ -229,7 +235,7 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                 if generation.load(Ordering::Acquire) != epoch {
                     return;
                 }
-                {
+                let run_heartbeat = {
                     let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
                     guard.volumes.clear();
                     guard.mode = "service".to_owned();
@@ -239,9 +245,17 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                     guard.scan_ms = scan_ms;
                     guard.usn_watching = usn_watching;
                     guard.error = error;
-                }
+                    if guard.heartbeat_epoch != epoch {
+                        guard.heartbeat_epoch = epoch;
+                        true
+                    } else {
+                        false
+                    }
+                };
                 // Keep the on-demand background service awake while this UI process is running.
-                run_service_heartbeat_loop(generation, epoch);
+                if run_heartbeat {
+                    run_service_heartbeat_loop(generation, epoch);
+                }
                 return;
             }
 
@@ -476,8 +490,9 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
                     }
                 }
                 _ => {
-                    // Service disconnected mid-session; fall back gracefully.
+                    // Service disconnected mid-session; fall back gracefully and report local count accurately.
                     let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
+                    total_indexed = guard.volumes.iter().map(|v| v.live_count).sum();
                     let local_hits =
                         search_volumes_raw(&guard.volumes, &guard.mru, &parsed, current_dir, limit);
                     hits.extend(local_hits);

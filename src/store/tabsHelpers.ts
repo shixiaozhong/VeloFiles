@@ -265,15 +265,42 @@ export function tabTitle(tab: ExplorerTab): string {
 
 // Global OS-level signals shared across all open Explorer windows.
 const _quickAccess = signal<QuickAccessItem[]>(FileSystem.quickAccess());
-const _drives = signal<DriveInfo[]>(OsShell.drives());
+let _drivesCache: DriveInfo[] | null = null;
+const _drives = signal<DriveInfo[] | null>(null);
 const _trashVersion = signal(0);
+let _drivesRefreshInFlight: Promise<DriveInfo[]> | null = null;
 
 export const quickAccessItems = () => _quickAccess();
-export const drives = () => _drives();
 export const trashVersion = () => _trashVersion();
 
-export function refreshGlobalDrives() {
-  _drives.set(OsShell.drives());
+export function refreshGlobalDrives(): Promise<DriveInfo[]> {
+  if (_drivesRefreshInFlight) return _drivesRefreshInFlight;
+  const p = OsShell.drivesAsync()
+    .then((list) => {
+      _drivesCache = list;
+      _drives.set(list);
+      return list;
+    })
+    .catch(() => _drivesCache ?? [])
+    .finally(() => {
+      if (_drivesRefreshInFlight === p) {
+        _drivesRefreshInFlight = null;
+      }
+    });
+  _drivesRefreshInFlight = p;
+  return p;
+}
+
+// Kick off non-blocking drive enumeration immediately on startup.
+void refreshGlobalDrives();
+
+export function drives(): DriveInfo[] {
+  const cur = _drives();
+  if (cur !== null) return cur;
+  if (_drivesCache !== null) return _drivesCache;
+  const syncList = OsShell.drives();
+  _drivesCache = syncList;
+  return syncList;
 }
 
 export function bumpTrashVersion() {

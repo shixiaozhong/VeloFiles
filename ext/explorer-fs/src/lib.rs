@@ -114,6 +114,20 @@ impl FileSystem {
         ops::delete_entries(&paths)
     }
 
+    /// Asynchronously permanently deletes all files and folders in `paths` on a background worker thread.
+    pub async fn delete_entries_async(paths: Vec<String>) -> Result<u32, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || ops::delete_entries(&paths))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ops::delete_entries(&paths)
+        }
+    }
+
     /// Copies each path in `sources` into `dest_dir`, resolving name collisions automatically.
     pub fn copy_entries(sources: Vec<String>, dest_dir: String) -> Result<u32, String> {
         ops::copy_entries(&sources, &dest_dir)
@@ -147,6 +161,27 @@ impl FileSystem {
         kind: TransferKind,
     ) -> TransferResult {
         ops::transfer_entries(&sources, &dest_dir, kind)
+    }
+
+    /// Asynchronously copies or moves entries on a background worker thread.
+    pub async fn transfer_entries_async(
+        sources: Vec<String>,
+        dest_dir: String,
+        kind: TransferKind,
+    ) -> TransferResult {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || ops::transfer_entries(&sources, &dest_dir, kind))
+                .await
+                .unwrap_or_else(|e| TransferResult {
+                    completed: Vec::new(),
+                    error: Some(e.to_string()),
+                })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ops::transfer_entries(&sources, &dest_dir, kind)
+        }
     }
 
     /// Transfers a single entry into `dest_dir` using an explicit `ConflictPolicy` (`keepBoth`, `overwrite`, `skip`).
@@ -194,6 +229,20 @@ impl FileSystem {
         ops::move_exact(&from, &to)
     }
 
+    /// Asynchronously moves `from` to the exact target path `to` off the UI thread.
+    pub async fn move_exact_async(from: String, to: String) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || ops::move_exact(&from, &to))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ops::move_exact(&from, &to)
+        }
+    }
+
     /// Returns `true` when `path` has a supported archive extension (`.zip`, `.7z`, `.tar`,
     /// `.tar.gz`/`.tgz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.gz`, `.rar`).
     pub fn is_supported_archive(path: String) -> bool {
@@ -208,12 +257,32 @@ impl FileSystem {
         format: ArchiveFormat,
         archive_name: Option<String>,
     ) -> Result<String, String> {
-        archive::compress_entries(&sources, &dest_dir, format, archive_name.as_deref())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || {
+                archive::compress_entries(&sources, &dest_dir, format, archive_name.as_deref())
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::compress_entries(&sources, &dest_dir, format, archive_name.as_deref())
+        }
     }
 
     /// Compresses `sources` into a `.zip` file inside `dest_dir`, returning the created `.zip` path.
     pub async fn compress_to_zip(sources: Vec<String>, dest_dir: String) -> Result<String, String> {
-        archive::compress_to_zip(&sources, &dest_dir)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || archive::compress_to_zip(&sources, &dest_dir))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::compress_to_zip(&sources, &dest_dir)
+        }
     }
 
     /// Extracts an archive (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`) into `dest_dir`
@@ -223,7 +292,16 @@ impl FileSystem {
         dest_dir: String,
         into_subfolder: bool,
     ) -> Result<String, String> {
-        archive::extract_archive(&archive_path, &dest_dir, into_subfolder)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || archive::extract_archive(&archive_path, &dest_dir, into_subfolder))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::extract_archive(&archive_path, &dest_dir, into_subfolder)
+        }
     }
 
     /// Starts an asynchronous background compression job and returns its `job_id`.

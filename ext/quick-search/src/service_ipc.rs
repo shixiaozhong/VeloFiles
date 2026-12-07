@@ -78,6 +78,10 @@ pub enum PipeResponse {
     },
 }
 
+#[cfg(windows)]
+static SERVICE_SEEN_ONLINE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Sends a single JSON-line request to the running `VeloFilesIndexService` Named Pipe and reads one JSON-line response.
 pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
     #[cfg(windows)]
@@ -85,22 +89,57 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
         use std::fs::OpenOptions;
         use std::io::{BufRead, BufReader, Write};
         use std::os::windows::ffi::OsStrExt;
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
         use windows::Win32::System::Pipes::WaitNamedPipeW;
         use windows::core::PCWSTR;
+
+        const ERROR_FILE_NOT_FOUND_CODE: i32 = 2;
+        const ERROR_PIPE_BUSY_CODE: i32 = 231;
 
         let wide: Vec<u16> = std::ffi::OsStr::new(PIPE_NAME)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
 
-        // Quick 180ms wait if another request is momentarily holding an instance.
-        let _ = unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), 180) };
+        let seen_online = SERVICE_SEEN_ONLINE.load(Ordering::Acquire);
+        let max_attempts: usize = if seen_online { 12 } else { 3 };
+        let mut last_err = String::new();
+        let mut opened = None;
 
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(PIPE_NAME)
-            .map_err(|e| format!("Index service not reachable: {e}"))?;
+        for attempt in 0..max_attempts {
+            // Wait briefly if all pipe instances are momentarily busy, and retry across
+            // single-instance CreateNamedPipeW rotation windows under concurrent UI/IPC load.
+            let _ = unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), 120) };
+            match OpenOptions::new().read(true).write(true).open(PIPE_NAME) {
+                Ok(f) => {
+                    SERVICE_SEEN_ONLINE.store(true, Ordering::Release);
+                    opened = Some(f);
+                    break;
+                }
+                Err(e) => {
+                    let code = e.raw_os_error().unwrap_or(0);
+                    last_err = format!("Index service not reachable: {e}");
+                    let can_retry = code == ERROR_PIPE_BUSY_CODE
+                        || (code == ERROR_FILE_NOT_FOUND_CODE && attempt + 1 < max_attempts);
+                    if !can_retry || attempt + 1 >= max_attempts {
+                        if code == ERROR_FILE_NOT_FOUND_CODE {
+                            SERVICE_SEEN_ONLINE.store(false, Ordering::Release);
+                        }
+                        break;
+                    }
+                    let backoff_ms = match attempt {
+                        0 => 1,
+                        1 => 3,
+                        2 => 5,
+                        _ => 8,
+                    };
+                    std::thread::sleep(Duration::from_millis(backoff_ms));
+                }
+            }
+        }
+
+        let mut file = opened.ok_or(last_err)?;
 
         let mut payload =
             serde_json::to_string(req).map_err(|e| format!("Failed to encode IPC request: {e}"))?;
