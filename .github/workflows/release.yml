@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional tag name to verify/release (defaults to nsh.json version)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release version matches nsh.json
+        id: version
+        run: |
+          $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
+          $appVersion = [string]$manifest.version
+          $tagName = if ("${{ github.ref_type }}" -eq "tag") {
+            "${{ github.ref_name }}"
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.tag }}")) {
+            "${{ inputs.tag }}"
+          } else {
+            "v$appVersion"
+          }
+          $expectedTag = "v$appVersion"
+          if ($tagName -ne $expectedTag) {
+            throw "Tag '$tagName' does not match nsh.json version '$appVersion' (expected '$expectedTag')."
+          }
+          $isPrerelease = if ($tagName.Contains("-")) { "true" } else { "false" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tagName"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$appVersion"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=$isPrerelease"
+          Write-Host "Verified release tag $tagName (version $appVersion, prerelease=$isPrerelease)"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ext/disk-tree
+            ext/explorer-fs
+            ext/file-preview
+            ext/os-shell
+            ext/quick-search
+
+      - name: Install NSH CLI
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\nsh\bin"
+
+      - name: Ensure Inno Setup 6 is available
+        run: |
+          $isccPaths = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          )
+          $found = $isccPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          } else {
+            Write-Host "Using Inno Setup at $found"
+          }
+
+      - name: Type-check before packaging
+        run: |
+          nsh --version
+          nsh check
+
+      - name: Package Windows installer & portable ZIP
+        run: pwsh -File scripts/package-windows.ps1
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: VeloFiles ${{ steps.version.outputs.tag }}
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          generate_release_notes: true
+          files: .nsh/out/release/*
+          body: |
+            ## Downloads (Windows x64)
+            - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-x64-setup.exe`
+            - **Portable Archive**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-x64-portable.zip` (includes `VeloFilesIndexService.exe`)
+            - **Checksums**: `SHA256SUMS.txt`
+
+            See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) for detailed highlights.

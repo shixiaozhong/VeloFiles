@@ -90,3 +90,7 @@ nsh run
 # Build Windows release directory, portable ZIP, and Inno Setup installer with `VeloFilesIndexService.exe` bundled
 pwsh -File scripts/package-windows.ps1
 ```
+
+## License
+
+Licensed under the [MIT License](LICENSE).

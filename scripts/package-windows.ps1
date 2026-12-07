@@ -125,6 +125,33 @@ try {
   }
 
   Write-Host ""
+  $manifest = Get-Content -LiteralPath (Join-Path $repoRoot "nsh.json") -Raw | ConvertFrom-Json
+  $appVersion = [string]$manifest.version
+  $releaseDir = Join-Path $resolvedOutDir "release"
+  if (Test-Path -LiteralPath $releaseDir) {
+    Remove-Item -LiteralPath $releaseDir -Recurse -Force
+  }
+  New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+
+  $releaseAssets = New-Object System.Collections.Generic.List[string]
+  $versionedZip = Join-Path $releaseDir "VeloFiles-v${appVersion}-windows-x64-portable.zip"
+  Copy-Item -LiteralPath $zipPath -Destination $versionedZip -Force
+  $releaseAssets.Add($versionedZip)
+
+  if (Test-Path -LiteralPath $setupPath -PathType Leaf) {
+    $versionedSetup = Join-Path $releaseDir "VeloFiles-v${appVersion}-windows-x64-setup.exe"
+    Copy-Item -LiteralPath $setupPath -Destination $versionedSetup -Force
+    $releaseAssets.Add($versionedSetup)
+  }
+
+  $checksumLines = foreach ($asset in $releaseAssets) {
+    $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path -Leaf $asset)"
+  }
+  $checksumFile = Join-Path $releaseDir "SHA256SUMS.txt"
+  Set-Content -LiteralPath $checksumFile -Value $checksumLines -Encoding ascii
+  $releaseAssets.Add($checksumFile)
+
   Write-Host "Packaged artifacts in ${resolvedOutDir}:"
   foreach ($artifact in @(
     (Join-Path $stageDir "VeloFiles.exe"),
@@ -137,6 +164,13 @@ try {
       $mb = [math]::Round($info.Length / 1MB, 2)
       Write-Host ("  - {0} ({1} MB / {2} B)" -f $info.Name, $mb, $info.Length)
     }
+  }
+  Write-Host ""
+  Write-Host "Versioned release assets in ${releaseDir}:"
+  foreach ($asset in $releaseAssets) {
+    $info = Get-Item -LiteralPath $asset
+    $mb = [math]::Round($info.Length / 1MB, 2)
+    Write-Host ("  - {0} ({1} MB / {2} B)" -f $info.Name, $mb, $info.Length)
   }
 } finally {
   Pop-Location

@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-and-test:
+    name: Check, Build & Test (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ext/disk-tree
+            ext/explorer-fs
+            ext/file-preview
+            ext/os-shell
+            ext/quick-search
+
+      - name: Install NSH CLI
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\nsh\bin"
+
+      - name: Verify NSH CLI & Type-check
+        run: |
+          nsh --version
+          nsh check
+
+      - name: Build bundle
+        run: nsh build
+
+      - name: Run Rust crate unit tests
+        run: |
+          $crates = @("disk-tree", "explorer-fs", "file-preview", "quick-search")
+          foreach ($crate in $crates) {
+            Write-Host "=== cargo test ext/$crate ==="
+            cargo test --manifest-path "ext/$crate/Cargo.toml"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run TSX unit tests
+        run: |
+          $unitSuites = @(
+            "src/format.test.tsx",
+            "src/batchRename.test.tsx",
+            "src/pathAutocomplete.test.tsx",
+            "src/archivePath.test.tsx",
+            "src/store/actions.test.tsx"
+          )
+          foreach ($suite in $unitSuites) {
+            Write-Host "=== nsh test $suite ==="
+            nsh test $suite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run headless desktop E2E tests
+        run: |
+          $e2eSuites = @(
+            "tests/settingsAndLauncher.test.tsx",
+            "tests/archivesAndPreview.test.tsx",
+            "tests/viewsAndTabs.test.tsx",
+            "tests/fileOps.test.tsx",
+            "App.test.tsx"
+          )
+          foreach ($suite in $e2eSuites) {
+            Write-Host "=== nsh test $suite ==="
+            nsh test $suite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
