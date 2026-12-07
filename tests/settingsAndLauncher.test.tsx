@@ -210,3 +210,26 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
   expect(app.spanStyle("text:Home").fontSize).toBe(14);
 });
+
+test("Settings About exposes whole-app update check, search match, and auto-check toggle", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+
+  // Search for "update" surfaces the About section
+  await app.type("id:settings-search-input", "update");
+  await app.waitFor("id:settings-about-section");
+  await app.waitFor("id:about-check-updates-btn");
+  await app.waitFor("id:about-auto-update-switch");
+
+  // Toggle startup auto-check switch off and back on
+  await app.press("id:about-auto-update-switch");
+  await app.press("id:about-auto-update-switch");
+
+  // Trigger manual check in dev/test runtime -> shows friendly non-packaged notice
+  await app.press("id:about-check-updates-btn");
+  await app.waitFor("id:about-update-status");
+  await app.waitFor("Automatic updates are only available in packaged release builds.");
+});

@@ -19,6 +19,7 @@ import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { SettingsView } from "./src/components/SettingsView";
+import { requestSettingsSection } from "./src/components/settings/settingsShared";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
@@ -40,6 +41,7 @@ import {
   cancelInlineRename,
   cancelPaneDrag,
   cancelTabDrag,
+  checkUpdatesManually,
   cleanupActionResources,
   cleanupDiskTreeScans,
   cleanupQuickSearchTimers,
@@ -111,6 +113,7 @@ import {
   registerWorkspaceDropRef,
   removeExplorerWindow,
   reopenClosedTab,
+  scheduleStartupUpdateCheck,
   searchQuery,
   selectAll,
   selectEdge,
@@ -641,6 +644,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
 function Root() {
   applyCurrentAppearance();
   prewarmCommonSystemIcons();
+  scheduleStartupUpdateCheck();
 
   const showActiveWindow = () => {
     focusExplorerWindow();
@@ -738,6 +742,15 @@ function Root() {
           onSelect: () => openLauncher(),
         },
         { type: "separator" },
+        {
+          label: t("tray.checkUpdates"),
+          onSelect: () => {
+            showActiveWindow();
+            requestSettingsSection("about");
+            openSettings();
+            void checkUpdatesManually();
+          },
+        },
         {
           label: t("tray.settings"),
           onSelect: () => {

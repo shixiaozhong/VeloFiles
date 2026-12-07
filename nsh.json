@@ -5,6 +5,9 @@
   "build": 1,
   "icon": "assets/icon.png",
   "singleInstance": true,
+  "updater": {
+    "github": "shixiaozhong/VeloFiles"
+  },
   "theme": {
     "cssVars": {
       "theme": {

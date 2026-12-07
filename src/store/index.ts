@@ -6,4 +6,5 @@ export * from "./prefs";
 export * from "./tabs";
 export * from "./tags";
 export * from "./directoryWatch";
+export * from "./updater";
 export * from "./windows";

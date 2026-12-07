@@ -84,8 +84,8 @@ jobs:
           nsh --version
           nsh check
 
-      - name: Package Windows installer & portable ZIP
-        run: pwsh -File scripts/package-windows.ps1
+      - name: Package Windows installer, portable ZIP & update manifest
+        run: pwsh -File scripts/package-windows.ps1 -ReleaseTag "${{ steps.version.outputs.tag }}"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -98,7 +98,8 @@ jobs:
           body: |
             ## Downloads (Windows x64)
             - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-x64-setup.exe`
-            - **Portable Archive**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-x64-portable.zip` (includes `VeloFilesIndexService.exe`)
+            - **Portable / Auto-Update Archive**: `VeloFiles-${{ steps.version.outputs.version }}-windows-x86_64.zip` (includes `VeloFilesIndexService.exe`)
+            - **Updater Manifest**: `latest.json`
             - **Checksums**: `SHA256SUMS.txt`
 
             See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) for detailed highlights.

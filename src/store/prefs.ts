@@ -141,6 +141,7 @@ interface SavedPrefs {
   singleWindowMode?: boolean;
   defaultOpenLocation?: DefaultOpenLocation;
   restoreTabsOnStartup?: boolean;
+  autoCheckUpdates?: boolean;
   fileTagsEnabled?: boolean;
   autoCalculateFolderSizes?: boolean;
   diskTreeEnabled?: boolean;
@@ -197,6 +198,7 @@ const _showTrayIcon = signal(true);
 const _singleWindowMode = signal(false);
 const _defaultOpenLocation = signal<DefaultOpenLocation>("home");
 const _restoreTabsOnStartup = signal(true);
+const _autoCheckUpdates = signal(true);
 const _fileTagsEnabled = signal(true);
 const _autoCalculateFolderSizes = signal(false);
 const _diskTreeEnabled = signal(false);
@@ -378,6 +380,7 @@ function persistPrefs() {
     singleWindowMode: _singleWindowMode(),
     defaultOpenLocation: _defaultOpenLocation(),
     restoreTabsOnStartup: _restoreTabsOnStartup(),
+    autoCheckUpdates: _autoCheckUpdates(),
     fileTagsEnabled: _fileTagsEnabled(),
     autoCalculateFolderSizes: _autoCalculateFolderSizes(),
     diskTreeEnabled: _diskTreeEnabled(),
@@ -493,6 +496,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (typeof saved.restoreTabsOnStartup === "boolean") {
         _restoreTabsOnStartup.set(saved.restoreTabsOnStartup);
+      }
+      if (typeof saved.autoCheckUpdates === "boolean") {
+        _autoCheckUpdates.set(saved.autoCheckUpdates);
       }
       if (typeof saved.fileTagsEnabled === "boolean") {
         _fileTagsEnabled.set(saved.fileTagsEnabled);
@@ -653,6 +659,7 @@ export const showTrayIcon = () => _showTrayIcon();
 export const singleWindowMode = () => _singleWindowMode();
 export const defaultOpenLocation = () => _defaultOpenLocation();
 export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
+export const autoCheckUpdates = () => _autoCheckUpdates();
 export const fileTagsEnabled = () => _fileTagsEnabled();
 export const autoCalculateFolderSizes = () => _autoCalculateFolderSizes();
 export const diskTreeEnabled = () => _diskTreeEnabled();
@@ -938,6 +945,11 @@ export function setDefaultOpenLocation(location: DefaultOpenLocation) {
 
 export function setRestoreTabsOnStartup(enabled: boolean) {
   _restoreTabsOnStartup.set(enabled);
+  persistPrefs();
+}
+
+export function setAutoCheckUpdates(enabled: boolean) {
+  _autoCheckUpdates.set(enabled);
   persistPrefs();
 }
 

@@ -5,13 +5,17 @@ Builds VeloFiles for Windows with the background NTFS/ReFS indexing service bund
 .DESCRIPTION
 Builds `VeloFilesIndexService.exe` in release mode, runs `nsh package --target windows`,
 copies `VeloFilesIndexService.exe` alongside `VeloFiles.exe`, refreshes `VeloFiles.zip`,
-and compiles the Inno Setup installer (`VeloFiles-setup.exe`) when `ISCC.exe` is available.
+compiles the Inno Setup installer (`VeloFiles-setup.exe`) when `ISCC.exe` is available,
+and generates the NSH whole-app update manifest (`latest.json`) for GitHub Releases.
 #>
 param(
   [string]$OutDir = ".nsh\out",
   [switch]$SkipServiceBuild,
   [switch]$SkipInstaller,
-  [string]$IsccPath = ""
+  [switch]$SkipUpdateManifest,
+  [string]$IsccPath = "",
+  [string]$ReleaseTag = "",
+  [string]$UpdateKeyPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -127,6 +131,11 @@ try {
   Write-Host ""
   $manifest = Get-Content -LiteralPath (Join-Path $repoRoot "nsh.json") -Raw | ConvertFrom-Json
   $appVersion = [string]$manifest.version
+  $effectiveTag = if (-not [string]::IsNullOrWhiteSpace($ReleaseTag)) {
+    $ReleaseTag.Trim()
+  } else {
+    "v$appVersion"
+  }
   $releaseDir = Join-Path $resolvedOutDir "release"
   if (Test-Path -LiteralPath $releaseDir) {
     Remove-Item -LiteralPath $releaseDir -Recurse -Force
@@ -134,7 +143,8 @@ try {
   New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
   $releaseAssets = New-Object System.Collections.Generic.List[string]
-  $versionedZip = Join-Path $releaseDir "VeloFiles-v${appVersion}-windows-x64-portable.zip"
+  # Canonical `<name>-<version>-<os>-<arch>.zip` name required by `nsh update-manifest`.
+  $versionedZip = Join-Path $releaseDir "VeloFiles-${appVersion}-windows-x86_64.zip"
   Copy-Item -LiteralPath $zipPath -Destination $versionedZip -Force
   $releaseAssets.Add($versionedZip)
 
@@ -142,6 +152,68 @@ try {
     $versionedSetup = Join-Path $releaseDir "VeloFiles-v${appVersion}-windows-x64-setup.exe"
     Copy-Item -LiteralPath $setupPath -Destination $versionedSetup -Force
     $releaseAssets.Add($versionedSetup)
+  }
+
+  if (-not $SkipUpdateManifest -and $null -ne $manifest.updater) {
+    $notesPath = $null
+    $changelogPath = Join-Path $repoRoot "CHANGELOG.md"
+    if (Test-Path -LiteralPath $changelogPath -PathType Leaf) {
+      $changelogText = Get-Content -LiteralPath $changelogPath -Raw
+      $escapedVer = [regex]::Escape($appVersion)
+      $sectionMatch = [regex]::Match(
+        $changelogText,
+        "(?ms)^##\s+\[${escapedVer}\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
+      )
+      if ($sectionMatch.Success -and -not [string]::IsNullOrWhiteSpace($sectionMatch.Groups[1].Value)) {
+        $notesPath = Join-Path $resolvedOutDir "release-notes.md"
+        Set-Content -LiteralPath $notesPath -Value $sectionMatch.Groups[1].Value.Trim() -Encoding utf8
+      }
+    }
+
+    $effectiveKeyPath = if (-not [string]::IsNullOrWhiteSpace($UpdateKeyPath)) {
+      $UpdateKeyPath
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:NSH_UPDATE_KEY_PATH)) {
+      $env:NSH_UPDATE_KEY_PATH
+    } else {
+      ""
+    }
+
+    $baseUrl = if ($null -ne $manifest.updater.github -and -not [string]::IsNullOrWhiteSpace([string]$manifest.updater.github)) {
+      "https://github.com/$($manifest.updater.github)/releases/download/$effectiveTag"
+    } else {
+      ""
+    }
+
+    Write-Host "[6/6] Generating NSH update manifest (latest.json)..."
+    $umArgs = New-Object System.Collections.Generic.List[string]
+    $umArgs.Add("update-manifest")
+    $umArgs.Add($versionedZip)
+    if (-not [string]::IsNullOrWhiteSpace($baseUrl)) {
+      $umArgs.Add("--base-url")
+      $umArgs.Add($baseUrl)
+    }
+    if ($null -ne $notesPath) {
+      $umArgs.Add("--notes")
+      $umArgs.Add($notesPath)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($effectiveKeyPath)) {
+      $umArgs.Add("--key")
+      $umArgs.Add($effectiveKeyPath)
+    }
+    $umArgs.Add("-o")
+    $umArgs.Add($releaseDir)
+
+    & nsh @umArgs
+    if ($LASTEXITCODE -ne 0) {
+      throw "nsh update-manifest failed (exit code $LASTEXITCODE)."
+    }
+
+    foreach ($manifestFile in @("latest.json", "latest.json.sig")) {
+      $mfPath = Join-Path $releaseDir $manifestFile
+      if (Test-Path -LiteralPath $mfPath -PathType Leaf) {
+        $releaseAssets.Add($mfPath)
+      }
+    }
   }
 
   $checksumLines = foreach ($asset in $releaseAssets) {

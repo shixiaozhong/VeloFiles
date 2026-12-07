@@ -1,6 +1,6 @@
 // Shared primitives, section registry, and keyword-matching helpers for SettingsView.
 import type { JSX } from "nsh";
-import { platform, View } from "nsh";
+import { platform, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../../i18n";
 import { indexStatus } from "../../store";
@@ -15,6 +15,18 @@ export type SettingsSectionId =
   | "disktree"
   | "about";
 
+const _requestedSettingsSection = signal<SettingsSectionId | null>(null);
+
+export const requestedSettingsSection = () => _requestedSettingsSection();
+
+export function requestSettingsSection(section: SettingsSectionId) {
+  _requestedSettingsSection.set(section);
+}
+
+export function clearRequestedSettingsSection() {
+  _requestedSettingsSection.set(null);
+}
+
 export type ShowCardFn = (section: SettingsSectionId, keywords: string) => boolean;
 
 export const STARTUP_GROUP_KEYWORDS =
@@ -24,7 +36,7 @@ export const DISK_TREE_KEYWORDS =
   "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";
 
 export const ABOUT_KEYWORDS =
-  "about version build app id platform windows rust nsh velofiles github modules environment 关于 版本 软件 信息 环境 模块";
+  "about version build app id platform windows rust nsh velofiles github modules environment update updates upgrade check auto latest 关于 版本 软件 信息 环境 模块 更新 检查 升级 自动更新";
 
 export const SETTINGS_KEYWORDS = {
   language: "language locale english chinese 简体中文 语言 跟随系统",

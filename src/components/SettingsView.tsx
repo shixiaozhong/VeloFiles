@@ -1,13 +1,15 @@
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
-import { Scroll, signal, View } from "nsh";
+import { effect, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
 import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
+  clearRequestedSettingsSection,
   DISK_TREE_KEYWORDS,
   matchesFilter,
+  requestedSettingsSection,
   SECTIONS,
   SETTINGS_KEYWORDS,
   STARTUP_GROUP_KEYWORDS,
@@ -24,6 +26,15 @@ export function SettingsView() {
   const activeSection = signal<SettingsSectionId>("general");
   const filterQuery = signal("");
   const cpuCount = DiskTree.cpuCount();
+
+  effect(() => {
+    const requested = requestedSettingsSection();
+    if (requested) {
+      filterQuery.set("");
+      activeSection.set(requested);
+      clearRequestedSettingsSection();
+    }
+  });
   const isSearching = () => filterQuery().trim().length > 0;
   const currentSectionMeta = () =>
     SECTIONS.find((s) => s.id === activeSection()) ?? SECTIONS[0];

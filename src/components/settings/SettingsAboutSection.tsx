@@ -1,10 +1,27 @@
-// About section (application metadata, copyable environment diagnostics, native Rust modules list).
+// About section (application metadata, whole-app updater, environment diagnostics, native Rust modules).
 import { cleanup, Clipboard, Image, signal, View } from "nsh";
+import { Switch } from "nsh/base";
 import { OsShell } from "os-shell";
 import appIcon from "../../../assets/icon.png";
 import nshManifest from "../../../nsh.json";
+import { formatBytes } from "../../format";
 import { t } from "../../i18n";
-import { Badge, Button, Text } from "../../ui";
+import {
+  applyUpdateNow,
+  applyUpdateOnQuit,
+  autoCheckUpdates,
+  availableUpdate,
+  checkUpdatesManually,
+  downloadAvailableUpdate,
+  installQueuedOnQuit,
+  openUpdateDownloadPage,
+  setAutoCheckUpdates,
+  updateError,
+  updateProgress,
+  updateProgressPercent,
+  updateStatus,
+} from "../../store";
+import { Badge, Button, Icon, Text } from "../../ui";
 import {
   ABOUT_KEYWORDS,
   formatIndexSummary,
@@ -46,6 +63,26 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
       copiedAboutInfo.set(false);
       copiedInfoTimer = null;
     }, 2000);
+  };
+
+  const isBusyCheckingOrDownloading = () =>
+    updateStatus() === "checking" || updateStatus() === "downloading";
+
+  const checkButtonLabel = () => {
+    const st = updateStatus();
+    if (st === "checking") return t("settings.about.updateChecking");
+    if (st === "downloading") return t("settings.about.updateDownloading");
+    return t("settings.about.updateCheckBtn");
+  };
+
+  const downloadProgressText = () => {
+    const prog = updateProgress();
+    if (!prog) return t("settings.about.updateDownloading");
+    const pct = updateProgressPercent();
+    if (prog.total && prog.total > 0 && pct !== null) {
+      return `${formatBytes(prog.received)} / ${formatBytes(prog.total)} (${pct}%)`;
+    }
+    return formatBytes(prog.received);
   };
 
   return (
@@ -100,6 +137,191 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
             />
           </View>
         </View>
+
+        <SettingCard
+          title={t("settings.about.updateTitle")}
+          description={t("settings.about.updateDesc")}
+          right={
+            <Button
+              label={checkButtonLabel()}
+              icon="refresh-cw"
+              variant="outline"
+              size="sm"
+              disabled={isBusyCheckingOrDownloading()}
+              testID="about-check-updates-btn"
+              onPress={() => void checkUpdatesManually()}
+            />
+          }
+        >
+          <View class="gap-3 border-t border-border pt-3">
+            <View class="flex-row items-center justify-between gap-4">
+              <View class="flex-1 min-w-0 gap-0.5">
+                <Text class="text-xs font-medium text-foreground">
+                  {t("settings.about.updateAutoTitle")}
+                </Text>
+                <Text class="text-xs text-muted-foreground">
+                  {t("settings.about.updateAutoDesc")}
+                </Text>
+              </View>
+              <Switch
+                checked={autoCheckUpdates()}
+                onChange={(e) => setAutoCheckUpdates(e.checked)}
+                testID="about-auto-update-switch"
+                accessibilityLabel={t("settings.about.updateAutoTitle")}
+                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+              />
+            </View>
+
+            <If when={updateStatus() !== "idle"}>
+              <View
+                testID="about-update-status"
+                class="gap-2.5 rounded-lg border border-border/80 bg-card px-3.5 py-3"
+              >
+                <If when={updateStatus() === "checking"}>
+                  <View class="flex-row items-center gap-2">
+                    <Icon name="refresh-cw" size={14} tone="primary" />
+                    <Text class="text-xs text-muted-foreground">
+                      {t("settings.about.updateChecking")}
+                    </Text>
+                  </View>
+                </If>
+
+                <If when={updateStatus() === "up-to-date"}>
+                  <View class="flex-row items-center gap-2">
+                    <Icon name="check" size={14} tone="primary" />
+                    <Text class="text-xs font-medium text-foreground">
+                      {t("settings.about.updateUpToDate", { version: nshManifest.version })}
+                    </Text>
+                  </View>
+                </If>
+
+                <If when={updateStatus() === "dev"}>
+                  <View class="flex-row items-center gap-2">
+                    <Icon name="info" size={14} tone="muted" />
+                    <Text class="flex-1 text-xs text-muted-foreground">
+                      {t("settings.about.updateDevNotice")}
+                    </Text>
+                  </View>
+                </If>
+
+                <If when={updateStatus() === "error"}>
+                  <View class="flex-row items-start gap-2">
+                    <Icon name="alert-circle" size={14} tone="destructive" />
+                    <Text class="flex-1 text-xs text-destructive">
+                      {t("settings.about.updateError", {
+                        error: updateError() ?? t("common.unknownError"),
+                      })}
+                    </Text>
+                  </View>
+                </If>
+
+                <If when={updateStatus() === "available" ? availableUpdate() : null}>
+                  {(upd) => (
+                    <View class="gap-2.5">
+                      <View class="flex-row flex-wrap items-center justify-between gap-2">
+                        <View class="flex-row items-center gap-2">
+                          <Icon name="download" size={14} tone="primary" />
+                          <Text class="text-xs font-semibold text-foreground">
+                            {t("settings.about.updateAvailable", { version: upd().version })}
+                          </Text>
+                        </View>
+                        <If
+                          when={upd().canInstall}
+                          else={
+                            <Button
+                              label={t("settings.about.updateOpenDownload")}
+                              icon="external-link"
+                              variant="primary"
+                              size="sm"
+                              testID="about-open-download-btn"
+                              onPress={openUpdateDownloadPage}
+                            />
+                          }
+                        >
+                          <Button
+                            label={t("settings.about.updateDownloadBtn")}
+                            icon="download"
+                            variant="primary"
+                            size="sm"
+                            testID="about-download-update-btn"
+                            onPress={() => void downloadAvailableUpdate()}
+                          />
+                        </If>
+                      </View>
+                      <If when={Boolean(upd().notes && upd().notes!.trim().length > 0)}>
+                        <View class="rounded-md border border-border/60 bg-background/60 px-3 py-2">
+                          <Text class="text-xs text-muted-foreground">
+                            {upd().notes!.trim()}
+                          </Text>
+                        </View>
+                      </If>
+                    </View>
+                  )}
+                </If>
+
+                <If when={updateStatus() === "downloading"}>
+                  <View class="gap-2">
+                    <View class="flex-row items-center justify-between gap-2">
+                      <Text class="text-xs font-medium text-foreground">
+                        {t("settings.about.updateDownloadingVersion", {
+                          version: availableUpdate()?.version ?? "",
+                        })}
+                      </Text>
+                      <Text class="font-mono text-xs text-muted-foreground">
+                        {downloadProgressText()}
+                      </Text>
+                    </View>
+                    <View class="h-1.5 overflow-hidden rounded-full bg-muted">
+                      <View
+                        class="h-full rounded-full bg-primary"
+                        style={{
+                          width: `${updateProgressPercent() ?? 20}%`,
+                        }}
+                      />
+                    </View>
+                  </View>
+                </If>
+
+                <If when={updateStatus() === "ready"}>
+                  <View class="gap-2.5">
+                    <View class="flex-row items-center gap-2">
+                      <Icon name="check" size={14} tone="primary" />
+                      <Text class="flex-1 text-xs font-medium text-foreground">
+                        {installQueuedOnQuit()
+                          ? t("settings.about.updateQueuedOnQuit", {
+                              version: availableUpdate()?.version ?? "",
+                            })
+                          : t("settings.about.updateReady", {
+                              version: availableUpdate()?.version ?? "",
+                            })}
+                      </Text>
+                    </View>
+                    <View class="flex-row flex-wrap gap-2">
+                      <Button
+                        label={t("settings.about.updateInstallNow")}
+                        icon="refresh-cw"
+                        variant="primary"
+                        size="sm"
+                        testID="about-install-now-btn"
+                        onPress={() => void applyUpdateNow()}
+                      />
+                      <If when={!installQueuedOnQuit()}>
+                        <Button
+                          label={t("settings.about.updateInstallOnQuit")}
+                          variant="outline"
+                          size="sm"
+                          testID="about-install-quit-btn"
+                          onPress={() => void applyUpdateOnQuit()}
+                        />
+                      </If>
+                    </View>
+                  </View>
+                </If>
+              </View>
+            </If>
+          </View>
+        </SettingCard>
 
         <SettingCard
           title={t("settings.about.envTitle")}

@@ -53,7 +53,7 @@ English · [简体中文](README.zh-CN.md)
 ### 🛡️ Resilient File Ops & Windows Integration
 - **Concurrent Multi-Job Transfers & Safe Conflicts**: Asynchronous chunked copy/move queue with cancel support, atomic backup-swap conflict resolution (`Overwrite` / `Skip` / `Keep both` + `Apply to all`), and full `Ctrl+Z` / `Ctrl+Y` Undo/Redo stack.
 - **Drag-and-Drop & Batch Rename**: Drag files into subfolders, across tabs, Dual Panes, or Sidebar favorites/drives (`Ctrl`-drag to copy, drag out of archives to extract). Press `F2` on 2+ items for two-phase Batch Rename (Find/Replace, Prefix/Suffix, Numbering, Case/Extension) with live collision preview.
-- **Native Windows Touchpoints**: In-app Recycle Bin (`trash://`), Finder-style colored file tags (`tag:`) preserved across moves/undos, one-click Windows Quick Access import, native STA COM shell icons & `Open with…`, Windows Terminal (`` Ctrl+` ``) / VS Code actions, English & Simplified Chinese (`en` / `zh-CN`), 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), and 6 accent colors.
+- **Native Windows Touchpoints**: In-app Recycle Bin (`trash://`), Finder-style colored file tags (`tag:`) preserved across moves/undos, one-click Windows Quick Access import, native STA COM shell icons & `Open with…`, Windows Terminal (`` Ctrl+` ``) / VS Code actions, built-in whole-app updates (**Settings → About**), English & Simplified Chinese (`en` / `zh-CN`), 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), and 6 accent colors.
 
 ---
 
@@ -64,7 +64,7 @@ Download the latest release for **Windows 10 / 11 (x64)** from [GitHub Releases]
 | Package | File Pattern | Best For |
 | :--- | :--- | :--- |
 | **Windows Installer** | `VeloFiles-v*-windows-x64-setup.exe` | Standard installation with Start Menu shortcut & uninstaller |
-| **Portable ZIP** | `VeloFiles-v*-windows-x64-portable.zip` | Unzip and run anywhere with no installation |
+| **Portable / Auto-Update ZIP** | `VeloFiles-*-windows-x86_64.zip` | Unzip and run anywhere (also powers built-in whole-app updates via `latest.json`) |
 | **Checksums** | `SHA256SUMS.txt` | Verifying download integrity |
 
 Verify file integrity in PowerShell:
