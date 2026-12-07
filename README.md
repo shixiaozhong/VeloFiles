@@ -1,95 +1,226 @@
+<div align="center">
+
+<img src="assets/icon.png" alt="VeloFiles icon" width="84" />
+
 # VeloFiles
 
-A fast, lightweight native Windows desktop file explorer built with **Native Shell (NSH)** and **Rust** (`nshm` crates), combining an Arke-inspired tabbed workspace, deep Spacebar Quick Look previews, an opt-in DiskTree space analyzer, and a Listary-style Quick Launcher backed by a low-memory NTFS MFT & ReFS background indexing service.
+**A fast, lightweight native Windows file explorer built with Native Shell (NSH) and Rust.**
 
-## Highlights
+Tabbed workspace · Dual pane · Spacebar Quick Look & 3D preview · Virtual archives · DiskTree analyzer · Zero-UAC full-disk search
 
-- **Arke-Inspired Tabbed Shell**
-  - Custom integrated TitleBar tabs with pinning, duplication, **startup session restore** (toggleable in Settings), **`Ctrl+Shift+T`** closed-tab reopening, and a Home overview page
-  - Windows 11-style Command Bar **`Sort ▾`** (with **`Group by`**: None / Name / Date modified / Type / Size) and **`View ▾`** (**Extra large / Large / Medium / Small icons**, Details, Miller Columns, **Compact view**, and **Show** submenu for File name extensions, Hidden items, Details pane), plus side-by-side **Dual Pane** (`Alt+Shift+P`, drag any top tab onto another tab or left/right workspace half to split, one-click detach back to separate tab, independent per-pane Back/Up/Home/breadcrumbs/inline path editing, independent Grid/Details view modes, Swap/Sync actions, and `Tab` pane switching) and **per-folder remembered layout, icon size, sort & grouping**
-  - **Address Bar live path autocomplete** (`Ctrl+L`) with `Tab` longest-common-prefix / folder completion and keyboard dropdown navigation
-  - **In-App Recycle Bin (`trash://`)** from Sidebar or Quick Launcher to filter, sort, inspect original paths & deletion times, restore, permanently delete, or empty Recycle Bin
-  - **Details view folder size calculation** (on-demand per-folder or all-folders scan + optional **Auto-calculate folder sizes** setting) with LRU caching, size-aware sorting, and StatusBar selection totals
-  - Full keyboard navigation, `Shift`/`Ctrl` multi-selection, Undo/Redo stack (`Ctrl+Z` / `Ctrl+Y`), live `ReadDirectoryChangesW` directory auto-refresh, and Windows Terminal (`` Ctrl+` ``) / VS Code / Copy Path context actions
-  - **Virtual Archive Directory Browsing (`archive://`)**: open `.zip`, `.7z`, `.3mf`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, and `.rar` archives uniformly as read-only virtual folders with breadcrumb navigation, Spacebar Quick Look for inner files, external temp-file opening, selective extraction, and drag-out to extract
-  - **`.3mf` Package Banner & Inspector**: dedicated header banner with embedded thumbnail, slicer/designer/title metadata, model/gcode/image counts, one-click `3D` / `Metadata` jumps, streaming structural skeleton summaries for large `.model` XML files, and native `Open in app` / `Open with…` launching
-  - **Internal drag-and-drop** into subfolders, across top tabs, Dual Panes, and Sidebar folders/favorites/drives (Move by default, `Ctrl`-drag to Copy, drag out of archives to Extract, floating preview pill)
-  - **Copy / Move Name Conflict Dialog** (`Overwrite` / `Skip` / `Keep both` + `Apply to all remaining conflicts`) backed by atomic backup-swap replacement
-  - **Asynchronous progress banner & Windows taskbar progress** with mid-operation cancellation for both chunked file copy/move and multi-format archive compress/extract (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`)
-  - **Multi-select Batch Rename** (`F2` with 2+ items selected) supporting Find/Replace, Prefix/Suffix, Numbering, and Case/Extension transforms with live collision preview and atomic `Ctrl+Z` / `Ctrl+Y` Undo/Redo
-  - Finder-style **Colored File Tags** with Sidebar Favorites & Tags views, automatic tag migration across moves and undos, and `tag:` filtering
-  - Drag-and-drop Sidebar shortcut & Favorites reordering, plus one-click Windows Quick Access import (`Sync now`)
-  - Full-page Arke-style **Settings** tab (`Ctrl+,`) with live `Find a setting` search, 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), 6 accent colors, and Lucide / Windows native shell icon toggle
+English · [简体中文](README.zh-CN.md)
 
-- **Spacebar Quick Look & Details Inspector**
-  - **Interactive 3D Models** (`.stl`, `.obj`, `.glb`, `.gltf`): pure-Rust parsers + watertight O(N) Vertex Clustering simplification + offline WebGL2 viewport (orbit/pan/zoom, wireframe, build plate grid) in both Quick Look and right-side Details Pane
-  - **Native Video & Audio Playback**: inline playback controls directly inside Quick Look
-  - **Archive Inner Preview & `.3mf` Inspector**: Spacebar Quick Look inside `.zip`, `.7z`, `.3mf`, `.tar.*`, and `.rar` virtual folders (code/text, Markdown, CSV/TSV, full images, streaming `.model` XML skeleton), embedded `.3mf` thumbnail extraction, and native `Open` / `Open with…` launching
-  - **Native PDF Page Preview** via Windows WinRT `Windows.Data.Pdf.PdfDocument` with multi-page navigation
-  - **Syntax-Highlighted Code & Text** with line numbers & folding, **Markdown** with relative local image resolution, and **CSV/TSV** tabular preview
-  - Multi-format compress/extract (`.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.rar`) & Properties dialog (`Alt+Enter`) with on-demand SHA-256 hashing
+[![CI](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml/badge.svg)](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/shixiaozhong/VeloFiles?display_name=tag)](https://github.com/shixiaozhong/VeloFiles/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#download--installation)
+[![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#architecture)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-- **Disk Space Analyzer (DiskTree)**
-  - Opt-in toggle in Settings (`Ctrl+,`), launchable from the Command Bar, folder/drive context menus, or Quick Launcher
-  - Standalone multi-threaded Rust scanner (`ext/disk-tree`) built on a compact 4-buffer CSR arena with per-tab session caching, instant drill-down, incremental tree updates on Recycle Bin deletion, and immediate memory release + Windows heap compaction when DiskTree tabs close
-  - Interactive squarified **Treemap** (`Depth 1–3`) with context menu, **category pill filtering**, **subtree file search**, `Size` / `Files` metrics, `Largest` / `Oldest` / `Newest` (Age) sorting, `Items` / `Largest files` / `Most files` panels, keyboard shortcuts (`Backspace` / `Alt+Up` / `F5`), `Hidden files` / `Apparent size` toggles, and worker presets (`Miser`, `Balanced`, `Aggressive`, `Drain My Battery`)
+[Download](#download--installation) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Architecture](#architecture) · [Development](#development) · [Changelog](CHANGELOG.md)
 
-- **Listary-Style Quick Launcher & Full-Disk Search (`Ctrl+K` / `Alt+Space`)**
-  - **Zero-UAC Full-Disk Background Service (`VeloFilesIndexService.exe`)**: one-time UAC install runs a `LocalSystem` Windows service that enumerates NTFS MFT (`FSCTL_ENUM_USN_DATA`) + live USN Journal (`FSCTL_READ_USN_JOURNAL`) AND parallel-indexes ReFS Dev Drives / exFAT with `ReadDirectoryChangesW`, serving queries over a local-only Named Pipe with automatic light-sleep working-set trimming (~5–15 MB idle)
-  - **Compact 12-Byte Arena Index**: compact 12-byte file records + 10-byte sorted FRN lookup table for 2.8M+ live-indexed files at 0% idle CPU, with multi-core chunked top-K scanning
-  - **Windows App Launcher**: indexes Start Menu, Desktop shortcuts, and built-in system tools with native Windows icons, MRU frequency ranking, Chinese pinyin initials/full matching, acronym matching (`vcode`, `vscode`, `vs`, `qlm`), prefixes (`a:`, `f:`, `d:`, `in:`, `ext:stl`, `tag:red`, `>` commands), and inline calculator (`= (128 + 32) * 2`)
-  - Optional Windows **Global Wake Hotkey** (`Alt+Space`, `Ctrl+Shift+Space`, `Ctrl+Alt+Space`, `Alt+Q`)
+</div>
+
+---
+
+## Features
+
+### 🗂️ Tabbed Workspace & Dual Pane
+- **Custom TitleBar Tabs & Multi-Window**: Pin/duplicate tabs, startup session restore, closed-tab reopening (`Ctrl+Shift+T`), Home overview, and isolated multi-window sessions (`Ctrl+N`) with independent state and per-window dialogs.
+- **Flexible Views & Per-Folder Memory**: Details, Grid (**Extra large / Large / Medium / Small icons**), Miller Columns, Compact view, and `Group by` (Name / Date modified / Type / Size) with remembered per-folder layout, icon size, sort, and grouping.
+- **Side-by-Side Dual Pane (`Alt+Shift+P`)**: Drag any tab onto another tab or left/right workspace half to split, detach back with one click, swap/sync panes, switch active pane with `Tab`, and use independent history, breadcrumbs, and view modes per pane.
+- **Smart Address Bar & Live Refresh**: Live path autocomplete (`Ctrl+L`) with `Tab` longest-common-prefix completion, real-time `ReadDirectoryChangesW` directory auto-refresh, and on-demand or automatic Details-view folder size calculation with LRU caching.
+
+### 👁️ Spacebar Quick Look & Interactive 3D Preview
+- **Instant Preview (`Space`)**: Step through files with `←` / `→` for syntax-highlighted code/text (with line numbers & folding), Markdown (with relative local image resolution), CSV/TSV tables, images, inline native audio/video playback, and native Windows WinRT PDF multi-page preview.
+- **Interactive 3D Models (`.stl`, `.obj`, `.glb`, `.gltf`)**: Pure-Rust parsers with watertight O(N) Vertex Clustering simplification and an offline WebGL2 viewport (orbit/pan/zoom, wireframe, build plate grid) in both Quick Look and the right-side Details Pane.
+- **File Properties (`Alt+Enter`)**: Metadata inspection with on-demand SHA-256 checksum calculation.
+
+### 📦 Virtual Archive Browsing & `.3mf` Inspector
+- **Browse Archives as Folders (`archive://`)**: Open `.zip`, `.7z`, `.3mf`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, and `.rar` as read-only virtual folders with breadcrumbs, Spacebar Quick Look for inner files, external temp-file opening, selective extraction, and drag-out extraction.
+- **Dedicated `.3mf` Inspector**: Header banner with embedded thumbnail, slicer/designer/title metadata, model/G-code/image counts, one-click `3D` / `Metadata` jumps, streaming structural summaries for large `.model` XML files, and native `Open in app` / `Open with…` launching.
+- **Async Multi-Format Compress & Extract**: Background progress banner, Windows taskbar progress, and mid-operation cancellation across `.zip`, `.7z`, `.tar.*`, `.gz`, and `.rar`.
+
+### 📊 Disk Space Analyzer (`DiskTree`)
+- **Opt-In Built-In Analyzer**: Enable in Settings (`Ctrl+,`) and launch from the Command Bar, folder/drive context menus, or Quick Launcher.
+- **Compact Rust CSR Arena Scanner**: Multi-threaded scanning with worker presets (`Miser`, `Balanced`, `Aggressive`, `Drain My Battery`), instant drill-down, incremental updates on Recycle Bin deletion, and automatic memory release + idle LRU/TTL pruning when tabs close.
+- **Interactive Treemap & Insights**: Squarified Treemap (`Depth 1–3`) with context menu, category pill filters, subtree file search, `Size` / `Files` metrics, `Largest` / `Oldest` / `Newest` sorting, and `Items` / `Largest files` / `Most files` views.
+
+### ⚡ Quick Launcher & Zero-UAC Full-Disk Search
+- **Quick Launcher (`Alt+Space`) & In-App Global Search (`Ctrl+K`)**: Indexes Start Menu, Desktop shortcuts, and system tools alongside full-disk files with MRU ranking, Chinese pinyin full/initial matching, acronym matching (`vcode`, `vscode`, `vs`), filter prefixes (`a:`, `f:`, `d:`, `in:`, `ext:stl`, `tag:red`, `>`), and inline math calculator (`= (128 + 32) * 2`).
+- **Zero-UAC Background Index Service (`VeloFilesIndexService.exe`)**: Optional one-time UAC install runs a `LocalSystem` Windows service using NTFS MFT (`FSCTL_ENUM_USN_DATA`) + live USN Journal (`FSCTL_READ_USN_JOURNAL`) plus parallel ReFS / exFAT `ReadDirectoryChangesW` indexing over a local-only Named Pipe — handling 2.8M+ files at 0% idle CPU and ~5–15 MB light-sleep memory.
+- **Global Wake Hotkey**: Optional system-wide hotkey (`Alt+Space`, `Ctrl+Shift+Space`, `Ctrl+Alt+Space`, or `Alt+Q`) with system tray support.
+
+### 🛡️ Resilient File Ops & Windows Integration
+- **Concurrent Multi-Job Transfers & Safe Conflicts**: Asynchronous chunked copy/move queue with cancel support, atomic backup-swap conflict resolution (`Overwrite` / `Skip` / `Keep both` + `Apply to all`), and full `Ctrl+Z` / `Ctrl+Y` Undo/Redo stack.
+- **Drag-and-Drop & Batch Rename**: Drag files into subfolders, across tabs, Dual Panes, or Sidebar favorites/drives (`Ctrl`-drag to copy, drag out of archives to extract). Press `F2` on 2+ items for two-phase Batch Rename (Find/Replace, Prefix/Suffix, Numbering, Case/Extension) with live collision preview.
+- **Native Windows Touchpoints**: In-app Recycle Bin (`trash://`), Finder-style colored file tags (`tag:`) preserved across moves/undos, one-click Windows Quick Access import, native STA COM shell icons & `Open with…`, Windows Terminal (`` Ctrl+` ``) / VS Code actions, English & Simplified Chinese (`en` / `zh-CN`), 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), and 6 accent colors.
+
+---
+
+## Download & Installation
+
+Download the latest release for **Windows 10 / 11 (x64)** from [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases):
+
+| Package | File Pattern | Best For |
+| :--- | :--- | :--- |
+| **Windows Installer** | `VeloFiles-v*-windows-x64-setup.exe` | Standard installation with Start Menu shortcut & uninstaller |
+| **Portable ZIP** | `VeloFiles-v*-windows-x64-portable.zip` | Unzip and run anywhere with no installation |
+| **Checksums** | `SHA256SUMS.txt` | Verifying download integrity |
+
+Verify file integrity in PowerShell:
+
+```powershell
+Get-FileHash .\VeloFiles-v0.1.0-windows-x64-setup.exe -Algorithm SHA256
+```
+
+> **Note on `VeloFilesIndexService.exe` (Optional):** Both the installer and portable ZIP bundle `VeloFilesIndexService.exe`. The service is **not** installed or started automatically—if you want instant full-disk NTFS/ReFS search without running VeloFiles as Administrator, enable Quick Search in **Settings (`Ctrl+,`) → Tools** and click **Install Service** once. Communication is strictly local-only via Windows Named Pipe with zero network access.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Alt+Space` | Toggle Quick Launcher (also configurable as global wake hotkey) |
+| `Ctrl+K` | Focus Address Bar in **full-disk global search** scope |
+| `Ctrl+F` | Filter / search in current folder |
+| `Ctrl+L` | Edit Address Bar path (with live autocomplete & `Tab` completion) |
+| `Space` | Toggle Quick Look preview (`←` / `→` to step between files) |
+| `Alt+Enter` | Open File Properties dialog (with on-demand SHA-256) |
+| `Alt+Shift+P` | Toggle side-by-side Dual Pane (`Tab` switches active pane) |
+| `Ctrl+N` | Open a new VeloFiles window |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | New tab / Close tab / Reopen last closed tab |
+| `Alt+←` / `Alt+→` / `Alt+↑` (`Backspace`) | Back / Forward / Parent folder |
+| `F5` / `Ctrl+R` | Refresh current directory |
+| `Ctrl+Shift+N` | Create new folder |
+| `F2` | Inline rename (1 item) or **Batch Rename** (2+ items) |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste |
+| `Ctrl+Shift+C` | Copy selected file paths to clipboard |
+| `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / Redo file operation |
+| `Delete` / `Shift+Delete` | Move to Recycle Bin / Permanent delete |
+| `` Ctrl+` `` | Open current folder in Windows Terminal |
+| `Ctrl+,` | Open Settings |
+
+---
 
 ## Architecture
 
-VeloFiles uses NSH **Mixed Mode** (TSX reactive UI + 5 standalone Rust `nshm` crates):
+VeloFiles uses **NSH Mixed Mode**: a reactive TSX UI layer communicating with **5 standalone Rust `nshm` native modules** (with blocking filesystem/COM/archive workloads offloaded off the UI thread) plus an optional standalone Windows service binary.
+
+```mermaid
+flowchart LR
+  UI["TSX Reactive UI<br/>App.tsx · src/components/ · src/store/"]
+  FS["ext/explorer-fs<br/>FS · Transfers · Archives · Watch"]
+  PV["ext/file-preview<br/>3D · PDF · 3MF · Text/CSV/MD"]
+  DT["ext/disk-tree<br/>CSR Arena Scanner · Treemap"]
+  OS["ext/os-shell<br/>Drives · Recycle Bin · STA COM"]
+  QS["ext/quick-search<br/>Launcher · Pinyin · Hotkey"]
+  SVC["VeloFilesIndexService.exe<br/>NTFS MFT/USN · ReFS Indexer"]
+
+  UI --> FS
+  UI --> PV
+  UI --> DT
+  UI --> OS
+  UI --> QS
+  QS <-->|"Local Named Pipe"| SVC
+```
 
 ```text
-App.tsx                         Main window shell & global keymaps
+App.tsx                              Multi-window shell, tray lifecycle & global keymaps
+nsh.json                             App manifest, permissions & native extension declarations
 src/
-├── archivePath.ts              Virtual `archive://` path parser, format detection & breadcrumb helpers
-├── batchRename.ts              Pure batch-rename rule engine & collision validator
-├── pathAutocomplete.ts         Path draft parser, longest-common-prefix & dropdown completion helpers
-├── ui/                         Design system tokens, theme presets, styled controls
-├── store/                      Reactive state (tabs, prefs, actions, dragDrop, folderSizes, launcher, tags, directoryWatch)
-└── components/                 TitleBar, Sidebar, AddressBar, FileListView, FileColumnsView,
-                                DetailsPane, DiskTreeView, TrashView, QuickLookModal, Model3dViewer,
-                                QuickLauncherModal, PropertiesDialog, SettingsView, BatchRenameDialog,
-                                TransferConflictDialog, TransferProgressBanner, FileDragGhost, preview/
+├── archivePath.ts                   Virtual `archive://` path parser & format detection
+├── batchRename.ts                   Two-phase batch-rename engine & collision validator
+├── pathAutocomplete.ts              Address Bar draft parser & LCP completion engine
+├── format.ts / i18n.ts              Formatting utilities & en / zh-CN localization
+├── ui/                              Design tokens, theme & viz palettes, styled controls
+├── store/
+│   ├── actionsCore.ts               Per-window origin context, CRUD, dialogs & tag sync
+│   ├── actionsHistory.ts            Undo/Redo history stack & reverse-execution engine
+│   ├── actionsTransfer.ts           Concurrent transfer queue, conflict policy & compress/extract
+│   ├── tabsFactory.ts / tabsSession.ts / tabsDiskTree.ts
+│   │                                Per-window tabs, dual-pane state, session restore & DiskTree
+│   └── prefs.ts / launcher.ts / dragDrop.ts / folderSizes.ts / tags.ts / directoryWatch.ts / windows.ts
+└── components/
+    ├── file-list/                   Details/Grid views, archive/.3mf banner, context menus & interactions
+    ├── disk-tree/                   Controls bar, rows, squarified Treemap & helpers
+    ├── settings/                    General, Appearance, Files, Tools & About sections
+    ├── preview/                     Media, WinRT PDF & CSV/TSV table previews
+    └── ...                          TitleBar, Sidebar, AddressBar, CommandBar, DetailsPane,
+                                     QuickLookModal, Model3dViewer, QuickLauncherModal, TrashView, etc.
 ext/
-├── disk-tree/                  Multi-threaded space scanner, CSR arena tree, Treemap/category/age aggregation
-├── explorer-fs/                Directory listing, CRUD, chunked async transfer/cancel, conflict policies,
-│                               virtual archive browsing/selective extract, async compress/extract
-│                               progress & cancel, background folder sizes, SHA-256
-├── file-preview/               3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/3MF/CSV/MD preview
-├── os-shell/                   Drives, Recycle Bin (`list/restore/delete/empty`), Win32 shell icons, Open With, Quick Access COM
-└── quick-search/               Quick Launcher engine, NTFS MFT/USN + ReFS indexer, pinyin matcher,
-                                global hotkey, and standalone `VeloFilesIndexService` Windows service binary
+├── explorer-fs/                     Directory listing, CRUD, async transfers, archive/{browse,compress,extract}, watch
+├── file-preview/                    3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/.3mf preview
+├── disk-tree/                       Multi-threaded CSR arena scanner, Treemap aggregation & LRU/TTL pruning
+├── os-shell/                        Drives, Recycle Bin, Win32 shell icons, Open With & Quick Access COM
+└── quick-search/                    App/file search, pinyin matcher, global hotkey & VeloFilesIndexService binary
+tests/                               Domain E2E test suites (fileOps, archivesAndPreview, viewsAndTabs, settingsAndLauncher)
+scripts/package-windows.ps1          Windows release bundler (portable ZIP, Inno Setup installer & SHA256SUMS)
 ```
+
+---
 
 ## Development
 
-Prerequisites: [NSH CLI](https://nsh.dev) (`nsh 0.8.0`) and Rust toolchain (`cargo`).
+### Prerequisites
+- **Windows 10 / 11 (x64)**
+- **Rust toolchain** (`rustup` / `cargo`, MSVC target)
+- **NSH CLI** (`nsh 0.8.0`):
+  ```powershell
+  irm https://nsh.dev/install.ps1 | iex
+  ```
+- *(Optional)* **Inno Setup 6** (`iscc`) for building the Windows `.exe` installer
+
+### Build & Run
 
 ```powershell
-# Build the optional Windows background index service binary (for full-disk NTFS/ReFS search)
+# 1. Build the optional background index service binary
 cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin VeloFilesIndexService
 
-# Type-check Rust + TSX
+# 2. Type-check Rust crates and TSX
 nsh check
 
-# Bundle app
+# 3. Bundle the desktop application
 nsh build
 
-# Run all Rust unit tests + headless desktop UI tests
-nsh test
-
-# Launch desktop app
+# 4. Launch VeloFiles
 nsh run
+```
 
-# Build Windows release directory, portable ZIP, and Inno Setup installer with `VeloFilesIndexService.exe` bundled
+### Testing
+
+```powershell
+# Rust unit tests
+cargo test --manifest-path ext/disk-tree/Cargo.toml
+cargo test --manifest-path ext/explorer-fs/Cargo.toml
+cargo test --manifest-path ext/file-preview/Cargo.toml
+cargo test --manifest-path ext/quick-search/Cargo.toml
+
+# TSX unit tests
+nsh test src/archivePath.test.tsx src/batchRename.test.tsx src/format.test.tsx src/pathAutocomplete.test.tsx src/store/actions.test.tsx
+
+# Headless desktop UI E2E suites
+nsh test App.test.tsx
+nsh test tests/fileOps.test.tsx
+nsh test tests/archivesAndPreview.test.tsx
+nsh test tests/viewsAndTabs.test.tsx
+nsh test tests/settingsAndLauncher.test.tsx
+```
+
+### Release Packaging
+
+```powershell
+# Generates .nsh/out/release/ with portable ZIP, Inno Setup installer, and SHA256SUMS.txt
 pwsh -File scripts/package-windows.ps1
 ```
+
+---
+
+## Contributing & Docs
+
+- Read [CHANGELOG.md](CHANGELOG.md) for release history and [DESIGN.md](DESIGN.md) for design notes.
+- Found a bug or have a feature idea? Open a [Bug Report](https://github.com/shixiaozhong/VeloFiles/issues/new?template=bug_report.yml) or [Feature Request](https://github.com/shixiaozhong/VeloFiles/issues/new?template=feature_request.yml).
+- Pull requests are welcome — please run `nsh check` and relevant unit/E2E tests before submitting.
 
 ## License
 
