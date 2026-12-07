@@ -107,13 +107,23 @@ pub fn parse_manifest(xml: &str) -> Vec<DeclaredVerb> {
 }
 
 /// Splits `Name_1.2.3.4_x64__publisher` into `("Name_publisher", [1, 2, 3, 4])`.
+/// Uses right-splitting so package names containing underscores are preserved.
 pub fn family_and_version(full: &str) -> Option<(String, Vec<u32>)> {
-    let parts: Vec<&str> = full.split('_').collect();
+    let parts: Vec<&str> = full.rsplitn(5, '_').collect();
     if parts.len() != 5 {
         return None;
     }
-    let version = parts[1].split('.').map(|n| n.parse().unwrap_or(0)).collect();
-    Some((format!("{}_{}", parts[0], parts[4]), version))
+    let publisher = parts[0];
+    let version_str = parts[3];
+    let name = parts[4];
+    if name.is_empty() || publisher.is_empty() || version_str.is_empty() {
+        return None;
+    }
+    let version = version_str
+        .split('.')
+        .map(|n| n.parse().unwrap_or(0))
+        .collect();
+    Some((format!("{name}_{publisher}"), version))
 }
 
 /// Keeps only the highest-version package per family.
@@ -141,12 +151,13 @@ pub fn applies(types: &[String], items: &[PathBuf], background: bool) -> bool {
     !items.is_empty()
         && items.iter().all(|p| {
             if p.parent().is_none() {
-                return has("Drive") || has("Directory");
+                return has("Drive") || has("Directory") || has("AllFilesystemObjects");
             }
             if p.is_dir() {
-                return has("Directory") || has("Folder");
+                return has("Directory") || has("Folder") || has("AllFilesystemObjects");
             }
             has("*")
+                || has("AllFilesystemObjects")
                 || p.extension()
                     .is_some_and(|e| has(&format!(".{}", e.to_string_lossy())))
         })
@@ -159,11 +170,15 @@ mod win {
     use std::time::{Duration, Instant};
 
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree,
+        CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree, IClassFactory,
+    };
+    use windows::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
+        GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
     };
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey,
-        RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
+        HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ,
+        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
     };
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
@@ -173,7 +188,7 @@ mod win {
     use windows::Win32::UI::WindowsAndMessaging::{
         ASFW_ANY, AllowSetForegroundWindow, DestroyIcon, HICON,
     };
-    use windows::core::{GUID, PCWSTR, PWSTR};
+    use windows::core::{GUID, HRESULT, Interface, PCWSTR, PWSTR, s};
 
     const PACKAGES_KEY: &str =
         r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
@@ -195,7 +210,7 @@ mod win {
         String::from_utf16_lossy(&buf[..end])
     }
 
-    fn parse_guid_str(s: &str) -> Option<GUID> {
+    pub(super) fn parse_guid_str(s: &str) -> Option<GUID> {
         let clean = s.trim().trim_matches(|c| c == '{' || c == '}');
         let parts: Vec<&str> = clean.split('-').collect();
         if parts.len() != 5
@@ -337,6 +352,116 @@ mod win {
         out
     }
 
+    fn windows_apps_package_dir(package_full: &str) -> PathBuf {
+        let program_files = std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+        program_files.join("WindowsApps").join(package_full)
+    }
+
+    /// Locates `AppxManifest.xml` for both regular MSIX packages (where `PackageRootFolder`
+    /// contains the manifest) and Windows 11 Sparse MSIX packages (such as TortoiseGit,
+    /// VS Code, Zed, and Notepad++), where `PackageRootFolder` points to `ExternalLocation`
+    /// while the manifest itself lives under `%ProgramFiles%\WindowsApps\<PackageFullName>`.
+    fn find_manifest_path(package_root: &Path, package_full: &str) -> Option<PathBuf> {
+        let direct = package_root.join("AppxManifest.xml");
+        if direct.is_file() {
+            return Some(direct);
+        }
+        let windows_apps = windows_apps_package_dir(package_full).join("AppxManifest.xml");
+        if windows_apps.is_file() {
+            return Some(windows_apps);
+        }
+        None
+    }
+
+    /// Fallback activation for in-proc `PackagedCom` `IExplorerCommand` DLLs when
+    /// `CoCreateInstance` returns `E_ACCESSDENIED` / `REGDB_E_CLASSNOTREG` for an
+    /// unpackaged desktop caller.
+    fn create_via_packaged_com_dll(
+        clsid: &GUID,
+        clsid_str: &str,
+        package_full: &str,
+        package_root: &Path,
+    ) -> Option<IExplorerCommand> {
+        let braced = format!("{{{clsid_str}}}");
+        let rel_key = format!(r"PackagedCom\Package\{package_full}\Class\{braced}");
+        let dll_rel = reg_string(HKEY_CLASSES_ROOT, &rel_key, "DllPath")
+            .or_else(|| {
+                reg_string(
+                    HKEY_CURRENT_USER,
+                    &format!(r"Software\Classes\{rel_key}"),
+                    "DllPath",
+                )
+            })
+            .or_else(|| {
+                reg_string(
+                    HKEY_LOCAL_MACHINE,
+                    &format!(r"SOFTWARE\Classes\{rel_key}"),
+                    "DllPath",
+                )
+            })?;
+        let trimmed = dll_rel.trim().trim_matches('"');
+        if trimmed.is_empty() {
+            return None;
+        }
+        let raw_path = PathBuf::from(trimmed);
+        let dll_path = if raw_path.is_absolute() {
+            raw_path
+        } else {
+            let candidate = package_root.join(&raw_path);
+            if candidate.is_file() {
+                candidate
+            } else {
+                let alt = windows_apps_package_dir(package_full).join(&raw_path);
+                if alt.is_file() { alt } else { return None }
+            }
+        };
+        if !dll_path.is_file() {
+            return None;
+        }
+        let w = wide(&dll_path.to_string_lossy());
+        unsafe {
+            let hmod = LoadLibraryExW(
+                PCWSTR(w.as_ptr()),
+                None,
+                LOAD_WITH_ALTERED_SEARCH_PATH,
+            )
+            .ok()?;
+            let mut pinned = windows::Win32::Foundation::HMODULE::default();
+            let _ = GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                PCWSTR(hmod.0 as *const u16),
+                &mut pinned,
+            );
+            let proc = GetProcAddress(hmod, s!("DllGetClassObject"))?;
+            type DllGetClassObjectFn = unsafe extern "system" fn(
+                *const GUID,
+                *const GUID,
+                *mut *mut std::ffi::c_void,
+            ) -> HRESULT;
+            let get_class_obj: DllGetClassObjectFn = std::mem::transmute(proc);
+            let mut factory_raw: *mut std::ffi::c_void = std::ptr::null_mut();
+            let hr = get_class_obj(clsid, &IClassFactory::IID, &mut factory_raw);
+            if hr.is_err() || factory_raw.is_null() {
+                return None;
+            }
+            let factory = IClassFactory::from_raw(factory_raw);
+            factory.CreateInstance::<_, IExplorerCommand>(None).ok()
+        }
+    }
+
+    pub(super) fn create_explorer_command(d: &DeclaredVerb) -> Option<IExplorerCommand> {
+        let clsid = parse_guid_str(&d.clsid_str)?;
+        let made: windows::core::Result<IExplorerCommand> = unsafe {
+            CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER)
+        };
+        if let Ok(cmd) = made {
+            return Some(cmd);
+        }
+        create_via_packaged_com_dll(&clsid, &d.clsid_str, &d.package_full, &d.package_root)
+    }
+
     pub fn declared_verbs() -> Vec<DeclaredVerb> {
         let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = guard.as_ref().filter(|c| c.at.elapsed() < CACHE_TTL) {
@@ -349,7 +474,10 @@ mod win {
             let Some(root) = reg_string(HKEY_CURRENT_USER, &key_path, "PackageRootFolder") else {
                 continue;
             };
-            let manifest_path = Path::new(&root).join("AppxManifest.xml");
+            let root_path = PathBuf::from(&root);
+            let Some(manifest_path) = find_manifest_path(&root_path, &full) else {
+                continue;
+            };
             let Ok(xml) = std::fs::read_to_string(&manifest_path) else {
                 continue;
             };
@@ -359,7 +487,7 @@ mod win {
             for mut d in parse_manifest(&xml) {
                 if !out.iter().any(|o| o.clsid_str == d.clsid_str) {
                     d.package_full = full.clone();
-                    d.package_root = PathBuf::from(&root);
+                    d.package_root = root_path.clone();
                     out.push(d);
                 }
             }
@@ -486,8 +614,32 @@ mod win {
             return None;
         }
         let mut p = PathBuf::from(&norm);
-        if !p.is_absolute() && !package_root.as_os_str().is_empty() {
-            p = package_root.join(norm.trim_start_matches('\\'));
+        if !p.is_absolute() {
+            let rel = norm.trim_start_matches('\\');
+            if !package_root.as_os_str().is_empty() {
+                let candidate = package_root.join(rel);
+                if candidate.exists() {
+                    p = candidate;
+                } else if !package_full.is_empty() {
+                    let staged = windows_apps_package_dir(package_full).join(rel);
+                    if staged.exists() {
+                        p = staged;
+                    } else {
+                        p = candidate;
+                    }
+                } else {
+                    p = candidate;
+                }
+            }
+            if !p.exists() && !rel.contains('\\') && index.is_some() {
+                let sys_root = std::env::var_os("SystemRoot")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+                let sys_dll = sys_root.join("System32").join(rel);
+                if sys_dll.exists() {
+                    p = sys_dll;
+                }
+            }
         }
         if !p.exists() && index.is_none() {
             p = resolve_mrt_png(&p)?;
@@ -503,7 +655,7 @@ mod win {
             .to_ascii_lowercase();
 
         // Direct PNG file inside the package: base64-encode straight to data URI!
-        if ext == "png" && index.is_none() {
+        if ext == "png" && (index.is_none() || index == Some(0)) {
             let bytes = std::fs::read(&p).ok()?;
             if bytes.len() <= 256 * 1024 && bytes.starts_with(&[137, 80, 78, 71]) {
                 return Some(format!(
@@ -651,13 +803,7 @@ mod win {
             return (out, keep);
         };
         for d in wanted {
-            let Some(clsid) = parse_guid_str(&d.clsid_str) else {
-                continue;
-            };
-            let made: windows::core::Result<IExplorerCommand> = unsafe {
-                CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER)
-            };
-            if let Ok(cmd) = made {
+            if let Some(cmd) = create_explorer_command(&d) {
                 crate::sta::pin_com_module(&cmd);
                 if let Some(shown) = collect_cmd(
                     &cmd,
@@ -751,5 +897,29 @@ mod tests {
         assert!(applies(&star_types, &[PathBuf::from("a.txt")], false));
         assert!(applies(&txt_types, &[PathBuf::from("a.TXT")], false));
         assert!(!applies(&txt_types, &[PathBuf::from("a.png")], false));
+    }
+
+    #[test]
+    fn parses_package_names_with_underscores() {
+        let (fam, ver) =
+            family_and_version("My_Cool_App_2.3.4.5_x64__abc123").expect("should parse");
+        assert_eq!(fam, "My_Cool_App_abc123");
+        assert_eq!(ver, vec![2, 3, 4, 5]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn queries_packaged_verbs_for_real_directory() {
+        let dir = std::env::current_dir().unwrap();
+        let res = crate::context_menu::query_shell_menu(
+            vec![dir.to_string_lossy().into_owned()],
+            false,
+            false,
+        )
+        .expect("query_shell_menu on real dir should succeed");
+        let parsed: serde_json::Value = serde_json::from_str(&res.items_json).unwrap();
+        assert!(parsed.is_array());
+        crate::context_menu::release_shell_menu(res.session_id);
+        assert!(res.session_id >= 1.0);
     }
 }

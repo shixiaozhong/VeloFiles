@@ -81,10 +81,12 @@ import {
   openCompressDialog,
   openDiskTree,
   openEntry,
+  openExplorerWindow,
   openFileLocation,
   openFolderProperties,
   openNewFileDialog,
   openNewFolderDialog,
+  openNewTab,
   openProperties,
   openQuickLook,
   openRenameDialog,
@@ -320,11 +322,25 @@ function EntryContextMenuItems(props: {
       <If
         when={!props.entry().isDir && isBrowsableArchivePath(props.entry().path)}
         else={
-          <MenuItem
-            label={props.entry().isDir ? t("common.open") : t("common.openWithDefaultApp")}
-            icon={props.entry().isDir ? "folder" : "external-link"}
-            onSelect={() => openEntry(props.entry(), props.pane)}
-          />
+          <>
+            <MenuItem
+              label={props.entry().isDir ? t("common.open") : t("common.openWithDefaultApp")}
+              icon={props.entry().isDir ? "folder" : "external-link"}
+              onSelect={() => openEntry(props.entry(), props.pane)}
+            />
+            <If when={props.entry().isDir && multiPaths().length === 1}>
+              <MenuItem
+                label={t("common.openInNewTab")}
+                icon="plus"
+                onSelect={() => openNewTab(props.entry().path)}
+              />
+              <MenuItem
+                label={t("common.openInNewWindow")}
+                icon="app-window"
+                onSelect={() => openExplorerWindow({ initialPath: props.entry().path })}
+              />
+            </If>
+          </>
         }
       >
         <MenuItem

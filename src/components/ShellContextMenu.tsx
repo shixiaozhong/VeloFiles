@@ -339,13 +339,13 @@ export function ShellContextMenuHost(props: {
         sharedShellItems.set([]);
         activeShellMenuHostId.set(hostId);
       });
-      // Let Frame 0 paint the popup immediately before updating selection or starting COM pre-warm.
+      // Let Frame 0 paint the popup immediately before updating selection or starting COM query.
       prewarmTimer = setTimeout(() => {
         prewarmTimer = null;
         if (!isOpen()) return;
         props.onBeforeOpen?.();
         startQuery();
-      }, pinnedShellVerbs().length > 0 ? 0 : 60);
+      }, 0);
     } else {
       if (isOpen()) activeShellMenuHostId.set(0);
       queryStarted = false;
@@ -458,10 +458,28 @@ function ShellSingleNode(props: {
   );
 }
 
+function normalizeClientSeparators(items: ShellMenuItem[]): ShellMenuItem[] {
+  const cleaned: ShellMenuItem[] = [];
+  for (const item of items) {
+    if (item.separator) {
+      if (cleaned.length === 0 || cleaned[cleaned.length - 1].separator) {
+        continue;
+      }
+      cleaned.push(item);
+    } else {
+      cleaned.push(item);
+    }
+  }
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1].separator) {
+    cleaned.pop();
+  }
+  return cleaned;
+}
+
 /**
- * Promotes user-pinned third-party shell items directly onto the primary context menu.
- * Renders cached labels + icons immediately on Frame 0 while COM loads in the background,
- * eliminating any menu height jump when `queryShellMenu` finishes.
+ * Promotes user-pinned shell items AND Windows 11 modern packaged `IExplorerCommand`
+ * extensions (TortoiseGit, Open with Code, Open with Zed, Open in Terminal, etc.)
+ * directly onto the primary context menu, matching Windows 11 File Explorer.
  */
 export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
   const pinnedMatches = (): ShellMenuItem[] => {
@@ -514,20 +532,46 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
     return out;
   };
 
+  const packagedMatches = (): ShellMenuItem[] => {
+    const liveItems = props.shell.items();
+    if (liveItems.length === 0) return [];
+    const pinnedKeys = new Set(pinnedShellVerbs().map((p) => p.key));
+    return liveItems.filter(
+      (it) => !it.separator && it.source === "packaged" && !pinnedKeys.has(it.key),
+    );
+  };
+
+  const hasAny = () => pinnedMatches().length > 0 || packagedMatches().length > 0;
+
   return (
-    <If when={pinnedMatches().length > 0}>
-      <ShellNodeList
-        items={pinnedMatches}
-        onInvoke={props.shell.invoke}
-        context={props.shell.context}
-        pinnable
-      />
+    <If when={hasAny()}>
+      <If when={pinnedMatches().length > 0}>
+        <ShellNodeList
+          items={pinnedMatches}
+          onInvoke={props.shell.invoke}
+          context={props.shell.context}
+          pinnable
+        />
+      </If>
+      <If when={packagedMatches().length > 0}>
+        <ShellNodeList
+          items={packagedMatches}
+          onInvoke={props.shell.invoke}
+          context={props.shell.context}
+        />
+      </If>
+      <MenuSeparator />
     </If>
   );
 }
 
-/** Async `More options ▸` submenu showing all third-party Windows Shell & Win11 packaged extensions. */
+/** Async `More options ▸` submenu showing classic Windows Shell extensions (and native fallback). */
 export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
+  const classicItems = (): ShellMenuItem[] =>
+    normalizeClientSeparators(
+      props.shell.items().filter((it) => it.separator || it.source !== "packaged"),
+    );
+
   return (
     <MenuSub
       label={t("shellMenu.moreOptions")}
@@ -542,7 +586,7 @@ export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
         else={<MenuItem label={t("shellMenu.loadingExtensions")} disabled />}
       >
         <If
-          when={props.shell.items().length > 0}
+          when={classicItems().length > 0}
           else={
             <MenuItem
               label={
@@ -555,7 +599,7 @@ export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
           }
         >
           <ShellNodeList
-            items={props.shell.items}
+            items={classicItems}
             onInvoke={props.shell.invoke}
             context={props.shell.context}
             pinnable
