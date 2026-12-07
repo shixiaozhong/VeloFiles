@@ -2,6 +2,7 @@ import type { InputRef } from "nsh";
 import { cleanup, effect, keymap, lifecycle, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/desktop";
+import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { t } from "./src/i18n";
@@ -701,6 +702,7 @@ function Root() {
         if (lifecycle() === "background" && !launcherOpen()) {
           trimSystemIconCache();
           try {
+            DiskTree.pruneIdleScans(1800);
             OsShell.trimMemory();
           } catch {
             // ignore on non-desktop runtimes

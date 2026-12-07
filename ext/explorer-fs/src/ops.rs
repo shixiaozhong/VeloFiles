@@ -249,6 +249,7 @@ pub fn rename_entry(path: &str, new_name: &str) -> Result<String, String> {
 }
 
 pub fn delete_entries(paths: &[String]) -> Result<u32, String> {
+    crate::watch::unwatch_under(paths);
     let mut count = 0u32;
     for p in paths {
         let target = Path::new(p);

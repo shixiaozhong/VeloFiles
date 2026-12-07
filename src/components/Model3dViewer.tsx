@@ -2,11 +2,25 @@ import type { WebViewRef } from "nsh";
 import { colorScheme, effect, Image, signal, View, WebView } from "nsh";
 import type { Model3dPreview } from "file-preview";
 import { t } from "../i18n";
-import { Badge, Button, Text } from "../ui";
+import {
+  Badge,
+  Button,
+  getModel3dViewportTheme,
+  MODEL3D_VIEWPORT_DARK,
+  MODEL3D_VIEWPORT_LIGHT,
+  Text,
+} from "../ui";
 
 const CHUNK_SIZE = 1024 * 1024;
 
-const VIEWER_HTML = `<!doctype html>
+function buildViewerHtml(initialDark: boolean): string {
+  const initialTheme = getModel3dViewportTheme(initialDark);
+  const darkBg = MODEL3D_VIEWPORT_DARK.cssBg;
+  const lightBg = MODEL3D_VIEWPORT_LIGHT.cssBg;
+  const [darkR, darkG, darkB] = MODEL3D_VIEWPORT_DARK.clearRgb;
+  const [lightR, lightG, lightB] = MODEL3D_VIEWPORT_LIGHT.clearRgb;
+
+  return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
@@ -14,7 +28,7 @@ const VIEWER_HTML = `<!doctype html>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   html, body, #gl { width: 100%; height: 100%; overflow: hidden; display: block; }
-  body { background: #f4f5f8; cursor: grab; }
+  body { background: ${initialTheme.cssBg}; cursor: grab; }
   body.dragging { cursor: grabbing; }
 </style>
 </head>
@@ -195,8 +209,12 @@ const VIEWER_HTML = `<!doctype html>
     target: [0, 25, 0],
     wireframe: false,
     showGrid: true,
-    dark: false,
+    dark: ${initialDark ? "true" : "false"},
   };
+
+  function syncBodyBg() {
+    document.body.style.background = state.dark ? ${JSON.stringify(darkBg)} : ${JSON.stringify(lightBg)};
+  }
 
   function buildGrid(radius, dark) {
     const span = Math.max(radius * 2.2, 5);
@@ -282,9 +300,9 @@ const VIEWER_HTML = `<!doctype html>
   function render() {
     resize();
     if (state.dark) {
-      gl.clearColor(0.145, 0.155, 0.175, 1.0);
+      gl.clearColor(${darkR}, ${darkG}, ${darkB}, 1.0);
     } else {
-      gl.clearColor(0.955, 0.962, 0.975, 1.0);
+      gl.clearColor(${lightR}, ${lightG}, ${lightB}, 1.0);
     }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
@@ -358,6 +376,7 @@ const VIEWER_HTML = `<!doctype html>
     state.heightYup = Math.max(meta.heightYup || 0, 0);
     state.quantScale = Math.max(meta.quantScale || state.radius, 1e-4);
     state.dark = !!meta.dark;
+    syncBodyBg();
     state.wireframe = !!meta.wireframe;
     state.showGrid = meta.grid !== false;
 
@@ -463,18 +482,21 @@ const VIEWER_HTML = `<!doctype html>
       if (typeof opts.grid === "boolean") state.showGrid = opts.grid;
       if (typeof opts.dark === "boolean" && opts.dark !== state.dark) {
         state.dark = opts.dark;
+        syncBodyBg();
         buildGrid(state.radius, state.dark);
       }
       render();
     },
   };
 
-  buildGrid(50, false);
+  syncBodyBg();
+  buildGrid(50, state.dark);
   render();
 })();
 </script>
 </body>
 </html>`;
+}
 
 function fmtDim(v: number): string {
   if (v >= 100) return v.toFixed(1);
@@ -490,6 +512,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
   const showThumb = signal(false);
 
   const isDark = () => colorScheme() === "dark";
+  const initialHtml = buildViewerHtml(isDark());
   const hasWebView = () => WebView.available();
 
   const runScript = (script: string) => {
@@ -612,7 +635,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
         >
           <WebView
             ref={(r) => (webViewRef = r)}
-            html={VIEWER_HTML}
+            html={initialHtml}
             zoomable={false}
             incognito
             onLoad={() => {

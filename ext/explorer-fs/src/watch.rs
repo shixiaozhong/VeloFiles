@@ -374,6 +374,52 @@ pub fn take_dir_changes() -> Vec<String> {
     }
 }
 
+/// Stops active directory watchers whose root equals or is nested under any path in `paths`,
+/// releasing Windows directory handles synchronously before deletion without disturbing unrelated watchers.
+pub fn unwatch_under(paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let prefixes: Vec<String> = paths
+        .iter()
+        .map(|p| normalize_key(p))
+        .filter(|k| !k.is_empty())
+        .collect();
+    if prefixes.is_empty() {
+        return;
+    }
+
+    #[cfg(windows)]
+    {
+        let mut to_stop = Vec::new();
+        if let Ok(mut map) = win::watchers().lock() {
+            let matching: Vec<String> = map
+                .keys()
+                .filter(|k| {
+                    prefixes.iter().any(|pref| {
+                        *k == pref
+                            || (k.starts_with(pref.as_str())
+                                && k.as_bytes().get(pref.len()) == Some(&b'\\'))
+                    })
+                })
+                .cloned()
+                .collect();
+            for k in matching {
+                if let Some(w) = map.remove(&k) {
+                    to_stop.push(w);
+                }
+            }
+        }
+        for w in to_stop {
+            w.stop();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = prefixes;
+    }
+}
+
 /// Stops all active directory watchers and releases their OS handles immediately.
 pub fn stop_all_watchers() {
     #[cfg(windows)]

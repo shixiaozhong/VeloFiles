@@ -264,6 +264,137 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return value === "system" || value === "light" || value === "dark" || value === "dark-gray";
 }
 
+export type DiskTreeAgeKey =
+  | "age-recent"
+  | "age-month"
+  | "age-quarter"
+  | "age-year"
+  | "age-old"
+  | "age-ancient";
+
+export interface DiskTreeVizPalette {
+  items: readonly string[];
+  other: string;
+  age: Record<DiskTreeAgeKey, string>;
+  categories: Record<string, string>;
+  treemapDomain: readonly string[];
+  treemapRange: readonly string[];
+}
+
+export const DISK_TREE_AGE_KEYS: readonly DiskTreeAgeKey[] = [
+  "age-recent",
+  "age-month",
+  "age-quarter",
+  "age-year",
+  "age-old",
+  "age-ancient",
+];
+
+function createDiskTreeVizPalette(
+  items: readonly string[],
+  other: string,
+  age: Record<DiskTreeAgeKey, string>,
+  categories: Record<string, string>,
+): DiskTreeVizPalette {
+  return {
+    items,
+    other,
+    age,
+    categories,
+    treemapDomain: [...items.map((_, i) => `slot-${i}`), "other", ...DISK_TREE_AGE_KEYS],
+    treemapRange: [...items, other, ...DISK_TREE_AGE_KEYS.map((k) => age[k])],
+  };
+}
+
+const DISK_TREE_VIZ_LIGHT = createDiskTreeVizPalette(
+  [
+    "#2563eb",
+    "#0d9488",
+    "#4f46e5",
+    "#d97706",
+    "#e11d48",
+    "#0891b2",
+    "#7c3aed",
+    "#059669",
+    "#ea580c",
+    "#db2777",
+  ],
+  "#64748b",
+  {
+    "age-recent": "#10b981",
+    "age-month": "#06b6d4",
+    "age-quarter": "#3b82f6",
+    "age-year": "#f59e0b",
+    "age-old": "#ea580c",
+    "age-ancient": "#e11d48",
+  },
+  {
+    folder: "#3b82f6",
+    media: "#0d9488",
+    code: "#6366f1",
+    archive: "#ea580c",
+    document: "#ca8a04",
+    app: "#db2777",
+    other: "#64748b",
+  },
+);
+
+const DISK_TREE_VIZ_DARK = createDiskTreeVizPalette(
+  [
+    "#3b82f6",
+    "#14b8a6",
+    "#6366f1",
+    "#f59e0b",
+    "#f43f5e",
+    "#06b6d4",
+    "#8b5cf6",
+    "#10b981",
+    "#f97316",
+    "#ec4899",
+  ],
+  "#94a3b8",
+  {
+    "age-recent": "#34d399",
+    "age-month": "#22d3ee",
+    "age-quarter": "#60a5fa",
+    "age-year": "#fbbf24",
+    "age-old": "#fb923c",
+    "age-ancient": "#fb7185",
+  },
+  {
+    folder: "#60a5fa",
+    media: "#2dd4bf",
+    code: "#818cf8",
+    archive: "#fb923c",
+    document: "#eab308",
+    app: "#f472b6",
+    other: "#94a3b8",
+  },
+);
+
+export function getDiskTreeVizPalette(scheme: "light" | "dark"): DiskTreeVizPalette {
+  return scheme === "dark" ? DISK_TREE_VIZ_DARK : DISK_TREE_VIZ_LIGHT;
+}
+
+export interface Model3dViewportTheme {
+  cssBg: string;
+  clearRgb: readonly [number, number, number];
+}
+
+export const MODEL3D_VIEWPORT_LIGHT: Model3dViewportTheme = {
+  cssBg: "#f4f5f8",
+  clearRgb: [0.955, 0.962, 0.975],
+};
+
+export const MODEL3D_VIEWPORT_DARK: Model3dViewportTheme = {
+  cssBg: "#25272d",
+  clearRgb: [0.145, 0.155, 0.175],
+};
+
+export function getModel3dViewportTheme(dark: boolean): Model3dViewportTheme {
+  return dark ? MODEL3D_VIEWPORT_DARK : MODEL3D_VIEWPORT_LIGHT;
+}
+
 export function buildExplorerTheme(
   pref: ThemePreference,
   accent: AccentColor,

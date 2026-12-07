@@ -1,14 +1,11 @@
 // Per-window Explorer tabs, dual-pane state, directory listings, selection, and navigation store.
 import { batch, computed, LayoutAnimation, reduceMotion, resource, signal, Storage } from "nsh";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
-import { DiskTree } from "disk-tree";
-import { QuickSearch } from "quick-search";
 import { invalidateFolderSizesForDir } from "./folderSizes";
 import {
   diskTreeEnabled,
   gridSizeForPath,
   groupByForPath,
-  prefsHydrated,
   quickSearchEnabled,
   restoreTabsOnStartup,
   setFolderGridSize,
@@ -27,6 +24,11 @@ import {
 import type { SortDir, SortKey } from "../format";
 import { isTagView, tagsVersion } from "./tags";
 import {
+  createDiskTreeSessionRegistry,
+  executeGlobalSearchQuery,
+  type GlobalSearchResultPayload,
+} from "./tabsDiskTree";
+import {
   bumpTrashVersion,
   canTabAcceptSplit,
   canTabMergeIntoDualPane,
@@ -37,7 +39,6 @@ import {
   isDiskTreeView,
   isNonDirectoryPath,
   isSettingsView,
-  isTransientPath,
   isVirtualView,
   loadPaneListing,
   makePane,
@@ -55,23 +56,14 @@ import {
   TAB_SESSION_KEY,
   TRASH_VIEW_PATH,
   type ClosedTabEntry,
-  type DiskTreeTabSession,
   type ExplorerTab,
   type GlobalSearchMeta,
   type KeyboardZone,
   type PaneId,
   type PaneSearchScope,
   type PaneState,
-  type SavedTabSession,
-  type SavedTabSnapshot,
 } from "./tabsHelpers";
-
-interface GlobalSearchResultPayload {
-  query: string;
-  entries: FileEntry[];
-  elapsedMs: number;
-  totalIndexed: number;
-}
+import { buildSavedSessionPayload, loadValidatedSavedTabs } from "./tabsSession";
 
 export interface CreateTabsStoreOptions {
   windowId: string;
@@ -85,66 +77,14 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   const windowId = options.windowId;
   const isPrimary = Boolean(options.isPrimary);
 
-  const _diskTreeSessions = new Map<string, DiskTreeTabSession>();
-
-  function tabStillHasDiskTreeRoot(tab: ExplorerTab, rootPath: string): boolean {
-    const expected = rootPath.toLowerCase();
-    const leftRoot = diskTreeTargetFromPath(tab.left.path);
-    if (leftRoot !== null && leftRoot.toLowerCase() === expected) return true;
-    if (tab.dualPane) {
-      const rightRoot = diskTreeTargetFromPath(tab.right.path);
-      if (rightRoot !== null && rightRoot.toLowerCase() === expected) return true;
-    }
-    return false;
-  }
-
-  function pruneDiskTreeSessions(tabList: ExplorerTab[]) {
-    if (_diskTreeSessions.size === 0) return;
-    for (const [tabId, session] of Array.from(_diskTreeSessions.entries())) {
-      const tab = tabList.find((t) => t.id === tabId);
-      if (!tab || !tabStillHasDiskTreeRoot(tab, session.rootPath)) {
-        _diskTreeSessions.delete(tabId);
-        DiskTree.releaseScan(session.scanId);
-      }
-    }
-  }
-
-  function getDiskTreeSession(tabId: string): DiskTreeTabSession | undefined {
-    return _diskTreeSessions.get(tabId);
-  }
-
-  function setDiskTreeSession(tabId: string, session: DiskTreeTabSession): void {
-    const prev = _diskTreeSessions.get(tabId);
-    if (prev && prev.scanId !== session.scanId) {
-      DiskTree.releaseScan(prev.scanId);
-    }
-    _diskTreeSessions.set(tabId, session);
-  }
-
-  function updateDiskTreeSession(
-    tabId: string,
-    patch: Partial<
-      Pick<DiskTreeTabSession, "focusedPath" | "listTab" | "filterQuery" | "selectedCategory">
-    >,
-  ): void {
-    const cur = _diskTreeSessions.get(tabId);
-    if (!cur) return;
-    _diskTreeSessions.set(tabId, { ...cur, ...patch });
-  }
-
-  function releaseDiskTreeSession(tabId: string): void {
-    const cur = _diskTreeSessions.get(tabId);
-    if (!cur) return;
-    _diskTreeSessions.delete(tabId);
-    DiskTree.releaseScan(cur.scanId);
-  }
-
-  function clearOwnDiskTreeSessions(): void {
-    for (const session of _diskTreeSessions.values()) {
-      DiskTree.releaseScan(session.scanId);
-    }
-    _diskTreeSessions.clear();
-  }
+  const {
+    pruneDiskTreeSessions,
+    getDiskTreeSession,
+    setDiskTreeSession,
+    updateDiskTreeSession,
+    releaseDiskTreeSession,
+    clearOwnDiskTreeSessions,
+  } = createDiskTreeSessionRegistry();
 
   const _leftGridColumnCount = signal(6);
   const _rightGridColumnCount = signal(6);
@@ -165,35 +105,13 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   let sessionPersistTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
-  function buildSavedSessionPayload(): SavedTabSession | null {
-    const list = _tabs();
-    const curId = _activeTabId();
-    const kept: SavedTabSnapshot[] = [];
-    let activeIndex = 0;
-
-    for (const tab of list) {
-      const activePath = tab.dualPane ? tab[tab.activePane].path : tab.left.path;
-      if (isTransientPath(activePath)) continue;
-      if (tab.id === curId) activeIndex = kept.length;
-      const snap = snapshotTab(tab);
-      kept.push({
-        ...snap,
-        leftPath: isTransientPath(snap.leftPath) ? HOME_VIEW_PATH : snap.leftPath,
-        rightPath: isTransientPath(snap.rightPath) ? HOME_VIEW_PATH : snap.rightPath,
-      });
-    }
-
-    if (kept.length === 0) return null;
-    return { activeIndex, tabs: kept };
-  }
-
   function writeTabSessionNow() {
     if (!isPrimary) return;
     if (!restoreTabsOnStartup()) {
       void Storage.removeItem(TAB_SESSION_KEY).catch(() => {});
       return;
     }
-    const payload = buildSavedSessionPayload();
+    const payload = buildSavedSessionPayload(_tabs(), _activeTabId());
     if (!payload) return;
     void Storage.setItem(TAB_SESSION_KEY, JSON.stringify(payload)).catch(() => {});
   }
@@ -232,76 +150,13 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
 
   async function hydrateTabSession(): Promise<void> {
     if (!isPrimary || options.initialPath || options.initialTab) return;
-    try {
-      const [, raw] = await Promise.all([prefsHydrated, Storage.getItem(TAB_SESSION_KEY)]);
-      if (disposed || !raw || !restoreTabsOnStartup() || userMutatedTabs) return;
-      const parsed = JSON.parse(raw) as Partial<SavedTabSession>;
-      if (!Array.isArray(parsed?.tabs) || parsed.tabs.length === 0) return;
-
-      const realPathSet = new Set<string>();
-      for (const snap of parsed.tabs) {
-        if (
-          typeof snap?.leftPath === "string" &&
-          snap.leftPath.trim() &&
-          !isNonDirectoryPath(snap.leftPath)
-        ) {
-          realPathSet.add(snap.leftPath);
-        }
-        if (
-          snap?.dualPane &&
-          typeof snap.rightPath === "string" &&
-          snap.rightPath.trim() &&
-          !isNonDirectoryPath(snap.rightPath)
-        ) {
-          realPathSet.add(snap.rightPath);
-        }
-      }
-
-      const validDirs = new Set<string>();
-      if (realPathSet.size > 0) {
-        const existing = await FileSystem.statEntries(Array.from(realPathSet));
-        for (const entry of existing) {
-          if (entry.isDir) validDirs.add(entry.path.toLowerCase());
-        }
-      }
-
-      if (disposed || userMutatedTabs || !restoreTabsOnStartup()) return;
-
-      const resolveValidPath = (rawPath: unknown): string => {
-        if (typeof rawPath !== "string" || !rawPath.trim()) return HOME_VIEW_PATH;
-        if (isTransientPath(rawPath)) return HOME_VIEW_PATH;
-        if (isNonDirectoryPath(rawPath)) return rawPath;
-        return validDirs.has(rawPath.toLowerCase()) ? rawPath : HOME_VIEW_PATH;
-      };
-
-      const restored: ExplorerTab[] = parsed.tabs.slice(0, 24).map((snap) => {
-        const leftPath = resolveValidPath(snap?.leftPath);
-        const dualPane = Boolean(snap?.dualPane);
-        const rightPath = dualPane ? resolveValidPath(snap?.rightPath) : FileSystem.homeDir();
-        return {
-          id: nextTabId(),
-          pinned: Boolean(snap?.pinned),
-          dualPane,
-          activePane: dualPane && snap?.activePane === "right" ? "right" : "left",
-          left: makePane(leftPath),
-          right: makePane(rightPath),
-        };
-      });
-
-      if (restored.length === 0) return;
-      const idx =
-        typeof parsed.activeIndex === "number"
-          ? Math.max(0, Math.min(restored.length - 1, Math.floor(parsed.activeIndex)))
-          : 0;
-
-      batch(() => {
-        _tabs.set(restored);
-        _activeTabId.set(restored[idx].id);
-        _editingPath.set(false);
-      });
-    } catch {
-      // Ignore corrupt or unavailable saved session data.
-    }
+    const restored = await loadValidatedSavedTabs(() => !disposed && !userMutatedTabs);
+    if (!restored) return;
+    batch(() => {
+      _tabs.set(restored.tabs);
+      _activeTabId.set(restored.tabs[restored.activeIndex].id);
+      _editingPath.set(false);
+    });
   }
 
   void hydrateTabSession();
@@ -404,39 +259,11 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     rawQuery: string,
     dirHint: string,
   ): Promise<GlobalSearchResultPayload> {
-    const q = rawQuery.trim();
-    if (!q) {
-      return { query: "", entries: [], elapsedMs: 0, totalIndexed: 0 };
-    }
-    const st = await QuickSearch.statusAsync();
-    if (st.state === "idle" || st.state === "standby") {
-      QuickSearch.startIndex([]);
-    }
-    const dirArg = isNonDirectoryPath(dirHint) ? "" : dirHint;
-    let res = await QuickSearch.searchAsync(q, "files", dirArg, 200);
-    let fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
-
-    if (fileHits.length === 0 && !disposed) {
-      const latestSt = await QuickSearch.statusAsync();
-      if (
-        res.totalIndexed === 0 &&
-        latestSt.state === "ready" &&
-        latestSt.indexedFiles > 0 &&
-        !disposed
-      ) {
-        res = await QuickSearch.searchAsync(q, "files", dirArg, 200);
-        fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
-      }
-      if (
-        fileHits.length === 0 &&
-        (latestSt.state === "indexing" ||
-          latestSt.state === "standby" ||
-          latestSt.state === "idle") &&
-        !disposed
-      ) {
-        if (latestSt.state === "idle" || latestSt.state === "standby") {
-          QuickSearch.startIndex([]);
-        }
+    return executeGlobalSearchQuery({
+      rawQuery,
+      dirHint,
+      isDisposed: () => disposed,
+      onScheduleRetry: () => {
         if (pane === "left") {
           if (leftGlobalRetryTimer) clearTimeout(leftGlobalRetryTimer);
           leftGlobalRetryTimer = setTimeout(() => {
@@ -450,45 +277,8 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
             if (!disposed) _rightGlobalRetryTick.update((n) => n + 1);
           }, 450);
         }
-      }
-    }
-
-    if (fileHits.length === 0) {
-      return {
-        query: q,
-        entries: [],
-        elapsedMs: res.elapsedMs,
-        totalIndexed: res.totalIndexed,
-      };
-    }
-
-    const stats = await FileSystem.statEntries(fileHits.map((h) => h.path));
-    const statMap = new Map<string, FileEntry>();
-    for (const entry of stats) {
-      statMap.set(entry.path.toLowerCase(), entry);
-    }
-
-    const entries: FileEntry[] = fileHits.map((h) => {
-      const found = statMap.get(h.path.toLowerCase());
-      if (found) return found;
-      return {
-        name: h.name,
-        path: h.path,
-        isDir: h.kind === "folder",
-        size: 0,
-        modifiedMs: 0,
-        extension: h.extension,
-        isHidden: false,
-        kind: h.kind === "folder" ? "folder" : "file",
-      };
+      },
     });
-
-    return {
-      query: q,
-      entries,
-      elapsedMs: res.elapsedMs,
-      totalIndexed: res.totalIndexed,
-    };
   }
 
   const _leftGlobalSearch = resource(

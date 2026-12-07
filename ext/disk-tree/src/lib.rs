@@ -57,6 +57,11 @@ impl DiskTree {
         scanner::cancel_all()
     }
 
+    /// Evicts finished scan arenas that have remained idle for at least `max_idle_secs` seconds.
+    pub fn prune_idle_scans(max_idle_secs: u64) -> u32 {
+        scanner::prune_idle_scans(max_idle_secs)
+    }
+
     /// Returns live or final scan progress and totals for `scan_id`.
     pub fn poll_status(scan_id: u32) -> ScanProgress {
         scanner::poll_status(scan_id)
@@ -565,5 +570,29 @@ mod tests {
         assert_eq!(after_del.total_matches, 1.0);
         assert_eq!(after_del.total_bytes, 200.0);
         assert_eq!(after_del.items[0].name, "lib.ts");
+    }
+
+    #[test]
+    fn prunes_idle_finished_scans_when_ttl_elapsed() {
+        let root = make_temp_tree();
+        let root_str = root.to_string_lossy().into_owned();
+        let id = DiskTree::start_scan(root_str.clone(), true, true, 1).unwrap();
+        for _ in 0..100 {
+            if DiskTree::poll_status(id).state == "done" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert_eq!(DiskTree::poll_status(id).state, "done");
+        // High TTL keeps freshly finished scan intact.
+        assert_eq!(DiskTree::prune_idle_scans(3600), 0);
+        assert!(DiskTree::inspect_node(id, root_str.clone(), 50, 2, 120, "size".into(), "metric".into()).is_ok());
+
+        // Backdate ONLY this test's scan so concurrent Rust unit tests' fresh scans stay untouched.
+        scanner::backdate_scan_access_for_test(id, 4_000_000);
+        assert!(DiskTree::prune_idle_scans(3600) >= 1);
+        assert!(DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into()).is_err());
+
+        let _ = fs::remove_dir_all(root);
     }
 }

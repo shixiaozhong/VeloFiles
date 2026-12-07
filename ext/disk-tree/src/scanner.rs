@@ -10,6 +10,13 @@ use crate::tree::{DiskArena, classify_category};
 use crate::types::{DiskNodeView, DiskSearchResult, ScanProgress};
 
 const MAX_RETAINED_SCANS: usize = 6;
+const DEFAULT_IDLE_TTL_MS: u64 = 30 * 60 * 1000;
+const MONOTONIC_EPOCH_OFFSET_MS: u64 = 1_000_000_000;
+
+fn monotonic_ms() -> u64 {
+    static BOOT: OnceLock<Instant> = OnceLock::new();
+    MONOTONIC_EPOCH_OFFSET_MS + BOOT.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
 
 /// Returns the logical CPU core count on the host machine.
 pub fn cpu_count() -> u32 {
@@ -57,6 +64,7 @@ struct ScanJob {
     id: u32,
     root_path: String,
     started_at: Instant,
+    last_accessed_ms: AtomicU64,
     cancel: AtomicBool,
     scanned_files: AtomicU64,
     scanned_dirs: AtomicU64,
@@ -65,6 +73,12 @@ struct ScanJob {
     finished_ms: Mutex<Option<f64>>,
     status: Mutex<ScanLifecycle>,
     arena: Mutex<Option<DiskArena>>,
+}
+
+impl ScanJob {
+    fn touch(&self) {
+        self.last_accessed_ms.store(monotonic_ms(), Ordering::Relaxed);
+    }
 }
 
 static NEXT_SCAN_ID: AtomicU32 = AtomicU32::new(1);
@@ -252,6 +266,7 @@ fn finish_job(job: &ScanJob, lifecycle: ScanLifecycle, arena: Option<DiskArena>)
     if let Ok(mut st) = job.status.lock() {
         *st = lifecycle;
     }
+    job.touch();
 }
 
 fn run_scan_worker(
@@ -406,11 +421,9 @@ fn run_scan_worker(
     compact_process_heap();
 }
 
-fn prune_finished_jobs(map: &mut HashMap<u32, Arc<ScanJob>>) {
-    if map.len() < MAX_RETAINED_SCANS {
-        return;
-    }
-    let mut finished_ids: Vec<u32> = map
+fn prune_finished_jobs(map: &mut HashMap<u32, Arc<ScanJob>>) -> usize {
+    let now_ms = monotonic_ms();
+    let mut finished: Vec<(u64, u32)> = map
         .iter()
         .filter_map(|(&id, job)| {
             let is_done = job
@@ -418,16 +431,78 @@ fn prune_finished_jobs(map: &mut HashMap<u32, Arc<ScanJob>>) {
                 .lock()
                 .map(|s| !matches!(*s, ScanLifecycle::Scanning))
                 .unwrap_or(true);
-            is_done.then_some(id)
+            is_done.then_some((job.last_accessed_ms.load(Ordering::Relaxed), id))
         })
         .collect();
-    finished_ids.sort_unstable();
-    while map.len() >= MAX_RETAINED_SCANS
-        && let Some(oldest) = finished_ids.first().copied()
-    {
-        finished_ids.remove(0);
-        map.remove(&oldest);
+
+    let mut evicted: Vec<Arc<ScanJob>> = Vec::new();
+    for &(last_ms, id) in &finished {
+        if now_ms.saturating_sub(last_ms) >= DEFAULT_IDLE_TTL_MS
+            && let Some(job) = map.remove(&id)
+        {
+            evicted.push(job);
+        }
     }
+
+    if map.len() >= MAX_RETAINED_SCANS {
+        finished.retain(|&(_, id)| map.contains_key(&id));
+        finished.sort_unstable();
+        for (_, oldest_id) in finished {
+            if map.len() < MAX_RETAINED_SCANS {
+                break;
+            }
+            if let Some(job) = map.remove(&oldest_id) {
+                evicted.push(job);
+            }
+        }
+    }
+
+    let evicted_count = evicted.len();
+    for job in evicted {
+        job.cancel.store(true, Ordering::Release);
+        if let Ok(mut guard) = job.arena.lock() {
+            *guard = None;
+        }
+    }
+    evicted_count
+}
+
+/// Evicts finished/cancelled/errored scan arenas that have remained untouched for at least `max_idle_secs`.
+pub fn prune_idle_scans(max_idle_secs: u64) -> u32 {
+    let ttl_ms = max_idle_secs.saturating_mul(1000);
+    let now_ms = monotonic_ms();
+    let evicted: Vec<Arc<ScanJob>> = match registry().lock() {
+        Ok(mut map) => {
+            let stale_ids: Vec<u32> = map
+                .iter()
+                .filter_map(|(&id, job)| {
+                    let is_done = job
+                        .status
+                        .lock()
+                        .map(|s| !matches!(*s, ScanLifecycle::Scanning))
+                        .unwrap_or(true);
+                    if !is_done {
+                        return None;
+                    }
+                    let last = job.last_accessed_ms.load(Ordering::Relaxed);
+                    (now_ms.saturating_sub(last) >= ttl_ms).then_some(id)
+                })
+                .collect();
+            stale_ids.into_iter().filter_map(|id| map.remove(&id)).collect()
+        }
+        Err(_) => Vec::new(),
+    };
+    let count = evicted.len() as u32;
+    if count > 0 {
+        for job in evicted {
+            job.cancel.store(true, Ordering::Release);
+            if let Ok(mut guard) = job.arena.lock() {
+                *guard = None;
+            }
+        }
+        compact_process_heap();
+    }
+    count
 }
 
 /// Starts an asynchronous multi-threaded directory space scan rooted at `root_path`.
@@ -449,6 +524,7 @@ pub fn start_scan(
         id: scan_id,
         root_path: clean_root,
         started_at: Instant::now(),
+        last_accessed_ms: AtomicU64::new(monotonic_ms()),
         cancel: AtomicBool::new(false),
         scanned_files: AtomicU64::new(0),
         scanned_dirs: AtomicU64::new(0),
@@ -459,9 +535,15 @@ pub fn start_scan(
         arena: Mutex::new(None),
     });
 
-    if let Ok(mut map) = registry().lock() {
-        prune_finished_jobs(&mut map);
+    let evicted_any = if let Ok(mut map) = registry().lock() {
+        let evicted = prune_finished_jobs(&mut map);
         map.insert(scan_id, Arc::clone(&job));
+        evicted > 0
+    } else {
+        false
+    };
+    if evicted_any {
+        compact_process_heap();
     }
 
     thread::spawn(move || {
@@ -524,6 +606,17 @@ pub fn active_scan_count() -> usize {
     registry().lock().map(|m| m.len()).unwrap_or(0)
 }
 
+#[cfg(test)]
+pub fn backdate_scan_access_for_test(scan_id: u32, age_ms: u64) {
+    if let Ok(map) = registry().lock()
+        && let Some(job) = map.get(&scan_id)
+    {
+        let cur = job.last_accessed_ms.load(Ordering::Relaxed);
+        job.last_accessed_ms
+            .store(cur.saturating_sub(age_ms), Ordering::Relaxed);
+    }
+}
+
 /// Polls current progress and totals for a scan job.
 pub fn poll_status(scan_id: u32) -> ScanProgress {
     let job = registry()
@@ -543,6 +636,7 @@ pub fn poll_status(scan_id: u32) -> ScanProgress {
             error: Some("Scan session was not found.".to_owned()),
         };
     };
+    job.touch();
 
     let (state, error) = match job.status.lock().map(|s| s.clone()) {
         Ok(ScanLifecycle::Scanning) => ("scanning".to_owned(), None),
@@ -589,6 +683,7 @@ pub fn inspect_node(
         .get(&scan_id)
         .cloned()
         .ok_or_else(|| "Scan session was not found.".to_owned())?;
+    job.touch();
 
     let arena_guard = job
         .arena
@@ -623,6 +718,7 @@ pub fn search_files(
         .get(&scan_id)
         .cloned()
         .ok_or_else(|| "Scan session was not found.".to_owned())?;
+    job.touch();
 
     let arena_guard = job
         .arena
@@ -644,6 +740,7 @@ pub fn remove_path(scan_id: u32, target_path: String) -> bool {
     let Some(job) = job else {
         return false;
     };
+    job.touch();
     let Ok(mut guard) = job.arena.lock() else {
         return false;
     };
