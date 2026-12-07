@@ -2200,9 +2200,9 @@ export function FileListView(props: { pane?: PaneId }) {
                                       >
                                         <View
                                           style={{ width: detailsCols().name }}
-                                          class="shrink-0 flex-row items-center gap-2 pe-2"
+                                          class="shrink-0 overflow-hidden flex-row items-center gap-2 pe-2"
                                         >
-                                          <View class="w-4 items-center justify-center">
+                                          <View class="w-4 shrink-0 items-center justify-center">
                                             <FileEntryIcon
                                               entry={entry()}
                                               size={compactView() ? 14 : 15}
@@ -2215,7 +2215,8 @@ export function FileListView(props: { pane?: PaneId }) {
                                                 text={displayEntryName(entry(), showFileExtensions())}
                                                 tooltipText={entry().name}
                                                 knownWidth={Math.max(40, detailsCols().name - 32)}
-                                                class="flex-1 truncate text-sm text-foreground"
+                                                noWrapSingleLine
+                                                class="min-w-0 flex-1 overflow-hidden truncate text-sm text-foreground"
                                               />
                                             }
                                           >
@@ -2226,12 +2227,13 @@ export function FileListView(props: { pane?: PaneId }) {
                                         <If when={paneIsGlobalSearch(pane())}>
                                           <View
                                             style={{ width: detailsCols().location }}
-                                            class="shrink-0 flex-row items-center px-2"
+                                            class="shrink-0 overflow-hidden flex-row items-center px-2"
                                           >
                                             <TruncatedText
                                               text={FileSystem.parentDir(entry().path) ?? ""}
                                               knownWidth={Math.max(40, detailsCols().location - 16)}
-                                              class="flex-1 truncate text-xs text-muted-foreground"
+                                              noWrapSingleLine
+                                              class="min-w-0 flex-1 overflow-hidden truncate text-xs text-muted-foreground"
                                             />
                                           </View>
                                         </If>

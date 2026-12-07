@@ -15,7 +15,14 @@ export {
   MenuSub,
 } from "./Menu";
 export { MOTION, MOTION_CLASSES } from "./motion";
-export { Badge, EmptyState, ProgressBar, Separator, TruncatedText } from "./Primitives";
+export {
+  Badge,
+  EmptyState,
+  ProgressBar,
+  Separator,
+  toSingleLineNoBreak,
+  TruncatedText,
+} from "./Primitives";
 export { Text } from "./Text";
 export {
   applyUiFontFamily,

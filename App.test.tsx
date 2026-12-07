@@ -22,6 +22,7 @@ import {
   sortEntries,
 } from "./src/format";
 import { computeTabCompletion, filterDirSuggestions, parsePathDraft } from "./src/pathAutocomplete";
+import { toSingleLineNoBreak } from "./src/ui";
 import {
   clearPinnedShellVerbs,
   drives,
@@ -2603,4 +2604,53 @@ test("opens independent Explorer windows with Ctrl+N, closes secondary windows c
   const newestId = app.windowIds().find((id) => id !== "main")!;
   await app.window(newestId).pressClose();
   expect(app.windowIds()).toEqual(["main"]);
+});
+
+test("long hyphenated and underscored filenames stay bounded and single-line in Details view", async () => {
+  const dirName = `details-trunc-${Date.now()}`;
+  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, dirName);
+  const fLong = "win-x64_250_1203_165b886_20261203071423_portable.zip";
+  const fFeat = "win-x64_feat-u1c-entry-conversion_81fd2d9_20261127211559_portable.zip";
+  const fUnder = "Snapmaker_Orca_Windows_V2.3.3_portable.zip";
+  FileSystem.writeTextFile(`${root}\\${fLong}`, "a");
+  FileSystem.writeTextFile(`${root}\\${fFeat}`, "b");
+  FileSystem.writeTextFile(`${root}\\${fUnder}`, "c");
+
+  try {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("App.tsx");
+
+    await app.keyboard.press("mod+l");
+    await app.clear("id:path-input");
+    await app.type("id:path-input", root);
+    await app.submit("id:path-input");
+    await app.waitFor(`label:${fLong}`);
+
+    // Narrow the Name column and verify filename text stays strictly within column bounds
+    await app.drag("id:col-resize-name", { x: -100, y: 0 });
+    const nameHeader = app.layout("label:Sort by Name");
+    const modHeader = app.layout("label:Sort by Date modified");
+    const longTextBox = app.layout(`text:${toSingleLineNoBreak(fLong)}`);
+    const featTextBox = app.layout(`text:${toSingleLineNoBreak(fFeat)}`);
+    const underBox = app.layout(`text:${fUnder}`);
+
+    expect(nameHeader).not.toBeNull();
+    expect(modHeader).not.toBeNull();
+    expect(longTextBox).not.toBeNull();
+    expect(featTextBox).not.toBeNull();
+    expect(underBox).not.toBeNull();
+    expect(longTextBox!.x + longTextBox!.width).toBeLessThanOrEqual(modHeader!.x + 0.5);
+    expect(featTextBox!.x + featTextBox!.width).toBeLessThanOrEqual(modHeader!.x + 0.5);
+    expect(underBox!.x + underBox!.width).toBeLessThanOrEqual(modHeader!.x + 0.5);
+    expect(longTextBox!.height).toBeLessThanOrEqual(24);
+    expect(featTextBox!.height).toBeLessThanOrEqual(24);
+
+    // Hovering a long hyphenated filename shows the clean unmodified name in tooltip
+    await app.hover(`text:${toSingleLineNoBreak(fLong)}`);
+    await app.wait(700);
+    expect(app.texts()).toContain(fLong);
+  } finally {
+    FileSystem.stopAllWatchers();
+    FileSystem.deleteEntries([root]);
+  }
 });

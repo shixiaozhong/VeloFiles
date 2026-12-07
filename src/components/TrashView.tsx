@@ -17,6 +17,7 @@ import {
   MenuSeparator,
   MOTION_CLASSES,
   Text,
+  toSingleLineNoBreak,
 } from "../ui";
 
 type TrashSortKey = "deleted" | "name" | "size" | "location";
@@ -458,18 +459,18 @@ export function TrashView() {
                             : "border-transparent hover:bg-muted active:bg-accent"
                         } ${MOTION_CLASSES.hoverWash}`}
                       >
-                        <View class="flex-1 min-w-44 flex-row items-center gap-2 pe-2">
+                        <View class="flex-1 min-w-44 overflow-hidden flex-row items-center gap-2 pe-2">
                           <Icon
                             name={item().isDir ? "folder" : "file"}
                             size={15}
                             tone={item().isDir ? "folder" : "muted"}
                           />
-                          <Text class="flex-1 truncate text-xs font-medium text-foreground">
-                            {item().name}
+                          <Text class="min-w-0 flex-1 overflow-hidden truncate text-xs font-medium text-foreground">
+                            {toSingleLineNoBreak(item().name)}
                           </Text>
                         </View>
-                        <Text class="flex-1 min-w-48 truncate px-2 text-xs text-muted-foreground">
-                          {item().originalDir || "—"}
+                        <Text class="flex-1 min-w-48 overflow-hidden truncate px-2 text-xs text-muted-foreground">
+                          {toSingleLineNoBreak(item().originalDir || "—")}
                         </Text>
                         <Text class="w-36 truncate px-2 text-xs text-muted-foreground tabular-nums">
                           {item().deletedMs > 0 ? formatDate(item().deletedMs) : "—"}

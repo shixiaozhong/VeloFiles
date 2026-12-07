@@ -46,6 +46,56 @@ export function estimateRenderedTextWidth(text: string, className?: string): num
   return units * fontSize * weightScale;
 }
 
+function isPlainAsciiWordCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x30 && cp <= 0x39) ||
+    (cp >= 0x41 && cp <= 0x5a) ||
+    (cp >= 0x61 && cp <= 0x7a) ||
+    cp === 0x5f ||
+    cp === 0x2e
+  );
+}
+
+/**
+ * Prevents Windows DirectWrite single-line `truncate` (`numberOfLines: 1, textOverflow: "ellipsis"`)
+ * from breaking onto line 2 at hyphens, spaces, slashes, punctuation, or CJK boundaries before
+ * clamping line 1 (which otherwise collapses `win-x64_250_...` into `win…` with blank space).
+ *
+ * Replaces spaces with NBSP (`\u00A0`) and inserts Word Joiner (`\u2060`) only around breakable
+ * boundaries, producing Windows File Explorer's exact character-by-character end ellipsis (`...`)
+ * while leaving pure `[A-Za-z0-9_.]` strings completely unchanged.
+ */
+export function toSingleLineNoBreak(text: string): string {
+  if (text.length <= 1) return text;
+  if (/^[A-Za-z0-9_.]+$/.test(text)) return text;
+
+  const replaced = text.replace(/ /g, "\u00A0");
+  const chars = Array.from(replaced);
+  let out = chars[0] ?? "";
+  for (let i = 1; i < chars.length; i++) {
+    const prev = chars[i - 1];
+    const curr = chars[i];
+    const prevCp = prev.codePointAt(0) ?? 0;
+    const currCp = curr.codePointAt(0) ?? 0;
+    const isJoinerOrCombining =
+      currCp === 0x200d ||
+      prevCp === 0x200d ||
+      currCp === 0x2060 ||
+      prevCp === 0x2060 ||
+      (currCp >= 0x0300 && currCp <= 0x036f) ||
+      (currCp >= 0xfe00 && currCp <= 0xfe0f) ||
+      (currCp >= 0xe0100 && currCp <= 0xe01ef) ||
+      (currCp >= 0x1f3fb && currCp <= 0x1f3ff);
+    const bothPlainAsciiWord =
+      isPlainAsciiWordCodePoint(prevCp) && isPlainAsciiWordCodePoint(currCp);
+    if (!isJoinerOrCombining && !bothPlainAsciiWord) {
+      out += "\u2060";
+    }
+    out += curr;
+  }
+  return out;
+}
+
 export function isTextLayoutTruncated(
   fullText: string,
   lines: TextLayoutLine[],
@@ -58,8 +108,8 @@ export function isTextLayoutTruncated(
   if (lines.length > maxLines) return true;
 
   const renderedRaw = lines.map((l) => l.text).join("");
-  const expectedCompact = trimmed.replace(/\s+/g, "");
-  const renderedCompact = renderedRaw.replace(/\s+/g, "");
+  const expectedCompact = trimmed.replace(/[\s\u2060]+/g, "");
+  const renderedCompact = renderedRaw.replace(/[\s\u2060]+/g, "");
   if (renderedCompact && renderedCompact.length < expectedCompact.length) {
     return true;
   }
@@ -88,10 +138,16 @@ export function TruncatedText(props: {
   tooltipText?: string;
   maxLines?: number;
   knownWidth?: number;
+  noWrapSingleLine?: boolean;
   class?: string;
   style?: StyleProp<TextStyle>;
   disabled?: boolean;
 }) {
+  const displayText = () =>
+    props.noWrapSingleLine && (props.maxLines ?? 1) <= 1
+      ? toSingleLineNoBreak(props.text)
+      : props.text;
+
   if (props.knownWidth !== undefined) {
     const isClipped = () => {
       if (props.disabled) return false;
@@ -107,7 +163,7 @@ export function TruncatedText(props: {
         style={props.style}
         tooltip={isClipped() ? <TooltipBubble label={props.tooltipText ?? props.text} /> : undefined}
       >
-        {props.text}
+        {displayText()}
       </Text>
     );
   }
@@ -151,7 +207,7 @@ export function TruncatedText(props: {
         recompute();
       }}
     >
-      {props.text}
+      {displayText()}
     </Text>
   );
 }

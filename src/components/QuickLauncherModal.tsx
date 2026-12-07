@@ -29,7 +29,16 @@ import {
   type LauncherItem,
   type LauncherScope,
 } from "../store";
-import { Badge, Icon, IconButton, Input, MOTION_CLASSES, Text, type IconTone } from "../ui";
+import {
+  Badge,
+  Icon,
+  IconButton,
+  Input,
+  MOTION_CLASSES,
+  Text,
+  toSingleLineNoBreak,
+  type IconTone,
+} from "../ui";
 
 const SCOPES: { id: LauncherScope; label: () => string }[] = [
   { id: "all", label: () => t("launcher.scopeAll") },
@@ -358,6 +367,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
               (item().kind === "app" &&
                 Boolean(item().path?.includes("\\") || item().path?.includes("/")));
 
+            const isPathItem = () => Boolean(item().path);
             return (
               <View
                 class={`h-[46px] flex-row items-center gap-2.5 rounded-lg border px-2.5 ${
@@ -376,18 +386,18 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                   class="flex-1 min-w-0 flex-row items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <LauncherItemIcon item={item()} />
-                  <View class="flex-1 min-w-0 gap-0.5">
+                  <View class="flex-1 min-w-0 overflow-hidden gap-0.5">
                     <Text
-                      class={`truncate text-sm ${
+                      class={`min-w-0 overflow-hidden truncate text-sm ${
                         isSelected()
                           ? "font-semibold text-foreground"
                           : "font-medium text-foreground"
                       }`}
                     >
-                      {item().title}
+                      {isPathItem() ? toSingleLineNoBreak(item().title) : item().title}
                     </Text>
-                    <Text class="truncate text-xs text-muted-foreground">
-                      {item().subtitle}
+                    <Text class="min-w-0 overflow-hidden truncate text-xs text-muted-foreground">
+                      {isPathItem() ? toSingleLineNoBreak(item().subtitle) : item().subtitle}
                     </Text>
                   </View>
                 </BaseButton>
