@@ -54,6 +54,7 @@ import {
   conflictPrompt,
   copyPathsToClipboard,
   copySelected,
+  createRelaunchCoordinator,
   createTabsStore,
   createWindowActionUi,
   currentPath,
@@ -71,6 +72,7 @@ import {
   goForward,
   goUp,
   gridColumnCount,
+  hasVisibleExplorerWindow,
   inlineRename,
   isBrowsableArchivePath,
   isDiskTreeView,
@@ -747,29 +749,15 @@ function Root() {
     });
   });
 
-  const stopReopen = Application.on("reopen", () => {
-    showActiveWindow();
-  });
-
-  const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
-    const candidate = extractLaunchTarget(args, cwd);
-    const singleWin = singleWindowMode();
-
-    if (!candidate) {
-      if (singleWin) {
-        const activeRef = Window.get(currentWindowId());
-        const wasVisible = activeRef?.state()?.visible ?? false;
-        showActiveWindow();
-        if (wasVisible) openNewTab();
-      } else {
-        openExplorerWindow();
-      }
-      return;
-    }
-
-    void FileSystem.inspectProperties(candidate)
-      .then((info) => {
-        if (singleWin) {
+  const relaunch = createRelaunchCoordinator({
+    hasVisibleWindow: hasVisibleExplorerWindow,
+    isSingleWindowMode: singleWindowMode,
+    showActiveWindow,
+    openNewTab: (path?: string) => openNewTab(path),
+    openNewWindow: (opts) => openExplorerWindow(opts),
+    openTargetInActiveWindow: (candidate) => {
+      void FileSystem.inspectProperties(candidate)
+        .then((info) => {
           showActiveWindow();
           if (info.isDir) {
             openNewTab(info.path);
@@ -777,16 +765,32 @@ function Root() {
             openNewTab(info.parentPath);
             navigateAndSelect(info.parentPath, info.path);
           }
-        } else if (info.isDir) {
-          openExplorerWindow({ initialPath: info.path });
-        } else if (info.parentPath) {
-          openExplorerWindow({ initialPath: info.parentPath, selectPath: info.path });
-        }
-      })
-      .catch(() => {
-        if (singleWin) showActiveWindow();
-        else openExplorerWindow();
-      });
+        })
+        .catch(() => {
+          showActiveWindow();
+        });
+    },
+    openTargetInNewWindow: (candidate) => {
+      void FileSystem.inspectProperties(candidate)
+        .then((info) => {
+          if (info.isDir) {
+            openExplorerWindow({ initialPath: info.path });
+          } else if (info.parentPath) {
+            openExplorerWindow({ initialPath: info.parentPath, selectPath: info.path });
+          }
+        })
+        .catch(() => {
+          openExplorerWindow();
+        });
+    },
+  });
+
+  const stopReopen = Application.on("reopen", () => {
+    relaunch.handleReopen();
+  });
+
+  const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
+    relaunch.handleSecondInstance(extractLaunchTarget(args, cwd));
   });
 
   const stopQuitRequest = Application.on("quitRequest", () => {
@@ -797,6 +801,7 @@ function Root() {
 
   const stopQuit = Application.on("quit", () => {
     clearIdleTrimTimer();
+    relaunch.dispose();
     Tray.set(null);
     flushTabSession();
     stopDirWatchers();
@@ -807,6 +812,7 @@ function Root() {
 
   cleanup(() => {
     clearIdleTrimTimer();
+    relaunch.dispose();
     Tray.set(null);
     stopTabSessionTimer();
     stopDirWatchers();

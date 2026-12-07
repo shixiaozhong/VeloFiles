@@ -90,6 +90,98 @@ export function openExplorerWindow(options?: {
   return id;
 }
 
+export function hasVisibleExplorerWindow(): boolean {
+  return _openWindows().some((w) => Boolean(Window.get(w.id)?.state()?.visible));
+}
+
+export interface RelaunchCoordinatorDeps {
+  hasVisibleWindow: () => boolean;
+  isSingleWindowMode: () => boolean;
+  showActiveWindow: () => void;
+  openNewTab: (path?: string) => void;
+  openNewWindow: (options?: { initialPath?: string; selectPath?: string }) => void;
+  openTargetInActiveWindow: (candidate: string) => void;
+  openTargetInNewWindow: (candidate: string) => void;
+  deferReopenMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Coordinates desktop `reopen` and `secondInstance` events so re-launching VeloFiles while
+ * hidden in the system tray restores the existing hidden window instead of popping up BOTH
+ * the hidden window (via `reopen`) AND a second Explorer window (via `secondInstance`).
+ */
+export function createRelaunchCoordinator(deps: RelaunchCoordinatorDeps) {
+  const deferMs = deps.deferReopenMs ?? 50;
+  const getNow = deps.now ?? (() => Date.now());
+  let pendingReopenTimer: ReturnType<typeof setTimeout> | null = null;
+  let reopenSnapshotHadVisible = false;
+  let reopenSnapshotAt = -Infinity;
+  let lastSecondInstanceAt = -Infinity;
+
+  const clearPendingReopen = () => {
+    if (pendingReopenTimer !== null) {
+      clearTimeout(pendingReopenTimer);
+      pendingReopenTimer = null;
+    }
+  };
+
+  return {
+    handleReopen() {
+      const now = getNow();
+      if (now - lastSecondInstanceAt < 250) return;
+      if (pendingReopenTimer === null) {
+        reopenSnapshotHadVisible = deps.hasVisibleWindow();
+        reopenSnapshotAt = now;
+      }
+      clearPendingReopen();
+      pendingReopenTimer = setTimeout(() => {
+        pendingReopenTimer = null;
+        deps.showActiveWindow();
+      }, deferMs);
+    },
+
+    handleSecondInstance(candidate: string) {
+      const now = getNow();
+      lastSecondInstanceAt = now;
+      const hadPendingReopen = pendingReopenTimer !== null;
+      clearPendingReopen();
+
+      // Use the pre-reopen visibility snapshot so an already-fired `reopen` cannot make
+      // a hidden tray window look like it was already visible on screen.
+      const hadVisibleWindow = hadPendingReopen
+        ? reopenSnapshotHadVisible
+        : now - reopenSnapshotAt < 500
+          ? reopenSnapshotHadVisible
+          : deps.hasVisibleWindow();
+
+      const singleWin = deps.isSingleWindowMode();
+
+      if (!candidate) {
+        if (!hadVisibleWindow) {
+          deps.showActiveWindow();
+        } else if (singleWin) {
+          deps.showActiveWindow();
+          deps.openNewTab();
+        } else {
+          deps.openNewWindow();
+        }
+        return;
+      }
+
+      if (singleWin || !hadVisibleWindow) {
+        deps.openTargetInActiveWindow(candidate);
+      } else {
+        deps.openTargetInNewWindow(candidate);
+      }
+    },
+
+    dispose() {
+      clearPendingReopen();
+    },
+  };
+}
+
 export function removeExplorerWindow(id: string) {
   const remaining = _openWindows().filter((w) => w.id !== id);
   batch(() => {
