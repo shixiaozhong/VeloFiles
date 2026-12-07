@@ -13,8 +13,11 @@ import {
   availableUpdate,
   checkUpdatesManually,
   downloadAvailableUpdate,
+  indexStatus,
+  installIndexService,
   installQueuedOnQuit,
   openUpdateDownloadPage,
+  serviceUpdating,
   setAutoCheckUpdates,
   updateError,
   updateProgress,
@@ -318,6 +321,33 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                     </View>
                   </View>
                 </If>
+              </View>
+            </If>
+
+            <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
+              <View
+                testID="about-service-update-notice"
+                class="flex-row flex-wrap items-center justify-between gap-2.5 rounded-lg border border-primary/30 bg-accent/60 px-3.5 py-2.5"
+              >
+                <View class="flex-1 min-w-[180px] flex-row items-center gap-2">
+                  <Icon name="shield" size={14} tone="primary" />
+                  <Text class="flex-1 text-xs text-foreground">
+                    {t("launcher.updateServiceHint")}
+                  </Text>
+                </View>
+                <Button
+                  label={
+                    serviceUpdating()
+                      ? t("launcher.updatingServiceBtn")
+                      : t("launcher.updateService")
+                  }
+                  icon="download"
+                  variant="primary"
+                  size="sm"
+                  disabled={serviceUpdating()}
+                  testID="about-update-service-btn"
+                  onPress={installIndexService}
+                />
               </View>
             </If>
           </View>

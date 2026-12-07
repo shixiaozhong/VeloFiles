@@ -20,6 +20,7 @@ import {
   quickSearchEnabled,
   rebuildSearchIndex,
   resolveDiskTreeWorkers,
+  serviceUpdating,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
   setDiskTreeEnabled,
@@ -161,6 +162,20 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                       </Text>
                     </BaseButton>
                   </If>
+                  <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
+                    <BaseButton
+                      testID="settings-update-service-btn"
+                      disabled={serviceUpdating()}
+                      accessibilityLabel={t("launcher.updateServiceA11y")}
+                      onPress={installIndexService}
+                      class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-primary/40 bg-accent px-3 hover:bg-primary/15 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                    >
+                      <Icon name="download" size={13} tone="primary" class="shrink-0" />
+                      <Text class="truncate text-xs font-medium text-primary">
+                        {serviceUpdating() ? t("launcher.updatingServiceBtn") : t("launcher.updateService")}
+                      </Text>
+                    </BaseButton>
+                  </If>
                   <If when={indexStatus().serviceInstalled}>
                     <BaseButton
                       accessibilityLabel={t("settings.launcher.uninstallServiceA11y")}
@@ -174,6 +189,11 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                     </BaseButton>
                   </If>
                 </View>
+                <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
+                  <Text class="text-xs text-muted-foreground">
+                    {t("launcher.updateServiceHint")}
+                  </Text>
+                </If>
               </View>
             </If>
           </SettingCard>

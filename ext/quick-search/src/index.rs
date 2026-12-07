@@ -158,6 +158,8 @@ pub fn status() -> IndexStatus {
     };
 
     let service_installed = service_connected || service_ipc::is_service_installed();
+    let service_update_available =
+        service_installed && service_ipc::is_service_update_available();
     let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
     let (indexed_files, indexed_volumes) = if guard.mode == "service" {
         (guard.service_indexed_files, guard.service_volumes.clone())
@@ -173,6 +175,7 @@ pub fn status() -> IndexStatus {
         is_elevated: elevated,
         service_installed,
         service_connected,
+        service_update_available,
         indexed_files,
         indexed_apps: guard.apps.len() as u32,
         indexed_volumes,

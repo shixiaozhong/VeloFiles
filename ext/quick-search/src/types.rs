@@ -13,6 +13,8 @@ pub struct IndexStatus {
     pub service_installed: bool,
     /// Whether the UI is currently connected to the live `VeloFilesIndexService` Named Pipe.
     pub service_connected: bool,
+    /// Whether the bundled `VeloFilesIndexService.exe` differs from the installed `%ProgramData%` binary.
+    pub service_update_available: bool,
     /// Number of indexed files and folders currently searchable in memory.
     pub indexed_files: u32,
     /// Number of indexed launchable applications and tools.

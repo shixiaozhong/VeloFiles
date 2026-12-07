@@ -52,6 +52,8 @@ const _launcherSelectedIndex = signal(0);
 const _launcherNotice = signal<string | null>(null);
 const _globalHotkeyError = signal<string | null>(null);
 const _indexStatus = signal<IndexStatus>(QuickSearch.status());
+const _serviceUpdateDismissed = signal(false);
+const _serviceUpdating = signal(false);
 const _indexVersion = signal(0);
 const _launcherFocusSeq = signal(0);
 const _fileSearchPending = signal(false);
@@ -692,6 +694,12 @@ export const launcherSelectedIndex = () => _launcherSelectedIndex();
 export const launcherNotice = () => _launcherNotice();
 export const globalHotkeyError = () => _globalHotkeyError();
 export const indexStatus = () => _indexStatus();
+export const serviceUpdateDismissed = () => _serviceUpdateDismissed();
+export const serviceUpdating = () => _serviceUpdating();
+
+export function dismissServiceUpdateBanner() {
+  _serviceUpdateDismissed.set(true);
+}
 export const launcherFocusSeq = () => _launcherFocusSeq();
 export const launcherAwaitingFirstFileResult = () =>
   _fileSearchPending() && _asyncFileSearch() === null;
@@ -822,28 +830,37 @@ export function relaunchAsAdminForNtfs() {
 }
 
 export function installIndexService() {
+  if (_serviceUpdating()) return;
+  const isUpgrade = _indexStatus().serviceInstalled;
   try {
     QuickSearch.installService();
-    showNotice(t("launcher.installingService"));
+    _serviceUpdating.set(true);
+    showNotice(t(isUpgrade ? "launcher.updatingService" : "launcher.installingService"));
     stopStatusPoller();
     let ticks = 0;
     statusPollTimer = setInterval(() => {
       ticks += 1;
       const next = QuickSearch.status();
       _indexStatus.set(next);
-      if (next.serviceConnected && next.state === "ready") {
+      if (next.serviceConnected && next.state === "ready" && (!isUpgrade || !next.serviceUpdateAvailable)) {
+        _serviceUpdating.set(false);
+        _serviceUpdateDismissed.set(false);
         _indexVersion.update((v) => v + 1);
         showNotice(
-          t("launcher.connectedService", { count: next.indexedFiles.toLocaleString() }),
+          isUpgrade
+            ? t("launcher.updatedService")
+            : t("launcher.connectedService", { count: next.indexedFiles.toLocaleString() }),
         );
         stopStatusPoller();
       } else if (next.serviceConnected) {
         _indexVersion.update((v) => v + 1);
       } else if (ticks >= 40) {
+        _serviceUpdating.set(false);
         stopStatusPoller();
       }
     }, 400);
   } catch (err) {
+    _serviceUpdating.set(false);
     showNotice(err instanceof Error ? err.message : String(err));
   }
 }

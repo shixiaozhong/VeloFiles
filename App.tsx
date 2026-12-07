@@ -18,6 +18,7 @@ import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
+import { ServiceUpdateBanner } from "./src/components/ServiceUpdateBanner";
 import { SettingsView } from "./src/components/SettingsView";
 import { requestSettingsSection } from "./src/components/settings/settingsShared";
 import { Sidebar } from "./src/components/Sidebar";
@@ -544,6 +545,7 @@ function App(props: { windowId: string }) {
                             </If>
                           </View>
 
+                          <ServiceUpdateBanner />
                           <TransferProgressBanner />
                           <StatusBar />
                         </View>

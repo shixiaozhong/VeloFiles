@@ -198,8 +198,9 @@ pub fn legacy_service_exe_path() -> std::path::PathBuf {
         .join("nsh-index-service.exe")
 }
 
-/// Locates `VeloFilesIndexService.exe` across installed location, executable folder, and dev build targets.
-pub fn locate_service_binary() -> Option<std::path::PathBuf> {
+/// Locates the app-bundled `VeloFilesIndexService.exe` (next to the running app or dev build targets),
+/// excluding the installed `%ProgramData%` copy.
+pub fn locate_bundled_service_binary() -> Option<std::path::PathBuf> {
     let mut candidates = Vec::new();
 
     // 1. Next to the running app executable (packaged app distribution).
@@ -235,10 +236,121 @@ pub fn locate_service_binary() -> Option<std::path::PathBuf> {
         );
     }
 
-    // 4. Already installed binary in ProgramData.
-    candidates.push(installed_service_exe_path());
-
     candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Locates `VeloFilesIndexService.exe` across bundled locations and the installed `%ProgramData%` path.
+pub fn locate_service_binary() -> Option<std::path::PathBuf> {
+    locate_bundled_service_binary().or_else(|| {
+        let installed = installed_service_exe_path();
+        installed.is_file().then_some(installed)
+    })
+}
+
+/// Returns `true` when both files exist and their byte contents differ.
+pub fn files_differ(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::io::Read;
+
+    let (Ok(meta_a), Ok(meta_b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if !meta_a.is_file() || !meta_b.is_file() {
+        return false;
+    }
+    if meta_a.len() != meta_b.len() {
+        return true;
+    }
+    let (Ok(mut file_a), Ok(mut file_b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+
+    let mut buf_a = [0u8; 65_536];
+    let mut buf_b = [0u8; 65_536];
+    loop {
+        let Ok(n_a) = file_a.read(&mut buf_a) else {
+            return false;
+        };
+        let Ok(n_b) = file_b.read(&mut buf_b) else {
+            return false;
+        };
+        if n_a != n_b {
+            return true;
+        }
+        if n_a == 0 {
+            return false;
+        }
+        if buf_a[..n_a] != buf_b[..n_b] {
+            return true;
+        }
+    }
+}
+
+#[cfg(windows)]
+#[derive(PartialEq, Eq)]
+struct ServiceCompareKey {
+    bundled: std::path::PathBuf,
+    bundled_len: u64,
+    bundled_mtime: Option<std::time::SystemTime>,
+    installed_len: u64,
+    installed_mtime: Option<std::time::SystemTime>,
+}
+
+#[cfg(windows)]
+static SERVICE_DIFF_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(ServiceCompareKey, bool)>>,
+> = std::sync::OnceLock::new();
+
+/// Returns `true` when `VeloFilesIndexService.exe` is installed in `%ProgramData%` and differs
+/// from the app-bundled binary (meaning a newer version shipped with an app update).
+pub fn is_service_update_available() -> bool {
+    #[cfg(windows)]
+    {
+        let installed = installed_service_exe_path();
+        if !installed.is_file() {
+            return false;
+        }
+        let Some(bundled) = locate_bundled_service_binary() else {
+            return false;
+        };
+        if bundled
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&installed.to_string_lossy())
+        {
+            return false;
+        }
+
+        let (Ok(meta_b), Ok(meta_i)) =
+            (std::fs::metadata(&bundled), std::fs::metadata(&installed))
+        else {
+            return false;
+        };
+        let key = ServiceCompareKey {
+            bundled: bundled.clone(),
+            bundled_len: meta_b.len(),
+            bundled_mtime: meta_b.modified().ok(),
+            installed_len: meta_i.len(),
+            installed_mtime: meta_i.modified().ok(),
+        };
+
+        let cache = SERVICE_DIFF_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(guard) = cache.lock() {
+            if let Some((cached_key, cached_val)) = guard.as_ref() {
+                if *cached_key == key {
+                    return *cached_val;
+                }
+            }
+        }
+
+        let differs = files_differ(&bundled, &installed);
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((key, differs));
+        }
+        differs
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// Triggers a single Windows UAC prompt to install and start `VeloFilesIndexService` (`LocalSystem`).
@@ -303,5 +415,44 @@ fn run_elevated_service_cmd(bin: &std::path::Path, arg: &str) -> Result<(), Stri
         Ok(())
     } else {
         Err("UAC elevation was cancelled or denied.".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::files_differ;
+    use std::fs;
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "velofiles_service_ipc_test_{}_{}",
+            std::process::id(),
+            name
+        ));
+        p
+    }
+
+    #[test]
+    fn files_differ_detects_identical_and_changed_binaries() {
+        let a = temp_path("a.bin");
+        let b = temp_path("b.bin");
+        let c = temp_path("c.bin");
+        let missing = temp_path("missing.bin");
+
+        fs::write(&a, b"velofiles-service-v1-payload").unwrap();
+        fs::write(&b, b"velofiles-service-v1-payload").unwrap();
+        fs::write(&c, b"velofiles-service-v2-payload").unwrap();
+
+        assert!(!files_differ(&a, &b));
+        assert!(files_differ(&a, &c));
+
+        fs::write(&c, b"shorter").unwrap();
+        assert!(files_differ(&a, &c));
+        assert!(!files_differ(&a, &missing));
+
+        let _ = fs::remove_file(&a);
+        let _ = fs::remove_file(&b);
+        let _ = fs::remove_file(&c);
     }
 }

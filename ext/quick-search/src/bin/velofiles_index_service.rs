@@ -506,22 +506,23 @@ mod service_app {
 
         cleanup_legacy_service();
 
-        // Stop any existing instance before overwriting binary.
+        // Stop any existing instance before overwriting binary (wait up to ~6s for SCM exit).
         let _ = run_sc(&["stop", SERVICE_NAME]);
-        for _ in 0..20 {
-            std::thread::sleep(Duration::from_millis(120));
-            if same_binary {
-                break;
-            }
-            if let Some(parent) = target.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            if fs::copy(&current, &target).is_ok() {
-                break;
+        let mut copied = same_binary;
+        if !copied {
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(150));
+                if let Some(parent) = target.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if fs::copy(&current, &target).is_ok() {
+                    copied = true;
+                    break;
+                }
             }
         }
 
-        if !same_binary && !target.exists() {
+        if !copied {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("Failed to create ProgramData folder: {e}"))?;
