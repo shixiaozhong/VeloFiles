@@ -8,6 +8,7 @@ import {
   clearGitStatusCache,
   gitEnvironment,
   gitExecutablePath,
+  gitLiveWatchEnabled,
   gitLocalDrivesOnly,
   gitMaxChildRepos,
   gitMaxConcurrency,
@@ -18,6 +19,7 @@ import {
   gitStatusEnabled,
   gitTimeoutSecs,
   refreshGitEnvironment,
+  setGitLiveWatchEnabled,
   setGitLocalDrivesOnly,
   setGitMaxChildRepos,
   setGitMaxConcurrency,
@@ -248,6 +250,25 @@ export function SettingsGitSection(props: { showCard: ShowCardFn }) {
             description={t("settings.git.performanceDesc")}
           >
             <View class="gap-4 border-t border-border pt-3">
+              <View class="flex-row items-center justify-between gap-4">
+                <View class="flex-1 min-w-0 gap-0.5">
+                  <Text class="text-xs font-medium text-foreground">
+                    {t("settings.git.liveWatchTitle")}
+                  </Text>
+                  <Text class="text-xs text-muted-foreground">
+                    {t("settings.git.liveWatchDesc")}
+                  </Text>
+                </View>
+                <Switch
+                  testID="settings-git-live-watch-switch"
+                  checked={gitLiveWatchEnabled()}
+                  onChange={({ checked }) => setGitLiveWatchEnabled(checked)}
+                  accessibilityLabel={t("settings.git.liveWatchA11y")}
+                  trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                  thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                />
+              </View>
+
               <View class="flex-row items-center justify-between gap-4">
                 <View class="flex-1 min-w-0 gap-0.5">
                   <Text class="text-xs font-medium text-foreground">

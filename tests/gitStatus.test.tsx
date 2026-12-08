@@ -43,6 +43,9 @@ test("opens dedicated Git settings section, shows StatusBar branch pill, adjusts
         "Git.cancelAllJobs": null,
         "Git.invalidatePath": null,
         "Git.clearCache": null,
+        "Git.setWatchedRepos": null,
+        "Git.stopAllWatchers": null,
+        "Git.takeDirtyRepos": [],
       },
     },
   });
@@ -64,6 +67,8 @@ test("opens dedicated Git settings section, shows StatusBar branch pill, adjusts
   // Toggle options and adjust scan parameters
   await app.press("id:settings-git-show-clean-switch");
   await app.press("id:settings-git-show-ignored-switch");
+  await app.press("id:settings-git-live-watch-switch");
+  await app.press("id:settings-git-live-watch-switch");
   await app.press("label:Set Git query timeout to 10 seconds");
   await app.press("label:Use 4 worker threads for child repositories");
 
@@ -102,6 +107,9 @@ test("gracefully degrades when Git CLI is unavailable", async () => {
         "Git.cancelAllJobs": null,
         "Git.invalidatePath": null,
         "Git.clearCache": null,
+        "Git.setWatchedRepos": null,
+        "Git.stopAllWatchers": null,
+        "Git.takeDirtyRepos": [],
       },
     },
   });

@@ -28,6 +28,7 @@ const GIT_POLL_MS = 45;
 
 const entryStatusCache = new Map<string, GitEntryStatus>();
 const dirSummaryCache = new Map<string, GitRepoSummary | null>();
+const dirChildReposCache = new Map<string, string[]>();
 
 const _gitStatusVersion = signal(0);
 const _gitRefreshSeq = signal(0);
@@ -74,6 +75,20 @@ function setDirSummary(dirKey: string, summary: GitRepoSummary | null) {
     const oldest = dirSummaryCache.keys().next().value;
     if (oldest === undefined) break;
     dirSummaryCache.delete(oldest);
+  }
+}
+
+function recordDiscoveredChildRepo(dirKey: string, repoPath: string) {
+  const existing = dirChildReposCache.get(dirKey) ?? [];
+  const repoKey = normalizeKey(repoPath);
+  if (existing.some((p) => normalizeKey(p) === repoKey)) return;
+  const next = [...existing, repoPath];
+  dirChildReposCache.delete(dirKey);
+  dirChildReposCache.set(dirKey, next);
+  while (dirChildReposCache.size > MAX_SUMMARY_CACHE) {
+    const oldest = dirChildReposCache.keys().next().value;
+    if (oldest === undefined) break;
+    dirChildReposCache.delete(oldest);
   }
 }
 
@@ -184,6 +199,49 @@ export function gitRepoSummaryFor(dirPath: string): GitRepoSummary | null {
   return dirSummaryCache.get(key) ?? null;
 }
 
+/** Returns discovered child Git repository root paths directly under `dirPath`. */
+export function discoveredChildReposFor(dirPath: string): string[] {
+  if (!gitStatusEnabled()) return [];
+  void _gitStatusVersion();
+  const key = normalizeKey(dirPath);
+  if (!key) return [];
+  return dirChildReposCache.get(key) ?? [];
+}
+
+/** Invalidates JS caches for repository roots reported dirty by the live Rust watcher and triggers rescan. */
+export function handleWatchedReposDirty(repoRoots: string[]) {
+  if (repoRoots.length === 0) return;
+  const dirtyKeys = repoRoots.map(normalizeKey).filter(Boolean);
+  if (dirtyKeys.length === 0) return;
+
+  const overlapsDirty = (k: string) =>
+    dirtyKeys.some((dk) => {
+      const prefix = dk.endsWith("\\") ? dk : `${dk}\\`;
+      return k === dk || k.startsWith(prefix) || dk.startsWith(`${k}\\`);
+    });
+
+  let removed = false;
+  for (const key of Array.from(entryStatusCache.keys())) {
+    if (overlapsDirty(key)) {
+      entryStatusCache.delete(key);
+      removed = true;
+    }
+  }
+  for (const key of Array.from(dirSummaryCache.keys())) {
+    if (overlapsDirty(key)) {
+      dirSummaryCache.delete(key);
+      removed = true;
+    }
+  }
+
+  batch(() => {
+    if (removed) {
+      _gitStatusVersion.update((n) => n + 1);
+    }
+    _gitRefreshSeq.update((n) => n + 1);
+  });
+}
+
 /** Cancels any active Git status scan running on `channel`. */
 export function cancelGitStatusChannel(channel: string) {
   stopChannel(channel);
@@ -220,6 +278,7 @@ export function clearGitStatusCache() {
   batch(() => {
     entryStatusCache.clear();
     dirSummaryCache.clear();
+    dirChildReposCache.clear();
     _gitStatusVersion.update((n) => n + 1);
     _gitRefreshSeq.update((n) => n + 1);
   });
@@ -246,6 +305,7 @@ export function cleanupGitStatusJobs() {
     stopChannel(ch);
   }
   Git.cancelAllJobs();
+  Git.stopAllWatchers();
 }
 
 /** Starts an asynchronous Git status scan for `dirPath` and its direct `entries` on `channel`. */
@@ -314,6 +374,9 @@ export function requestGitStatusForDir(
         const key = normalizeKey(item.path);
         if (!key) continue;
         setEntryStatus(key, item);
+        if (item.isRepoRoot) {
+          recordDiscoveredChildRepo(dirKey, item.path);
+        }
         changed = true;
       }
     }

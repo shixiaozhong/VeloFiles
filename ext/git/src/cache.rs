@@ -173,6 +173,45 @@ pub fn get_or_scan_repo(
     out
 }
 
+/// Returns true when `rel_posix_path` (or any ancestor prefix) is already known to be
+/// `.gitignore`-matched in the cached snapshot for `repo_root_key`.
+pub fn is_known_ignored(repo_root_key: &str, rel_posix_path: &str) -> bool {
+    if repo_root_key.is_empty() || rel_posix_path.is_empty() {
+        return false;
+    }
+    let state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(entry) = state.repos.get(repo_root_key) else {
+        return false;
+    };
+    let set = &entry.data.ignored_paths;
+    if set.is_empty() {
+        return false;
+    }
+    if set.contains(rel_posix_path) {
+        return true;
+    }
+    let mut cur = rel_posix_path;
+    while let Some(idx) = cur.rfind('/') {
+        cur = &cur[..idx];
+        if set.contains(cur) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Invalidates only the cached status snapshot & cooldown for `repo_root`,
+/// preserving directory-to-repo discovery entries.
+pub fn invalidate_repo_only(repo_root: &str) {
+    let key = normalize_path_key(repo_root);
+    if key.is_empty() {
+        return;
+    }
+    let mut state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+    state.repos.remove(&key);
+    state.error_cooldowns.remove(&key);
+}
+
 /// Invalidates cached repository status and discovery records overlapping `path`.
 pub fn invalidate_path(path: &str) {
     let target = normalize_path_key(path);

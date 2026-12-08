@@ -136,8 +136,10 @@ import {
   stepQuickLook,
   switchActivePane,
   stopDirWatchers,
+  stopGitWatchers,
   stopTabSessionTimer,
   syncDirWatchers,
+  syncGitWatchers,
   syncQuickSearchLifecycle,
   tabs,
   TabsStoreProvider,
@@ -692,6 +694,11 @@ function Root() {
     syncDirWatchers(lifecycle() === "background");
   });
 
+  // Watch active Git repository roots (debounced, ignoring .gitignore churn) for live badge/branch updates.
+  effect(() => {
+    syncGitWatchers(lifecycle() === "background");
+  });
+
   // Keep search index & global hotkey synced even if main window is hidden in tray.
   effect(() => {
     syncQuickSearchLifecycle();
@@ -829,6 +836,7 @@ function Root() {
     Tray.set(null);
     flushTabSession();
     stopDirWatchers();
+    stopGitWatchers();
     cleanupQuickSearchTimers();
     cleanupActionResources();
     cleanupDiskTreeScans();
@@ -841,6 +849,7 @@ function Root() {
     Tray.set(null);
     stopTabSessionTimer();
     stopDirWatchers();
+    stopGitWatchers();
     cleanupQuickSearchTimers();
     cleanupDiskTreeScans();
     cleanupGitStatusJobs();

@@ -152,6 +152,7 @@ interface SavedPrefs {
   diskTreeDepth?: number;
   diskTreeWorkerPreset?: DiskTreeWorkerPreset;
   gitStatusEnabled?: boolean;
+  gitLiveWatchEnabled?: boolean;
   gitExecutablePath?: string;
   gitShowCleanBadge?: boolean;
   gitShowIgnoredBadge?: boolean;
@@ -219,6 +220,7 @@ const _diskTreeApparentSize = signal(false);
 const _diskTreeDepth = signal(2);
 const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
 const _gitStatusEnabled = signal(true);
+const _gitLiveWatchEnabled = signal(true);
 const _gitExecutablePath = signal("");
 const _gitShowCleanBadge = signal(true);
 const _gitShowIgnoredBadge = signal(false);
@@ -411,6 +413,7 @@ function persistPrefs() {
     diskTreeDepth: _diskTreeDepth(),
     diskTreeWorkerPreset: _diskTreeWorkerPreset(),
     gitStatusEnabled: _gitStatusEnabled(),
+    gitLiveWatchEnabled: _gitLiveWatchEnabled(),
     gitExecutablePath: _gitExecutablePath(),
     gitShowCleanBadge: _gitShowCleanBadge(),
     gitShowIgnoredBadge: _gitShowIgnoredBadge(),
@@ -571,6 +574,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (typeof saved.gitStatusEnabled === "boolean") {
         _gitStatusEnabled.set(saved.gitStatusEnabled);
+      }
+      if (typeof saved.gitLiveWatchEnabled === "boolean") {
+        _gitLiveWatchEnabled.set(saved.gitLiveWatchEnabled);
       }
       if (typeof saved.gitExecutablePath === "string") {
         _gitExecutablePath.set(saved.gitExecutablePath.trim());
@@ -1063,6 +1069,7 @@ export function setDiskTreeWorkerPreset(preset: DiskTreeWorkerPreset) {
 }
 
 export const gitStatusEnabled = () => _gitStatusEnabled();
+export const gitLiveWatchEnabled = () => _gitLiveWatchEnabled();
 export const gitExecutablePath = () => _gitExecutablePath();
 export const gitShowCleanBadge = () => _gitShowCleanBadge();
 export const gitShowIgnoredBadge = () => _gitShowIgnoredBadge();
@@ -1075,6 +1082,11 @@ export const gitMaxConcurrency = () => _gitMaxConcurrency();
 
 export function setGitStatusEnabled(enabled: boolean) {
   _gitStatusEnabled.set(enabled);
+  persistPrefs();
+}
+
+export function setGitLiveWatchEnabled(enabled: boolean) {
+  _gitLiveWatchEnabled.set(enabled);
   persistPrefs();
 }
 

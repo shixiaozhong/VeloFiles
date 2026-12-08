@@ -2,6 +2,7 @@ export * from "./actions";
 export * from "./dragDrop";
 export * from "./folderSizes";
 export * from "./gitStatus";
+export * from "./gitWatch";
 export * from "./launcher";
 export * from "./prefs";
 export * from "./tabs";

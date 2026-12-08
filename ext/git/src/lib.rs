@@ -10,6 +10,7 @@ mod discovery;
 mod jobs;
 mod status;
 mod types;
+mod watcher;
 
 use nsh_core::prelude::*;
 
@@ -99,6 +100,21 @@ impl Git {
     /// Clears all cached repository statuses and discovery entries.
     pub fn clear_cache() {
         cache::clear_all();
+    }
+
+    /// Replaces the set of actively watched Git repository roots for live subtree change detection.
+    pub fn set_watched_repos(repo_roots: Vec<String>) {
+        watcher::set_watched_repos(repo_roots);
+    }
+
+    /// Stops all active Git repository watchers immediately and releases OS directory handles.
+    pub fn stop_all_watchers() {
+        watcher::stop_all_watchers();
+    }
+
+    /// Drains repository roots whose debounced working-tree or `.git` change window has settled.
+    pub fn take_dirty_repos() -> Vec<String> {
+        watcher::take_dirty_repos()
     }
 }
 
@@ -376,5 +392,106 @@ mod tests {
         assert!(missing.error.is_some());
         // Restore auto-detection
         let _ = Git::set_executable_path(String::new());
+    }
+
+    #[test]
+    fn parses_notify_buffer_and_filters_git_noise_and_ignored_paths() {
+        // Build a synthetic 2-entry Windows FILE_NOTIFY_INFORMATION buffer.
+        let encode_entry = |name: &str, has_next: bool| -> Vec<u8> {
+            let wide: Vec<u16> = name.encode_utf16().collect();
+            let name_bytes = (wide.len() * 2) as u32;
+            let raw_len = 12 + name_bytes as usize;
+            let padded_len = (raw_len + 3) & !3;
+            let next_offset: u32 = if has_next { padded_len as u32 } else { 0 };
+            let mut buf = Vec::with_capacity(padded_len);
+            buf.extend_from_slice(&next_offset.to_le_bytes());
+            buf.extend_from_slice(&3u32.to_le_bytes()); // FILE_ACTION_MODIFIED
+            buf.extend_from_slice(&name_bytes.to_le_bytes());
+            for u in wide {
+                buf.extend_from_slice(&u.to_le_bytes());
+            }
+            buf.resize(padded_len, 0);
+            buf
+        };
+
+        let mut combined = encode_entry("src\\nested\\app.rs", true);
+        combined.extend_from_slice(&encode_entry(".git\\index", false));
+        let parsed = watcher::parse_notify_filenames(&combined, combined.len());
+        assert_eq!(parsed, vec!["src\\nested\\app.rs", ".git\\index"]);
+
+        // Noise filtering rules
+        assert!(watcher::should_ignore_event("fake_key", ".git\\objects\\ab\\1234", false));
+        assert!(watcher::should_ignore_event("fake_key", ".git\\logs\\HEAD", false));
+        assert!(watcher::should_ignore_event("fake_key", ".git\\index.lock", false));
+        assert!(!watcher::should_ignore_event("fake_key", ".git\\index", false));
+        assert!(!watcher::should_ignore_event("fake_key", ".git\\HEAD", false));
+        assert!(!watcher::should_ignore_event("fake_key", ".git\\refs\\heads\\main", false));
+        assert!(!watcher::should_ignore_event("fake_key", "src\\deep\\file.ts", false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn watches_deep_repo_edits_filters_ignored_and_releases_handle_on_stop() {
+        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let env = Git::probe_environment(true);
+        if !env.available {
+            return;
+        }
+
+        let repo = make_temp_dir("live_watch");
+        fs::create_dir_all(repo.join("src").join("deep")).unwrap();
+        fs::create_dir_all(repo.join("target").join("debug")).unwrap();
+        run_git_ok(&repo, &["init", "-b", "main"]);
+        fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+        fs::write(repo.join("src").join("deep").join("mod.rs"), "pub fn v() -> u32 { 1 }\n").unwrap();
+        run_git_ok(&repo, &["add", "."]);
+        run_git_ok(&repo, &["commit", "-m", "init"]);
+
+        let repo_str = repo.to_string_lossy().into_owned();
+        // Prime cache so `target/` is recorded in `ignored_paths`.
+        let prime_job = Git::start_dir_query(
+            repo_str.clone(),
+            vec![repo.join("src").to_string_lossy().into_owned()],
+            vec![true],
+            false,
+            false,
+            false,
+            5,
+            16,
+            1,
+            true,
+        );
+        let _ = poll_until_done(prime_job);
+
+        Git::stop_all_watchers();
+        Git::set_watched_repos(vec![repo_str.clone()]);
+        assert_eq!(watcher::watched_repo_count(), 1);
+        std::thread::sleep(Duration::from_millis(80));
+
+        // 1) Writing inside `.gitignore`-d `target/` must NOT trigger a dirty repo event.
+        fs::write(repo.join("target").join("debug").join("artifact.bin"), "build output").unwrap();
+        std::thread::sleep(Duration::from_millis(450));
+        assert!(
+            Git::take_dirty_repos().is_empty(),
+            "ignored directory write should be filtered out"
+        );
+
+        // 2) Modifying a deeply nested tracked file MUST trigger a debounced dirty repo event.
+        fs::write(repo.join("src").join("deep").join("mod.rs"), "pub fn v() -> u32 { 2 }\n").unwrap();
+        let mut saw_dirty = false;
+        for _ in 0..40 {
+            let dirty = Git::take_dirty_repos();
+            if dirty.iter().any(|p| p.eq_ignore_ascii_case(&repo_str)) {
+                saw_dirty = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(saw_dirty, "expected deep file edit to mark repo dirty");
+
+        // 3) Stopping watchers must immediately release directory handle so removal succeeds.
+        Git::stop_all_watchers();
+        assert_eq!(watcher::watched_repo_count(), 0);
+        fs::remove_dir_all(&repo).expect("repo folder should be removable once watcher stops");
     }
 }
