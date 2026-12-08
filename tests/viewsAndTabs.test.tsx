@@ -731,3 +731,42 @@ test("long hyphenated and underscored filenames stay bounded and single-line in 
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("formatBytes matches Windows Explorer truncation and Home/Sidebar localize & refresh drive capacities", async () => {
+  const GiB = 1024 ** 3;
+  expect(formatBytes(399.9375 * GiB)).toBe("399 GB");
+  expect(formatBytes(930.4218 * GiB)).toBe("930 GB");
+  expect(formatBytes(50.19 * GiB)).toBe("50.1 GB");
+  expect(formatBytes(9.319 * GiB)).toBe("9.31 GB");
+
+  // Mock OsShell.drivesAsync to verify Home view & app lifecycle refresh live drive capacities
+  let freeBytes = 13.1 * GiB;
+  const totalBytes = 399.9375 * GiB;
+  const fakeDrive = () => [
+    { label: "Local Disk (D:)", path: "D:\\", totalBytes, freeBytes },
+  ];
+
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    locale: "zh-CN",
+    modules: {
+      nsh: {
+        "Clipboard.readFiles": () => [],
+      },
+      "os-shell": {
+        "OsShell.drives": () => fakeDrive(),
+        "OsShell.drivesAsync": () => fakeDrive(),
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:主页");
+  await app.waitFor("本地磁盘 (D:)");
+  expect(app.texts()).toContain("13.1 GB 可用，共 399 GB");
+
+  // Simulate external free-space change (e.g. another app freed 37 GB) and returning from background
+  freeBytes = 50.19 * GiB;
+  await app.setLifecycle("background");
+  await app.setLifecycle("active");
+  await app.waitFor("50.1 GB 可用，共 399 GB");
+});

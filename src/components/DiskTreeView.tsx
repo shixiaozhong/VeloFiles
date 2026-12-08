@@ -42,6 +42,7 @@ import {
   openInTerminal,
   propertiesEntry,
   quickLookEntry,
+  refreshGlobalDrives,
   releaseDiskTreeSession,
   resolveDiskTreeWorkers,
   revealPathInExplorer,
@@ -454,6 +455,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         const movedCount = await OsShell.trashEntriesAsync([itemPath]);
         if (movedCount > 0) {
           bumpTrashVersion();
+          void refreshGlobalDrives();
           DiskTree.removePath(id, itemPath);
           const curFocused = focusedPath();
           const fallback =

@@ -4,7 +4,7 @@ import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
-import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
+import { localizedDriveLabel, localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import {
   activeDialog,
   currentPath,
@@ -568,7 +568,7 @@ export function Sidebar() {
     const homeName = home.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || t("common.home");
     visit(home, homeName, 0, null);
     for (const d of drives()) {
-      visit(d.path, d.label, 0, null);
+      visit(d.path, localizedDriveLabel(d.label), 0, null);
     }
     return out;
   });
@@ -1208,7 +1208,11 @@ export function Sidebar() {
                               </View>
                               <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
                                 <View class="pe-0.5">
-                                  <ProgressBar value={usedRatio()} class="h-1" />
+                                  <ProgressBar
+                                    value={usedRatio()}
+                                    tone={usedRatio() >= 0.9 ? "destructive" : "primary"}
+                                    class="h-1"
+                                  />
                                 </View>
                               </If>
                             </BaseButton>

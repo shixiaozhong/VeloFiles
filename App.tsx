@@ -108,6 +108,7 @@ import {
   quickSearchEnabled,
   redoLastAction,
   refresh,
+  refreshGlobalDrives,
   refreshSystemClipboard,
   registerTabsStore,
   registerWindowActionUi,
@@ -667,12 +668,13 @@ function Root() {
     });
   };
 
-  // Refresh OS clipboard file state (and folder listings after waking from background/tray) on return.
+  // Refresh OS clipboard file state, drive capacities, and folder listings on return.
   let prevLifecycle = lifecycle();
   effect(() => {
     const cur = lifecycle();
     if (prevLifecycle !== "active" && cur === "active") {
       void refreshSystemClipboard();
+      void refreshGlobalDrives(2000);
       if (prevLifecycle === "background") {
         bumpRefreshTickAllWindows();
       }

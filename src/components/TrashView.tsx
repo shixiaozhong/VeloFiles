@@ -4,7 +4,7 @@ import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { OsShell, type TrashItem } from "os-shell";
 import { formatBytes, formatDate } from "../format";
 import { t } from "../i18n";
-import { bumpRefreshTick, trashVersion } from "../store";
+import { bumpRefreshTick, refreshGlobalDrives, trashVersion } from "../store";
 import {
   Badge,
   Button,
@@ -143,6 +143,7 @@ export function TrashView() {
       anchorId.set(null);
       reloadNow();
       bumpRefreshTick();
+      void refreshGlobalDrives();
       statusBanner.set({
         message:
           restored === 1
@@ -180,6 +181,7 @@ export function TrashView() {
       selectedIds.set([]);
       anchorId.set(null);
       reloadNow();
+      void refreshGlobalDrives();
       statusBanner.set({
         message:
           deleted === 1
@@ -214,6 +216,7 @@ export function TrashView() {
       selectedIds.set([]);
       anchorId.set(null);
       reloadNow();
+      void refreshGlobalDrives();
       statusBanner.set({ message: t("trash.emptied") });
     } catch (err) {
       statusBanner.set({

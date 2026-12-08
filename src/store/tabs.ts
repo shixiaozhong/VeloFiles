@@ -183,8 +183,9 @@ export function bumpRefreshTick(pane?: PaneId) {
   currentTabsStore().bumpRefreshTick(pane);
 }
 
-/** Refreshes directory listings across all open Explorer windows (e.g. after a file mutation). */
+/** Refreshes directory listings & drive capacities across all open Explorer windows (e.g. after a file mutation). */
 export function bumpRefreshTickAllWindows() {
+  void refreshGlobalDrives();
   batch(() => {
     for (const store of _tabsStores.values()) {
       store.bumpRefreshTick();

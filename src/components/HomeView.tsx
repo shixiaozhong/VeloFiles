@@ -1,7 +1,7 @@
-import { Scroll, View } from "nsh";
+import { cleanup, lifecycle, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
-import { localizedQuickAccessLabel, t } from "../i18n";
+import { localizedDriveLabel, localizedQuickAccessLabel, t } from "../i18n";
 import {
   customFavorites,
   diskTreeEnabled,
@@ -11,6 +11,7 @@ import {
   openNewTab,
   quickGridItems,
   recentPaths,
+  refreshGlobalDrives,
   removeFavorite,
   setActivePane,
   type PaneId,
@@ -47,6 +48,15 @@ function favoriteTone(id: string): IconTone {
 
 export function HomeView(props: { pane: PaneId }) {
   const favorites = () => quickGridItems();
+
+  // Keep drive capacity cards fresh when opening Home and while Home stays visible.
+  void refreshGlobalDrives(1500);
+  const driveRefreshTimer = setInterval(() => {
+    if (lifecycle() === "active") {
+      void refreshGlobalDrives(5000);
+    }
+  }, 10000);
+  cleanup(() => clearInterval(driveRefreshTimer));
 
   return (
     <Scroll
@@ -139,17 +149,19 @@ export function HomeView(props: { pane: PaneId }) {
         <View class="flex-row flex-wrap gap-2.5">
           <Each of={drives()} key={(d) => d.path}>
             {(drive) => {
+              const driveLabel = () => localizedDriveLabel(drive().label);
               const usedRatio = () => {
                 const total = drive().totalBytes;
                 const free = drive().freeBytes;
                 if (!total || total <= 0) return 0;
                 return Math.max(0, Math.min(1, (total - free) / total));
               };
+              const isLowSpace = () => usedRatio() >= 0.9;
               return (
                 <ContextMenu
                   trigger={
                     <BaseButton
-                      accessibilityLabel={t("home.openItem", { label: drive().label })}
+                      accessibilityLabel={t("home.openItem", { label: driveLabel() })}
                       onPress={() => {
                         setActivePane(props.pane);
                         navigate(drive().path, props.pane);
@@ -159,10 +171,13 @@ export function HomeView(props: { pane: PaneId }) {
                       <Icon name="hard-drive" size={22} tone="primary" />
                       <View class="flex-1 min-w-0 gap-1.5">
                         <Text class="truncate text-sm font-medium text-foreground">
-                          {drive().label}
+                          {driveLabel()}
                         </Text>
                         <If when={drive().totalBytes > 0}>
-                          <ProgressBar value={usedRatio()} />
+                          <ProgressBar
+                            value={usedRatio()}
+                            tone={isLowSpace() ? "destructive" : "primary"}
+                          />
                           <Text class="text-xs text-muted-foreground tabular-nums">
                             {t("home.freeOf", {
                               free: formatBytes(drive().freeBytes),

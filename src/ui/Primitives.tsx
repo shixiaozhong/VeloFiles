@@ -220,20 +220,28 @@ export function Separator(props: { vertical?: boolean; class?: string }) {
   );
 }
 
-export function ProgressBar(props: { value: number; indeterminate?: boolean; class?: string }) {
+export function ProgressBar(props: {
+  value: number;
+  indeterminate?: boolean;
+  tone?: "primary" | "destructive";
+  class?: string;
+}) {
   const pct = () => Math.max(0, Math.min(100, Math.round(props.value * 100)));
+  const fillClass = () => (props.tone === "destructive" ? "bg-destructive" : "bg-primary");
+  const indeterminateFillClass = () =>
+    props.tone === "destructive" ? "bg-destructive/70" : "bg-primary/70";
   return (
     <View class={`h-1.5 w-full overflow-hidden rounded-full bg-muted ${props.class ?? ""}`}>
       <If
         when={props.indeterminate}
         else={
           <View
-            class="h-full rounded-full bg-primary"
+            class={`h-full rounded-full ${fillClass()}`}
             style={{ width: `${pct()}%` }}
           />
         }
       >
-        <View class="h-full w-1/3 rounded-full bg-primary/70" />
+        <View class={`h-full w-1/3 rounded-full ${indeterminateFillClass()}`} />
       </If>
     </View>
   );

@@ -269,16 +269,38 @@ let _drivesCache: DriveInfo[] | null = null;
 const _drives = signal<DriveInfo[] | null>(null);
 const _trashVersion = signal(0);
 let _drivesRefreshInFlight: Promise<DriveInfo[]> | null = null;
+let _lastDrivesRefreshAt = 0;
+
+function drivesEqual(a: DriveInfo[] | null, b: DriveInfo[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].path !== b[i].path ||
+      a[i].label !== b[i].label ||
+      a[i].totalBytes !== b[i].totalBytes ||
+      a[i].freeBytes !== b[i].freeBytes
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export const quickAccessItems = () => _quickAccess();
 export const trashVersion = () => _trashVersion();
 
-export function refreshGlobalDrives(): Promise<DriveInfo[]> {
+export function refreshGlobalDrives(minIntervalMs = 0): Promise<DriveInfo[]> {
   if (_drivesRefreshInFlight) return _drivesRefreshInFlight;
+  if (minIntervalMs > 0 && _drivesCache && Date.now() - _lastDrivesRefreshAt < minIntervalMs) {
+    return Promise.resolve(_drivesCache);
+  }
   const p = OsShell.drivesAsync()
     .then((list) => {
-      _drivesCache = list;
-      _drives.set(list);
+      _lastDrivesRefreshAt = Date.now();
+      if (!drivesEqual(_drivesCache, list) || _drives() === null) {
+        _drivesCache = list;
+        _drives.set(list);
+      }
       return list;
     })
     .catch(() => _drivesCache ?? [])

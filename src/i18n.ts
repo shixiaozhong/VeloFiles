@@ -41,6 +41,15 @@ export function localizedQuickAccessLabel(id: string | undefined, fallback: stri
   }
 }
 
+/** Localizes default unnamed Windows drive labels (`Local Disk (C:)`) while preserving custom volume names. */
+export function localizedDriveLabel(label: string): string {
+  const m = /^Local Disk \(([A-Z]:)\)$/i.exec(label.trim());
+  if (m) {
+    return `${t("common.localDisk")} (${m[1].toUpperCase()})`;
+  }
+  return label;
+}
+
 /** Localizes a built-in colored tag label by its stable color ID. */
 export function localizedTagLabel(id: string): string {
   switch (id) {
