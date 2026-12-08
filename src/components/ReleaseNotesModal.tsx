@@ -7,11 +7,13 @@ import { OsShell } from "os-shell";
 import appIcon from "../../assets/icon.png";
 import { t } from "../i18n";
 import {
+  getBundledReleaseNotes,
   parseReleaseNotesMarkdown,
   type ReleaseNoteItem,
   type ReleaseSectionTone,
 } from "../releaseNotes";
 import {
+  activeUpdateLocale,
   applyUpdateNow,
   availableUpdate,
   closeReleaseNotesModal,
@@ -68,7 +70,15 @@ function chunkPairs(items: ReleaseNoteItem[]): [ReleaseNoteItem, ReleaseNoteItem
 
 export function ReleaseNotesModal() {
   const entry = () => releaseNotesModal();
-  const parsed = computed(() => parseReleaseNotesMarkdown(entry()?.notes ?? ""));
+  const resolvedNotes = computed(() => {
+    const info = entry();
+    if (!info) return "";
+    if (info.source === "current") {
+      return getBundledReleaseNotes(info.version, activeUpdateLocale())?.notes ?? info.notes;
+    }
+    return info.notes;
+  });
+  const parsed = computed(() => parseReleaseNotesMarkdown(resolvedNotes()));
 
   return (
     <BaseDialog
@@ -82,7 +92,7 @@ export function ReleaseNotesModal() {
       testID="release-notes-modal"
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/30" : "bg-black/45"}
-      class="m-auto w-[660px] max-w-full overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+      class="m-auto w-[700px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
     >
       <If when={entry()}>
         {(info) => {
@@ -111,18 +121,47 @@ export function ReleaseNotesModal() {
                     </Text>
                   </If>
                 </View>
+                <If when={parsed().sections.length > 1}>
+                  <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-1.5">
+                    <Each of={parsed().sections} key={(s) => `hdr:${s.tone}:${s.heading}`}>
+                      {(sec) => (
+                        <View
+                          class={`flex-row items-center gap-1 rounded-full px-2 py-0.5 ${TONE_PILL_BG[sec().tone]}`}
+                        >
+                          <View class={`size-1.5 rounded-full ${TONE_DOT_BG[sec().tone]}`} />
+                          <Text class={`text-[11px] font-medium ${TONE_TEXT[sec().tone]}`}>
+                            {sectionLabel(sec().heading, sec().tone)}
+                          </Text>
+                          <Text
+                            class={`text-[11px] opacity-80 tabular-nums ${TONE_TEXT[sec().tone]}`}
+                          >
+                            {sec().items.length}
+                          </Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
               </View>
 
               {/* Scrollable Release Notes Content */}
               <Scroll
-                class="max-h-[460px] w-full"
-                contentClass="gap-4 px-6 pb-5"
+                class="max-h-[520px] w-full"
+                contentClass="gap-4 pl-6 pr-7 pb-5"
+                scrollbar={{
+                  mode: "always",
+                  vertical: {
+                    class: "w-3 p-0.5",
+                    thumbClass:
+                      "rounded-full bg-muted-foreground/35 hover:bg-muted-foreground/55",
+                  },
+                }}
               >
                 <If
                   when={parsed().hasStructuredSections}
                   else={
                     <If
-                      when={info().notes.trim().length > 0}
+                      when={resolvedNotes().trim().length > 0}
                       else={
                         <Text class="text-sm text-muted-foreground">
                           {t("releaseNotes.empty")}
@@ -130,7 +169,7 @@ export function ReleaseNotesModal() {
                       }
                     >
                       <TextView
-                        markdown={info().notes}
+                        markdown={resolvedNotes()}
                         selectable
                         class="text-popover-foreground"
                       />
@@ -179,7 +218,7 @@ export function ReleaseNotesModal() {
                                 >
                                   {(pair) => (
                                     <View class="flex-row gap-2.5">
-                                      <View class="flex-1 min-w-0 gap-1 rounded-xl border border-border/75 bg-card/80 p-3.5">
+                                      <View class="flex-1 min-w-0 gap-1 rounded-xl border border-border/75 bg-card/80 p-3">
                                         <If when={pair()[0].title.length > 0}>
                                           <Text class="text-sm font-semibold text-foreground">
                                             {pair()[0].title}
@@ -191,12 +230,9 @@ export function ReleaseNotesModal() {
                                           </Text>
                                         </If>
                                       </View>
-                                      <If
-                                        when={pair()[1]}
-                                        else={<View class="flex-1 min-w-0" />}
-                                      >
+                                      <If when={pair()[1]}>
                                         {(second) => (
-                                          <View class="flex-1 min-w-0 gap-1 rounded-xl border border-border/75 bg-card/80 p-3.5">
+                                          <View class="flex-1 min-w-0 gap-1 rounded-xl border border-border/75 bg-card/80 p-3">
                                             <If when={second().title.length > 0}>
                                               <Text class="text-sm font-semibold text-foreground">
                                                 {second().title}

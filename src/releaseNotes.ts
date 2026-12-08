@@ -191,23 +191,44 @@ export function extractVersionFromChangelog(
   return { date, notes };
 }
 
-/** Bundled fallback changelog notes for the current version when CHANGELOG.md is not read from disk. */
-export const BUNDLED_RELEASE_NOTES: Record<string, { date: string; notes: string }> = {
+export interface LocalizedBundledReleaseNotes {
+  date: string;
+  en: string;
+  zh: string;
+}
+
+/** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
+export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
   "0.2.0": {
     date: "2026-12-08",
-    notes: `### Added
-- **TortoiseGit-Style Git Status Overlays**: standalone \`ext/git\` native module with bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch pill, and debounced live repository watching.
-- **File Shelf, Transfer Pause/Resume & Tab Drag-to-Detach**: cross-folder File Shelf staging dock (\`Alt+Shift+S\`), transfer pause/resume controls, and dragging tabs out to detach into new windows.
-- **Cloud Drives & WSL Discovery**: automatic Sidebar detection for OneDrive, iCloud, Dropbox, Google Drive, Nutstore, and more, plus registry-based WSL browsing without waking stopped VMs.
-- **Sidebar & Tab Bar Drag-and-Drop**: drag folders to Favorites to pin, drag items to colored Tags (with spring-loaded tab switching), drag folders to the Top Tab Bar to open new tabs, and drag Sidebar shortcuts out like regular folders.
-- **Non-Blocking Delete/Trash Progress & Sidebar Updates**: live delete/Recycle Bin progress with cancellation and large-item guard, plus Sidebar update controls and in-app What's New dialog.
+    en: `### Added
+- **TortoiseGit-Style Git Status Overlays**: standalone \`ext/git\` native module with bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch/ahead-behind pill, debounced live repository watching with \`.gitignore\` filtering, and dedicated Git Settings.
+- **File Shelf, Transfer Pause/Resume & Tab Drag-to-Detach**: cross-folder File Shelf staging dock (\`Alt+Shift+S\`), pause/resume controls for active copy/move transfers, and dragging any tab outside the window to detach it into a new VeloFiles window.
+- **Cloud Drives & WSL Discovery**: automatic Sidebar detection for OneDrive, iCloud, Dropbox, Google Drive, Nutstore, and other cloud providers plus registry-based WSL distribution browsing without waking stopped VMs.
+- **Enhanced Sidebar & Tab Bar Drag-and-Drop**: drag folders directly onto Favorites to pin, drag items onto colored Tags (with 320ms spring-load tab switching), drag folders onto the Top Tab Bar to open new tabs, and drag Sidebar shortcuts out like regular folders.
+- **Non-Blocking Delete/Recycle Bin Progress & Nuke Guard**: live progress banner with cancellation for permanent delete and Recycle Bin jobs, plus automatic confirmation before permanently deleting items that exceed Recycle Bin limits.
+- **Sidebar Update Controls & Release Notes Modal**: unobtrusive Sidebar footer update actions, optional auto-download with live progress spinner, and a built-in What's New dialog.
 
 ### Fixed
-- **Watcher, COM & IPC Hang Prevention**: eliminated directory/Git watcher stop starvation and main-thread quit joins, balanced COM icon extraction, added Named Pipe timeouts, eliminated drag measurement storms, and added slow directory switch loading feedback.`,
+- **Directory/Git Watcher & Shutdown Hang Prevention**: fixed Win32 stop-event starvation under write floods, offloaded directory & Git watcher open/stop joins off the UI thread, balanced COM icon extraction (skipping UNC/WSL disk queries), added overlapped Named Pipe timeouts for \`VeloFilesIndexService\`, and released shell menu sessions on quit.
+- **Drag Measurement & Slow Directory Feedback**: eliminated per-mouse-move \`.measure()\` IPC storms during drags, added measurement timeout guards, and added non-flickering slow directory switching indicators.
+- **Drive Capacities & Multi-Window Reliability**: live-refresh drive free space aligned with Windows Explorer, localized default disk labels, accurate Windows 11 version detection, semver-based index service update checks, and hardened multi-window edge cases.`,
+    zh: `### Added
+- **TortoiseGit 风格 Git 状态角标**：独立原生 Git 模块，支持左下角 Fluent 状态徽标、父目录状态冒泡、多仓库父级扫描、状态栏分支与领先/落后胶囊、带防抖与 \`.gitignore\` 过滤的实时仓库监听，以及专属 Git 设置页。
+- **文件暂存架、传输暂停/恢复与标签拖出拆窗**：跨目录文件暂存架（\`Alt+Shift+S\`）、复制/移动任务暂停与恢复控制，以及将任意标签页拖出窗口独立成新窗口。
+- **云盘与 WSL 发行版自动发现**：侧边栏自动识别 OneDrive、iCloud、Dropbox、Google Drive、坚果云等云盘目录，并通过注册表浏览 WSL 发行版（不唤醒已停止的虚拟机）。
+- **侧边栏与顶部标签栏拖放增强**：支持将文件夹直接拖入收藏夹固定、拖入彩色标签自动打标（含 320ms 悬停切换）、拖至顶部标签栏新建标签，以及将侧边栏快捷项作为常规文件夹拖出。
+- **非阻塞删除/回收站进度与大文件保护**：永久删除与移至回收站均提供可取消的实时进度条，并在项目超出回收站容量限制时自动弹窗确认。
+- **侧边栏更新控制与更新说明弹窗**：侧边栏底部提供轻量化更新入口、支持可选自动静默下载与实时进度显示，并内置应用内更新说明弹窗。
+
+### Fixed
+- **目录/Git 监听与退出卡死修复**：修复高并发写入下的监听停止饥饿与主线程退出阻塞，补齐图标提取 COM 生命周期（跳过 UNC/WSL 磁盘图标查询），为索引服务 Named Pipe 增加超时控制，并在退出时释放 Shell 菜单会话。
+- **拖拽测量风暴与慢速目录切换反馈**：消除拖拽过程中逐帧触发的测量 IPC 风暴并加入超时保护，同时在文件列表中为慢速目录切换提供无闪烁加载提示。
+- **磁盘容量、系统识别与多窗口稳定性**：实时刷新磁盘可用空间并与资源管理器口径对齐、本地化默认磁盘名称、修复 Windows 11 版本识别与索引服务语义化版本比对，并加固多窗口边界场景。`,
   },
   "0.1.0": {
     date: "2026-12-08",
-    notes: `### Added
+    en: `### Added
 - **Arke-inspired Tabbed Windows Explorer Shell**: custom integrated TitleBar tabs with pinning, duplication, \`Ctrl+Shift+T\` reopen, tab drag-to-detach into new windows, optional startup session restore, Home overview, and independent multi-window support.
 - **Dual Pane, File Shelf & Transfer Controls**: side-by-side Dual Pane (\`Alt+Shift+P\`, tab drag-to-split & detach, Swap/Sync), cross-folder File Shelf staging dock (\`Alt+Shift+S\`), transfer Pause/Resume, non-blocking delete/Recycle Bin progress banners with silent-permanent-delete guard, and live drive capacity refresh.
 - **TortoiseGit-Style Git Status Overlays**: standalone \`ext/git\` native module showing bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch pill, and debounced live repository watching.
@@ -216,5 +237,28 @@ export const BUNDLED_RELEASE_NOTES: Record<string, { date: string; notes: string
 - **Multi-Format Archives & Disk Space Analyzer**: browse \`.zip\`, \`.7z\`, \`.3mf\`, \`.tar.*\`, and \`.rar\` as virtual folders, plus a multi-threaded DiskTree treemap storage analyzer.
 - **Quick Launcher & Zero-UAC Full-Disk Search**: standalone \`VeloFilesIndexService.exe\` Windows service for NTFS MFT/USN & ReFS real-time indexing, stale-service update prompt, Chinese pinyin & acronym app search, colored file tags, and inline calculator.
 - **Built-In Auto-Updater**: quiet background update checks, optional auto-download with live Sidebar progress spinner, install-on-quit staging, and post-update release notes dialog.`,
+    zh: `### Added
+- **一体化标签页 Windows 文件管理器**：自定义标题栏标签页，支持固定、复制、\`Ctrl+Shift+T\` 恢复关闭标签、拖出拆分为独立窗口、启动恢复会话、主页概览与多窗口协同。
+- **双栏视图、暂存架与传输队列**：左右双栏对比（\`Alt+Shift+P\`，支持拖拽分屏、交换与同步）、跨目录文件暂存架（\`Alt+Shift+S\`）、传输暂停/恢复、非阻塞删除进度与磁盘容量实时刷新。
+- **TortoiseGit 风格 Git 状态角标**：内置原生 Git 模块，提供左下角状态徽标、父目录冒泡、多仓库扫描、状态栏分支胶囊与实时防抖监听。
+- **云盘与 WSL 发行版发现**：侧边栏自动发现 OneDrive、Dropbox、Google Drive、iCloud、坚果云等云盘，并支持免唤醒浏览 WSL 发行版目录。
+- **空格键快速预览与 3D 查看器**：内置音视频播放、代码与 Markdown 高亮、CSV/TSV 表格、WinRT PDF 预览以及 WebGL2 交互式 3D 模型预览（\`.stl\`、\`.obj\`、\`.glb\`、\`.gltf\`）。
+- **多格式压缩包虚拟浏览与磁盘空间分析**：支持将 \`.zip\`、\`.7z\`、\`.3mf\`、\`.tar.*\`、\`.rar\` 当作普通文件夹浏览，并内置多线程 DiskTree 矩形树图空间分析器。
+- **快速启动器与免 UAC 全盘秒搜**：独立 Windows 索引服务实现 NTFS MFT/USN 与 ReFS 实时索引，支持拼音与首字母应用搜索、彩色文件标签与行内计算器。
+- **内置应用自动更新**：后台静默检测更新、可选自动下载与侧边栏进度提示、退出时自动安装，以及升级后更新说明弹窗。`,
   },
 };
+
+/** Returns localized bundled release notes for `version` matching `lang` (`zh*` -> Simplified Chinese, else English). */
+export function getBundledReleaseNotes(
+  version: string,
+  lang?: string,
+): { date: string; notes: string } | undefined {
+  const entry = BUNDLED_RELEASE_NOTES[version];
+  if (!entry) return undefined;
+  const isZh = (lang ?? "").trim().toLowerCase().startsWith("zh");
+  return {
+    date: entry.date,
+    notes: isZh ? entry.zh : entry.en,
+  };
+}

@@ -14,7 +14,7 @@ import {
 import { OsShell } from "os-shell";
 import nshManifest from "../../nsh.json";
 import { locale } from "../i18n";
-import { BUNDLED_RELEASE_NOTES, type ReleaseNotesEntry } from "../releaseNotes";
+import { getBundledReleaseNotes, type ReleaseNotesEntry } from "../releaseNotes";
 import { activeTaskCount, confirmQuitIfBusy } from "./actionsCore";
 import { autoDownloadUpdates, languagePref, prefsHydrated } from "./prefs";
 import { currentWindowId } from "./windows";
@@ -133,7 +133,7 @@ export function closeReleaseNotesModal(windowId?: string): void {
 /** Opens the Release Notes dialog for the currently installed app version. */
 export function openCurrentReleaseNotes(): void {
   const ver = nshManifest.version;
-  const bundled = BUNDLED_RELEASE_NOTES[ver];
+  const bundled = getBundledReleaseNotes(ver, activeUpdateLocale());
   _releaseNotesModal.set({
     windowId: currentWindowId(),
     entry: {
@@ -201,8 +201,15 @@ export async function checkPostUpdateReleaseNotes(): Promise<void> {
       // ignore malformed pending notes
     }
 
-    const bundled = BUNDLED_RELEASE_NOTES[currentVersion];
-    const notes = pending?.notes?.trim() || bundled?.notes || "";
+    const activeLocale = activeUpdateLocale();
+    const bundled = getBundledReleaseNotes(currentVersion, activeLocale);
+    const pendingNotes = pending?.notes?.trim() ?? "";
+    const preferBundledLocalized =
+      activeLocale.toLowerCase().startsWith("zh") &&
+      Boolean(bundled?.notes) &&
+      pendingNotes.length > 0 &&
+      !/[\u3400-\u9fff]/.test(pendingNotes);
+    const notes = (preferBundledLocalized ? bundled?.notes : pendingNotes || bundled?.notes) || "";
     if (notes || pending) {
       _releaseNotesModal.set({
         windowId: currentWindowId(),

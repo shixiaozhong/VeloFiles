@@ -1,7 +1,7 @@
 // E2E tests for Settings, Quick Launcher, i18n locale switching, and typography customization.
 import { expect, open, test } from "nsh/test";
 import { OsShell } from "os-shell";
-import { parseReleaseNotesMarkdown } from "../src/releaseNotes";
+import { getBundledReleaseNotes, parseReleaseNotesMarkdown } from "../src/releaseNotes";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
@@ -329,6 +329,46 @@ test("automatically opens What's New release notes modal once after upgrading fr
   await app.waitFor("id:release-notes-modal");
   await app.waitFor("What's New in VeloFiles 0.2.0");
   await app.waitFor("Post-Update Notes");
+  await app.press("id:release-notes-close-btn");
+  await app.waitFor("id:release-notes-modal", { state: "gone" });
+});
+
+test("renders localized Simplified Chinese release notes aligned with CHANGELOG and keeps body text upright", async () => {
+  const enBundled = getBundledReleaseNotes("0.2.0", "en");
+  const zhBundled = getBundledReleaseNotes("0.2.0", "zh-CN");
+  expect(enBundled).toBeDefined();
+  expect(zhBundled).toBeDefined();
+
+  const enParsed = parseReleaseNotesMarkdown(enBundled!.notes);
+  const zhParsed = parseReleaseNotesMarkdown(zhBundled!.notes);
+  expect(enParsed.sections.map((s) => [s.tone, s.items.length])).toEqual([
+    ["added", 6],
+    ["fixed", 3],
+  ]);
+  expect(zhParsed.sections.map((s) => [s.tone, s.items.length])).toEqual([
+    ["added", 6],
+    ["fixed", 3],
+  ]);
+
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    locale: "zh-CN",
+  });
+  await app.waitFor("App.tsx");
+
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-about");
+  await app.waitFor("id:about-changelog-btn");
+  await app.press("id:about-changelog-btn");
+
+  await app.waitFor("id:release-notes-modal");
+  await app.waitFor("VeloFiles 0.2.0 的更新内容");
+  await app.waitFor("TortoiseGit 风格 Git 状态角标");
+  await app.waitFor("问题修复");
+  expect(app.spanStyle("text:TortoiseGit 风格 Git 状态角标").italic).toBe(false);
+  expect(app.spanStyle("text:云盘与 WSL 发行版自动发现").italic).toBe(false);
+
   await app.press("id:release-notes-close-btn");
   await app.waitFor("id:release-notes-modal", { state: "gone" });
 });
