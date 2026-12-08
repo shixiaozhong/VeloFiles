@@ -654,6 +654,18 @@ test("Sidebar This PC rows fill full row height and never drop rapid back-and-fo
   expect(app.texts()[0]).toBe(driveTabTitle);
   await app.press("label:Recycle Bin");
   expect(app.texts()[0]).toBe("Recycle Bin");
+
+  // Clicking the This PC title navigates to Home without collapsing the section;
+  // clicking the chevron toggle collapses and re-expands the section.
+  await app.press("id:sidebar-this-pc-header");
+  expect(app.texts()[0]).toBe("Home");
+  expect(app.shows("id:sidebar-this-pc")).toBe(true);
+
+  await app.press("id:sidebar-this-pc-toggle");
+  await app.waitFor("id:sidebar-this-pc", { state: "gone" });
+
+  await app.press("id:sidebar-this-pc-toggle");
+  await app.waitFor("id:sidebar-this-pc");
 });
 
 test("TruncatedText only shows hover tooltip when text is actually truncated", async () => {

@@ -160,20 +160,55 @@ function SectionHeader(props: {
   title: string;
   expanded: boolean;
   onToggle: () => void;
+  onPressTitle?: () => void;
+  toggleTestID?: string;
+  titleTestID?: string;
 }) {
   return (
-    <BaseButton
-      accessibilityLabel={t("sidebar.section", { title: props.title })}
-      onPress={props.onToggle}
-      class={`h-7 flex-1 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+    <If
+      when={Boolean(props.onPressTitle)}
+      else={
+        <BaseButton
+          accessibilityLabel={t("sidebar.section", { title: props.title })}
+          onPress={props.onToggle}
+          class={`h-7 flex-1 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+        >
+          <Icon
+            name={props.expanded ? "chevron-down" : "chevron-right"}
+            size={12}
+            tone="muted"
+          />
+          <Text class="text-xs font-semibold text-muted-foreground">{props.title}</Text>
+        </BaseButton>
+      }
     >
-      <Icon
-        name={props.expanded ? "chevron-down" : "chevron-right"}
-        size={12}
-        tone="muted"
-      />
-      <Text class="text-xs font-semibold text-muted-foreground">{props.title}</Text>
-    </BaseButton>
+      <View
+        class={`h-7 flex-1 flex-row items-stretch rounded-(--radius) border border-transparent hover:bg-sidebar-accent active:bg-accent ${MOTION_CLASSES.hoverWash}`}
+      >
+        <BaseButton
+          testID={props.toggleTestID}
+          accessibilityLabel={t("sidebar.section", { title: props.title })}
+          onPress={props.onToggle}
+          class="w-6 shrink-0 items-center justify-center ps-1 focus-visible:outline-none"
+        >
+          <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+            <Icon
+              name={props.expanded ? "chevron-down" : "chevron-right"}
+              size={12}
+              tone="muted"
+            />
+          </View>
+        </BaseButton>
+        <BaseButton
+          testID={props.titleTestID}
+          accessibilityLabel={props.title}
+          onPress={() => props.onPressTitle?.()}
+          class="flex-1 min-w-0 flex-row items-center ps-0.5 pe-2 focus-visible:outline-none"
+        >
+          <Text class="text-xs font-semibold text-muted-foreground">{props.title}</Text>
+        </BaseButton>
+      </View>
+    </If>
   );
 }
 
@@ -1458,6 +1493,9 @@ export function Sidebar() {
               title={t("common.thisPc")}
               expanded={drivesOpen()}
               onToggle={() => drivesOpen.update((v) => !v)}
+              onPressTitle={() => navigate(HOME_VIEW_PATH)}
+              toggleTestID="sidebar-this-pc-toggle"
+              titleTestID="sidebar-this-pc-header"
             />
           </View>
           <If when={drivesOpen()}>
