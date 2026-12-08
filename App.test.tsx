@@ -2,6 +2,7 @@
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { folderTitleFromPath } from "./src/format";
 import { createRelaunchCoordinator } from "./src/store";
 import { DESKTOP, enterFolder } from "./tests/testHelpers";
 
@@ -64,14 +65,15 @@ test("selects a file and inspects it in the details pane", async () => {
 });
 
 test("opens a new Home tab and closes it", async () => {
+  const curDirName = folderTitleFromPath(FileSystem.currentDir());
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
 
   await app.press("label:New tab");
   await app.waitFor("Recent locations");
-  await app.waitFor("label:Close nsh-file-explorer tab");
-  await app.press("label:Close nsh-file-explorer tab");
-  await app.waitFor("label:Close nsh-file-explorer tab", { state: "gone" });
+  await app.waitFor(`label:Close ${curDirName} tab`);
+  await app.press(`label:Close ${curDirName} tab`);
+  await app.waitFor(`label:Close ${curDirName} tab`, { state: "gone" });
 });
 
 test("delete prompts to move to Recycle Bin by default", async () => {
@@ -88,12 +90,13 @@ test("delete prompts to move to Recycle Bin by default", async () => {
 });
 
 test("pins and unpins the current folder in Favorites", async () => {
+  const curDirName = folderTitleFromPath(FileSystem.currentDir());
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
 
   await app.press("label:Pin folder to Favorites");
   await app.waitFor("id:sidebar-favorites");
-  await app.waitFor("label:Favorite nsh-file-explorer");
+  await app.waitFor(`label:Favorite ${curDirName}`);
 
   await app.press("label:Unpin folder from Favorites");
   await app.waitFor("id:sidebar-favorites", { state: "gone" });

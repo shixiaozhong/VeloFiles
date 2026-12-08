@@ -33,6 +33,7 @@ jobs:
             ext/disk-tree
             ext/explorer-fs
             ext/file-preview
+            ext/git
             ext/os-shell
             ext/quick-search
 
@@ -51,7 +52,7 @@ jobs:
 
       - name: Run Rust crate unit tests
         run: |
-          $crates = @("disk-tree", "explorer-fs", "file-preview", "quick-search")
+          $crates = @("disk-tree", "explorer-fs", "file-preview", "git", "quick-search")
           foreach ($crate in $crates) {
             Write-Host "=== cargo test ext/$crate ==="
             cargo test --manifest-path "ext/$crate/Cargo.toml"
@@ -80,6 +81,7 @@ jobs:
             "tests/archivesAndPreview.test.tsx",
             "tests/viewsAndTabs.test.tsx",
             "tests/fileOps.test.tsx",
+            "tests/gitStatus.test.tsx",
             "App.test.tsx"
           )
           foreach ($suite in $e2eSuites) {

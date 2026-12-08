@@ -58,6 +58,7 @@ jobs:
             ext/disk-tree
             ext/explorer-fs
             ext/file-preview
+            ext/git
             ext/os-shell
             ext/quick-search
 

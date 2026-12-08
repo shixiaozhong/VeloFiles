@@ -2,7 +2,7 @@
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
-import { formatBytes } from "../src/format";
+import { folderTitleFromPath, formatBytes } from "../src/format";
 import {
   clearPinnedShellVerbs,
   drives,
@@ -99,7 +99,7 @@ test("reopens closed tabs with Ctrl+Shift+T, toggles startup restore in Settings
     },
   });
   await savedApp.waitFor("label:store");
-  await savedApp.waitFor("label:Unpin nsh-file-explorer tab");
+  await savedApp.waitFor(`label:Unpin ${folderTitleFromPath(curDir)} tab`);
 });
 
 test("constrains long unbroken filenames inside Grid view cards without overlapping neighbors", async () => {

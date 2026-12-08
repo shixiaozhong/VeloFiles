@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { FileEntry } from "explorer-fs";
+import { OsShell } from "os-shell";
 import {
   displayEntryName,
   fileUrlsToPaths,
@@ -67,8 +68,15 @@ test("sorts folders by calculated size while keeping uncached folders ordered", 
   expect(byName.indexOf("Visual Studio 2022.lnk")).toBeLessThan(
     byName.indexOf("Visual Studio Code.lnk"),
   );
-  expect(byName.indexOf("百度网盘.lnk")).toBeLessThan(byName.indexOf("飞书.lnk"));
-  expect(byName.indexOf("飞书.lnk")).toBeLessThan(byName.indexOf("雷神加速器.lnk"));
+  // Match OS-native collation (CompareStringEx on Windows): Pinyin order on zh-CN systems,
+  // locale-native order on en-US CI runners.
+  const cjkSample = ["百度网盘.lnk", "飞书.lnk", "雷神加速器.lnk"];
+  const nativeRanks = OsShell.nameSortRanks(cjkSample);
+  const expectedCjkOrder = cjkSample
+    .map((name, i) => ({ name, rank: nativeRanks[i] }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((x) => x.name);
+  expect(byName.filter((n) => cjkSample.includes(n))).toEqual(expectedCjkOrder);
 });
 
 test("formats displayEntryName with extension toggle and groups entries like Windows Explorer", () => {
