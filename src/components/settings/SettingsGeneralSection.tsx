@@ -12,9 +12,7 @@ import {
   setDefaultOpenLocation,
   setMinimizeToTray,
   setRestoreTabsOnStartup,
-  setShowTrayIcon,
   setSingleWindowMode,
-  showTrayIcon,
   singleWindowMode,
   type DefaultOpenLocation,
 } from "../../store";
@@ -216,21 +214,6 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
               }
             />
           </If>
-
-          <SettingGroupRow
-            icon="pin"
-            title={t("settings.launcher.showTrayIconTitle")}
-            description={t("settings.launcher.showTrayIconDesc")}
-            right={
-              <Switch
-                checked={showTrayIcon()}
-                onChange={(e) => setShowTrayIcon(e.checked)}
-                accessibilityLabel={t("settings.launcher.showTrayIconA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
-              />
-            }
-          />
 
           <SettingGroupRow
             icon="home"

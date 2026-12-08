@@ -431,7 +431,7 @@ test("re-launching while hidden in system tray restores one window instead of op
   // 2. End-to-end headless check: minimize to tray + reopen keeps exactly 1 Explorer window
   const app = await open("./App.tsx", {
     ...DESKTOP,
-    storage: { "explorer.prefs.v1": JSON.stringify({ minimizeToTray: true, showTrayIcon: true }) },
+    storage: { "explorer.prefs.v1": JSON.stringify({ minimizeToTray: true }) },
   });
   await app.waitFor("App.tsx");
   await app.window("main").pressClose();

@@ -137,7 +137,6 @@ interface SavedPrefs {
   globalHotkeyCombo?: GlobalHotkeyCombo;
   floatingLauncher?: boolean;
   minimizeToTray?: boolean;
-  showTrayIcon?: boolean;
   singleWindowMode?: boolean;
   defaultOpenLocation?: DefaultOpenLocation;
   restoreTabsOnStartup?: boolean;
@@ -205,7 +204,6 @@ const _globalHotkeyEnabled = signal(false);
 const _globalHotkeyCombo = signal<GlobalHotkeyCombo>("alt+space");
 const _floatingLauncher = signal(true);
 const _minimizeToTray = signal(false);
-const _showTrayIcon = signal(true);
 const _singleWindowMode = signal(false);
 const _defaultOpenLocation = signal<DefaultOpenLocation>("home");
 const _restoreTabsOnStartup = signal(true);
@@ -398,7 +396,6 @@ function persistPrefs() {
     globalHotkeyCombo: _globalHotkeyCombo(),
     floatingLauncher: _floatingLauncher(),
     minimizeToTray: _minimizeToTray(),
-    showTrayIcon: _showTrayIcon(),
     singleWindowMode: _singleWindowMode(),
     defaultOpenLocation: _defaultOpenLocation(),
     restoreTabsOnStartup: _restoreTabsOnStartup(),
@@ -511,9 +508,6 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (typeof saved.minimizeToTray === "boolean") {
         _minimizeToTray.set(saved.minimizeToTray);
-      }
-      if (typeof saved.showTrayIcon === "boolean") {
-        _showTrayIcon.set(saved.showTrayIcon);
       }
       if (typeof saved.singleWindowMode === "boolean") {
         _singleWindowMode.set(saved.singleWindowMode);
@@ -721,7 +715,6 @@ export const globalHotkeyEnabled = () => _globalHotkeyEnabled();
 export const globalHotkeyCombo = () => _globalHotkeyCombo();
 export const floatingLauncher = () => _floatingLauncher();
 export const minimizeToTray = () => _minimizeToTray();
-export const showTrayIcon = () => _showTrayIcon();
 export const singleWindowMode = () => _singleWindowMode();
 export const defaultOpenLocation = () => _defaultOpenLocation();
 export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
@@ -991,11 +984,6 @@ export function setFloatingLauncher(enabled: boolean) {
 
 export function setMinimizeToTray(enabled: boolean) {
   _minimizeToTray.set(enabled);
-  persistPrefs();
-}
-
-export function setShowTrayIcon(enabled: boolean) {
-  _showTrayIcon.set(enabled);
   persistPrefs();
 }
 

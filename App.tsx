@@ -134,7 +134,6 @@ import {
   setSearchScope,
   setSidebarWidth,
   settingsOpen,
-  showTrayIcon,
   sidebarOpen,
   sidebarWidth,
   singleWindowMode,
@@ -748,13 +747,12 @@ function Root() {
     }
   });
 
-  // Sync quit mode and system tray icon independently with background & tray preferences.
+  // Sync quit mode and system tray icon with the background-resident preference.
   effect(() => {
     const stayInTray = minimizeToTray();
-    const trayVisible = showTrayIcon();
     const hasLauncher = quickSearchEnabled();
     Application.setQuitMode(stayInTray ? "explicit" : "platform");
-    if (!trayVisible) {
+    if (!stayInTray) {
       Tray.set(null);
       return;
     }

@@ -14,7 +14,6 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.waitFor("id:startup-settings-group");
   await app.waitFor("Restore tabs on startup");
   await app.waitFor("Keep running in background after closing window");
-  await app.waitFor("Show icon in notification area");
   await app.waitFor("id:default-open-location-trigger");
 
   // Switch to Appearance for language, theme, accent, window material, and file icons
@@ -88,8 +87,6 @@ test("toggles Quick Launcher add-on, floating window, and tray settings in Setti
   await app.waitFor("Keep running in background after closing window");
   await app.press("label:Keep running in background after closing window");
   await app.press("label:Keep running in background after closing window");
-  await app.press("label:Show icon in notification area");
-  await app.press("label:Show icon in notification area");
 
   await app.press("id:settings-nav-launcher");
   await app.waitFor("Quick Launcher & Search");

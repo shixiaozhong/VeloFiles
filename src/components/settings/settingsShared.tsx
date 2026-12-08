@@ -32,7 +32,7 @@ export function clearRequestedSettingsSection() {
 export type ShowCardFn = (section: SettingsSectionId, keywords: string) => boolean;
 
 export const STARTUP_GROUP_KEYWORDS =
-  "startup background tray minimize notification area close restore tabs session open folder default handler explorer win+e single window multi window launch login autostart new tab default location home desktop downloads documents user 启动 后台 托盘 通知区域 关闭 恢复 标签页 默认 文件夹 资源管理器 单一窗口 多窗口 开机 自启动 打开位置 主页 桌面 下载 文档 用户目录";
+  "startup background tray system tray minimize notification area close restore tabs session open folder default handler explorer win+e single window multi window launch login autostart new tab default location home desktop downloads documents user 启动 后台 托盘 系统托盘 通知区域 关闭 恢复 标签页 默认 文件夹 资源管理器 单一窗口 多窗口 开机 自启动 打开位置 主页 桌面 下载 文档 用户目录";
 
 export const DISK_TREE_KEYWORDS =
   "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";
