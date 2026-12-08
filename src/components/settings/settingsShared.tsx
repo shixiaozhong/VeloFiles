@@ -2,6 +2,7 @@
 import type { JSX } from "nsh";
 import { platform, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { OsShell } from "os-shell";
 import { t } from "../../i18n";
 import { indexStatus } from "../../store";
 import { Icon, MOTION_CLASSES, Text, type IconName } from "../../ui";
@@ -40,7 +41,7 @@ export const GIT_KEYWORDS =
   "git status overlay badge tortoise branch repo repository clean ignored untracked conflict modified deleted added executable path live watch auto refresh timeout concurrency workers cache local drives 状态 角标 图标 分支 仓库 干净 忽略 冲突 修改 路径 实时 监听 自动刷新 超时 并发 缓存 本地磁盘";
 
 export const ABOUT_KEYWORDS =
-  "about version build app id platform windows rust nsh velofiles github modules environment update updates upgrade check auto latest 关于 版本 软件 信息 环境 模块 更新 检查 升级 自动更新";
+  "about version build app id platform windows rust nsh velofiles github environment update updates upgrade check auto latest 关于 版本 软件 信息 环境 更新 检查 升级 自动更新";
 
 export const SETTINGS_KEYWORDS = {
   language: "language locale english chinese 简体中文 语言 跟随系统",
@@ -116,7 +117,21 @@ export const SECTIONS: SectionDef[] = [
   },
 ];
 
+let cachedWindowsVersionLabel: string | null | undefined;
+
 export function formatPlatformName(): string {
+  if (platform.os === "windows") {
+    if (cachedWindowsVersionLabel === undefined) {
+      try {
+        cachedWindowsVersionLabel = OsShell.osVersionLabel?.() ?? null;
+      } catch {
+        cachedWindowsVersionLabel = null;
+      }
+    }
+    if (cachedWindowsVersionLabel) {
+      return cachedWindowsVersionLabel;
+    }
+  }
   const osName =
     platform.os === "windows"
       ? "Windows"

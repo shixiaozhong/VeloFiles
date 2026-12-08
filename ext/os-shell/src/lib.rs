@@ -10,6 +10,7 @@ mod drives;
 mod fonts;
 mod icons;
 mod open;
+mod os_info;
 mod packaged_verbs;
 mod quick_access;
 mod sort;
@@ -363,6 +364,12 @@ impl OsShell {
     /// Registers or unregisters VeloFiles in HKCU for Win+E and File Explorer icon launches (zero UAC).
     pub fn set_win_e_handler(enabled: bool) -> Result<bool, String> {
         default_handler::set_win_e_handler(enabled)
+    }
+
+    /// Returns a human-readable OS version label (e.g. `"Windows 11 24H2 (Build 26100)"`),
+    /// distinguishing Windows 11 (`build >= 22000`) from Windows 10 kernel version `10.0`.
+    pub fn os_version_label() -> Option<String> {
+        os_info::os_version_label()
     }
 
     /// Releases transient per-file icon caches and asks the OS to trim the process working set
