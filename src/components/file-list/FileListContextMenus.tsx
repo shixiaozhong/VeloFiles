@@ -2,6 +2,7 @@ import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { localizedTagLabel, t } from "../../i18n";
 import {
+  addEntriesToShelf,
   canRedo,
   canUndo,
   clearTagsOnPaths,
@@ -251,6 +252,11 @@ export function EntryContextMenuItems(props: {
         />
       </If>
       <MenuSeparator />
+      <MenuItem
+        label={`${t("shelf.addToShelf")}${countSuffix()}`}
+        icon="inbox"
+        onSelect={() => addEntriesToShelf(multiEntries())}
+      />
       <MenuItem
         label={`${t("common.copyPath")}${countSuffix()}`}
         icon="link-2"

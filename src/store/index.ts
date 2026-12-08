@@ -5,6 +5,7 @@ export * from "./gitStatus";
 export * from "./gitWatch";
 export * from "./launcher";
 export * from "./prefs";
+export * from "./shelf";
 export * from "./tabs";
 export * from "./tags";
 export * from "./directoryWatch";

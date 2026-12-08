@@ -97,7 +97,7 @@ export function TopTabTitleBar() {
               const dropHovered = () =>
                 isDropTargetHovered(dropId) || isTabSplitDropHovered(tab().id);
               const draggingTab = () => isTabBeingDragged(tab().id);
-              const canDragToSplit = () => canTabMergeIntoDualPane(tab()) && tabs().length > 1;
+              const canDragTab = () => tabs().length > 1;
               const canSplitIntoCurrent = () =>
                 !isActive() &&
                 canTabMergeIntoDualPane(tab()) &&
@@ -106,7 +106,7 @@ export function TopTabTitleBar() {
               return (
                 <View
                   onMoveShouldSetResponder={(_e, g) =>
-                    canDragToSplit() && Math.hypot(g.dx, g.dy) > 8
+                    canDragTab() && Math.hypot(g.dx, g.dy) > 8
                   }
                   onResponderGrant={(e) => {
                     startTabDrag(tab().id, title(), e.pageX, e.pageY);

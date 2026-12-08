@@ -125,6 +125,8 @@ pub struct TransferPlanItem {
 pub enum TransferJobState {
     /// Transfer is actively running in a background worker thread.
     Running,
+    /// Transfer is paused by user request and waiting to resume or cancel.
+    Paused,
     /// Transfer finished transferring all planned items cleanly.
     Done,
     /// Transfer was stopped by a cancellation request.

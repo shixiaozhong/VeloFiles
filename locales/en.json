@@ -478,16 +478,21 @@
     "trashingItems": "Moving items to Recycle Bin",
     "movingTo": "Moving to %{folder}",
     "copyingTo": "Copying to %{folder}",
+    "paused": "Paused",
+    "pause": "Pause",
+    "resume": "Resume",
     "cancelling": "Cancelling"
   },
   "dragGhost": {
     "extractTo": "Extract to %{label}",
     "copyTo": "Copy to %{label}",
     "moveTo": "Move to %{label}",
+    "addToShelf": "Add to Shelf",
     "splitWith": "Split with %{label}",
     "splitLeft": "Split left",
     "splitRight": "Split right",
     "detachToNewTab": "Detach to new tab",
+    "detachToNewWindow": "Open in new window",
     "swapPanes": "Swap panes"
   },
   "trash": {
@@ -1178,5 +1183,22 @@
     "sectionAdded": "New Features",
     "sectionChanged": "Improvements",
     "sectionFixed": "Bug Fixes"
+  },
+  "shelf": {
+    "title": "Shelf",
+    "addToShelf": "Add to Shelf",
+    "alreadyInShelf": "Selected items are already in the Shelf",
+    "addedOne": "Added “%{name}” to Shelf",
+    "addedMany": "Added %{count} items to Shelf",
+    "openFolderToTransfer": "Open a folder before transferring items from the Shelf.",
+    "moveHere": "Move here",
+    "copyHere": "Copy here",
+    "clear": "Clear",
+    "hide": "Hide Shelf",
+    "dropToStage": "Drop to add to Shelf",
+    "emptyHint": "Drop files here or use “Add to Shelf” to collect items across folders.",
+    "removeItem": "Remove %{name} from Shelf",
+    "remove": "Remove from Shelf",
+    "toggleTooltip": "Toggle File Shelf"
   }
 }

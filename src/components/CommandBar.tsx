@@ -4,6 +4,7 @@ import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { localizedTagLabel, t } from "../i18n";
 import {
+  addSelectedToShelf,
   calculateCurrentFolderSizes,
   canRedo,
   canUndo,
@@ -146,6 +147,15 @@ export function CommandBar() {
             shortcut="F2"
             disabled={!hasSelection()}
             onPress={() => openRenameDialog()}
+          />
+          <IconButton
+            icon="inbox"
+            size="xs"
+            accessibilityLabel={t("shelf.addToShelf")}
+            tooltip={t("shelf.addToShelf")}
+            disabled={!hasSelection()}
+            testID="commandbar-add-shelf-btn"
+            onPress={() => addSelectedToShelf()}
           />
           <IconButton
             icon="trash-2"

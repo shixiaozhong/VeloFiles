@@ -25,10 +25,16 @@ export function FileDragGhost() {
           const actionBadge = () => {
             const target = hoveredDropTarget();
             if (!target) return null;
+            if (target.kind === "shelf") return t("dragGhost.addToShelf");
             if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
             return drag().mode === "copy"
               ? t("dragGhost.copyTo", { label: target.label })
               : t("dragGhost.moveTo", { label: target.label });
+          };
+          const dragIcon = () => {
+            if (hoveredDropTarget()?.kind === "shelf") return "inbox";
+            if (fromArchive()) return "folder-plus";
+            return drag().mode === "copy" ? "copy" : "file";
           };
 
           return (
@@ -42,13 +48,7 @@ export function FileDragGhost() {
                 class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
               >
                 <Icon
-                  name={
-                    fromArchive()
-                      ? "folder-plus"
-                      : drag().mode === "copy"
-                        ? "copy"
-                        : "file"
-                  }
+                  name={dragIcon()}
                   size={14}
                   tone="primary"
                 />
@@ -70,6 +70,7 @@ export function FileDragGhost() {
             if (target.kind === "tab") return t("dragGhost.splitWith", { label: target.label });
             return target.label;
           };
+          const isDetaching = () => hoveredTabDropTarget()?.kind === "detach-window";
 
           return (
             <Overlay
@@ -81,7 +82,7 @@ export function FileDragGhost() {
                 testID="tab-drag-ghost"
                 class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
               >
-                <Icon name="columns-2" size={14} tone="primary" />
+                <Icon name={isDetaching() ? "external-link" : "columns-2"} size={14} tone="primary" />
                 <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
                 <If when={actionBadge()}>
                   {(badge) => <Badge label={badge()} />}

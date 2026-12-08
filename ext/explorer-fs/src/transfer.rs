@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::ops::{remove_path_impl, same_existing_path, unique_destination, unique_temp_backup};
 use crate::types::{
@@ -27,6 +27,7 @@ struct TransferJob {
     id: u32,
     total_items: u32,
     cancel: Arc<AtomicBool>,
+    pause: Arc<(Mutex<bool>, Condvar)>,
     total_bytes: Arc<AtomicU64>,
     transferred_bytes: Arc<AtomicU64>,
     snapshot: Mutex<JobSnapshot>,
@@ -37,6 +38,30 @@ enum TransferStop {
     Error(String),
 }
 
+fn wait_if_paused(
+    pause: &(Mutex<bool>, Condvar),
+    cancel: &AtomicBool,
+) -> Result<(), TransferStop> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(TransferStop::Cancelled);
+    }
+    let (lock, cv) = pause;
+    let mut paused = match lock.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    while *paused && !cancel.load(Ordering::Relaxed) {
+        paused = match cv.wait(paused) {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(TransferStop::Cancelled);
+    }
+    Ok(())
+}
+
 static NEXT_JOB_ID: AtomicU32 = AtomicU32::new(1);
 static JOBS: OnceLock<Mutex<HashMap<u32, Arc<TransferJob>>>> = OnceLock::new();
 
@@ -44,10 +69,12 @@ fn jobs_map() -> &'static Mutex<HashMap<u32, Arc<TransferJob>>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn measure_path_bytes(path: &Path, cancel: &AtomicBool) -> Result<u64, TransferStop> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(TransferStop::Cancelled);
-    }
+fn measure_path_bytes(
+    path: &Path,
+    pause: &(Mutex<bool>, Condvar),
+    cancel: &AtomicBool,
+) -> Result<u64, TransferStop> {
+    wait_if_paused(pause, cancel)?;
     let meta = match fs::metadata(path) {
         Ok(m) => m,
         Err(_) => return Ok(0),
@@ -58,7 +85,7 @@ fn measure_path_bytes(path: &Path, cancel: &AtomicBool) -> Result<u64, TransferS
     let mut total = 0u64;
     if let Ok(entries) = fs::read_dir(path) {
         for entry in entries.flatten() {
-            total = total.saturating_add(measure_path_bytes(&entry.path(), cancel)?);
+            total = total.saturating_add(measure_path_bytes(&entry.path(), pause, cancel)?);
         }
     }
     Ok(total)
@@ -69,11 +96,10 @@ fn copy_file_chunked(
     dst: &Path,
     buf: &mut [u8],
     transferred: &AtomicU64,
+    pause: &(Mutex<bool>, Condvar),
     cancel: &AtomicBool,
 ) -> Result<(), TransferStop> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(TransferStop::Cancelled);
-    }
+    wait_if_paused(pause, cancel)?;
     let mut reader = fs::File::open(src)
         .map_err(|e| TransferStop::Error(format!("Could not read “{}”: {e}", src.display())))?;
     let mut writer = fs::File::create_new(dst)
@@ -81,9 +107,7 @@ fn copy_file_chunked(
 
     let copy_result = (|| -> Result<(), TransferStop> {
         loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(TransferStop::Cancelled);
-            }
+            wait_if_paused(pause, cancel)?;
             let read_len = reader
                 .read(buf)
                 .map_err(|e| TransferStop::Error(format!("Could not read file: {e}")))?;
@@ -116,11 +140,10 @@ fn copy_recursive_chunked(
     dst: &Path,
     buf: &mut [u8],
     transferred: &AtomicU64,
+    pause: &(Mutex<bool>, Condvar),
     cancel: &AtomicBool,
 ) -> Result<(), TransferStop> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(TransferStop::Cancelled);
-    }
+    wait_if_paused(pause, cancel)?;
     if src.is_dir() {
         fs::create_dir(dst)
             .map_err(|e| TransferStop::Error(format!("Could not create directory: {e}")))?;
@@ -128,15 +151,14 @@ fn copy_recursive_chunked(
             let entries = fs::read_dir(src)
                 .map_err(|e| TransferStop::Error(e.to_string()))?;
             for entry in entries {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(TransferStop::Cancelled);
-                }
+                wait_if_paused(pause, cancel)?;
                 let child = entry.map_err(|e| TransferStop::Error(e.to_string()))?;
                 copy_recursive_chunked(
                     &child.path(),
                     &dst.join(child.file_name()),
                     buf,
                     transferred,
+                    pause,
                     cancel,
                 )?;
             }
@@ -148,7 +170,7 @@ fn copy_recursive_chunked(
         }
         Ok(())
     } else {
-        copy_file_chunked(src, dst, buf, transferred, cancel)
+        copy_file_chunked(src, dst, buf, transferred, pause, cancel)
     }
 }
 
@@ -158,11 +180,10 @@ fn move_path_chunked(
     item_bytes: u64,
     buf: &mut [u8],
     transferred: &AtomicU64,
+    pause: &(Mutex<bool>, Condvar),
     cancel: &AtomicBool,
 ) -> Result<(), TransferStop> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(TransferStop::Cancelled);
-    }
+    wait_if_paused(pause, cancel)?;
     match fs::rename(src, dst) {
         Ok(()) => {
             transferred.fetch_add(item_bytes, Ordering::Relaxed);
@@ -176,7 +197,7 @@ fn move_path_chunked(
             )));
         }
     }
-    copy_recursive_chunked(src, dst, buf, transferred, cancel)?;
+    copy_recursive_chunked(src, dst, buf, transferred, pause, cancel)?;
     remove_path_impl(src).map_err(TransferStop::Error)
 }
 
@@ -188,11 +209,10 @@ fn transfer_one_chunked(
     item_bytes: u64,
     buf: &mut [u8],
     transferred: &AtomicU64,
+    pause: &(Mutex<bool>, Condvar),
     cancel: &AtomicBool,
 ) -> Result<Option<(TransferPair, bool)>, TransferStop> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(TransferStop::Cancelled);
-    }
+    wait_if_paused(pause, cancel)?;
     let src = Path::new(src_str);
     let metadata = fs::metadata(src).map_err(|e| TransferStop::Error(e.to_string()))?;
     let name = src
@@ -215,9 +235,11 @@ fn transfer_one_chunked(
     let exact_dst = dest.join(name);
     if !exact_dst.exists() {
         match kind {
-            TransferKind::Copy => copy_recursive_chunked(src, &exact_dst, buf, transferred, cancel)?,
+            TransferKind::Copy => {
+                copy_recursive_chunked(src, &exact_dst, buf, transferred, pause, cancel)?
+            }
             TransferKind::Move => {
-                move_path_chunked(src, &exact_dst, item_bytes, buf, transferred, cancel)?
+                move_path_chunked(src, &exact_dst, item_bytes, buf, transferred, pause, cancel)?
             }
         }
         return Ok(Some((
@@ -234,9 +256,11 @@ fn transfer_one_chunked(
         ConflictPolicy::KeepBoth => {
             let dst = unique_destination(dest, &name.to_string_lossy());
             match kind {
-                TransferKind::Copy => copy_recursive_chunked(src, &dst, buf, transferred, cancel)?,
+                TransferKind::Copy => {
+                    copy_recursive_chunked(src, &dst, buf, transferred, pause, cancel)?
+                }
                 TransferKind::Move => {
-                    move_path_chunked(src, &dst, item_bytes, buf, transferred, cancel)?
+                    move_path_chunked(src, &dst, item_bytes, buf, transferred, pause, cancel)?
                 }
             }
             Ok(Some((
@@ -261,9 +285,11 @@ fn transfer_one_chunked(
                 ))
             })?;
             let res = match kind {
-                TransferKind::Copy => copy_recursive_chunked(src, &exact_dst, buf, transferred, cancel),
+                TransferKind::Copy => {
+                    copy_recursive_chunked(src, &exact_dst, buf, transferred, pause, cancel)
+                }
                 TransferKind::Move => {
-                    move_path_chunked(src, &exact_dst, item_bytes, buf, transferred, cancel)
+                    move_path_chunked(src, &exact_dst, item_bytes, buf, transferred, pause, cancel)
                 }
             };
             match res {
@@ -297,7 +323,7 @@ fn run_transfer_job(
     let mut item_sizes = Vec::with_capacity(items.len());
     let mut grand_total = 0u64;
     for item in &items {
-        if job.cancel.load(Ordering::Relaxed) {
+        if wait_if_paused(&job.pause, &job.cancel).is_err() {
             if let Ok(mut snap) = job.snapshot.lock() {
                 snap.state = TransferJobState::Cancelled;
             }
@@ -313,7 +339,7 @@ fn run_transfer_job(
             item_sizes.push(0);
             continue;
         }
-        match measure_path_bytes(src, &job.cancel) {
+        match measure_path_bytes(src, &job.pause, &job.cancel) {
             Ok(bytes) => {
                 item_sizes.push(bytes);
                 grand_total = grand_total.saturating_add(bytes);
@@ -351,6 +377,7 @@ fn run_transfer_job(
             item_bytes,
             &mut buf,
             &job.transferred_bytes,
+            &job.pause,
             &job.cancel,
         ) {
             Ok(Some((pair, was_overwritten))) => {
@@ -410,6 +437,7 @@ pub fn start_transfer_job(
         id: job_id,
         total_items: items.len() as u32,
         cancel: Arc::new(AtomicBool::new(false)),
+        pause: Arc::new((Mutex::new(false), Condvar::new())),
         total_bytes: Arc::new(AtomicU64::new(0)),
         transferred_bytes: Arc::new(AtomicU64::new(0)),
         snapshot: Mutex::new(JobSnapshot {
@@ -455,11 +483,43 @@ pub fn poll_transfer_job(job_id: u32) -> Option<TransferJobProgress> {
     })
 }
 
+pub fn pause_transfer_job(job_id: u32) {
+    if let Ok(guard) = jobs_map().lock()
+        && let Some(job) = guard.get(&job_id)
+    {
+        if let Ok(mut paused) = job.pause.0.lock() {
+            *paused = true;
+        }
+        if let Ok(mut snap) = job.snapshot.lock()
+            && snap.state == TransferJobState::Running
+        {
+            snap.state = TransferJobState::Paused;
+        }
+    }
+}
+
+pub fn resume_transfer_job(job_id: u32) {
+    if let Ok(guard) = jobs_map().lock()
+        && let Some(job) = guard.get(&job_id)
+    {
+        if let Ok(mut paused) = job.pause.0.lock() {
+            *paused = false;
+        }
+        if let Ok(mut snap) = job.snapshot.lock()
+            && snap.state == TransferJobState::Paused
+        {
+            snap.state = TransferJobState::Running;
+        }
+        job.pause.1.notify_all();
+    }
+}
+
 pub fn cancel_transfer_job(job_id: u32) {
     if let Ok(guard) = jobs_map().lock()
         && let Some(job) = guard.get(&job_id)
     {
         job.cancel.store(true, Ordering::Relaxed);
+        job.pause.1.notify_all();
     }
 }
 
@@ -468,6 +528,7 @@ pub fn release_transfer_job(job_id: u32) {
         && let Some(job) = guard.remove(&job_id)
     {
         job.cancel.store(true, Ordering::Relaxed);
+        job.pause.1.notify_all();
     }
 }
 
@@ -475,6 +536,7 @@ pub fn cancel_all_transfer_jobs() {
     if let Ok(mut guard) = jobs_map().lock() {
         for (_, job) in guard.drain() {
             job.cancel.store(true, Ordering::Relaxed);
+            job.pause.1.notify_all();
         }
     }
 }

@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { cleanup, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
@@ -13,21 +13,31 @@ import {
   gitRepoSummaryFor,
   gitShowStatusBarBranch,
   gitStatusEnabled,
+  isDropTargetHovered,
   isNonDirectoryPath,
   notice,
   paneIsGlobalSearch,
   rawEntries,
+  registerDropTarget,
   selectedEntries,
   setViewMode,
+  SHELF_DROP_SENTINEL,
+  shelfCount,
+  shelfOpen,
   toggleDetailsPane,
   toggleDualPane,
+  toggleShelf,
   triggerGitStatusRefresh,
+  unregisterDropTarget,
   viewMode,
   visibleEntries,
 } from "../store";
 import { Icon, IconButton, MOTION_CLASSES, Separator, Text, TooltipBubble } from "../ui";
 
 export function StatusBar() {
+  const SHELF_PILL_DROP_ID = "shelf:statusbar";
+  cleanup(() => unregisterDropTarget(SHELF_PILL_DROP_ID));
+  const shelfDropHovered = () => isDropTargetHovered(SHELF_PILL_DROP_ID);
   const totalCount = () => rawEntries().length;
   const shownCount = () => visibleEntries().length;
   const selCount = () => selectedEntries().length;
@@ -169,8 +179,44 @@ export function StatusBar() {
         </If>
       </View>
 
-      {/* Right: compact view & details toggles */}
+      {/* Right: Shelf toggle + compact view & details toggles */}
       <View class="shrink-0 flex-row items-center gap-1">
+        <BaseButton
+          ref={(r) =>
+            registerDropTarget({
+              id: SHELF_PILL_DROP_ID,
+              kind: "shelf",
+              priority: 55,
+              ref: r,
+              getDestPath: () => SHELF_DROP_SENTINEL,
+              getLabel: () => t("shelf.title"),
+            })
+          }
+          testID="statusbar-shelf-btn"
+          selected={shelfOpen()}
+          accessibilityLabel={t("shelf.toggleTooltip")}
+          onPress={toggleShelf}
+          class={`h-5 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 focus-visible:outline-2 focus-visible:outline-ring ${
+            shelfDropHovered()
+              ? "bg-primary/20"
+              : shelfOpen()
+                ? "bg-accent"
+                : "hover:bg-muted active:bg-accent"
+          } ${MOTION_CLASSES.hoverWash}`}
+        >
+          <Icon
+            name="inbox"
+            size={12}
+            tone={shelfDropHovered() || shelfOpen() || shelfCount() > 0 ? "primary" : "muted"}
+          />
+          <If when={shelfCount() > 0}>
+            <Text class="text-xs font-medium text-foreground tabular-nums">
+              {String(shelfCount())}
+            </Text>
+          </If>
+          <TooltipBubble label={t("shelf.toggleTooltip")} shortcut="Alt+Shift+S" placement="top" />
+        </BaseButton>
+        <Separator vertical class="h-3 shrink-0" />
         <IconButton
           icon="list"
           size="xs"

@@ -478,16 +478,21 @@
     "trashingItems": "正在移至回收站",
     "movingTo": "正在移动到 %{folder}",
     "copyingTo": "正在复制到 %{folder}",
+    "paused": "已暂停",
+    "pause": "暂停",
+    "resume": "继续",
     "cancelling": "取消中"
   },
   "dragGhost": {
     "extractTo": "解压到 %{label}",
     "copyTo": "复制到 %{label}",
     "moveTo": "移动到 %{label}",
+    "addToShelf": "加入暂存架",
     "splitWith": "与 %{label} 双栏分屏",
     "splitLeft": "分屏到左侧",
     "splitRight": "分屏到右侧",
     "detachToNewTab": "拆分为新标签页",
+    "detachToNewWindow": "拖出到新窗口",
     "swapPanes": "交换窗格"
   },
   "trash": {
@@ -1178,5 +1183,22 @@
     "sectionAdded": "新功能",
     "sectionChanged": "优化与变更",
     "sectionFixed": "问题修复"
+  },
+  "shelf": {
+    "title": "暂存架",
+    "addToShelf": "加入暂存架",
+    "alreadyInShelf": "所选项目已在暂存架中",
+    "addedOne": "已将“%{name}”加入暂存架",
+    "addedMany": "已将 %{count} 个项目加入暂存架",
+    "openFolderToTransfer": "请先打开一个本地文件夹，再从暂存架移动或复制项目。",
+    "moveHere": "移至此处",
+    "copyHere": "复制到此处",
+    "clear": "清空",
+    "hide": "隐藏暂存架",
+    "dropToStage": "松开鼠标以加入暂存架",
+    "emptyHint": "将文件拖放到此处，或在右键/工具栏点击「加入暂存架」以跨目录收集文件。",
+    "removeItem": "从暂存架移除 %{name}",
+    "remove": "从暂存架移除",
+    "toggleTooltip": "切换文件暂存架"
   }
 }

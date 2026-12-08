@@ -81,6 +81,7 @@ export interface ActiveTransferProgress {
   processedItems: number;
   currentName: string;
   bytesPerSec: number;
+  paused?: boolean;
   cancelling: boolean;
 }
 
@@ -219,18 +220,20 @@ function syncAggregateWindowsProgress() {
       doneItems += Math.min(j.processedItems, j.totalItems);
     }
   }
+  const allPaused = jobs.every((j) => Boolean(j.paused));
+  const progressState: "normal" | "paused" = allPaused ? "paused" : "normal";
   if (totalBytes > 0) {
     setAllWindowsProgress({
       value: Math.max(0, Math.min(1, doneBytes / totalBytes)),
-      state: "normal",
+      state: progressState,
     });
   } else if (totalItems > 0) {
     setAllWindowsProgress({
       value: Math.max(0, Math.min(1, doneItems / totalItems)),
-      state: "normal",
+      state: progressState,
     });
   } else {
-    setAllWindowsProgress({ state: "indeterminate" });
+    setAllWindowsProgress({ state: allPaused ? "paused" : "indeterminate" });
   }
 }
 
@@ -455,6 +458,25 @@ export function askConflictResolution(
   return new Promise((resolve) => {
     targetUi.conflictResolver = resolve;
     targetUi.conflictPrompt.set(prompt);
+  });
+}
+
+export function togglePauseActiveTransfer(taskKey?: string) {
+  const target = taskKey
+    ? _activeTransfers().find((item) => item.taskKey === taskKey)
+    : activeTransfer();
+  if (!target || target.cancelling) return;
+  if (target.kind !== "copy" && target.kind !== "move") return;
+  const nextPaused = !target.paused;
+  if (nextPaused) {
+    FileSystem.pauseTransferJob(target.jobId);
+  } else {
+    FileSystem.resumeTransferJob(target.jobId);
+  }
+  upsertActiveTransfer({
+    ...target,
+    paused: nextPaused,
+    bytesPerSec: nextPaused ? 0 : target.bytesPerSec,
   });
 }
 

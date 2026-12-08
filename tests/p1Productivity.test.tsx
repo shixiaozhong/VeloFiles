@@ -1,0 +1,176 @@
+// E2E tests for P1 productivity features: File Shelf, Tab Detach, and Transfer Pause/Resume.
+import { expect, open, test } from "nsh/test";
+import { FileSystem } from "explorer-fs";
+import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
+
+test("File Shelf collects files across folders, copies them, and moves them with auto-clear", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "shelf-e2e-" + Date.now());
+  try {
+    const dirA = FileSystem.createDir(root, "dir-a");
+    const dirB = FileSystem.createDir(root, "dir-b");
+    const copyDst = FileSystem.createDir(root, "copy-dst");
+    const moveDst = FileSystem.createDir(root, "move-dst");
+
+    const fileA = FileSystem.createFile(dirA, "alpha.txt");
+    const fileB = FileSystem.createFile(dirB, "beta.txt");
+    FileSystem.writeTextFile(fileA, "hello-alpha");
+    FileSystem.writeTextFile(fileB, "hello-beta");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+
+    // Toggle Shelf open and closed via StatusBar button
+    await app.press("id:statusbar-shelf-btn");
+    await app.waitFor("id:shelf-panel");
+    await app.waitFor("id:shelf-empty-hint");
+    await app.press("id:shelf-close-btn");
+    await app.waitFor("id:shelf-panel", { state: "gone" });
+
+    // Navigate to dir-a, select alpha.txt, and add to Shelf
+    await enterFolder(app, dirA);
+    await app.waitFor("label:alpha.txt");
+    await app.press("label:alpha.txt");
+    await app.press("id:commandbar-add-shelf-btn");
+    await app.waitFor("id:shelf-panel");
+    await app.waitFor("id:shelf-item-alpha.txt");
+
+    // Navigate to dir-b, select beta.txt, and add to Shelf
+    await enterFolder(app, dirB);
+    await app.waitFor("label:beta.txt");
+    await app.press("label:beta.txt");
+    await app.press("id:commandbar-add-shelf-btn");
+    await app.waitFor("id:shelf-item-beta.txt");
+
+    // Navigate to copy-dst and Copy all staged items here (Shelf keeps items)
+    await enterFolder(app, copyDst);
+    await app.waitFor("This folder is empty");
+    await app.press("id:shelf-copy-here-btn");
+    await app.waitFor("label:alpha.txt");
+    await app.waitFor("label:beta.txt");
+    await app.waitFor("id:shelf-item-alpha.txt");
+    await app.waitFor("id:shelf-item-beta.txt");
+
+    // Navigate to move-dst and Move all staged items here (Shelf auto-clears & closes)
+    await enterFolder(app, moveDst);
+    await app.waitFor("This folder is empty");
+    await app.press("id:shelf-move-here-btn");
+    await app.waitFor("label:alpha.txt");
+    await app.waitFor("label:beta.txt");
+    await app.waitFor("id:shelf-panel", { state: "gone" });
+
+    // Verify original files were moved out of dir-a and dir-b
+    const listingA = await FileSystem.listDir(dirA, false);
+    const listingB = await FileSystem.listDir(dirB, false);
+    expect(listingA.entries.length).toBe(0);
+    expect(listingB.entries.length).toBe(0);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("TransferProgressBanner supports pausing, resuming, and cancelling an active transfer", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "pause-transfer-e2e-" + Date.now());
+  try {
+    const srcDir = FileSystem.createDir(root, "src");
+    const dstDir = FileSystem.createDir(root, "dst");
+    const srcFile = FileSystem.createFile(srcDir, "movie.mkv");
+    FileSystem.writeTextFile(srcFile, "demo-bytes");
+
+    let paused = false;
+    let cancelled = false;
+    let pauseCalls = 0;
+    let resumeCalls = 0;
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "explorer-fs": {
+          "FileSystem.startTransferJob": () => 88,
+          "FileSystem.pollTransferJob": () => ({
+            jobId: 88,
+            state: cancelled ? "cancelled" : paused ? "paused" : "running",
+            totalBytes: 100 * 1024 * 1024,
+            transferredBytes: 40 * 1024 * 1024,
+            totalItems: 1,
+            processedItems: 0,
+            currentName: "movie.mkv",
+            completed: [],
+            overwrittenDestinations: [],
+            skippedCount: 0,
+            error: null,
+          }),
+          "FileSystem.pauseTransferJob": () => {
+            pauseCalls += 1;
+            paused = true;
+          },
+          "FileSystem.resumeTransferJob": () => {
+            resumeCalls += 1;
+            paused = false;
+          },
+          "FileSystem.cancelTransferJob": () => {
+            cancelled = true;
+          },
+          "FileSystem.releaseTransferJob": () => {},
+        },
+      },
+    });
+
+    await app.waitFor("App.tsx");
+    await enterFolder(app, srcDir);
+    await app.waitFor("label:movie.mkv");
+    await app.press("label:movie.mkv");
+    await app.keyboard.press("mod+c");
+
+    await enterFolder(app, dstDir);
+    await app.waitFor("This folder is empty");
+    await app.keyboard.press("mod+v");
+
+    await app.waitFor("id:transfer-progress-banner");
+    await app.waitFor("id:transfer-pause-btn");
+    await app.waitFor("text:Pause");
+
+    // Pause active transfer
+    await app.press("id:transfer-pause-btn");
+    await app.waitFor("text:Resume");
+    expect(pauseCalls).toBe(1);
+    expect(app.texts().some((txt) => txt.includes("Paused"))).toBe(true);
+
+    // Resume transfer
+    await app.press("id:transfer-pause-btn");
+    await app.waitFor("text:Pause");
+    expect(resumeCalls).toBe(1);
+
+    // Cancel transfer cleanly
+    await app.press("id:transfer-cancel-btn");
+    await app.waitFor("id:transfer-progress-banner", { state: "gone" });
+    expect(cancelled).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("dragging active tab below the tab bar detaches it out of the current window", async () => {
+  const curDir = FileSystem.currentDir();
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+
+  // Open a second tab in `src` (active tab)
+  await app.press("label:New tab");
+  await app.waitFor("Recent locations");
+  await enterFolder(app, curDir + "\\src");
+  await app.waitFor("label:store");
+  await app.waitFor("role:tab[src]");
+
+  // Drag the active `src` tab straight down below the tab bar -> detaches into a new independent window
+  const srcTabBox = app.layout("role:tab[src]");
+  expect(srcTabBox).not.toBeNull();
+  expect(app.texts().filter((txt) => txt === "Home").length).toBe(1);
+  await app.drag("role:tab[src]", { x: 0, y: 220 });
+
+  // Original window falls back to first tab (App.tsx) while the detached second window renders `src` (store)
+  await app.waitFor("App.tsx");
+  await app.waitFor("label:store");
+  await app.waitUntil(() => app.texts().filter((txt) => txt === "Home").length === 2);
+});

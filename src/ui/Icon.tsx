@@ -47,6 +47,7 @@ import {
   FileVideo,
   Film,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   FolderSymlink,
@@ -55,6 +56,7 @@ import {
   HardDrive,
   House,
   Image as ImageIcon,
+  Inbox,
   Info,
   Keyboard,
   LayoutGrid,
@@ -168,7 +170,9 @@ export type IconName =
   | "corner-down-left"
   | "app-window"
   | "folder-open"
+  | "folder-input"
   | "folder-symlink"
+  | "inbox"
   | "link-2"
   | "keyboard"
   | "star"
@@ -274,7 +278,9 @@ const ICONS: Record<IconName, string> = {
   "corner-down-left": CornerDownLeft,
   "app-window": AppWindow,
   "folder-open": FolderOpen,
+  "folder-input": FolderInput,
   "folder-symlink": FolderSymlink,
+  inbox: Inbox,
   "link-2": Link2,
   keyboard: Keyboard,
   star: Star,

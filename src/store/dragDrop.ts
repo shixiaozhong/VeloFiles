@@ -1,16 +1,21 @@
 // Internal drag-and-drop coordinator for moving/copying entries onto folders, tabs, sidebar, and dual panes.
-import type { ViewRef } from "nsh";
+import type { Point, ViewRef } from "nsh";
 import { signal } from "nsh";
+import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
 import { isArchiveView } from "../archivePath";
 import { t } from "../i18n";
 import { dropEntriesToFolder } from "./actions";
+import { addPathsToShelf, SHELF_DROP_SENTINEL } from "./shelf";
 import { currentWindowId } from "./windows";
 import {
   activeTabId,
   canTabAcceptSplit,
+  canTabMergeIntoDualPane,
   isNonDirectoryPath,
+  isVirtualView,
   mergeTabIntoDualPane,
+  moveTabToNewWindow,
   splitPaneToNewTab,
   swapDualPanes,
   tabs,
@@ -18,7 +23,7 @@ import {
   type PaneId,
 } from "./tabs";
 
-export type DropTargetKind = "folder" | "tab" | "sidebar" | "pane";
+export type DropTargetKind = "folder" | "tab" | "sidebar" | "pane" | "shelf";
 
 export interface RegisteredDropTarget {
   id: string;
@@ -101,7 +106,11 @@ function normalizePathKey(path: string): string {
   return clean.toLowerCase();
 }
 
-function canDropOnTarget(drag: ActiveFileDrag, destPath: string): boolean {
+function canDropOnTarget(drag: ActiveFileDrag, target: MeasuredDropTarget): boolean {
+  if (target.kind === "shelf" || target.destPath === SHELF_DROP_SENTINEL) {
+    return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
+  }
+  const destPath = target.destPath;
   if (!destPath || isNonDirectoryPath(destPath)) return false;
 
   // Dragging entries out of a read-only archive extracts into any real filesystem directory
@@ -144,7 +153,7 @@ function hitTestTarget(
 ): ResolvedDropTarget | null {
   for (const t of measuredTargets) {
     if (!pointInTarget(x, y, t)) continue;
-    if (!canDropOnTarget(drag, t.destPath)) continue;
+    if (!canDropOnTarget(drag, t)) continue;
     return { id: t.id, kind: t.kind, destPath: t.destPath, label: t.label };
   }
   return null;
@@ -156,7 +165,7 @@ async function captureDropMeasurements(gen: number, winId: string): Promise<void
 
   for (const target of targetsForWindow(winId).values()) {
     const destPath = target.getDestPath();
-    if (!destPath || isNonDirectoryPath(destPath)) continue;
+    if (target.kind !== "shelf" && (!destPath || isNonDirectoryPath(destPath))) continue;
     const label = target.getLabel();
     jobs.push(
       target.ref
@@ -246,7 +255,11 @@ export function finishFileDrag() {
     measuredTargets = [];
     pendingMeasure = null;
     if (target) {
-      dropEntriesToFolder(cur.mode, cur.paths, target.destPath);
+      if (target.kind === "shelf") {
+        void addPathsToShelf(cur.paths);
+      } else {
+        dropEntriesToFolder(cur.mode, cur.paths, target.destPath);
+      }
     }
   })();
 }
@@ -271,12 +284,17 @@ export interface ActiveTabDrag {
   y: number;
 }
 
-export interface ResolvedTabDropTarget {
-  kind: "tab" | "workspace";
-  targetTabId: string;
-  side: PaneId;
-  label: string;
-}
+export type ResolvedTabDropTarget =
+  | {
+      kind: "tab" | "workspace";
+      targetTabId: string;
+      side: PaneId;
+      label: string;
+    }
+  | {
+      kind: "detach-window";
+      label: string;
+    };
 
 interface MeasuredTabBox {
   tabId: string;
@@ -311,6 +329,9 @@ const _hoveredTabDropTarget = signal<ResolvedTabDropTarget | null>(null);
 
 let measuredTabBoxes: MeasuredTabBox[] = [];
 let measuredWorkspaceBox: MeasuredBox | null = null;
+let measuredTabDragBarBox: MeasuredBox | null = null;
+let measuredWindowBounds: { originX: number; originY: number; width: number; height: number } | null =
+  null;
 let tabMeasureGen = 0;
 let pendingTabMeasure: Promise<void> | null = null;
 
@@ -331,6 +352,8 @@ export const workspaceSplitDropSide = (): PaneId | null => {
   const target = hoveredTabDropTarget();
   return target?.kind === "workspace" ? target.side : null;
 };
+export const isTabDetachToWindowHovered = () =>
+  hoveredTabDropTarget()?.kind === "detach-window";
 
 export function registerTabElement(tabId: string, ref: ViewRef) {
   tabRefsForWindow(currentWindowId()).set(tabId, ref);
@@ -351,6 +374,17 @@ function hitTestTabDrop(
   y: number,
   drag: ActiveTabDrag,
 ): ResolvedTabDropTarget | null {
+  const win = measuredWindowBounds;
+  const outsideWindow =
+    win !== null &&
+    (x < -8 || y < -8 || x > win.width + 8 || y > win.height + 8);
+  if (outsideWindow) {
+    return {
+      kind: "detach-window",
+      label: t("dragGhost.detachToNewWindow"),
+    };
+  }
+
   for (const box of measuredTabBoxes) {
     if (box.tabId === drag.sourceTabId) continue;
     if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) {
@@ -382,6 +416,15 @@ function hitTestTabDrop(
     };
   }
 
+  const bar = measuredTabDragBarBox;
+  const tabBarBottom = bar ? bar.y + bar.h : 44;
+  if (y < -6 || y > tabBarBottom + 44) {
+    return {
+      kind: "detach-window",
+      label: t("dragGhost.detachToNewWindow"),
+    };
+  }
+
   return null;
 }
 
@@ -391,43 +434,77 @@ async function captureTabDropMeasurements(
   sourceTabId: string,
 ): Promise<void> {
   const allTabs = tabs();
+  const sourceTab = allTabs.find((item) => item.id === sourceTabId);
+  const canSplitSource = Boolean(sourceTab && canTabMergeIntoDualPane(sourceTab));
   const collectedTabs: MeasuredTabBox[] = [];
   let wsBox: MeasuredBox | null = null;
+  let barBox: MeasuredBox | null = null;
   const jobs: Promise<void>[] = [];
   const winTabRefs = tabRefsForWindow(winId);
   const wsRef = _workspaceDropRefs.get(winId) ?? null;
+  const barRef = _tabBarDropRefs.get(winId) ?? null;
 
-  for (const tab of allTabs) {
-    if (tab.id === sourceTabId || !canTabAcceptSplit(tab)) continue;
-    const ref = winTabRefs.get(tab.id);
-    if (!ref) continue;
-    const label = tabTitle(tab);
-    jobs.push(
-      ref
-        .measure()
-        .then((m) => {
-          if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-          collectedTabs.push({
-            tabId: tab.id,
-            label,
-            x: m.pagePosition.x,
-            y: m.pagePosition.y,
-            w: m.bounds.size.width,
-            h: m.bounds.size.height,
-          });
-        })
-        .catch(() => {}),
-    );
+  const rawWinBounds = Window.get(winId)?.state()?.bounds;
+  const nextWinBounds =
+    rawWinBounds && rawWinBounds.size.width > 0 && rawWinBounds.size.height > 0
+      ? {
+          originX: rawWinBounds.origin.x,
+          originY: rawWinBounds.origin.y,
+          width: rawWinBounds.size.width,
+          height: rawWinBounds.size.height,
+        }
+      : null;
+
+  if (canSplitSource) {
+    for (const tab of allTabs) {
+      if (tab.id === sourceTabId || !canTabAcceptSplit(tab)) continue;
+      const ref = winTabRefs.get(tab.id);
+      if (!ref) continue;
+      const label = tabTitle(tab);
+      jobs.push(
+        ref
+          .measure()
+          .then((m) => {
+            if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
+            collectedTabs.push({
+              tabId: tab.id,
+              label,
+              x: m.pagePosition.x,
+              y: m.pagePosition.y,
+              w: m.bounds.size.width,
+              h: m.bounds.size.height,
+            });
+          })
+          .catch(() => {}),
+      );
+    }
+
+    const active = allTabs.find((t) => t.id === activeTabId());
+    if (wsRef && active && active.id !== sourceTabId && canTabAcceptSplit(active)) {
+      jobs.push(
+        wsRef
+          .measure()
+          .then((m) => {
+            if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
+            wsBox = {
+              x: m.pagePosition.x,
+              y: m.pagePosition.y,
+              w: m.bounds.size.width,
+              h: m.bounds.size.height,
+            };
+          })
+          .catch(() => {}),
+      );
+    }
   }
 
-  const active = allTabs.find((t) => t.id === activeTabId());
-  if (wsRef && active && active.id !== sourceTabId && canTabAcceptSplit(active)) {
+  if (barRef) {
     jobs.push(
-      wsRef
+      barRef
         .measure()
         .then((m) => {
           if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-          wsBox = {
+          barBox = {
             x: m.pagePosition.x,
             y: m.pagePosition.y,
             w: m.bounds.size.width,
@@ -443,6 +520,8 @@ async function captureTabDropMeasurements(
 
   measuredTabBoxes = collectedTabs;
   measuredWorkspaceBox = wsBox;
+  measuredTabDragBarBox = barBox;
+  measuredWindowBounds = nextWinBounds;
 
   const cur = _activeTabDrag();
   if (cur) {
@@ -455,6 +534,8 @@ export function startTabDrag(sourceTabId: string, title: string, pageX: number, 
   const gen = ++tabMeasureGen;
   measuredTabBoxes = [];
   measuredWorkspaceBox = null;
+  measuredTabDragBarBox = null;
+  measuredWindowBounds = null;
   _hoveredTabDropTarget.set(null);
   _activeTabDrag.set({ windowId: winId, sourceTabId, title, x: pageX, y: pageY });
   pendingTabMeasure = captureTabDropMeasurements(gen, winId, sourceTabId);
@@ -482,10 +563,22 @@ export function finishTabDrag() {
       await measureJob;
       target = hitTestTabDrop(cur.x, cur.y, cur);
     }
+    const winBounds = measuredWindowBounds;
     measuredTabBoxes = [];
     measuredWorkspaceBox = null;
+    measuredTabDragBarBox = null;
+    measuredWindowBounds = null;
     pendingTabMeasure = null;
-    if (target) {
+    if (!target) return;
+    if (target.kind === "detach-window") {
+      const dropPosition: Point | undefined = winBounds
+        ? {
+            x: Math.round(winBounds.originX + cur.x - 100),
+            y: Math.round(winBounds.originY + cur.y - 20),
+          }
+        : undefined;
+      moveTabToNewWindow(cur.sourceTabId, dropPosition);
+    } else {
       mergeTabIntoDualPane(cur.sourceTabId, target.targetTabId, target.side);
     }
   })();
@@ -496,6 +589,8 @@ export function cancelTabDrag() {
   pendingTabMeasure = null;
   measuredTabBoxes = [];
   measuredWorkspaceBox = null;
+  measuredTabDragBarBox = null;
+  measuredWindowBounds = null;
   _activeTabDrag.set(null);
   _hoveredTabDropTarget.set(null);
 }

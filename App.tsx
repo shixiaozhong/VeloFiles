@@ -21,6 +21,7 @@ import { QuickLookModal } from "./src/components/QuickLookModal";
 import { ReleaseNotesModal } from "./src/components/ReleaseNotesModal";
 import { ServiceUpdateBanner } from "./src/components/ServiceUpdateBanner";
 import { SettingsView } from "./src/components/SettingsView";
+import { ShelfPanel } from "./src/components/ShelfPanel";
 import { requestSettingsSection } from "./src/components/settings/settingsShared";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
@@ -148,6 +149,7 @@ import {
   toggleDualPane,
   toggleLauncher,
   toggleQuickLook,
+  toggleShelf,
   undoLastAction,
   unregisterTabsStore,
   unregisterWindowActionUi,
@@ -310,6 +312,7 @@ function App(props: { windowId: string }) {
     "mod+,": () => openSettings(),
     "mod+`": () => openInTerminal(),
     "alt+shift+p": () => toggleDualPane(),
+    "alt+shift+s": () => toggleShelf(),
   });
 
   keymap.bind(
@@ -552,6 +555,7 @@ function App(props: { windowId: string }) {
                             </If>
                           </View>
 
+                          <ShelfPanel />
                           <ServiceUpdateBanner />
                           <TransferProgressBanner />
                           <StatusBar />

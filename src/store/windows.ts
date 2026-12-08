@@ -56,14 +56,15 @@ export function openExplorerWindow(options?: {
   initialPath?: string;
   selectPath?: string;
   initialTab?: ExplorerTab;
+  position?: Point;
 }): string {
   const list = _openWindows();
   const reuseMain = list.length === 0;
   const id = reuseMain ? "main" : `win-${nextWindowSeq++}`;
 
   // Cascade slightly from the currently focused window when another window is already visible.
-  let defaultPosition: Point | "center" = "center";
-  if (!reuseMain) {
+  let defaultPosition: Point | "center" = options?.position ?? "center";
+  if (!options?.position && !reuseMain) {
     const activeRef = Window.get(currentWindowId());
     const bounds = activeRef?.state()?.bounds;
     if (bounds) {

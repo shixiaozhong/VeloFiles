@@ -41,6 +41,9 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories); Git status overlays appear cleanly without row enter motion | None |
 | Status bar Git branch pill | `transition-colors duration-120` hover/active wash (`MOTION_CLASSES.hoverWash`) | Instant |
 | Sidebar update button & download spinner | `animate-spin` loop while downloading; `transition-colors duration-120` hover wash on action pill | `motion-reduce:animate-none` (static icon) |
+| File Shelf dock show / hide & drop highlight | `LayoutAnimation` (`200ms`) on open/close; `transition-colors duration-120` drop-target highlight | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
+| Transfer pause / resume banner state | Semantic `warning` progress bar & icon swap with instant pause/resume button feedback | Instant |
+| Tab drag-to-detach ghost | Floating `FileDragGhost` badge & icon swap (`external-link`) when dragged away from the tab bar | Instant |
 | Release Notes ("What's New") modal | `Dialog` `animation="fade"` | Instant |
 | Live / continuous indicator | None (directory listing is fast local I/O; brief text loading state if pending) | None |
 
@@ -57,5 +60,6 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 - `Delete` / `Shift+Delete`: Move selected items to Recycle Bin / Permanently delete (`AlertDialog`)
 - `Space`: Toggle Quick Look preview overlay for selected item (`Left` / `Right` steps between items)
 - `Alt+Shift+P`: Toggle Dual Pane mode
+- `Alt+Shift+S`: Toggle File Shelf staging dock
 - `Escape`: Dismiss active overlay, exit path editing, or clear search
 - Every icon-only button has an `accessibilityLabel` and `Tooltip`; all controls use `nsh/base` primitives with `focus-visible:` rings.

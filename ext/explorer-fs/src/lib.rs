@@ -211,6 +211,16 @@ impl FileSystem {
         transfer::poll_transfer_job(job_id)
     }
 
+    /// Pauses an active background transfer job until resumed or cancelled.
+    pub fn pause_transfer_job(job_id: u32) {
+        transfer::pause_transfer_job(job_id);
+    }
+
+    /// Resumes a previously paused background transfer job.
+    pub fn resume_transfer_job(job_id: u32) {
+        transfer::resume_transfer_job(job_id);
+    }
+
     /// Requests cancellation of an active background transfer job.
     pub fn cancel_transfer_job(job_id: u32) {
         transfer::cancel_transfer_job(job_id);
@@ -924,6 +934,101 @@ mod tests {
             let name = entry.file_name().to_string_lossy().into_owned();
             assert!(!name.starts_with(".velofiles_replace_tmp_"), "leaked tmp: {name}");
         }
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn background_transfer_job_pauses_resumes_and_cancels_while_paused() {
+        let root = make_temp_dir("bg_pause_resume");
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let large_src = src_dir.join("payload.bin");
+        let payload = vec![0x5Au8; 16 * 1024 * 1024];
+        fs::write(&large_src, &payload).unwrap();
+
+        // 1. Pause then resume to completion.
+        let job_id = FileSystem::start_transfer_job(
+            vec![TransferPlanItem {
+                source: large_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::KeepBoth,
+            }],
+            dst_dir.to_string_lossy().into_owned(),
+            TransferKind::Copy,
+        )
+        .unwrap();
+
+        FileSystem::pause_transfer_job(job_id);
+        let paused_snap = FileSystem::poll_transfer_job(job_id).unwrap();
+        assert!(
+            matches!(
+                paused_snap.state,
+                TransferJobState::Paused | TransferJobState::Done
+            ),
+            "expected Paused or Done, got {:?}",
+            paused_snap.state
+        );
+
+        if paused_snap.state == TransferJobState::Paused {
+            let bytes_at_pause = paused_snap.transferred_bytes;
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let still_paused = FileSystem::poll_transfer_job(job_id).unwrap();
+            assert_eq!(still_paused.state, TransferJobState::Paused);
+            assert!(
+                still_paused.transferred_bytes - bytes_at_pause <= (512 * 1024) as f64,
+                "transfer kept advancing while paused"
+            );
+            FileSystem::resume_transfer_job(job_id);
+        }
+
+        let done_snap = loop {
+            let snap = FileSystem::poll_transfer_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running && snap.state != TransferJobState::Paused {
+                break snap;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        FileSystem::release_transfer_job(job_id);
+        assert_eq!(done_snap.state, TransferJobState::Done);
+        assert_eq!(fs::metadata(dst_dir.join("payload.bin")).unwrap().len(), payload.len() as u64);
+
+        // 2. Cancel while paused must wake worker immediately without deadlocking.
+        let dst_dir2 = root.join("dst2");
+        fs::create_dir_all(&dst_dir2).unwrap();
+        let job_id2 = FileSystem::start_transfer_job(
+            vec![TransferPlanItem {
+                source: large_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::KeepBoth,
+            }],
+            dst_dir2.to_string_lossy().into_owned(),
+            TransferKind::Copy,
+        )
+        .unwrap();
+
+        FileSystem::pause_transfer_job(job_id2);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        FileSystem::cancel_transfer_job(job_id2);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let final_snap2 = loop {
+            let snap = FileSystem::poll_transfer_job(job_id2).unwrap();
+            if snap.state != TransferJobState::Running && snap.state != TransferJobState::Paused {
+                break snap;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "cancelled paused transfer job deadlocked"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        FileSystem::release_transfer_job(job_id2);
+        assert!(matches!(
+            final_snap2.state,
+            TransferJobState::Cancelled | TransferJobState::Done
+        ));
 
         fs::remove_dir_all(&root).unwrap();
     }

@@ -63,7 +63,7 @@ import { historyRecord, pushUndo } from "./actionsHistory";
 
 const TRANSFER_POLL_MS = 40;
 
-interface TransferBatchOutcome {
+export interface TransferBatchOutcome {
   completed: TransferPair[];
   processedCount: number;
   cancelled: boolean;
@@ -238,7 +238,7 @@ export function openEntry(entry: FileEntry, targetPane?: PaneId) {
   }
 }
 
-async function transferEntries(
+export async function transferEntries(
   kind: TransferKind,
   paths: string[],
   dest: string,
@@ -330,7 +330,7 @@ async function transferEntries(
   // Stage 2: Execute chunked copy/move in background thread and stream progress.
   let jobId = 0;
   try {
-    jobId = FileSystem.startTransferJob(plan, dest, kind);
+    jobId = await Promise.resolve(FileSystem.startTransferJob(plan, dest, kind));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     showNotice(msg, true, origin.ui);
@@ -339,23 +339,32 @@ async function transferEntries(
 
   const taskKey = `transfer:${jobId}`;
   beginBackgroundTask();
-  const startedAt = Date.now();
+  let lastTickAt = Date.now();
+  let activeMs = 0;
   let finalSnap: ReturnType<typeof FileSystem.pollTransferJob> = null;
 
   try {
     while (true) {
       await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
-      const snap = FileSystem.pollTransferJob(jobId);
+      const now = Date.now();
+      const dt = Math.max(0, now - lastTickAt);
+      lastTickAt = now;
+      const snap = await Promise.resolve(FileSystem.pollTransferJob(jobId));
       if (!snap) {
         finalSnap = null;
         break;
       }
       finalSnap = snap;
-      if (snap.state !== "running") {
+      if (snap.state !== "running" && snap.state !== "paused") {
         break;
       }
-      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
-      const bytesPerSec = snap.transferredBytes > 0 ? snap.transferredBytes / elapsedSec : 0;
+      const isPaused = snap.state === "paused";
+      if (!isPaused) {
+        activeMs += dt;
+      }
+      const elapsedSec = Math.max(0.05, activeMs / 1000);
+      const bytesPerSec =
+        !isPaused && snap.transferredBytes > 0 ? snap.transferredBytes / elapsedSec : 0;
       upsertActiveTransfer({
         taskKey,
         windowId: origin.windowId,
@@ -368,6 +377,7 @@ async function transferEntries(
         processedItems: snap.processedItems,
         currentName: snap.currentName,
         bytesPerSec,
+        paused: isPaused,
         cancelling: false,
       });
     }

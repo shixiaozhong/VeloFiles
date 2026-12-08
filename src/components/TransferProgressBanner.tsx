@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import {
   activeTransfers,
   cancelActiveTransfer,
+  togglePauseActiveTransfer,
   type ActiveTransferKind,
   type ActiveTransferProgress,
 } from "../store";
@@ -18,6 +19,8 @@ function iconForKind(kind: ActiveTransferKind): IconName {
 
 function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boolean }) {
   const isIndeterminate = () => props.tx.totalBytes === 0 && props.tx.totalItems === 0;
+  const isPaused = () => Boolean(props.tx.paused) && !props.tx.cancelling;
+  const canPause = () => props.tx.kind === "copy" || props.tx.kind === "move";
   const ratio = () => {
     const cur = props.tx;
     if (cur.totalBytes > 0) {
@@ -58,9 +61,11 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
         : t("transfer.trashingItems");
     }
     const folder = folderTitleFromPath(cur.destDir);
-    return cur.kind === "move"
-      ? t("transfer.movingTo", { folder })
-      : t("transfer.copyingTo", { folder });
+    const action =
+      cur.kind === "move"
+        ? t("transfer.movingTo", { folder })
+        : t("transfer.copyingTo", { folder });
+    return cur.paused ? `${t("transfer.paused")} · ${action}` : action;
   };
   const itemCounter = () => {
     const cur = props.tx;
@@ -78,10 +83,14 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
     if (count) parts.push(count);
     if (cur.totalBytes > 0) {
       const bytes = `${formatBytes(cur.transferredBytes)} / ${formatBytes(cur.totalBytes)}`;
-      const speed = cur.bytesPerSec > 0 ? ` · ${formatBytes(cur.bytesPerSec)}/s` : "";
-      parts.push(`${bytes} (${pct()}%)${speed}`);
+      const suffix = isPaused()
+        ? ` · ${t("transfer.paused")}`
+        : cur.bytesPerSec > 0
+          ? ` · ${formatBytes(cur.bytesPerSec)}/s`
+          : "";
+      parts.push(`${bytes} (${pct()}%)${suffix}`);
     } else {
-      parts.push(t("common.working"));
+      parts.push(isPaused() ? t("transfer.paused") : t("common.working"));
     }
     return parts.join(" · ");
   };
@@ -92,9 +101,11 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
       class="flex-row items-center gap-3 border-t border-border bg-card px-3 py-1.5"
     >
       <Icon
-        name={iconForKind(props.tx.kind)}
+        name={isPaused() ? "pause" : iconForKind(props.tx.kind)}
         size={14}
-        tone={props.tx.kind === "delete" ? "destructive" : "primary"}
+        tone={
+          props.tx.kind === "delete" ? "destructive" : isPaused() ? "warning" : "primary"
+        }
       />
       <View class="flex-1 min-w-0 gap-1">
         <View class="flex-row items-center justify-between gap-3">
@@ -108,18 +119,37 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
         </View>
         <ProgressBar
           value={ratio()}
-          indeterminate={isIndeterminate()}
-          tone={props.tx.kind === "delete" ? "destructive" : "primary"}
+          indeterminate={isIndeterminate() && !isPaused()}
+          tone={
+            props.tx.kind === "delete" ? "destructive" : isPaused() ? "warning" : "primary"
+          }
         />
       </View>
-      <Button
-        label={props.tx.cancelling ? t("transfer.cancelling") : t("common.cancel")}
-        variant="outline"
-        size="xs"
-        disabled={props.tx.cancelling}
-        testID={props.isPrimary ? "transfer-cancel-btn" : `transfer-cancel-btn-${props.tx.taskKey}`}
-        onPress={() => cancelActiveTransfer(props.tx.taskKey)}
-      />
+      <View class="flex-row items-center gap-1.5">
+        <If when={canPause()}>
+          <Button
+            icon={isPaused() ? "play" : "pause"}
+            label={isPaused() ? t("transfer.resume") : t("transfer.pause")}
+            variant="outline"
+            size="xs"
+            disabled={props.tx.cancelling}
+            testID={
+              props.isPrimary
+                ? "transfer-pause-btn"
+                : `transfer-pause-btn-${props.tx.taskKey}`
+            }
+            onPress={() => togglePauseActiveTransfer(props.tx.taskKey)}
+          />
+        </If>
+        <Button
+          label={props.tx.cancelling ? t("transfer.cancelling") : t("common.cancel")}
+          variant="outline"
+          size="xs"
+          disabled={props.tx.cancelling}
+          testID={props.isPrimary ? "transfer-cancel-btn" : `transfer-cancel-btn-${props.tx.taskKey}`}
+          onPress={() => cancelActiveTransfer(props.tx.taskKey)}
+        />
+      </View>
     </View>
   );
 }

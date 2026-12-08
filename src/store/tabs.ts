@@ -1,4 +1,5 @@
 // Multi-window TabsStore context, registry, and backward-compatible facade exports.
+import type { Point } from "nsh";
 import { batch, context, signal } from "nsh";
 import { DiskTree } from "disk-tree";
 import type { SortDir, SortKey } from "../format";
@@ -243,10 +244,10 @@ export function closeAllDiskTreeTabs() {
 export const closeTab = (id: string) => currentTabsStore().closeTab(id);
 
 /** Detaches `id` from the active window into a brand-new independent Explorer window. */
-export function moveTabToNewWindow(id: string): boolean {
+export function moveTabToNewWindow(id: string, position?: Point): boolean {
   const detached = currentTabsStore().detachTab(id);
   if (!detached) return false;
-  openExplorerWindow({ initialTab: detached });
+  openExplorerWindow({ initialTab: detached, position });
   return true;
 }
 
