@@ -305,19 +305,28 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
 test("automatically opens What's New release notes modal once after upgrading from a previous version", async () => {
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: "0.2.0", build: 2, nshVersion: "0.8.1", packages: false },
+        checkForUpdate: null,
+        downloadUpdate: null,
+        installOnQuit: null,
+        installAndRestart: null,
+      },
+    },
     storage: {
-      "explorer.updater.lastSeenVersion.v1": "0.0.9",
+      "explorer.updater.lastSeenVersion.v1": "0.1.0",
       "explorer.updater.pendingReleaseNotes.v1": JSON.stringify({
-        version: "0.1.0",
+        version: "0.2.0",
         date: "2026-12-08",
         notes: "### Added\n- **Post-Update Notes**: Automatically shown once after upgrading.",
-        url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.1.0",
+        url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.2.0",
         source: "post-update",
       }),
     },
   });
   await app.waitFor("id:release-notes-modal");
-  await app.waitFor("What's New in VeloFiles 0.1.0");
+  await app.waitFor("What's New in VeloFiles 0.2.0");
   await app.waitFor("Post-Update Notes");
   await app.press("id:release-notes-close-btn");
   await app.waitFor("id:release-notes-modal", { state: "gone" });

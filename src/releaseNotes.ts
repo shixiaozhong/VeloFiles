@@ -193,6 +193,18 @@ export function extractVersionFromChangelog(
 
 /** Bundled fallback changelog notes for the current version when CHANGELOG.md is not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, { date: string; notes: string }> = {
+  "0.2.0": {
+    date: "2026-12-08",
+    notes: `### Added
+- **TortoiseGit-Style Git Status Overlays**: standalone \`ext/git\` native module with bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch pill, and debounced live repository watching.
+- **File Shelf, Transfer Pause/Resume & Tab Drag-to-Detach**: cross-folder File Shelf staging dock (\`Alt+Shift+S\`), transfer pause/resume controls, and dragging tabs out to detach into new windows.
+- **Cloud Drives & WSL Discovery**: automatic Sidebar detection for OneDrive, iCloud, Dropbox, Google Drive, Nutstore, and more, plus registry-based WSL browsing without waking stopped VMs.
+- **Sidebar & Tab Bar Drag-and-Drop**: drag folders to Favorites to pin, drag items to colored Tags (with spring-loaded tab switching), drag folders to the Top Tab Bar to open new tabs, and drag Sidebar shortcuts out like regular folders.
+- **Non-Blocking Delete/Trash Progress & Sidebar Updates**: live delete/Recycle Bin progress with cancellation and large-item guard, plus Sidebar update controls and in-app What's New dialog.
+
+### Fixed
+- **Watcher, COM & IPC Hang Prevention**: eliminated directory/Git watcher stop starvation and main-thread quit joins, balanced COM icon extraction, added Named Pipe timeouts, eliminated drag measurement storms, and added slow directory switch loading feedback.`,
+  },
   "0.1.0": {
     date: "2026-12-08",
     notes: `### Added

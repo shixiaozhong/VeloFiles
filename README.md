@@ -52,7 +52,7 @@ English · [简体中文](README.zh-CN.md)
 
 ### 🛡️ Resilient File Ops & Windows Integration
 - **Concurrent Multi-Job Transfers & Safe Conflicts**: Asynchronous chunked copy/move queue with cancel support, atomic backup-swap conflict resolution (`Overwrite` / `Skip` / `Keep both` + `Apply to all`), and full `Ctrl+Z` / `Ctrl+Y` Undo/Redo stack.
-- **Drag-and-Drop & Batch Rename**: Drag files into subfolders, across tabs, Dual Panes, or Sidebar favorites/drives (`Ctrl`-drag to copy, drag out of archives to extract). Press `F2` on 2+ items for two-phase Batch Rename (Find/Replace, Prefix/Suffix, Numbering, Case/Extension) with live collision preview.
+- **Drag-and-Drop & Batch Rename**: Drag files into subfolders, across tabs, Dual Panes, File Shelf, Sidebar Favorites/Tags/drives, or the Top Tab Bar (`Ctrl`-drag to copy, drag Sidebar shortcuts out like folders, drag out of archives to extract). Press `F2` on 2+ items for two-phase Batch Rename (Find/Replace, Prefix/Suffix, Numbering, Case/Extension) with live collision preview.
 - **Native Windows Touchpoints**: In-app Recycle Bin (`trash://`), Finder-style colored file tags (`tag:`) preserved across moves/undos, one-click Windows Quick Access import, native STA COM shell icons & `Open with…`, Windows Terminal (`` Ctrl+` ``) / VS Code actions, built-in whole-app updates (**Settings → About**), English & Simplified Chinese (`en` / `zh-CN`), 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), and 6 accent colors.
 
 ---
@@ -70,7 +70,7 @@ Download the latest release for **Windows 10 / 11 (x64)** from [GitHub Releases]
 Verify file integrity in PowerShell:
 
 ```powershell
-Get-FileHash .\VeloFiles-v0.1.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 > **Note on `VeloFilesIndexService.exe` (Optional):** Both the installer and portable ZIP bundle `VeloFilesIndexService.exe`. The service is **not** installed or started automatically—if you want instant full-disk NTFS/ReFS search without running VeloFiles as Administrator, enable Quick Search in **Settings (`Ctrl+,`) → Tools** and click **Install Service** once. Communication is strictly local-only via Windows Named Pipe with zero network access.

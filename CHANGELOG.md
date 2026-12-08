@@ -5,6 +5,21 @@ All notable changes to **VeloFiles** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-08
+
+### Added
+- **TortoiseGit-Style Git Status Overlays (`ext/git`)**: standalone Git native module showing bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch/ahead-behind pill, debounced live repository watching with `.gitignore` filtering, and dedicated Git Settings.
+- **File Shelf, Transfer Pause/Resume & Tab Drag-to-Detach**: cross-folder **File Shelf** staging dock (`Alt+Shift+S`), pause/resume support for active copy/move transfers, and dragging any tab outside the window to detach it into a new VeloFiles window.
+- **Cloud Drives & WSL Discovery**: automatic Sidebar detection for OneDrive, iCloud, Dropbox, Google Drive, Nutstore, and other cloud providers plus registry-based WSL distribution browsing (`\\wsl.localhost\...`) without booting stopped VMs.
+- **Enhanced Sidebar & Tab Bar Drag-and-Drop**: drag folders directly onto Sidebar **Favorites** to pin, drag files/folders onto colored **Tags** (with 320ms spring-load tab switching), drag folders onto the **Top Tab Bar** to open new tabs, and drag Sidebar shortcuts out onto tabs, folders, panes, Shelf, or Tags.
+- **Non-Blocking Delete/Recycle Bin Progress & Nuke Guard**: live progress banner with cancellation for permanent delete and Recycle Bin jobs, plus automatic confirmation before permanently deleting items that exceed Recycle Bin limits.
+- **Sidebar Update Controls & Release Notes Modal**: unobtrusive Sidebar footer update actions, optional auto-download with live progress spinner, and a built-in What's New dialog.
+
+### Fixed
+- **Directory/Git Watcher & Shutdown Hang Prevention**: fixed Win32 `WaitForMultipleObjects` stop-event starvation under write floods, offloaded directory & Git watcher open/stop joins off the UI thread, balanced COM `CoInitializeEx`/`CoUninitialize` in icon extraction (skipping disk icon queries on UNC/WSL paths), added overlapped Named Pipe timeouts for `VeloFilesIndexService`, and released retained shell menu COM sessions on app quit.
+- **Drag Measurement & Slow Directory Feedback**: eliminated per-mouse-move `.measure()` IPC storms during drags, added measurement timeout guards, and added non-flickering slow directory switching indicators in `FileListView`.
+- **Drive Capacities & Multi-Window Reliability**: live-refresh drive free space truncated to match Windows Explorer, localized default disk labels, and hardened transfer/delete/updater/multi-window edge cases.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
