@@ -52,7 +52,7 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
 
   const copyAboutInfo = () => {
     const lines = [
-      `${nshManifest.name} v${nshManifest.version} (Build ${nshManifest.build})`,
+      `${nshManifest.name} v${nshManifest.version}`,
       `App ID: ${nshManifest.id}`,
       `Platform: ${formatPlatformName()}`,
       `CPU: ${props.cpuCount} logical cores`,
@@ -109,7 +109,6 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                   {nshManifest.name}
                 </Text>
                 <Badge label={`v${nshManifest.version}`} />
-                <Badge label={`Build ${nshManifest.build}`} />
               </View>
               <Text class="text-xs text-muted-foreground">
                 {t("settings.about.tagline")}
@@ -363,7 +362,7 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                 {t("settings.about.versionLabel")}
               </Text>
               <Text class="font-mono text-xs font-medium text-foreground">
-                {`v${nshManifest.version} (Build ${nshManifest.build})`}
+                {`v${nshManifest.version}`}
               </Text>
             </View>
             <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">

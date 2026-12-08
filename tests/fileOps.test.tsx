@@ -571,7 +571,7 @@ test("warns before permanent delete when Recycle Bin reports item is too large",
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(curDir + "\\.nsh", "recycle-overflow-" + Date.now());
   try {
-    FileSystem.createFile(root, "huge-archive.bin", "payload");
+    FileSystem.createFile(root, "huge-archive.bin");
     const limitBytes = 22524 * 1024 * 1024;
     let confirmFallback = false;
 
@@ -627,7 +627,7 @@ test("shows live non-blocking delete progress banner and supports cancelling mid
   const root = FileSystem.createDir(curDir + "\\.nsh", "delete-progress-" + Date.now());
   try {
     FileSystem.createDir(root, "big-folder");
-    FileSystem.createFile(root, "keep-me.txt", "hello");
+    FileSystem.createFile(root, "keep-me.txt");
     let jobCancelled = false;
 
     const app = await open(APP_ENTRY, {
