@@ -223,6 +223,11 @@
   },
   "sidebar": {
     "section": "%{title}分区",
+    "cloudDrives": "云盘",
+    "wsl": "Linux (WSL)",
+    "wslDefaultTooltip": "%{name} · WSL %{version}（默认）",
+    "wslTooltip": "%{name} · WSL %{version}",
+    "openInTerminal": "在终端中打开",
     "dropPinIcon": "拖放至此固定为快捷图标",
     "moveToFavorites": "移至收藏夹列表",
     "moveToIconGrid": "移至快捷图标区",

@@ -174,3 +174,66 @@ test("dragging active tab below the tab bar detaches it out of the current windo
   await app.waitFor("label:store");
   await app.waitUntil(() => app.texts().filter((txt) => txt === "Home").length === 2);
 });
+
+test("Sidebar renders detected Cloud Drives and WSL distributions, navigates on click, and hides when empty", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "cloud-wsl-e2e-" + Date.now());
+  try {
+    const fakeOneDrive = FileSystem.createDir(root, "OneDriveDemo");
+    const fakeWslDir = FileSystem.createDir(root, "UbuntuDemo");
+    FileSystem.createFile(fakeOneDrive, "cloud-doc.txt");
+    FileSystem.createFile(fakeWslDir, "bashrc.sh");
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.cloudDrivesAsync": async () => [
+            { provider: "onedrive", label: "OneDrive - Personal", path: fakeOneDrive },
+          ],
+          "OsShell.wslDistrosAsync": async () => [
+            { name: "Ubuntu-24.04", path: fakeWslDir, version: 2, isDefault: true },
+          ],
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+
+    // Both sections render in Sidebar with expected items
+    await app.waitFor("id:sidebar-cloud-section");
+    await app.waitFor("id:sidebar-cloud-onedrive");
+    await app.waitFor("id:sidebar-wsl-section");
+    await app.waitFor("id:sidebar-wsl-Ubuntu-24.04");
+    await app.waitFor("text:WSL 2");
+
+    // Clicking Cloud Drive navigates into its folder
+    await app.press("id:sidebar-cloud-onedrive");
+    await app.waitFor("label:cloud-doc.txt");
+
+    // Clicking WSL distro navigates into its root path
+    await app.press("id:sidebar-wsl-Ubuntu-24.04");
+    await app.waitFor("label:bashrc.sh");
+
+    // Collapsing both sections hides their rows cleanly
+    await app.press("label:Cloud Drives section");
+    await app.waitFor("id:sidebar-cloud-onedrive", { state: "gone" });
+    await app.press("label:Linux (WSL) section");
+    await app.waitFor("id:sidebar-wsl-Ubuntu-24.04", { state: "gone" });
+
+    // When neither Cloud Drives nor WSL are present, both sections stay hidden (zero clutter)
+    const emptyApp = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.cloudDrivesAsync": async () => [],
+          "OsShell.wslDistrosAsync": async () => [],
+        },
+      },
+    });
+    await emptyApp.waitFor("App.tsx");
+    expect(emptyApp.shows("id:sidebar-cloud-section")).toBe(false);
+    expect(emptyApp.shows("id:sidebar-wsl-section")).toBe(false);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

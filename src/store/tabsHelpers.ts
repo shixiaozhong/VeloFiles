@@ -7,7 +7,12 @@ import {
   type PathSegment,
   type QuickAccessItem,
 } from "explorer-fs";
-import { OsShell, type DriveInfo } from "os-shell";
+import {
+  OsShell,
+  type CloudDriveItem,
+  type DriveInfo,
+  type WslDistroItem,
+} from "os-shell";
 import { localizedTagLabel, t } from "../i18n";
 import { folderTitleFromPath, groupEntries, sortEntries } from "../format";
 import {
@@ -267,9 +272,40 @@ export function tabTitle(tab: ExplorerTab): string {
 const _quickAccess = signal<QuickAccessItem[]>(FileSystem.quickAccess());
 let _drivesCache: DriveInfo[] | null = null;
 const _drives = signal<DriveInfo[] | null>(null);
+let _cloudDrivesCache: CloudDriveItem[] = [];
+const _cloudDrives = signal<CloudDriveItem[]>([]);
+let _wslDistrosCache: WslDistroItem[] = [];
+const _wslDistros = signal<WslDistroItem[]>([]);
 const _trashVersion = signal(0);
 let _drivesRefreshInFlight: Promise<DriveInfo[]> | null = null;
 let _lastDrivesRefreshAt = 0;
+let _cloudWslRefreshInFlight: Promise<void> | null = null;
+let _lastCloudWslRefreshAt = 0;
+
+function cloudDrivesEqual(a: CloudDriveItem[], b: CloudDriveItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].path !== b[i].path || a[i].label !== b[i].label || a[i].provider !== b[i].provider) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function wslDistrosEqual(a: WslDistroItem[], b: WslDistroItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].name !== b[i].name ||
+      a[i].path !== b[i].path ||
+      a[i].version !== b[i].version ||
+      a[i].isDefault !== b[i].isDefault
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function drivesEqual(a: DriveInfo[] | null, b: DriveInfo[]): boolean {
   if (!a || a.length !== b.length) return false;
@@ -289,7 +325,37 @@ function drivesEqual(a: DriveInfo[] | null, b: DriveInfo[]): boolean {
 export const quickAccessItems = () => _quickAccess();
 export const trashVersion = () => _trashVersion();
 
+export function refreshGlobalCloudAndWsl(minIntervalMs = 0): Promise<void> {
+  if (_cloudWslRefreshInFlight) return _cloudWslRefreshInFlight;
+  if (minIntervalMs > 0 && _lastCloudWslRefreshAt > 0 && Date.now() - _lastCloudWslRefreshAt < minIntervalMs) {
+    return Promise.resolve();
+  }
+  const p = Promise.all([
+    OsShell.cloudDrivesAsync().catch(() => _cloudDrivesCache),
+    OsShell.wslDistrosAsync().catch(() => _wslDistrosCache),
+  ])
+    .then(([clouds, distros]) => {
+      _lastCloudWslRefreshAt = Date.now();
+      if (!cloudDrivesEqual(_cloudDrivesCache, clouds)) {
+        _cloudDrivesCache = clouds;
+        _cloudDrives.set(clouds);
+      }
+      if (!wslDistrosEqual(_wslDistrosCache, distros)) {
+        _wslDistrosCache = distros;
+        _wslDistros.set(distros);
+      }
+    })
+    .finally(() => {
+      if (_cloudWslRefreshInFlight === p) {
+        _cloudWslRefreshInFlight = null;
+      }
+    });
+  _cloudWslRefreshInFlight = p;
+  return p;
+}
+
 export function refreshGlobalDrives(minIntervalMs = 0): Promise<DriveInfo[]> {
+  void refreshGlobalCloudAndWsl(minIntervalMs);
   if (_drivesRefreshInFlight) return _drivesRefreshInFlight;
   if (minIntervalMs > 0 && _drivesCache && Date.now() - _lastDrivesRefreshAt < minIntervalMs) {
     return Promise.resolve(_drivesCache);
@@ -324,6 +390,9 @@ export function drives(): DriveInfo[] {
   _drivesCache = syncList;
   return syncList;
 }
+
+export const cloudDrives = (): CloudDriveItem[] => _cloudDrives();
+export const wslDistros = (): WslDistroItem[] => _wslDistros();
 
 export function bumpTrashVersion() {
   _trashVersion.update((n) => n + 1);

@@ -9,6 +9,7 @@ import {
   activeDialog,
   applyUpdateNow,
   availableUpdate,
+  cloudDrives,
   currentPath,
   customFavorites,
   diskTreeEnabled,
@@ -18,6 +19,7 @@ import {
   HOME_VIEW_PATH,
   importDroppedFiles,
   isDropTargetHovered,
+  isFavorite,
   isHomeView,
   isSettingsView,
   isTrashView,
@@ -26,6 +28,8 @@ import {
   moveSidebarShortcut,
   navigate,
   openDiskTree,
+  openExplorerWindow,
+  openInTerminal,
   openNewTab,
   openSettings,
   openTrash,
@@ -42,11 +46,13 @@ import {
   TAG_COLORS,
   tagCounts,
   tagViewPath,
+  toggleFavorite,
   TRASH_VIEW_PATH,
   unregisterDropTarget,
   updateProgressPercent,
   updateStatus,
   windowBackdrop,
+  wslDistros,
   type FavoriteFolder,
   type ShortcutZone,
 } from "../store";
@@ -108,6 +114,29 @@ function quickTone(id?: string): IconTone {
       return "destructive";
     default:
       return "folder";
+  }
+}
+
+function cloudTone(provider: string): IconTone {
+  switch (provider) {
+    case "onedrive":
+    case "icloud":
+    case "dropbox":
+    case "baidu":
+      return "primary";
+    case "google-drive":
+    case "synology":
+      return "success";
+    case "proton":
+    case "nextcloud":
+    case "owncloud":
+    case "aliyun":
+      return "code";
+    case "mega":
+    case "nutstore":
+      return "archive";
+    default:
+      return "primary";
   }
 }
 
@@ -313,7 +342,9 @@ function SidebarTreeKeymap(props: {
 export function Sidebar() {
   const favoritesOpen = signal(true);
   const favTab = signal<"favorites" | "tags">("favorites");
+  const cloudOpen = signal(true);
   const drivesOpen = signal(true);
+  const wslOpen = signal(true);
   const subdirsByPath = signal<Record<string, { name: string; path: string }[]>>({});
   const expandedIds = signal<string[]>([]);
   const focusedShortcutPath = signal<string | null>(null);
@@ -1067,6 +1098,109 @@ export function Sidebar() {
           <Separator class="my-0" />
         </If>
 
+        {/* Cloud Drives (OneDrive, iCloud, Dropbox, Google Drive, Nutstore, etc.) */}
+        <If when={cloudDrives().length > 0}>
+          <View testID="sidebar-cloud-section" class="gap-0.5">
+            <View class="flex-row items-center">
+              <SectionHeader
+                title={t("sidebar.cloudDrives")}
+                expanded={cloudOpen()}
+                onToggle={() => cloudOpen.update((v) => !v)}
+              />
+            </View>
+            <If when={cloudOpen()}>
+              <View class="gap-0.5 pt-0.5">
+                <Each of={cloudDrives()} key={(item) => item.path.toLowerCase()}>
+                  {(item) => {
+                    const active = () => normalize(currentPath()) === normalize(item().path);
+                    const dropId = `sidebar-cloud:${item().path.toLowerCase()}`;
+                    cleanup(() => unregisterDropTarget(dropId));
+                    const dropHovered = () => isDropTargetHovered(dropId);
+                    return (
+                      <ContextMenu
+                        trigger={
+                          <BaseButton
+                            ref={(r) =>
+                              registerDropTarget({
+                                id: dropId,
+                                kind: "sidebar",
+                                priority: 20,
+                                ref: r,
+                                getDestPath: () => item().path,
+                                getLabel: () => item().label,
+                              })
+                            }
+                            selected={active()}
+                            accessibilityLabel={item().label}
+                            testID={`sidebar-cloud-${item().provider}`}
+                            onPress={() => navigate(item().path)}
+                            class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
+                              dropHovered()
+                                ? "bg-primary/20 outline-1 outline-primary"
+                                : active()
+                                  ? "bg-accent"
+                                  : "hover:bg-sidebar-accent active:bg-accent"
+                            } ${MOTION_CLASSES.hoverWash}`}
+                          >
+                            <Icon
+                              name="cloud"
+                              size={14}
+                              tone={active() ? "primary" : cloudTone(item().provider)}
+                            />
+                            <TruncatedText
+                              text={item().label}
+                              class={`flex-1 truncate text-xs ${
+                                active()
+                                  ? "font-semibold text-foreground"
+                                  : "text-sidebar-foreground"
+                              }`}
+                            />
+                            <TooltipBubble label={item().path} />
+                          </BaseButton>
+                        }
+                      >
+                        <MenuItem
+                          label={t("common.open")}
+                          icon="folder"
+                          onSelect={() => navigate(item().path)}
+                        />
+                        <MenuItem
+                          label={t("common.openInNewTab")}
+                          icon="plus"
+                          onSelect={() => openNewTab(item().path)}
+                        />
+                        <MenuItem
+                          label={t("common.openInNewWindow")}
+                          icon="app-window"
+                          onSelect={() => openExplorerWindow({ initialPath: item().path })}
+                        />
+                        <If when={diskTreeEnabled()}>
+                          <MenuItem
+                            label={t("commandBar.analyzeSpaceTooltip")}
+                            icon="chart-pie"
+                            onSelect={() => openDiskTree(item().path)}
+                          />
+                        </If>
+                        <MenuSeparator />
+                        <MenuItem
+                          label={
+                            isFavorite(item().path)
+                              ? t("commandBar.unpinFromFavorites")
+                              : t("commandBar.pinToFavorites")
+                          }
+                          icon={isFavorite(item().path) ? "pin-off" : "pin"}
+                          onSelect={() => toggleFavorite(item().path)}
+                        />
+                      </ContextMenu>
+                    );
+                  }}
+                </Each>
+              </View>
+            </If>
+          </View>
+          <Separator class="my-0" />
+        </If>
+
         {/* This PC (user home + drives expandable folder tree) */}
         <View class="flex-1 gap-0.5">
           <View class="flex-row items-center">
@@ -1255,6 +1389,124 @@ export function Sidebar() {
                   );
                 }}
               </Each>
+            </View>
+          </If>
+
+          {/* Linux (WSL) distributions detected from HKCU Registry */}
+          <If when={wslDistros().length > 0}>
+            <View class="pt-1.5">
+              <Separator class="my-0 mb-1" />
+              <View testID="sidebar-wsl-section" class="gap-0.5">
+                <View class="flex-row items-center">
+                  <SectionHeader
+                    title={t("sidebar.wsl")}
+                    expanded={wslOpen()}
+                    onToggle={() => wslOpen.update((v) => !v)}
+                  />
+                </View>
+                <If when={wslOpen()}>
+                  <View class="gap-0.5 pt-0.5">
+                    <Each of={wslDistros()} key={(d) => d.name.toLowerCase()}>
+                      {(distro) => {
+                        const active = () =>
+                          normalize(currentPath()) === normalize(distro().path) ||
+                          normalize(currentPath()).startsWith(`${normalize(distro().path)}\\`);
+                        const dropId = `sidebar-wsl:${distro().name.toLowerCase()}`;
+                        cleanup(() => unregisterDropTarget(dropId));
+                        const dropHovered = () => isDropTargetHovered(dropId);
+                        const tooltipText = () =>
+                          distro().isDefault
+                            ? t("sidebar.wslDefaultTooltip", {
+                                name: distro().name,
+                                version: distro().version,
+                              })
+                            : t("sidebar.wslTooltip", {
+                                name: distro().name,
+                                version: distro().version,
+                              });
+                        return (
+                          <ContextMenu
+                            trigger={
+                              <BaseButton
+                                ref={(r) =>
+                                  registerDropTarget({
+                                    id: dropId,
+                                    kind: "sidebar",
+                                    priority: 20,
+                                    ref: r,
+                                    getDestPath: () => distro().path,
+                                    getLabel: () => distro().name,
+                                  })
+                                }
+                                selected={active()}
+                                accessibilityLabel={distro().name}
+                                testID={`sidebar-wsl-${distro().name}`}
+                                onPress={() => navigate(distro().path)}
+                                class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
+                                  dropHovered()
+                                    ? "bg-primary/20 outline-1 outline-primary"
+                                    : active()
+                                      ? "bg-accent"
+                                      : "hover:bg-sidebar-accent active:bg-accent"
+                                } ${MOTION_CLASSES.hoverWash}`}
+                              >
+                                <Icon
+                                  name="terminal"
+                                  size={14}
+                                  tone={active() ? "primary" : "code"}
+                                />
+                                <TruncatedText
+                                  text={distro().name}
+                                  class={`flex-1 truncate text-xs ${
+                                    active()
+                                      ? "font-semibold text-foreground"
+                                      : "text-sidebar-foreground"
+                                  }`}
+                                />
+                                <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+                                  {`WSL ${distro().version}`}
+                                </Text>
+                                <TooltipBubble label={tooltipText()} />
+                              </BaseButton>
+                            }
+                          >
+                            <MenuItem
+                              label={t("common.open")}
+                              icon="folder"
+                              onSelect={() => navigate(distro().path)}
+                            />
+                            <MenuItem
+                              label={t("common.openInNewTab")}
+                              icon="plus"
+                              onSelect={() => openNewTab(distro().path)}
+                            />
+                            <MenuItem
+                              label={t("common.openInNewWindow")}
+                              icon="app-window"
+                              onSelect={() => openExplorerWindow({ initialPath: distro().path })}
+                            />
+                            <MenuItem
+                              label={t("sidebar.openInTerminal")}
+                              icon="terminal"
+                              onSelect={() => openInTerminal(distro().path)}
+                            />
+                            <MenuSeparator />
+                            <MenuItem
+                              label={
+                                isFavorite(distro().path)
+                                  ? t("commandBar.unpinFromFavorites")
+                                  : t("commandBar.pinToFavorites")
+                              }
+                              icon={isFavorite(distro().path) ? "pin-off" : "pin"}
+                              onSelect={() => toggleFavorite(distro().path)}
+                            />
+                          </ContextMenu>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </If>
+              </View>
             </View>
           </If>
 

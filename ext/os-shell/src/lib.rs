@@ -3,6 +3,7 @@
 //! Exports [`OsShell`] to TSX for Recycle Bin / Trash, mounted drives & capacity,
 //! native Windows shell file icons, and launching files with default system apps.
 
+mod cloud_wsl;
 mod context_menu;
 mod default_handler;
 mod drives;
@@ -17,6 +18,7 @@ mod trash;
 
 use nsh_core::prelude::*;
 
+pub use cloud_wsl::{CloudDriveItem, WslDistroItem};
 pub use context_menu::ShellMenuResult;
 pub use default_handler::ShellIntegrationStatus;
 pub use drives::DriveInfo;
@@ -53,6 +55,44 @@ impl OsShell {
         #[cfg(target_arch = "wasm32")]
         {
             drives::list_drives()
+        }
+    }
+
+    /// Detects local cloud storage sync folders (OneDrive, iCloud, Dropbox, Google Drive, etc.).
+    pub fn cloud_drives() -> Vec<CloudDriveItem> {
+        cloud_wsl::list_cloud_drives()
+    }
+
+    /// Asynchronously detects local cloud storage sync folders off the UI thread.
+    pub async fn cloud_drives_async() -> Vec<CloudDriveItem> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(cloud_wsl::list_cloud_drives)
+                .await
+                .unwrap_or_else(|_| cloud_wsl::list_cloud_drives())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            cloud_wsl::list_cloud_drives()
+        }
+    }
+
+    /// Detects installed WSL distributions via the Windows Registry without waking stopped VMs.
+    pub fn wsl_distros() -> Vec<WslDistroItem> {
+        cloud_wsl::list_wsl_distros()
+    }
+
+    /// Asynchronously detects installed WSL distributions off the UI thread.
+    pub async fn wsl_distros_async() -> Vec<WslDistroItem> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(cloud_wsl::list_wsl_distros)
+                .await
+                .unwrap_or_else(|_| cloud_wsl::list_wsl_distros())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            cloud_wsl::list_wsl_distros()
         }
     }
 

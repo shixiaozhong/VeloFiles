@@ -223,6 +223,11 @@
   },
   "sidebar": {
     "section": "%{title} section",
+    "cloudDrives": "Cloud Drives",
+    "wsl": "Linux (WSL)",
+    "wslDefaultTooltip": "%{name} · WSL %{version} (Default)",
+    "wslTooltip": "%{name} · WSL %{version}",
+    "openInTerminal": "Open in Terminal",
     "dropPinIcon": "Drop to pin as icon",
     "moveToFavorites": "Move to Favorites list",
     "moveToIconGrid": "Move to Icon Grid",

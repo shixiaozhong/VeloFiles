@@ -17,6 +17,7 @@ import {
   CircleAlert,
   CircleArrowUp,
   ClipboardPaste,
+  Cloud,
   CloudDownload,
   Columns2,
   Columns3,
@@ -188,6 +189,7 @@ export type IconName =
   | "tag"
   | "chart-pie"
   | "circle-arrow-up"
+  | "cloud"
   | "cloud-download"
   | "loader-circle";
 
@@ -296,6 +298,7 @@ const ICONS: Record<IconName, string> = {
   tag: Tag,
   "chart-pie": ChartPie,
   "circle-arrow-up": CircleArrowUp,
+  cloud: Cloud,
   "cloud-download": CloudDownload,
   "loader-circle": LoaderCircle,
 };
