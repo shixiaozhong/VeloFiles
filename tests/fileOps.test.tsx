@@ -579,9 +579,18 @@ test("warns before permanent delete when Recycle Bin reports item is too large",
       ...DESKTOP,
       modules: {
         "os-shell": {
-          "OsShell.trashEntriesAsync": () => {
-            throw new Error(`RECYCLE_TOO_LARGE:${limitBytes}`);
-          },
+          "OsShell.startTrashJob": () => 42,
+          "OsShell.pollTrashJob": () => ({
+            jobId: 42,
+            state: "error",
+            totalItems: 1,
+            processedItems: 0,
+            totalBytes: 0,
+            processedBytes: 0,
+            currentName: "huge-archive.bin",
+            error: `RECYCLE_TOO_LARGE:${limitBytes}`,
+          }),
+          "OsShell.releaseTrashJob": () => {},
         },
       },
     });
@@ -608,6 +617,61 @@ test("warns before permanent delete when Recycle Bin reports item is too large",
     await app.press("label:Move to Recycle Bin");
     await app.waitFor("label:huge-archive.bin", { state: "gone" });
     await app.waitFor("1 item permanently deleted");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("shows live non-blocking delete progress banner and supports cancelling mid-delete", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "delete-progress-" + Date.now());
+  try {
+    FileSystem.createDir(root, "big-folder");
+    FileSystem.createFile(root, "keep-me.txt", "hello");
+    let jobCancelled = false;
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "explorer-fs": {
+          "FileSystem.startDeleteJob": () => 77,
+          "FileSystem.pollDeleteJob": () => ({
+            jobId: 77,
+            state: jobCancelled ? "cancelled" : "running",
+            totalItems: 100,
+            processedItems: 35,
+            totalBytes: 1024 * 1024 * 100,
+            deletedBytes: 1024 * 1024 * 35,
+            currentName: "chunk_035.bin",
+            removedTopLevel: [],
+            error: null,
+          }),
+          "FileSystem.cancelDeleteJob": () => {
+            jobCancelled = true;
+          },
+          "FileSystem.releaseDeleteJob": () => {},
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:big-folder");
+
+    app.onDialog(() => "Delete permanently");
+    await app.press("label:big-folder");
+    await app.keyboard.press("shift+delete");
+
+    // Progress banner shows live delete heading, current file, and cancel button without blocking selection
+    await app.waitFor("id:transfer-progress-banner");
+    expect(app.texts().some((t) => t.includes("Deleting big-folder") && t.includes("chunk_035.bin"))).toBe(true);
+    await app.press("label:keep-me.txt");
+    expect(app.shows("id:transfer-progress-banner")).toBe(true);
+
+    // Clicking Cancel cancels the background delete job and removes the banner
+    await app.press("id:transfer-cancel-btn");
+    await app.waitFor("id:transfer-progress-banner", { state: "gone" });
+    await app.waitFor("Deletion cancelled");
+    expect(jobCancelled).toBe(true);
   } finally {
     FileSystem.deleteEntries([root]);
   }

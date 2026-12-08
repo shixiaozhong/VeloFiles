@@ -48,6 +48,8 @@ import {
   releaseDiskTreeSession,
   resolveDiskTreeWorkers,
   revealPathInExplorer,
+  runPermanentDeleteJob,
+  runTrashJob,
   setDiskTreeSession,
   updateDiskTreeSession,
   type DiskTreeMetric,
@@ -455,36 +457,40 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     void (async () => {
       try {
         let deletedPermanently = false;
-        let movedCount = 0;
-        try {
-          movedCount = await OsShell.trashEntriesAsync([itemPath]);
-        } catch (trashErr) {
-          const fallback = parseRecycleFallbackError(trashErr);
-          if (!fallback) throw trashErr;
+        let cancelled = false;
+        const trashRes = await runTrashJob([itemPath], itemName);
+        cancelled = trashRes.cancelled;
+        if (trashRes.error) {
+          const fallback = parseRecycleFallbackError(trashRes.error);
+          if (!fallback) throw new Error(trashRes.error);
           const allowPerm = await promptPermanentDeleteFallback(fallback, itemName, 1);
           if (!allowPerm) return;
-          await FileSystem.deleteEntriesAsync([itemPath]);
-          movedCount = 1;
+          const permRes = await runPermanentDeleteJob([itemPath], itemName);
+          cancelled = permRes.cancelled;
           deletedPermanently = true;
+          if (permRes.error) throw new Error(permRes.error);
         }
-        if (movedCount > 0) {
-          bumpTrashVersion();
+        if (cancelled) {
           void refreshGlobalDrives();
-          DiskTree.removePath(id, itemPath);
-          const curFocused = focusedPath();
-          const fallback =
-            curFocused.toLowerCase() === itemPath.toLowerCase()
-              ? (FileSystem.parentDir(itemPath) ?? props.rootPath)
-              : curFocused;
-          inspectCurrent(id, fallback, liveMetric, liveSort, liveDepth);
           statusMsg.set(
-            deletedPermanently
-              ? t("actions.deletedPermOne")
-              : t("diskTree.trashedOk", { name: itemName }),
+            deletedPermanently ? t("actions.deleteCancelled") : t("actions.trashCancelled"),
           );
-        } else {
-          statusMsg.set(t("diskTree.trashedFail", { name: itemName }));
+          return;
         }
+        bumpTrashVersion();
+        void refreshGlobalDrives();
+        DiskTree.removePath(id, itemPath);
+        const curFocused = focusedPath();
+        const fallback =
+          curFocused.toLowerCase() === itemPath.toLowerCase()
+            ? (FileSystem.parentDir(itemPath) ?? props.rootPath)
+            : curFocused;
+        inspectCurrent(id, fallback, liveMetric, liveSort, liveDepth);
+        statusMsg.set(
+          deletedPermanently
+            ? t("actions.deletedPermOne")
+            : t("diskTree.trashedOk", { name: itemName }),
+        );
       } catch (err) {
         statusMsg.set(err instanceof Error ? err.message : String(err));
       } finally {

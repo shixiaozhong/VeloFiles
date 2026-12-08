@@ -22,7 +22,7 @@ pub use default_handler::ShellIntegrationStatus;
 pub use drives::DriveInfo;
 pub use icons::{SystemIconRequest, SystemIconResult};
 pub use quick_access::PinnedFolder;
-pub use trash::TrashItem;
+pub use trash::{TrashItem, TrashJobProgress};
 
 /// Exports the `os-shell` native module to TSX.
 #[native_module("os-shell")]
@@ -73,6 +73,31 @@ impl OsShell {
         {
             trash::trash_entries(paths)
         }
+    }
+
+    /// Starts an asynchronous background Recycle Bin job with live progress, nuke guard, and cancellation.
+    pub fn start_trash_job(paths: Vec<String>) -> u32 {
+        trash::start_trash_job(paths)
+    }
+
+    /// Returns live or final progress for a Recycle Bin job (or `null` if released).
+    pub fn poll_trash_job(job_id: u32) -> Option<TrashJobProgress> {
+        trash::poll_trash_job(job_id)
+    }
+
+    /// Requests cancellation of an active background Recycle Bin job.
+    pub fn cancel_trash_job(job_id: u32) {
+        trash::cancel_trash_job(job_id);
+    }
+
+    /// Cancels if still running and releases memory held by a Recycle Bin job.
+    pub fn release_trash_job(job_id: u32) {
+        trash::release_trash_job(job_id);
+    }
+
+    /// Cancels and releases all active background Recycle Bin jobs.
+    pub fn cancel_all_trash_jobs() {
+        trash::cancel_all_trash_jobs();
     }
 
     /// Lists all items currently in the user's system Recycle Bin / Trash (newest first).
@@ -514,6 +539,46 @@ mod tests {
         assert!(!trash::exceeds_size_limit(std::slice::from_ref(&dir), 1200));
         assert!(trash::exceeds_size_limit(std::slice::from_ref(&dir), 1199));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_job_recycles_and_reports_done_progress() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("velofiles_trash_job_{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("job_probe_{stamp}.txt"));
+        std::fs::write(&file, "trash-job-payload").unwrap();
+        let file_str = file.to_string_lossy().into_owned();
+
+        let job_id = OsShell::start_trash_job(vec![file_str.clone()]);
+        let mut final_snap = None;
+        for _ in 0..300 {
+            let snap = OsShell::poll_trash_job(job_id).unwrap();
+            if snap.state != "running" {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        OsShell::release_trash_job(job_id);
+
+        let snap = final_snap.expect("trash job should finish");
+        assert_eq!(snap.state, "done", "error: {:?}", snap.error);
+        assert_eq!(snap.total_items, 1);
+        assert!(!file.exists());
+
+        // Clean up the recycled probe from Recycle Bin
+        if let Ok(list) = trash::list_trash()
+            && let Some(found) = list
+                .into_iter()
+                .find(|it| it.original_path.eq_ignore_ascii_case(&file_str))
+        {
+            let _ = trash::delete_trash_items(vec![found.id]);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,6 +4,7 @@
 //! and file/folder CRUD, copy, move, and permanent delete operations.
 
 mod archive;
+mod delete_job;
 mod folder_size;
 mod ops;
 mod properties;
@@ -16,9 +17,10 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DirListing, FileEntry, FileKind,
-    FolderSizeEntry, FolderSizeJobProgress, PathSegment, QuickAccessItem, TransferJobProgress,
-    TransferJobState, TransferKind, TransferPair, TransferPlanItem, TransferResult,
+    ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DeleteJobProgress, DirListing, FileEntry,
+    FileKind, FolderSizeEntry, FolderSizeJobProgress, PathSegment, QuickAccessItem,
+    TransferJobProgress, TransferJobState, TransferKind, TransferPair, TransferPlanItem,
+    TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -341,6 +343,31 @@ impl FileSystem {
     /// Cancels and releases all active background archive jobs.
     pub fn cancel_all_archive_jobs() {
         archive::cancel_all_archive_jobs();
+    }
+
+    /// Starts an asynchronous background permanent delete job with live progress and cancellation.
+    pub fn start_delete_job(paths: Vec<String>) -> u32 {
+        delete_job::start_delete_job(paths)
+    }
+
+    /// Returns live or final progress for a permanent delete job (or `null` if released).
+    pub fn poll_delete_job(job_id: u32) -> Option<DeleteJobProgress> {
+        delete_job::poll_delete_job(job_id)
+    }
+
+    /// Requests cancellation of an active background permanent delete job.
+    pub fn cancel_delete_job(job_id: u32) {
+        delete_job::cancel_delete_job(job_id);
+    }
+
+    /// Cancels if still running and releases memory held by a permanent delete job.
+    pub fn release_delete_job(job_id: u32) {
+        delete_job::release_delete_job(job_id);
+    }
+
+    /// Cancels and releases all active background permanent delete jobs.
+    pub fn cancel_all_delete_jobs() {
+        delete_job::cancel_all_delete_jobs();
     }
 
     /// Lists direct virtual folders and files inside `.zip`, `.7z`, `.3mf`, `.tar.*`, or `.rar` at `inner_dir`.
@@ -1301,6 +1328,41 @@ mod tests {
         set_attrs(&hidden_only, FILE_ATTRIBUTE_NORMAL);
         set_attrs(&desktop_ini, FILE_ATTRIBUTE_NORMAL);
         set_attrs(&system_only, FILE_ATTRIBUTE_NORMAL);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn delete_job_removes_nested_directory_with_progress() {
+        let root = make_temp_dir("delete_job_progress");
+        let target = root.join("nested_dir");
+        let sub = target.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(target.join("a.bin"), vec![1u8; 1024]).unwrap();
+        fs::write(sub.join("b.bin"), vec![2u8; 2048]).unwrap();
+
+        let target_str = target.to_string_lossy().into_owned();
+        let job_id = FileSystem::start_delete_job(vec![target_str.clone()]);
+
+        let mut final_snap = None;
+        for _ in 0..200 {
+            let snap = FileSystem::poll_delete_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_delete_job(job_id);
+
+        let snap = final_snap.expect("delete job should finish");
+        assert_eq!(snap.state, TransferJobState::Done);
+        assert_eq!(snap.total_items, 4);
+        assert_eq!(snap.processed_items, 4);
+        assert_eq!(snap.total_bytes, 3072.0);
+        assert_eq!(snap.deleted_bytes, 3072.0);
+        assert_eq!(snap.removed_top_level, vec![target_str]);
+        assert!(!target.exists());
+
         fs::remove_dir_all(&root).unwrap();
     }
 }

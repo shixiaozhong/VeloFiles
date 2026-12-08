@@ -160,6 +160,29 @@ pub struct TransferJobProgress {
     pub error: Option<String>,
 }
 
+/// Live progress and outcome snapshot for an asynchronous permanent delete job.
+#[derive(Debug, Clone, JsObject)]
+pub struct DeleteJobProgress {
+    /// Unique numeric identifier for the delete job.
+    pub job_id: u32,
+    /// Current lifecycle state of the job.
+    pub state: TransferJobState,
+    /// Total files/folders discovered for deletion (0 while initial scan is starting).
+    pub total_items: u32,
+    /// Number of files/folders deleted so far.
+    pub processed_items: u32,
+    /// Total planned bytes across all files to delete.
+    pub total_bytes: f64,
+    /// Bytes deleted so far.
+    pub deleted_bytes: f64,
+    /// Display filename of the item currently being deleted.
+    pub current_name: String,
+    /// Top-level input paths that have been completely removed so far.
+    pub removed_top_level: Vec<String>,
+    /// Error message when `state` is `Error`.
+    pub error: Option<String>,
+}
+
 /// Kind of asynchronous archive job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
 pub enum ArchiveJobKind {

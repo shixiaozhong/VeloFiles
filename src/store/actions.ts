@@ -99,6 +99,10 @@ export {
   revealInFileExplorer,
   revealPathInExplorer,
   runAsAdministrator,
+  runPermanentDeleteJob,
+  runTrashJob,
   setAsDesktopWallpaper,
+  type DeleteJobOutcome,
   type RecycleFallbackReason,
+  type TrashJobOutcome,
 } from "./actionsTransfer";

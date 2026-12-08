@@ -12,6 +12,7 @@ import { Button, Icon, ProgressBar, Text, type IconName } from "../ui";
 function iconForKind(kind: ActiveTransferKind): IconName {
   if (kind === "move") return "scissors";
   if (kind === "compress" || kind === "extract") return "file-archive";
+  if (kind === "delete" || kind === "trash") return "trash-2";
   return "copy";
 }
 
@@ -32,6 +33,8 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
     if (cur.cancelling) {
       if (cur.kind === "compress") return t("transfer.cancellingCompress");
       if (cur.kind === "extract") return t("transfer.cancellingExtract");
+      if (cur.kind === "delete") return t("transfer.cancellingDelete");
+      if (cur.kind === "trash") return t("transfer.cancellingTrash");
       return t("transfer.cancellingTransfer");
     }
     if (cur.kind === "compress") {
@@ -43,6 +46,16 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
       return cur.targetLabel
         ? t("transfer.extractingTarget", { target: cur.targetLabel })
         : t("transfer.extractingArchive");
+    }
+    if (cur.kind === "delete") {
+      return cur.targetLabel
+        ? t("transfer.deletingTarget", { target: cur.targetLabel })
+        : t("transfer.deletingItems");
+    }
+    if (cur.kind === "trash") {
+      return cur.targetLabel
+        ? t("transfer.trashingTarget", { target: cur.targetLabel })
+        : t("transfer.trashingItems");
     }
     const folder = folderTitleFromPath(cur.destDir);
     return cur.kind === "move"
@@ -78,7 +91,11 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
       testID={props.isPrimary ? "transfer-progress-banner" : `transfer-progress-banner-${props.tx.taskKey}`}
       class="flex-row items-center gap-3 border-t border-border bg-card px-3 py-1.5"
     >
-      <Icon name={iconForKind(props.tx.kind)} size={14} tone="primary" />
+      <Icon
+        name={iconForKind(props.tx.kind)}
+        size={14}
+        tone={props.tx.kind === "delete" ? "destructive" : "primary"}
+      />
       <View class="flex-1 min-w-0 gap-1">
         <View class="flex-row items-center justify-between gap-3">
           <Text class="truncate text-xs font-medium text-foreground">
@@ -89,7 +106,11 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
             {telemetry()}
           </Text>
         </View>
-        <ProgressBar value={ratio()} indeterminate={isIndeterminate()} />
+        <ProgressBar
+          value={ratio()}
+          indeterminate={isIndeterminate()}
+          tone={props.tx.kind === "delete" ? "destructive" : "primary"}
+        />
       </View>
       <Button
         label={props.tx.cancelling ? t("transfer.cancelling") : t("common.cancel")}

@@ -9,6 +9,7 @@ import {
   type TransferKind,
   type TransferPair,
 } from "explorer-fs";
+import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { t } from "../i18n";
 import { isArchiveView, isBrowsableArchivePath } from "../archivePath";
@@ -64,7 +65,7 @@ export interface TransferConflictPrompt {
   totalConflicts: number;
 }
 
-export type ActiveTransferKind = TransferKind | "compress" | "extract";
+export type ActiveTransferKind = TransferKind | "compress" | "extract" | "delete" | "trash";
 
 export interface ActiveTransferProgress {
   taskKey: string;
@@ -309,6 +310,8 @@ export function cleanupActionResources() {
   }
   FileSystem.cancelAllTransferJobs();
   FileSystem.cancelAllArchiveJobs();
+  FileSystem.cancelAllDeleteJobs();
+  OsShell.cancelAllTrashJobs();
   cleanupFolderSizeJobs();
   _activeTransfers.set([]);
   if (progressErrorTimer) {
@@ -461,6 +464,10 @@ export function cancelActiveTransfer(taskKey?: string) {
   upsertActiveTransfer({ ...target, cancelling: true });
   if (target.kind === "compress" || target.kind === "extract") {
     FileSystem.cancelArchiveJob(target.jobId);
+  } else if (target.kind === "delete") {
+    FileSystem.cancelDeleteJob(target.jobId);
+  } else if (target.kind === "trash") {
+    OsShell.cancelTrashJob(target.jobId);
   } else {
     FileSystem.cancelTransferJob(target.jobId);
   }

@@ -641,6 +641,122 @@ export async function promptPermanentDeleteFallback(
   return action === "delete";
 }
 
+export interface DeleteJobOutcome {
+  cancelled: boolean;
+  removedTopLevel: string[];
+  error: string | null;
+}
+
+export async function runPermanentDeleteJob(
+  paths: string[],
+  targetLabel: string | undefined,
+  origin: ActionOrigin = captureActionOrigin(),
+): Promise<DeleteJobOutcome> {
+  const jobId = await Promise.resolve(FileSystem.startDeleteJob(paths));
+  const taskKey = `delete:${jobId}`;
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof FileSystem.pollDeleteJob> = null;
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = await Promise.resolve(FileSystem.pollDeleteJob(jobId));
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.deletedBytes > 0 ? snap.deletedBytes / elapsedSec : 0;
+      upsertActiveTransfer({
+        taskKey,
+        windowId: origin.windowId,
+        jobId,
+        kind: "delete",
+        destDir: "",
+        targetLabel,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.deletedBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: false,
+      });
+    }
+  } finally {
+    FileSystem.releaseDeleteJob(jobId);
+    removeActiveTransfer(taskKey);
+  }
+  if (!finalSnap) {
+    return { cancelled: true, removedTopLevel: [], error: null };
+  }
+  return {
+    cancelled: finalSnap.state === "cancelled",
+    removedTopLevel: finalSnap.removedTopLevel,
+    error: finalSnap.error ?? null,
+  };
+}
+
+export interface TrashJobOutcome {
+  cancelled: boolean;
+  error: string | null;
+}
+
+export async function runTrashJob(
+  paths: string[],
+  targetLabel: string | undefined,
+  origin: ActionOrigin = captureActionOrigin(),
+): Promise<TrashJobOutcome> {
+  const jobId = await Promise.resolve(OsShell.startTrashJob(paths));
+  const taskKey = `trash:${jobId}`;
+  const startedAt = Date.now();
+  let finalSnap: ReturnType<typeof OsShell.pollTrashJob> = null;
+  try {
+    while (true) {
+      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+      const snap = await Promise.resolve(OsShell.pollTrashJob(jobId));
+      if (!snap) {
+        finalSnap = null;
+        break;
+      }
+      finalSnap = snap;
+      if (snap.state !== "running") {
+        break;
+      }
+      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
+      upsertActiveTransfer({
+        taskKey,
+        windowId: origin.windowId,
+        jobId,
+        kind: "trash",
+        destDir: "",
+        targetLabel,
+        totalBytes: snap.totalBytes,
+        transferredBytes: snap.processedBytes,
+        totalItems: snap.totalItems,
+        processedItems: snap.processedItems,
+        currentName: snap.currentName,
+        bytesPerSec,
+        cancelling: false,
+      });
+    }
+  } finally {
+    OsShell.releaseTrashJob(jobId);
+    removeActiveTransfer(taskKey);
+  }
+  if (!finalSnap) {
+    return { cancelled: true, error: null };
+  }
+  return {
+    cancelled: finalSnap.state === "cancelled",
+    error: finalSnap.error ?? null,
+  };
+}
+
 export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
   const origin = captureActionOrigin();
   const targets = overrideEntries ?? origin.tabs.selectedEntries();
@@ -648,6 +764,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   if (targets.some((e) => isArchiveView(e.path))) return;
 
   const isSingle = targets.length === 1;
+  const targetLabel = isSingle ? targets[0].name : undefined;
   const title = permanent
     ? isSingle
       ? t("actions.deletePermOneTitle", { name: targets[0].name })
@@ -671,24 +788,32 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   const paths = targets.map((e) => e.path);
   let failed = false;
   let deletedPermanently = permanent;
+  let cancelled = false;
+  let removedPaths: string[] = paths;
   beginBackgroundTask();
   try {
     if (permanent) {
-      await FileSystem.deleteEntriesAsync(paths);
+      const res = await runPermanentDeleteJob(paths, targetLabel, origin);
+      cancelled = res.cancelled;
+      removedPaths = res.removedTopLevel;
+      if (res.error) throw new Error(res.error);
     } else {
-      try {
-        await OsShell.trashEntriesAsync(paths);
-      } catch (trashErr) {
-        const fallback = parseRecycleFallbackError(trashErr);
-        if (!fallback) throw trashErr;
+      const trashRes = await runTrashJob(paths, targetLabel, origin);
+      cancelled = trashRes.cancelled;
+      if (trashRes.error) {
+        const fallback = parseRecycleFallbackError(trashRes.error);
+        if (!fallback) throw new Error(trashRes.error);
         const allowPerm = await promptPermanentDeleteFallback(
           fallback,
-          isSingle ? targets[0].name : undefined,
+          targetLabel,
           targets.length,
         );
         if (!allowPerm) return;
-        await FileSystem.deleteEntriesAsync(paths);
+        const permRes = await runPermanentDeleteJob(paths, targetLabel, origin);
+        cancelled = permRes.cancelled;
+        removedPaths = permRes.removedTopLevel;
         deletedPermanently = true;
+        if (permRes.error) throw new Error(permRes.error);
       }
     }
     const touchedParents = new Set<string>();
@@ -700,11 +825,21 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
       invalidateFolderSizesForDir(dir);
     }
     batch(() => {
-      origin.tabs.removePathsFromSelection(paths);
+      if (removedPaths.length > 0) {
+        origin.tabs.removePathsFromSelection(removedPaths);
+      }
       void refreshGlobalDrives();
       bumpRefreshTickAllWindows();
       bumpTrashVersion();
     });
+    if (cancelled) {
+      showNotice(
+        deletedPermanently ? t("actions.deleteCancelled") : t("actions.trashCancelled"),
+        false,
+        origin.ui,
+      );
+      return;
+    }
     showNotice(
       deletedPermanently
         ? targets.length === 1
