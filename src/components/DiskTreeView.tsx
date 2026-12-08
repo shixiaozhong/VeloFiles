@@ -40,6 +40,8 @@ import {
   getDiskTreeSession,
   launcherOpen,
   openInTerminal,
+  parseRecycleFallbackError,
+  promptPermanentDeleteFallback,
   propertiesEntry,
   quickLookEntry,
   refreshGlobalDrives,
@@ -452,7 +454,19 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     busyTrash.set(true);
     void (async () => {
       try {
-        const movedCount = await OsShell.trashEntriesAsync([itemPath]);
+        let deletedPermanently = false;
+        let movedCount = 0;
+        try {
+          movedCount = await OsShell.trashEntriesAsync([itemPath]);
+        } catch (trashErr) {
+          const fallback = parseRecycleFallbackError(trashErr);
+          if (!fallback) throw trashErr;
+          const allowPerm = await promptPermanentDeleteFallback(fallback, itemName, 1);
+          if (!allowPerm) return;
+          await FileSystem.deleteEntriesAsync([itemPath]);
+          movedCount = 1;
+          deletedPermanently = true;
+        }
         if (movedCount > 0) {
           bumpTrashVersion();
           void refreshGlobalDrives();
@@ -463,7 +477,11 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
               ? (FileSystem.parentDir(itemPath) ?? props.rootPath)
               : curFocused;
           inspectCurrent(id, fallback, liveMetric, liveSort, liveDepth);
-          statusMsg.set(t("diskTree.trashedOk", { name: itemName }));
+          statusMsg.set(
+            deletedPermanently
+              ? t("actions.deletedPermOne")
+              : t("diskTree.trashedOk", { name: itemName }),
+          );
         } else {
           statusMsg.set(t("diskTree.trashedFail", { name: itemName }));
         }

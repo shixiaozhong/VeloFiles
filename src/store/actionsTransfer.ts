@@ -18,7 +18,7 @@ import {
   isBrowsableArchivePath,
   parseArchiveViewPath,
 } from "../archivePath";
-import { fileUrlsToPaths, folderTitleFromPath } from "../format";
+import { fileUrlsToPaths, folderTitleFromPath, formatBytes } from "../format";
 import { t } from "../i18n";
 import { calculateFolderSizes, invalidateFolderSizesForDir } from "./folderSizes";
 import { isFavorite, toggleFavorite } from "./prefs";
@@ -588,6 +588,59 @@ export async function pinDroppedFolders(uris: readonly string[]) {
   }
 }
 
+export type RecycleFallbackReason =
+  | { kind: "tooLarge"; limitBytes: number }
+  | { kind: "unavailable" };
+
+export function parseRecycleFallbackError(err: unknown): RecycleFallbackReason | null {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const tooLarge = /RECYCLE_TOO_LARGE:(\d+)/.exec(msg);
+  if (tooLarge) {
+    return { kind: "tooLarge", limitBytes: Number(tooLarge[1]) || 0 };
+  }
+  if (msg.includes("RECYCLE_UNAVAILABLE:")) {
+    return { kind: "unavailable" };
+  }
+  return null;
+}
+
+export async function promptPermanentDeleteFallback(
+  reason: RecycleFallbackReason,
+  singleName: string | undefined,
+  count: number,
+): Promise<boolean> {
+  const isSingle = count === 1 && Boolean(singleName);
+  let title: string;
+  let description: string;
+  if (reason.kind === "tooLarge") {
+    title = t("actions.recycleTooLargeTitle");
+    if (reason.limitBytes > 0) {
+      const limit = formatBytes(reason.limitBytes);
+      description = isSingle
+        ? t("actions.recycleTooLargeOneDesc", { name: singleName!, limit })
+        : t("actions.recycleTooLargeManyDesc", { count, limit });
+    } else {
+      description = isSingle
+        ? t("actions.recycleTooLargeUnknownOneDesc", { name: singleName! })
+        : t("actions.recycleTooLargeUnknownManyDesc", { count });
+    }
+  } else {
+    title = t("actions.recycleUnavailableTitle");
+    description = isSingle
+      ? t("actions.recycleUnavailableOneDesc", { name: singleName! })
+      : t("actions.recycleUnavailableManyDesc", { count });
+  }
+  const { action } = await AlertDialog.show({
+    title,
+    description,
+    actions: [
+      { id: "cancel", label: t("common.cancel"), role: "cancel" },
+      { id: "delete", label: t("common.deletePermanently"), role: "destructive" },
+    ],
+  });
+  return action === "delete";
+}
+
 export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
   const origin = captureActionOrigin();
   const targets = overrideEntries ?? origin.tabs.selectedEntries();
@@ -617,12 +670,26 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   if (action !== "delete") return;
   const paths = targets.map((e) => e.path);
   let failed = false;
+  let deletedPermanently = permanent;
   beginBackgroundTask();
   try {
     if (permanent) {
       await FileSystem.deleteEntriesAsync(paths);
     } else {
-      await OsShell.trashEntriesAsync(paths);
+      try {
+        await OsShell.trashEntriesAsync(paths);
+      } catch (trashErr) {
+        const fallback = parseRecycleFallbackError(trashErr);
+        if (!fallback) throw trashErr;
+        const allowPerm = await promptPermanentDeleteFallback(
+          fallback,
+          isSingle ? targets[0].name : undefined,
+          targets.length,
+        );
+        if (!allowPerm) return;
+        await FileSystem.deleteEntriesAsync(paths);
+        deletedPermanently = true;
+      }
     }
     const touchedParents = new Set<string>();
     for (const p of paths) {
@@ -639,7 +706,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
       bumpTrashVersion();
     });
     showNotice(
-      permanent
+      deletedPermanently
         ? targets.length === 1
           ? t("actions.deletedPermOne")
           : t("actions.deletedPermMany", { count: targets.length })

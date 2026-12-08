@@ -566,3 +566,49 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
     FileSystem.deleteEntries([root, autoRoot]);
   }
 });
+
+test("warns before permanent delete when Recycle Bin reports item is too large", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "recycle-overflow-" + Date.now());
+  try {
+    FileSystem.createFile(root, "huge-archive.bin", "payload");
+    const limitBytes = 22524 * 1024 * 1024;
+    let confirmFallback = false;
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.trashEntriesAsync": () => {
+            throw new Error(`RECYCLE_TOO_LARGE:${limitBytes}`);
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:huge-archive.bin");
+
+    app.onDialog((dialog) => {
+      if (dialog.title?.includes("Too large for the Recycle Bin")) {
+        expect(dialog.message).toContain("21.9 GB");
+        return confirmFallback ? "Delete permanently" : "Cancel";
+      }
+      return "Move to Recycle Bin";
+    });
+
+    // 1. User chooses Move to Recycle Bin -> secondary warning pops up -> Cancel preserves file
+    await app.press("label:huge-archive.bin");
+    await app.press("label:Move to Recycle Bin");
+    await app.waitUntil(() => app.dialogs().length >= 2);
+    expect(app.shows("label:huge-archive.bin")).toBe(true);
+
+    // 2. User confirms permanent delete -> file is deleted and notice accurately says permanently deleted
+    confirmFallback = true;
+    await app.press("label:Move to Recycle Bin");
+    await app.waitFor("label:huge-archive.bin", { state: "gone" });
+    await app.waitFor("1 item permanently deleted");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

@@ -492,4 +492,28 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn extracts_volume_guid_and_detects_size_limit_exceeded() {
+        assert_eq!(
+            trash::extract_volume_guid(r"\\?\Volume{91927d2d-12d8-467b-bb30-0fc11a22032a}\"),
+            Some("{91927d2d-12d8-467b-bb30-0fc11a22032a}".to_owned())
+        );
+        assert_eq!(trash::extract_volume_guid(r"D:\"), None);
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("velofiles_size_limit_{stamp}"));
+        let sub = dir.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(dir.join("a.bin"), vec![0u8; 600]).unwrap();
+        std::fs::write(sub.join("b.bin"), vec![0u8; 600]).unwrap();
+
+        assert!(!trash::exceeds_size_limit(std::slice::from_ref(&dir), 1200));
+        assert!(trash::exceeds_size_limit(std::slice::from_ref(&dir), 1199));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

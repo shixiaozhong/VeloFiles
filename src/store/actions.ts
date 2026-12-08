@@ -92,10 +92,13 @@ export {
   openFileLocation,
   openInTerminal,
   openInVsCode,
+  parseRecycleFallbackError,
   pasteHere,
   pinDroppedFolders,
+  promptPermanentDeleteFallback,
   revealInFileExplorer,
   revealPathInExplorer,
   runAsAdministrator,
   setAsDesktopWallpaper,
+  type RecycleFallbackReason,
 } from "./actionsTransfer";

@@ -37,6 +37,7 @@ pub fn trash_entries(paths: Vec<String>) -> Result<u32, String> {
     Ok(count)
 }
 
+#[cfg(test)]
 pub fn format_double_null_utf16(paths: &[String]) -> Vec<u16> {
     let mut buf = Vec::new();
     for p in paths {
@@ -532,62 +533,480 @@ pub fn empty_trash() -> Result<(), String> {
     Ok(())
 }
 
+/// Walks `paths` (without following symlinks/reparse points) and returns `true` as soon as
+/// the accumulated byte size exceeds `limit_bytes`.
+pub(crate) fn exceeds_size_limit(paths: &[PathBuf], limit_bytes: u64) -> bool {
+    let mut acc: u64 = 0;
+    let mut stack: Vec<PathBuf> = paths.to_vec();
+    while let Some(cur) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&cur) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                continue;
+            }
+        }
+        if meta.is_file() {
+            acc = acc.saturating_add(meta.len());
+            if acc > limit_bytes {
+                return true;
+            }
+        } else if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(&cur) {
+                for entry in entries.flatten() {
+                    stack.push(entry.path());
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Extracts `{guid}` from a Windows volume GUID path like `\\?\Volume{91927d2d-...}\`.
+pub(crate) fn extract_volume_guid(volume_name: &str) -> Option<String> {
+    let start = volume_name.find('{')?;
+    let end = volume_name[start..].find('}')?;
+    Some(volume_name[start..=start + end].to_owned())
+}
+
+#[cfg(windows)]
+mod win_recycle {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use windows::Win32::Foundation::{E_ABORT, MAX_PATH, RPC_E_CHANGED_MODE};
+    use windows::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
+    };
+    use windows::Win32::UI::Shell::{
+        FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOFX_EARLYFAILURE,
+        FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IFileOperationProgressSink,
+        IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName,
+    };
+    use windows::core::{HRESULT, PCWSTR, implement};
+
+    // TRANSFER_SOURCE_FLAGS::TSF_DELETE_RECYCLE_IF_POSSIBLE (0x0080):
+    // Set by Windows in PreDeleteItem when the item will actually be moved to the Recycle Bin.
+    // Cleared when Windows has decided to permanently delete (nuke) the item instead.
+    const TSF_DELETE_RECYCLE_IF_POSSIBLE: u32 = 0x0080;
+
+    // Windows Copy Engine Recycle Bin HRESULTs (sherrors.h).
+    const COPYENGINE_E_RECYCLE_UNKNOWN_ERROR: i32 = 0x8027_0035u32 as i32;
+    const COPYENGINE_E_RECYCLE_BIN_NOT_FOUND: i32 = 0x8027_0036u32 as i32;
+    const COPYENGINE_E_RECYCLE_SIZE_TOO_BIG: i32 = 0x8027_0037u32 as i32;
+    const COPYENGINE_E_RECYCLE_FORCE_NUKE: i32 = 0x8027_0038u32 as i32;
+    const COPYENGINE_E_RECYCLE_PATH_TOO_LONG: i32 = 0x8027_0039u32 as i32;
+
+    const DRIVE_REMOTE: u32 = 4;
+    const DRIVE_CDROM: u32 = 5;
+    const DRIVE_RAMDISK: u32 = 6;
+
+    fn wide_null(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
+        let subkey_w = wide_null(subkey);
+        let value_w = wide_null(value_name);
+        let mut hkey = windows::Win32::System::Registry::HKEY::default();
+        let open_res = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey_w.as_ptr()),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+        };
+        if open_res.is_err() {
+            return None;
+        }
+        let mut data: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let res = unsafe {
+            RegGetValueW(
+                hkey,
+                None,
+                PCWSTR(value_w.as_ptr()),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&mut data as *mut u32).cast()),
+                Some(&mut size),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        if res.is_ok() { Some(data) } else { None }
+    }
+
+    struct VolumeRecyclePolicy {
+        nuke_on_delete: bool,
+        max_capacity_bytes: Option<u64>,
+    }
+
+    fn query_volume_recycle_policy(path: &Path) -> Option<(String, VolumeRecyclePolicy)> {
+        let path_str = path.to_string_lossy();
+        if path_str.starts_with(r"\\") && !path_str.starts_with(r"\\?\") {
+            return Some((
+                "unc".to_owned(),
+                VolumeRecyclePolicy {
+                    nuke_on_delete: true,
+                    max_capacity_bytes: None,
+                },
+            ));
+        }
+
+        let wide_path = wide_null(&path_str);
+        let mut mount_buf = vec![0u16; MAX_PATH as usize + 16];
+        let got_mount = unsafe { GetVolumePathNameW(PCWSTR(wide_path.as_ptr()), &mut mount_buf) };
+        if got_mount.is_err() {
+            return None;
+        }
+        let mount_len = mount_buf.iter().position(|&c| c == 0).unwrap_or(0);
+        let mount_str = String::from_utf16_lossy(&mount_buf[..mount_len]);
+        if mount_str.is_empty() {
+            return None;
+        }
+
+        let mount_w = wide_null(&mount_str);
+        let drive_type = unsafe { GetDriveTypeW(PCWSTR(mount_w.as_ptr())) };
+        if matches!(drive_type, DRIVE_REMOTE | DRIVE_CDROM | DRIVE_RAMDISK) {
+            return Some((
+                mount_str,
+                VolumeRecyclePolicy {
+                    nuke_on_delete: true,
+                    max_capacity_bytes: None,
+                },
+            ));
+        }
+
+        let mut vol_buf = vec![0u16; 128];
+        if unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(mount_w.as_ptr()), &mut vol_buf) }
+            .is_err()
+        {
+            return None;
+        }
+        let vol_len = vol_buf.iter().position(|&c| c == 0).unwrap_or(0);
+        let vol_str = String::from_utf16_lossy(&vol_buf[..vol_len]);
+        let guid = super::extract_volume_guid(&vol_str)?;
+        let reg_key = format!(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{guid}"
+        );
+        let nuke_on_delete = read_hkcu_dword(&reg_key, "NukeOnDelete").unwrap_or(0) != 0;
+        let max_capacity_mb = read_hkcu_dword(&reg_key, "MaxCapacity").unwrap_or(0);
+        let max_capacity_bytes = if max_capacity_mb > 0 {
+            Some(u64::from(max_capacity_mb) * 1024 * 1024)
+        } else {
+            None
+        };
+        Some((
+            guid,
+            VolumeRecyclePolicy {
+                nuke_on_delete,
+                max_capacity_bytes,
+            },
+        ))
+    }
+
+    fn preflight_recycle_check(abs_paths: &[PathBuf]) -> Result<(), String> {
+        let mut by_volume: HashMap<String, (VolumeRecyclePolicy, Vec<PathBuf>)> = HashMap::new();
+        for p in abs_paths {
+            let Some((vol_key, policy)) = query_volume_recycle_policy(p) else {
+                continue;
+            };
+            if policy.nuke_on_delete {
+                return Err(
+                    "RECYCLE_UNAVAILABLE: Recycle Bin is disabled or unavailable on this drive."
+                        .to_owned(),
+                );
+            }
+            by_volume
+                .entry(vol_key)
+                .or_insert_with(|| (policy, Vec::new()))
+                .1
+                .push(p.clone());
+        }
+        for (_vol, (policy, vol_paths)) in by_volume {
+            if let Some(limit_bytes) = policy.max_capacity_bytes
+                && super::exceeds_size_limit(&vol_paths, limit_bytes)
+            {
+                return Err(format!("RECYCLE_TOO_LARGE:{limit_bytes}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[implement(IFileOperationProgressSink)]
+    struct RecycleGuardSink {
+        nuke_blocked: Arc<AtomicBool>,
+    }
+
+    impl IFileOperationProgressSink_Impl for RecycleGuardSink_Impl {
+        fn StartOperations(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn FinishOperations(&self, _hrresult: HRESULT) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreRenameItem(
+            &self,
+            _dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostRenameItem(
+            &self,
+            _dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+            _hrrename: HRESULT,
+            _psinewlycreated: Option<&IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreMoveItem(
+            &self,
+            _dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+            _psidestinationfolder: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostMoveItem(
+            &self,
+            _dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+            _psidestinationfolder: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+            _hrmove: HRESULT,
+            _psinewlycreated: Option<&IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreCopyItem(
+            &self,
+            _dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+            _psidestinationfolder: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostCopyItem(
+            &self,
+            _dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+            _psidestinationfolder: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+            _hrcopy: HRESULT,
+            _psinewlycreated: Option<&IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreDeleteItem(
+            &self,
+            dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+        ) -> windows::core::Result<()> {
+            // Refuse silent permanent deletion when the caller explicitly requested Recycle Bin.
+            if (dwflags & TSF_DELETE_RECYCLE_IF_POSSIBLE) == 0 {
+                self.nuke_blocked.store(true, Ordering::SeqCst);
+                return Err(E_ABORT.into());
+            }
+            Ok(())
+        }
+        fn PostDeleteItem(
+            &self,
+            _dwflags: u32,
+            _psiitem: Option<&IShellItem>,
+            _hrdelete: HRESULT,
+            _psinewlycreated: Option<&IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreNewItem(
+            &self,
+            _dwflags: u32,
+            _psidestinationfolder: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostNewItem(
+            &self,
+            _dwflags: u32,
+            _psidestinationfolder: Option<&IShellItem>,
+            _psznewname: &PCWSTR,
+            _psztemplatename: &PCWSTR,
+            _dwfileattributes: u32,
+            _hrnew: HRESULT,
+            _psinewitem: Option<&IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn UpdateProgress(
+            &self,
+            _iworktotal: u32,
+            _iworksofar: u32,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn ResetTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PauseTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn ResumeTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    pub fn move_to_trash(paths: &[String]) -> Result<(), String> {
+        let abs_paths: Vec<PathBuf> = paths
+            .iter()
+            .map(|p| {
+                let pb = PathBuf::from(p);
+                let abs = if pb.is_absolute() {
+                    pb
+                } else {
+                    std::env::current_dir().map(|d| d.join(&pb)).unwrap_or(pb)
+                };
+                PathBuf::from(abs.to_string_lossy().replace('/', "\\"))
+            })
+            .collect();
+
+        // Fast pre-flight check against the drive's Recycle Bin policy & MaxCapacity (MB).
+        preflight_recycle_check(&abs_paths)?;
+
+        unsafe {
+            let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com_guard = ComGuard(hr_init.is_ok());
+            if hr_init.is_err() && hr_init != RPC_E_CHANGED_MODE {
+                return Err(format!(
+                    "Could not initialize COM for Recycle Bin (0x{:08X}).",
+                    hr_init.0 as u32
+                ));
+            }
+
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
+                .map_err(|e| format!("Could not create IFileOperation: {e}"))?;
+
+            let flags = FOF_ALLOWUNDO
+                | FOFX_RECYCLEONDELETE
+                | FOFX_EARLYFAILURE
+                | FOF_SILENT
+                | FOF_NOCONFIRMATION
+                | FOF_NOERRORUI;
+            op.SetOperationFlags(flags)
+                .map_err(|e| format!("Could not configure Recycle Bin flags: {e}"))?;
+
+            let nuke_blocked = Arc::new(AtomicBool::new(false));
+            let sink: IFileOperationProgressSink = RecycleGuardSink {
+                nuke_blocked: Arc::clone(&nuke_blocked),
+            }
+            .into();
+            let cookie = op
+                .Advise(&sink)
+                .map_err(|e| format!("Could not attach Recycle Bin guard sink: {e}"))?;
+
+            let mut prep_err: Option<String> = None;
+            for abs in &abs_paths {
+                let w = wide_null(&abs.to_string_lossy());
+                match SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None) {
+                    Ok(item) => {
+                        if let Err(e) = op.DeleteItem(&item, None) {
+                            prep_err = Some(format!("Could not queue item for Recycle Bin: {e}"));
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        prep_err = Some(format!(
+                            "Could not resolve “{}” for Recycle Bin: {e}",
+                            abs.display()
+                        ));
+                        break;
+                    }
+                }
+            }
+
+            let perf_res = if let Some(err) = prep_err {
+                let _ = op.Unadvise(cookie);
+                return Err(err);
+            } else {
+                op.PerformOperations()
+            };
+            let aborted = op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false);
+            let _ = op.Unadvise(cookie);
+
+            if nuke_blocked.load(Ordering::SeqCst) {
+                return Err(
+                    "RECYCLE_UNAVAILABLE: Item cannot be moved to the Recycle Bin without permanent deletion."
+                        .to_owned(),
+                );
+            }
+
+            if let Err(err) = perf_res {
+                let code = err.code().0;
+                if code == COPYENGINE_E_RECYCLE_SIZE_TOO_BIG {
+                    return Err("RECYCLE_TOO_LARGE:0".to_owned());
+                }
+                if matches!(
+                    code,
+                    COPYENGINE_E_RECYCLE_BIN_NOT_FOUND
+                        | COPYENGINE_E_RECYCLE_FORCE_NUKE
+                        | COPYENGINE_E_RECYCLE_UNKNOWN_ERROR
+                        | COPYENGINE_E_RECYCLE_PATH_TOO_LONG
+                ) {
+                    return Err(format!(
+                        "RECYCLE_UNAVAILABLE: Recycle Bin unavailable (0x{:08X}).",
+                        code as u32
+                    ));
+                }
+                return Err(format!(
+                    "Could not move to Recycle Bin (0x{:08X}).",
+                    code as u32
+                ));
+            }
+            if aborted {
+                return Err("Could not move to Recycle Bin (operation aborted).".to_owned());
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(windows)]
 fn move_to_trash(paths: &[String]) -> Result<(), String> {
-    const FO_DELETE: u32 = 3;
-    const FOF_SILENT: u16 = 0x0004;
-    const FOF_NOCONFIRMATION: u16 = 0x0010;
-    const FOF_ALLOWUNDO: u16 = 0x0040;
-    const FOF_NOERRORUI: u16 = 0x0400;
-
-    #[cfg_attr(target_arch = "x86", repr(C, packed(1)))]
-    #[cfg_attr(not(target_arch = "x86"), repr(C))]
-    struct ShFileOpStructW {
-        hwnd: *mut std::ffi::c_void,
-        w_func: u32,
-        p_from: *const u16,
-        p_to: *const u16,
-        f_flags: u16,
-        f_any_operations_aborted: i32,
-        h_name_mappings: *mut std::ffi::c_void,
-        lpsz_progress_title: *const u16,
-    }
-
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn SHFileOperationW(lp_file_op: *mut ShFileOpStructW) -> i32;
-    }
-
-    let abs_paths: Vec<String> = paths
-        .iter()
-        .map(|p| {
-            let pb = PathBuf::from(p);
-            let abs = if pb.is_absolute() {
-                pb
-            } else {
-                std::env::current_dir().map(|d| d.join(&pb)).unwrap_or(pb)
-            };
-            abs.to_string_lossy().replace('/', "\\")
-        })
-        .collect();
-
-    let wide = format_double_null_utf16(&abs_paths);
-    let mut op = ShFileOpStructW {
-        hwnd: std::ptr::null_mut(),
-        w_func: FO_DELETE,
-        p_from: wide.as_ptr(),
-        p_to: std::ptr::null(),
-        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
-        f_any_operations_aborted: 0,
-        h_name_mappings: std::ptr::null_mut(),
-        lpsz_progress_title: std::ptr::null(),
-    };
-
-    let code = unsafe { SHFileOperationW(&mut op) };
-    if code != 0 || op.f_any_operations_aborted != 0 {
-        return Err(format!("Could not move to Recycle Bin (error code {code})."));
-    }
-    Ok(())
+    win_recycle::move_to_trash(paths)
 }
 
 #[cfg(not(windows))]
