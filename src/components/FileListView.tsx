@@ -45,7 +45,8 @@ import {
   paneGroupBy,
   paneIsGlobalSearch,
   paneListingError,
-  paneListingState,
+  paneListingLoading,
+  paneListingPath,
   paneState,
   paneViewMode,
   paneVisibleEntries,
@@ -201,11 +202,47 @@ export function FileListView(props: { pane?: PaneId }) {
   let gridScrollTop = 0;
   let gridViewportH = 520;
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  let slowSwitchTimer: ReturnType<typeof setTimeout> | undefined;
+  const slowSwitchingDir = signal(false);
+
+  const normalizeDirKey = (p: string) => p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+
+  effect(() => {
+    const targetPath = state().path;
+    const loadedPath = paneListingPath(pane());
+    const loading = paneListingLoading(pane());
+    const isDifferentDir =
+      !isVirtualView(targetPath) &&
+      !paneIsGlobalSearch(pane()) &&
+      loadedPath !== null &&
+      normalizeDirKey(loadedPath) !== normalizeDirKey(targetPath);
+
+    if (slowSwitchTimer !== undefined) {
+      clearTimeout(slowSwitchTimer);
+      slowSwitchTimer = undefined;
+    }
+
+    if (loading && isDifferentDir) {
+      // Avoid flicker for fast local folders while clearly indicating slow/stalled mounts (e.g. WSL/network).
+      slowSwitchTimer = setTimeout(() => {
+        slowSwitchTimer = undefined;
+        if (paneListingLoading(pane())) {
+          slowSwitchingDir.set(true);
+        }
+      }, 180);
+    } else {
+      slowSwitchingDir.set(false);
+    }
+  });
 
   cleanup(() => {
     if (focusTimer !== undefined) {
       clearTimeout(focusTimer);
       focusTimer = undefined;
+    }
+    if (slowSwitchTimer !== undefined) {
+      clearTimeout(slowSwitchTimer);
+      slowSwitchTimer = undefined;
     }
   });
 
@@ -355,7 +392,13 @@ export function FileListView(props: { pane?: PaneId }) {
     if (!selected.includes(entry.path)) {
       selectOnly(entry.path, pane());
     }
-    startFileDrag(dragPaths, entry.name, pane(), pageX, pageY, copyMode);
+    const visibleByPath = new Map(entries().map((item) => [item.path, item]));
+    const dirPaths = dragPaths.filter((p) => {
+      if (isArchiveView(p)) return false;
+      const found = visibleByPath.get(p);
+      return found ? found.isDir : p === entry.path && entry.isDir;
+    });
+    startFileDrag(dragPaths, entry.name, pane(), pageX, pageY, copyMode, dirPaths);
   };
 
   const entryMenuPaths = (entry: FileEntry) => {
@@ -476,7 +519,7 @@ export function FileListView(props: { pane?: PaneId }) {
             when={paneListingError(pane())}
         else={
           <If
-            when={paneListingState(pane()) === "pending" && entries().length === 0}
+            when={(paneListingLoading(pane()) && entries().length === 0) || slowSwitchingDir()}
             else={
               <If
                 when={entries().length === 0}

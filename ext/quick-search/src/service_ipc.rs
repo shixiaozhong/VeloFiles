@@ -82,20 +82,40 @@ pub enum PipeResponse {
 static SERVICE_SEEN_ONLINE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Sends a single JSON-line request to the running `VeloFilesIndexService` Named Pipe and reads one JSON-line response.
+/// Sends a single JSON-line request to the running `VeloFilesIndexService` Named Pipe and reads one JSON-line response
+/// using overlapped I/O with strict per-request timeouts so a wedged service can never block worker threads forever.
 pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
     #[cfg(windows)]
     {
-        use std::fs::OpenOptions;
-        use std::io::{BufRead, BufReader, Write};
         use std::os::windows::ffi::OsStrExt;
         use std::sync::atomic::Ordering;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
+        use windows::Win32::Foundation::{
+            CloseHandle, ERROR_IO_PENDING, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+            WAIT_OBJECT_0,
+        };
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ,
+            FILE_GENERIC_WRITE, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, WriteFile,
+        };
+        use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
         use windows::Win32::System::Pipes::WaitNamedPipeW;
+        use windows::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
         use windows::core::PCWSTR;
 
-        const ERROR_FILE_NOT_FOUND_CODE: i32 = 2;
-        const ERROR_PIPE_BUSY_CODE: i32 = 231;
+        const ERROR_FILE_NOT_FOUND_CODE: u32 = 2;
+        const ERROR_PIPE_BUSY_CODE: u32 = 231;
+
+        struct HandleGuard(HANDLE);
+        impl Drop for HandleGuard {
+            fn drop(&mut self) {
+                if !self.0.is_invalid() && !self.0.0.is_null() {
+                    unsafe {
+                        let _ = CloseHandle(self.0);
+                    }
+                }
+            }
+        }
 
         let wide: Vec<u16> = std::ffi::OsStr::new(PIPE_NAME)
             .encode_wide()
@@ -105,20 +125,35 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
         let seen_online = SERVICE_SEEN_ONLINE.load(Ordering::Acquire);
         let max_attempts: usize = if seen_online { 12 } else { 3 };
         let mut last_err = String::new();
-        let mut opened = None;
+        let mut opened: Option<HandleGuard> = None;
 
         for attempt in 0..max_attempts {
             // Wait briefly if all pipe instances are momentarily busy, and retry across
             // single-instance CreateNamedPipeW rotation windows under concurrent UI/IPC load.
             let _ = unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), 120) };
-            match OpenOptions::new().read(true).write(true).open(PIPE_NAME) {
-                Ok(f) => {
+            let handle_res = unsafe {
+                CreateFileW(
+                    PCWSTR(wide.as_ptr()),
+                    (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
+                    FILE_SHARE_NONE,
+                    None,
+                    OPEN_EXISTING,
+                    FILE_FLAGS_AND_ATTRIBUTES(FILE_FLAG_OVERLAPPED.0),
+                    HANDLE::default(),
+                )
+            };
+            match handle_res {
+                Ok(h) if h != INVALID_HANDLE_VALUE && !h.is_invalid() => {
                     SERVICE_SEEN_ONLINE.store(true, Ordering::Release);
-                    opened = Some(f);
+                    opened = Some(HandleGuard(h));
+                    break;
+                }
+                Ok(_) => {
+                    last_err = "Index service returned invalid pipe handle".to_owned();
                     break;
                 }
                 Err(e) => {
-                    let code = e.raw_os_error().unwrap_or(0);
+                    let code = unsafe { GetLastError().0 };
                     last_err = format!("Index service not reachable: {e}");
                     let can_retry = code == ERROR_PIPE_BUSY_CODE
                         || (code == ERROR_FILE_NOT_FOUND_CODE && attempt + 1 < max_attempts);
@@ -139,25 +174,122 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
             }
         }
 
-        let mut file = opened.ok_or(last_err)?;
+        let pipe = opened.ok_or(last_err)?;
+        let io_event_raw = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
+            .map_err(|e| format!("Failed to create IPC event: {e}"))?;
+        let io_event = HandleGuard(io_event_raw);
+
+        let timeout = match req {
+            PipeRequest::Search { .. } => Duration::from_millis(6000),
+            _ => Duration::from_millis(2500),
+        };
+        let deadline = Instant::now() + timeout;
+
+        let remaining_ms = |dl: Instant| -> Result<u32, String> {
+            let now = Instant::now();
+            if now >= dl {
+                Err("Timed out waiting for index service IPC response".to_owned())
+            } else {
+                let rem = dl.duration_since(now).as_millis();
+                Ok(rem.clamp(1, u32::MAX as u128) as u32)
+            }
+        };
+
+        let wait_overlapped = |ov: &mut OVERLAPPED, dl: Instant| -> Result<u32, String> {
+            let wait_ms = remaining_ms(dl)?;
+            let wait = unsafe { WaitForSingleObject(io_event.0, wait_ms) };
+            let mut transferred: u32 = 0;
+            if wait == WAIT_OBJECT_0 {
+                unsafe { GetOverlappedResult(pipe.0, ov, &mut transferred, false) }
+                    .map_err(|e| format!("IPC I/O failed: {e}"))?;
+                Ok(transferred)
+            } else {
+                unsafe {
+                    let _ = CancelIoEx(pipe.0, Some(ov as *const OVERLAPPED));
+                    let _ = GetOverlappedResult(pipe.0, ov, &mut transferred, true);
+                }
+                Err("Timed out waiting for index service IPC response".to_owned())
+            }
+        };
 
         let mut payload =
             serde_json::to_string(req).map_err(|e| format!("Failed to encode IPC request: {e}"))?;
         payload.push('\n');
-        file.write_all(payload.as_bytes())
-            .map_err(|e| format!("Failed to write IPC request: {e}"))?;
-        file.flush()
-            .map_err(|e| format!("Failed to flush IPC request: {e}"))?;
 
-        let mut reader = BufReader::new(file);
-        let mut line = String::new();
-        reader
-            .read_line(&mut line)
-            .map_err(|e| format!("Failed to read IPC response: {e}"))?;
-        if line.trim().is_empty() {
+        let mut written_total = 0usize;
+        let payload_bytes = payload.as_bytes();
+        while written_total < payload_bytes.len() {
+            let _ = unsafe { ResetEvent(io_event.0) };
+            let mut ov = OVERLAPPED {
+                hEvent: io_event.0,
+                ..Default::default()
+            };
+            let mut n: u32 = 0;
+            let write_res = unsafe {
+                WriteFile(
+                    pipe.0,
+                    Some(&payload_bytes[written_total..]),
+                    Some(&mut n),
+                    Some(&mut ov),
+                )
+            };
+            let step = match write_res {
+                Ok(()) => n,
+                Err(_) if unsafe { GetLastError() } == ERROR_IO_PENDING => {
+                    wait_overlapped(&mut ov, deadline)?
+                }
+                Err(e) => return Err(format!("Failed to write IPC request: {e}")),
+            };
+            if step == 0 {
+                return Err("Index service closed pipe during request write".to_owned());
+            }
+            written_total += step as usize;
+        }
+
+        let mut response_bytes = Vec::with_capacity(4096);
+        let mut chunk = [0u8; 8192];
+        loop {
+            let _ = unsafe { ResetEvent(io_event.0) };
+            let mut ov = OVERLAPPED {
+                hEvent: io_event.0,
+                ..Default::default()
+            };
+            let mut n: u32 = 0;
+            let read_res = unsafe {
+                ReadFile(
+                    pipe.0,
+                    Some(&mut chunk),
+                    Some(&mut n),
+                    Some(&mut ov),
+                )
+            };
+            let got = match read_res {
+                Ok(()) => n as usize,
+                Err(_) if unsafe { GetLastError() } == ERROR_IO_PENDING => {
+                    wait_overlapped(&mut ov, deadline)? as usize
+                }
+                Err(_) => break,
+            };
+            if got == 0 {
+                break;
+            }
+            if let Some(nl) = chunk[..got].iter().position(|&b| b == b'\n') {
+                response_bytes.extend_from_slice(&chunk[..nl]);
+                break;
+            }
+            response_bytes.extend_from_slice(&chunk[..got]);
+            if response_bytes.len() > 8 * 1024 * 1024 {
+                return Err("IPC response exceeded maximum size".to_owned());
+            }
+        }
+
+        let line = String::from_utf8(response_bytes)
+            .map_err(|e| format!("Invalid UTF-8 IPC response: {e}"))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
             return Err("Empty response from index service".to_owned());
         }
-        serde_json::from_str::<PipeResponse>(line.trim())
+        serde_json::from_str::<PipeResponse>(trimmed)
             .map_err(|e| format!("Invalid IPC response: {e}"))
     }
     #[cfg(not(windows))]

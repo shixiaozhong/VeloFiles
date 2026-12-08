@@ -211,6 +211,19 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
     #[link(name = "ole32")]
     unsafe extern "system" {
         fn CoInitializeEx(pv_reserved: *mut std::ffi::c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+    }
+
+    struct ComInitGuard {
+        should_uninit: bool,
+    }
+
+    impl Drop for ComInitGuard {
+        fn drop(&mut self) {
+            if self.should_uninit {
+                unsafe { CoUninitialize() };
+            }
+        }
     }
 
     #[link(name = "shell32")]
@@ -231,17 +244,23 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
 
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
     const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
-    unsafe {
-        let _ = CoInitializeEx(
+    // Match S_OK (0) / S_FALSE (1) with CoUninitialize on drop so Tokio blocking threads
+    // never accumulate leaked un-pumped STA COM apartments.
+    let hr = unsafe {
+        CoInitializeEx(
             std::ptr::null_mut(),
             COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
-        );
-    }
+        )
+    };
+    let _com_guard = ComInitGuard {
+        should_uninit: hr == 0 || hr == 1,
+    };
 
-    // Only per-file executable/shortcut types (.exe, .lnk, .ico, ...) need to open the real file.
-    // All regular extensions and folders use SHGFI_USEFILEATTRIBUTES for instant registry-only lookup
-    // with zero disk I/O or antivirus scan overhead.
-    let (query_path, attrs, flags) = if per_file && Path::new(path).exists() {
+    // Only per-file executable/shortcut types (.exe, .lnk, .ico, ...) on local paths need to open
+    // the real file. UNC/WSL paths and regular extensions use SHGFI_USEFILEATTRIBUTES for instant
+    // registry-only lookup so offline network shares or WSL mounts never stall worker threads.
+    let is_unc_or_wsl = path.starts_with(r"\\") || path.starts_with("//");
+    let (query_path, attrs, flags) = if per_file && !is_unc_or_wsl && Path::new(path).exists() {
         (path.replace('/', "\\"), 0, SHGFI_ICON | SHGFI_LARGEICON)
     } else if is_dir {
         (

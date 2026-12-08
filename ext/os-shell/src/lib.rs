@@ -294,6 +294,11 @@ impl OsShell {
         context_menu::release_shell_menu(session_id);
     }
 
+    /// Releases all retained shell context menu COM sessions (called on app quit).
+    pub fn release_all_shell_menus() {
+        context_menu::release_all_shell_menus();
+    }
+
     /// Shows the native Win32 classic context menu (`TrackPopupMenuEx`) at the current cursor position off the UI thread.
     pub async fn show_native_context_menu(
         paths: Vec<String>,

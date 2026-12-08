@@ -2,8 +2,8 @@
 //! with overlapped I/O and immediate cancel-on-stop semantics.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[cfg(windows)]
 use std::collections::HashMap;
@@ -122,6 +122,7 @@ mod win {
     }
 
     pub(super) struct DirWatcher {
+        stop_flag: Arc<AtomicBool>,
         stop_event: isize,
         thread: Option<JoinHandle<()>>,
     }
@@ -165,10 +166,13 @@ mod win {
                 return None;
             }
 
+            let stop_flag = Arc::new(AtomicBool::new(false));
+            let loop_stop_flag = Arc::clone(&stop_flag);
+
             let thread = match thread::Builder::new()
                 .name("velofiles-dir-watch".into())
                 .spawn(move || {
-                    watch_loop(dir_handle, io_event, stop_event, key);
+                    watch_loop(dir_handle, io_event, stop_event, loop_stop_flag, key);
                 }) {
                 Ok(t) => t,
                 Err(_) => {
@@ -182,15 +186,21 @@ mod win {
             };
 
             Some(Self {
+                stop_flag,
                 stop_event,
                 thread: Some(thread),
             })
         }
 
-        pub(super) fn stop(mut self) {
+        pub(super) fn signal_stop(&self) {
+            self.stop_flag.store(true, Ordering::Release);
             unsafe {
                 SetEvent(self.stop_event);
             }
+        }
+
+        pub(super) fn stop(mut self) {
+            self.signal_stop();
             if let Some(handle) = self.thread.take() {
                 let _ = handle.join();
             }
@@ -200,7 +210,13 @@ mod win {
         }
     }
 
-    fn watch_loop(dir_handle: isize, io_event: isize, stop_event: isize, key: String) {
+    fn watch_loop(
+        dir_handle: isize,
+        io_event: isize,
+        stop_event: isize,
+        stop_flag: Arc<AtomicBool>,
+        key: String,
+    ) {
         let mut buf = vec![0u8; 16 * 1024];
         let mut overlapped = Box::new(Overlapped {
             internal: 0,
@@ -209,9 +225,14 @@ mod win {
             offset_high: 0,
             h_event: io_event,
         });
-        let handles = [io_event, stop_event];
+        // Place `stop_event` at index 0 so Win32 `WaitForMultipleObjects` always prioritizes
+        // stop requests over a continuous write flood on `io_event`.
+        let handles = [stop_event, io_event];
 
         loop {
+            if stop_flag.load(Ordering::Acquire) {
+                break;
+            }
             overlapped.internal = 0;
             overlapped.internal_high = 0;
             overlapped.offset = 0;
@@ -239,7 +260,7 @@ mod win {
             }
 
             let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
-            if wait == WAIT_OBJECT_0 {
+            if wait == WAIT_OBJECT_0 + 1 && !stop_flag.load(Ordering::Acquire) {
                 let mut transferred: u32 = 0;
                 let got = unsafe {
                     GetOverlappedResult(
@@ -257,7 +278,7 @@ mod win {
                 // Even if transferred == 0 (kernel buffer overflow), directory changed.
                 mark_dirty(&key);
             } else {
-                // Stop requested (WAIT_OBJECT_0 + 1) or unexpected wait error: cancel pending I/O
+                // Stop requested (WAIT_OBJECT_0) or unexpected wait error: cancel pending I/O
                 // and wait for completion so the kernel never writes into freed `buf`/`overlapped`.
                 unsafe {
                     CancelIoEx(dir_handle, &*overlapped as *const Overlapped);
@@ -290,6 +311,30 @@ mod win {
         static WATCHERS: OnceLock<Mutex<HashMap<String, DirWatcher>>> = OnceLock::new();
         WATCHERS.get_or_init(|| Mutex::new(HashMap::new()))
     }
+
+    pub(super) static WATCHER_GEN: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn stop_watchers(list: Vec<DirWatcher>, sync_join: bool) {
+        if list.is_empty() {
+            return;
+        }
+        for w in &list {
+            w.signal_stop();
+        }
+        if sync_join {
+            for w in list {
+                w.stop();
+            }
+        } else {
+            let _ = thread::Builder::new()
+                .name("velofiles-dir-watch-stop".into())
+                .spawn(move || {
+                    for w in list {
+                        w.stop();
+                    }
+                });
+        }
+    }
 }
 
 /// Replaces the active set of watched directories, starting new watchers and stopping
@@ -297,6 +342,7 @@ mod win {
 pub fn set_watched_dirs(paths: Vec<String>) {
     #[cfg(windows)]
     {
+        let epoch = win::WATCHER_GEN.fetch_add(1, Ordering::AcqRel) + 1;
         let mut desired: HashMap<String, String> = HashMap::new();
         for p in paths {
             let key = normalize_key(&p);
@@ -327,31 +373,50 @@ pub fn set_watched_dirs(paths: Vec<String>) {
         }
 
         // Stop removed watchers off the caller/UI thread so rapid folder switching never stalls on join().
-        if !to_stop.is_empty() {
-            let _ = std::thread::Builder::new()
-                .name("velofiles-dir-watch-stop".into())
-                .spawn(move || {
-                    for w in to_stop {
-                        w.stop();
-                    }
-                });
+        win::stop_watchers(to_stop, cfg!(test));
+
+        if to_start.is_empty() {
+            return;
         }
 
-        let mut started = Vec::new();
-        for (k, raw) in to_start {
-            if let Some(w) = win::DirWatcher::spawn(raw, k.clone()) {
-                started.push((k, w));
-            }
-        }
-
-        if !started.is_empty()
-            && let Ok(mut map) = win::watchers().lock()
-        {
-            for (k, w) in started {
-                if let Some(old) = map.insert(k, w) {
-                    old.stop();
+        let spawn_and_insert = move || {
+            let mut started = Vec::new();
+            for (k, raw) in to_start {
+                if win::WATCHER_GEN.load(Ordering::Acquire) != epoch {
+                    break;
+                }
+                if let Some(w) = win::DirWatcher::spawn(raw, k.clone()) {
+                    started.push((k, w));
                 }
             }
+
+            if started.is_empty() {
+                return;
+            }
+
+            let mut discarded = Vec::new();
+            if let Ok(mut map) = win::watchers().lock() {
+                if win::WATCHER_GEN.load(Ordering::Acquire) != epoch {
+                    discarded.extend(started.into_iter().map(|(_, w)| w));
+                } else {
+                    for (k, w) in started {
+                        if let Some(old) = map.insert(k, w) {
+                            discarded.push(old);
+                        }
+                    }
+                }
+            } else {
+                discarded.extend(started.into_iter().map(|(_, w)| w));
+            }
+            win::stop_watchers(discarded, cfg!(test));
+        };
+
+        if cfg!(test) {
+            spawn_and_insert();
+        } else {
+            let _ = thread::Builder::new()
+                .name("velofiles-dir-watch-open".into())
+                .spawn(spawn_and_insert);
         }
     }
     #[cfg(not(windows))]
@@ -410,9 +475,7 @@ pub fn unwatch_under(paths: &[String]) {
                 }
             }
         }
-        for w in to_stop {
-            w.stop();
-        }
+        win::stop_watchers(to_stop, true);
     }
     #[cfg(not(windows))]
     {
@@ -424,13 +487,14 @@ pub fn unwatch_under(paths: &[String]) {
 pub fn stop_all_watchers() {
     #[cfg(windows)]
     {
+        win::WATCHER_GEN.fetch_add(1, Ordering::AcqRel);
         let removed: Vec<win::DirWatcher> = match win::watchers().lock() {
             Ok(mut map) => map.drain().map(|(_, w)| w).collect(),
             Err(_) => Vec::new(),
         };
-        for w in removed {
-            w.stop();
-        }
+        // Offload thread joins off the UI thread during app quit so slow/stalled
+        // filesystem redirectors (e.g. WSL/SMB) can never deadlock process shutdown.
+        win::stop_watchers(removed, cfg!(test));
     }
     if let Ok(mut set) = dirty_dirs().lock() {
         set.clear();

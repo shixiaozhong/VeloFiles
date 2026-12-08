@@ -5,8 +5,15 @@ import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
 import { isArchiveView } from "../archivePath";
 import { t } from "../i18n";
-import { captureActionOrigin, dropEntriesToFolder } from "./actions";
+import {
+  captureActionOrigin,
+  dropEntriesToFolder,
+  openFolderPathsInTabs,
+  pinFolderPaths,
+  tagPathsWithColor,
+} from "./actions";
 import { addPathsToShelf, SHELF_DROP_SENTINEL } from "./shelf";
+import { isTagColor } from "./tags";
 import { currentWindowId } from "./windows";
 import {
   activeTabId,
@@ -24,7 +31,30 @@ import {
   type PaneId,
 } from "./tabs";
 
-export type DropTargetKind = "folder" | "tab" | "sidebar" | "pane" | "shelf";
+export type DropTargetKind =
+  | "folder"
+  | "tab"
+  | "sidebar"
+  | "pane"
+  | "shelf"
+  | "favorites"
+  | "tab-bar"
+  | "tag"
+  | "tags-tab";
+
+export const FAVORITES_DROP_SENTINEL = "__favorites__";
+export const TAB_BAR_DROP_SENTINEL = "__tabbar__";
+export const TAGS_TAB_DROP_SENTINEL = "__tags_tab__";
+
+function isSpecialDropKind(kind: DropTargetKind): boolean {
+  return (
+    kind === "shelf" ||
+    kind === "favorites" ||
+    kind === "tab-bar" ||
+    kind === "tag" ||
+    kind === "tags-tab"
+  );
+}
 
 export interface RegisteredDropTarget {
   id: string;
@@ -38,9 +68,11 @@ export interface RegisteredDropTarget {
 export interface ActiveFileDrag {
   windowId: string;
   paths: string[];
+  dirPaths: string[];
   primaryName: string;
   sourcePane: PaneId;
   mode: TransferKind;
+  fromSidebarShortcut?: boolean;
   x: number;
   y: number;
 }
@@ -63,6 +95,8 @@ interface MeasuredDropTarget extends ResolvedDropTarget {
 const _targetsByWindow = new Map<string, Map<string, RegisteredDropTarget>>();
 const _activeFileDrag = signal<ActiveFileDrag | null>(null);
 const _hoveredDropTarget = signal<ResolvedDropTarget | null>(null);
+const _draggingFoldersWindowId = signal<string | null>(null);
+const _dragFromSidebarWindowId = signal<string | null>(null);
 
 function targetsForWindow(winId: string): Map<string, RegisteredDropTarget> {
   let map = _targetsByWindow.get(winId);
@@ -73,14 +107,35 @@ function targetsForWindow(winId: string): Map<string, RegisteredDropTarget> {
   return map;
 }
 
+let activeFileDragWindowId: string | null = null;
 let measuredTargets: MeasuredDropTarget[] = [];
 let measureGen = 0;
 let pendingMeasure: Promise<void> | null = null;
+let remeasureTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearRemeasureTimer() {
+  if (remeasureTimer !== null) {
+    clearTimeout(remeasureTimer);
+    remeasureTimer = null;
+  }
+}
+
+function scheduleDragRemeasure(winId: string) {
+  if (remeasureTimer !== null) return;
+  remeasureTimer = setTimeout(() => {
+    remeasureTimer = null;
+    if (activeFileDragWindowId !== winId) return;
+    const gen = ++measureGen;
+    pendingMeasure = captureDropMeasurements(gen, winId);
+  }, 16);
+}
 
 export const activeFileDrag = () => {
   const drag = _activeFileDrag();
   return drag && drag.windowId === currentWindowId() ? drag : null;
 };
+export const isDraggingFolders = () => _draggingFoldersWindowId() === currentWindowId();
+export const isFileDragFromSidebar = () => _dragFromSidebarWindowId() === currentWindowId();
 export const hoveredDropTarget = () => {
   const drag = _activeFileDrag();
   return drag && drag.windowId === currentWindowId() ? _hoveredDropTarget() : null;
@@ -94,7 +149,14 @@ export const isPathBeingDragged = (path: string) => {
 };
 
 export function registerDropTarget(target: RegisteredDropTarget) {
-  targetsForWindow(currentWindowId()).set(target.id, target);
+  const winId = currentWindowId();
+  const map = targetsForWindow(winId);
+  const prev = map.get(target.id);
+  map.set(target.id, target);
+  // Only re-measure when a new or remounted target appears mid-drag (never subscribe to _activeFileDrag).
+  if (activeFileDragWindowId === winId && (!prev || prev.ref !== target.ref)) {
+    scheduleDragRemeasure(winId);
+  }
 }
 
 export function unregisterDropTarget(id: string) {
@@ -108,8 +170,29 @@ function normalizePathKey(path: string): string {
 }
 
 function canDropOnTarget(drag: ActiveFileDrag, target: MeasuredDropTarget): boolean {
+  if (
+    drag.fromSidebarShortcut &&
+    (target.kind === "favorites" || target.kind === "sidebar")
+  ) {
+    return false;
+  }
   if (target.kind === "shelf" || target.destPath === SHELF_DROP_SENTINEL) {
     return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
+  }
+  if (
+    target.kind === "tag" ||
+    target.kind === "tags-tab" ||
+    target.destPath === TAGS_TAB_DROP_SENTINEL
+  ) {
+    return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
+  }
+  if (
+    target.kind === "favorites" ||
+    target.destPath === FAVORITES_DROP_SENTINEL ||
+    target.kind === "tab-bar" ||
+    target.destPath === TAB_BAR_DROP_SENTINEL
+  ) {
+    return drag.dirPaths.length > 0;
   }
   const destPath = target.destPath;
   if (!destPath || isNonDirectoryPath(destPath)) return false;
@@ -160,32 +243,57 @@ function hitTestTarget(
   return null;
 }
 
+function measureWithTimeout(ref: ViewRef, timeoutMs = 400) {
+  return new Promise<Awaited<ReturnType<ViewRef["measure"]>> | null>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+    ref
+      .measure()
+      .then((m) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(m);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
+      });
+  });
+}
+
 async function captureDropMeasurements(gen: number, winId: string): Promise<void> {
   const collected: MeasuredDropTarget[] = [];
   const jobs: Promise<void>[] = [];
 
   for (const target of targetsForWindow(winId).values()) {
     const destPath = target.getDestPath();
-    if (target.kind !== "shelf" && (!destPath || isNonDirectoryPath(destPath))) continue;
+    if (!isSpecialDropKind(target.kind) && (!destPath || isNonDirectoryPath(destPath))) continue;
     const label = target.getLabel();
     jobs.push(
-      target.ref
-        .measure()
-        .then((m) => {
-          if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-          collected.push({
-            id: target.id,
-            kind: target.kind,
-            priority: target.priority,
-            destPath,
-            label,
-            x: m.pagePosition.x,
-            y: m.pagePosition.y,
-            w: m.bounds.size.width,
-            h: m.bounds.size.height,
-          });
-        })
-        .catch(() => {}),
+      measureWithTimeout(target.ref).then((m) => {
+        if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
+        collected.push({
+          id: target.id,
+          kind: target.kind,
+          priority: target.priority,
+          destPath,
+          label,
+          x: m.pagePosition.x,
+          y: m.pagePosition.y,
+          w: m.bounds.size.width,
+          h: m.bounds.size.height,
+        });
+      }),
     );
   }
 
@@ -208,18 +316,28 @@ export function startFileDrag(
   pageX: number,
   pageY: number,
   copyMode: boolean,
+  dirPaths: string[] = [],
+  options?: { fromSidebarShortcut?: boolean },
 ) {
   if (paths.length === 0) return;
   const winId = currentWindowId();
+  const cleanDirPaths = dirPaths.filter((p) => !isArchiveView(p) && !isVirtualView(p));
+  const fromSidebar = Boolean(options?.fromSidebarShortcut);
+  clearRemeasureTimer();
+  activeFileDragWindowId = winId;
   const gen = ++measureGen;
   measuredTargets = [];
   _hoveredDropTarget.set(null);
+  _draggingFoldersWindowId.set(cleanDirPaths.length > 0 ? winId : null);
+  _dragFromSidebarWindowId.set(fromSidebar ? winId : null);
   _activeFileDrag.set({
     windowId: winId,
     paths,
+    dirPaths: cleanDirPaths,
     primaryName,
     sourcePane,
     mode: copyMode ? "copy" : "move",
+    fromSidebarShortcut: fromSidebar,
     x: pageX,
     y: pageY,
   });
@@ -244,6 +362,10 @@ export function finishFileDrag() {
   let target = _hoveredDropTarget();
   const measureJob = pendingMeasure;
 
+  clearRemeasureTimer();
+  activeFileDragWindowId = null;
+  _draggingFoldersWindowId.set(null);
+  _dragFromSidebarWindowId.set(null);
   _activeFileDrag.set(null);
   _hoveredDropTarget.set(null);
   if (!cur) return;
@@ -260,6 +382,14 @@ export function finishFileDrag() {
     if (target) {
       if (target.kind === "shelf") {
         void addPathsToShelf(cur.paths, origin);
+      } else if (target.kind === "favorites") {
+        void pinFolderPaths(cur.dirPaths, origin);
+      } else if (target.kind === "tab-bar") {
+        void openFolderPathsInTabs(cur.dirPaths, origin);
+      } else if (target.kind === "tag" && isTagColor(target.destPath)) {
+        tagPathsWithColor(cur.paths, target.destPath, origin);
+      } else if (target.kind === "tags-tab") {
+        // Hovering the Tags tab switcher only reveals the tag list; drop onto a color row to tag.
       } else {
         dropEntriesToFolder(cur.mode, cur.paths, target.destPath, origin);
       }
@@ -268,9 +398,13 @@ export function finishFileDrag() {
 }
 
 export function cancelFileDrag() {
+  clearRemeasureTimer();
+  activeFileDragWindowId = null;
   measureGen += 1;
   pendingMeasure = null;
   measuredTargets = [];
+  _draggingFoldersWindowId.set(null);
+  _dragFromSidebarWindowId.set(null);
   _activeFileDrag.set(null);
   _hoveredDropTarget.set(null);
 }

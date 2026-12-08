@@ -334,6 +334,16 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     return pane === "left" ? _leftListing.state() : _rightListing.state();
   }
 
+  function paneListingLoading(pane: PaneId): boolean {
+    const st = paneListingState(pane);
+    return st === "pending" || st === "refreshing";
+  }
+
+  function paneListingPath(pane: PaneId): string | null {
+    const listing = pane === "left" ? _leftListing() : _rightListing();
+    return listing?.path ?? null;
+  }
+
   function paneListingError(pane: PaneId): string | null {
     const err = pane === "left" ? _leftListing.error() : _rightListing.error();
     if (!err) return null;
@@ -1273,6 +1283,8 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     pathSegments,
     paneGlobalSearchMeta,
     paneListingState,
+    paneListingLoading,
+    paneListingPath,
     paneListingError,
     paneViewMode,
     paneGridSize,

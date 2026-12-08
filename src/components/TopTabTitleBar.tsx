@@ -1,4 +1,4 @@
-import { cleanup, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import { t } from "../i18n";
 import {
@@ -15,6 +15,7 @@ import {
   HOME_VIEW_PATH,
   isArchiveView,
   isDiskTreeView,
+  isDraggingFolders,
   isDropTargetHovered,
   isHomeView,
   isNonDirectoryPath,
@@ -25,6 +26,7 @@ import {
   isTrashView,
   mergeTabIntoDualPane,
   moveTabToNewWindow,
+  openDroppedFoldersInTabs,
   openNewTab,
   registerDropTarget,
   registerTabBarDropRef,
@@ -34,6 +36,7 @@ import {
   sidebarOpen,
   splitPaneToNewTab,
   startTabDrag,
+  TAB_BAR_DROP_SENTINEL,
   tabs,
   tabTitle,
   togglePinTab,
@@ -54,9 +57,19 @@ import {
   TruncatedText,
 } from "../ui";
 
+const TAB_BAR_DROP_ID = "tabbar:new-tab";
+
 /** Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab button. */
 export function TopTabTitleBar() {
-  cleanup(() => registerTabBarDropRef(null));
+  const extDropTabBar = signal(false);
+  const draggingFolders = () => isDraggingFolders();
+  const tabBarFolderDropHovered = () =>
+    isDropTargetHovered(TAB_BAR_DROP_ID) || extDropTabBar();
+
+  cleanup(() => {
+    registerTabBarDropRef(null);
+    unregisterDropTarget(TAB_BAR_DROP_ID);
+  });
 
   return (
     <TitleBar class={windowBackdrop() !== "none" ? "h-10 bg-transparent" : "h-10 bg-background"}>
@@ -72,9 +85,26 @@ export function TopTabTitleBar() {
         </View>
 
         <View
-          ref={(r) => registerTabBarDropRef(r)}
+          testID="top-tab-bar"
+          ref={(r) => {
+            registerTabBarDropRef(r);
+            registerDropTarget({
+              id: TAB_BAR_DROP_ID,
+              kind: "tab-bar",
+              priority: 18,
+              ref: r,
+              getDestPath: () => TAB_BAR_DROP_SENTINEL,
+              getLabel: () => t("tabs.newTab"),
+            });
+          }}
+          onFileDragEnter={() => extDropTabBar.set(true)}
+          onFileDragLeave={() => extDropTabBar.set(false)}
+          onFileDrop={(e) => {
+            extDropTabBar.set(false);
+            void openDroppedFoldersInTabs(e.uris);
+          }}
           class={`flex-1 min-w-0 flex-row items-end gap-1 overflow-hidden rounded-t-lg ${
-            isTabBarDetachHovered() ? "bg-primary/10" : ""
+            isTabBarDetachHovered() || tabBarFolderDropHovered() ? "bg-primary/10" : ""
           }`}
         >
           <Each of={tabs()} key={(t) => t.id}>
@@ -260,18 +290,22 @@ export function TopTabTitleBar() {
             }}
           </Each>
 
-          <If when={activePaneDrag()}>
+          <If when={activePaneDrag() || draggingFolders() || extDropTabBar()}>
             <View
-              testID="tabbar-detach-indicator"
+              testID={activePaneDrag() ? "tabbar-detach-indicator" : "tabbar-drop-folder-indicator"}
               class={`h-8 min-w-28 flex-row items-center justify-center gap-1.5 rounded-t-lg border-x border-t border-dashed px-2.5 ${
-                isTabBarDetachHovered()
+                isTabBarDetachHovered() || tabBarFolderDropHovered()
                   ? "border-primary bg-primary/15"
                   : "border-primary/45 bg-primary/5"
               }`}
             >
               <Icon name="plus" size={12} tone="primary" />
               <Text class="text-xs font-medium text-primary">
-                {isTabBarDetachHovered() ? t("tabs.dropDetachTab") : t("tabs.dropNewTab")}
+                {activePaneDrag()
+                  ? isTabBarDetachHovered()
+                    ? t("tabs.dropDetachTab")
+                    : t("tabs.dropNewTab")
+                  : t("tabs.dropNewTab")}
               </Text>
             </View>
           </If>

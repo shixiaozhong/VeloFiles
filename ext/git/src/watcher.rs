@@ -138,6 +138,8 @@ mod win {
     use super::*;
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::{self, JoinHandle};
 
     const INVALID_HANDLE_VALUE: isize = -1;
@@ -209,6 +211,7 @@ mod win {
     }
 
     struct SubtreeWatcher {
+        stop_flag: Arc<AtomicBool>,
         stop_event: isize,
         thread: Option<JoinHandle<()>>,
     }
@@ -256,6 +259,9 @@ mod win {
                 return None;
             }
 
+            let stop_flag = Arc::new(AtomicBool::new(false));
+            let loop_stop_flag = Arc::clone(&stop_flag);
+
             let thread = match thread::Builder::new()
                 .name("velofiles-git-watch".into())
                 .spawn(move || {
@@ -263,6 +269,7 @@ mod win {
                         dir_handle,
                         io_event,
                         stop_event,
+                        loop_stop_flag,
                         repo_key,
                         repo_root,
                         is_external_gitdir,
@@ -280,15 +287,21 @@ mod win {
             };
 
             Some(Self {
+                stop_flag,
                 stop_event,
                 thread: Some(thread),
             })
         }
 
-        fn stop(mut self) {
+        fn signal_stop(&self) {
+            self.stop_flag.store(true, Ordering::Release);
             unsafe {
                 SetEvent(self.stop_event);
             }
+        }
+
+        fn stop(mut self) {
+            self.signal_stop();
             if let Some(handle) = self.thread.take() {
                 let _ = handle.join();
             }
@@ -302,6 +315,7 @@ mod win {
         dir_handle: isize,
         io_event: isize,
         stop_event: isize,
+        stop_flag: Arc<AtomicBool>,
         repo_key: String,
         repo_root: String,
         is_external_gitdir: bool,
@@ -316,9 +330,14 @@ mod win {
             offset_high: 0,
             h_event: io_event,
         });
-        let handles = [io_event, stop_event];
+        // Place `stop_event` at index 0 so Win32 `WaitForMultipleObjects` always prioritizes
+        // stop requests over a continuous write flood on `io_event`.
+        let handles = [stop_event, io_event];
 
         loop {
+            if stop_flag.load(Ordering::Acquire) {
+                break;
+            }
             overlapped.internal = 0;
             overlapped.internal_high = 0;
             overlapped.offset = 0;
@@ -346,7 +365,7 @@ mod win {
             }
 
             let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
-            if wait == WAIT_OBJECT_0 {
+            if wait == WAIT_OBJECT_0 + 1 && !stop_flag.load(Ordering::Acquire) {
                 let mut transferred: u32 = 0;
                 let got = unsafe {
                     GetOverlappedResult(
@@ -436,6 +455,12 @@ mod win {
             Some(Self { watchers })
         }
 
+        fn signal_stop(&self) {
+            for w in &self.watchers {
+                w.signal_stop();
+            }
+        }
+
         fn stop(self) {
             for w in self.watchers {
                 w.stop();
@@ -453,6 +478,9 @@ mod win {
     fn stop_groups(groups: Vec<RepoWatchGroup>, sync_join: bool) {
         if groups.is_empty() {
             return;
+        }
+        for g in &groups {
+            g.signal_stop();
         }
         if sync_join {
             for w in groups {
@@ -507,31 +535,45 @@ mod win {
         // Offload thread joins off the UI thread (sync in unit tests so tempdir cleanup sees released handles).
         stop_groups(to_stop, cfg!(test));
 
-        let mut started = Vec::new();
-        for (k, path) in to_start {
-            if WATCHER_GEN.load(std::sync::atomic::Ordering::Acquire) != epoch {
-                break;
-            }
-            if let Some(group) = RepoWatchGroup::spawn(k.clone(), path) {
-                started.push((k, group));
-            }
+        if to_start.is_empty() {
+            return;
         }
 
-        if !started.is_empty() {
-            let mut discarded = Vec::new();
-            {
-                let mut active = active_watchers().lock().unwrap_or_else(|e| e.into_inner());
+        let spawn_and_insert = move || {
+            let mut started = Vec::new();
+            for (k, path) in to_start {
                 if WATCHER_GEN.load(std::sync::atomic::Ordering::Acquire) != epoch {
-                    discarded.extend(started.into_iter().map(|(_, g)| g));
-                } else {
-                    for (k, group) in started {
-                        if let Some(old) = active.insert(k, group) {
-                            discarded.push(old);
+                    break;
+                }
+                if let Some(group) = RepoWatchGroup::spawn(k.clone(), path) {
+                    started.push((k, group));
+                }
+            }
+
+            if !started.is_empty() {
+                let mut discarded = Vec::new();
+                {
+                    let mut active = active_watchers().lock().unwrap_or_else(|e| e.into_inner());
+                    if WATCHER_GEN.load(std::sync::atomic::Ordering::Acquire) != epoch {
+                        discarded.extend(started.into_iter().map(|(_, g)| g));
+                    } else {
+                        for (k, group) in started {
+                            if let Some(old) = active.insert(k, group) {
+                                discarded.push(old);
+                            }
                         }
                     }
                 }
+                stop_groups(discarded, cfg!(test));
             }
-            stop_groups(discarded, cfg!(test));
+        };
+
+        if cfg!(test) {
+            spawn_and_insert();
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("velofiles-git-watch-open".to_owned())
+                .spawn(spawn_and_insert);
         }
     }
 

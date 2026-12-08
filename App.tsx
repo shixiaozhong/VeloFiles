@@ -858,6 +858,11 @@ function Root() {
     cleanupDiskTreeScans();
     cleanupGitStatusJobs();
     cleanupUpdaterTimers();
+    try {
+      OsShell.releaseAllShellMenus?.();
+    } catch {
+      // ignore on non-desktop runtimes or minimal test stand-ins
+    }
   });
 
   cleanup(() => {

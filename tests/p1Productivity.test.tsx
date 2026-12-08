@@ -237,3 +237,111 @@ test("Sidebar renders detected Cloud Drives and WSL distributions, navigates on 
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("supports folder drag to Favorites, color Tags, and dragging from Favorites to Tab Bar and Tabs", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "drag-fav-tab-" + Date.now());
+  try {
+    const pinnedFolder = FileSystem.createDir(root, "PinMeFolder");
+    const tabFolder = FileSystem.createDir(root, "TabMeFolder");
+    FileSystem.createFile(pinnedFolder, "inside-pin.txt");
+    FileSystem.createFile(tabFolder, "inside-tab.txt");
+    FileSystem.createFile(root, "tag-me.txt");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:PinMeFolder");
+    await app.waitFor("label:TabMeFolder");
+    await app.waitFor("label:tag-me.txt");
+
+    // 1. Drag PinMeFolder from file list onto Sidebar Favorites -> pins folder
+    const pinSrc = app.layout("label:PinMeFolder")!;
+    const favDrop = app.layout("id:sidebar-favorites-drop")!;
+    expect(pinSrc).not.toBeNull();
+    expect(favDrop).not.toBeNull();
+    await app.dragAndHold("label:PinMeFolder", {
+      x: favDrop.x + favDrop.width / 2 - (pinSrc.x + pinSrc.width / 2),
+      y: favDrop.y + favDrop.height / 2 - (pinSrc.y + pinSrc.height / 2),
+    });
+    await app.waitFor("id:file-drag-ghost");
+    await app.waitFor("Pin to Favorites");
+    await app.drop();
+
+    await app.waitFor("Pinned 1 folder to Favorites");
+    await app.waitFor("id:sidebar-favorites");
+    await app.waitFor("label:Favorite PinMeFolder");
+
+    // 2. Drag TabMeFolder from file list onto Top Tab Bar empty space -> opens new tab
+    const tabSrc = app.layout("label:TabMeFolder")!;
+    const tabBar = app.layout("id:top-tab-bar")!;
+    expect(tabSrc).not.toBeNull();
+    expect(tabBar).not.toBeNull();
+    await app.dragAndHold("label:TabMeFolder", {
+      x: tabBar.x + tabBar.width - 48 - (tabSrc.x + tabSrc.width / 2),
+      y: tabBar.y + tabBar.height / 2 - (tabSrc.y + tabSrc.height / 2),
+    });
+    await app.waitFor("id:file-drag-ghost");
+    await app.waitFor("Open in new tab");
+    await app.drop();
+
+    await app.waitFor("role:tab[TabMeFolder]");
+    await app.waitFor("label:inside-tab.txt");
+
+    // 3. Drag PinMeFolder FROM Sidebar Favorites onto Top Tab Bar empty space -> opens PinMeFolder in a new tab
+    const favItem = app.layout("label:Favorite PinMeFolder")!;
+    const tabBar2 = app.layout("id:top-tab-bar")!;
+    expect(favItem).not.toBeNull();
+    await app.dragAndHold("label:Favorite PinMeFolder", {
+      x: tabBar2.x + tabBar2.width - 48 - (favItem.x + favItem.width / 2),
+      y: tabBar2.y + tabBar2.height / 2 - (favItem.y + favItem.height / 2),
+    });
+    await app.waitFor("id:file-drag-ghost");
+    await app.waitFor("Open in new tab");
+    await app.drop();
+
+    await app.waitFor("role:tab[PinMeFolder]");
+    await app.waitFor("label:inside-pin.txt");
+
+    // 4. Ctrl-drag PinMeFolder FROM Sidebar Favorites onto existing TabMeFolder tab -> copies folder into TabMeFolder
+    const favItem2 = app.layout("label:Favorite PinMeFolder")!;
+    const targetTab = app.layout("role:tab[TabMeFolder]")!;
+    expect(targetTab).not.toBeNull();
+    await app.keyboard.down("ctrl");
+    await app.dragAndHold("label:Favorite PinMeFolder", {
+      x: targetTab.x + targetTab.width / 2 - (favItem2.x + favItem2.width / 2),
+      y: targetTab.y + targetTab.height / 2 - (favItem2.y + favItem2.height / 2),
+    });
+    await app.waitFor("Copy to TabMeFolder");
+    await app.drop();
+    await app.keyboard.up("ctrl");
+
+    await app.waitUntil(() =>
+      app.texts().some((txt) => txt.includes("Copied 1 item to TabMeFolder")),
+    );
+    expect((await FileSystem.listDir(tabFolder, true)).entries.map((e) => e.name)).toContain(
+      "PinMeFolder",
+    );
+
+    // 5. Switch Sidebar to Tags and drag inside-pin.txt onto Red tag -> assigns Red tag
+    await app.press("id:sidebar-tags-tab-btn");
+    await app.waitFor("id:sidebar-tag-red");
+    const fileSrc = app.layout("label:inside-pin.txt")!;
+    const redTag = app.layout("id:sidebar-tag-red")!;
+    expect(fileSrc).not.toBeNull();
+    expect(redTag).not.toBeNull();
+    await app.dragAndHold("label:inside-pin.txt", {
+      x: redTag.x + redTag.width / 2 - (fileSrc.x + fileSrc.width / 2),
+      y: redTag.y + redTag.height / 2 - (fileSrc.y + fileSrc.height / 2),
+    });
+    await app.waitFor("id:file-drag-ghost");
+    await app.waitFor("Tag as Red");
+    await app.drop();
+
+    await app.waitFor("Tagged 1 item as Red");
+    await app.press("id:sidebar-tag-red >> role:button");
+    await app.waitFor("label:inside-pin.txt");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

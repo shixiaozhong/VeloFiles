@@ -20,7 +20,7 @@ import {
   parseArchiveViewPath,
 } from "../archivePath";
 import { fileUrlsToPaths, folderTitleFromPath, formatBytes } from "../format";
-import { t } from "../i18n";
+import { localizedTagLabel, t } from "../i18n";
 import { calculateFolderSizes, invalidateFolderSizesForDir } from "./folderSizes";
 import { isFavorite, toggleFavorite } from "./prefs";
 import {
@@ -43,7 +43,7 @@ import {
   setActivePane,
   type PaneId,
 } from "./tabs";
-import { migrateMovedTags } from "./tags";
+import { addTagToPaths, migrateMovedTags, type TagColor } from "./tags";
 import { currentWindowId } from "./windows";
 import {
   askConflictResolution,
@@ -561,11 +561,12 @@ export function importDroppedFiles(uris: readonly string[], destDir: string) {
   void transferEntries("copy", paths, destDir);
 }
 
-/** Pins externally dragged folders onto the Sidebar Favorites section. */
-export async function pinDroppedFolders(uris: readonly string[]) {
-  const originUi = currentUi();
-  const paths = fileUrlsToPaths(uris);
-  if (paths.length === 0) return;
+/** Pins one or more local folder paths onto the Sidebar Favorites section. */
+export async function pinFolderPaths(
+  paths: readonly string[],
+  origin: ActionOrigin = captureActionOrigin(),
+): Promise<number> {
+  if (paths.length === 0) return 0;
 
   let pinnedCount = 0;
   let alreadyPinned = 0;
@@ -595,13 +596,87 @@ export async function pinDroppedFolders(uris: readonly string[]) {
         ? t("actions.pinnedOne")
         : t("actions.pinnedMany", { count: pinnedCount }),
       false,
-      originUi,
+      origin.ui,
     );
   } else if (alreadyPinned > 0) {
-    showNotice(t("actions.alreadyPinned"), false, originUi);
+    showNotice(t("actions.alreadyPinned"), false, origin.ui);
   } else if (skippedNonDir > 0) {
-    showNotice(t("actions.onlyFoldersPinned"), true, originUi);
+    showNotice(t("actions.onlyFoldersPinned"), true, origin.ui);
   }
+  return pinnedCount;
+}
+
+/** Pins externally dragged folders onto the Sidebar Favorites section. */
+export async function pinDroppedFolders(uris: readonly string[]) {
+  const origin = captureActionOrigin();
+  await pinFolderPaths(fileUrlsToPaths(uris), origin);
+}
+
+/** Opens one or more local folder paths as new tab(s) in `origin`'s window. */
+export async function openFolderPathsInTabs(
+  paths: readonly string[],
+  origin: ActionOrigin = captureActionOrigin(),
+): Promise<number> {
+  if (paths.length === 0) return 0;
+
+  let openedCount = 0;
+  let skippedNonDir = 0;
+
+  for (const p of paths) {
+    try {
+      const info = await FileSystem.inspectProperties(p);
+      if (!info.isDir) {
+        skippedNonDir += 1;
+        continue;
+      }
+      origin.tabs.openNewTab(info.path);
+      openedCount += 1;
+    } catch {
+      skippedNonDir += 1;
+    }
+  }
+
+  if (openedCount === 0 && skippedNonDir > 0) {
+    showNotice(t("actions.onlyFoldersOpenedInTab"), true, origin.ui);
+  }
+  return openedCount;
+}
+
+/** Opens externally dragged folders onto the top Tab Bar as new tab(s). */
+export async function openDroppedFoldersInTabs(uris: readonly string[]) {
+  const origin = captureActionOrigin();
+  await openFolderPathsInTabs(fileUrlsToPaths(uris), origin);
+}
+
+/** Applies a colored file tag to one or more local file/folder paths. */
+export function tagPathsWithColor(
+  paths: readonly string[],
+  color: TagColor,
+  origin: ActionOrigin = captureActionOrigin(),
+): number {
+  const valid = paths.filter((p) => Boolean(p) && !isArchiveView(p) && !isVirtualView(p));
+  if (valid.length === 0) return 0;
+
+  const added = addTagToPaths(valid, color);
+  const tagName = localizedTagLabel(color);
+  if (added > 0) {
+    showNotice(
+      added === 1
+        ? t("actions.taggedOne", { tag: tagName })
+        : t("actions.taggedMany", { count: added, tag: tagName }),
+      false,
+      origin.ui,
+    );
+  } else {
+    showNotice(t("actions.alreadyTagged", { tag: tagName }), false, origin.ui);
+  }
+  return added;
+}
+
+/** Applies a colored file tag to externally dragged OS file/folder URIs dropped on a Sidebar tag row. */
+export function tagDroppedUrisWithColor(uris: readonly string[], color: TagColor) {
+  const origin = captureActionOrigin();
+  tagPathsWithColor(fileUrlsToPaths(uris), color, origin);
 }
 
 export type RecycleFallbackReason =

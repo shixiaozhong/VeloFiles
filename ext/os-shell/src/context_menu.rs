@@ -795,8 +795,15 @@ mod win {
         if sid == 0 {
             return;
         }
-        sta::post(move |_owner| {
+        sta::post_if_started(move |_owner| {
             drop(take_session(sid));
+        });
+    }
+
+    /// Releases all retained COM context menu sessions asynchronously on the STA thread (safe on quit).
+    pub fn release_all_shell_menus() {
+        sta::post_if_started(|_owner| {
+            SESSIONS.with(|v| v.borrow_mut().clear());
         });
     }
 
@@ -917,6 +924,9 @@ pub fn invoke_shell_menu_item(
 
 #[cfg(not(windows))]
 pub fn release_shell_menu(_session_id: f64) {}
+
+#[cfg(not(windows))]
+pub fn release_all_shell_menus() {}
 
 #[cfg(not(windows))]
 pub fn show_native_context_menu(

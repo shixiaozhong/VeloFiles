@@ -138,6 +138,20 @@ mod imp {
         }
     }
 
+    /// Posts a fire-and-forget job only if the STA shell thread has already been started.
+    pub fn post_if_started(f: impl FnOnce(HWND) + Send + 'static) {
+        let Some(t) = THREAD.get() else {
+            return;
+        };
+        t.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Box::new(f));
+        unsafe {
+            let _ = PostMessageW(HWND(t.hwnd as *mut _), WM_RUN, WPARAM(0), LPARAM(0));
+        }
+    }
+
     /// Runs `f` on the shell STA thread and waits up to `timeout` for its result.
     /// Re-entrant safe when already executing on the shell STA thread.
     pub fn call<R: Send + 'static>(

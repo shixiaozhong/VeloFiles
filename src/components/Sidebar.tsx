@@ -1,5 +1,5 @@
 import type { ViewRef } from "nsh";
-import { batch, cleanup, computed, effect, keymap, Overlay, Scroll, signal, View } from "nsh";
+import { batch, cleanup, computed, effect, keymap, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
@@ -7,19 +7,26 @@ import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
 import { localizedDriveLabel, localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import {
   activeDialog,
+  activePane,
   applyUpdateNow,
   availableUpdate,
+  cancelFileDrag,
   cloudDrives,
   currentPath,
   customFavorites,
   diskTreeEnabled,
   downloadAvailableUpdate,
   drives,
+  FAVORITES_DROP_SENTINEL,
   fileTagsEnabled,
+  finishFileDrag,
   HOME_VIEW_PATH,
+  hoveredDropTarget,
   importDroppedFiles,
+  isDraggingFolders,
   isDropTargetHovered,
   isFavorite,
+  isFileDragFromSidebar,
   isHomeView,
   isSettingsView,
   isTrashView,
@@ -43,18 +50,23 @@ import {
   setKeyboardZone,
   settingsOpen,
   showHidden,
+  startFileDrag,
   TAG_COLORS,
   tagCounts,
+  tagDroppedUrisWithColor,
+  TAGS_TAB_DROP_SENTINEL,
   tagViewPath,
   toggleFavorite,
   TRASH_VIEW_PATH,
   unregisterDropTarget,
+  updateFileDrag,
   updateProgressPercent,
   updateStatus,
   windowBackdrop,
   wslDistros,
   type FavoriteFolder,
   type ShortcutZone,
+  type TagColor,
 } from "../store";
 import { requestSettingsSection } from "./settings/settingsShared";
 import {
@@ -399,16 +411,19 @@ export function Sidebar() {
     const jobs: Promise<void>[] = [];
     if (gridZoneRef) {
       jobs.push(
-        gridZoneRef.measure().then((m) => {
-          measuredGridZone = m
-            ? {
-                x: m.pagePosition.x,
-                y: m.pagePosition.y,
-                w: m.bounds.size.width,
-                h: m.bounds.size.height,
-              }
-            : null;
-        }),
+        gridZoneRef
+          .measure()
+          .then((m) => {
+            measuredGridZone = m
+              ? {
+                  x: m.pagePosition.x,
+                  y: m.pagePosition.y,
+                  w: m.bounds.size.width,
+                  h: m.bounds.size.height,
+                }
+              : null;
+          })
+          .catch(() => {}),
       );
     } else {
       measuredGridZone = null;
@@ -416,16 +431,19 @@ export function Sidebar() {
 
     if (favZoneRef) {
       jobs.push(
-        favZoneRef.measure().then((m) => {
-          measuredFavZone = m
-            ? {
-                x: m.pagePosition.x,
-                y: m.pagePosition.y,
-                w: m.bounds.size.width,
-                h: m.bounds.size.height,
-              }
-            : null;
-        }),
+        favZoneRef
+          .measure()
+          .then((m) => {
+            measuredFavZone = m
+              ? {
+                  x: m.pagePosition.x,
+                  y: m.pagePosition.y,
+                  w: m.bounds.size.width,
+                  h: m.bounds.size.height,
+                }
+              : null;
+          })
+          .catch(() => {}),
       );
     } else {
       measuredFavZone = null;
@@ -435,19 +453,22 @@ export function Sidebar() {
       const r = itemRefs.get(refKey("grid", item.path));
       if (!r) return;
       jobs.push(
-        r.measure().then((m) => {
-          if (m) {
-            nextItems.push({
-              zone: "grid",
-              index,
-              path: item.path,
-              x: m.pagePosition.x,
-              y: m.pagePosition.y,
-              w: m.bounds.size.width,
-              h: m.bounds.size.height,
-            });
-          }
-        }),
+        r
+          .measure()
+          .then((m) => {
+            if (m) {
+              nextItems.push({
+                zone: "grid",
+                index,
+                path: item.path,
+                x: m.pagePosition.x,
+                y: m.pagePosition.y,
+                w: m.bounds.size.width,
+                h: m.bounds.size.height,
+              });
+            }
+          })
+          .catch(() => {}),
       );
     });
 
@@ -455,19 +476,22 @@ export function Sidebar() {
       const r = itemRefs.get(refKey("favorites", item.path));
       if (!r) return;
       jobs.push(
-        r.measure().then((m) => {
-          if (m) {
-            nextItems.push({
-              zone: "favorites",
-              index,
-              path: item.path,
-              x: m.pagePosition.x,
-              y: m.pagePosition.y,
-              w: m.bounds.size.width,
-              h: m.bounds.size.height,
-            });
-          }
-        }),
+        r
+          .measure()
+          .then((m) => {
+            if (m) {
+              nextItems.push({
+                zone: "favorites",
+                index,
+                path: item.path,
+                x: m.pagePosition.x,
+                y: m.pagePosition.y,
+                w: m.bounds.size.width,
+                h: m.bounds.size.height,
+              });
+            }
+          })
+          .catch(() => {}),
       );
     });
 
@@ -490,38 +514,74 @@ export function Sidebar() {
     return null;
   };
 
-  const startDrag = (zone: ShortcutZone, item: FavoriteFolder, pageX: number, pageY: number) => {
+  const startDrag = (
+    zone: ShortcutZone,
+    item: FavoriteFolder,
+    pageX: number,
+    pageY: number,
+    copyMode = false,
+  ) => {
     if (!favoritesOpen()) favoritesOpen.set(true);
     dragState.set({ zone, item, x: pageX, y: pageY });
     dropTarget.set(null);
+    startFileDrag(
+      [item.path],
+      localizedQuickAccessLabel(item.id, item.label),
+      activePane(),
+      pageX,
+      pageY,
+      copyMode,
+      [item.path],
+      { fromSidebarShortcut: true },
+    );
     // Defer one tick so empty drop zones mount before measuring
     setTimeout(() => {
       void captureMeasurements();
     }, 0);
   };
 
-  const updateDrag = (pageX: number, pageY: number) => {
+  const updateDrag = (pageX: number, pageY: number, copyMode = false) => {
     const cur = dragState();
     if (!cur) return;
     dragState.set({ ...cur, x: pageX, y: pageY });
-    dropTarget.set(computeDropTarget(pageX, pageY));
+    updateFileDrag(pageX, pageY, copyMode);
+    const hoveredKind = hoveredDropTarget()?.kind;
+    if (hoveredKind === "tag" || hoveredKind === "tags-tab") {
+      dropTarget.set(null);
+    } else {
+      dropTarget.set(computeDropTarget(pageX, pageY));
+    }
   };
 
   const finishDrag = () => {
     const cur = dragState();
-    const target = dropTarget();
+    const sidebarTarget = dropTarget();
+    const globalTarget = hoveredDropTarget();
     dragState.set(null);
     dropTarget.set(null);
     measuredItems = [];
-    if (cur && target) {
-      moveSidebarShortcut(cur.zone, cur.item.path, target.zone, target.index);
+    if (
+      globalTarget &&
+      globalTarget.kind !== "favorites" &&
+      globalTarget.kind !== "sidebar" &&
+      globalTarget.kind !== "tags-tab"
+    ) {
+      finishFileDrag();
+      return;
     }
+    if (cur && sidebarTarget) {
+      cancelFileDrag();
+      moveSidebarShortcut(cur.zone, cur.item.path, sidebarTarget.zone, sidebarTarget.index);
+      return;
+    }
+    finishFileDrag();
   };
 
   const cancelDrag = () => {
     dragState.set(null);
     dropTarget.set(null);
     measuredItems = [];
+    cancelFileDrag();
   };
 
   const isDraggingItem = (zone: ShortcutZone, path: string) => {
@@ -626,7 +686,15 @@ export function Sidebar() {
 
   const extDropFolder = signal<string | null>(null);
   const extDropFavorites = signal(false);
+  const extDropTag = signal<TagColor | null>(null);
   const extDragOverSidebar = signal(false);
+
+  const FAVORITES_DROP_ID = "sidebar:favorites";
+  const FAV_TAB_DROP_ID = "sidebar:fav-tab";
+  const TAGS_TAB_DROP_ID = "sidebar:tags-tab";
+  const draggingFolders = () => !isFileDragFromSidebar() && isDraggingFolders();
+  const internalFavDropHovered = () =>
+    isDropTargetHovered(FAVORITES_DROP_ID) || isDropTargetHovered(FAV_TAB_DROP_ID);
 
   const showGridZone = () => quickGridItems().length > 0 || dragState()?.zone === "favorites";
   const activeFavTab = () => (fileTagsEnabled() ? favTab() : "favorites");
@@ -639,7 +707,68 @@ export function Sidebar() {
     fileTagsEnabled() ||
     dragState()?.zone === "grid" ||
     extDropFavorites() ||
-    extDragOverSidebar();
+    extDragOverSidebar() ||
+    draggingFolders();
+
+  effect(() => {
+    if (!showFavZone() || activeFavTab() !== "favorites") {
+      unregisterDropTarget(FAVORITES_DROP_ID);
+    } else if (favZoneRef) {
+      registerDropTarget({
+        id: FAVORITES_DROP_ID,
+        kind: "favorites",
+        priority: 15,
+        ref: favZoneRef,
+        getDestPath: () => FAVORITES_DROP_SENTINEL,
+        getLabel: () => t("common.favorites"),
+      });
+    }
+  });
+
+  effect(() => {
+    if (!showFavZone() || !fileTagsEnabled()) {
+      unregisterDropTarget(FAV_TAB_DROP_ID);
+      unregisterDropTarget(TAGS_TAB_DROP_ID);
+    }
+  });
+
+  let tabSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearTabSwitchTimer = () => {
+    if (tabSwitchTimer !== null) {
+      clearTimeout(tabSwitchTimer);
+      tabSwitchTimer = null;
+    }
+  };
+
+  effect(() => {
+    const overFavTab = isDropTargetHovered(FAV_TAB_DROP_ID);
+    const overTagsTab = isDropTargetHovered(TAGS_TAB_DROP_ID);
+    clearTabSwitchTimer();
+    if (overFavTab && (favTab() !== "favorites" || !favoritesOpen())) {
+      tabSwitchTimer = setTimeout(() => {
+        tabSwitchTimer = null;
+        if (isDropTargetHovered(FAV_TAB_DROP_ID)) {
+          favTab.set("favorites");
+          favoritesOpen.set(true);
+        }
+      }, 320);
+    } else if (overTagsTab && (favTab() !== "tags" || !favoritesOpen())) {
+      tabSwitchTimer = setTimeout(() => {
+        tabSwitchTimer = null;
+        if (isDropTargetHovered(TAGS_TAB_DROP_ID)) {
+          favTab.set("tags");
+          favoritesOpen.set(true);
+        }
+      }, 320);
+    }
+  });
+
+  cleanup(() => {
+    clearTabSwitchTimer();
+    unregisterDropTarget(FAVORITES_DROP_ID);
+    unregisterDropTarget(FAV_TAB_DROP_ID);
+    unregisterDropTarget(TAGS_TAB_DROP_ID);
+  });
 
   const sidebarOverlaysIdle = () =>
     !activeDialog() &&
@@ -740,10 +869,18 @@ export function Sidebar() {
                             ref={(r) => setItemRef("grid", cell().item.path, r)}
                             onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 8}
                             onResponderGrant={(e) => {
-                              startDrag("grid", cell().item, e.pageX, e.pageY);
+                              startDrag(
+                                "grid",
+                                cell().item,
+                                e.pageX,
+                                e.pageY,
+                                Boolean(e.modifiers?.control),
+                              );
                               return true;
                             }}
-                            onResponderMove={(e) => updateDrag(e.pageX, e.pageY)}
+                            onResponderMove={(e) =>
+                              updateDrag(e.pageX, e.pageY, Boolean(e.modifiers?.control))
+                            }
                             onResponderRelease={finishDrag}
                             onResponderTerminate={cancelDrag}
                             onFileDragEnter={() => extDropFolder.set(cell().item.path)}
@@ -831,20 +968,33 @@ export function Sidebar() {
         {/* Draggable Favorites / Tags Tabbed Section */}
         <If when={showFavZone()}>
           <View
-            ref={(r) => (favZoneRef = r)}
+            testID="sidebar-favorites-drop"
+            ref={(r) => {
+              favZoneRef = r;
+              if (activeFavTab() === "favorites") {
+                registerDropTarget({
+                  id: FAVORITES_DROP_ID,
+                  kind: "favorites",
+                  priority: 15,
+                  ref: r,
+                  getDestPath: () => FAVORITES_DROP_SENTINEL,
+                  getLabel: () => t("common.favorites"),
+                });
+              }
+            }}
             onFileDragEnter={() => {
-              extDropFavorites.set(true);
-              if (favTab() === "tags") favTab.set("favorites");
+              if (activeFavTab() === "favorites") extDropFavorites.set(true);
             }}
             onFileDragLeave={() => extDropFavorites.set(false)}
             onFileDrop={(e) => {
               extDropFavorites.set(false);
-              favTab.set("favorites");
-              void pinDroppedFolders(e.uris);
+              if (activeFavTab() === "favorites") {
+                void pinDroppedFolders(e.uris);
+              }
             }}
             class={`gap-0.5 rounded-lg p-0.5 ${
-              dropTarget()?.zone === "favorites" || extDropFavorites()
-                ? "border border-dashed border-primary/60 bg-accent/35"
+              dropTarget()?.zone === "favorites" || extDropFavorites() || internalFavDropHovered()
+                ? "border border-dashed border-primary/70 bg-accent/45"
                 : ""
             }`}
           >
@@ -873,57 +1023,100 @@ export function Sidebar() {
                   />
                 </BaseButton>
                 <View class="flex-1 flex-row items-center gap-0.5 rounded-(--radius) bg-muted/50 p-0.5">
-                  <BaseButton
-                    selected={activeFavTab() === "favorites"}
-                    accessibilityLabel={t("sidebar.favoritesTab")}
-                    onPress={() => {
+                  <View
+                    ref={(r) =>
+                      registerDropTarget({
+                        id: FAV_TAB_DROP_ID,
+                        kind: "favorites",
+                        priority: 23,
+                        ref: r,
+                        getDestPath: () => FAVORITES_DROP_SENTINEL,
+                        getLabel: () => t("common.favorites"),
+                      })
+                    }
+                    onFileDragEnter={() => {
                       favTab.set("favorites");
                       favoritesOpen.set(true);
+                      extDropFavorites.set(true);
                     }}
-                    class={`h-5 flex-1 items-center justify-center rounded-sm px-1.5 focus-visible:outline-none ${
-                      activeFavTab() === "favorites"
-                        ? "bg-card shadow-2xs"
-                        : "hover:bg-sidebar-accent"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    class="flex-1"
                   >
-                    <Text
-                      class={`text-xs ${
-                        activeFavTab() === "favorites"
-                          ? "font-semibold text-foreground"
-                          : "font-medium text-muted-foreground"
-                      }`}
+                    <BaseButton
+                      testID="sidebar-favorites-tab-btn"
+                      selected={activeFavTab() === "favorites"}
+                      accessibilityLabel={t("sidebar.favoritesTab")}
+                      onPress={() => {
+                        favTab.set("favorites");
+                        favoritesOpen.set(true);
+                      }}
+                      class={`h-5 w-full items-center justify-center rounded-sm px-1.5 focus-visible:outline-none ${
+                        isDropTargetHovered(FAV_TAB_DROP_ID)
+                          ? "bg-primary/20"
+                          : activeFavTab() === "favorites"
+                            ? "bg-card shadow-2xs"
+                            : "hover:bg-sidebar-accent"
+                      } ${MOTION_CLASSES.hoverWash}`}
                     >
-                      {t("common.favorites")}
-                    </Text>
-                  </BaseButton>
-                  <BaseButton
-                    selected={activeFavTab() === "tags"}
-                    accessibilityLabel={t("sidebar.tagsTab")}
-                    onPress={() => {
+                      <Text
+                        class={`text-xs ${
+                          activeFavTab() === "favorites"
+                            ? "font-semibold text-foreground"
+                            : "font-medium text-muted-foreground"
+                        }`}
+                      >
+                        {t("common.favorites")}
+                      </Text>
+                    </BaseButton>
+                  </View>
+                  <View
+                    ref={(r) =>
+                      registerDropTarget({
+                        id: TAGS_TAB_DROP_ID,
+                        kind: "tags-tab",
+                        priority: 23,
+                        ref: r,
+                        getDestPath: () => TAGS_TAB_DROP_SENTINEL,
+                        getLabel: () => t("common.tags"),
+                      })
+                    }
+                    onFileDragEnter={() => {
                       favTab.set("tags");
                       favoritesOpen.set(true);
                     }}
-                    class={`h-5 flex-1 flex-row items-center justify-center gap-1 rounded-sm px-1.5 focus-visible:outline-none ${
-                      activeFavTab() === "tags"
-                        ? "bg-card shadow-2xs"
-                        : "hover:bg-sidebar-accent"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    class="flex-1"
                   >
-                    <Text
-                      class={`text-xs ${
-                        activeFavTab() === "tags"
-                          ? "font-semibold text-foreground"
-                          : "font-medium text-muted-foreground"
-                      }`}
+                    <BaseButton
+                      testID="sidebar-tags-tab-btn"
+                      selected={activeFavTab() === "tags"}
+                      accessibilityLabel={t("sidebar.tagsTab")}
+                      onPress={() => {
+                        favTab.set("tags");
+                        favoritesOpen.set(true);
+                      }}
+                      class={`h-5 w-full flex-row items-center justify-center gap-1 rounded-sm px-1.5 focus-visible:outline-none ${
+                        isDropTargetHovered(TAGS_TAB_DROP_ID)
+                          ? "bg-primary/20"
+                          : activeFavTab() === "tags"
+                            ? "bg-card shadow-2xs"
+                            : "hover:bg-sidebar-accent"
+                      } ${MOTION_CLASSES.hoverWash}`}
                     >
-                      {t("common.tags")}
-                    </Text>
-                    <If when={totalTaggedCount() > 0}>
-                      <Text class="text-[10px] text-muted-foreground tabular-nums">
-                        {totalTaggedCount()}
+                      <Text
+                        class={`text-xs ${
+                          activeFavTab() === "tags"
+                            ? "font-semibold text-foreground"
+                            : "font-medium text-muted-foreground"
+                        }`}
+                      >
+                        {t("common.tags")}
                       </Text>
-                    </If>
-                  </BaseButton>
+                      <If when={totalTaggedCount() > 0}>
+                        <Text class="text-[10px] text-muted-foreground tabular-nums">
+                          {totalTaggedCount()}
+                        </Text>
+                      </If>
+                    </BaseButton>
+                  </View>
                 </View>
               </View>
             </If>
@@ -935,14 +1128,21 @@ export function Sidebar() {
                     when={customFavorites().length > 0}
                     else={
                       <If
-                        when={dragState() !== null || extDropFavorites()}
+                        when={dragState() !== null || extDropFavorites() || draggingFolders()}
                         else={
                           <View class="h-7 flex-row items-center px-2">
                             <Text class="text-xs text-muted-foreground">{t("sidebar.noPinnedFolders")}</Text>
                           </View>
                         }
                       >
-                        <View class="h-9 items-center justify-center rounded-(--radius) border border-dashed border-primary/50 mt-0.5">
+                        <View
+                          testID="sidebar-favorites-drop-hint"
+                          class={`h-9 items-center justify-center rounded-(--radius) border border-dashed mt-0.5 ${
+                            internalFavDropHovered() || extDropFavorites()
+                              ? "border-primary bg-primary/10"
+                              : "border-primary/50"
+                          }`}
+                        >
                           <Text class="text-xs text-muted-foreground">{t("sidebar.dropForFavorites")}</Text>
                         </View>
                       </If>
@@ -966,10 +1166,18 @@ export function Sidebar() {
                           ref={(r) => setItemRef("favorites", entry().item.path, r)}
                           onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 8}
                           onResponderGrant={(e) => {
-                            startDrag("favorites", entry().item, e.pageX, e.pageY);
+                            startDrag(
+                              "favorites",
+                              entry().item,
+                              e.pageX,
+                              e.pageY,
+                              Boolean(e.modifiers?.control),
+                            );
                             return true;
                           }}
-                          onResponderMove={(e) => updateDrag(e.pageX, e.pageY)}
+                          onResponderMove={(e) =>
+                            updateDrag(e.pageX, e.pageY, Boolean(e.modifiers?.control))
+                          }
                           onResponderRelease={finishDrag}
                           onResponderTerminate={cancelDrag}
                           onFileDragEnter={() => extDropFolder.set(entry().item.path)}
@@ -1054,6 +1262,19 @@ export function Sidebar() {
                       );
                     }}
                   </Each>
+                  <If when={draggingFolders() || extDropFavorites()}>
+                    <View
+                      testID="sidebar-favorites-drop-hint"
+                      class={`mt-1 h-7 flex-row items-center justify-center gap-1 rounded-(--radius) border border-dashed px-2 ${
+                        internalFavDropHovered() || extDropFavorites()
+                          ? "border-primary bg-primary/10"
+                          : "border-primary/45 bg-accent/20"
+                      }`}
+                    >
+                      <Icon name="pin" size={11} tone="primary" />
+                      <Text class="truncate text-xs text-primary">{t("sidebar.dropForFavorites")}</Text>
+                    </View>
+                  </If>
                 </View>
               </If>
                 }
@@ -1064,30 +1285,59 @@ export function Sidebar() {
                       const viewPath = () => tagViewPath(tag().id);
                       const active = () => currentPath() === viewPath();
                       const count = () => tagCounts()[tag().id];
+                      const tagDropId = `sidebar:tag:${tag().id}`;
+                      cleanup(() => unregisterDropTarget(tagDropId));
+                      const tagHovered = () =>
+                        isDropTargetHovered(tagDropId) || extDropTag() === tag().id;
                       return (
-                        <BaseButton
-                          selected={active()}
-                          accessibilityLabel={t("sidebar.tagItem", { label: localizedTagLabel(tag().id) })}
-                          onPress={() => navigate(viewPath())}
-                          class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                            active()
-                              ? "bg-accent"
-                              : "hover:bg-sidebar-accent active:bg-accent"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                        <View
+                          testID={`sidebar-tag-${tag().id}`}
+                          ref={(r) =>
+                            registerDropTarget({
+                              id: tagDropId,
+                              kind: "tag",
+                              priority: 22,
+                              ref: r,
+                              getDestPath: () => tag().id,
+                              getLabel: () => localizedTagLabel(tag().id),
+                            })
+                          }
+                          onFileDragEnter={() => extDropTag.set(tag().id)}
+                          onFileDragLeave={() => {
+                            if (extDropTag() === tag().id) extDropTag.set(null);
+                          }}
+                          onFileDrop={(e) => {
+                            extDropTag.set(null);
+                            tagDroppedUrisWithColor(e.uris, tag().id);
+                          }}
+                          class={`rounded-(--radius) ${
+                            tagHovered() ? "border border-primary bg-primary/15" : ""
+                          }`}
                         >
-                          <View
-                            style={{ backgroundColor: tag().hex }}
-                            class="size-2.5 shrink-0 rounded-full"
-                          />
-                          <Text class="flex-1 truncate text-xs text-sidebar-foreground">
-                            {localizedTagLabel(tag().id)}
-                          </Text>
-                          <If when={count() > 0}>
-                            <Text class="text-xs text-muted-foreground tabular-nums">
-                              {count()}
+                          <BaseButton
+                            selected={active()}
+                            accessibilityLabel={t("sidebar.tagItem", { label: localizedTagLabel(tag().id) })}
+                            onPress={() => navigate(viewPath())}
+                            class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
+                              active()
+                                ? "bg-accent"
+                                : "hover:bg-sidebar-accent active:bg-accent"
+                            } ${MOTION_CLASSES.hoverWash}`}
+                          >
+                            <View
+                              style={{ backgroundColor: tag().hex }}
+                              class="size-2.5 shrink-0 rounded-full"
+                            />
+                            <Text class="flex-1 truncate text-xs text-sidebar-foreground">
+                              {localizedTagLabel(tag().id)}
                             </Text>
-                          </If>
-                        </BaseButton>
+                            <If when={count() > 0}>
+                              <Text class="text-xs text-muted-foreground tabular-nums">
+                                {count()}
+                              </Text>
+                            </If>
+                          </BaseButton>
+                        </View>
                       );
                     }}
                   </Each>
@@ -1552,27 +1802,7 @@ export function Sidebar() {
         </View>
       </Scroll>
 
-      {/* Floating drag preview ghost */}
-      <If when={dragState()}>
-        {(drag) => (
-          <Overlay
-            anchor={{ x: drag().x + 12, y: drag().y + 12 }}
-            placement="bottom"
-            align="start"
-          >
-            <View class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg">
-              <Icon
-                name={quickAccessIcon(drag().item.id ?? "folder")}
-                size={14}
-                tone={quickTone(drag().item.id)}
-              />
-              <Text class="text-xs font-medium text-popover-foreground">
-                {localizedQuickAccessLabel(drag().item.id, drag().item.label)}
-              </Text>
-            </View>
-          </Overlay>
-        )}
-      </If>
+      {/* Drag preview is rendered by the unified FileDragGhost overlay */}
 
       {/* Bottom Settings Footer with unobtrusive update action on the right */}
       <View class="flex-row items-center gap-1 border-t border-sidebar-border p-1.5">

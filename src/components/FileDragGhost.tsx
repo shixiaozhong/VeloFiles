@@ -26,14 +26,23 @@ export function FileDragGhost() {
             const target = hoveredDropTarget();
             if (!target) return null;
             if (target.kind === "shelf") return t("dragGhost.addToShelf");
+            if (target.kind === "favorites") return t("dragGhost.pinToFavorites");
+            if (target.kind === "tab-bar") return t("dragGhost.openInNewTab");
+            if (target.kind === "tag") return t("dragGhost.addTag", { label: target.label });
+            if (target.kind === "tags-tab") return t("dragGhost.dropOnTag");
             if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
             return drag().mode === "copy"
               ? t("dragGhost.copyTo", { label: target.label })
               : t("dragGhost.moveTo", { label: target.label });
           };
           const dragIcon = () => {
-            if (hoveredDropTarget()?.kind === "shelf") return "inbox";
+            const kind = hoveredDropTarget()?.kind;
+            if (kind === "shelf") return "inbox";
+            if (kind === "favorites") return "pin";
+            if (kind === "tab-bar") return "plus";
+            if (kind === "tag" || kind === "tags-tab") return "tag";
             if (fromArchive()) return "folder-plus";
+            if (drag().fromSidebarShortcut && !kind) return "folder";
             return drag().mode === "copy" ? "copy" : "file";
           };
 

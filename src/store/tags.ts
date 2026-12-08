@@ -90,6 +90,31 @@ export function hasTag(path: string, color: TagColor): boolean {
   return tagsForPath(path).includes(color);
 }
 
+/** Adds `color` to every path in `paths` that does not already have it; returns newly tagged count. */
+export function addTagToPaths(paths: readonly string[], color: TagColor): number {
+  if (paths.length === 0) return 0;
+  const cur = _tagMap();
+  const next: Record<string, TagEntryRecord> = { ...cur };
+  let added = 0;
+
+  for (const rawPath of paths) {
+    const key = normalizeTagKey(rawPath);
+    if (!key) continue;
+    const existing = next[key]?.tags ?? [];
+    if (existing.includes(color)) continue;
+    next[key] = { path: rawPath, tags: [...existing, color] };
+    added += 1;
+  }
+
+  if (added === 0) return 0;
+  batch(() => {
+    _tagMap.set(next);
+    _tagsVersion.update((v) => v + 1);
+  });
+  persistTags(next);
+  return added;
+}
+
 /** Toggles `color` across `paths`: removes it if every path already has it, otherwise adds it to all. */
 export function toggleTagOnPaths(paths: readonly string[], color: TagColor) {
   if (paths.length === 0) return;

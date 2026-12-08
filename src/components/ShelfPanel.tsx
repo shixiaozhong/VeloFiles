@@ -170,6 +170,7 @@ export function ShelfPanel() {
                           e.pageX,
                           e.pageY,
                           false,
+                          item().entry.isDir ? [item().entry.path] : [],
                         );
                         return true;
                       }}

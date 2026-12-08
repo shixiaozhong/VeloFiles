@@ -137,6 +137,8 @@ export const pathSegments = () => currentTabsStore().pathSegments();
 
 export const paneGlobalSearchMeta = (pane: PaneId) => currentTabsStore().paneGlobalSearchMeta(pane);
 export const paneListingState = (pane: PaneId) => currentTabsStore().paneListingState(pane);
+export const paneListingLoading = (pane: PaneId) => currentTabsStore().paneListingLoading(pane);
+export const paneListingPath = (pane: PaneId) => currentTabsStore().paneListingPath(pane);
 export const paneListingError = (pane: PaneId) => currentTabsStore().paneListingError(pane);
 
 export const paneViewMode = (pane: PaneId) => currentTabsStore().paneViewMode(pane);
