@@ -14,6 +14,9 @@ const FOLDER_SIZE_POLL_MS = 50;
 const sizeCache = new Map<string, CachedFolderSize>();
 const _folderSizesVersion = signal(0);
 const _calculatingPaths = signal<Record<string, boolean>>({});
+// Non-reactive ref-counted mirror so effects calling `calculateFolderSizes` never subscribe
+// to `_calculatingPaths` (which would otherwise form a reactive read/write feedback loop).
+const calculatingKeyCounts = new Map<string, number>();
 
 interface ActiveChannelJob {
   jobId: number;
@@ -42,11 +45,28 @@ function setCacheEntry(key: string, entry: CachedFolderSize) {
 
 function updateCalculatingKeys(keys: string[], active: boolean) {
   if (keys.length === 0) return;
+  let signalChanged = false;
+  for (const k of keys) {
+    const prevCount = calculatingKeyCounts.get(k) ?? 0;
+    if (active) {
+      calculatingKeyCounts.set(k, prevCount + 1);
+      if (prevCount === 0) signalChanged = true;
+    } else if (prevCount <= 1) {
+      if (prevCount === 1) {
+        calculatingKeyCounts.delete(k);
+        signalChanged = true;
+      }
+    } else {
+      calculatingKeyCounts.set(k, prevCount - 1);
+    }
+  }
+  if (!signalChanged) return;
   _calculatingPaths.update((prev) => {
     const next = { ...prev };
     let changed = false;
     for (const k of keys) {
-      if (active) {
+      const nowActive = (calculatingKeyCounts.get(k) ?? 0) > 0;
+      if (nowActive) {
         if (!next[k]) {
           next[k] = true;
           changed = true;
@@ -68,7 +88,11 @@ function stopChannel(channel: string) {
     clearInterval(existing.timer);
   }
   FileSystem.releaseFolderSizeJob(existing.jobId);
-  updateCalculatingKeys(existing.pendingKeys, false);
+  if (existing.pendingKeys.length > 0) {
+    const remaining = existing.pendingKeys;
+    existing.pendingKeys = [];
+    updateCalculatingKeys(remaining, false);
+  }
 }
 
 /** Reactive signal incremented whenever cached folder sizes update or clear. */
@@ -125,6 +149,7 @@ export function cleanupFolderSizeJobs() {
   for (const ch of Array.from(activeChannels.keys())) {
     stopChannel(ch);
   }
+  calculatingKeyCounts.clear();
   _calculatingPaths.set({});
   FileSystem.cancelAllFolderSizeJobs();
 }
@@ -143,8 +168,8 @@ export function calculateFolderSizes(
   }
 
   const seenKeys = new Set<string>();
-  const queuedDirs: FileEntry[] = [];
-  const modifiedByKey = new Map<string, number>();
+  const uncachedDirs: FileEntry[] = [];
+  let hasUnscheduledDir = false;
 
   for (const entry of dirs) {
     const key = normalizeKey(entry.path);
@@ -155,9 +180,29 @@ export function calculateFolderSizes(
       if (cached && cached.modifiedMs === entry.modifiedMs) {
         continue;
       }
-      if (_calculatingPaths()[key]) {
-        continue;
+      if (!calculatingKeyCounts.has(key)) {
+        hasUnscheduledDir = true;
       }
+    } else {
+      hasUnscheduledDir = true;
+    }
+    uncachedDirs.push(entry);
+  }
+
+  if (!hasUnscheduledDir || uncachedDirs.length === 0) {
+    return;
+  }
+
+  // Stop any previous job on this channel first, then re-filter against other channels' active keys
+  // so restarting this channel never drops its own still-pending folders or collides with another pane.
+  stopChannel(channel);
+
+  const queuedDirs: FileEntry[] = [];
+  const modifiedByKey = new Map<string, number>();
+  for (const entry of uncachedDirs) {
+    const key = normalizeKey(entry.path);
+    if (!force && calculatingKeyCounts.has(key)) {
+      continue;
     }
     queuedDirs.push(entry);
     modifiedByKey.set(key, entry.modifiedMs);
@@ -166,8 +211,6 @@ export function calculateFolderSizes(
   if (queuedDirs.length === 0) {
     return;
   }
-
-  stopChannel(channel);
 
   const pendingKeys = queuedDirs.map((e) => normalizeKey(e.path));
   updateCalculatingKeys(pendingKeys, true);
@@ -202,7 +245,11 @@ export function calculateFolderSizes(
         });
         doneKeys.push(key);
       }
-      updateCalculatingKeys(doneKeys, false);
+      if (doneKeys.length > 0) {
+        const doneSet = new Set(doneKeys);
+        record.pendingKeys = record.pendingKeys.filter((k) => !doneSet.has(k));
+        updateCalculatingKeys(doneKeys, false);
+      }
       _folderSizesVersion.update((n) => n + 1);
     }
 
