@@ -102,13 +102,57 @@ function stopChannel(channel: string) {
   Git.releaseJob(existing.jobId);
 }
 
-/** Ensures the host Git CLI environment has been probed (applying any saved custom path). */
+let envProbed = false;
+let envProbeGen = 0;
+
+function applyProbedEnvironment(env: GitEnvironment, clearCaches: boolean) {
+  envProbed = true;
+  batch(() => {
+    _gitEnv.set(env);
+    if (clearCaches) {
+      entryStatusCache.clear();
+      dirSummaryCache.clear();
+      _gitStatusVersion.update((n) => n + 1);
+    }
+    if (env.available) {
+      _gitRefreshSeq.update((n) => n + 1);
+    }
+  });
+}
+
+function runAsyncEnvProbe(savedPath: string, force: boolean, clearCaches: boolean): Promise<GitEnvironment> {
+  const gen = ++envProbeGen;
+  const promise = Promise.resolve(
+    savedPath
+      ? Git.setExecutablePathAsync(savedPath)
+      : Git.probeEnvironmentAsync(force),
+  );
+  return promise
+    .then((env) => {
+      if (gen === envProbeGen) {
+        applyProbedEnvironment(env, clearCaches);
+      }
+      return env;
+    })
+    .catch((err) => {
+      const fallback: GitEnvironment = {
+        available: false,
+        version: "",
+        executablePath: savedPath,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      if (gen === envProbeGen) {
+        applyProbedEnvironment(fallback, clearCaches);
+      }
+      return fallback;
+    });
+}
+
+/** Ensures the host Git CLI environment probe has been kicked off off the UI thread. */
 export function ensureGitEnvironmentProbed(): GitEnvironment {
   if (!envInitialized) {
     envInitialized = true;
-    const saved = gitExecutablePath();
-    const env = saved ? Git.setExecutablePath(saved) : Git.probeEnvironment(false);
-    _gitEnv.set(env);
+    void runAsyncEnvProbe(gitExecutablePath(), false, false);
   }
   return _gitEnv();
 }
@@ -118,8 +162,7 @@ void prefsHydrated.then(() => {
   const saved = gitExecutablePath();
   if (saved) {
     envInitialized = true;
-    _gitEnv.set(Git.setExecutablePath(saved));
-    _gitRefreshSeq.update((n) => n + 1);
+    void runAsyncEnvProbe(saved, false, true);
   } else if (!envInitialized) {
     ensureGitEnvironmentProbed();
   }
@@ -133,37 +176,18 @@ export const gitEnvironment = () => {
   return _gitEnv();
 };
 
-/** Re-probes the host Git CLI environment and refreshes visible directories if available. */
-export function refreshGitEnvironment(): GitEnvironment {
+/** Re-probes the host Git CLI environment asynchronously and refreshes visible directories if available. */
+export function refreshGitEnvironment(): Promise<GitEnvironment> {
   envInitialized = true;
-  const saved = gitExecutablePath();
-  const env = saved ? Git.setExecutablePath(saved) : Git.probeEnvironment(true);
-  batch(() => {
-    _gitEnv.set(env);
-    if (env.available) {
-      entryStatusCache.clear();
-      dirSummaryCache.clear();
-      _gitStatusVersion.update((n) => n + 1);
-      _gitRefreshSeq.update((n) => n + 1);
-    }
-  });
-  return env;
+  return runAsyncEnvProbe(gitExecutablePath(), true, true);
 }
 
-/** Saves a custom `git` executable path (empty string restores auto-detection) and re-probes. */
-export function applyGitExecutablePath(path: string): GitEnvironment {
+/** Saves a custom `git` executable path (empty string restores auto-detection) and re-probes asynchronously. */
+export function applyGitExecutablePath(path: string): Promise<GitEnvironment> {
   const trimmed = path.trim();
   setGitExecutablePathPref(trimmed);
   envInitialized = true;
-  const env = Git.setExecutablePath(trimmed);
-  batch(() => {
-    _gitEnv.set(env);
-    entryStatusCache.clear();
-    dirSummaryCache.clear();
-    _gitStatusVersion.update((n) => n + 1);
-    _gitRefreshSeq.update((n) => n + 1);
-  });
-  return env;
+  return runAsyncEnvProbe(trimmed, true, true);
 }
 
 /** Reactive signal incremented whenever Git status data updates. */
@@ -208,38 +232,15 @@ export function discoveredChildReposFor(dirPath: string): string[] {
   return dirChildReposCache.get(key) ?? [];
 }
 
-/** Invalidates JS caches for repository roots reported dirty by the live Rust watcher and triggers rescan. */
+/** Triggers a stale-while-revalidate rescan for repositories reported dirty by the live Rust watcher. */
 export function handleWatchedReposDirty(repoRoots: string[]) {
   if (repoRoots.length === 0) return;
   const dirtyKeys = repoRoots.map(normalizeKey).filter(Boolean);
   if (dirtyKeys.length === 0) return;
 
-  const overlapsDirty = (k: string) =>
-    dirtyKeys.some((dk) => {
-      const prefix = dk.endsWith("\\") ? dk : `${dk}\\`;
-      return k === dk || k.startsWith(prefix) || dk.startsWith(`${k}\\`);
-    });
-
-  let removed = false;
-  for (const key of Array.from(entryStatusCache.keys())) {
-    if (overlapsDirty(key)) {
-      entryStatusCache.delete(key);
-      removed = true;
-    }
-  }
-  for (const key of Array.from(dirSummaryCache.keys())) {
-    if (overlapsDirty(key)) {
-      dirSummaryCache.delete(key);
-      removed = true;
-    }
-  }
-
-  batch(() => {
-    if (removed) {
-      _gitStatusVersion.update((n) => n + 1);
-    }
-    _gitRefreshSeq.update((n) => n + 1);
-  });
+  // Keep existing `dirSummaryCache` and `entryStatusCache` entries until the rescan completes
+  // so live watchers are not torn down mid-scan and the StatusBar Git pill does not flicker.
+  _gitRefreshSeq.update((n) => n + 1);
 }
 
 /** Cancels any active Git status scan running on `channel`. */
@@ -247,28 +248,11 @@ export function cancelGitStatusChannel(channel: string) {
   stopChannel(channel);
 }
 
-/** Invalidates cached Git status overlapping `dirPath` (on directory refresh or file mutations). */
+/** Invalidates Rust cached Git status overlapping `dirPath` and triggers stale-while-revalidate rescan. */
 export function invalidateGitStatusForDir(dirPath: string) {
   const dirKey = normalizeKey(dirPath);
   if (!dirKey) return;
   Git.invalidatePath(dirPath);
-  const prefix = dirKey.endsWith("\\") ? dirKey : `${dirKey}\\`;
-  let removed = false;
-  for (const key of Array.from(entryStatusCache.keys())) {
-    if (key === dirKey || key.startsWith(prefix) || dirKey.startsWith(`${key}\\`)) {
-      entryStatusCache.delete(key);
-      removed = true;
-    }
-  }
-  for (const key of Array.from(dirSummaryCache.keys())) {
-    if (key === dirKey || key.startsWith(prefix) || dirKey.startsWith(`${key}\\`)) {
-      dirSummaryCache.delete(key);
-      removed = true;
-    }
-  }
-  if (removed) {
-    _gitStatusVersion.update((n) => n + 1);
-  }
   _gitRefreshSeq.update((n) => n + 1);
 }
 
@@ -319,7 +303,7 @@ export function requestGitStatusForDir(
 
   if (!gitStatusEnabled()) return;
   const env = ensureGitEnvironmentProbed();
-  if (!env.available) return;
+  if (!envProbed || !env.available) return;
   const trimmedDir = dirPath.trim();
   if (!trimmedDir) return;
 

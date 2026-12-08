@@ -88,6 +88,7 @@ Get-FileHash .\VeloFiles-v0.1.0-windows-x64-setup.exe -Algorithm SHA256
 | `Space` | 打开/关闭 Quick Look 快速预览（`←` / `→` 切换相邻文件） |
 | `Alt+Enter` | 打开文件属性弹窗（支持按需计算 SHA-256） |
 | `Alt+Shift+P` | 开启/关闭左右双栏分屏（`Tab` 切换活动面板） |
+| `Alt+Shift+S` | 开启/关闭跨目录 **文件暂存架** |
 | `Ctrl+N` | 新建独立窗口 |
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | 新建标签页 / 关闭标签页 / 恢复上次关闭的标签页 |
 | `Alt+←` / `Alt+→` / `Alt+↑`（`Backspace`） | 后退 / 前进 / 返回上级目录 |
@@ -105,7 +106,7 @@ Get-FileHash .\VeloFiles-v0.1.0-windows-x64-setup.exe -Algorithm SHA256
 
 ## 项目架构
 
-VeloFiles 采用 **NSH 混合模式（Mixed Mode）**：前端为响应式 TSX 界面层，后端由 **5 个独立 Rust `nshm` 原生扩展 Crate**（阻塞型文件/COM/压缩包任务均已卸载至后台线程池）以及可选的独立 Windows 索引服务二进制组成。
+VeloFiles 采用 **NSH 混合模式（Mixed Mode）**：前端为响应式 TSX 界面层，后端由 **6 个独立 Rust `nshm` 原生扩展 Crate**（阻塞型文件/COM/Git/压缩包任务均已卸载至后台线程池）以及可选的独立 Windows 索引服务二进制组成。
 
 ```mermaid
 flowchart LR
@@ -113,13 +114,15 @@ flowchart LR
   FS["ext/explorer-fs<br/>文件系统 · 传输队列 · 压缩包 · 目录监听"]
   PV["ext/file-preview<br/>3D 模型 · PDF · 3MF · 文本/表格/MD"]
   DT["ext/disk-tree<br/>CSR Arena 扫描器 · 矩形树图聚合"]
-  OS["ext/os-shell<br/>磁盘 · 回收站 · STA COM 壳层"]
+  GT["ext/git<br/>Git 状态角标 · 实时仓库监听"]
+  OS["ext/os-shell<br/>磁盘 · 云盘/WSL · 回收站 · COM 壳层"]
   QS["ext/quick-search<br/>快速启动器 · 拼音匹配 · 全局热键"]
   SVC["VeloFilesIndexService.exe<br/>NTFS MFT/USN · ReFS 后台索引"]
 
   UI --> FS
   UI --> PV
   UI --> DT
+  UI --> GT
   UI --> OS
   UI --> QS
   QS <-->|"本机 Named Pipe"| SVC
@@ -149,12 +152,13 @@ src/
     └── ...                          TitleBar、Sidebar、AddressBar、CommandBar、DetailsPane、
                                      QuickLookModal、Model3dViewer、QuickLauncherModal、TrashView 等
 ext/
-├── explorer-fs/                     目录枚举、CRUD、异步传输、archive/{browse,compress,extract}、监听
+├── explorer-fs/                     目录枚举、CRUD、异步传输（暂停/恢复）、删除任务、archive/{browse,compress,extract}、监听
 ├── file-preview/                    STL/OBJ/GLB 解析与网格简化、PDF 渲染、压缩包/.3mf 预览
 ├── disk-tree/                       多线程 CSR Arena 扫描器、Treemap 聚合与空闲 LRU/TTL 清理
-├── os-shell/                        驱动器、回收站、Win32 图标、打开方式与快速访问 COM
+├── git/                             TortoiseGit 风格状态角标、祖先冒泡、多仓库扫描与防抖实时仓库监听
+├── os-shell/                        驱动器、云盘与 WSL 探测、回收站（超限防护与进度）、Win32 图标与快速访问 COM
 └── quick-search/                    应用/文件检索、拼音匹配、全局热键与 VeloFilesIndexService 二进制
-tests/                               按业务域拆分的 E2E 测试套件（fileOps、archivesAndPreview、viewsAndTabs、settingsAndLauncher）
+tests/                               按业务域拆分的 E2E 测试套件（fileOps、archivesAndPreview、viewsAndTabs、settingsAndLauncher、gitStatus、p1Productivity）
 scripts/package-windows.ps1          Windows 发版打包脚本（便携 ZIP、Inno Setup 安装包与 SHA256SUMS）
 ```
 
@@ -194,6 +198,8 @@ nsh run
 cargo test --manifest-path ext/disk-tree/Cargo.toml
 cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
+cargo test --manifest-path ext/git/Cargo.toml
+cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 
 # TSX 单元测试
@@ -205,6 +211,8 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
+nsh test tests/gitStatus.test.tsx
+nsh test tests/p1Productivity.test.tsx
 ```
 
 ### 发版打包

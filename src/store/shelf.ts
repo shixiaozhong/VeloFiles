@@ -4,8 +4,10 @@ import { FileSystem, type FileEntry, type TransferKind } from "explorer-fs";
 import { isArchiveView } from "../archivePath";
 import { folderTitleFromPath } from "../format";
 import { t } from "../i18n";
-import { captureActionOrigin, showNotice, transferEntries } from "./actions";
+import { captureActionOrigin, showNotice, type ActionOrigin } from "./actionsCore";
+import { transferEntries } from "./actionsTransfer";
 import { currentPath, isNonDirectoryPath, isVirtualView, selectedEntries } from "./tabs";
+import { currentWindowId } from "./windows";
 
 export const SHELF_DROP_SENTINEL = "__shelf__";
 
@@ -15,7 +17,7 @@ export interface ShelfItem {
 }
 
 const _shelfItems = signal<ShelfItem[]>([]);
-const _shelfOpen = signal(false);
+const _shelfOpenByWindow = signal<Record<string, boolean>>({});
 
 function normalizeShelfKey(path: string): string {
   const clean = path.replace(/[\\/]+$/, "");
@@ -38,33 +40,62 @@ export const shelfCount = computed(() => _shelfItems().length);
 export const shelfTotalBytes = computed(() =>
   _shelfItems().reduce((acc, item) => acc + (item.entry.isDir ? 0 : item.entry.size), 0),
 );
-export const shelfOpen = () => _shelfOpen();
+export const shelfOpen = (windowId?: string) =>
+  Boolean(_shelfOpenByWindow()[windowId ?? currentWindowId()]);
 
 export function isInShelf(path: string): boolean {
   const key = normalizeShelfKey(path);
   return _shelfItems().some((item) => normalizeShelfKey(item.entry.path) === key);
 }
 
-export function openShelf() {
-  if (!_shelfOpen()) {
+export function openShelf(windowId?: string) {
+  const winId = windowId ?? currentWindowId();
+  if (!_shelfOpenByWindow()[winId]) {
     animateShelfLayout();
-    _shelfOpen.set(true);
+    _shelfOpenByWindow.update((cur) => ({ ...cur, [winId]: true }));
   }
 }
 
-export function closeShelf() {
-  if (_shelfOpen()) {
+export function closeShelf(windowId?: string) {
+  const winId = windowId ?? currentWindowId();
+  if (_shelfOpenByWindow()[winId]) {
     animateShelfLayout();
-    _shelfOpen.set(false);
+    _shelfOpenByWindow.update((cur) => {
+      if (!cur[winId]) return cur;
+      const next = { ...cur };
+      delete next[winId];
+      return next;
+    });
   }
 }
 
-export function toggleShelf() {
+export function toggleShelf(windowId?: string) {
+  const winId = windowId ?? currentWindowId();
   animateShelfLayout();
-  _shelfOpen.update((v) => !v);
+  _shelfOpenByWindow.update((cur) => {
+    const next = { ...cur };
+    if (next[winId]) {
+      delete next[winId];
+    } else {
+      next[winId] = true;
+    }
+    return next;
+  });
 }
 
-export function addEntriesToShelf(entries: FileEntry[]): number {
+export function cleanupWindowShelf(windowId: string) {
+  _shelfOpenByWindow.update((cur) => {
+    if (!cur[windowId]) return cur;
+    const next = { ...cur };
+    delete next[windowId];
+    return next;
+  });
+}
+
+export function addEntriesToShelf(
+  entries: FileEntry[],
+  origin: ActionOrigin = captureActionOrigin(),
+): number {
   const valid = entries.filter((e) => isStageablePath(e.path));
   if (valid.length === 0) return 0;
 
@@ -81,39 +112,44 @@ export function addEntriesToShelf(entries: FileEntry[]): number {
   }
 
   if (additions.length === 0) {
-    openShelf();
-    showNotice(t("shelf.alreadyInShelf"));
+    openShelf(origin.windowId);
+    showNotice(t("shelf.alreadyInShelf"), false, origin.ui);
     return 0;
   }
 
-  if (!_shelfOpen()) {
+  if (!_shelfOpenByWindow()[origin.windowId]) {
     animateShelfLayout();
   }
   batch(() => {
     _shelfItems.update((cur) => [...cur, ...additions]);
-    _shelfOpen.set(true);
+    _shelfOpenByWindow.update((cur) => ({ ...cur, [origin.windowId]: true }));
   });
   showNotice(
     additions.length === 1
       ? t("shelf.addedOne", { name: additions[0].entry.name })
       : t("shelf.addedMany", { count: additions.length }),
+    false,
+    origin.ui,
   );
   return additions.length;
 }
 
 export function addSelectedToShelf(): number {
-  return addEntriesToShelf(selectedEntries());
+  return addEntriesToShelf(selectedEntries(), captureActionOrigin());
 }
 
-export async function addPathsToShelf(paths: string[]): Promise<number> {
+export async function addPathsToShelf(
+  paths: string[],
+  origin: ActionOrigin = captureActionOrigin(),
+): Promise<number> {
   const stageable = paths.filter(isStageablePath);
   if (stageable.length === 0) return 0;
 
   const existingKeys = new Set(_shelfItems().map((item) => normalizeShelfKey(item.entry.path)));
   const missing = stageable.filter((p) => !existingKeys.has(normalizeShelfKey(p)));
   if (missing.length === 0) {
-    openShelf();
-    showNotice(t("shelf.alreadyInShelf"));
+    openShelf(origin.windowId);
+    showNotice(t("shelf.alreadyInShelf"), false, origin.ui);
     return 0;
   }
 
@@ -143,7 +179,7 @@ export async function addPathsToShelf(paths: string[]): Promise<number> {
     };
   });
 
-  return addEntriesToShelf(resolved);
+  return addEntriesToShelf(resolved, origin);
 }
 
 export function removeFromShelf(path: string) {
@@ -175,7 +211,7 @@ export async function transferShelfToCurrentDir(kind: TransferKind): Promise<voi
     batch(() => {
       _shelfItems.set(remaining);
       if (remaining.length === 0) {
-        _shelfOpen.set(false);
+        _shelfOpenByWindow.set({});
       }
     });
   }

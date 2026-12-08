@@ -29,6 +29,7 @@ import { formatBytes } from "../format";
 import { localizedDiskCategoryLabel, t } from "../i18n";
 import {
   activeDialog,
+  beginBackgroundTask,
   bumpTrashVersion,
   copyPathsToClipboard,
   diskTreeApparentSize,
@@ -37,6 +38,7 @@ import {
   diskTreeShowHidden,
   diskTreeSort,
   diskTreeWorkerPreset,
+  endBackgroundTask,
   getDiskTreeSession,
   launcherOpen,
   openInTerminal,
@@ -455,6 +457,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     const id = activeScanId;
     busyTrash.set(true);
     void (async () => {
+      let failed = false;
+      beginBackgroundTask();
       try {
         let deletedPermanently = false;
         let cancelled = false;
@@ -492,8 +496,10 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             : t("diskTree.trashedOk", { name: itemName }),
         );
       } catch (err) {
+        failed = true;
         statusMsg.set(err instanceof Error ? err.message : String(err));
       } finally {
+        endBackgroundTask(failed);
         busyTrash.set(false);
       }
     })();

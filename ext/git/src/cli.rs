@@ -104,7 +104,7 @@ fn resolve_on_path(binary_name: &str) -> Option<PathBuf> {
 fn detect_git(custom_path: &str) -> GitEnvironment {
     let resolved_path: String = if !custom_path.is_empty() {
         let p = Path::new(custom_path);
-        if !p.exists() {
+        if !p.is_file() {
             return GitEnvironment {
                 available: false,
                 version: String::new(),

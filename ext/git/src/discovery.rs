@@ -93,6 +93,23 @@ pub fn find_repo_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Resolves the actual `.git` metadata directory (supporting standard repos, worktrees, and submodules).
 pub fn resolve_git_dir(repo_root: &Path) -> Option<PathBuf> {
     let dot_git = repo_root.join(".git");
@@ -106,9 +123,9 @@ pub fn resolve_git_dir(repo_root: &Path) -> Option<PathBuf> {
         let raw = line.strip_prefix("gitdir:")?.trim();
         let candidate = PathBuf::from(raw);
         if candidate.is_absolute() {
-            return Some(candidate);
+            return Some(normalize_lexical_path(&candidate));
         }
-        return Some(repo_root.join(candidate));
+        return Some(normalize_lexical_path(&repo_root.join(candidate)));
     }
     None
 }
@@ -170,10 +187,14 @@ pub fn is_local_fixed_drive(path: &str) -> bool {
 
     #[cfg(windows)]
     {
-        if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        let normalized = trimmed
+            .strip_prefix(r"\\?\")
+            .or_else(|| trimmed.strip_prefix(r"\\.\"))
+            .unwrap_or(trimmed);
+        if normalized.starts_with("\\\\") || normalized.starts_with("//") {
             return false;
         }
-        let bytes = trimmed.as_bytes();
+        let bytes = normalized.as_bytes();
         if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
             let drive_letter = (bytes[0] as char).to_ascii_uppercase();
             let root: Vec<u16> = format!("{drive_letter}:\\\0").encode_utf16().collect();

@@ -11,6 +11,7 @@ import {
   type TransferPlanItem,
 } from "explorer-fs";
 import { FilePreview } from "file-preview";
+import { Git } from "git";
 import { OsShell } from "os-shell";
 import {
   archiveViewPath,
@@ -534,7 +535,12 @@ export function moveToOtherPane(sourcePane: PaneId, paths: string[]) {
 }
 
 /** Drops internally dragged local or virtual-archive items (`dragDrop`) onto `destDir`. */
-export function dropEntriesToFolder(kind: TransferKind, paths: string[], destDir: string) {
+export function dropEntriesToFolder(
+  kind: TransferKind,
+  paths: string[],
+  destDir: string,
+  origin: ActionOrigin = captureActionOrigin(),
+) {
   if (!destDir || isNonDirectoryPath(destDir) || paths.length === 0) return;
 
   if (paths.every((p) => isArchiveView(p))) {
@@ -544,7 +550,7 @@ export function dropEntriesToFolder(kind: TransferKind, paths: string[], destDir
 
   const validPaths = paths.filter((p) => !isArchiveView(p) && !isSameOrAncestor(p, destDir));
   if (validPaths.length > 0) {
-    void transferEntries(kind, validPaths, destDir);
+    void transferEntries(kind, validPaths, destDir, origin);
   }
 }
 
@@ -662,6 +668,11 @@ export async function runPermanentDeleteJob(
   targetLabel: string | undefined,
   origin: ActionOrigin = captureActionOrigin(),
 ): Promise<DeleteJobOutcome> {
+  try {
+    Git.unwatchUnder(paths);
+  } catch {
+    // ignore if git module unavailable
+  }
   const jobId = await Promise.resolve(FileSystem.startDeleteJob(paths));
   const taskKey = `delete:${jobId}`;
   const startedAt = Date.now();
@@ -720,6 +731,11 @@ export async function runTrashJob(
   targetLabel: string | undefined,
   origin: ActionOrigin = captureActionOrigin(),
 ): Promise<TrashJobOutcome> {
+  try {
+    Git.unwatchUnder(paths);
+  } catch {
+    // ignore if git module unavailable
+  }
   const jobId = await Promise.resolve(OsShell.startTrashJob(paths));
   const taskKey = `trash:${jobId}`;
   const startedAt = Date.now();

@@ -60,7 +60,6 @@ pub fn start_dir_query(
 
     let trimmed_dir = dir_path.trim().to_owned();
     if trimmed_dir.is_empty()
-        || !cli::is_available()
         || (local_drives_only && !is_local_fixed_drive(&trimmed_dir))
     {
         inner.done.store(true, Ordering::Release);
@@ -79,6 +78,10 @@ pub fn start_dir_query(
 
     let job_ref = Arc::clone(&inner);
     thread::spawn(move || {
+        if !cli::is_available() {
+            job_ref.done.store(true, Ordering::Release);
+            return;
+        }
         run_query_job(
             job_ref,
             PathBuf::from(trimmed_dir),

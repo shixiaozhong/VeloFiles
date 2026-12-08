@@ -12,6 +12,22 @@ const MAX_REPO_CACHE: usize = 32;
 const MAX_ROOT_CACHE: usize = 512;
 const ERROR_COOLDOWN: Duration = Duration::from_secs(20);
 const FINGERPRINT_RECHECK_AGE: Duration = Duration::from_millis(800);
+const MAX_CACHE_TTL: Duration = Duration::from_secs(30);
+
+struct InFlightGuard {
+    key: String,
+    active: bool,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let mut state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+            state.in_flight.remove(&self.key);
+            cache().cv.notify_all();
+        }
+    }
+}
 
 struct CachedRepo {
     data: Arc<RepoStatusData>,
@@ -97,31 +113,37 @@ pub fn get_or_scan_repo(
                     entry.last_used = Instant::now();
                     return Ok(Arc::clone(&entry.data));
                 }
-                let cached_fp = entry.data.fingerprint;
-                let cached_data = Arc::clone(&entry.data);
-                drop(state);
+                if age < MAX_CACHE_TTL {
+                    let cached_fp = entry.data.fingerprint;
+                    let cached_data = Arc::clone(&entry.data);
+                    drop(state);
 
-                let current_fp = git_meta_fingerprint(repo_root);
-                if current_fp != 0 && current_fp == cached_fp {
-                    let mut st2 = cache().state.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(e2) = st2.repos.get_mut(&key) {
-                        e2.last_used = Instant::now();
+                    let current_fp = git_meta_fingerprint(repo_root);
+                    if current_fp != 0 && current_fp == cached_fp {
+                        let mut st2 = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(e2) = st2.repos.get_mut(&key) {
+                            e2.last_used = Instant::now();
+                        }
+                        return Ok(cached_data);
                     }
-                    return Ok(cached_data);
-                }
 
-                // Fingerprint changed -> re-acquire and proceed to rescan.
-                state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+                    // Fingerprint changed -> re-acquire and proceed to rescan.
+                    state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+                }
             }
         }
 
         // Wait if another worker is already scanning this exact repository.
         if state.in_flight.contains(&key) {
-            state = cache().cv.wait(state).unwrap_or_else(|e| e.into_inner());
+            while state.in_flight.contains(&key) {
+                state = cache().cv.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
             if !force {
                 if let Some(entry) = state.repos.get_mut(&key) {
-                    entry.last_used = Instant::now();
-                    return Ok(Arc::clone(&entry.data));
+                    if entry.data.computed_at.elapsed() < MAX_CACHE_TTL {
+                        entry.last_used = Instant::now();
+                        return Ok(Arc::clone(&entry.data));
+                    }
                 }
             }
             continue;
@@ -132,11 +154,17 @@ pub fn get_or_scan_repo(
         break;
     }
 
+    let mut guard = InFlightGuard {
+        key: key.clone(),
+        active: true,
+    };
+
     // Run `git status` outside the lock.
     let result = scan_repo(repo_root, timeout);
 
     let mut state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
     state.in_flight.remove(&key);
+    guard.active = false;
 
     let out = match result {
         Ok(data) => {
@@ -162,9 +190,13 @@ pub fn get_or_scan_repo(
             Ok(arc)
         }
         Err(err) => {
+            let now = Instant::now();
+            if state.error_cooldowns.len() >= MAX_REPO_CACHE * 2 {
+                state.error_cooldowns.retain(|_, until| *until > now);
+            }
             state
                 .error_cooldowns
-                .insert(key, Instant::now() + ERROR_COOLDOWN);
+                .insert(key, now + ERROR_COOLDOWN);
             Err(err)
         }
     };
@@ -225,10 +257,19 @@ pub fn invalidate_path(path: &str) {
     #[cfg(not(windows))]
     let sep = '/';
 
+    let with_sep = |base: &str| {
+        if base.ends_with(sep) {
+            base.to_owned()
+        } else {
+            format!("{base}{sep}")
+        }
+    };
+    let target_prefix = with_sep(&target);
+
     let overlaps = |k: &str| {
         k == target
-            || k.starts_with(&format!("{target}{sep}"))
-            || target.starts_with(&format!("{k}{sep}"))
+            || k.starts_with(&target_prefix)
+            || target.starts_with(&with_sep(k))
     };
 
     state.repos.retain(|k, _| !overlaps(k));

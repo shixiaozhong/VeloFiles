@@ -196,12 +196,13 @@ export const BUNDLED_RELEASE_NOTES: Record<string, { date: string; notes: string
   "0.1.0": {
     date: "2026-12-08",
     notes: `### Added
-- **Arke-inspired Tabbed Windows Explorer Shell**: custom integrated TitleBar tabs with pinning, duplication, \`Ctrl+Shift+T\` reopen, optional startup session restore, Home overview, and independent multi-window support.
-- **Dual Pane & Rich View Modes**: side-by-side Dual Pane (\`Alt+Shift+P\`, tab drag-to-split & detach, Swap/Sync), Details / Grid / Miller Columns views, icon size presets, compact density, \`Group by\` persistence, and in-app Recycle Bin.
+- **Arke-inspired Tabbed Windows Explorer Shell**: custom integrated TitleBar tabs with pinning, duplication, \`Ctrl+Shift+T\` reopen, tab drag-to-detach into new windows, optional startup session restore, Home overview, and independent multi-window support.
+- **Dual Pane, File Shelf & Transfer Controls**: side-by-side Dual Pane (\`Alt+Shift+P\`, tab drag-to-split & detach, Swap/Sync), cross-folder File Shelf staging dock (\`Alt+Shift+S\`), transfer Pause/Resume, non-blocking delete/Recycle Bin progress banners with silent-permanent-delete guard, and live drive capacity refresh.
 - **TortoiseGit-Style Git Status Overlays**: standalone \`ext/git\` native module showing bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch pill, and debounced live repository watching.
+- **Cloud Drives & WSL Discovery**: automatic Sidebar detection for OneDrive, Dropbox, Google Drive, iCloud, Nutstore, and other cloud providers plus registry-based WSL distribution browsing without booting VMs.
 - **Spacebar Quick Look & 3D Preview**: native video/audio players, syntax-highlighted code & Markdown, CSV/TSV tables, WinRT PDF preview, and interactive WebGL2 3D model viewer (\`.stl\`, \`.obj\`, \`.glb\`, \`.gltf\`).
 - **Multi-Format Archives & Disk Space Analyzer**: browse \`.zip\`, \`.7z\`, \`.3mf\`, \`.tar.*\`, and \`.rar\` as virtual folders, plus a multi-threaded DiskTree treemap storage analyzer.
-- **Quick Launcher & Zero-UAC Full-Disk Search**: standalone \`VeloFilesIndexService.exe\` Windows service for NTFS MFT/USN & ReFS real-time indexing, Chinese pinyin & acronym app search, colored file tags, and inline calculator.
+- **Quick Launcher & Zero-UAC Full-Disk Search**: standalone \`VeloFilesIndexService.exe\` Windows service for NTFS MFT/USN & ReFS real-time indexing, stale-service update prompt, Chinese pinyin & acronym app search, colored file tags, and inline calculator.
 - **Built-In Auto-Updater**: quiet background update checks, optional auto-download with live Sidebar progress spinner, install-on-quit staging, and post-update release notes dialog.`,
   },
 };

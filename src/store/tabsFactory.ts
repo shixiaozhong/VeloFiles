@@ -934,8 +934,20 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
       ...target,
       id: nextTabId(),
       pinned: false,
-      left: { ...target.left, history: [...target.left.history], selectedPaths: [] },
-      right: { ...target.right, history: [...target.right.history], selectedPaths: [] },
+      left: {
+        ...target.left,
+        history: [...target.left.history],
+        selectedPaths: [],
+        selectionAnchor: null,
+        selectionFocus: null,
+      },
+      right: {
+        ...target.right,
+        history: [...target.right.history],
+        selectedPaths: [],
+        selectionAnchor: null,
+        selectionFocus: null,
+      },
     };
   }
 

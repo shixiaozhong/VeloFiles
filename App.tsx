@@ -52,11 +52,13 @@ import {
   cleanupQuickSearchTimers,
   cleanupUpdaterTimers,
   cleanupWindowDragRefs,
+  cleanupWindowShelf,
   clearSelection,
   closeDialog,
   closeLauncher,
   closeProperties,
   closeQuickLook,
+  closeReleaseNotesModal,
   closeTab,
   confirmDelete,
   confirmQuitIfBusy,
@@ -562,7 +564,12 @@ function App(props: { windowId: string }) {
                         </View>
                       }
                     >
-                      {(root) => <DiskTreeView tabId={activeTabId()} rootPath={root()} />}
+                      {(root) => (
+                        <View class="flex-1 min-h-0">
+                          <DiskTreeView tabId={activeTabId()} rootPath={root()} />
+                          <TransferProgressBanner />
+                        </View>
+                      )}
                     </If>
                   }
                 >
@@ -605,6 +612,8 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
     unregisterTabsStore(spec.id, tabsStore);
     unregisterWindowActionUi(spec.id, actionUi);
     cleanupWindowDragRefs(spec.id);
+    cleanupWindowShelf(spec.id);
+    closeReleaseNotesModal(spec.id);
   });
 
   const isSoleWindow = () => openWindowCount() <= 1;

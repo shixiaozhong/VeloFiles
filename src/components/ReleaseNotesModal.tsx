@@ -1,7 +1,7 @@
 // Argus-inspired "What's New / Release Notes" modal dialog.
 // Displays app icon, version heading, release date, categorized badge sections with 2-column
 // feature cards (or native TextView Markdown fallback), GitHub release link, and Close action.
-import { Image, platform, Scroll, View } from "nsh";
+import { computed, Image, platform, Scroll, View } from "nsh";
 import { Dialog as BaseDialog, TextView } from "nsh/base";
 import { OsShell } from "os-shell";
 import appIcon from "../../assets/icon.png";
@@ -68,7 +68,7 @@ function chunkPairs(items: ReleaseNoteItem[]): [ReleaseNoteItem, ReleaseNoteItem
 
 export function ReleaseNotesModal() {
   const entry = () => releaseNotesModal();
-  const parsed = () => parseReleaseNotesMarkdown(entry()?.notes ?? "");
+  const parsed = computed(() => parseReleaseNotesMarkdown(entry()?.notes ?? ""));
 
   return (
     <BaseDialog

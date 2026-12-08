@@ -42,7 +42,7 @@ fn wait_if_paused(
     pause: &(Mutex<bool>, Condvar),
     cancel: &AtomicBool,
 ) -> Result<(), TransferStop> {
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Acquire) {
         return Err(TransferStop::Cancelled);
     }
     let (lock, cv) = pause;
@@ -50,16 +50,26 @@ fn wait_if_paused(
         Ok(g) => g,
         Err(e) => e.into_inner(),
     };
-    while *paused && !cancel.load(Ordering::Relaxed) {
+    while *paused && !cancel.load(Ordering::Acquire) {
         paused = match cv.wait(paused) {
             Ok(g) => g,
             Err(e) => e.into_inner(),
         };
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Acquire) {
         return Err(TransferStop::Cancelled);
     }
     Ok(())
+}
+
+fn signal_cancel(job: &TransferJob) {
+    let mut paused = match job.pause.0.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    job.cancel.store(true, Ordering::Release);
+    *paused = false;
+    job.pause.1.notify_all();
 }
 
 static NEXT_JOB_ID: AtomicU32 = AtomicU32::new(1);
@@ -518,8 +528,7 @@ pub fn cancel_transfer_job(job_id: u32) {
     if let Ok(guard) = jobs_map().lock()
         && let Some(job) = guard.get(&job_id)
     {
-        job.cancel.store(true, Ordering::Relaxed);
-        job.pause.1.notify_all();
+        signal_cancel(job);
     }
 }
 
@@ -527,16 +536,14 @@ pub fn release_transfer_job(job_id: u32) {
     if let Ok(mut guard) = jobs_map().lock()
         && let Some(job) = guard.remove(&job_id)
     {
-        job.cancel.store(true, Ordering::Relaxed);
-        job.pause.1.notify_all();
+        signal_cancel(&job);
     }
 }
 
 pub fn cancel_all_transfer_jobs() {
     if let Ok(mut guard) = jobs_map().lock() {
         for (_, job) in guard.drain() {
-            job.cancel.store(true, Ordering::Relaxed);
-            job.pause.1.notify_all();
+            signal_cancel(&job);
         }
     }
 }

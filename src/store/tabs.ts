@@ -243,9 +243,15 @@ export function closeAllDiskTreeTabs() {
 
 export const closeTab = (id: string) => currentTabsStore().closeTab(id);
 
-/** Detaches `id` from the active window into a brand-new independent Explorer window. */
-export function moveTabToNewWindow(id: string, position?: Point): boolean {
-  const detached = currentTabsStore().detachTab(id);
+/** Detaches `id` from `sourceWindowId` (or the active window) into a brand-new independent Explorer window. */
+export function moveTabToNewWindow(
+  id: string,
+  position?: Point,
+  sourceWindowId?: string,
+): boolean {
+  const store = sourceWindowId ? getTabsStore(sourceWindowId) : currentTabsStore();
+  if (!store) return false;
+  const detached = store.detachTab(id);
   if (!detached) return false;
   openExplorerWindow({ initialTab: detached, position });
   return true;

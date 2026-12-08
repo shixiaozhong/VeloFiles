@@ -32,12 +32,28 @@ pub struct WslDistroItem {
 }
 
 pub fn normalize_path_key(path: &str) -> String {
-    let trimmed = path.trim().trim_end_matches(['\\', '/']);
+    let unified = path.trim().replace('/', "\\");
+    let trimmed = unified.trim_end_matches('\\');
     if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
         format!("{}\\", trimmed.to_ascii_lowercase())
     } else {
         trimmed.to_ascii_lowercase()
     }
+}
+
+pub fn clean_cloud_path(raw: &str) -> String {
+    let expanded = expand_env_vars(raw.trim());
+    let trimmed = expanded.trim().trim_end_matches(['\\', '/']);
+    if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn has_word_token(hay: &str, token: &str) -> bool {
+    hay.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part == token)
 }
 
 pub fn classify_cloud_provider(label: &str, path: &str) -> String {
@@ -57,7 +73,7 @@ pub fn classify_cloud_provider(label: &str, path: &str) -> String {
         "google-drive".to_owned()
     } else if hay.contains("proton") {
         "proton".to_owned()
-    } else if hay.contains("megasync") || hay.contains("mega") {
+    } else if hay.contains("megasync") || has_word_token(&hay, "mega") {
         "mega".to_owned()
     } else if hay.contains("nextcloud") {
         "nextcloud".to_owned()
@@ -77,7 +93,7 @@ pub fn classify_cloud_provider(label: &str, path: &str) -> String {
         || path.contains("阿里云盘")
     {
         "aliyun".to_owned()
-    } else if hay.contains("box") {
+    } else if hay.contains("box sync") || hay.contains("box drive") || has_word_token(&hay, "box") {
         "box".to_owned()
     } else {
         "cloud".to_owned()
@@ -117,7 +133,11 @@ pub fn parse_dropbox_info_json(raw: &str) -> Vec<(String, String)> {
 
 pub fn should_skip_wsl_distro(name: &str) -> bool {
     let trimmed = name.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed.contains('\\')
+        || trimmed.contains('/')
+        || trimmed.contains('\0')
+    {
         return true;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -164,8 +184,7 @@ fn push_cloud_if_valid(
     label: String,
     raw_path: String,
 ) {
-    let expanded = expand_env_vars(raw_path.trim());
-    let clean = expanded.trim().trim_end_matches(['\\', '/']).to_owned();
+    let clean = clean_cloud_path(&raw_path);
     if clean.is_empty() {
         return;
     }
@@ -548,6 +567,12 @@ mod win_impl {
             let Some(key) = open_hkcu(&sub_path, KEY_QUERY_VALUE) else {
                 continue;
             };
+            // State == 1 means installed; skip installing (0), uninstalling (3), or broken entries.
+            if let Some(state) = query_reg_dword(key.0, "State")
+                && state != 1
+            {
+                continue;
+            }
             let Some(raw_name) = query_reg_string(key.0, Some("DistributionName")) else {
                 continue;
             };
@@ -656,6 +681,18 @@ mod tests {
         assert_eq!(classify_cloud_provider("百度网盘", r"D:\BaiduNetdisk"), "baidu");
         assert_eq!(classify_cloud_provider("阿里云盘", r"D:\AliyunDrive"), "aliyun");
         assert_eq!(classify_cloud_provider("Custom Sync", r"D:\Sync"), "cloud");
+        assert_eq!(classify_cloud_provider("Sandbox", r"D:\VirtualBox\Inbox"), "cloud");
+        assert_eq!(classify_cloud_provider("Box Drive", r"C:\Users\a\Box"), "box");
+        assert_eq!(classify_cloud_provider("MEGA", r"C:\Users\a\MEGA"), "mega");
+    }
+
+    #[test]
+    fn preserves_drive_roots_and_unifies_slashes() {
+        assert_eq!(clean_cloud_path(r"G:\"), r"G:\");
+        assert_eq!(clean_cloud_path("P:/"), r"P:\");
+        assert_eq!(clean_cloud_path(r"C:\Users\demo\OneDrive\"), r"C:\Users\demo\OneDrive");
+        assert_eq!(normalize_path_key("C:/Users/Demo/Dropbox/"), r"c:\users\demo\dropbox");
+        assert_eq!(normalize_path_key(r"G:\"), r"g:\");
     }
 
     #[test]
@@ -680,6 +717,8 @@ mod tests {
         assert!(should_skip_wsl_distro("docker-desktop"));
         assert!(should_skip_wsl_distro("docker-desktop-data"));
         assert!(should_skip_wsl_distro("  "));
+        assert!(should_skip_wsl_distro(r"bad\name"));
+        assert!(should_skip_wsl_distro("bad/name"));
         assert!(!should_skip_wsl_distro("Ubuntu-24.04"));
         assert!(!should_skip_wsl_distro("Debian"));
         assert_eq!(format_wsl_unc_path("Ubuntu-24.04"), r"\\wsl.localhost\Ubuntu-24.04");

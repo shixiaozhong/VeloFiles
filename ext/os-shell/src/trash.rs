@@ -51,7 +51,7 @@ pub struct TrashJobProgress {
 pub fn trash_entries(paths: Vec<String>) -> Result<u32, String> {
     let existing: Vec<String> = paths
         .into_iter()
-        .filter(|p| Path::new(p).exists())
+        .filter(|p| std::fs::symlink_metadata(p).is_ok())
         .collect();
     if existing.is_empty() {
         return Ok(0);
@@ -752,6 +752,7 @@ mod win_recycle {
         ))
     }
 
+    #[derive(Clone)]
     pub(super) struct TrashProgressContext {
         pub cancel: Arc<AtomicBool>,
         pub total_bytes: Arc<AtomicU64>,
@@ -792,13 +793,10 @@ mod win_recycle {
             let Ok(meta) = std::fs::symlink_metadata(&cur) else {
                 continue;
             };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
+            let ft = meta.file_type();
             {
-                use std::os::windows::fs::MetadataExt;
-                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-                if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                use std::os::windows::fs::FileTypeExt;
+                if ft.is_symlink() || ft.is_symlink_dir() || ft.is_symlink_file() {
                     continue;
                 }
             }
@@ -1052,8 +1050,22 @@ mod win_recycle {
 
         unsafe {
             let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            if hr_init == RPC_E_CHANGED_MODE {
+                // Caller thread is already initialized as MTA; IFileOperation + non-FTM sink requires STA.
+                let paths_owned: Vec<String> = paths.to_vec();
+                let ctx_owned = ctx.clone();
+                return match std::thread::Builder::new()
+                    .name("velofiles-trash-sta".to_owned())
+                    .spawn(move || move_to_trash_with_progress(&paths_owned, &ctx_owned))
+                {
+                    Ok(handle) => handle
+                        .join()
+                        .unwrap_or_else(|_| TrashOutcome::Error("Recycle Bin STA worker panicked.".to_owned())),
+                    Err(e) => TrashOutcome::Error(format!("Could not spawn Recycle Bin STA thread: {e}")),
+                };
+            }
             let _com_guard = ComGuard(hr_init.is_ok());
-            if hr_init.is_err() && hr_init != RPC_E_CHANGED_MODE {
+            if hr_init.is_err() {
                 return TrashOutcome::Error(format!(
                     "Could not initialize COM for Recycle Bin (0x{:08X}).",
                     hr_init.0 as u32
@@ -1221,7 +1233,10 @@ fn trash_jobs_map() -> &'static Mutex<HashMap<u32, Arc<TrashJob>>> {
 }
 
 fn run_trash_job(job: Arc<TrashJob>, paths: Vec<String>) {
-    let existing: Vec<String> = paths.into_iter().filter(|p| Path::new(p).exists()).collect();
+    let existing: Vec<String> = paths
+        .into_iter()
+        .filter(|p| std::fs::symlink_metadata(p).is_ok())
+        .collect();
     if existing.is_empty() {
         if let Ok(mut st) = job.state.lock() {
             st.0 = "done".to_owned();

@@ -58,6 +58,9 @@ jobs:
             cargo test --manifest-path "ext/$crate/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          Write-Host "=== cargo test ext/os-shell (excluding COM shell DLL teardown test) ==="
+          cargo test --manifest-path "ext/os-shell/Cargo.toml" -- --skip queries_real_windows_shell_menu_on_sta_thread
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run TSX unit tests
         run: |
@@ -82,6 +85,7 @@ jobs:
             "tests/viewsAndTabs.test.tsx",
             "tests/fileOps.test.tsx",
             "tests/gitStatus.test.tsx",
+            "tests/p1Productivity.test.tsx",
             "App.test.tsx"
           )
           foreach ($suite in $e2eSuites) {

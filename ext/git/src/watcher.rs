@@ -42,7 +42,8 @@ fn mark_repo_dirty(repo_key: &str, repo_root: &str) {
 /// Determines whether a filesystem event relative to a watched repo root (or linked `gitdir`)
 /// should be filtered out to prevent build-artifact or lockfile churn.
 pub(crate) fn should_ignore_event(repo_key: &str, raw_rel: &str, is_external_gitdir: bool) -> bool {
-    let rel = normalize_rel_key(raw_rel);
+    let unified = raw_rel.replace('\\', "/");
+    let rel = normalize_rel_key(&unified);
     if rel.is_empty() {
         return true;
     }
@@ -305,8 +306,9 @@ mod win {
         repo_root: String,
         is_external_gitdir: bool,
     ) {
-        // 32 KB buffer reduces overflow frequency on bulk checkouts while keeping memory light.
-        let mut buf = vec![0u8; 32 * 1024];
+        // 32 KB DWORD-aligned buffer reduces overflow frequency on bulk checkouts while satisfying ReadDirectoryChangesW alignment.
+        let mut buf_u32 = vec![0u32; 8 * 1024];
+        let buf_byte_len = (buf_u32.len() * std::mem::size_of::<u32>()) as u32;
         let mut overlapped = Box::new(Overlapped {
             internal: 0,
             internal_high: 0,
@@ -330,8 +332,8 @@ mod win {
             let ok = unsafe {
                 ReadDirectoryChangesW(
                     dir_handle,
-                    buf.as_mut_ptr().cast::<c_void>(),
-                    buf.len() as u32,
+                    buf_u32.as_mut_ptr().cast::<c_void>(),
+                    buf_byte_len,
                     1, // watch entire repository subtree
                     NOTIFY_FILTER,
                     std::ptr::null_mut(),
@@ -363,7 +365,13 @@ mod win {
                     // Kernel buffer overflow (e.g. bulk checkout/rebase): always refresh repo.
                     mark_repo_dirty(&repo_key, &repo_root);
                 } else {
-                    let names = parse_notify_filenames(&buf, transferred as usize);
+                    let bytes = unsafe {
+                        std::slice::from_raw_parts(
+                            buf_u32.as_ptr().cast::<u8>(),
+                            buf_byte_len as usize,
+                        )
+                    };
+                    let names = parse_notify_filenames(bytes, transferred as usize);
                     let relevant = names.is_empty()
                         || names
                             .iter()
@@ -440,7 +448,29 @@ mod win {
         MAP.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
+    static WATCHER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn stop_groups(groups: Vec<RepoWatchGroup>, sync_join: bool) {
+        if groups.is_empty() {
+            return;
+        }
+        if sync_join {
+            for w in groups {
+                w.stop();
+            }
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("velofiles-git-watch-stop".to_owned())
+                .spawn(move || {
+                    for w in groups {
+                        w.stop();
+                    }
+                });
+        }
+    }
+
     pub(super) fn set_watched_repos_impl(repo_roots: Vec<String>) {
+        let epoch = WATCHER_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
         let mut desired: HashMap<String, String> = HashMap::new();
         for p in repo_roots {
             if desired.len() >= MAX_WATCHED_REPOS {
@@ -474,37 +504,86 @@ mod win {
             }
         }
 
-        for w in to_stop {
-            w.stop();
-        }
+        // Offload thread joins off the UI thread (sync in unit tests so tempdir cleanup sees released handles).
+        stop_groups(to_stop, cfg!(test));
 
         let mut started = Vec::new();
         for (k, path) in to_start {
+            if WATCHER_GEN.load(std::sync::atomic::Ordering::Acquire) != epoch {
+                break;
+            }
             if let Some(group) = RepoWatchGroup::spawn(k.clone(), path) {
                 started.push((k, group));
             }
         }
 
         if !started.is_empty() {
-            let mut active = active_watchers().lock().unwrap_or_else(|e| e.into_inner());
-            for (k, group) in started {
-                if let Some(old) = active.insert(k, group) {
-                    old.stop();
+            let mut discarded = Vec::new();
+            {
+                let mut active = active_watchers().lock().unwrap_or_else(|e| e.into_inner());
+                if WATCHER_GEN.load(std::sync::atomic::Ordering::Acquire) != epoch {
+                    discarded.extend(started.into_iter().map(|(_, g)| g));
+                } else {
+                    for (k, group) in started {
+                        if let Some(old) = active.insert(k, group) {
+                            discarded.push(old);
+                        }
+                    }
                 }
             }
+            stop_groups(discarded, cfg!(test));
         }
     }
 
     pub(super) fn stop_all_watchers_impl() {
+        WATCHER_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let drained: Vec<RepoWatchGroup> = {
             let mut active = active_watchers().lock().unwrap_or_else(|e| e.into_inner());
             active.drain().map(|(_, v)| v).collect()
         };
-        for w in drained {
-            w.stop();
-        }
+        stop_groups(drained, cfg!(test));
         let mut dirty = pending_dirty().lock().unwrap_or_else(|e| e.into_inner());
         dirty.clear();
+    }
+
+    pub(super) fn unwatch_under_impl(paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let targets: Vec<String> = paths
+            .iter()
+            .map(|p| normalize_path_key(p))
+            .filter(|k| !k.is_empty())
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let with_sep = |base: &str| {
+            if base.ends_with('\\') {
+                base.to_owned()
+            } else {
+                format!("{base}\\")
+            }
+        };
+        let to_stop: Vec<RepoWatchGroup> = {
+            let mut active = active_watchers().lock().unwrap_or_else(|e| e.into_inner());
+            let matched: Vec<String> = active
+                .keys()
+                .filter(|k| {
+                    let k_pref = with_sep(k);
+                    targets.iter().any(|t| {
+                        *k == t || k.starts_with(&with_sep(t)) || t.starts_with(&k_pref)
+                    })
+                })
+                .cloned()
+                .collect();
+            matched
+                .into_iter()
+                .filter_map(|k| active.remove(&k))
+                .collect()
+        };
+        // Synchronous join guarantees OS directory handles are closed before delete/trash runs.
+        stop_groups(to_stop, true);
     }
 
     #[cfg(test)]
@@ -524,6 +603,8 @@ mod non_win {
         let mut dirty = pending_dirty().lock().unwrap_or_else(|e| e.into_inner());
         dirty.clear();
     }
+
+    pub(super) fn unwatch_under_impl(_paths: &[String]) {}
 
     #[cfg(test)]
     pub(super) fn watched_repo_count_impl() -> u32 {
@@ -545,6 +626,14 @@ pub fn stop_all_watchers() {
     win::stop_all_watchers_impl();
     #[cfg(not(windows))]
     non_win::stop_all_watchers_impl();
+}
+
+/// Synchronously releases Git directory watcher handles overlapping any of `paths`.
+pub fn unwatch_under(paths: &[String]) {
+    #[cfg(windows)]
+    win::unwatch_under_impl(paths);
+    #[cfg(not(windows))]
+    non_win::unwatch_under_impl(paths);
 }
 
 /// Returns the count of currently watched repository roots.

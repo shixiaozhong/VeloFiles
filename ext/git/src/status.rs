@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::cli;
 use crate::discovery::{
-    git_meta_fingerprint, normalize_path_key, normalize_rel_key, repo_relative_key,
+    git_meta_fingerprint, normalize_rel_key, repo_relative_key,
 };
 use crate::types::{GitEntryStatus, GitRepoSummary, GitStatusKind};
 
@@ -388,8 +388,8 @@ pub fn parse_porcelain_v2(repo_root: &Path, raw: &[u8], fingerprint: u64) -> Rep
     }
 
     let branch = if detached {
-        if branch_oid.len() >= 7 {
-            branch_oid[..7].to_owned()
+        if branch_oid.chars().count() >= 7 {
+            branch_oid.chars().take(7).collect()
         } else if !branch_oid.is_empty() {
             branch_oid
         } else {
@@ -419,8 +419,6 @@ pub fn parse_porcelain_v2(repo_root: &Path, raw: &[u8], fingerprint: u64) -> Rep
         conflict_count,
         is_clean,
     };
-
-    let _ = normalize_path_key(&summary.repo_root);
 
     RepoStatusData {
         repo_root: repo_root.to_path_buf(),

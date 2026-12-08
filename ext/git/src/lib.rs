@@ -40,10 +40,52 @@ impl Git {
         cli::probe_environment(force)
     }
 
+    /// Asynchronously probes the host Git CLI environment off the UI thread.
+    pub async fn probe_environment_async(force: bool) -> GitEnvironment {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || cli::probe_environment(force))
+                .await
+                .unwrap_or_else(|_| GitEnvironment {
+                    available: false,
+                    version: String::new(),
+                    executable_path: String::new(),
+                    error: Some("Git probe worker failed".to_owned()),
+                })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            cli::probe_environment(force)
+        }
+    }
+
     /// Configures a custom `git` executable path (empty string restores auto-detection from `PATH`).
     pub fn set_executable_path(path: String) -> GitEnvironment {
         cache::clear_all();
         cli::set_executable_path(path)
+    }
+
+    /// Asynchronously configures a custom `git` executable path and probes it off the UI thread.
+    pub async fn set_executable_path_async(path: String) -> GitEnvironment {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || {
+                cache::clear_all();
+                cli::set_executable_path(path)
+            })
+            .await
+            .unwrap_or_else(|_| GitEnvironment {
+                available: false,
+                version: String::new(),
+                executable_path: String::new(),
+                error: Some("Git probe worker failed".to_owned()),
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            cache::clear_all();
+            cli::set_executable_path(path)
+        }
     }
 
     /// Starts an asynchronous Git status scan for `dir_path` and its direct children.
@@ -110,6 +152,11 @@ impl Git {
     /// Stops all active Git repository watchers immediately and releases OS directory handles.
     pub fn stop_all_watchers() {
         watcher::stop_all_watchers();
+    }
+
+    /// Synchronously releases Git directory watcher handles overlapping any of `paths` (call before delete/trash).
+    pub fn unwatch_under(paths: Vec<String>) {
+        watcher::unwatch_under(&paths);
     }
 
     /// Drains repository roots whose debounced working-tree or `.git` change window has settled.

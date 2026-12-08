@@ -35,19 +35,46 @@ fn delete_jobs_map() -> &'static Mutex<HashMap<u32, Arc<DeleteJob>>> {
     DELETE_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
+/// True for symlinks and Windows junctions/mount points, WITHOUT matching CfApi cloud placeholders
+/// (e.g. OneDrive/iCloud folders which carry `FILE_ATTRIBUTE_REPARSE_POINT` with cloud tags).
+fn is_symlink_or_junction(meta: &fs::Metadata) -> bool {
+    let ft = meta.file_type();
+    if ft.is_symlink() {
         return true;
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        use std::os::windows::fs::FileTypeExt;
+        if ft.is_symlink_dir() || ft.is_symlink_file() {
             return true;
         }
     }
     false
+}
+
+/// True when `fs::remove_dir` (`RemoveDirectoryW`) must be used instead of `fs::remove_file`.
+fn is_dir_or_dir_symlink(meta: &fs::Metadata) -> bool {
+    if meta.is_dir() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if meta.file_type().is_symlink_dir() {
+            return true;
+        }
+    }
+    false
+}
+
+fn clear_readonly_if_needed(path: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
 }
 
 fn display_name(path: &Path) -> String {
@@ -71,7 +98,7 @@ fn scan_targets(
             continue;
         };
         total_items.fetch_add(1, Ordering::Relaxed);
-        if is_reparse_or_symlink(&meta) {
+        if is_symlink_or_junction(&meta) {
             continue;
         }
         if meta.is_file() {
@@ -98,17 +125,39 @@ fn remove_single_entry(
     if let Ok(mut snap) = job.snapshot.lock() {
         snap.current_name = display_name(path);
     }
-    if meta.is_dir() {
-        fs::remove_dir(path)
-            .map_err(|e| DeleteStop::Error(format!("Could not delete “{}”: {e}", path.display())))?;
+    if is_dir_or_dir_symlink(meta) {
+        if let Err(e) = fs::remove_dir(path) {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                clear_readonly_if_needed(path);
+                fs::remove_dir(path).map_err(|e2| {
+                    DeleteStop::Error(format!("Could not delete “{}”: {e2}", path.display()))
+                })?;
+            } else {
+                return Err(DeleteStop::Error(format!(
+                    "Could not delete “{}”: {e}",
+                    path.display()
+                )));
+            }
+        }
     } else {
-        let len = if is_reparse_or_symlink(meta) {
+        let len = if is_symlink_or_junction(meta) {
             0
         } else {
             meta.len()
         };
-        fs::remove_file(path)
-            .map_err(|e| DeleteStop::Error(format!("Could not delete “{}”: {e}", path.display())))?;
+        if let Err(e) = fs::remove_file(path) {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                clear_readonly_if_needed(path);
+                fs::remove_file(path).map_err(|e2| {
+                    DeleteStop::Error(format!("Could not delete “{}”: {e2}", path.display()))
+                })?;
+            } else {
+                return Err(DeleteStop::Error(format!(
+                    "Could not delete “{}”: {e}",
+                    path.display()
+                )));
+            }
+        }
         if len > 0 {
             job.deleted_bytes.fetch_add(len, Ordering::Relaxed);
         }
@@ -129,7 +178,7 @@ fn delete_path_iterative(root: &Path, job: &DeleteJob) -> Result<(), DeleteStop>
         }
     };
 
-    if is_reparse_or_symlink(&meta) || !meta.is_dir() {
+    if is_symlink_or_junction(&meta) || !meta.is_dir() {
         return remove_single_entry(root, &meta, job);
     }
 
@@ -150,7 +199,7 @@ fn delete_path_iterative(root: &Path, job: &DeleteJob) -> Result<(), DeleteStop>
             }
         };
 
-        if !meta.is_dir() || is_reparse_or_symlink(&meta) || expanded {
+        if !meta.is_dir() || is_symlink_or_junction(&meta) || expanded {
             remove_single_entry(&cur, &meta, job)?;
             continue;
         }

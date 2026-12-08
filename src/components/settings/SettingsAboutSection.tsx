@@ -178,7 +178,12 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
               </View>
               <Switch
                 checked={autoDownloadUpdates()}
-                onChange={(e) => setAutoDownloadUpdates(e.checked)}
+                onChange={(e) => {
+                  setAutoDownloadUpdates(e.checked);
+                  if (e.checked && updateStatus() === "available" && availableUpdate()?.canInstall) {
+                    void downloadAvailableUpdate({ autoQueueOnQuit: true });
+                  }
+                }}
                 testID="about-auto-download-switch"
                 accessibilityLabel={t("settings.about.updateAutoDownloadTitle")}
                 trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"

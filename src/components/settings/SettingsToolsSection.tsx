@@ -61,6 +61,7 @@ const SHORTCUT_ROWS: { keys: string; action: () => string }[] = [
   { keys: "Space", action: () => t("settings.shortcuts.quickLook") },
   { keys: "Alt+Enter", action: () => t("settings.shortcuts.properties") },
   { keys: "Alt+Shift+P", action: () => t("settings.shortcuts.dualPane") },
+  { keys: "Alt+Shift+S", action: () => t("settings.shortcuts.fileShelf") },
   { keys: "Ctrl+N", action: () => t("settings.shortcuts.newWindow") },
   { keys: "Ctrl+T / Ctrl+W / Ctrl+Shift+T", action: () => t("settings.shortcuts.tabs") },
   { keys: "Ctrl+L / Ctrl+F", action: () => t("settings.shortcuts.addressAndFilter") },

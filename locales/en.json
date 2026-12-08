@@ -961,6 +961,7 @@
       "quickLook": "Quick Look preview (3D, PDF, Video, Audio, Markdown, Code, Archive)",
       "properties": "Open Properties & SHA-256 checksum",
       "dualPane": "Toggle Dual Pane split view",
+      "fileShelf": "Toggle File Shelf staging dock",
       "newWindow": "Open a new independent Explorer window",
       "tabs": "Open new tab / Close active tab / Reopen closed tab",
       "addressAndFilter": "Edit folder path (Tab autocomplete) / Filter current folder",

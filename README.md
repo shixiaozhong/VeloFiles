@@ -88,6 +88,7 @@ Get-FileHash .\VeloFiles-v0.1.0-windows-x64-setup.exe -Algorithm SHA256
 | `Space` | Toggle Quick Look preview (`←` / `→` to step between files) |
 | `Alt+Enter` | Open File Properties dialog (with on-demand SHA-256) |
 | `Alt+Shift+P` | Toggle side-by-side Dual Pane (`Tab` switches active pane) |
+| `Alt+Shift+S` | Toggle cross-folder **File Shelf** staging dock |
 | `Ctrl+N` | Open a new VeloFiles window |
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | New tab / Close tab / Reopen last closed tab |
 | `Alt+←` / `Alt+→` / `Alt+↑` (`Backspace`) | Back / Forward / Parent folder |
@@ -105,7 +106,7 @@ Get-FileHash .\VeloFiles-v0.1.0-windows-x64-setup.exe -Algorithm SHA256
 
 ## Architecture
 
-VeloFiles uses **NSH Mixed Mode**: a reactive TSX UI layer communicating with **5 standalone Rust `nshm` native modules** (with blocking filesystem/COM/archive workloads offloaded off the UI thread) plus an optional standalone Windows service binary.
+VeloFiles uses **NSH Mixed Mode**: a reactive TSX UI layer communicating with **6 standalone Rust `nshm` native modules** (with blocking filesystem/COM/Git/archive workloads offloaded off the UI thread) plus an optional standalone Windows service binary.
 
 ```mermaid
 flowchart LR
@@ -113,13 +114,15 @@ flowchart LR
   FS["ext/explorer-fs<br/>FS · Transfers · Archives · Watch"]
   PV["ext/file-preview<br/>3D · PDF · 3MF · Text/CSV/MD"]
   DT["ext/disk-tree<br/>CSR Arena Scanner · Treemap"]
-  OS["ext/os-shell<br/>Drives · Recycle Bin · STA COM"]
+  GT["ext/git<br/>Status Overlays · Live Repo Watch"]
+  OS["ext/os-shell<br/>Drives · Cloud/WSL · Recycle Bin · COM"]
   QS["ext/quick-search<br/>Launcher · Pinyin · Hotkey"]
   SVC["VeloFilesIndexService.exe<br/>NTFS MFT/USN · ReFS Indexer"]
 
   UI --> FS
   UI --> PV
   UI --> DT
+  UI --> GT
   UI --> OS
   UI --> QS
   QS <-->|"Local Named Pipe"| SVC
@@ -149,12 +152,13 @@ src/
     └── ...                          TitleBar, Sidebar, AddressBar, CommandBar, DetailsPane,
                                      QuickLookModal, Model3dViewer, QuickLauncherModal, TrashView, etc.
 ext/
-├── explorer-fs/                     Directory listing, CRUD, async transfers, archive/{browse,compress,extract}, watch
+├── explorer-fs/                     Directory listing, CRUD, async transfers (pause/resume), delete jobs, archive/{browse,compress,extract}, watch
 ├── file-preview/                    3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/.3mf preview
 ├── disk-tree/                       Multi-threaded CSR arena scanner, Treemap aggregation & LRU/TTL pruning
-├── os-shell/                        Drives, Recycle Bin, Win32 shell icons, Open With & Quick Access COM
+├── git/                             TortoiseGit-style status overlays, ancestor bubbling, multi-repo scan & debounced live repo watcher
+├── os-shell/                        Drives, Cloud/WSL discovery, Recycle Bin (capacity guard + progress), Win32 icons & Quick Access COM
 └── quick-search/                    App/file search, pinyin matcher, global hotkey & VeloFilesIndexService binary
-tests/                               Domain E2E test suites (fileOps, archivesAndPreview, viewsAndTabs, settingsAndLauncher)
+tests/                               Domain E2E test suites (fileOps, archivesAndPreview, viewsAndTabs, settingsAndLauncher, gitStatus, p1Productivity)
 scripts/package-windows.ps1          Windows release bundler (portable ZIP, Inno Setup installer & SHA256SUMS)
 ```
 
@@ -194,6 +198,8 @@ nsh run
 cargo test --manifest-path ext/disk-tree/Cargo.toml
 cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
+cargo test --manifest-path ext/git/Cargo.toml
+cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 
 # TSX unit tests
@@ -205,6 +211,8 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
+nsh test tests/gitStatus.test.tsx
+nsh test tests/p1Productivity.test.tsx
 ```
 
 ### Release Packaging

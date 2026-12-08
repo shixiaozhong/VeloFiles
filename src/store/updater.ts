@@ -17,6 +17,7 @@ import { locale } from "../i18n";
 import { BUNDLED_RELEASE_NOTES, type ReleaseNotesEntry } from "../releaseNotes";
 import { activeTaskCount, confirmQuitIfBusy } from "./actionsCore";
 import { autoDownloadUpdates, languagePref, prefsHydrated } from "./prefs";
+import { currentWindowId } from "./windows";
 
 export type UpdateStatus =
   | "idle"
@@ -39,7 +40,7 @@ const _availableUpdate = signal<AppUpdate | null>(null);
 const _updateProgress = signal<UpdateProgress | null>(null);
 const _updateError = signal<string | null>(null);
 const _installQueuedOnQuit = signal(false);
-const _releaseNotesModal = signal<ReleaseNotesEntry | null>(null);
+const _releaseNotesModal = signal<{ windowId: string; entry: ReleaseNotesEntry } | null>(null);
 
 let _startupCheckScheduled = false;
 let _startupCheckTimer: ReturnType<typeof setTimeout> | null = null;
@@ -51,7 +52,12 @@ export const availableUpdate = () => _availableUpdate();
 export const updateProgress = () => _updateProgress();
 export const updateError = () => _updateError();
 export const installQueuedOnQuit = () => _installQueuedOnQuit();
-export const releaseNotesModal = () => _releaseNotesModal();
+export const releaseNotesModal = (windowId?: string): ReleaseNotesEntry | null => {
+  const cur = _releaseNotesModal();
+  if (!cur) return null;
+  const winId = windowId ?? currentWindowId();
+  return cur.windowId === winId ? cur.entry : null;
+};
 
 /** Builds the canonical GitHub Release tag URL for `version`. */
 export function githubReleaseUrlForVersion(version: string): string {
@@ -107,14 +113,21 @@ async function persistPendingReleaseNotes(update: AppUpdate | null): Promise<voi
   }
 }
 
-/** Opens the What's New / Release Notes dialog for the supplied entry. */
-export function openReleaseNotesModal(entry: ReleaseNotesEntry): void {
-  _releaseNotesModal.set(entry);
+/** Opens the What's New / Release Notes dialog for the supplied entry in the calling window. */
+export function openReleaseNotesModal(
+  entry: ReleaseNotesEntry,
+  windowId: string = currentWindowId(),
+): void {
+  _releaseNotesModal.set({ windowId, entry });
 }
 
 /** Closes the Release Notes dialog. */
-export function closeReleaseNotesModal(): void {
-  _releaseNotesModal.set(null);
+export function closeReleaseNotesModal(windowId?: string): void {
+  const cur = _releaseNotesModal();
+  if (!cur) return;
+  if (!windowId || cur.windowId === windowId) {
+    _releaseNotesModal.set(null);
+  }
 }
 
 /** Opens the Release Notes dialog for the currently installed app version. */
@@ -122,11 +135,14 @@ export function openCurrentReleaseNotes(): void {
   const ver = nshManifest.version;
   const bundled = BUNDLED_RELEASE_NOTES[ver];
   _releaseNotesModal.set({
-    version: ver,
-    date: bundled?.date,
-    notes: bundled?.notes ?? "",
-    url: githubReleaseUrlForVersion(ver),
-    source: "current",
+    windowId: currentWindowId(),
+    entry: {
+      version: ver,
+      date: bundled?.date,
+      notes: bundled?.notes ?? "",
+      url: githubReleaseUrlForVersion(ver),
+      source: "current",
+    },
   });
 }
 
@@ -138,10 +154,13 @@ export function openAvailableReleaseNotes(): void {
     return;
   }
   _releaseNotesModal.set({
-    version: upd.version,
-    notes: (upd.notes ?? "").trim(),
-    url: githubReleaseUrlForVersion(upd.version),
-    source: "available",
+    windowId: currentWindowId(),
+    entry: {
+      version: upd.version,
+      notes: (upd.notes ?? "").trim(),
+      url: githubReleaseUrlForVersion(upd.version),
+      source: "available",
+    },
   });
 }
 
@@ -186,11 +205,14 @@ export async function checkPostUpdateReleaseNotes(): Promise<void> {
     const notes = pending?.notes?.trim() || bundled?.notes || "";
     if (notes || pending) {
       _releaseNotesModal.set({
-        version: currentVersion,
-        date: pending?.date ?? bundled?.date,
-        notes,
-        url: pending?.url ?? githubReleaseUrlForVersion(currentVersion),
-        source: "post-update",
+        windowId: currentWindowId(),
+        entry: {
+          version: currentVersion,
+          date: pending?.date ?? bundled?.date,
+          notes,
+          url: pending?.url ?? githubReleaseUrlForVersion(currentVersion),
+          source: "post-update",
+        },
       });
     }
   } catch {
@@ -198,37 +220,59 @@ export async function checkPostUpdateReleaseNotes(): Promise<void> {
   }
 }
 
+let _checkInFlight: Promise<AppUpdate | null> | null = null;
+let _timerGen = 0;
+
 /** Silently checks for a newer whole-app version and auto-downloads when enabled. */
 export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
   if (!isUpdaterPackaged()) return null;
+  if (_checkInFlight) return _checkInFlight;
   const st = _updateStatus();
   if (st === "checking" || st === "downloading" || st === "ready") {
     return _availableUpdate();
   }
 
-  try {
-    const found = await checkForUpdate({ locale: activeUpdateLocale() });
-    if (!found) return null;
-    batch(() => {
-      _availableUpdate.set(found);
-      _installQueuedOnQuit.set(false);
-      _updateError.set(null);
-      _updateStatus.set("available");
-    });
-    if (found.canInstall && autoDownloadUpdates()) {
-      void downloadAvailableUpdate({ autoQueueOnQuit: true });
+  let run: Promise<AppUpdate | null> | null = null;
+  run = (async (): Promise<AppUpdate | null> => {
+    try {
+      const found = await checkForUpdate({ locale: activeUpdateLocale() });
+      const cur = _updateStatus();
+      if (cur === "downloading" || cur === "ready") {
+        return _availableUpdate();
+      }
+      if (!found) return null;
+      batch(() => {
+        _availableUpdate.set(found);
+        _installQueuedOnQuit.set(false);
+        _updateError.set(null);
+        _updateStatus.set("available");
+      });
+      if (found.canInstall && autoDownloadUpdates()) {
+        void downloadAvailableUpdate({ autoQueueOnQuit: true, quiet: true });
+      }
+      return found;
+    } catch {
+      // Quiet background checks never surface error banners.
+      return null;
+    } finally {
+      if (_checkInFlight === run) {
+        _checkInFlight = null;
+      }
     }
-    return found;
-  } catch {
-    // Quiet background checks never surface error banners.
-    return null;
-  }
+  })();
+
+  _checkInFlight = run;
+  return run;
 }
 
 /** Manually checks GitHub Releases (`latest.json`) for a newer whole-app version. */
 export async function checkUpdatesManually(): Promise<AppUpdate | null> {
-  if (_updateStatus() === "checking" || _updateStatus() === "downloading") {
+  const st = _updateStatus();
+  if (st === "checking" || st === "downloading" || st === "ready") {
     return _availableUpdate();
+  }
+  if (_checkInFlight) {
+    return _checkInFlight;
   }
 
   if (!isUpdaterPackaged()) {
@@ -248,34 +292,46 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
     _updateProgress.set(null);
   });
 
-  try {
-    const found = await checkForUpdate({ locale: activeUpdateLocale() });
-    batch(() => {
-      _availableUpdate.set(found);
-      _installQueuedOnQuit.set(false);
-      _updateStatus.set(found ? "available" : "up-to-date");
-    });
-    if (found && found.canInstall && autoDownloadUpdates()) {
-      void downloadAvailableUpdate({ autoQueueOnQuit: true });
+  let run: Promise<AppUpdate | null> | null = null;
+  run = (async (): Promise<AppUpdate | null> => {
+    try {
+      const found = await checkForUpdate({ locale: activeUpdateLocale() });
+      batch(() => {
+        _availableUpdate.set(found);
+        _installQueuedOnQuit.set(false);
+        _updateStatus.set(found ? "available" : "up-to-date");
+      });
+      if (found && found.canInstall && autoDownloadUpdates()) {
+        void downloadAvailableUpdate({ autoQueueOnQuit: true });
+      }
+      return found;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      batch(() => {
+        _updateError.set(msg);
+        _updateStatus.set("error");
+      });
+      return null;
+    } finally {
+      if (_checkInFlight === run) {
+        _checkInFlight = null;
+      }
     }
-    return found;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    batch(() => {
-      _updateError.set(msg);
-      _updateStatus.set("error");
-    });
-    return null;
-  }
+  })();
+
+  _checkInFlight = run;
+  return run;
 }
 
 /** Downloads the last discovered update archive with live progress updates. */
 export async function downloadAvailableUpdate(options?: {
   autoQueueOnQuit?: boolean;
+  quiet?: boolean;
 }): Promise<boolean> {
   const found = _availableUpdate();
   if (!found || !found.canInstall) return false;
-  if (_updateStatus() === "downloading") return false;
+  const st = _updateStatus();
+  if (st === "downloading" || st === "ready") return st === "ready";
 
   batch(() => {
     _updateStatus.set("downloading");
@@ -301,6 +357,15 @@ export async function downloadAvailableUpdate(options?: {
     }
     return true;
   } catch (err) {
+    if (options?.quiet) {
+      // Preserve the `"available"` state & Sidebar update icon on transient background network failures.
+      batch(() => {
+        _updateProgress.set(null);
+        _updateError.set(null);
+        _updateStatus.set("available");
+      });
+      return false;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     batch(() => {
       _updateError.set(msg);
@@ -362,17 +427,21 @@ export function openUpdateDownloadPage(): void {
 export function scheduleStartupUpdateCheck(): void {
   if (_startupCheckScheduled) return;
   _startupCheckScheduled = true;
+  const gen = ++_timerGen;
 
   void prefsHydrated.then(() => {
+    if (gen !== _timerGen || !_startupCheckScheduled) return;
     void checkPostUpdateReleaseNotes();
     if (!isUpdaterPackaged()) return;
 
     _startupCheckTimer = setTimeout(() => {
       _startupCheckTimer = null;
+      if (gen !== _timerGen) return;
       void checkUpdatesSilently();
     }, STARTUP_CHECK_DELAY_MS);
 
     _periodicCheckTimer = setInterval(() => {
+      if (gen !== _timerGen) return;
       void checkUpdatesSilently();
     }, PERIODIC_CHECK_INTERVAL_MS);
   });
@@ -380,6 +449,7 @@ export function scheduleStartupUpdateCheck(): void {
 
 /** Stops background update check timers cleanly on shutdown. */
 export function cleanupUpdaterTimers(): void {
+  _timerGen += 1;
   if (_startupCheckTimer !== null) {
     clearTimeout(_startupCheckTimer);
     _startupCheckTimer = null;

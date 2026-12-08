@@ -39,9 +39,37 @@ import { FileEntryIcon } from "./FileEntryIcon";
 
 const SHELF_PANEL_DROP_ID = "shelf:panel";
 
-export function ShelfPanel() {
+function ShelfDropSurface(props: {
+  dropHovered: () => boolean;
+  children: unknown;
+}) {
   cleanup(() => unregisterDropTarget(SHELF_PANEL_DROP_ID));
 
+  return (
+    <View
+      ref={(r) =>
+        registerDropTarget({
+          id: SHELF_PANEL_DROP_ID,
+          kind: "shelf",
+          priority: 60,
+          ref: r,
+          getDestPath: () => SHELF_DROP_SENTINEL,
+          getLabel: () => t("shelf.title"),
+        })
+      }
+      testID="shelf-panel"
+      class={`w-full border-t px-3 py-2 gap-2 ${
+        props.dropHovered()
+          ? "border-primary bg-primary/10"
+          : "border-border bg-background"
+      } ${MOTION_CLASSES.hoverWash}`}
+    >
+      {props.children as any}
+    </View>
+  );
+}
+
+export function ShelfPanel() {
   const dropHovered = () => isDropTargetHovered(SHELF_PANEL_DROP_ID);
   const canDropToCurrentDir = () => {
     const dest = currentPath();
@@ -51,24 +79,7 @@ export function ShelfPanel() {
 
   return (
     <If when={shelfOpen()}>
-      <View
-        ref={(r) =>
-          registerDropTarget({
-            id: SHELF_PANEL_DROP_ID,
-            kind: "shelf",
-            priority: 60,
-            ref: r,
-            getDestPath: () => SHELF_DROP_SENTINEL,
-            getLabel: () => t("shelf.title"),
-          })
-        }
-        testID="shelf-panel"
-        class={`w-full border-t px-3 py-2 gap-2 ${
-          dropHovered()
-            ? "border-primary bg-primary/10"
-            : "border-border bg-background"
-        } ${MOTION_CLASSES.hoverWash}`}
-      >
+      <ShelfDropSurface dropHovered={dropHovered}>
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-1.5 min-w-0">
             <Icon
@@ -208,7 +219,7 @@ export function ShelfPanel() {
             </View>
           </Scroll>
         </If>
-      </View>
+      </ShelfDropSurface>
     </If>
   );
 }

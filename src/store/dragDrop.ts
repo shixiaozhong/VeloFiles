@@ -5,13 +5,14 @@ import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
 import { isArchiveView } from "../archivePath";
 import { t } from "../i18n";
-import { dropEntriesToFolder } from "./actions";
+import { captureActionOrigin, dropEntriesToFolder } from "./actions";
 import { addPathsToShelf, SHELF_DROP_SENTINEL } from "./shelf";
 import { currentWindowId } from "./windows";
 import {
   activeTabId,
   canTabAcceptSplit,
   canTabMergeIntoDualPane,
+  getTabsStore,
   isNonDirectoryPath,
   isVirtualView,
   mergeTabIntoDualPane,
@@ -247,6 +248,8 @@ export function finishFileDrag() {
   _hoveredDropTarget.set(null);
   if (!cur) return;
 
+  const origin = captureActionOrigin();
+
   void (async () => {
     if (!target && measureJob) {
       await measureJob;
@@ -256,9 +259,9 @@ export function finishFileDrag() {
     pendingMeasure = null;
     if (target) {
       if (target.kind === "shelf") {
-        void addPathsToShelf(cur.paths);
+        void addPathsToShelf(cur.paths, origin);
       } else {
-        dropEntriesToFolder(cur.mode, cur.paths, target.destPath);
+        dropEntriesToFolder(cur.mode, cur.paths, target.destPath, origin);
       }
     }
   })();
@@ -433,7 +436,9 @@ async function captureTabDropMeasurements(
   winId: string,
   sourceTabId: string,
 ): Promise<void> {
-  const allTabs = tabs();
+  const store = getTabsStore(winId);
+  const allTabs = store ? store.tabs() : tabs();
+  const currentActiveTabId = store ? store.activeTabId() : activeTabId();
   const sourceTab = allTabs.find((item) => item.id === sourceTabId);
   const canSplitSource = Boolean(sourceTab && canTabMergeIntoDualPane(sourceTab));
   const collectedTabs: MeasuredTabBox[] = [];
@@ -479,7 +484,7 @@ async function captureTabDropMeasurements(
       );
     }
 
-    const active = allTabs.find((t) => t.id === activeTabId());
+    const active = allTabs.find((t) => t.id === currentActiveTabId);
     if (wsRef && active && active.id !== sourceTabId && canTabAcceptSplit(active)) {
       jobs.push(
         wsRef
@@ -577,9 +582,14 @@ export function finishTabDrag() {
             y: Math.round(winBounds.originY + cur.y - 20),
           }
         : undefined;
-      moveTabToNewWindow(cur.sourceTabId, dropPosition);
+      moveTabToNewWindow(cur.sourceTabId, dropPosition, cur.windowId);
     } else {
-      mergeTabIntoDualPane(cur.sourceTabId, target.targetTabId, target.side);
+      const store = getTabsStore(cur.windowId);
+      if (store) {
+        store.mergeTabIntoDualPane(cur.sourceTabId, target.targetTabId, target.side);
+      } else {
+        mergeTabIntoDualPane(cur.sourceTabId, target.targetTabId, target.side);
+      }
     }
   })();
 }
@@ -650,6 +660,15 @@ export function cleanupWindowDragRefs(winId: string) {
   _tabRefsByWindow.delete(winId);
   _workspaceDropRefs.delete(winId);
   _tabBarDropRefs.delete(winId);
+  if (_activeFileDrag()?.windowId === winId) {
+    cancelFileDrag();
+  }
+  if (_activeTabDrag()?.windowId === winId) {
+    cancelTabDrag();
+  }
+  if (_activePaneDrag()?.windowId === winId) {
+    cancelPaneDrag();
+  }
 }
 
 function hitTestPaneDrop(

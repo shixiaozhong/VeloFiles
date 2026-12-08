@@ -1,5 +1,5 @@
 // Dedicated Git settings section (status overlay toggles, executable path, scan limits, cache control).
-import { cleanup, signal, View } from "nsh";
+import { cleanup, effect, signal, View } from "nsh";
 import { Switch } from "nsh/base";
 import type { GitStatusKind } from "git";
 import { t } from "../../i18n";
@@ -58,6 +58,10 @@ export function SettingsGitSection(props: { showCard: ShowCardFn }) {
   const exeDraft = signal(gitExecutablePath());
   const cacheCleared = signal(false);
   let clearedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  effect(() => {
+    exeDraft.set(gitExecutablePath());
+  });
 
   cleanup(() => {
     if (clearedTimer !== null) clearTimeout(clearedTimer);

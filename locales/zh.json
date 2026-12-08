@@ -961,6 +961,7 @@
       "quickLook": "快速预览（3D、PDF、视频、音频、Markdown、代码、压缩包）",
       "properties": "打开属性与 SHA-256 校验",
       "dualPane": "切换双栏分屏视图",
+      "fileShelf": "切换文件暂存架",
       "newWindow": "打开新的独立文件管理器窗口",
       "tabs": "新建标签页 / 关闭当前标签页 / 重新打开关闭的标签页",
       "addressAndFilter": "编辑地址栏路径（支持 Tab 补全）/ 筛选当前文件夹",
