@@ -1,4 +1,4 @@
-// About section (application metadata, whole-app updater, environment diagnostics, native Rust modules).
+// About section (application metadata, whole-app updater, and environment diagnostics).
 import { cleanup, Clipboard, Image, signal, View } from "nsh";
 import { Switch } from "nsh/base";
 import { OsShell } from "os-shell";
@@ -37,15 +37,6 @@ import {
 
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
 
-const NATIVE_MODULES: { name: string; desc: () => string }[] = [
-  { name: "explorer-fs", desc: () => t("settings.about.modExplorerFs") },
-  { name: "file-preview", desc: () => t("settings.about.modFilePreview") },
-  { name: "os-shell", desc: () => t("settings.about.modOsShell") },
-  { name: "quick-search", desc: () => t("settings.about.modQuickSearch") },
-  { name: "disk-tree", desc: () => t("settings.about.modDiskTree") },
-  { name: "git", desc: () => t("settings.about.modGit") },
-];
-
 export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: number }) {
   const copiedAboutInfo = signal(false);
   let copiedInfoTimer: ReturnType<typeof setTimeout> | null = null;
@@ -60,7 +51,6 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
       `Platform: ${formatPlatformName()}`,
       `CPU: ${props.cpuCount} logical cores`,
       `Search Index: ${formatIndexSummary()}`,
-      `Native Modules: ${NATIVE_MODULES.map((m) => m.name).join(", ")}`,
     ].join("\n");
     void Clipboard.writeText(lines);
     copiedAboutInfo.set(true);
@@ -434,24 +424,6 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                 {t("settings.about.stackValue")}
               </Text>
             </View>
-          </View>
-        </SettingCard>
-
-        <SettingCard
-          title={t("settings.about.modulesTitle")}
-          description={t("settings.about.modulesDesc")}
-        >
-          <View class="gap-2 border-t border-border pt-3">
-            <Each of={NATIVE_MODULES} key={(m) => m.name}>
-              {(mod) => (
-                <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
-                  <Badge label={mod().name} />
-                  <Text class="flex-1 text-right text-xs text-muted-foreground">
-                    {mod().desc()}
-                  </Text>
-                </View>
-              )}
-            </Each>
           </View>
         </SettingCard>
       </View>

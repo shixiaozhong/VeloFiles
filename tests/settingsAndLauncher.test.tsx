@@ -37,7 +37,8 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.press("id:settings-nav-about");
   await app.waitFor("id:about-hero-card");
   await app.waitFor("io.github.shixiaozhong.velofiles");
-  await app.waitFor("explorer-fs");
+  await app.waitFor("Application & environment");
+  expect(app.shows("explorer-fs")).toBe(false);
   await app.press("id:about-copy-info-btn");
   await app.waitFor("Copied");
 

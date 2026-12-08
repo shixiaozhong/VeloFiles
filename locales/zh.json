@@ -773,7 +773,7 @@
       "shortcuts": "快捷键",
       "shortcutsDesc": "文件浏览、预览、全盘搜索与启动器常用快捷键一览。",
       "about": "关于",
-      "aboutDesc": "应用程序版本、运行环境与核心原生模块信息。"
+      "aboutDesc": "应用程序版本、软件更新与运行环境信息。"
     },
     "language": {
       "title": "语言",
@@ -1013,15 +1013,7 @@
       "cpuValue": "%{count} 个逻辑核心",
       "searchEngineLabel": "搜索索引引擎",
       "stackLabel": "技术架构",
-      "stackValue": "Native Shell (NSH) · Rust + TypeScript",
-      "modulesTitle": "核心原生模块",
-      "modulesDesc": "由本地 Rust 扩展 crate 提供底层文件系统、预览、系统集成与索引能力。",
-      "modExplorerFs": "高速目录遍历、实时监听、文件传输与归档处理",
-      "modFilePreview": "3D 模型、PDF、音视频、代码与压缩包快速预览",
-      "modOsShell": "Windows 原生图标、右键菜单、系统字体与回收站集成",
-      "modQuickSearch": "NTFS/ReFS MFT 后台索引服务与拼音模糊搜索",
-      "modDiskTree": "多线程磁盘空间扫描与交互式矩形树图分析",
-      "modGit": "TortoiseGit 风格 Git 文件与文件夹状态角标、仓库发现与缓存引擎"
+      "stackValue": "Native Shell (NSH) · Rust + TypeScript"
     },
     "git": {
       "enableTitle": "显示 Git 状态角标",

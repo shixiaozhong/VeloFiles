@@ -773,7 +773,7 @@
       "shortcuts": "Shortcuts",
       "shortcutsDesc": "Keyboard shortcut reference for browsing, preview, search, and launcher.",
       "about": "About",
-      "aboutDesc": "Application version, runtime environment, and native Rust module details."
+      "aboutDesc": "Application version, updates, and runtime environment."
     },
     "language": {
       "title": "Language",
@@ -1013,15 +1013,7 @@
       "cpuValue": "%{count} logical cores",
       "searchEngineLabel": "Search index engine",
       "stackLabel": "Architecture",
-      "stackValue": "Native Shell (NSH) · Rust + TypeScript",
-      "modulesTitle": "Core native modules",
-      "modulesDesc": "Local Rust extension crates powering file I/O, previews, OS integration, and indexing.",
-      "modExplorerFs": "Fast directory enumeration, live watchers, transfers, and archives",
-      "modFilePreview": "Quick Look previews for 3D models, PDF, media, code, and archives",
-      "modOsShell": "Native Windows icons, shell context menus, system fonts, and Recycle Bin",
-      "modQuickSearch": "NTFS/ReFS MFT background index service with pinyin & fuzzy search",
-      "modDiskTree": "Multi-threaded disk space scanning and interactive treemap visualization",
-      "modGit": "TortoiseGit-style Git folder & file status overlays, repo discovery, and caching"
+      "stackValue": "Native Shell (NSH) · Rust + TypeScript"
     },
     "git": {
       "enableTitle": "Show Git status badges",
