@@ -9,16 +9,18 @@ import { t } from "../../i18n";
 import {
   applyUpdateNow,
   applyUpdateOnQuit,
-  autoCheckUpdates,
+  autoDownloadUpdates,
   availableUpdate,
   checkUpdatesManually,
   downloadAvailableUpdate,
   indexStatus,
   installIndexService,
   installQueuedOnQuit,
+  openAvailableReleaseNotes,
+  openCurrentReleaseNotes,
   openUpdateDownloadPage,
   serviceUpdating,
-  setAutoCheckUpdates,
+  setAutoDownloadUpdates,
   updateError,
   updateProgress,
   updateProgressPercent,
@@ -131,6 +133,14 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
               onPress={copyAboutInfo}
             />
             <Button
+              label={t("settings.about.changelog")}
+              icon="book-open"
+              variant="outline"
+              size="sm"
+              testID="about-changelog-btn"
+              onPress={openCurrentReleaseNotes}
+            />
+            <Button
               label={t("settings.about.openGithub")}
               icon="external-link"
               variant="ghost"
@@ -160,17 +170,17 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
             <View class="flex-row items-center justify-between gap-4">
               <View class="flex-1 min-w-0 gap-0.5">
                 <Text class="text-xs font-medium text-foreground">
-                  {t("settings.about.updateAutoTitle")}
+                  {t("settings.about.updateAutoDownloadTitle")}
                 </Text>
                 <Text class="text-xs text-muted-foreground">
-                  {t("settings.about.updateAutoDesc")}
+                  {t("settings.about.updateAutoDownloadDesc")}
                 </Text>
               </View>
               <Switch
-                checked={autoCheckUpdates()}
-                onChange={(e) => setAutoCheckUpdates(e.checked)}
-                testID="about-auto-update-switch"
-                accessibilityLabel={t("settings.about.updateAutoTitle")}
+                checked={autoDownloadUpdates()}
+                onChange={(e) => setAutoDownloadUpdates(e.checked)}
+                testID="about-auto-download-switch"
+                accessibilityLabel={t("settings.about.updateAutoDownloadTitle")}
                 trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                 thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
@@ -229,36 +239,41 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                             {t("settings.about.updateAvailable", { version: upd().version })}
                           </Text>
                         </View>
-                        <If
-                          when={upd().canInstall}
-                          else={
+                        <View class="flex-row flex-wrap items-center gap-2">
+                          <If when={Boolean(upd().notes && upd().notes!.trim().length > 0)}>
                             <Button
-                              label={t("settings.about.updateOpenDownload")}
-                              icon="external-link"
+                              label={t("settings.about.viewReleaseNotes")}
+                              icon="book-open"
+                              variant="outline"
+                              size="sm"
+                              testID="about-view-release-notes-btn"
+                              onPress={openAvailableReleaseNotes}
+                            />
+                          </If>
+                          <If
+                            when={upd().canInstall}
+                            else={
+                              <Button
+                                label={t("settings.about.updateOpenDownload")}
+                                icon="external-link"
+                                variant="primary"
+                                size="sm"
+                                testID="about-open-download-btn"
+                                onPress={openUpdateDownloadPage}
+                              />
+                            }
+                          >
+                            <Button
+                              label={t("settings.about.updateDownloadBtn")}
+                              icon="download"
                               variant="primary"
                               size="sm"
-                              testID="about-open-download-btn"
-                              onPress={openUpdateDownloadPage}
+                              testID="about-download-update-btn"
+                              onPress={() => void downloadAvailableUpdate({ autoQueueOnQuit: true })}
                             />
-                          }
-                        >
-                          <Button
-                            label={t("settings.about.updateDownloadBtn")}
-                            icon="download"
-                            variant="primary"
-                            size="sm"
-                            testID="about-download-update-btn"
-                            onPress={() => void downloadAvailableUpdate()}
-                          />
-                        </If>
-                      </View>
-                      <If when={Boolean(upd().notes && upd().notes!.trim().length > 0)}>
-                        <View class="rounded-md border border-border/60 bg-background/60 px-3 py-2">
-                          <Text class="text-xs text-muted-foreground">
-                            {upd().notes!.trim()}
-                          </Text>
+                          </If>
                         </View>
-                      </If>
+                      </View>
                     </View>
                   )}
                 </If>
@@ -318,6 +333,14 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                           onPress={() => void applyUpdateOnQuit()}
                         />
                       </If>
+                      <Button
+                        label={t("settings.about.viewReleaseNotes")}
+                        icon="book-open"
+                        variant="ghost"
+                        size="sm"
+                        testID="about-ready-release-notes-btn"
+                        onPress={openAvailableReleaseNotes}
+                      />
                     </View>
                   </View>
                 </If>

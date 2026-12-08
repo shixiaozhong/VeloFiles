@@ -236,7 +236,15 @@
     "collapse": "Collapse",
     "expand": "Expand",
     "collapseNamed": "Collapse %{label}",
-    "expandNamed": "Expand %{label}"
+    "expandNamed": "Expand %{label}",
+    "updateBtn": "Update",
+    "updateAvailableA11y": "Update v%{version} available, download now",
+    "updateAvailableTooltip": "VeloFiles v%{version} is available — click to download",
+    "updateDownloadingA11y": "Downloading update v%{version}",
+    "updateDownloadingTooltip": "Downloading VeloFiles v%{version}…",
+    "updateDownloadingPctTooltip": "Downloading VeloFiles v%{version} (%{pct}%)",
+    "updateReadyA11y": "Update v%{version} ready, restart to install",
+    "updateReadyTooltip": "VeloFiles v%{version} is ready — click to restart and update"
   },
   "home": {
     "openItem": "Open %{label}",
@@ -967,8 +975,10 @@
       "updateChecking": "Checking for updates…",
       "updateDownloading": "Downloading…",
       "updateDownloadingVersion": "Downloading v%{version}…",
-      "updateAutoTitle": "Check for updates on startup",
-      "updateAutoDesc": "Quietly check GitHub Releases in the background when VeloFiles starts.",
+      "updateAutoDownloadTitle": "Automatically download updates",
+      "updateAutoDownloadDesc": "Download new releases quietly in the background when detected, then prompt to restart.",
+      "changelog": "Release notes",
+      "viewReleaseNotes": "What's new",
       "updateUpToDate": "VeloFiles v%{version} is up to date.",
       "updateDevNotice": "Automatic updates are only available in packaged release builds.",
       "updateAvailable": "VeloFiles v%{version} is available",
@@ -1157,5 +1167,16 @@
       "untracked": "%{count} untracked",
       "clickToRefresh": "Click to refresh"
     }
+  },
+  "releaseNotes": {
+    "title": "What's New in VeloFiles %{version}",
+    "fallbackTitle": "Release notes",
+    "releasedOn": "Released %{date}",
+    "viewOnGithub": "View on GitHub",
+    "empty": "No detailed release notes were provided for this version.",
+    "sectionBreaking": "Breaking Changes",
+    "sectionAdded": "New Features",
+    "sectionChanged": "Improvements",
+    "sectionFixed": "Bug Fixes"
   }
 }

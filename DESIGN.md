@@ -40,6 +40,8 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Drive usage bar fill | Static / `transition-all duration-200` on refresh | Instant |
 | File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories); Git status overlays appear cleanly without row enter motion | None |
 | Status bar Git branch pill | `transition-colors duration-120` hover/active wash (`MOTION_CLASSES.hoverWash`) | Instant |
+| Sidebar update button & download spinner | `animate-spin` loop while downloading; `transition-colors duration-120` hover wash on action pill | `motion-reduce:animate-none` (static icon) |
+| Release Notes ("What's New") modal | `Dialog` `animation="fade"` | Instant |
 | Live / continuous indicator | None (directory listing is fast local I/O; brief text loading state if pending) | None |
 
 ## Keyboard & Accessibility Contract

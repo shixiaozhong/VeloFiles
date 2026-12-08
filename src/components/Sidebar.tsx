@@ -7,9 +7,12 @@ import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
 import { localizedDriveLabel, localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import {
   activeDialog,
+  applyUpdateNow,
+  availableUpdate,
   currentPath,
   customFavorites,
   diskTreeEnabled,
+  downloadAvailableUpdate,
   drives,
   fileTagsEnabled,
   HOME_VIEW_PATH,
@@ -26,6 +29,7 @@ import {
   openNewTab,
   openSettings,
   openTrash,
+  openUpdateDownloadPage,
   pinDroppedFolders,
   propertiesEntry,
   quickGridItems,
@@ -40,10 +44,13 @@ import {
   tagViewPath,
   TRASH_VIEW_PATH,
   unregisterDropTarget,
+  updateProgressPercent,
+  updateStatus,
   windowBackdrop,
   type FavoriteFolder,
   type ShortcutZone,
 } from "../store";
+import { requestSettingsSection } from "./settings/settingsShared";
 import {
   ContextMenu,
   Icon,
@@ -1315,13 +1322,13 @@ export function Sidebar() {
         )}
       </If>
 
-      {/* Bottom Settings Footer */}
-      <View class="border-t border-sidebar-border p-1.5">
+      {/* Bottom Settings Footer with unobtrusive update action on the right */}
+      <View class="flex-row items-center gap-1 border-t border-sidebar-border p-1.5">
         <BaseButton
           selected={isSettingsView(currentPath())}
           accessibilityLabel={t("common.settings")}
           onPress={openSettings}
-          class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-none ${
+          class={`h-8 flex-1 min-w-0 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-none ${
             isSettingsView(currentPath())
               ? "bg-accent"
               : "hover:bg-sidebar-accent active:bg-accent"
@@ -1333,7 +1340,7 @@ export function Sidebar() {
             tone={isSettingsView(currentPath()) ? "primary" : "muted"}
           />
           <Text
-            class={`text-xs ${
+            class={`truncate text-xs ${
               isSettingsView(currentPath())
                 ? "font-semibold text-foreground"
                 : "text-muted-foreground"
@@ -1342,6 +1349,85 @@ export function Sidebar() {
             {t("common.settings")}
           </Text>
         </BaseButton>
+
+        <If when={updateStatus() === "available"}>
+          <BaseButton
+            testID="sidebar-update-btn"
+            accessibilityLabel={t("sidebar.updateAvailableA11y", {
+              version: availableUpdate()?.version ?? "",
+            })}
+            onPress={() => {
+              const upd = availableUpdate();
+              if (upd?.canInstall) {
+                void downloadAvailableUpdate({ autoQueueOnQuit: true });
+              } else {
+                openUpdateDownloadPage();
+              }
+            }}
+            class={`size-8 shrink-0 items-center justify-center rounded-(--radius) bg-primary/12 hover:bg-primary/20 active:bg-primary/25 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+          >
+            <Icon name="cloud-download" size={15} tone="primary" />
+            <TooltipBubble
+              placement="top"
+              label={t("sidebar.updateAvailableTooltip", {
+                version: availableUpdate()?.version ?? "",
+              })}
+            />
+          </BaseButton>
+        </If>
+
+        <If when={updateStatus() === "downloading"}>
+          <BaseButton
+            testID="sidebar-update-btn"
+            accessibilityLabel={t("sidebar.updateDownloadingA11y", {
+              version: availableUpdate()?.version ?? "",
+            })}
+            onPress={() => {
+              requestSettingsSection("about");
+              openSettings();
+            }}
+            class={`size-8 shrink-0 items-center justify-center rounded-(--radius) bg-transparent hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+          >
+            <Icon
+              name="loader-circle"
+              size={15}
+              tone="primary"
+              class="animate-spin motion-reduce:animate-none"
+            />
+            <TooltipBubble
+              placement="top"
+              label={
+                updateProgressPercent() !== null
+                  ? t("sidebar.updateDownloadingPctTooltip", {
+                      version: availableUpdate()?.version ?? "",
+                      pct: updateProgressPercent() ?? 0,
+                    })
+                  : t("sidebar.updateDownloadingTooltip", {
+                      version: availableUpdate()?.version ?? "",
+                    })
+              }
+            />
+          </BaseButton>
+        </If>
+
+        <If when={updateStatus() === "ready"}>
+          <BaseButton
+            testID="sidebar-update-btn"
+            accessibilityLabel={t("sidebar.updateReadyA11y", {
+              version: availableUpdate()?.version ?? "",
+            })}
+            onPress={() => void applyUpdateNow()}
+            class={`size-8 shrink-0 items-center justify-center rounded-(--radius) bg-primary hover:bg-primary/90 active:bg-primary/80 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+          >
+            <Icon name="circle-arrow-up" size={15} tone="primary-foreground" />
+            <TooltipBubble
+              placement="top"
+              label={t("sidebar.updateReadyTooltip", {
+                version: availableUpdate()?.version ?? "",
+              })}
+            />
+          </BaseButton>
+        </If>
       </View>
     </View>
   );

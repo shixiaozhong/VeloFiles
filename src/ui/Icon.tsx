@@ -15,7 +15,9 @@ import {
   ChevronRight,
   ChevronUp,
   CircleAlert,
+  CircleArrowUp,
   ClipboardPaste,
+  CloudDownload,
   Columns2,
   Columns3,
   Command,
@@ -58,6 +60,7 @@ import {
   LayoutGrid,
   Link2,
   List,
+  LoaderCircle,
   Minus,
   Monitor,
   Moon,
@@ -179,7 +182,10 @@ export type IconName =
   | "rotate-ccw"
   | "rotate-cw"
   | "tag"
-  | "chart-pie";
+  | "chart-pie"
+  | "circle-arrow-up"
+  | "cloud-download"
+  | "loader-circle";
 
 export type IconTone =
   | "default"
@@ -283,6 +289,9 @@ const ICONS: Record<IconName, string> = {
   "rotate-cw": RotateCw,
   tag: Tag,
   "chart-pie": ChartPie,
+  "circle-arrow-up": CircleArrowUp,
+  "cloud-download": CloudDownload,
+  "loader-circle": LoaderCircle,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {

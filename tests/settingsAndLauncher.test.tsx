@@ -1,6 +1,7 @@
 // E2E tests for Settings, Quick Launcher, i18n locale switching, and typography customization.
 import { expect, open, test } from "nsh/test";
 import { OsShell } from "os-shell";
+import { parseReleaseNotesMarkdown } from "../src/releaseNotes";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
@@ -211,25 +212,113 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   expect(app.spanStyle("text:Home").fontSize).toBe(14);
 });
 
-test("Settings About exposes whole-app update check, search match, and auto-check toggle", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
-  await app.waitFor("App.tsx");
+test("Settings About exposes auto-download toggle, manual update check, Sidebar update button, and Release Notes modal", async () => {
+  // 1) Verify structured Keep-a-Changelog parser produces categorized sections
+  const parsed = parseReleaseNotesMarkdown(`Intro summary paragraph.
 
-  await app.keyboard.press("mod+,");
-  await app.waitFor("id:settings-view");
+### Breaking Changes
+- **Protocol v2**: Service IPC upgraded cleanly.
 
-  // Search for "update" surfaces the About section
-  await app.type("id:settings-search-input", "update");
-  await app.waitFor("id:settings-about-section");
-  await app.waitFor("id:about-check-updates-btn");
-  await app.waitFor("id:about-auto-update-switch");
+### Added
+- **Git Badges**: TortoiseGit-style folder icons.
+- **Release Notes**: Post-update changelog modal.`);
+  expect(parsed.hasStructuredSections).toBe(true);
+  expect(parsed.introParagraphs).toEqual(["Intro summary paragraph."]);
+  expect(parsed.sections.map((s) => s.tone)).toEqual(["breaking", "added"]);
+  expect(parsed.sections[1].items.length).toBe(2);
 
-  // Toggle startup auto-check switch off and back on
-  await app.press("id:about-auto-update-switch");
-  await app.press("id:about-auto-update-switch");
+  // 2) Dev/non-packaged runtime: auto-download toggle present, auto-check switch removed, changelog modal opens
+  const devApp = await open(APP_ENTRY, DESKTOP);
+  await devApp.waitFor("App.tsx");
+  expect(devApp.shows("id:sidebar-update-btn")).toBe(false);
 
-  // Trigger manual check in dev/test runtime -> shows friendly non-packaged notice
-  await app.press("id:about-check-updates-btn");
-  await app.waitFor("id:about-update-status");
-  await app.waitFor("Automatic updates are only available in packaged release builds.");
+  await devApp.keyboard.press("mod+,");
+  await devApp.waitFor("id:settings-view");
+  await devApp.type("id:settings-search-input", "update");
+  await devApp.waitFor("id:settings-about-section");
+  await devApp.waitFor("id:about-check-updates-btn");
+  await devApp.waitFor("id:about-auto-download-switch");
+  expect(devApp.shows("id:about-auto-update-switch")).toBe(false);
+
+  // Toggle auto-download switch off and back on
+  await devApp.press("id:about-auto-download-switch");
+  await devApp.press("id:about-auto-download-switch");
+
+  // Open current version changelog modal from hero button
+  await devApp.press("id:about-changelog-btn");
+  await devApp.waitFor("id:release-notes-modal");
+  await devApp.waitFor("id:release-notes-github-btn");
+  await devApp.press("id:release-notes-close-btn");
+  await devApp.waitFor("id:release-notes-modal", { state: "gone" });
+
+  // Manual check in dev runtime shows friendly non-packaged notice
+  await devApp.press("id:about-check-updates-btn");
+  await devApp.waitFor("id:about-update-status");
+  await devApp.waitFor("Automatic updates are only available in packaged release builds.");
+
+  // 3) Packaged runtime with auto-download disabled -> check finds update -> Sidebar Update button -> downloads to ready
+  const updApp = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({ autoDownloadUpdates: false }),
+    },
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: "0.1.0", build: 1, nshVersion: "0.8.1", packages: false },
+        checkForUpdate: {
+          version: "0.2.0",
+          notes: "### Added\n- **Sidebar Updater**: Inline download spinner and one-click restart.",
+          url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.2.0",
+          canInstall: true,
+          shell: false,
+        },
+        downloadUpdate: null,
+        installOnQuit: null,
+        installAndRestart: null,
+      },
+    },
+  });
+  await updApp.waitFor("App.tsx");
+  await updApp.keyboard.press("mod+,");
+  await updApp.waitFor("id:settings-view");
+  await updApp.press("id:settings-nav-about");
+  await updApp.waitFor("id:about-check-updates-btn");
+
+  // Trigger check -> stays in `available` because autoDownloadUpdates is false, showing Sidebar button
+  await updApp.press("id:about-check-updates-btn");
+  await updApp.waitFor("id:sidebar-update-btn");
+  await updApp.waitFor("id:about-view-release-notes-btn");
+
+  // Open incoming update's What's New modal
+  await updApp.press("id:about-view-release-notes-btn");
+  await updApp.waitFor("id:release-notes-modal");
+  await updApp.waitFor("What's New in VeloFiles 0.2.0");
+  await updApp.waitFor("Sidebar Updater");
+  await updApp.press("id:release-notes-close-btn");
+  await updApp.waitFor("id:release-notes-modal", { state: "gone" });
+
+  // Clicking Sidebar Update button downloads and transitions to ready (install-now button visible)
+  await updApp.press("id:sidebar-update-btn");
+  await updApp.waitFor("id:about-install-now-btn");
+});
+
+test("automatically opens What's New release notes modal once after upgrading from a previous version", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.updater.lastSeenVersion.v1": "0.0.9",
+      "explorer.updater.pendingReleaseNotes.v1": JSON.stringify({
+        version: "0.1.0",
+        date: "2026-12-08",
+        notes: "### Added\n- **Post-Update Notes**: Automatically shown once after upgrading.",
+        url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.1.0",
+        source: "post-update",
+      }),
+    },
+  });
+  await app.waitFor("id:release-notes-modal");
+  await app.waitFor("What's New in VeloFiles 0.1.0");
+  await app.waitFor("Post-Update Notes");
+  await app.press("id:release-notes-close-btn");
+  await app.waitFor("id:release-notes-modal", { state: "gone" });
 });

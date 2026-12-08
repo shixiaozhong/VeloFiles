@@ -236,7 +236,15 @@
     "collapse": "折叠",
     "expand": "展开",
     "collapseNamed": "折叠 %{label}",
-    "expandNamed": "展开 %{label}"
+    "expandNamed": "展开 %{label}",
+    "updateBtn": "更新",
+    "updateAvailableA11y": "发现新版本 v%{version}，点击下载",
+    "updateAvailableTooltip": "发现新版本 VeloFiles v%{version}，点击开始下载",
+    "updateDownloadingA11y": "正在下载更新 v%{version}",
+    "updateDownloadingTooltip": "正在下载 VeloFiles v%{version}…",
+    "updateDownloadingPctTooltip": "正在下载 VeloFiles v%{version}（%{pct}%）",
+    "updateReadyA11y": "新版本 v%{version} 已就绪，点击重启更新",
+    "updateReadyTooltip": "VeloFiles v%{version} 已下载完成，点击立即重启更新"
   },
   "home": {
     "openItem": "打开 %{label}",
@@ -967,8 +975,10 @@
       "updateChecking": "正在检查更新…",
       "updateDownloading": "正在下载…",
       "updateDownloadingVersion": "正在下载 v%{version}…",
-      "updateAutoTitle": "启动时自动检查更新",
-      "updateAutoDesc": "在 VeloFiles 启动后于后台静默检查 GitHub Releases 新版本。",
+      "updateAutoDownloadTitle": "自动下载更新",
+      "updateAutoDownloadDesc": "检测到新版本时在后台静默下载安装包，完成后在侧边栏提示重启更新。",
+      "changelog": "更新日志",
+      "viewReleaseNotes": "查看更新内容",
       "updateUpToDate": "当前已是最新版本（v%{version}）。",
       "updateDevNotice": "自动更新仅在正式打包发行的安装版/便携版中可用。",
       "updateAvailable": "发现新版本 VeloFiles v%{version}",
@@ -1157,5 +1167,16 @@
       "untracked": "%{count} 项未跟踪",
       "clickToRefresh": "点击刷新"
     }
+  },
+  "releaseNotes": {
+    "title": "VeloFiles %{version} 的更新内容",
+    "fallbackTitle": "更新内容",
+    "releasedOn": "%{date} 发布",
+    "viewOnGithub": "在 GitHub 上查看",
+    "empty": "此版本暂未提供详细更新说明。",
+    "sectionBreaking": "破坏性变更",
+    "sectionAdded": "新功能",
+    "sectionChanged": "优化与变更",
+    "sectionFixed": "问题修复"
   }
 }

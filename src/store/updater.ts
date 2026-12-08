@@ -1,19 +1,22 @@
 // Whole-app update store backed by NSH's built-in `nsh/updater` module.
-import { batch, signal } from "nsh";
+// Performs quiet startup & periodic background checks, optional auto-download with install-on-quit
+// staging, Sidebar status controls, and post-upgrade What's New release notes.
+import { batch, signal, Storage } from "nsh";
 import {
   checkForUpdate,
   downloadUpdate,
   installAndRestart,
   installOnQuit,
-  promptForUpdate,
   shellInfo,
   type AppUpdate,
   type UpdateProgress,
 } from "nsh/updater";
 import { OsShell } from "os-shell";
+import nshManifest from "../../nsh.json";
 import { locale } from "../i18n";
+import { BUNDLED_RELEASE_NOTES, type ReleaseNotesEntry } from "../releaseNotes";
 import { activeTaskCount, confirmQuitIfBusy } from "./actionsCore";
-import { autoCheckUpdates, languagePref, prefsHydrated } from "./prefs";
+import { autoDownloadUpdates, languagePref, prefsHydrated } from "./prefs";
 
 export type UpdateStatus =
   | "idle"
@@ -25,18 +28,36 @@ export type UpdateStatus =
   | "dev"
   | "error";
 
+const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
+const LAST_SEEN_VERSION_KEY = "explorer.updater.lastSeenVersion.v1";
+const PENDING_RELEASE_NOTES_KEY = "explorer.updater.pendingReleaseNotes.v1";
+const STARTUP_CHECK_DELAY_MS = 4000;
+const PERIODIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours for tray-resident sessions
+
 const _updateStatus = signal<UpdateStatus>("idle");
 const _availableUpdate = signal<AppUpdate | null>(null);
 const _updateProgress = signal<UpdateProgress | null>(null);
 const _updateError = signal<string | null>(null);
 const _installQueuedOnQuit = signal(false);
+const _releaseNotesModal = signal<ReleaseNotesEntry | null>(null);
+
 let _startupCheckScheduled = false;
+let _startupCheckTimer: ReturnType<typeof setTimeout> | null = null;
+let _periodicCheckTimer: ReturnType<typeof setInterval> | null = null;
+let _postUpdateChecked = false;
 
 export const updateStatus = () => _updateStatus();
 export const availableUpdate = () => _availableUpdate();
 export const updateProgress = () => _updateProgress();
 export const updateError = () => _updateError();
 export const installQueuedOnQuit = () => _installQueuedOnQuit();
+export const releaseNotesModal = () => _releaseNotesModal();
+
+/** Builds the canonical GitHub Release tag URL for `version`. */
+export function githubReleaseUrlForVersion(version: string): string {
+  const clean = version.trim().replace(/^v/i, "");
+  return clean ? `${GITHUB_REPO_URL}/releases/tag/v${clean}` : `${GITHUB_REPO_URL}/releases`;
+}
 
 /** Returns the active BCP 47 locale tag to request localized release notes from the update manifest. */
 export function activeUpdateLocale(): string {
@@ -60,6 +81,148 @@ export function updateProgressPercent(): number | null {
   const prog = _updateProgress();
   if (!prog || !prog.total || prog.total <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((prog.received / prog.total) * 100)));
+}
+
+function todayIsoDate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+async function persistPendingReleaseNotes(update: AppUpdate | null): Promise<void> {
+  if (!update?.version) return;
+  const payload: ReleaseNotesEntry = {
+    version: update.version,
+    date: todayIsoDate(),
+    notes: (update.notes ?? "").trim(),
+    url: githubReleaseUrlForVersion(update.version),
+    source: "post-update",
+  };
+  try {
+    await Storage.setItem(PENDING_RELEASE_NOTES_KEY, JSON.stringify(payload));
+  } catch {
+    // non-fatal
+  }
+}
+
+/** Opens the What's New / Release Notes dialog for the supplied entry. */
+export function openReleaseNotesModal(entry: ReleaseNotesEntry): void {
+  _releaseNotesModal.set(entry);
+}
+
+/** Closes the Release Notes dialog. */
+export function closeReleaseNotesModal(): void {
+  _releaseNotesModal.set(null);
+}
+
+/** Opens the Release Notes dialog for the currently installed app version. */
+export function openCurrentReleaseNotes(): void {
+  const ver = nshManifest.version;
+  const bundled = BUNDLED_RELEASE_NOTES[ver];
+  _releaseNotesModal.set({
+    version: ver,
+    date: bundled?.date,
+    notes: bundled?.notes ?? "",
+    url: githubReleaseUrlForVersion(ver),
+    source: "current",
+  });
+}
+
+/** Opens the Release Notes dialog for the discovered update (when available or ready). */
+export function openAvailableReleaseNotes(): void {
+  const upd = _availableUpdate();
+  if (!upd) {
+    openCurrentReleaseNotes();
+    return;
+  }
+  _releaseNotesModal.set({
+    version: upd.version,
+    notes: (upd.notes ?? "").trim(),
+    url: githubReleaseUrlForVersion(upd.version),
+    source: "available",
+  });
+}
+
+/**
+ * Checks whether the app just upgraded from a previous version and, if so, automatically
+ * presents the What's New release notes dialog once. First-time installs record the version
+ * silently without popping a modal.
+ */
+export async function checkPostUpdateReleaseNotes(): Promise<void> {
+  if (_postUpdateChecked) return;
+  _postUpdateChecked = true;
+
+  const currentVersion = nshManifest.version;
+  try {
+    const lastSeen = await Storage.getItem(LAST_SEEN_VERSION_KEY);
+    if (!lastSeen) {
+      await Storage.setItem(LAST_SEEN_VERSION_KEY, currentVersion);
+      return;
+    }
+    if (lastSeen === currentVersion) {
+      return;
+    }
+
+    // Version changed -> persist new seen version and surface release notes once.
+    await Storage.setItem(LAST_SEEN_VERSION_KEY, currentVersion);
+
+    let pending: ReleaseNotesEntry | null = null;
+    try {
+      const rawPending = await Storage.getItem(PENDING_RELEASE_NOTES_KEY);
+      if (rawPending) {
+        const parsed = JSON.parse(rawPending) as ReleaseNotesEntry;
+        if (parsed && parsed.version === currentVersion) {
+          pending = parsed;
+        }
+        await Storage.removeItem(PENDING_RELEASE_NOTES_KEY);
+      }
+    } catch {
+      // ignore malformed pending notes
+    }
+
+    const bundled = BUNDLED_RELEASE_NOTES[currentVersion];
+    const notes = pending?.notes?.trim() || bundled?.notes || "";
+    if (notes || pending) {
+      _releaseNotesModal.set({
+        version: currentVersion,
+        date: pending?.date ?? bundled?.date,
+        notes,
+        url: pending?.url ?? githubReleaseUrlForVersion(currentVersion),
+        source: "post-update",
+      });
+    }
+  } catch {
+    // ignore storage errors on restricted/headless runtimes
+  }
+}
+
+/** Silently checks for a newer whole-app version and auto-downloads when enabled. */
+export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
+  if (!isUpdaterPackaged()) return null;
+  const st = _updateStatus();
+  if (st === "checking" || st === "downloading" || st === "ready") {
+    return _availableUpdate();
+  }
+
+  try {
+    const found = await checkForUpdate({ locale: activeUpdateLocale() });
+    if (!found) return null;
+    batch(() => {
+      _availableUpdate.set(found);
+      _installQueuedOnQuit.set(false);
+      _updateError.set(null);
+      _updateStatus.set("available");
+    });
+    if (found.canInstall && autoDownloadUpdates()) {
+      void downloadAvailableUpdate({ autoQueueOnQuit: true });
+    }
+    return found;
+  } catch {
+    // Quiet background checks never surface error banners.
+    return null;
+  }
 }
 
 /** Manually checks GitHub Releases (`latest.json`) for a newer whole-app version. */
@@ -92,6 +255,9 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
       _installQueuedOnQuit.set(false);
       _updateStatus.set(found ? "available" : "up-to-date");
     });
+    if (found && found.canInstall && autoDownloadUpdates()) {
+      void downloadAvailableUpdate({ autoQueueOnQuit: true });
+    }
     return found;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -104,7 +270,9 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
 }
 
 /** Downloads the last discovered update archive with live progress updates. */
-export async function downloadAvailableUpdate(): Promise<boolean> {
+export async function downloadAvailableUpdate(options?: {
+  autoQueueOnQuit?: boolean;
+}): Promise<boolean> {
   const found = _availableUpdate();
   if (!found || !found.canInstall) return false;
   if (_updateStatus() === "downloading") return false;
@@ -119,7 +287,18 @@ export async function downloadAvailableUpdate(): Promise<boolean> {
     await downloadUpdate((progress) => {
       _updateProgress.set(progress);
     });
+    await persistPendingReleaseNotes(found);
     _updateStatus.set("ready");
+
+    // Stage for seamless install-on-quit in the background; clicking "Update" still applies immediately.
+    if (options?.autoQueueOnQuit) {
+      try {
+        await installOnQuit();
+        _installQueuedOnQuit.set(true);
+      } catch {
+        // Non-fatal: user can still click Update to installAndRestart().
+      }
+    }
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -139,6 +318,7 @@ export async function applyUpdateNow(): Promise<boolean> {
     if (!allow) return false;
   }
   _updateError.set(null);
+  await persistPendingReleaseNotes(_availableUpdate());
   try {
     await installAndRestart();
     return true;
@@ -156,6 +336,7 @@ export async function applyUpdateNow(): Promise<boolean> {
 export async function applyUpdateOnQuit(): Promise<boolean> {
   if (_updateStatus() !== "ready") return false;
   _updateError.set(null);
+  await persistPendingReleaseNotes(_availableUpdate());
   try {
     await installOnQuit();
     _installQueuedOnQuit.set(true);
@@ -177,28 +358,49 @@ export function openUpdateDownloadPage(): void {
   OsShell.openExternal(found.url);
 }
 
-/** Schedules a single quiet background update check shortly after startup when enabled in a packaged build. */
+/** Schedules always-on quiet startup & periodic (6h) update checks plus post-upgrade changelog check. */
 export function scheduleStartupUpdateCheck(): void {
   if (_startupCheckScheduled) return;
   _startupCheckScheduled = true;
-  if (!isUpdaterPackaged()) return;
 
   void prefsHydrated.then(() => {
-    if (!autoCheckUpdates()) return;
-    setTimeout(() => {
-      if (!autoCheckUpdates() || !isUpdaterPackaged()) return;
-      void promptForUpdate({ quiet: true, locale: activeUpdateLocale() });
-    }, 4000);
+    void checkPostUpdateReleaseNotes();
+    if (!isUpdaterPackaged()) return;
+
+    _startupCheckTimer = setTimeout(() => {
+      _startupCheckTimer = null;
+      void checkUpdatesSilently();
+    }, STARTUP_CHECK_DELAY_MS);
+
+    _periodicCheckTimer = setInterval(() => {
+      void checkUpdatesSilently();
+    }, PERIODIC_CHECK_INTERVAL_MS);
   });
+}
+
+/** Stops background update check timers cleanly on shutdown. */
+export function cleanupUpdaterTimers(): void {
+  if (_startupCheckTimer !== null) {
+    clearTimeout(_startupCheckTimer);
+    _startupCheckTimer = null;
+  }
+  if (_periodicCheckTimer !== null) {
+    clearInterval(_periodicCheckTimer);
+    _periodicCheckTimer = null;
+  }
+  _startupCheckScheduled = false;
 }
 
 /** Resets in-memory updater state (used by unit tests). */
 export function resetUpdaterStateForTest(): void {
+  cleanupUpdaterTimers();
+  _postUpdateChecked = false;
   batch(() => {
     _updateStatus.set("idle");
     _availableUpdate.set(null);
     _updateProgress.set(null);
     _updateError.set(null);
     _installQueuedOnQuit.set(false);
+    _releaseNotesModal.set(null);
   });
 }

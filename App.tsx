@@ -18,6 +18,7 @@ import { FileListView } from "./src/components/FileListView";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
+import { ReleaseNotesModal } from "./src/components/ReleaseNotesModal";
 import { ServiceUpdateBanner } from "./src/components/ServiceUpdateBanner";
 import { SettingsView } from "./src/components/SettingsView";
 import { requestSettingsSection } from "./src/components/settings/settingsShared";
@@ -48,6 +49,7 @@ import {
   cleanupDiskTreeScans,
   cleanupGitStatusJobs,
   cleanupQuickSearchTimers,
+  cleanupUpdaterTimers,
   cleanupWindowDragRefs,
   clearSelection,
   closeDialog,
@@ -577,6 +579,7 @@ function App(props: { windowId: string }) {
       <PropertiesDialog />
       <QuickLookModal />
       <QuickLauncherModal />
+      <ReleaseNotesModal />
     </View>
   );
 }
@@ -841,6 +844,7 @@ function Root() {
     cleanupActionResources();
     cleanupDiskTreeScans();
     cleanupGitStatusJobs();
+    cleanupUpdaterTimers();
   });
 
   cleanup(() => {
@@ -853,6 +857,7 @@ function Root() {
     cleanupQuickSearchTimers();
     cleanupDiskTreeScans();
     cleanupGitStatusJobs();
+    cleanupUpdaterTimers();
     stopReopen();
     stopSecondInstance();
     stopQuitRequest();
