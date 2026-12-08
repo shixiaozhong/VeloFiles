@@ -6,17 +6,17 @@
 
 **A fast, lightweight native Windows file explorer built with Native Shell (NSH) and Rust.**
 
-Tabbed workspace · Dual pane · Spacebar Quick Look & 3D preview · Virtual archives · DiskTree analyzer · Zero-UAC full-disk search
+Tabbed workspace · Dual pane & File Shelf · Git status overlays · Cloud & WSL · 3D/PDF Quick Look · Virtual archives · DiskTree · Zero-UAC NTFS search
 
 English · [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml/badge.svg)](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/shixiaozhong/VeloFiles?display_name=tag)](https://github.com/shixiaozhong/VeloFiles/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#download--installation)
-[![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#architecture)
+[![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#development)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-[Download](#download--installation) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Architecture](#architecture) · [Development](#development) · [Changelog](CHANGELOG.md)
+[Download](#download--installation) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Development](#development) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -24,11 +24,15 @@ English · [简体中文](README.zh-CN.md)
 
 ## Features
 
-### 🗂️ Tabbed Workspace & Dual Pane
-- **Custom TitleBar Tabs & Multi-Window**: Pin/duplicate tabs, startup session restore, closed-tab reopening (`Ctrl+Shift+T`), Home overview, and isolated multi-window sessions (`Ctrl+N`) with independent state and per-window dialogs.
+### 🗂️ Tabbed Workspace, Dual Pane & File Shelf
+- **Custom TitleBar Tabs & Multi-Window**: Pin/duplicate tabs, drag any tab out of the window to detach into a new window, startup session restore, closed-tab reopening (`Ctrl+Shift+T`), Home overview, and isolated multi-window sessions (`Ctrl+N`) with independent state and per-window dialogs.
 - **Flexible Views & Per-Folder Memory**: Details, Grid (**Extra large / Large / Medium / Small icons**), Miller Columns, Compact view, and `Group by` (Name / Date modified / Type / Size) with remembered per-folder layout, icon size, sort, and grouping.
-- **Side-by-Side Dual Pane (`Alt+Shift+P`)**: Drag any tab onto another tab or left/right workspace half to split, detach back with one click, swap/sync panes, switch active pane with `Tab`, and use independent history, breadcrumbs, and view modes per pane.
+- **Side-by-Side Dual Pane (`Alt+Shift+P`) & File Shelf (`Alt+Shift+S`)**: Drag any tab onto another tab or left/right workspace half to split, detach back with one click, swap/sync panes, switch active pane with `Tab`, and stage files across folders in the collapsible **File Shelf** dock for batch copy/move/compress.
 - **Smart Address Bar & Live Refresh**: Live path autocomplete (`Ctrl+L`) with `Tab` longest-common-prefix completion, real-time `ReadDirectoryChangesW` directory auto-refresh, and on-demand or automatic Details-view folder size calculation with LRU caching.
+
+### 🔀 Git Status Overlays, Cloud Drives & WSL
+- **TortoiseGit-Style Git Status (`ext/git`)**: Bottom-left Fluent status badges on files and folders, ancestor folder status bubbling, multi-repo parent directory scanning, Status Bar branch & ahead/behind pill, debounced live repository watching with `.gitignore` filtering, and dedicated Git Settings.
+- **Cloud Drives & Zero-Boot WSL Discovery**: Automatic Sidebar detection for OneDrive, iCloud, Dropbox, Google Drive, Proton, MEGA, Nutstore, Nextcloud, Synology, and Windows CfApi sync roots, plus HKCU registry-based WSL distribution browsing (`\\wsl.localhost\...`) without waking stopped VMs.
 
 ### 👁️ Spacebar Quick Look & Interactive 3D Preview
 - **Instant Preview (`Space`)**: Step through files with `←` / `→` for syntax-highlighted code/text (with line numbers & folding), Markdown (with relative local image resolution), CSV/TSV tables, images, inline native audio/video playback, and native Windows WinRT PDF multi-page preview.
@@ -51,9 +55,9 @@ English · [简体中文](README.zh-CN.md)
 - **Global Wake Hotkey**: Optional system-wide hotkey (`Alt+Space`, `Ctrl+Shift+Space`, `Ctrl+Alt+Space`, or `Alt+Q`) with system tray support.
 
 ### 🛡️ Resilient File Ops & Windows Integration
-- **Concurrent Multi-Job Transfers & Safe Conflicts**: Asynchronous chunked copy/move queue with cancel support, atomic backup-swap conflict resolution (`Overwrite` / `Skip` / `Keep both` + `Apply to all`), and full `Ctrl+Z` / `Ctrl+Y` Undo/Redo stack.
+- **Concurrent Transfers (Pause/Resume) & Safe Delete**: Asynchronous chunked copy/move queue with **Pause/Resume** & cancel, non-blocking permanent delete / Recycle Bin progress banners with large-item silent-deletion guard, atomic backup-swap conflict resolution (`Overwrite` / `Skip` / `Keep both` + `Apply to all`), and full `Ctrl+Z` / `Ctrl+Y` Undo/Redo stack.
 - **Drag-and-Drop & Batch Rename**: Drag files into subfolders, across tabs, Dual Panes, File Shelf, Sidebar Favorites/Tags/drives, or the Top Tab Bar (`Ctrl`-drag to copy, drag Sidebar shortcuts out like folders, drag out of archives to extract). Press `F2` on 2+ items for two-phase Batch Rename (Find/Replace, Prefix/Suffix, Numbering, Case/Extension) with live collision preview.
-- **Native Windows Touchpoints**: In-app Recycle Bin (`trash://`), Finder-style colored file tags (`tag:`) preserved across moves/undos, one-click Windows Quick Access import, native STA COM shell icons & `Open with…`, Windows Terminal (`` Ctrl+` ``) / VS Code actions, built-in whole-app updates (**Settings → About**), English & Simplified Chinese (`en` / `zh-CN`), 4 theme presets (`System` / `Light` / `Dark` / `Dark Gray`), and 6 accent colors.
+- **Native Windows Touchpoints**: In-app Recycle Bin (`trash://`), Finder-style colored file tags (`tag:`) preserved across moves/undos, live drive capacity refresh, one-click Windows Quick Access import, native STA COM shell icons & `Open with…`, Windows Terminal (`` Ctrl+` ``) / VS Code actions, built-in whole-app updates (**Settings → About** + Sidebar update controls, auto-download, What's New dialog & stale index service prompt), English & Simplified Chinese (`en` / `zh-CN`), Windows Mica / Mica Alt backdrop, 4 theme presets, and 6 accent colors.
 
 ---
 
@@ -104,66 +108,6 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 
 ---
 
-## Architecture
-
-VeloFiles uses **NSH Mixed Mode**: a reactive TSX UI layer communicating with **6 standalone Rust `nshm` native modules** (with blocking filesystem/COM/Git/archive workloads offloaded off the UI thread) plus an optional standalone Windows service binary.
-
-```mermaid
-flowchart LR
-  UI["TSX Reactive UI<br/>App.tsx · src/components/ · src/store/"]
-  FS["ext/explorer-fs<br/>FS · Transfers · Archives · Watch"]
-  PV["ext/file-preview<br/>3D · PDF · 3MF · Text/CSV/MD"]
-  DT["ext/disk-tree<br/>CSR Arena Scanner · Treemap"]
-  GT["ext/git<br/>Status Overlays · Live Repo Watch"]
-  OS["ext/os-shell<br/>Drives · Cloud/WSL · Recycle Bin · COM"]
-  QS["ext/quick-search<br/>Launcher · Pinyin · Hotkey"]
-  SVC["VeloFilesIndexService.exe<br/>NTFS MFT/USN · ReFS Indexer"]
-
-  UI --> FS
-  UI --> PV
-  UI --> DT
-  UI --> GT
-  UI --> OS
-  UI --> QS
-  QS <-->|"Local Named Pipe"| SVC
-```
-
-```text
-App.tsx                              Multi-window shell, tray lifecycle & global keymaps
-nsh.json                             App manifest, permissions & native extension declarations
-src/
-├── archivePath.ts                   Virtual `archive://` path parser & format detection
-├── batchRename.ts                   Two-phase batch-rename engine & collision validator
-├── pathAutocomplete.ts              Address Bar draft parser & LCP completion engine
-├── format.ts / i18n.ts              Formatting utilities & en / zh-CN localization
-├── ui/                              Design tokens, theme & viz palettes, styled controls
-├── store/
-│   ├── actionsCore.ts               Per-window origin context, CRUD, dialogs & tag sync
-│   ├── actionsHistory.ts            Undo/Redo history stack & reverse-execution engine
-│   ├── actionsTransfer.ts           Concurrent transfer queue, conflict policy & compress/extract
-│   ├── tabsFactory.ts / tabsSession.ts / tabsDiskTree.ts
-│   │                                Per-window tabs, dual-pane state, session restore & DiskTree
-│   └── prefs.ts / launcher.ts / dragDrop.ts / folderSizes.ts / tags.ts / directoryWatch.ts / windows.ts
-└── components/
-    ├── file-list/                   Details/Grid views, archive/.3mf banner, context menus & interactions
-    ├── disk-tree/                   Controls bar, rows, squarified Treemap & helpers
-    ├── settings/                    General, Appearance, Files, Tools & About sections
-    ├── preview/                     Media, WinRT PDF & CSV/TSV table previews
-    └── ...                          TitleBar, Sidebar, AddressBar, CommandBar, DetailsPane,
-                                     QuickLookModal, Model3dViewer, QuickLauncherModal, TrashView, etc.
-ext/
-├── explorer-fs/                     Directory listing, CRUD, async transfers (pause/resume), delete jobs, archive/{browse,compress,extract}, watch
-├── file-preview/                    3D STL/OBJ/GLB parser & simplifier, PDF renderer, archive/.3mf preview
-├── disk-tree/                       Multi-threaded CSR arena scanner, Treemap aggregation & LRU/TTL pruning
-├── git/                             TortoiseGit-style status overlays, ancestor bubbling, multi-repo scan & debounced live repo watcher
-├── os-shell/                        Drives, Cloud/WSL discovery, Recycle Bin (capacity guard + progress), Win32 icons & Quick Access COM
-└── quick-search/                    App/file search, pinyin matcher, global hotkey & VeloFilesIndexService binary
-tests/                               Domain E2E test suites (fileOps, archivesAndPreview, viewsAndTabs, settingsAndLauncher, gitStatus, p1Productivity)
-scripts/package-windows.ps1          Windows release bundler (portable ZIP, Inno Setup installer & SHA256SUMS)
-```
-
----
-
 ## Development
 
 ### Prerequisites
@@ -202,8 +146,12 @@ cargo test --manifest-path ext/git/Cargo.toml
 cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 
-# TSX unit tests
-nsh test src/archivePath.test.tsx src/batchRename.test.tsx src/format.test.tsx src/pathAutocomplete.test.tsx src/store/actions.test.tsx
+# TSX unit tests (one suite per invocation)
+nsh test src/archivePath.test.tsx
+nsh test src/batchRename.test.tsx
+nsh test src/format.test.tsx
+nsh test src/pathAutocomplete.test.tsx
+nsh test src/store/actions.test.tsx
 
 # Headless desktop UI E2E suites
 nsh test App.test.tsx

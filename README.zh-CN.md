@@ -6,17 +6,17 @@
 
 **基于 Native Shell (NSH) 与 Rust 构建的轻量级原生 Windows 文件管理器。**
 
-标签页工作区 · 双栏分屏 · 空格键 Quick Look 与 3D 预览 · 压缩包虚拟浏览 · DiskTree 空间分析 · 零 UAC 全盘秒搜
+标签页工作区 · 双栏与文件暂存架 · Git 状态角标 · 云盘与 WSL · 3D/PDF 快速预览 · 压缩包虚拟浏览 · DiskTree · 零 UAC 全盘秒搜
 
 [English](README.md) · 简体中文
 
 [![CI](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml/badge.svg)](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/shixiaozhong/VeloFiles?display_name=tag)](https://github.com/shixiaozhong/VeloFiles/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#下载与安装)
-[![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#项目架构)
+[![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#开发与构建)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-[下载与安装](#下载与安装) · [核心特性](#核心特性) · [快捷键](#快捷键速查) · [项目架构](#项目架构) · [开发与构建](#开发与构建) · [更新日志](CHANGELOG.md)
+[下载与安装](#下载与安装) · [核心特性](#核心特性) · [快捷键](#快捷键速查) · [开发与构建](#开发与构建) · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -24,11 +24,15 @@
 
 ## 核心特性
 
-### 🗂️ 标签页工作区与双栏分屏
-- **自定义标题栏标签页与多窗口**：支持固定/复制标签页、启动会话恢复、`Ctrl+Shift+T` 恢复已关闭标签页、主页总览以及相互隔离的多窗口实例（`Ctrl+N`）。
+### 🗂️ 标签页工作区、双栏分屏与文件暂存架
+- **自定义标题栏标签页与多窗口**：支持固定/复制标签页、将标签页拖出窗口独立成新窗口、启动会话恢复、`Ctrl+Shift+T` 恢复已关闭标签页、主页总览以及相互隔离的多窗口实例（`Ctrl+N`）。
 - **多视图与按目录记忆**：支持详细信息、网格（**超大 / 大 / 中 / 小图标**）、分栏（Miller Columns）、紧凑视图以及按名称 / 修改日期 / 类型 / 大小分组，并自动按目录记忆布局、图标大小、排序与分组方式。
-- **左右双栏分屏（`Alt+Shift+P`）**：支持直接将顶部标签页拖拽到另一标签页或工作区左/右半区完成分屏，一键拆回独立标签页，支持互换/同步路径、`Tab` 切换活动面板，两侧拥有独立的导航历史、面包屑与视图模式。
+- **左右双栏分屏（`Alt+Shift+P`）与文件暂存架（`Alt+Shift+S`）**：支持直接将顶部标签页拖拽到另一标签页或工作区左/右半区完成分屏，一键拆回独立标签页，支持互换/同步路径、`Tab` 切换活动面板；底部可折叠**文件暂存架**支持跨目录暂存文件并一键批量复制/移动/压缩。
 - **智能地址栏与实时刷新**：`Ctrl+L` 编辑路径时提供实时路径自动补全与 `Tab` 最长公共前缀补全；基于 `ReadDirectoryChangesW` 实时监听目录变更；详细信息视图支持按需或自动计算文件夹大小（带 LRU 缓存）。
+
+### 🔀 Git 状态角标、云盘与 WSL 发现
+- **TortoiseGit 风格 Git 状态叠加（`ext/git`）**：文件与文件夹左下角展示 Fluent 状态角标，支持祖先目录状态向上冒泡、父目录多仓库并发扫描、状态栏分支与领先/落后状态胶囊、带 `.gitignore` 过滤的防抖实时仓库监听，以及独立 Git 设置页。
+- **云盘与零唤醒 WSL 探测**：侧边栏自动识别 OneDrive、iCloud、Dropbox、Google Drive、Proton、MEGA、坚果云、Nextcloud、Synology 及 Windows CfApi 同步根目录，并直接从 HKCU 注册表发现已安装的 WSL 发行版（`\\wsl.localhost\...`），不唤醒已休眠的虚拟机。
 
 ### 👁️ 空格键 Quick Look 与交互式 3D 预览
 - **极速空格预览（`Space`）**：预览时可用 `←` / `→` 快速切换文件，支持代码/文本语法高亮（含行号与折叠）、Markdown（自动解析本地相对图片）、CSV/TSV 表格、图片、原生音视频内联播放，以及基于 Windows WinRT 的原生 PDF 多页预览。
@@ -51,9 +55,9 @@
 - **全局唤醒快捷键**：支持自定义系统级热键（`Alt+Space`、`Ctrl+Shift+Space`、`Ctrl+Alt+Space`、`Alt+Q`）与最小化到系统托盘。
 
 ### 🛡️ 可靠文件操作与 Windows 原生集成
-- **多任务并发传输与安全冲突处理**：支持多组异步分块复制/移动任务并发与取消、基于原子备份交换的命名冲突处理（覆盖 / 跳过 / 保留两者 + 应用到剩余冲突），以及完整的 `Ctrl+Z` / `Ctrl+Y` 撤销/重做栈。
+- **并发传输（暂停/恢复）与安全删除**：支持多组异步分块复制/移动任务并发、**暂停/恢复**与取消；永久删除与回收站均提供非阻塞进度横幅及超限防静默永久删除确认；基于原子备份交换的命名冲突处理（覆盖 / 跳过 / 保留两者 + 应用到剩余冲突），以及完整的 `Ctrl+Z` / `Ctrl+Y` 撤销/重做栈。
 - **拖拽操作与批量重命名**：支持跨目录、跨标签页、双栏、文件暂存架、侧边栏收藏夹/标签/磁盘及顶部标签栏拖拽（支持将文件夹拖入收藏夹固定、拖到标签打标、拖到顶部标签栏新建标签页，也支持从收藏夹拖出；默认移动，按住 `Ctrl` 复制，压缩包内拖出解压）；选中 2 个及以上文件按 `F2` 进入两阶段批量重命名（查找替换、前后缀、编号、大小写/扩展名），实时预览重名冲突。
-- **原生 Windows 体验**：应用内回收站（`trash://`）、Finder 风格彩色文件标签（`tag:`，移动/撤销自动迁移）、一键导入 Windows 快速访问、STA COM 原生系统图标与「打开方式…」、Windows Terminal（`` Ctrl+` ``）/ VS Code 集成、内置整包自动更新（**设置 → 关于**）、中英双语（`zh-CN` / `en`）、4 套主题预设与 6 种强调色。
+- **原生 Windows 体验**：应用内回收站（`trash://`）、Finder 风格彩色文件标签（`tag:`，移动/撤销自动迁移）、实时磁盘容量刷新、一键导入 Windows 快速访问、STA COM 原生系统图标与「打开方式…」、Windows Terminal（`` Ctrl+` ``）/ VS Code 集成、内置整包自动更新（**设置 → 关于** + 侧栏更新图标、后台自动下载、更新内容弹窗与旧版索引服务同步提醒）、中英双语（`zh-CN` / `en`）、Windows Mica / Mica Alt 材质、4 套主题预设与 6 种强调色。
 
 ---
 
@@ -104,66 +108,6 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 
 ---
 
-## 项目架构
-
-VeloFiles 采用 **NSH 混合模式（Mixed Mode）**：前端为响应式 TSX 界面层，后端由 **6 个独立 Rust `nshm` 原生扩展 Crate**（阻塞型文件/COM/Git/压缩包任务均已卸载至后台线程池）以及可选的独立 Windows 索引服务二进制组成。
-
-```mermaid
-flowchart LR
-  UI["TSX 响应式界面<br/>App.tsx · src/components/ · src/store/"]
-  FS["ext/explorer-fs<br/>文件系统 · 传输队列 · 压缩包 · 目录监听"]
-  PV["ext/file-preview<br/>3D 模型 · PDF · 3MF · 文本/表格/MD"]
-  DT["ext/disk-tree<br/>CSR Arena 扫描器 · 矩形树图聚合"]
-  GT["ext/git<br/>Git 状态角标 · 实时仓库监听"]
-  OS["ext/os-shell<br/>磁盘 · 云盘/WSL · 回收站 · COM 壳层"]
-  QS["ext/quick-search<br/>快速启动器 · 拼音匹配 · 全局热键"]
-  SVC["VeloFilesIndexService.exe<br/>NTFS MFT/USN · ReFS 后台索引"]
-
-  UI --> FS
-  UI --> PV
-  UI --> DT
-  UI --> GT
-  UI --> OS
-  UI --> QS
-  QS <-->|"本机 Named Pipe"| SVC
-```
-
-```text
-App.tsx                              多窗口壳层、托盘生命周期与全局快捷键映射
-nsh.json                             应用清单、权限声明与原生扩展配置
-src/
-├── archivePath.ts                   虚拟 `archive://` 路径解析与格式识别
-├── batchRename.ts                   两阶段批量重命名规则引擎与冲突校验
-├── pathAutocomplete.ts              地址栏草稿解析与最长公共前缀补全引擎
-├── format.ts / i18n.ts              格式化工具与中/英本地化加载器
-├── ui/                              设计系统 Token、主题/可视化色板与基础控件
-├── store/
-│   ├── actionsCore.ts               多窗口来源上下文、CRUD、弹窗与标签同步
-│   ├── actionsHistory.ts            撤销/重做历史栈与逆操作执行器
-│   ├── actionsTransfer.ts           并发传输队列、冲突策略与压缩/解压任务
-│   ├── tabsFactory.ts / tabsSession.ts / tabsDiskTree.ts
-│   │                                多窗口标签页、双栏状态、会话恢复与 DiskTree 联动
-│   └── prefs.ts / launcher.ts / dragDrop.ts / folderSizes.ts / tags.ts / directoryWatch.ts / windows.ts
-└── components/
-    ├── file-list/                   详情/网格列表、压缩包/.3mf 横幅、右键菜单与交互
-    ├── disk-tree/                   控制栏、目录行、矩形树图面板与辅助模块
-    ├── settings/                    常规、外观、文件、工具与关于分节页面
-    ├── preview/                     音视频、WinRT PDF 与 CSV/TSV 表格预览组件
-    └── ...                          TitleBar、Sidebar、AddressBar、CommandBar、DetailsPane、
-                                     QuickLookModal、Model3dViewer、QuickLauncherModal、TrashView 等
-ext/
-├── explorer-fs/                     目录枚举、CRUD、异步传输（暂停/恢复）、删除任务、archive/{browse,compress,extract}、监听
-├── file-preview/                    STL/OBJ/GLB 解析与网格简化、PDF 渲染、压缩包/.3mf 预览
-├── disk-tree/                       多线程 CSR Arena 扫描器、Treemap 聚合与空闲 LRU/TTL 清理
-├── git/                             TortoiseGit 风格状态角标、祖先冒泡、多仓库扫描与防抖实时仓库监听
-├── os-shell/                        驱动器、云盘与 WSL 探测、回收站（超限防护与进度）、Win32 图标与快速访问 COM
-└── quick-search/                    应用/文件检索、拼音匹配、全局热键与 VeloFilesIndexService 二进制
-tests/                               按业务域拆分的 E2E 测试套件（fileOps、archivesAndPreview、viewsAndTabs、settingsAndLauncher、gitStatus、p1Productivity）
-scripts/package-windows.ps1          Windows 发版打包脚本（便携 ZIP、Inno Setup 安装包与 SHA256SUMS）
-```
-
----
-
 ## 开发与构建
 
 ### 环境要求
@@ -202,8 +146,12 @@ cargo test --manifest-path ext/git/Cargo.toml
 cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 
-# TSX 单元测试
-nsh test src/archivePath.test.tsx src/batchRename.test.tsx src/format.test.tsx src/pathAutocomplete.test.tsx src/store/actions.test.tsx
+# TSX 单元测试（每次运行单个测试文件）
+nsh test src/archivePath.test.tsx
+nsh test src/batchRename.test.tsx
+nsh test src/format.test.tsx
+nsh test src/pathAutocomplete.test.tsx
+nsh test src/store/actions.test.tsx
 
 # 无头桌面 UI 端到端测试套件
 nsh test App.test.tsx
