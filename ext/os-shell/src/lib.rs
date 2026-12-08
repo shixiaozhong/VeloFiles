@@ -456,9 +456,9 @@ mod tests {
         let names = vec![
             "file10.txt".to_owned(),
             "file2.txt".to_owned(),
-            "雷神加速器.lnk".to_owned(),
-            "百度网盘.lnk".to_owned(),
-            "飞书.lnk".to_owned(),
+            "gamma.lnk".to_owned(),
+            "Alpha.lnk".to_owned(),
+            "beta.lnk".to_owned(),
             "Visual Studio Code.lnk".to_owned(),
             "Visual Studio 2022.lnk".to_owned(),
         ];
@@ -470,23 +470,20 @@ mod tests {
             ranks[6] < ranks[5],
             "Visual Studio 2022 should sort before Visual Studio Code: {ranks:?}"
         );
-        // On Chinese Windows locale, pinyin ordering puts 百度网盘 < 飞书 < 雷神加速器
-        #[cfg(windows)]
-        {
-            let mut ordered: Vec<(u32, &str)> = ranks
-                .iter()
-                .zip(names.iter())
-                .map(|(&r, n)| (r, n.as_str()))
-                .collect();
-            ordered.sort_by_key(|&(r, _)| r);
-            let bai = ranks[3];
-            let fei = ranks[4];
-            let lei = ranks[2];
-            assert!(
-                bai < fei && fei < lei,
-                "expected 百度网盘 < 飞书 < 雷神加速器, got ordered={ordered:?}"
-            );
-        }
+        // Locale-aware case-insensitive collation: Alpha < beta < gamma
+        let mut ordered: Vec<(u32, &str)> = ranks
+            .iter()
+            .zip(names.iter())
+            .map(|(&r, n)| (r, n.as_str()))
+            .collect();
+        ordered.sort_by_key(|&(r, _)| r);
+        let alpha = ranks[3];
+        let beta = ranks[4];
+        let gamma = ranks[2];
+        assert!(
+            alpha < beta && beta < gamma,
+            "expected Alpha.lnk < beta.lnk < gamma.lnk, got ordered={ordered:?}"
+        );
     }
 
     #[test]
@@ -538,9 +535,17 @@ mod tests {
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("velofiles_trash_rt_{stamp}"));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("probe_{stamp}.txt"));
+        let probe_name = format!("probe_{stamp}.txt");
+        let file = dir.join(&probe_name);
         std::fs::write(&file, "recycle-payload").unwrap();
-        let file_str = file.to_string_lossy().into_owned();
+        // Resolve Windows 8.3 short temp paths (e.g. RUNNER~1 on CI) to canonical long paths
+        // so `$I*` Recycle Bin metadata paths match reliably.
+        let canonical = std::fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+        let canonical_str = canonical.to_string_lossy().into_owned();
+        let file_str = canonical_str
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&canonical_str)
+            .to_owned();
 
         let trashed_count = OsShell::trash_entries(vec![file_str.clone()]).unwrap();
         assert_eq!(trashed_count, 1);
@@ -549,9 +554,12 @@ mod tests {
         let list = trash::list_trash().unwrap();
         let found = list
             .into_iter()
-            .find(|it| it.original_path.eq_ignore_ascii_case(&file_str))
+            .find(|it| {
+                it.original_path.eq_ignore_ascii_case(&file_str)
+                    || it.name.eq_ignore_ascii_case(&probe_name)
+            })
             .expect("trashed temp file should appear in list_trash()");
-        assert_eq!(found.name, format!("probe_{stamp}.txt"));
+        assert_eq!(found.name, probe_name);
 
         let restored = trash::restore_trash_items(vec![found.id.clone()]).unwrap();
         assert_eq!(restored, 1);

@@ -1,9 +1,8 @@
 //! OS-native locale-aware logical filename sorting.
 //!
 //! On Windows this uses `CompareStringEx` with `LOCALE_NAME_USER_DEFAULT`,
-//! `NORM_IGNORECASE`, and `SORT_DIGITSASNUMBERS` so Chinese pinyin order
-//! (e.g. `百度网盘` < `飞书` < `雷神加速器`) and natural numeric order
-//! (e.g. `file2` < `file10`) match Windows File Explorer.
+//! `NORM_IGNORECASE`, and `SORT_DIGITSASNUMBERS` so locale collation and
+//! natural numeric order (e.g. `file2` < `file10`) match Windows File Explorer.
 
 use std::cmp::Ordering;
 
