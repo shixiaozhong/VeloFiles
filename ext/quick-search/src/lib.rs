@@ -32,8 +32,9 @@ pub mod svc_runtime {
         FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,
     };
     pub use crate::service_ipc::{
-        LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME,
-        SERVICE_NAME, installed_service_exe_path, legacy_service_exe_path,
+        BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest,
+        PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, installed_service_exe_path,
+        legacy_service_exe_path,
     };
     pub use crate::volume::VolumeIndex;
 }
@@ -385,6 +386,7 @@ mod tests {
             scan_ms: 820.5,
             usn_watching: true,
             error: None,
+            service_version: Some(service_ipc::BUNDLED_SERVICE_VERSION.to_owned()),
         };
         let raw_resp = serde_json::to_string(&resp).expect("serialize resp");
         let parsed_resp: PipeResponse = serde_json::from_str(&raw_resp).expect("deserialize resp");

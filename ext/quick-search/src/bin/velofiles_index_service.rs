@@ -406,6 +406,9 @@ mod service_app {
                         scan_ms: guard.scan_ms,
                         usn_watching: guard.usn_watching,
                         error: guard.error.clone(),
+                        service_version: Some(
+                            quick_search::svc_runtime::BUNDLED_SERVICE_VERSION.to_owned(),
+                        ),
                     }
                 }
                 PipeRequest::Rebuild { include_drives } => {

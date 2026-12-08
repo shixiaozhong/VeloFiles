@@ -30,6 +30,7 @@ struct EngineState {
     mru: HashMap<String, u32>,
     service_indexed_files: u32,
     service_volumes: Vec<String>,
+    service_version: Option<String>,
     heartbeat_epoch: u64,
 }
 
@@ -46,6 +47,7 @@ impl Default for EngineState {
             mru: HashMap::new(),
             service_indexed_files: 0,
             service_volumes: Vec::new(),
+            service_version: None,
             heartbeat_epoch: 0,
         }
     }
@@ -96,6 +98,7 @@ fn probe_and_sync_service(eng: &SearchEngine) -> bool {
         scan_ms,
         usn_watching,
         error,
+        service_version,
     }) = service_ipc::send_request(&PipeRequest::Status)
     else {
         return false;
@@ -111,6 +114,7 @@ fn probe_and_sync_service(eng: &SearchEngine) -> bool {
         guard.state = state;
         guard.service_indexed_files = indexed_files;
         guard.service_volumes = indexed_volumes;
+        guard.service_version = service_version;
         guard.scan_ms = scan_ms;
         guard.usn_watching = usn_watching;
         guard.error = error;
@@ -149,6 +153,7 @@ pub fn status() -> IndexStatus {
                 guard.state = "idle".to_owned();
                 guard.service_indexed_files = 0;
                 guard.service_volumes.clear();
+                guard.service_version = None;
                 guard.usn_watching = false;
             }
         }
@@ -158,8 +163,15 @@ pub fn status() -> IndexStatus {
     };
 
     let service_installed = service_connected || service_ipc::is_service_installed();
-    let service_update_available =
-        service_installed && service_ipc::is_service_update_available();
+    let running_service_version = {
+        let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
+        guard.service_version.clone()
+    };
+    let service_update_available = service_installed
+        && service_ipc::is_service_update_available(
+            service_connected,
+            running_service_version.as_deref(),
+        );
     let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
     let (indexed_files, indexed_volumes) = if guard.mode == "service" {
         (guard.service_indexed_files, guard.service_volumes.clone())
@@ -233,6 +245,7 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                 scan_ms,
                 usn_watching,
                 error,
+                service_version,
             }) = service_ipc::send_request(&PipeRequest::Status)
             {
                 if generation.load(Ordering::Acquire) != epoch {
@@ -245,6 +258,7 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                     guard.state = state;
                     guard.service_indexed_files = indexed_files;
                     guard.service_volumes = indexed_volumes;
+                    guard.service_version = service_version;
                     guard.scan_ms = scan_ms;
                     guard.usn_watching = usn_watching;
                     guard.error = error;
@@ -355,6 +369,7 @@ pub fn stop_index() {
     guard.mode = "idle".to_owned();
     guard.volumes.clear();
     guard.apps.clear();
+    guard.service_version = None;
     guard.scan_ms = 0.0;
     guard.usn_watching = false;
     guard.error = None;

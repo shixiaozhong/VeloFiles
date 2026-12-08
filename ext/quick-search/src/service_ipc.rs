@@ -14,6 +14,9 @@ pub const SERVICE_DISPLAY_NAME: &str = "VeloFiles Index Service";
 /// Executable filename for the standalone background index service.
 pub const SERVICE_EXE_NAME: &str = "VeloFilesIndexService.exe";
 
+/// Application / service semantic version synchronized from `nsh.json` at compile time.
+pub const BUNDLED_SERVICE_VERSION: &str = env!("VELOFILES_APP_VERSION");
+
 /// Legacy SCM service identifier cleaned up automatically during install/uninstall.
 pub const LEGACY_SERVICE_NAME: &str = "NshIndexService";
 
@@ -64,6 +67,8 @@ pub enum PipeResponse {
         scan_ms: f64,
         usn_watching: bool,
         error: Option<String>,
+        #[serde(default)]
+        service_version: Option<String>,
     },
     Search {
         items: Vec<PipeHit>,
@@ -432,9 +437,53 @@ static SERVICE_DIFF_CACHE: std::sync::OnceLock<
     std::sync::Mutex<Option<(ServiceCompareKey, bool)>>,
 > = std::sync::OnceLock::new();
 
-/// Returns `true` when `VeloFilesIndexService.exe` is installed in `%ProgramData%` and differs
-/// from the app-bundled binary (meaning a newer version shipped with an app update).
-pub fn is_service_update_available() -> bool {
+/// Parses a semantic version string such as `"0.2.0"` or `"v1.3.2-rc.1"` into `(major, minor, patch)`.
+pub fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed.split(['-', '+']).next()?.trim();
+    if core.is_empty() {
+        return None;
+    }
+    let mut parts = core.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = match parts.next() {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    let patch: u32 = match parts.next() {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    Some((major, minor, patch))
+}
+
+/// Determines whether the app-bundled index service should be offered as an upgrade over the
+/// currently installed service.
+///
+/// - When the running service reports a valid semantic version, prompts **only** when
+///   `bundled_version > running_version` (never downgrading a newer installed service).
+/// - When the running service is legacy/unversioned (`None`) or offline, falls back to
+///   `binaries_differ`.
+pub fn is_bundled_service_newer(
+    bundled_version: &str,
+    running_version: Option<&str>,
+    binaries_differ: bool,
+) -> bool {
+    if let Some(rv) = running_version
+        && let (Some(b), Some(r)) = (parse_semver_tuple(bundled_version), parse_semver_tuple(rv))
+    {
+        return b > r;
+    }
+    binaries_differ
+}
+
+/// Returns `true` when `VeloFilesIndexService.exe` is installed in `%ProgramData%` and the
+/// app-bundled binary is strictly newer (by semver when the running service reports its version,
+/// or by byte diff for legacy/stopped services).
+pub fn is_service_update_available(
+    service_connected: bool,
+    running_version: Option<&str>,
+) -> bool {
     #[cfg(windows)]
     {
         let installed = installed_service_exe_path();
@@ -449,6 +498,18 @@ pub fn is_service_update_available() -> bool {
             .eq_ignore_ascii_case(&installed.to_string_lossy())
         {
             return false;
+        }
+
+        // Fast authoritative path: when connected to a versioned service, compare semver directly
+        // so an older app build can never falsely prompt to downgrade a newer installed service.
+        if service_connected
+            && let Some(rv) = running_version
+            && let (Some(b), Some(r)) = (
+                parse_semver_tuple(BUNDLED_SERVICE_VERSION),
+                parse_semver_tuple(rv),
+            )
+        {
+            return b > r;
         }
 
         let (Ok(meta_b), Ok(meta_i)) =
@@ -468,7 +529,11 @@ pub fn is_service_update_available() -> bool {
         if let Ok(guard) = cache.lock() {
             if let Some((cached_key, cached_val)) = guard.as_ref() {
                 if *cached_key == key {
-                    return *cached_val;
+                    return is_bundled_service_newer(
+                        BUNDLED_SERVICE_VERSION,
+                        if service_connected { running_version } else { None },
+                        *cached_val,
+                    );
                 }
             }
         }
@@ -477,10 +542,15 @@ pub fn is_service_update_available() -> bool {
         if let Ok(mut guard) = cache.lock() {
             *guard = Some((key, differs));
         }
-        differs
+        is_bundled_service_newer(
+            BUNDLED_SERVICE_VERSION,
+            if service_connected { running_version } else { None },
+            differs,
+        )
     }
     #[cfg(not(windows))]
     {
+        let _ = (service_connected, running_version);
         false
     }
 }
@@ -552,7 +622,10 @@ fn run_elevated_service_cmd(bin: &std::path::Path, arg: &str) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
-    use super::files_differ;
+    use super::{
+        BUNDLED_SERVICE_VERSION, PipeResponse, files_differ, is_bundled_service_newer,
+        parse_semver_tuple,
+    };
     use std::fs;
 
     fn temp_path(name: &str) -> std::path::PathBuf {
@@ -586,5 +659,36 @@ mod tests {
         let _ = fs::remove_file(&a);
         let _ = fs::remove_file(&b);
         let _ = fs::remove_file(&c);
+    }
+
+    #[test]
+    fn compares_service_versions_without_downgrading_newer_installed_service() {
+        assert_eq!(parse_semver_tuple("0.2.0"), Some((0, 2, 0)));
+        assert_eq!(parse_semver_tuple("v1.4.2-rc.1"), Some((1, 4, 2)));
+        assert_eq!(parse_semver_tuple("2.1"), Some((2, 1, 0)));
+        assert_eq!(parse_semver_tuple("invalid"), None);
+        assert!(parse_semver_tuple(BUNDLED_SERVICE_VERSION).is_some());
+
+        // Bundled strictly newer -> prompt upgrade
+        assert!(is_bundled_service_newer("0.2.0", Some("0.1.0"), true));
+        assert!(is_bundled_service_newer("0.2.0", Some("0.1.0"), false));
+        // Installed service strictly newer -> never prompt / never downgrade
+        assert!(!is_bundled_service_newer("0.1.0", Some("0.2.0"), true));
+        // Same version -> already up to date
+        assert!(!is_bundled_service_newer("0.2.0", Some("0.2.0"), true));
+        // Legacy service without version field -> fall back to binary diff
+        assert!(is_bundled_service_newer("0.2.0", None, true));
+        assert!(!is_bundled_service_newer("0.2.0", None, false));
+
+        // Legacy status payload missing `service_version` still deserializes cleanly
+        let legacy_json = r#"{"kind":"status","state":"ready","indexed_files":10,"indexed_volumes":["C:\\"],"scan_ms":12.0,"usn_watching":true,"error":null}"#;
+        let parsed: PipeResponse = serde_json::from_str(legacy_json).expect("legacy status");
+        assert!(matches!(
+            parsed,
+            PipeResponse::Status {
+                service_version: None,
+                ..
+            }
+        ));
     }
 }
