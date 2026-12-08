@@ -14,7 +14,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 - **Surfaces**: `background` (window chrome / toolbar), `card` (main file canvas & details pane), `sidebar` (left navigation rail), `popover` (menus, dialogs, tooltips), `muted` (hover/subtle fills), `accent` (selection & hover highlight).
 - **Text**: `foreground` (primary labels & file names), `muted-foreground` (dates, sizes, types, paths, empty hints).
 - **Interactive**: `primary` / `primary-foreground` (default commit actions, drive usage fill, active tab indicator), `destructive` (delete confirmation & error states), `border` / `input` / `ring` (1px hairlines and outward focus ring).
-- **File semantic roles**: `folder` (warm amber folder glyph), `code` (cool indigo code glyph), `media` (emerald image/media glyph), `archive` (amber/orange archive glyph).
+- **File semantic roles**: `folder` (warm amber folder glyph), `code` (cool indigo code glyph), `media` (emerald image/media glyph), `archive` (amber/orange archive glyph), and `git-clean` / `git-modified` / `git-added` / `git-untracked` / `git-conflict` / `git-ignored` / `git-badge-fg` (TortoiseGit-style bottom-left icon overlays).
 - **Radii**: `radius` (6pt controls, menus, rows), `radius-lg` (8pt cards, dialogs, tabs).
 
 ## Motion Tokens (`src/ui/motion.ts`)
@@ -38,7 +38,8 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Dialog (New Folder / New File / Rename) open / close | `Dialog` `animation="fade"` | Instant |
 | Details / Preview pane show / hide | `LayoutAnimation` (`base`, 240ms) triggered on user toggle | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Drive usage bar fill | Static / `transition-all duration-200` on refresh | Instant |
-| File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories) | None |
+| File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories); Git status overlays appear cleanly without row enter motion | None |
+| Status bar Git branch pill | `transition-colors duration-120` hover/active wash (`MOTION_CLASSES.hoverWash`) | Instant |
 | Live / continuous indicator | None (directory listing is fast local I/O; brief text loading state if pending) | None |
 
 ## Keyboard & Accessibility Contract

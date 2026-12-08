@@ -2,6 +2,7 @@
 import { batch, computed, LayoutAnimation, reduceMotion, resource, signal, Storage } from "nsh";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { invalidateFolderSizesForDir } from "./folderSizes";
+import { invalidateGitStatusForDir } from "./gitStatus";
 import {
   diskTreeEnabled,
   gridSizeForPath,
@@ -441,11 +442,17 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     const tab = activeTab();
     batch(() => {
       if (pane !== "right") {
-        if (!isNonDirectoryPath(tab.left.path)) invalidateFolderSizesForDir(tab.left.path);
+        if (!isNonDirectoryPath(tab.left.path)) {
+          invalidateFolderSizesForDir(tab.left.path);
+          invalidateGitStatusForDir(tab.left.path);
+        }
         _leftRefreshTick.update((n) => n + 1);
       }
       if (pane !== "left") {
-        if (!isNonDirectoryPath(tab.right.path)) invalidateFolderSizesForDir(tab.right.path);
+        if (!isNonDirectoryPath(tab.right.path)) {
+          invalidateFolderSizesForDir(tab.right.path);
+          invalidateGitStatusForDir(tab.right.path);
+        }
         _rightRefreshTick.update((n) => n + 1);
       }
     });

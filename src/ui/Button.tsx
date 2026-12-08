@@ -48,10 +48,14 @@ const SIZE_ICON: Record<ButtonSize, number> = {
   md: 15,
 };
 
-export function TooltipBubble(props: { label: string; shortcut?: string }) {
+export function TooltipBubble(props: {
+  label: string;
+  shortcut?: string;
+  placement?: "top" | "bottom";
+}) {
   return (
     <Tooltip
-      placement="bottom"
+      placement={props.placement ?? "bottom"}
       offset={6}
       class="max-w-96 flex-row items-center gap-2 rounded-(--radius) border border-border bg-popover px-2.5 py-1 shadow-md"
       startingClass="opacity-0 scale-95"

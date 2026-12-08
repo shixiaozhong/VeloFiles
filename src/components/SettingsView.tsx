@@ -8,6 +8,7 @@ import {
   ABOUT_KEYWORDS,
   clearRequestedSettingsSection,
   DISK_TREE_KEYWORDS,
+  GIT_KEYWORDS,
   matchesFilter,
   requestedSettingsSection,
   SECTIONS,
@@ -20,6 +21,7 @@ import { SettingsAboutSection } from "./settings/SettingsAboutSection";
 import { SettingsAppearanceSection } from "./settings/SettingsAppearanceSection";
 import { SettingsFilesSection } from "./settings/SettingsFilesSection";
 import { SettingsGeneralSection } from "./settings/SettingsGeneralSection";
+import { SettingsGitSection } from "./settings/SettingsGitSection";
 import { SettingsToolsSection } from "./settings/SettingsToolsSection";
 
 export function SettingsView() {
@@ -60,6 +62,7 @@ export function SettingsView() {
     showCard("shortcuts", SETTINGS_KEYWORDS.shortcuts) ||
     showCard("launcher", SETTINGS_KEYWORDS.launcher) ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
+    showCard("git", GIT_KEYWORDS) ||
     showCard("about", ABOUT_KEYWORDS);
 
   return (
@@ -155,6 +158,7 @@ export function SettingsView() {
             <SettingsAppearanceSection showCard={showCard} />
             <SettingsFilesSection showCard={showCard} />
             <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
+            <SettingsGitSection showCard={showCard} />
             <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />
 
             {/* Empty Search State */}

@@ -13,6 +13,7 @@ export type SettingsSectionId =
   | "shortcuts"
   | "launcher"
   | "disktree"
+  | "git"
   | "about";
 
 const _requestedSettingsSection = signal<SettingsSectionId | null>(null);
@@ -34,6 +35,9 @@ export const STARTUP_GROUP_KEYWORDS =
 
 export const DISK_TREE_KEYWORDS =
   "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";
+
+export const GIT_KEYWORDS =
+  "git status overlay badge tortoise branch repo repository clean ignored untracked conflict modified deleted added executable path timeout concurrency workers cache local drives 状态 角标 图标 分支 仓库 干净 忽略 冲突 修改 路径 超时 并发 缓存 本地磁盘";
 
 export const ABOUT_KEYWORDS =
   "about version build app id platform windows rust nsh velofiles github modules environment update updates upgrade check auto latest 关于 版本 软件 信息 环境 模块 更新 检查 升级 自动更新";
@@ -97,6 +101,12 @@ export const SECTIONS: SectionDef[] = [
     label: () => t("settings.sections.disktree"),
     icon: "chart-pie",
     description: () => t("settings.sections.disktreeDesc"),
+  },
+  {
+    id: "git",
+    label: () => t("settings.sections.git"),
+    icon: "git-branch",
+    description: () => t("settings.sections.gitDesc"),
   },
   {
     id: "about",

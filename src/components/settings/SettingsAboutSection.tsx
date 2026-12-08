@@ -41,6 +41,7 @@ const NATIVE_MODULES: { name: string; desc: () => string }[] = [
   { name: "os-shell", desc: () => t("settings.about.modOsShell") },
   { name: "quick-search", desc: () => t("settings.about.modQuickSearch") },
   { name: "disk-tree", desc: () => t("settings.about.modDiskTree") },
+  { name: "git", desc: () => t("settings.about.modGit") },
 ];
 
 export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: number }) {

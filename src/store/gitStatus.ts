@@ -1,0 +1,335 @@
+// Reactive Git repository status & TortoiseGit-style folder overlay cache store.
+import { batch, signal } from "nsh";
+import type { FileEntry } from "explorer-fs";
+import {
+  Git,
+  type GitEntryStatus,
+  type GitEnvironment,
+  type GitRepoSummary,
+  type GitStatusKind,
+} from "git";
+import {
+  gitExecutablePath,
+  gitLocalDrivesOnly,
+  gitMaxChildRepos,
+  gitMaxConcurrency,
+  gitScanChildRepos,
+  gitShowCleanBadge,
+  gitShowIgnoredBadge,
+  gitStatusEnabled,
+  gitTimeoutSecs,
+  prefsHydrated,
+  setGitExecutablePathPref,
+} from "./prefs";
+
+const MAX_ENTRY_CACHE = 4000;
+const MAX_SUMMARY_CACHE = 256;
+const GIT_POLL_MS = 45;
+
+const entryStatusCache = new Map<string, GitEntryStatus>();
+const dirSummaryCache = new Map<string, GitRepoSummary | null>();
+
+const _gitStatusVersion = signal(0);
+const _gitRefreshSeq = signal(0);
+const _gitEnv = signal<GitEnvironment>({
+  available: false,
+  version: "",
+  executablePath: "",
+  error: null,
+});
+let envInitialized = false;
+
+interface ActiveGitChannel {
+  jobId: number;
+  dirKey: string;
+  timer: ReturnType<typeof setInterval> | null;
+}
+
+const activeChannels = new Map<string, ActiveGitChannel>();
+
+function normalizeKey(path: string): string {
+  const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
+  if (trimmed.length <= 3) return trimmed;
+  return trimmed.replace(/\\+$/, "");
+}
+
+function setEntryStatus(key: string, entry: GitEntryStatus) {
+  if (entryStatusCache.has(key)) {
+    entryStatusCache.delete(key);
+  }
+  entryStatusCache.set(key, entry);
+  while (entryStatusCache.size > MAX_ENTRY_CACHE) {
+    const oldest = entryStatusCache.keys().next().value;
+    if (oldest === undefined) break;
+    entryStatusCache.delete(oldest);
+  }
+}
+
+function setDirSummary(dirKey: string, summary: GitRepoSummary | null) {
+  if (dirSummaryCache.has(dirKey)) {
+    dirSummaryCache.delete(dirKey);
+  }
+  dirSummaryCache.set(dirKey, summary);
+  while (dirSummaryCache.size > MAX_SUMMARY_CACHE) {
+    const oldest = dirSummaryCache.keys().next().value;
+    if (oldest === undefined) break;
+    dirSummaryCache.delete(oldest);
+  }
+}
+
+function stopChannel(channel: string) {
+  const existing = activeChannels.get(channel);
+  if (!existing) return;
+  activeChannels.delete(channel);
+  if (existing.timer !== null) {
+    clearInterval(existing.timer);
+  }
+  Git.releaseJob(existing.jobId);
+}
+
+/** Ensures the host Git CLI environment has been probed (applying any saved custom path). */
+export function ensureGitEnvironmentProbed(): GitEnvironment {
+  if (!envInitialized) {
+    envInitialized = true;
+    const saved = gitExecutablePath();
+    const env = saved ? Git.setExecutablePath(saved) : Git.probeEnvironment(false);
+    _gitEnv.set(env);
+  }
+  return _gitEnv();
+}
+
+// Re-sync custom Git path once persistent preferences hydrate on startup.
+void prefsHydrated.then(() => {
+  const saved = gitExecutablePath();
+  if (saved) {
+    envInitialized = true;
+    _gitEnv.set(Git.setExecutablePath(saved));
+    _gitRefreshSeq.update((n) => n + 1);
+  } else if (!envInitialized) {
+    ensureGitEnvironmentProbed();
+  }
+});
+
+/** Reactive detected host Git environment (availability, version, executable path). */
+export const gitEnvironment = () => {
+  if (!envInitialized) {
+    ensureGitEnvironmentProbed();
+  }
+  return _gitEnv();
+};
+
+/** Re-probes the host Git CLI environment and refreshes visible directories if available. */
+export function refreshGitEnvironment(): GitEnvironment {
+  envInitialized = true;
+  const saved = gitExecutablePath();
+  const env = saved ? Git.setExecutablePath(saved) : Git.probeEnvironment(true);
+  batch(() => {
+    _gitEnv.set(env);
+    if (env.available) {
+      entryStatusCache.clear();
+      dirSummaryCache.clear();
+      _gitStatusVersion.update((n) => n + 1);
+      _gitRefreshSeq.update((n) => n + 1);
+    }
+  });
+  return env;
+}
+
+/** Saves a custom `git` executable path (empty string restores auto-detection) and re-probes. */
+export function applyGitExecutablePath(path: string): GitEnvironment {
+  const trimmed = path.trim();
+  setGitExecutablePathPref(trimmed);
+  envInitialized = true;
+  const env = Git.setExecutablePath(trimmed);
+  batch(() => {
+    _gitEnv.set(env);
+    entryStatusCache.clear();
+    dirSummaryCache.clear();
+    _gitStatusVersion.update((n) => n + 1);
+    _gitRefreshSeq.update((n) => n + 1);
+  });
+  return env;
+}
+
+/** Reactive signal incremented whenever Git status data updates. */
+export const gitStatusVersion = () => _gitStatusVersion();
+
+/** Reactive signal incremented when callers should re-query Git status for open panes. */
+export const gitRefreshSeq = () => _gitRefreshSeq();
+
+/** Returns the raw cached Git entry status for `path`, or `null` when unavailable/disabled. */
+export function gitEntryStatusFor(path: string): GitEntryStatus | null {
+  if (!gitStatusEnabled()) return null;
+  void _gitStatusVersion();
+  const key = normalizeKey(path);
+  if (!key) return null;
+  return entryStatusCache.get(key) ?? null;
+}
+
+/** Returns the visible badge kind for `path` after applying user visibility preferences. */
+export function gitVisibleBadgeFor(path: string): GitStatusKind {
+  const info = gitEntryStatusFor(path);
+  if (!info || info.status === "none") return "none";
+  if (info.status === "clean" && !gitShowCleanBadge()) return "none";
+  if (info.status === "ignored" && !gitShowIgnoredBadge()) return "none";
+  return info.status;
+}
+
+/** Returns the cached enclosing Git repository summary for directory `dirPath`, if any. */
+export function gitRepoSummaryFor(dirPath: string): GitRepoSummary | null {
+  if (!gitStatusEnabled()) return null;
+  void _gitStatusVersion();
+  const key = normalizeKey(dirPath);
+  if (!key) return null;
+  return dirSummaryCache.get(key) ?? null;
+}
+
+/** Cancels any active Git status scan running on `channel`. */
+export function cancelGitStatusChannel(channel: string) {
+  stopChannel(channel);
+}
+
+/** Invalidates cached Git status overlapping `dirPath` (on directory refresh or file mutations). */
+export function invalidateGitStatusForDir(dirPath: string) {
+  const dirKey = normalizeKey(dirPath);
+  if (!dirKey) return;
+  Git.invalidatePath(dirPath);
+  const prefix = dirKey.endsWith("\\") ? dirKey : `${dirKey}\\`;
+  let removed = false;
+  for (const key of Array.from(entryStatusCache.keys())) {
+    if (key === dirKey || key.startsWith(prefix) || dirKey.startsWith(`${key}\\`)) {
+      entryStatusCache.delete(key);
+      removed = true;
+    }
+  }
+  for (const key of Array.from(dirSummaryCache.keys())) {
+    if (key === dirKey || key.startsWith(prefix) || dirKey.startsWith(`${key}\\`)) {
+      dirSummaryCache.delete(key);
+      removed = true;
+    }
+  }
+  if (removed) {
+    _gitStatusVersion.update((n) => n + 1);
+  }
+  _gitRefreshSeq.update((n) => n + 1);
+}
+
+/** Clears all Rust and JS Git status caches and triggers active panes to re-scan. */
+export function clearGitStatusCache() {
+  Git.clearCache();
+  batch(() => {
+    entryStatusCache.clear();
+    dirSummaryCache.clear();
+    _gitStatusVersion.update((n) => n + 1);
+    _gitRefreshSeq.update((n) => n + 1);
+  });
+}
+
+/** Triggers a forced Git status re-scan for currently visible panes (e.g. from StatusBar click). */
+export function triggerGitStatusRefresh(dirPath?: string) {
+  if (dirPath) {
+    invalidateGitStatusForDir(dirPath);
+  } else {
+    clearGitStatusCache();
+  }
+}
+
+/** Triggers a lightweight non-forced re-check (uses `.git/HEAD` & `.git/index` fingerprint). */
+export function bumpGitRefreshSeq() {
+  if (!gitStatusEnabled()) return;
+  _gitRefreshSeq.update((n) => n + 1);
+}
+
+/** Stops all active Git status poll timers and cancels Rust background jobs cleanly. */
+export function cleanupGitStatusJobs() {
+  for (const ch of Array.from(activeChannels.keys())) {
+    stopChannel(ch);
+  }
+  Git.cancelAllJobs();
+}
+
+/** Starts an asynchronous Git status scan for `dirPath` and its direct `entries` on `channel`. */
+export function requestGitStatusForDir(
+  dirPath: string,
+  entries: FileEntry[],
+  options: { channel: string; force?: boolean },
+) {
+  const { channel, force = false } = options;
+  stopChannel(channel);
+
+  if (!gitStatusEnabled()) return;
+  const env = ensureGitEnvironmentProbed();
+  if (!env.available) return;
+  const trimmedDir = dirPath.trim();
+  if (!trimmedDir) return;
+
+  const dirKey = normalizeKey(trimmedDir);
+  const childPaths = entries.map((e) => e.path);
+  const childIsDirs = entries.map((e) => e.isDir);
+
+  const jobId = Git.startDirQuery(
+    trimmedDir,
+    childPaths,
+    childIsDirs,
+    gitShowIgnoredBadge(),
+    gitScanChildRepos(),
+    gitLocalDrivesOnly(),
+    gitTimeoutSecs(),
+    gitMaxChildRepos(),
+    gitMaxConcurrency(),
+    force,
+  );
+
+  const record: ActiveGitChannel = {
+    jobId,
+    dirKey,
+    timer: null,
+  };
+  activeChannels.set(channel, record);
+
+  const pollOnce = () => {
+    const current = activeChannels.get(channel);
+    if (!current || current.jobId !== jobId) return;
+
+    const snap = Git.pollJob(jobId);
+    if (!snap) {
+      stopChannel(channel);
+      return;
+    }
+
+    let changed = false;
+    if (snap.repoSummary !== undefined) {
+      const nextSummary = snap.repoSummary ?? null;
+      const prevSummary = dirSummaryCache.get(dirKey);
+      if (snap.done || nextSummary !== null) {
+        if (JSON.stringify(prevSummary) !== JSON.stringify(nextSummary)) {
+          setDirSummary(dirKey, nextSummary);
+          changed = true;
+        }
+      }
+    }
+
+    if (snap.updates.length > 0) {
+      for (const item of snap.updates) {
+        const key = normalizeKey(item.path);
+        if (!key) continue;
+        setEntryStatus(key, item);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      _gitStatusVersion.update((n) => n + 1);
+    }
+
+    if (snap.done) {
+      stopChannel(channel);
+    }
+  };
+
+  // Immediate first poll catches cache hits without waiting for the timer tick.
+  pollOnce();
+  if (activeChannels.get(channel)?.jobId === jobId) {
+    record.timer = setInterval(pollOnce, GIT_POLL_MS);
+  }
+}

@@ -746,6 +746,8 @@
       "launcherDesc": "全盘 NTFS/ReFS 搜索索引服务、独立悬浮启动器与全局唤起快捷键。",
       "disktree": "磁盘空间分析",
       "disktreeDesc": "DiskTree 矩形树图空间分析、默认指标、扫描深度与并发线程数。",
+      "git": "Git",
+      "gitDesc": "TortoiseGit 风格文件与文件夹状态角标、Git 路径、多仓库扫描与缓存控制。",
       "shortcuts": "快捷键",
       "shortcutsDesc": "文件浏览、预览、全盘搜索与启动器常用快捷键一览。",
       "about": "关于",
@@ -993,7 +995,59 @@
       "modFilePreview": "3D 模型、PDF、音视频、代码与压缩包快速预览",
       "modOsShell": "Windows 原生图标、右键菜单、系统字体与回收站集成",
       "modQuickSearch": "NTFS/ReFS MFT 后台索引服务与拼音模糊搜索",
-      "modDiskTree": "多线程磁盘空间扫描与交互式矩形树图分析"
+      "modDiskTree": "多线程磁盘空间扫描与交互式矩形树图分析",
+      "modGit": "TortoiseGit 风格 Git 文件与文件夹状态角标、仓库发现与缓存引擎"
+    },
+    "git": {
+      "enableTitle": "显示 Git 状态角标",
+      "enableDesc": "在 Git 仓库内的文件与文件夹图标左下角显示 TortoiseGit 风格状态角标。",
+      "enableA11y": "启用 Git 状态角标",
+      "cliStatus": "Git 环境",
+      "detectedVersion": "Git %{version}",
+      "notDetected": "未检测到 Git",
+      "redetect": "重新检测",
+      "redetectA11y": "重新检测本机 Git 可执行文件",
+      "resolvedPath": "当前路径：%{path}",
+      "fallbackHint": "本机未安装 Git 或未加入 PATH，VeloFiles 已自动静默降级（零额外开销）；你也可以在下方手动指定 git.exe 路径。",
+      "executablePathLabel": "自定义 Git 可执行文件路径（可选）",
+      "executablePathPlaceholder": "留空则自动从系统 PATH 检测 (git)",
+      "executablePathA11y": "自定义 Git 可执行文件路径",
+      "applyPath": "应用",
+      "applyPathA11y": "应用自定义 Git 可执行文件路径",
+      "autoDetect": "自动检测",
+      "autoDetectA11y": "恢复为从 PATH 自动检测 Git",
+      "showCleanTitle": "为干净项显示绿色对勾",
+      "showCleanDesc": "沿用 TortoiseGit 习惯，对无未提交改动的已跟踪文件与文件夹显示绿色对勾。",
+      "showCleanA11y": "为干净的 Git 项显示绿色对勾",
+      "showIgnoredTitle": "为被忽略项显示角标",
+      "showIgnoredDesc": "对匹配 .gitignore 规则的文件与文件夹显示灰色忽略角标。",
+      "showIgnoredA11y": "为 Git 忽略项显示角标",
+      "statusBarBranchTitle": "在状态栏显示仓库分支与摘要",
+      "statusBarBranchDesc": "在底部状态栏显示当前仓库分支名、领先/落后提交数及改动计数，点击可立即刷新。",
+      "statusBarBranchA11y": "在状态栏显示 Git 分支摘要",
+      "legendTitle": "角标图例",
+      "performanceTitle": "扫描范围与性能参数",
+      "performanceDesc": "控制多仓库父目录扫描、磁盘类型限制、查询超时与后台并发线程数。",
+      "scanChildReposTitle": "扫描父目录中的子 Git 仓库",
+      "scanChildReposDesc": "浏览包含多个 Git 项目的父目录（如工作区根目录）时，直接展示每个项目文件夹的聚合状态。",
+      "scanChildReposA11y": "扫描父目录中的子 Git 仓库",
+      "localDrivesOnlyTitle": "仅在本地固定磁盘启用",
+      "localDrivesOnlyDesc": "自动跳过网络共享（UNC）及慢速移动设备，避免浏览卡顿。",
+      "localDrivesOnlyA11y": "仅在本地固定磁盘启用 Git 状态",
+      "timeoutTitle": "单仓库查询超时",
+      "secondsValue": "%{secs} 秒",
+      "timeoutOptionA11y": "将单仓库查询超时设为 %{secs} 秒",
+      "maxChildReposTitle": "单目录最多扫描子仓库数",
+      "reposValue": "%{count} 个仓库",
+      "maxChildReposOptionA11y": "单目录最多扫描 %{count} 个子仓库",
+      "concurrencyTitle": "多仓库并发线程数",
+      "workersValue": "%{count} 线程",
+      "concurrencyOptionA11y": "使用 %{count} 个并发线程扫描子仓库",
+      "cacheTitle": "Git 状态缓存",
+      "cacheDesc": "清空内存中的仓库状态与发现缓存，并立即重新扫描当前目录。",
+      "clearCache": "清空缓存",
+      "clearCacheA11y": "清空 Git 状态缓存",
+      "cacheCleared": "已清空"
     }
   },
   "actions": {
@@ -1082,5 +1136,23 @@
     "extractedNamedTo": "已将“%{name}”解压到 %{dest}",
     "extractedManyTo": "已将 %{count} 个项目解压到 %{dest}",
     "noFoldersInView": "当前视图中没有文件夹"
+  },
+  "git": {
+    "status": {
+      "clean": "干净",
+      "modified": "已修改",
+      "added": "已暂存新增",
+      "deleted": "已删除",
+      "untracked": "未跟踪",
+      "conflict": "冲突",
+      "ignored": "已忽略"
+    },
+    "statusBar": {
+      "branch": "Git: %{branch}",
+      "conflicts": "%{count} 个冲突",
+      "modified": "%{count} 项修改",
+      "untracked": "%{count} 项未跟踪",
+      "clickToRefresh": "点击刷新"
+    }
   }
 }

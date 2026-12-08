@@ -24,6 +24,7 @@ import {
 } from "../../store";
 import { MOTION_CLASSES, TruncatedText } from "../../ui";
 import { FileEntryIcon } from "../FileEntryIcon";
+import { GitStatusBadgeOverlay } from "../GitStatusBadge";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
 import { GRID_SIZE_METRICS, GroupSectionHeader, type GridListRow } from "./FileListChrome";
@@ -209,13 +210,17 @@ export function FileGridList(props: {
                                   }
                                 >
                                   <View
-                                    class={`${gridMetrics().thumbClass} items-center justify-end`}
+                                    class={`relative ${gridMetrics().thumbClass} items-center justify-end`}
                                   >
                                     <Image
                                       src={pathToFileUrl(entry().path)}
                                       onError={() => markThumbnailFailed(entry().path)}
                                       style={{ objectPosition: "center bottom" }}
                                       class="size-full object-contain"
+                                    />
+                                    <GitStatusBadgeOverlay
+                                      path={entry().path}
+                                      iconSize={gridMetrics().iconSize}
                                     />
                                   </View>
                                 </If>

@@ -8,6 +8,7 @@ import {
   autoCalculateFolderSizes,
   calculateFolderSizes,
   cancelFolderSizeChannel,
+  cancelGitStatusChannel,
   clearSearch,
   clearSelection,
   clipboard,
@@ -19,6 +20,14 @@ import {
   focusPaneSeq,
   folderSizeFor,
   folderSizesVersion,
+  gitLocalDrivesOnly,
+  gitMaxChildRepos,
+  gitMaxConcurrency,
+  gitRefreshSeq,
+  gitScanChildRepos,
+  gitShowIgnoredBadge,
+  gitStatusEnabled,
+  gitTimeoutSecs,
   importDroppedFiles,
   inlineRename,
   isArchiveView,
@@ -43,6 +52,7 @@ import {
   parseArchiveViewPath,
   refresh,
   registerDropTarget,
+  requestGitStatusForDir,
   selectionScrollSeq,
   selectOnly,
   setActivePane,
@@ -201,13 +211,15 @@ export function FileListView(props: { pane?: PaneId }) {
 
   const ownerWindowId = currentWindowId();
   const folderSizeChannel = () => `${ownerWindowId}:${pane()}`;
+  const gitStatusChannel = () => `git:${ownerWindowId}:${pane()}`;
 
-  // Reset tracked scroll offsets and stop stale folder-size scans when navigating.
+  // Reset tracked scroll offsets and stop stale folder-size / git-status scans when navigating.
   effect(() => {
     void state().path;
     detailsScrollTop = 0;
     gridScrollTop = 0;
     cancelFolderSizeChannel(folderSizeChannel());
+    cancelGitStatusChannel(gitStatusChannel());
   });
 
   // Optionally auto-calculate uncached folder sizes in the active folder.
@@ -220,7 +232,29 @@ export function FileListView(props: { pane?: PaneId }) {
     }
   });
 
-  cleanup(() => cancelFolderSizeChannel(folderSizeChannel()));
+  // Scan TortoiseGit-style folder/file Git statuses for the visible filesystem directory.
+  effect(() => {
+    const enabled = gitStatusEnabled();
+    void gitShowIgnoredBadge();
+    void gitScanChildRepos();
+    void gitLocalDrivesOnly();
+    void gitTimeoutSecs();
+    void gitMaxChildRepos();
+    void gitMaxConcurrency();
+    void gitRefreshSeq();
+    const path = state().path;
+    const list = entries();
+    if (enabled && !isNonDirectoryPath(path)) {
+      requestGitStatusForDir(path, list, { channel: gitStatusChannel(), force: false });
+    } else {
+      cancelGitStatusChannel(gitStatusChannel());
+    }
+  });
+
+  cleanup(() => {
+    cancelFolderSizeChannel(folderSizeChannel());
+    cancelGitStatusChannel(gitStatusChannel());
+  });
 
   // Move keyboard focus into the active file pane after navigation (e.g. from Home or AddressBar)
   // while keyboardZone is "files", without stealing focus from Sidebar or inline rename.

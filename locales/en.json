@@ -746,6 +746,8 @@
       "launcherDesc": "Full-disk NTFS/ReFS background index service, floating Quick Launcher, and global hotkey.",
       "disktree": "Disk Space Analyzer",
       "disktreeDesc": "DiskTree-style treemap analyzer, default metric, scan depth, and worker threads.",
+      "git": "Git",
+      "gitDesc": "TortoiseGit-style folder & file status badges, Git CLI path, multi-repo scanning, and cache control.",
       "shortcuts": "Shortcuts",
       "shortcutsDesc": "Keyboard shortcut reference for browsing, preview, search, and launcher.",
       "about": "About",
@@ -993,7 +995,59 @@
       "modFilePreview": "Quick Look previews for 3D models, PDF, media, code, and archives",
       "modOsShell": "Native Windows icons, shell context menus, system fonts, and Recycle Bin",
       "modQuickSearch": "NTFS/ReFS MFT background index service with pinyin & fuzzy search",
-      "modDiskTree": "Multi-threaded disk space scanning and interactive treemap visualization"
+      "modDiskTree": "Multi-threaded disk space scanning and interactive treemap visualization",
+      "modGit": "TortoiseGit-style Git folder & file status overlays, repo discovery, and caching"
+    },
+    "git": {
+      "enableTitle": "Show Git status badges",
+      "enableDesc": "Display TortoiseGit-style status icons at the bottom-left corner of files and folders inside Git repositories.",
+      "enableA11y": "Enable Git status badges",
+      "cliStatus": "Git CLI",
+      "detectedVersion": "Git %{version}",
+      "notDetected": "Git not detected",
+      "redetect": "Detect",
+      "redetectA11y": "Re-detect host Git executable",
+      "resolvedPath": "Resolved: %{path}",
+      "fallbackHint": "Git is not installed or not in PATH. VeloFiles falls back silently with zero overhead, or you can specify a custom git executable below.",
+      "executablePathLabel": "Custom Git executable path (optional)",
+      "executablePathPlaceholder": "Auto-detect from system PATH (git)",
+      "executablePathA11y": "Custom Git executable path",
+      "applyPath": "Apply",
+      "applyPathA11y": "Apply custom Git executable path",
+      "autoDetect": "Auto",
+      "autoDetectA11y": "Reset to auto-detect Git from PATH",
+      "showCleanTitle": "Show green checkmark on clean items",
+      "showCleanDesc": "Display TortoiseGit-style green checkmarks on tracked files and folders with no uncommitted changes.",
+      "showCleanA11y": "Show green checkmark on clean Git items",
+      "showIgnoredTitle": "Show badge on ignored items",
+      "showIgnoredDesc": "Display a muted badge on files and folders matched by .gitignore.",
+      "showIgnoredA11y": "Show badge on Git-ignored items",
+      "statusBarBranchTitle": "Show repository branch in status bar",
+      "statusBarBranchDesc": "Display active branch, ahead/behind counts, and dirty item count in the bottom status bar.",
+      "statusBarBranchA11y": "Show Git branch summary in status bar",
+      "legendTitle": "Badge legend",
+      "performanceTitle": "Scan scope & performance",
+      "performanceDesc": "Control multi-repository parent folders, drive filtering, query timeout, and background concurrency.",
+      "scanChildReposTitle": "Scan child Git repositories in parent folders",
+      "scanChildReposDesc": "When browsing a workspace folder containing multiple Git projects, show each project folder's aggregated status.",
+      "scanChildReposA11y": "Scan child Git repositories in parent folders",
+      "localDrivesOnlyTitle": "Local fixed drives only",
+      "localDrivesOnlyDesc": "Skip network shares (UNC) and slow removable drives to avoid browsing stalls.",
+      "localDrivesOnlyA11y": "Enable Git status only on local fixed drives",
+      "timeoutTitle": "Per-repository query timeout",
+      "secondsValue": "%{secs}s",
+      "timeoutOptionA11y": "Set Git query timeout to %{secs} seconds",
+      "maxChildReposTitle": "Max child repositories per folder",
+      "reposValue": "%{count} repos",
+      "maxChildReposOptionA11y": "Scan up to %{count} child repositories per folder",
+      "concurrencyTitle": "Multi-repository worker threads",
+      "workersValue": "%{count} workers",
+      "concurrencyOptionA11y": "Use %{count} worker threads for child repositories",
+      "cacheTitle": "Git status cache",
+      "cacheDesc": "Clear cached repository statuses and discovery results to force an immediate rescan.",
+      "clearCache": "Clear cache",
+      "clearCacheA11y": "Clear Git status cache",
+      "cacheCleared": "Cleared"
     }
   },
   "actions": {
@@ -1082,5 +1136,23 @@
     "extractedNamedTo": "Extracted “%{name}” to %{dest}",
     "extractedManyTo": "Extracted %{count} items to %{dest}",
     "noFoldersInView": "No folders in this view"
+  },
+  "git": {
+    "status": {
+      "clean": "Clean",
+      "modified": "Modified",
+      "added": "Added",
+      "deleted": "Deleted",
+      "untracked": "Untracked",
+      "conflict": "Conflict",
+      "ignored": "Ignored"
+    },
+    "statusBar": {
+      "branch": "Git: %{branch}",
+      "conflicts": "%{count} conflicts",
+      "modified": "%{count} modified",
+      "untracked": "%{count} untracked",
+      "clickToRefresh": "Click to refresh"
+    }
   }
 }

@@ -36,6 +36,7 @@ import {
   activeTabId,
   activeTaskCount,
   applyCurrentAppearance,
+  bumpGitRefreshSeq,
   bumpRefreshTickAllWindows,
   cancelConflictPrompt,
   cancelFileDrag,
@@ -45,6 +46,7 @@ import {
   checkUpdatesManually,
   cleanupActionResources,
   cleanupDiskTreeScans,
+  cleanupGitStatusJobs,
   cleanupQuickSearchTimers,
   cleanupWindowDragRefs,
   clearSelection,
@@ -610,7 +612,10 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
       backdrop={windowBackdrop()}
       closeOnPress={!isSoleWindow() || (!minimizeToTray() && activeTaskCount() === 0)}
       onFocusChange={(e) => {
-        if (e.focused) setFocusedWindowId(spec.id);
+        if (e.focused) {
+          setFocusedWindowId(spec.id);
+          bumpGitRefreshSeq();
+        }
       }}
       onOpenChange={(e) => {
         if (!e.open && !isSoleWindow()) {
@@ -827,6 +832,7 @@ function Root() {
     cleanupQuickSearchTimers();
     cleanupActionResources();
     cleanupDiskTreeScans();
+    cleanupGitStatusJobs();
   });
 
   cleanup(() => {
@@ -837,6 +843,7 @@ function Root() {
     stopDirWatchers();
     cleanupQuickSearchTimers();
     cleanupDiskTreeScans();
+    cleanupGitStatusJobs();
     stopReopen();
     stopSecondInstance();
     stopQuitRequest();

@@ -20,6 +20,12 @@
       "module": "file-preview"
     },
     {
+      "name": "git",
+      "version": "0.1.0",
+      "path": "ext/git",
+      "module": "git"
+    },
+    {
       "name": "nsh-icon",
       "version": "0.2.3",
       "source": "crates.io",

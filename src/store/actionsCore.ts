@@ -14,6 +14,7 @@ import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { t } from "../i18n";
 import { isArchiveView, isBrowsableArchivePath } from "../archivePath";
 import { cleanupFolderSizeJobs } from "./folderSizes";
+import { cleanupGitStatusJobs } from "./gitStatus";
 import {
   currentPath,
   currentTabsStore,
@@ -313,6 +314,7 @@ export function cleanupActionResources() {
   FileSystem.cancelAllDeleteJobs();
   OsShell.cancelAllTrashJobs();
   cleanupFolderSizeJobs();
+  cleanupGitStatusJobs();
   _activeTransfers.set([]);
   if (progressErrorTimer) {
     clearTimeout(progressErrorTimer);

@@ -1,13 +1,19 @@
 import { View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
 import {
   activePane,
   clipboard,
+  currentPath,
   detailsOpen,
   dismissNotice,
   dualPaneEnabled,
   folderSizeFor,
+  gitRepoSummaryFor,
+  gitShowStatusBarBranch,
+  gitStatusEnabled,
+  isNonDirectoryPath,
   notice,
   paneIsGlobalSearch,
   rawEntries,
@@ -15,10 +21,11 @@ import {
   setViewMode,
   toggleDetailsPane,
   toggleDualPane,
+  triggerGitStatusRefresh,
   viewMode,
   visibleEntries,
 } from "../store";
-import { IconButton, Separator, Text } from "../ui";
+import { Icon, IconButton, MOTION_CLASSES, Separator, Text, TooltipBubble } from "../ui";
 
 export function StatusBar() {
   const totalCount = () => rawEntries().length;
@@ -29,6 +36,12 @@ export function StatusBar() {
       (acc, e) => acc + (e.isDir ? (folderSizeFor(e.path, e.modifiedMs)?.bytes ?? 0) : e.size),
       0,
     );
+  const gitSummary = () => {
+    if (!gitStatusEnabled() || !gitShowStatusBarBranch()) return null;
+    const p = currentPath();
+    if (!p || isNonDirectoryPath(p)) return null;
+    return gitRepoSummaryFor(p);
+  };
 
   return (
     <View class="h-7 flex-row items-center justify-between border-t border-border bg-background px-3">
@@ -48,6 +61,74 @@ export function StatusBar() {
             {t("statusBar.selectedCount", { count: selCount() })}
             {selBytes() > 0 ? ` (${formatBytes(selBytes())})` : ""}
           </Text>
+        </If>
+
+        <If when={gitSummary()}>
+          {(repo) => {
+            const dirtyTotal = () =>
+              repo().modifiedCount + repo().stagedCount + repo().untrackedCount;
+            const tooltipText = () => {
+              const parts = [t("git.statusBar.branch", { branch: repo().branch })];
+              if (repo().conflictCount > 0) {
+                parts.push(t("git.statusBar.conflicts", { count: repo().conflictCount }));
+              }
+              if (repo().modifiedCount > 0) {
+                parts.push(t("git.statusBar.modified", { count: repo().modifiedCount }));
+              }
+              if (repo().untrackedCount > 0) {
+                parts.push(t("git.statusBar.untracked", { count: repo().untrackedCount }));
+              }
+              if (repo().isClean) {
+                parts.push(t("git.status.clean"));
+              }
+              parts.push(t("git.statusBar.clickToRefresh"));
+              return parts.join(" · ");
+            };
+            return (
+              <>
+                <Separator vertical class="h-3 shrink-0" />
+                <BaseButton
+                  testID="statusbar-git-pill"
+                  accessibilityLabel={tooltipText()}
+                  onPress={() => triggerGitStatusRefresh(currentPath())}
+                  class={`h-5 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                >
+                  <Icon
+                    name="git-branch"
+                    size={11}
+                    tone={
+                      repo().conflictCount > 0
+                        ? "warning"
+                        : repo().isClean
+                          ? "success"
+                          : "primary"
+                    }
+                  />
+                  <Text class="max-w-36 truncate text-xs font-medium text-foreground">
+                    {repo().branch}
+                  </Text>
+                  <If when={repo().ahead > 0 || repo().behind > 0}>
+                    <Text class="text-xs text-muted-foreground tabular-nums">
+                      {`${repo().ahead > 0 ? `↑${repo().ahead}` : ""}${
+                        repo().ahead > 0 && repo().behind > 0 ? " " : ""
+                      }${repo().behind > 0 ? `↓${repo().behind}` : ""}`}
+                    </Text>
+                  </If>
+                  <If when={repo().conflictCount > 0}>
+                    <Text class="text-xs font-medium text-warning tabular-nums">
+                      {`${repo().conflictCount}!`}
+                    </Text>
+                  </If>
+                  <If when={repo().conflictCount === 0 && dirtyTotal() > 0}>
+                    <Text class="text-xs text-destructive tabular-nums">
+                      {`•${dirtyTotal()}`}
+                    </Text>
+                  </If>
+                  <TooltipBubble label={tooltipText()} placement="top" />
+                </BaseButton>
+              </>
+            );
+          }}
         </If>
 
         <If when={clipboard()}>

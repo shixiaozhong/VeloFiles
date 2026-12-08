@@ -151,6 +151,16 @@ interface SavedPrefs {
   diskTreeApparentSize?: boolean;
   diskTreeDepth?: number;
   diskTreeWorkerPreset?: DiskTreeWorkerPreset;
+  gitStatusEnabled?: boolean;
+  gitExecutablePath?: string;
+  gitShowCleanBadge?: boolean;
+  gitShowIgnoredBadge?: boolean;
+  gitShowStatusBarBranch?: boolean;
+  gitScanChildRepos?: boolean;
+  gitLocalDrivesOnly?: boolean;
+  gitTimeoutSecs?: number;
+  gitMaxChildRepos?: number;
+  gitMaxConcurrency?: number;
   pinnedShellVerbs?: PinnedShellVerb[];
   detailsColumns?: Partial<DetailsColumnWidths>;
 }
@@ -208,6 +218,16 @@ const _diskTreeShowHidden = signal(true);
 const _diskTreeApparentSize = signal(false);
 const _diskTreeDepth = signal(2);
 const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
+const _gitStatusEnabled = signal(true);
+const _gitExecutablePath = signal("");
+const _gitShowCleanBadge = signal(true);
+const _gitShowIgnoredBadge = signal(false);
+const _gitShowStatusBarBranch = signal(true);
+const _gitScanChildRepos = signal(true);
+const _gitLocalDrivesOnly = signal(true);
+const _gitTimeoutSecs = signal(5);
+const _gitMaxChildRepos = signal(64);
+const _gitMaxConcurrency = signal(2);
 const _pinnedShellVerbs = signal<PinnedShellVerb[]>([]);
 const _detailsColumnWidths = signal<DetailsColumnWidths>({ ...DEFAULT_DETAILS_COLUMN_WIDTHS });
 
@@ -390,6 +410,16 @@ function persistPrefs() {
     diskTreeApparentSize: _diskTreeApparentSize(),
     diskTreeDepth: _diskTreeDepth(),
     diskTreeWorkerPreset: _diskTreeWorkerPreset(),
+    gitStatusEnabled: _gitStatusEnabled(),
+    gitExecutablePath: _gitExecutablePath(),
+    gitShowCleanBadge: _gitShowCleanBadge(),
+    gitShowIgnoredBadge: _gitShowIgnoredBadge(),
+    gitShowStatusBarBranch: _gitShowStatusBarBranch(),
+    gitScanChildRepos: _gitScanChildRepos(),
+    gitLocalDrivesOnly: _gitLocalDrivesOnly(),
+    gitTimeoutSecs: _gitTimeoutSecs(),
+    gitMaxChildRepos: _gitMaxChildRepos(),
+    gitMaxConcurrency: _gitMaxConcurrency(),
     pinnedShellVerbs: _pinnedShellVerbs(),
     detailsColumns: _detailsColumnWidths(),
   };
@@ -538,6 +568,36 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
         saved.diskTreeWorkerPreset === "max"
       ) {
         _diskTreeWorkerPreset.set(saved.diskTreeWorkerPreset);
+      }
+      if (typeof saved.gitStatusEnabled === "boolean") {
+        _gitStatusEnabled.set(saved.gitStatusEnabled);
+      }
+      if (typeof saved.gitExecutablePath === "string") {
+        _gitExecutablePath.set(saved.gitExecutablePath.trim());
+      }
+      if (typeof saved.gitShowCleanBadge === "boolean") {
+        _gitShowCleanBadge.set(saved.gitShowCleanBadge);
+      }
+      if (typeof saved.gitShowIgnoredBadge === "boolean") {
+        _gitShowIgnoredBadge.set(saved.gitShowIgnoredBadge);
+      }
+      if (typeof saved.gitShowStatusBarBranch === "boolean") {
+        _gitShowStatusBarBranch.set(saved.gitShowStatusBarBranch);
+      }
+      if (typeof saved.gitScanChildRepos === "boolean") {
+        _gitScanChildRepos.set(saved.gitScanChildRepos);
+      }
+      if (typeof saved.gitLocalDrivesOnly === "boolean") {
+        _gitLocalDrivesOnly.set(saved.gitLocalDrivesOnly);
+      }
+      if (typeof saved.gitTimeoutSecs === "number" && Number.isFinite(saved.gitTimeoutSecs)) {
+        _gitTimeoutSecs.set(Math.max(1, Math.min(60, Math.round(saved.gitTimeoutSecs))));
+      }
+      if (typeof saved.gitMaxChildRepos === "number" && Number.isFinite(saved.gitMaxChildRepos)) {
+        _gitMaxChildRepos.set(Math.max(8, Math.min(256, Math.round(saved.gitMaxChildRepos))));
+      }
+      if (typeof saved.gitMaxConcurrency === "number" && Number.isFinite(saved.gitMaxConcurrency)) {
+        _gitMaxConcurrency.set(Math.max(1, Math.min(4, Math.round(saved.gitMaxConcurrency))));
       }
       if (Array.isArray(saved.pinnedShellVerbs)) {
         const cleanVerbs = saved.pinnedShellVerbs
@@ -999,6 +1059,67 @@ export function setDiskTreeDepth(depth: number) {
 
 export function setDiskTreeWorkerPreset(preset: DiskTreeWorkerPreset) {
   _diskTreeWorkerPreset.set(preset);
+  persistPrefs();
+}
+
+export const gitStatusEnabled = () => _gitStatusEnabled();
+export const gitExecutablePath = () => _gitExecutablePath();
+export const gitShowCleanBadge = () => _gitShowCleanBadge();
+export const gitShowIgnoredBadge = () => _gitShowIgnoredBadge();
+export const gitShowStatusBarBranch = () => _gitShowStatusBarBranch();
+export const gitScanChildRepos = () => _gitScanChildRepos();
+export const gitLocalDrivesOnly = () => _gitLocalDrivesOnly();
+export const gitTimeoutSecs = () => _gitTimeoutSecs();
+export const gitMaxChildRepos = () => _gitMaxChildRepos();
+export const gitMaxConcurrency = () => _gitMaxConcurrency();
+
+export function setGitStatusEnabled(enabled: boolean) {
+  _gitStatusEnabled.set(enabled);
+  persistPrefs();
+}
+
+export function setGitExecutablePathPref(path: string) {
+  _gitExecutablePath.set(path.trim());
+  persistPrefs();
+}
+
+export function setGitShowCleanBadge(show: boolean) {
+  _gitShowCleanBadge.set(show);
+  persistPrefs();
+}
+
+export function setGitShowIgnoredBadge(show: boolean) {
+  _gitShowIgnoredBadge.set(show);
+  persistPrefs();
+}
+
+export function setGitShowStatusBarBranch(show: boolean) {
+  _gitShowStatusBarBranch.set(show);
+  persistPrefs();
+}
+
+export function setGitScanChildRepos(enabled: boolean) {
+  _gitScanChildRepos.set(enabled);
+  persistPrefs();
+}
+
+export function setGitLocalDrivesOnly(enabled: boolean) {
+  _gitLocalDrivesOnly.set(enabled);
+  persistPrefs();
+}
+
+export function setGitTimeoutSecs(secs: number) {
+  _gitTimeoutSecs.set(Math.max(1, Math.min(60, Math.round(secs))));
+  persistPrefs();
+}
+
+export function setGitMaxChildRepos(limit: number) {
+  _gitMaxChildRepos.set(Math.max(8, Math.min(256, Math.round(limit))));
+  persistPrefs();
+}
+
+export function setGitMaxConcurrency(workers: number) {
+  _gitMaxConcurrency.set(Math.max(1, Math.min(4, Math.round(workers))));
   persistPrefs();
 }
 

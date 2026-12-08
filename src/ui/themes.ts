@@ -51,6 +51,13 @@ const BASE_LIGHT: Record<string, string> = {
   archive: "#c2410c",
   success: "#0f7b0f",
   warning: "#9d5d00",
+  "git-clean": "#10893e",
+  "git-modified": "#d9383a",
+  "git-added": "#0f766e",
+  "git-untracked": "#0078d4",
+  "git-conflict": "#d97706",
+  "git-ignored": "#8a8a8a",
+  "git-badge-fg": "#ffffff",
 };
 
 const BASE_DARK: Record<string, string> = {
@@ -86,6 +93,13 @@ const BASE_DARK: Record<string, string> = {
   archive: "#fb923c",
   success: "#6ccb5f",
   warning: "#fce100",
+  "git-clean": "#2da44e",
+  "git-modified": "#ef5350",
+  "git-added": "#14b8a6",
+  "git-untracked": "#3898ff",
+  "git-conflict": "#f59e0b",
+  "git-ignored": "#6e6e6e",
+  "git-badge-fg": "#ffffff",
 };
 
 // Arke-inspired softer slate-gray dark surfaces

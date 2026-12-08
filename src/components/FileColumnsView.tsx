@@ -1,20 +1,32 @@
 import type { ListRef, ScrollRef } from "nsh";
-import { computed, effect, List, resource, Scroll, View } from "nsh";
+import { cleanup, computed, effect, List, resource, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, sortEntries } from "../format";
 import { t } from "../i18n";
 import {
   activePane,
+  cancelGitStatusChannel,
   clearSelection,
   clipboard,
   compactView,
+  currentWindowId,
   detailsOpen,
+  gitLocalDrivesOnly,
+  gitMaxChildRepos,
+  gitMaxConcurrency,
+  gitRefreshSeq,
+  gitScanChildRepos,
+  gitShowIgnoredBadge,
+  gitStatusEnabled,
+  gitTimeoutSecs,
   isInlineRenaming,
+  isNonDirectoryPath,
   navigate,
   openEntry,
   paneState,
   paneVisibleEntries,
+  requestGitStatusForDir,
   selectionScrollSeq,
   selectOnly,
   showFileExtensions,
@@ -52,6 +64,26 @@ function AncestorColumn(props: {
       sortDirForPath(props.dirPath),
     ),
   );
+
+  const ownerWin = currentWindowId();
+  const colGitChannel = () => `git-col:${ownerWin}:${props.pane}:${props.dirPath}`;
+  effect(() => {
+    const enabled = gitStatusEnabled();
+    void gitShowIgnoredBadge();
+    void gitScanChildRepos();
+    void gitLocalDrivesOnly();
+    void gitTimeoutSecs();
+    void gitMaxChildRepos();
+    void gitMaxConcurrency();
+    void gitRefreshSeq();
+    const list = sorted();
+    if (enabled && !isNonDirectoryPath(props.dirPath) && list.length > 0) {
+      requestGitStatusForDir(props.dirPath, list, { channel: colGitChannel(), force: false });
+    } else {
+      cancelGitStatusChannel(colGitChannel());
+    }
+  });
+  cleanup(() => cancelGitStatusChannel(colGitChannel()));
 
   const isHighlighted = (entryPath: string) =>
     normalize(entryPath) === normalize(props.activeChildPath);
