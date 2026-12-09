@@ -34,6 +34,24 @@ export function is3mfPath(path: string): boolean {
   return path.trim().toLowerCase().endsWith(".3mf");
 }
 
+/**
+ * Computes the concise target subfolder name for "Extract to “<name>\”" menu labels
+ * (stripping compound archive extensions like `.tar.gz` and clamping overly long stems).
+ */
+export function archiveExtractFolderName(fileName: string, maxChars = 24): string {
+  const trimmed = fileName.trim();
+  const lower = trimmed.toLowerCase();
+  let stem = trimmed;
+  for (const ext of BROWSABLE_ARCHIVE_EXTENSIONS) {
+    if (lower.endsWith(ext) && trimmed.length > ext.length) {
+      stem = trimmed.slice(0, trimmed.length - ext.length);
+      break;
+    }
+  }
+  const clean = stem.trim() || trimmed;
+  return clean.length > maxChars ? `${clean.slice(0, Math.max(1, maxChars - 1))}…` : clean;
+}
+
 /** Returns `true` when `path` points inside a virtual archive directory (`archive://...`). */
 export function isArchiveView(path: string): boolean {
   return path.startsWith(ARCHIVE_VIEW_PREFIX);

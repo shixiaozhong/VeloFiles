@@ -502,12 +502,12 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
 
     // 3b. Archive file context menu: shows Extract actions only (no Compress actions)
     await app.rightClick("label:pack.zip");
-    await app.waitFor("label:Extract to folder");
+    await app.waitFor("label:Extract to “pack\\”");
     await app.waitFor("label:Extract here");
     expect(app.shows("label:Compress to ZIP")).toBe(false);
     expect(app.shows("label:Compress as…")).toBe(false);
     await app.keyboard.press("Escape");
-    await app.waitFor("label:Extract to folder", { state: "gone" });
+    await app.waitFor("label:Extract to “pack\\”", { state: "gone" });
 
     // 4. Compact Details columns leave right-side blank gutter & support drag-resizing columns
     const rowBox = app.layout("label:wallpaper.png")!;

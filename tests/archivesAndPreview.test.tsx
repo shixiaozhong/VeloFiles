@@ -211,7 +211,7 @@ test("compresses and extracts archives asynchronously and supports progress bann
 
     FileSystem.deleteEntries([bundle]);
     await app.rightClick("label:bundle.zip");
-    await app.press("label:Extract to folder");
+    await app.press("label:Extract to “bundle\\”");
     await app.waitUntil(() => app.texts().some((t) => t.includes("Extracted to “bundle”")));
     expect((await FileSystem.listDir(bundle + "\\bundle", true)).entries.map((e) => e.name)).toContain(
       "App.tsx",

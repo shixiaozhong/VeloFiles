@@ -286,7 +286,7 @@
     "moveToOtherPane": "Move to other pane",
     "compressToZip": "Compress to ZIP",
     "compressAs": "Compress as…",
-    "extractToFolder": "Extract to folder",
+    "extractToFolder": "Extract to “%{name}\\”",
     "extractHere": "Extract here",
     "newFolderEllipsis": "New folder…",
     "newTextFileEllipsis": "New text file…",

@@ -1,5 +1,6 @@
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { archiveExtractFolderName } from "../../archivePath";
 import { localizedTagLabel, t } from "../../i18n";
 import {
   addEntriesToShelf,
@@ -332,7 +333,9 @@ export function EntryContextMenuItems(props: {
         }
       >
         <MenuItem
-          label={t("fileList.extractToFolder")}
+          label={t("fileList.extractToFolder", {
+            name: archiveExtractFolderName(props.entry().name),
+          })}
           icon="folder-plus"
           onSelect={() => void extractArchiveEntry(props.entry(), true, props.pane)}
         />
