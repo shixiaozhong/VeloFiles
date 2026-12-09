@@ -773,32 +773,49 @@ mod win_recycle {
         }
     }
 
+    #[derive(Debug)]
     pub(super) enum TrashOutcome {
         Done,
         Cancelled,
         Error(String),
     }
 
-    fn measure_volume_bytes(
+    const PREFLIGHT_SCAN_BUDGET: std::time::Duration = std::time::Duration::from_millis(120);
+    const PREFLIGHT_BUDGET_CHECK_STRIDE: u32 = 256;
+
+    /// Measures total file bytes under `paths` within `budget` using `FindNextFileW` metadata
+    /// (zero extra kernel stat calls per child entry).
+    /// - Returns `Ok(Some(bytes))` when measurement completed cleanly within budget.
+    /// - Returns `Ok(None)` when `budget` elapsed on a very deep/large directory tree so the
+    ///   caller can immediately hand off to `IFileOperation` + `RecycleGuardSink` (which still
+    ///   hard-blocks silent permanent deletion and reports `COPYENGINE_E_RECYCLE_SIZE_TOO_BIG`).
+    /// - Returns `Err(TrashOutcome::Error("RECYCLE_TOO_LARGE:..."))` immediately once exceeded.
+    pub(super) fn measure_volume_bytes(
         paths: &[PathBuf],
         limit_bytes: Option<u64>,
         cancel: &AtomicBool,
-    ) -> Result<u64, TrashOutcome> {
+        budget: std::time::Duration,
+    ) -> Result<Option<u64>, TrashOutcome> {
+        use std::os::windows::fs::FileTypeExt;
+
+        let is_link = |meta: &std::fs::Metadata| {
+            let ft = meta.file_type();
+            ft.is_symlink() || ft.is_symlink_dir() || ft.is_symlink_file()
+        };
+
         let mut acc: u64 = 0;
-        let mut stack: Vec<PathBuf> = paths.to_vec();
-        while let Some(cur) = stack.pop() {
+        let mut dir_stack: Vec<PathBuf> = Vec::new();
+
+        // Check all top-level entries first so oversized single files fail immediately.
+        for p in paths {
             if cancel.load(Ordering::Relaxed) {
                 return Err(TrashOutcome::Cancelled);
             }
-            let Ok(meta) = std::fs::symlink_metadata(&cur) else {
+            let Ok(meta) = std::fs::symlink_metadata(p) else {
                 continue;
             };
-            let ft = meta.file_type();
-            {
-                use std::os::windows::fs::FileTypeExt;
-                if ft.is_symlink() || ft.is_symlink_dir() || ft.is_symlink_file() {
-                    continue;
-                }
+            if is_link(&meta) {
+                continue;
             }
             if meta.is_file() {
                 acc = acc.saturating_add(meta.len());
@@ -807,22 +824,67 @@ mod win_recycle {
                 {
                     return Err(TrashOutcome::Error(format!("RECYCLE_TOO_LARGE:{limit}")));
                 }
-            } else if meta.is_dir()
-                && let Ok(entries) = std::fs::read_dir(&cur)
-            {
-                for entry in entries.flatten() {
-                    stack.push(entry.path());
+            } else if meta.is_dir() {
+                dir_stack.push(p.clone());
+            }
+        }
+
+        if dir_stack.is_empty() {
+            return Ok(Some(acc));
+        }
+
+        let started = std::time::Instant::now();
+        let mut visited: u32 = 0;
+
+        while let Some(dir) = dir_stack.pop() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(TrashOutcome::Cancelled);
+            }
+            if started.elapsed() >= budget {
+                return Ok(None);
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                visited = visited.wrapping_add(1);
+                if visited.is_multiple_of(PREFLIGHT_BUDGET_CHECK_STRIDE) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(TrashOutcome::Cancelled);
+                    }
+                    if started.elapsed() >= budget {
+                        return Ok(None);
+                    }
+                }
+                // On Windows `DirEntry::metadata()` reads WIN32_FIND_DATA directly without
+                // issuing a second kernel stat call and does not follow symlinks.
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if is_link(&meta) {
+                    continue;
+                }
+                if meta.is_file() {
+                    acc = acc.saturating_add(meta.len());
+                    if let Some(limit) = limit_bytes
+                        && acc > limit
+                    {
+                        return Err(TrashOutcome::Error(format!("RECYCLE_TOO_LARGE:{limit}")));
+                    }
+                } else if meta.is_dir() {
+                    dir_stack.push(entry.path());
                 }
             }
         }
-        Ok(acc)
+        Ok(Some(acc))
     }
 
     fn preflight_recycle_check(
         abs_paths: &[PathBuf],
         ctx: &TrashProgressContext,
-    ) -> Result<(), TrashOutcome> {
+    ) -> Result<Option<u64>, TrashOutcome> {
         let mut by_volume: HashMap<String, (VolumeRecyclePolicy, Vec<PathBuf>)> = HashMap::new();
+        let mut known_limit: Option<u64> = None;
         for p in abs_paths {
             if ctx.cancel.load(Ordering::Relaxed) {
                 return Err(TrashOutcome::Cancelled);
@@ -836,6 +898,9 @@ mod win_recycle {
                         .to_owned(),
                 ));
             }
+            if let Some(cap) = policy.max_capacity_bytes {
+                known_limit = Some(known_limit.map_or(cap, |cur| cur.min(cap)));
+            }
             by_volume
                 .entry(vol_key)
                 .or_insert_with(|| (policy, Vec::new()))
@@ -843,12 +908,26 @@ mod win_recycle {
                 .push(p.clone());
         }
         let mut grand_total: u64 = 0;
+        let mut all_measured = true;
         for (_vol, (policy, vol_paths)) in by_volume {
-            let vol_bytes = measure_volume_bytes(&vol_paths, policy.max_capacity_bytes, &ctx.cancel)?;
-            grand_total = grand_total.saturating_add(vol_bytes);
+            match measure_volume_bytes(
+                &vol_paths,
+                policy.max_capacity_bytes,
+                &ctx.cancel,
+                PREFLIGHT_SCAN_BUDGET,
+            )? {
+                Some(vol_bytes) => {
+                    grand_total = grand_total.saturating_add(vol_bytes);
+                }
+                None => {
+                    all_measured = false;
+                    break;
+                }
+            }
         }
-        ctx.total_bytes.store(grand_total, Ordering::Relaxed);
-        Ok(())
+        ctx.total_bytes
+            .store(if all_measured { grand_total } else { 0 }, Ordering::Relaxed);
+        Ok(known_limit)
     }
 
     #[implement(IFileOperationProgressSink)]
@@ -1041,9 +1120,10 @@ mod win_recycle {
             .collect();
 
         // Fast pre-flight check against the drive's Recycle Bin policy & MaxCapacity (MB).
-        if let Err(outcome) = preflight_recycle_check(&abs_paths, ctx) {
-            return outcome;
-        }
+        let known_limit = match preflight_recycle_check(&abs_paths, ctx) {
+            Ok(limit) => limit,
+            Err(outcome) => return outcome,
+        };
         if ctx.cancel.load(Ordering::Relaxed) {
             return TrashOutcome::Cancelled;
         }
@@ -1152,7 +1232,10 @@ mod win_recycle {
             if let Err(err) = perf_res {
                 let code = err.code().0;
                 if code == COPYENGINE_E_RECYCLE_SIZE_TOO_BIG {
-                    return TrashOutcome::Error("RECYCLE_TOO_LARGE:0".to_owned());
+                    return TrashOutcome::Error(format!(
+                        "RECYCLE_TOO_LARGE:{}",
+                        known_limit.unwrap_or(0)
+                    ));
                 }
                 if matches!(
                     code,
@@ -1379,5 +1462,76 @@ pub fn cancel_all_trash_jobs() {
         for (_, job) in map.drain() {
             job.cancel.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod preflight_tests {
+    use super::win_recycle::{TrashOutcome, measure_volume_bytes};
+    use std::fs;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn measure_volume_bytes_counts_enforces_limit_and_respects_time_budget() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_trash_preflight_{stamp}"));
+        let nested = root.join("sub");
+        fs::create_dir_all(&nested).unwrap();
+        let f1 = root.join("a.bin");
+        let f2 = nested.join("b.bin");
+        fs::write(&f1, vec![1u8; 600]).unwrap();
+        fs::write(&f2, vec![2u8; 900]).unwrap();
+
+        let cancel = AtomicBool::new(false);
+
+        // 1. Complete measurement within generous budget
+        let exact = measure_volume_bytes(
+            std::slice::from_ref(&root),
+            Some(10_000),
+            &cancel,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(exact, Some(1500));
+
+        // 2. Exceeding Recycle Bin quota fails fast with RECYCLE_TOO_LARGE:<limit>
+        let over = measure_volume_bytes(
+            std::slice::from_ref(&root),
+            Some(1000),
+            &cancel,
+            Duration::from_secs(5),
+        );
+        match over {
+            Err(TrashOutcome::Error(msg)) => assert_eq!(msg, "RECYCLE_TOO_LARGE:1000"),
+            _ => panic!("expected RECYCLE_TOO_LARGE error"),
+        }
+
+        // 3. Zero budget on a directory yields Ok(None) immediately for fast handoff
+        let deferred = measure_volume_bytes(
+            std::slice::from_ref(&root),
+            Some(10_000),
+            &cancel,
+            Duration::ZERO,
+        )
+        .unwrap();
+        assert_eq!(deferred, None);
+
+        // 4. Oversized top-level file is still caught immediately even with zero directory budget
+        let single_over = measure_volume_bytes(
+            std::slice::from_ref(&f1),
+            Some(500),
+            &cancel,
+            Duration::ZERO,
+        );
+        match single_over {
+            Err(TrashOutcome::Error(msg)) => assert_eq!(msg, "RECYCLE_TOO_LARGE:500"),
+            _ => panic!("expected immediate RECYCLE_TOO_LARGE for oversized top-level file"),
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
