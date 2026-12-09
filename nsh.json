@@ -98,8 +98,8 @@
     }
   },
   "dependencies": {
-    "nsh-icon": "^0.2.2",
-    "nsh-icon-lucide": "^0.2.2",
+    "nsh-icon": "^0.2.4",
+    "nsh-icon-lucide": "^0.2.4",
     "explorer-fs": {
       "path": "ext/explorer-fs"
     },
