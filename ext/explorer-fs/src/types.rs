@@ -246,3 +246,23 @@ pub struct FolderSizeJobProgress {
     /// Directories finished since the previous poll call.
     pub newly_completed: Vec<FolderSizeEntry>,
 }
+
+/// A destination collision discovered before extracting an archive into an existing folder.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ExtractConflictItem {
+    /// Normalized relative path inside the archive (`/`-separated).
+    pub relative_path: String,
+    /// Incoming entry metadata from the archive.
+    pub source: FileEntry,
+    /// Existing entry metadata currently on disk at the destination.
+    pub existing: FileEntry,
+}
+
+/// Resolved conflict policy for one relative entry path during archive extraction.
+#[derive(Debug, Clone, JsObject)]
+pub struct ExtractConflictRule {
+    /// Normalized relative path inside the archive (`/`-separated).
+    pub relative_path: String,
+    /// Conflict handling policy to apply when the destination path already exists.
+    pub policy: ConflictPolicy,
+}

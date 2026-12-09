@@ -17,10 +17,10 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DeleteJobProgress, DirListing, FileEntry,
-    FileKind, FolderSizeEntry, FolderSizeJobProgress, PathSegment, QuickAccessItem,
-    TransferJobProgress, TransferJobState, TransferKind, TransferPair, TransferPlanItem,
-    TransferResult,
+    ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DeleteJobProgress, DirListing,
+    ExtractConflictItem, ExtractConflictRule, FileEntry, FileKind, FolderSizeEntry,
+    FolderSizeJobProgress, PathSegment, QuickAccessItem, TransferJobProgress, TransferJobState,
+    TransferKind, TransferPair, TransferPlanItem, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -326,6 +326,24 @@ impl FileSystem {
         archive::start_compress_job(sources, dest_dir, format, archive_name)
     }
 
+    /// Inspects an archive against `dest_dir` and returns destination collisions that would occur
+    /// when extracting directly into `dest_dir`.
+    pub async fn inspect_extract_conflicts(
+        archive_path: String,
+        dest_dir: String,
+    ) -> Result<Vec<ExtractConflictItem>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || archive::inspect_extract_conflicts(&archive_path, &dest_dir))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            archive::inspect_extract_conflicts(&archive_path, &dest_dir)
+        }
+    }
+
     /// Starts an asynchronous background extraction job and returns its `job_id`.
     pub fn start_extract_job(
         archive_path: String,
@@ -333,6 +351,24 @@ impl FileSystem {
         into_subfolder: bool,
     ) -> Result<u32, String> {
         archive::start_extract_job(archive_path, dest_dir, into_subfolder)
+    }
+
+    /// Starts an asynchronous background extraction job with per-entry conflict policies
+    /// (`overwrite`, `skip`, `keepBoth`) and returns its `job_id`.
+    pub fn start_extract_job_with_conflicts(
+        archive_path: String,
+        dest_dir: String,
+        into_subfolder: bool,
+        conflict_rules: Vec<ExtractConflictRule>,
+        default_policy: ConflictPolicy,
+    ) -> Result<u32, String> {
+        archive::start_extract_job_with_conflicts(
+            archive_path,
+            dest_dir,
+            into_subfolder,
+            conflict_rules,
+            default_policy,
+        )
     }
 
     /// Returns live or final progress and output path for an archive job (or `null` if released).
@@ -1467,6 +1503,99 @@ mod tests {
         assert_eq!(snap.deleted_bytes, 3072.0);
         assert_eq!(snap.removed_top_level, vec![target_str]);
         assert!(!target.exists());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn extract_conflicts_inspect_and_apply_skip_keep_both_overwrite() {
+        let root = make_temp_dir("extract_conflicts");
+        let stage = root.join("stage");
+        let nested = stage.join("docs");
+        fs::create_dir_all(&nested).unwrap();
+        let a_src = stage.join("alpha.txt");
+        let b_src = nested.join("beta.txt");
+        let c_src = stage.join("fresh.txt");
+        fs::write(&a_src, "NEW-ALPHA").unwrap();
+        fs::write(&b_src, "NEW-BETA").unwrap();
+        fs::write(&c_src, "NEW-FRESH").unwrap();
+
+        let sources = vec![
+            a_src.to_string_lossy().into_owned(),
+            nested.to_string_lossy().into_owned(),
+            c_src.to_string_lossy().into_owned(),
+        ];
+
+        for (fmt, name) in [
+            (ArchiveFormat::Zip, "pack_zip"),
+            (ArchiveFormat::SevenZ, "pack_7z"),
+            (ArchiveFormat::TarGz, "pack_tgz"),
+        ] {
+            let archive_path = archive::compress_entries(
+                &sources,
+                &root.to_string_lossy(),
+                fmt,
+                Some(name),
+            )
+            .unwrap();
+
+            let dest = root.join(format!("dest_{name}"));
+            fs::create_dir_all(dest.join("docs")).unwrap();
+            fs::write(dest.join("alpha.txt"), "OLD-ALPHA").unwrap();
+            fs::write(dest.join("docs").join("beta.txt"), "OLD-BETA").unwrap();
+
+            let conflicts =
+                archive::inspect_extract_conflicts(&archive_path, &dest.to_string_lossy()).unwrap();
+            let rels: Vec<&str> = conflicts.iter().map(|c| c.relative_path.as_str()).collect();
+            // Existing directory "docs" is NOT flagged as a conflict; only the 2 colliding files are.
+            assert_eq!(rels.len(), 2, "expected 2 conflicts for {name}, got {rels:?}");
+            assert!(rels.contains(&"alpha.txt"));
+            assert!(rels.contains(&"docs/beta.txt"));
+
+            // Apply mixed rules: Skip alpha.txt, KeepBoth docs/beta.txt; fresh.txt extracts normally.
+            archive::extract_archive_with_conflicts(
+                &archive_path,
+                &dest.to_string_lossy(),
+                false,
+                vec![
+                    ExtractConflictRule {
+                        relative_path: "alpha.txt".to_owned(),
+                        policy: ConflictPolicy::Skip,
+                    },
+                    ExtractConflictRule {
+                        relative_path: "docs/beta.txt".to_owned(),
+                        policy: ConflictPolicy::KeepBoth,
+                    },
+                ],
+                ConflictPolicy::Overwrite,
+            )
+            .unwrap();
+
+            assert_eq!(fs::read_to_string(dest.join("alpha.txt")).unwrap(), "OLD-ALPHA");
+            assert_eq!(
+                fs::read_to_string(dest.join("docs").join("beta.txt")).unwrap(),
+                "OLD-BETA"
+            );
+            assert_eq!(
+                fs::read_to_string(dest.join("docs").join("beta - Copy.txt")).unwrap(),
+                "NEW-BETA"
+            );
+            assert_eq!(fs::read_to_string(dest.join("fresh.txt")).unwrap(), "NEW-FRESH");
+
+            // Now extract with Overwrite on alpha.txt -> replaces existing content.
+            archive::extract_archive_with_conflicts(
+                &archive_path,
+                &dest.to_string_lossy(),
+                false,
+                vec![ExtractConflictRule {
+                    relative_path: "alpha.txt".to_owned(),
+                    policy: ConflictPolicy::Overwrite,
+                }],
+                ConflictPolicy::Skip,
+            )
+            .unwrap();
+            assert_eq!(fs::read_to_string(dest.join("alpha.txt")).unwrap(), "NEW-ALPHA");
+        }
 
         fs::remove_dir_all(&root).unwrap();
     }

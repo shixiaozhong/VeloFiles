@@ -35,7 +35,7 @@ fn collect_tar_entries<R: Read>(reader: R) -> Result<Vec<(String, bool, f64)>, S
     Ok(raw_entries)
 }
 
-fn list_tar_entries_raw(src: &Path, lower: &str) -> Result<Vec<(String, bool, f64)>, String> {
+pub(super) fn list_tar_entries_raw(src: &Path, lower: &str) -> Result<Vec<(String, bool, f64)>, String> {
     if lower.ends_with(".tar") {
         let file = File::open(src).map_err(|e| format!("Could not open TAR archive: {e}"))?;
         collect_tar_entries(BufReader::new(file))
@@ -82,7 +82,7 @@ fn parse_bsdtar_verbose_meta(tvf_line: &str, raw_name: &str) -> (bool, f64) {
     (false, size)
 }
 
-fn list_rar_entries_raw(src: &Path) -> Result<Vec<(String, bool, f64)>, String> {
+pub(super) fn list_rar_entries_raw(src: &Path) -> Result<Vec<(String, bool, f64)>, String> {
     let tf_out = run_system_tar_output(&[std::ffi::OsStr::new("-tf"), src.as_os_str()])?;
     let tf_text = String::from_utf8_lossy(&tf_out);
     let raw_names: Vec<&str> = tf_text

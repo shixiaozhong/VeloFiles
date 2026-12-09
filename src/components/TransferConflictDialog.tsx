@@ -67,6 +67,9 @@ export function TransferConflictDialog() {
     const p = conflictPrompt();
     if (!p) return undefined;
     const folder = folderTitleFromPath(p.destDir);
+    if (p.kind === "extract") {
+      return t("conflict.descExtract", { folder });
+    }
     return p.kind === "move"
       ? t("conflict.descMove", { folder })
       : t("conflict.descCopy", { folder });
@@ -120,8 +123,16 @@ export function TransferConflictDialog() {
           const remaining = () =>
             prompt().totalConflicts - prompt().conflictIndex + 1;
           const srcParent = () =>
+            prompt().sourceFolderLabel ??
             folderTitleFromPath(prompt().source.path.replace(/[\\/][^\\/]+$/, ""));
-          const dstFolder = () => folderTitleFromPath(prompt().destDir);
+          const dstFolder = () =>
+            prompt().destFolderLabel ?? folderTitleFromPath(prompt().destDir);
+          const roleBadge = () =>
+            prompt().kind === "extract"
+              ? t("conflict.extractBadge")
+              : prompt().kind === "move"
+                ? t("conflict.moveBadge")
+                : t("conflict.copyBadge");
 
           return (
             <View class="gap-3">
@@ -138,9 +149,7 @@ export function TransferConflictDialog() {
 
               <EntryComparisonCard
                 roleLabel={t("conflict.incoming")}
-                badgeText={
-                  prompt().kind === "move" ? t("conflict.moveBadge") : t("conflict.copyBadge")
-                }
+                badgeText={roleBadge()}
                 folderName={srcParent()}
                 entry={prompt().source}
               />

@@ -2,6 +2,7 @@
 import { expect, open, test } from "nsh/test";
 import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
+import { FilePreview } from "file-preview";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
 test("opens Quick Look preview via Spacebar on Markdown and Code files with Wrap toggle", async () => {
@@ -449,6 +450,79 @@ test("browses .tar.gz and .tar.xz archives as read-only virtual folders with Qui
     await app.waitFor("Inside compressed tar archive");
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("extracting here prompts on destination conflicts with Cancel, Skip, Keep both, and Overwrite", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `extract-conflict-e2e-${Date.now()}`);
+  const stage = FileSystem.createDir(root, "_stage");
+  try {
+    const aSrc = FileSystem.createFile(stage, "alpha.txt");
+    const bSrc = FileSystem.createFile(stage, "beta.txt");
+    const cSrc = FileSystem.createFile(stage, "fresh.txt");
+    FileSystem.writeTextFile(aSrc, "FROM-ARCHIVE-ALPHA");
+    FileSystem.writeTextFile(bSrc, "FROM-ARCHIVE-BETA");
+    FileSystem.writeTextFile(cSrc, "FROM-ARCHIVE-FRESH");
+
+    const zipOut = await FileSystem.compressEntries([aSrc, bSrc, cSrc], root, "zip", "bundle");
+    expect(zipOut.endsWith("bundle.zip")).toBe(true);
+    FileSystem.deleteEntries([stage]);
+
+    // Pre-create colliding files in the extraction directory
+    const aDst = FileSystem.createFile(root, "alpha.txt");
+    const bDst = FileSystem.createFile(root, "beta.txt");
+    FileSystem.writeTextFile(aDst, "ORIGINAL-ALPHA");
+    FileSystem.writeTextFile(bDst, "ORIGINAL-BETA");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:bundle.zip");
+
+    // 1. Extract here -> Conflict dialog appears -> Cancel leaves originals untouched and does not extract fresh.txt
+    await app.rightClick("label:bundle.zip");
+    await app.press("label:Extract here");
+    await app.waitFor("id:transfer-conflict-dialog");
+    expect(app.texts()).toContain("Extract");
+    expect(app.texts()).toContain("Conflict 1 of 2");
+    await app.press("id:conflict-cancel");
+    await app.waitFor("id:transfer-conflict-dialog", { state: "gone" });
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Extraction cancelled")));
+    expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).not.toContain(
+      "fresh.txt",
+    );
+
+    // 2. Extract here -> Skip alpha.txt, Keep both beta.txt -> originals preserved, copy created, fresh.txt extracted
+    await app.rightClick("label:bundle.zip");
+    await app.press("label:Extract here");
+    await app.waitFor("id:transfer-conflict-dialog");
+    await app.press("id:conflict-skip");
+    await app.waitFor("Conflict 2 of 2");
+    await app.press("id:conflict-keep-both");
+    await app.waitFor("id:transfer-conflict-dialog", { state: "gone" });
+    await app.waitFor("label:fresh.txt");
+    await app.waitFor("label:beta - Copy.txt");
+    expect((await FilePreview.readText(aDst, 1024)).content).toBe("ORIGINAL-ALPHA");
+    expect((await FilePreview.readText(bDst, 1024)).content).toBe("ORIGINAL-BETA");
+    expect((await FilePreview.readText(`${root}\\beta - Copy.txt`, 1024)).content).toBe(
+      "FROM-ARCHIVE-BETA",
+    );
+
+    // 3. Extract here again -> Apply to all + Overwrite -> replaces alpha.txt and beta.txt
+    await app.rightClick("label:bundle.zip");
+    await app.press("label:Extract here");
+    await app.waitFor("id:transfer-conflict-dialog");
+    await app.press("label:Apply to all remaining conflicts");
+    await app.press("id:conflict-overwrite");
+    await app.waitFor("id:transfer-conflict-dialog", { state: "gone" });
+    await app.waitUntil(
+      () => app.texts().filter((txt) => txt === "18 B").length >= 2,
+    );
+    expect((await FilePreview.readText(aDst, 1024)).content).toBe("FROM-ARCHIVE-ALPHA");
+    expect((await FilePreview.readText(bDst, 1024)).content).toBe("FROM-ARCHIVE-BETA");
   } finally {
     FileSystem.deleteEntries([root]);
   }

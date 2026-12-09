@@ -74,11 +74,15 @@ export interface UndoRecord {
 
 export type ConflictChoice = "overwrite" | "skip" | "keepBoth" | "cancel";
 
+export type ConflictPromptKind = TransferKind | "extract";
+
 export interface TransferConflictPrompt {
-  kind: TransferKind;
+  kind: ConflictPromptKind;
   destDir: string;
   source: FileEntry;
   existing: FileEntry;
+  sourceFolderLabel?: string;
+  destFolderLabel?: string;
   conflictIndex: number;
   totalConflicts: number;
 }

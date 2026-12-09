@@ -5,6 +5,7 @@ import {
   FileSystem,
   type ArchiveFormat,
   type ConflictPolicy,
+  type ExtractConflictRule,
   type FileEntry,
   type TransferKind,
   type TransferPair,
@@ -1084,9 +1085,74 @@ export async function extractArchiveEntry(
     showNotice(t("actions.noExtractDest"), true, origin.ui);
     return;
   }
+
+  // Stage 1: When extracting directly into an existing folder, check for collisions first
+  // so existing files are never silently overwritten without confirmation.
+  const conflictRules: ExtractConflictRule[] = [];
+  let defaultPolicy: ConflictPolicy = "overwrite";
+  if (!intoSubfolder) {
+    let conflicts: Awaited<ReturnType<typeof FileSystem.inspectExtractConflicts>> = [];
+    try {
+      conflicts = await FileSystem.inspectExtractConflicts(entry.path, destDir);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+      return;
+    }
+
+    if (conflicts.length > 0) {
+      let applyAllPolicy: ConflictPolicy | null = null;
+      const destTitle = folderTitleFromPath(destDir);
+      for (let i = 0; i < conflicts.length; i++) {
+        const item = conflicts[i];
+        let policy: ConflictPolicy;
+        if (applyAllPolicy) {
+          policy = applyAllPolicy;
+        } else {
+          const slashIdx = item.relativePath.lastIndexOf("/");
+          const innerParent = slashIdx > 0 ? item.relativePath.slice(0, slashIdx) : "";
+          const sourceFolderLabel = innerParent ? `${entry.name}/${innerParent}` : entry.name;
+          const destFolderLabel = innerParent ? `${destTitle}/${innerParent}` : destTitle;
+          const res = await askConflictResolution(
+            {
+              kind: "extract",
+              destDir,
+              source: item.source,
+              existing: item.existing,
+              sourceFolderLabel,
+              destFolderLabel,
+              conflictIndex: i + 1,
+              totalConflicts: conflicts.length,
+            },
+            origin.ui,
+          );
+          if (res.choice === "cancel") {
+            showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
+            return;
+          }
+          policy = res.choice;
+          if (res.applyAll) {
+            applyAllPolicy = policy;
+          }
+        }
+        conflictRules.push({ relativePath: item.relativePath, policy });
+      }
+      if (applyAllPolicy) {
+        defaultPolicy = applyAllPolicy;
+      }
+    }
+  }
+
   let jobId = 0;
   try {
-    jobId = FileSystem.startExtractJob(entry.path, destDir, intoSubfolder);
+    jobId = intoSubfolder
+      ? FileSystem.startExtractJob(entry.path, destDir, true)
+      : FileSystem.startExtractJobWithConflicts(
+          entry.path,
+          destDir,
+          false,
+          conflictRules,
+          defaultPolicy,
+        );
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
     return;

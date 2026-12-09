@@ -15,7 +15,11 @@ use crate::types::{ArchiveJobKind, ArchiveJobProgress, TransferJobState};
 
 pub use browse::{extract_archive_entries, list_archive_dir};
 pub use compress::{compress_entries, compress_to_zip, start_compress_job};
-pub use extract::{extract_archive, start_extract_job};
+#[cfg(test)]
+pub use extract::extract_archive_with_conflicts;
+pub use extract::{
+    extract_archive, inspect_extract_conflicts, start_extract_job, start_extract_job_with_conflicts,
+};
 
 pub(super) const ARCHIVE_CHUNK_SIZE: usize = 128 * 1024;
 const NOOP_CURRENT_NAME: &str = "";
