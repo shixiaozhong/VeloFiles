@@ -6,6 +6,7 @@ import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import nshManifest from "./nsh.json";
+import appUpdateIcon from "./assets/icon-update.png";
 import { t } from "./src/i18n";
 import { installGlobalErrorLogging, logWarn } from "./src/logger";
 import { AddressBar } from "./src/components/AddressBar";
@@ -42,6 +43,8 @@ import {
   activeTabId,
   activeTaskCount,
   applyCurrentAppearance,
+  applyUpdateNow,
+  availableUpdate,
   bumpGitRefreshSeq,
   bumpRefreshTickAllWindows,
   cancelConflictPrompt,
@@ -75,6 +78,7 @@ import {
   currentPath,
   currentWindowId,
   cutSelected,
+  describeTrayUpdateState,
   detailsOpen,
   detailsWidth,
   diskTreeTargetFromPath,
@@ -160,6 +164,8 @@ import {
   undoLastAction,
   unregisterTabsStore,
   unregisterWindowActionUi,
+  updateProgressPercent,
+  updateStatus,
   viewMode,
   WindowActionUiProvider,
   windowBackdrop,
@@ -763,17 +769,24 @@ function Root() {
     }
   });
 
-  // Sync quit mode and system tray icon with the background-resident preference.
+  // Sync quit mode and system tray icon/tooltip/menu with background-resident preference & updater state.
   effect(() => {
     const stayInTray = minimizeToTray();
     const hasLauncher = quickSearchEnabled();
+    const updStatus = updateStatus();
+    const updVersion = availableUpdate()?.version ?? "";
+    const updPct = updStatus === "downloading" ? updateProgressPercent() : null;
+
     Application.setQuitMode(stayInTray ? "explicit" : "platform");
     if (!stayInTray) {
       Tray.set(null);
       return;
     }
+
+    const trayUpdate = describeTrayUpdateState(updStatus, updVersion, updPct);
     Tray.set({
-      tooltip: "VeloFiles",
+      ...(trayUpdate.showBadgeIcon ? { icon: appUpdateIcon } : {}),
+      tooltip: trayUpdate.tooltip,
       onClick: () => showActiveWindow(),
       menu: [
         { label: t("tray.openApp"), onSelect: () => showActiveWindow() },
@@ -789,12 +802,24 @@ function Root() {
         },
         { type: "separator" },
         {
-          label: t("tray.checkUpdates"),
+          label: trayUpdate.menuLabel,
           onSelect: () => {
+            if (trayUpdate.action === "install") {
+              void applyUpdateNow().then((applied) => {
+                if (!applied) {
+                  showActiveWindow();
+                  requestSettingsSection("about");
+                  openSettings();
+                }
+              });
+              return;
+            }
             showActiveWindow();
             requestSettingsSection("about");
             openSettings();
-            void checkUpdatesManually();
+            if (trayUpdate.action === "check") {
+              void checkUpdatesManually();
+            }
           },
         },
         {

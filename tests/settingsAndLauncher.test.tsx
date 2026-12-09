@@ -3,6 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { OsShell } from "os-shell";
 import { formatError } from "../src/logger";
 import { getBundledReleaseNotes, parseReleaseNotesMarkdown } from "../src/releaseNotes";
+import { describeTrayUpdateState } from "../src/store";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
@@ -388,4 +389,29 @@ test("exposes local logs folder in Settings About and formats structured errors 
 
   await app.press("id:about-open-logs-btn");
   await app.waitFor("id:settings-view", { state: "gone" });
+});
+
+test("derives system tray badge, tooltip, and menu action for each updater state", async () => {
+  const idle = describeTrayUpdateState("idle", "", null);
+  expect(idle.showBadgeIcon).toBe(false);
+  expect(idle.tooltip).toBe("VeloFiles");
+  expect(idle.action).toBe("check");
+
+  const available = describeTrayUpdateState("available", "0.3.0", null);
+  expect(available.showBadgeIcon).toBe(true);
+  expect(available.tooltip).toContain("0.3.0");
+  expect(available.menuLabel).toContain("0.3.0");
+  expect(available.action).toBe("openAbout");
+
+  const downloadingPct = describeTrayUpdateState("downloading", "0.3.0", 42);
+  expect(downloadingPct.showBadgeIcon).toBe(false);
+  expect(downloadingPct.tooltip).toContain("42%");
+  expect(downloadingPct.menuLabel).toContain("42%");
+  expect(downloadingPct.action).toBe("openAbout");
+
+  const ready = describeTrayUpdateState("ready", "0.3.0", 100);
+  expect(ready.showBadgeIcon).toBe(true);
+  expect(ready.tooltip).toContain("0.3.0");
+  expect(ready.menuLabel).toContain("0.3.0");
+  expect(ready.action).toBe("install");
 });

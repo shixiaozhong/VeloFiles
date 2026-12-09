@@ -13,7 +13,7 @@ import {
 } from "nsh/updater";
 import { OsShell } from "os-shell";
 import nshManifest from "../../nsh.json";
-import { locale } from "../i18n";
+import { locale, t } from "../i18n";
 import { logError, logWarn } from "../logger";
 import { getBundledReleaseNotes, type ReleaseNotesEntry } from "../releaseNotes";
 import { activeTaskCount, confirmQuitIfBusy } from "./actionsCore";
@@ -477,6 +477,56 @@ export function cleanupUpdaterTimers(): void {
 }
 
 /** Resets in-memory updater state (used by unit tests). */
+export interface TrayUpdatePresentation {
+  showBadgeIcon: boolean;
+  tooltip: string;
+  menuLabel: string;
+  action: "check" | "openAbout" | "install";
+}
+
+export function describeTrayUpdateState(
+  status: UpdateStatus,
+  version: string,
+  progressPct: number | null,
+): TrayUpdatePresentation {
+  if (status === "ready" && version) {
+    return {
+      showBadgeIcon: true,
+      tooltip: t("tray.tooltipUpdateReady", { version }),
+      menuLabel: t("tray.updateReadyMenu", { version }),
+      action: "install",
+    };
+  }
+  if (status === "available" && version) {
+    return {
+      showBadgeIcon: true,
+      tooltip: t("tray.tooltipUpdateAvailable", { version }),
+      menuLabel: t("tray.updateAvailableMenu", { version }),
+      action: "openAbout",
+    };
+  }
+  if (status === "downloading" && version) {
+    return {
+      showBadgeIcon: false,
+      tooltip:
+        progressPct !== null
+          ? t("tray.tooltipUpdateDownloadingPct", { version, pct: progressPct })
+          : t("tray.tooltipUpdateDownloading", { version }),
+      menuLabel:
+        progressPct !== null
+          ? t("tray.updateDownloadingPctMenu", { version, pct: progressPct })
+          : t("tray.updateDownloadingMenu", { version }),
+      action: "openAbout",
+    };
+  }
+  return {
+    showBadgeIcon: false,
+    tooltip: "VeloFiles",
+    menuLabel: t("tray.checkUpdates"),
+    action: "check",
+  };
+}
+
 export function resetUpdaterStateForTest(): void {
   cleanupUpdaterTimers();
   _postUpdateChecked = false;
