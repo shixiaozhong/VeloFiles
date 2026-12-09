@@ -107,6 +107,12 @@ impl ArchiveProgressCtx {
         self.processed_items.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(super) fn add_processed_items(&self, delta: u32) {
+        if delta > 0 {
+            self.processed_items.fetch_add(delta, Ordering::Relaxed);
+        }
+    }
+
     pub(super) fn set_current_name(&self, name: &str) {
         let display = Path::new(name)
             .file_name()
@@ -219,12 +225,28 @@ pub(super) fn copy_reader_to_file_chunked<R: Read + ?Sized>(
     ctx: &ArchiveProgressCtx,
     count_bytes: bool,
 ) -> Result<(), ArchiveStop> {
-    ctx.check_cancelled()?;
+    copy_reader_to_file_chunked_abortable(reader, out_path, buf, ctx, count_bytes, None)
+}
+
+pub(super) fn copy_reader_to_file_chunked_abortable<R: Read + ?Sized>(
+    reader: &mut R,
+    out_path: &Path,
+    buf: &mut [u8],
+    ctx: &ArchiveProgressCtx,
+    count_bytes: bool,
+    abort: Option<&AtomicBool>,
+) -> Result<(), ArchiveStop> {
+    let is_aborted = || ctx.is_cancelled() || abort.is_some_and(|a| a.load(Ordering::Relaxed));
+    if is_aborted() {
+        return Err(ArchiveStop::Cancelled);
+    }
     let copy_res = (|| -> Result<(), ArchiveStop> {
         let mut out_file =
             File::create(out_path).map_err(|e| ctx.wrap_err(format!("Could not write file: {e}")))?;
         loop {
-            ctx.check_cancelled()?;
+            if is_aborted() {
+                return Err(ArchiveStop::Cancelled);
+            }
             let n = reader
                 .read(buf)
                 .map_err(|e| ctx.wrap_err(format!("Could not extract file: {e}")))?;

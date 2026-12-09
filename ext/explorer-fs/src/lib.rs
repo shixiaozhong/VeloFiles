@@ -1599,4 +1599,116 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn parallel_zip_extraction_preserves_all_entries_progress_and_conflicts() {
+        let root = make_temp_dir("parallel_zip");
+        let stage = root.join("stage");
+        let sub_a = stage.join("dir_a");
+        let sub_b = stage.join("dir_b").join("nested");
+        fs::create_dir_all(&sub_a).unwrap();
+        fs::create_dir_all(&sub_b).unwrap();
+
+        let mut expected: Vec<(String, Vec<u8>)> = Vec::new();
+        for i in 0..48usize {
+            let (rel, dir) = if i % 3 == 0 {
+                (format!("dir_a/file_{i:02}.dat"), &sub_a)
+            } else if i % 3 == 1 {
+                (format!("dir_b/nested/file_{i:02}.dat"), &sub_b)
+            } else {
+                (format!("root_{i:02}.dat"), &stage)
+            };
+            let len = if i % 7 == 0 { 96 * 1024 } else { 1024 + i * 37 };
+            let data: Vec<u8> = (0..len).map(|b| ((b + i * 13) % 251) as u8).collect();
+            let file_name = rel.rsplit('/').next().unwrap();
+            fs::write(dir.join(file_name), &data).unwrap();
+            expected.push((rel, data));
+        }
+
+        let mut sources = vec![
+            sub_a.to_string_lossy().into_owned(),
+            stage.join("dir_b").to_string_lossy().into_owned(),
+        ];
+        for i in 0..48usize {
+            if i % 3 == 2 {
+                sources.push(stage.join(format!("root_{i:02}.dat")).to_string_lossy().into_owned());
+            }
+        }
+
+        let archive_path =
+            archive::compress_entries(&sources, &root.to_string_lossy(), ArchiveFormat::Zip, Some("many"))
+                .unwrap();
+
+        // 1. Background parallel job into fresh folder -> verify progress & exact bytes for all 48 files.
+        let dest1 = root.join("out_parallel");
+        fs::create_dir_all(&dest1).unwrap();
+        let job_id = FileSystem::start_extract_job_with_conflicts(
+            archive_path.clone(),
+            dest1.to_string_lossy().into_owned(),
+            false,
+            Vec::new(),
+            ConflictPolicy::Overwrite,
+        )
+        .unwrap();
+
+        let mut final_snap = None;
+        for _ in 0..400 {
+            let snap = FileSystem::poll_archive_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_archive_job(job_id);
+
+        let snap = final_snap.expect("parallel zip job should complete");
+        assert_eq!(snap.state, TransferJobState::Done);
+        assert_eq!(snap.total_items, 48);
+        assert_eq!(snap.processed_items, 48);
+        assert_eq!(snap.processed_bytes, snap.total_bytes);
+
+        for (rel, data) in &expected {
+            let actual = fs::read(dest1.join(rel)).unwrap();
+            assert_eq!(&actual, data, "mismatch for {rel}");
+        }
+
+        // 2. Parallel extraction with mixed Skip + KeepBoth + Overwrite conflict rules.
+        let dest2 = root.join("out_conflicts");
+        fs::create_dir_all(dest2.join("dir_a")).unwrap();
+        fs::write(dest2.join("dir_a").join("file_00.dat"), b"KEEP-EXISTING").unwrap();
+        fs::write(dest2.join("root_02.dat"), b"KEEP-BOTH-OLD").unwrap();
+        fs::write(dest2.join("root_05.dat"), b"WILL-OVERWRITE").unwrap();
+
+        archive::extract_archive_with_conflicts(
+            &archive_path,
+            &dest2.to_string_lossy(),
+            false,
+            vec![
+                ExtractConflictRule {
+                    relative_path: "dir_a/file_00.dat".to_owned(),
+                    policy: ConflictPolicy::Skip,
+                },
+                ExtractConflictRule {
+                    relative_path: "root_02.dat".to_owned(),
+                    policy: ConflictPolicy::KeepBoth,
+                },
+                ExtractConflictRule {
+                    relative_path: "root_05.dat".to_owned(),
+                    policy: ConflictPolicy::Overwrite,
+                },
+            ],
+            ConflictPolicy::Overwrite,
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(dest2.join("dir_a").join("file_00.dat")).unwrap(), b"KEEP-EXISTING");
+        assert_eq!(fs::read(dest2.join("root_02.dat")).unwrap(), b"KEEP-BOTH-OLD");
+        let expected_02 = &expected.iter().find(|(r, _)| r == "root_02.dat").unwrap().1;
+        assert_eq!(fs::read(dest2.join("root_02 - Copy.dat")).unwrap(), *expected_02);
+        let expected_05 = &expected.iter().find(|(r, _)| r == "root_05.dat").unwrap().1;
+        assert_eq!(fs::read(dest2.join("root_05.dat")).unwrap(), *expected_05);
+
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

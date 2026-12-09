@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flate2::read::GzDecoder;
@@ -17,9 +17,56 @@ use crate::types::{
 use super::browse::{list_rar_entries_raw, list_tar_entries_raw};
 use super::{
     ARCHIVE_CHUNK_SIZE, ArchiveJob, ArchiveProgressCtx, ArchiveStop, DirCache, ProgressReader,
-    archive_stem, copy_reader_to_file_chunked, is_supported_archive, is_tar_archive,
-    normalize_rel_entry, register_job, safe_join, unique_folder_path,
+    archive_stem, copy_reader_to_file_chunked, copy_reader_to_file_chunked_abortable,
+    is_supported_archive, is_tar_archive, normalize_rel_entry, register_job, safe_join,
+    unique_folder_path,
 };
+
+const ZIP_PARALLEL_MIN_TASKS: usize = 4;
+const ZIP_PARALLEL_MIN_FILES_ANY_SIZE: usize = 32;
+const ZIP_PARALLEL_MIN_BYTES: u64 = 4 * 1024 * 1024;
+const ZIP_PARALLEL_MAX_WORKERS: usize = 8;
+
+fn unique_destination_reserved(
+    dest_dir: &Path,
+    name: &str,
+    reserved: &HashSet<String>,
+) -> PathBuf {
+    let is_taken = |p: &Path| {
+        p.exists() || reserved.contains(&p.to_string_lossy().to_ascii_lowercase())
+    };
+    let initial = dest_dir.join(name);
+    if !is_taken(&initial) {
+        return initial;
+    }
+    let path = Path::new(name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let ext = path.extension().and_then(|e| e.to_str());
+
+    for n in 1u64.. {
+        let candidate_name = match ext {
+            Some(e) if !e.is_empty() => {
+                if n == 1 {
+                    format!("{stem} - Copy.{e}")
+                } else {
+                    format!("{stem} - Copy ({n}).{e}")
+                }
+            }
+            _ => {
+                if n == 1 {
+                    format!("{name} - Copy")
+                } else {
+                    format!("{name} - Copy ({n})")
+                }
+            }
+        };
+        let candidate = dest_dir.join(candidate_name);
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+    }
+    dest_dir.join(format!("{name} - Copy"))
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct ExtractConflictResolver {
@@ -477,6 +524,78 @@ pub fn extract_archive_with_conflicts(
     Ok(target_dir.to_string_lossy().into_owned())
 }
 
+struct ZipExtractTask {
+    index: usize,
+    final_path: PathBuf,
+    display_name: String,
+    uncompressed_size: u64,
+}
+
+fn choose_zip_worker_count(task_count: usize, active_bytes: u64) -> usize {
+    if task_count < ZIP_PARALLEL_MIN_TASKS {
+        return 1;
+    }
+    let worth_parallel = task_count >= ZIP_PARALLEL_MIN_FILES_ANY_SIZE
+        || active_bytes >= ZIP_PARALLEL_MIN_BYTES;
+    if !worth_parallel {
+        return 1;
+    }
+    let avail = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    avail.min(ZIP_PARALLEL_MAX_WORKERS).min(task_count).max(1)
+}
+
+fn run_zip_worker_loop<R: Read + io::Seek>(
+    archive: &mut ZipArchive<R>,
+    tasks: &[ZipExtractTask],
+    next_idx: &AtomicUsize,
+    abort: &AtomicBool,
+    first_err: &Mutex<Option<ArchiveStop>>,
+    ctx: &ArchiveProgressCtx,
+) {
+    let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+    loop {
+        if abort.load(Ordering::Relaxed) || ctx.is_cancelled() {
+            break;
+        }
+        let pos = next_idx.fetch_add(1, Ordering::Relaxed);
+        let Some(task) = tasks.get(pos) else {
+            break;
+        };
+        let mut entry = match archive.by_index(task.index) {
+            Ok(e) => e,
+            Err(e) => {
+                abort.store(true, Ordering::Relaxed);
+                if let Ok(mut guard) = first_err.lock()
+                    && guard.is_none()
+                {
+                    *guard = Some(ctx.wrap_err(format!("Could not read ZIP entry: {e}")));
+                }
+                break;
+            }
+        };
+        ctx.set_current_name(&task.display_name);
+        if let Err(stop) = copy_reader_to_file_chunked_abortable(
+            &mut entry,
+            &task.final_path,
+            &mut buf,
+            ctx,
+            true,
+            Some(abort),
+        ) {
+            abort.store(true, Ordering::Relaxed);
+            if let Ok(mut guard) = first_err.lock()
+                && guard.is_none()
+            {
+                *guard = Some(stop);
+            }
+            break;
+        }
+        ctx.inc_processed_items();
+    }
+}
+
 fn extract_zip(
     src: &Path,
     dest: &Path,
@@ -485,25 +604,24 @@ fn extract_zip(
 ) -> Result<(), ArchiveStop> {
     let file =
         File::open(src).map_err(|e| ArchiveStop::Error(format!("Could not open ZIP: {e}")))?;
-    let mut archive = ZipArchive::new(file)
+    let mut archive = ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
         .map_err(|e| ArchiveStop::Error(format!("Invalid ZIP archive: {e}")))?;
 
+    // Phase 1: Single fast Central Directory pass (by_index_raw, no decoder init) to
+    // validate paths, create all directories, resolve conflict policies, and deduplicate
+    // destination paths so worker threads never contend on the same output file.
     let mut total_bytes = 0u64;
     let mut total_items = 0u32;
-    for i in 0..archive.len() {
-        ctx.check_cancelled()?;
-        if let Ok(entry) = archive.by_index_raw(i)
-            && !entry.is_dir()
-        {
-            total_bytes = total_bytes.saturating_add(entry.size());
-            total_items = total_items.saturating_add(1);
-        }
-    }
-    ctx.set_totals(total_bytes, total_items);
+    let mut skipped_bytes = 0u64;
+    let mut skipped_items = 0u32;
+    let mut active_bytes = 0u64;
 
-    let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
     let mut dir_cache = DirCache::new();
     let _ = dir_cache.ensure_dir(dest);
+
+    let mut tasks: Vec<ZipExtractTask> = Vec::with_capacity(archive.len());
+    let mut reserved_paths: HashSet<String> = HashSet::with_capacity(archive.len());
+    let mut task_slot_by_path: HashMap<String, usize> = HashMap::with_capacity(archive.len());
 
     for i in 0..archive.len() {
         ctx.check_cancelled()?;
@@ -527,27 +645,166 @@ fn extract_zip(
             continue;
         }
 
-        let Some(final_path) =
-            resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache)?
-        else {
-            ctx.set_current_name(&display_name);
-            ctx.add_processed_bytes(raw_size);
-            ctx.inc_processed_items();
-            continue;
+        total_bytes = total_bytes.saturating_add(raw_size);
+        total_items = total_items.saturating_add(1);
+
+        let policy = resolver.policy_for(&rel_norm);
+        let out_key = out_path.to_string_lossy().to_ascii_lowercase();
+        let exists_on_disk = fs::symlink_metadata(&out_path).ok();
+        let already_planned = reserved_paths.contains(&out_key);
+
+        let final_path = if exists_on_disk.is_some() || already_planned {
+            match policy {
+                ConflictPolicy::Skip => {
+                    skipped_bytes = skipped_bytes.saturating_add(raw_size);
+                    skipped_items = skipped_items.saturating_add(1);
+                    continue;
+                }
+                ConflictPolicy::KeepBoth => {
+                    let parent = out_path.parent().unwrap_or_else(|| Path::new("."));
+                    let name = out_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("file");
+                    unique_destination_reserved(parent, name, &reserved_paths)
+                }
+                ConflictPolicy::Overwrite => {
+                    if let Some(meta) = exists_on_disk
+                        && meta.is_dir()
+                    {
+                        fs::remove_dir_all(&out_path).map_err(|e| {
+                            ctx.wrap_err(format!("Could not replace existing folder: {e}"))
+                        })?;
+                        dir_cache.invalidate(&out_path);
+                    }
+                    out_path
+                }
+            }
+        } else {
+            out_path
         };
 
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| ctx.wrap_err(format!("Could not read ZIP entry: {e}")))?;
         if let Some(parent) = final_path.parent() {
             dir_cache.ensure_dir(parent).map_err(|e| {
                 ctx.wrap_err(format!("Could not create parent directory: {e}"))
             })?;
         }
-        ctx.set_current_name(entry.name());
-        copy_reader_to_file_chunked(&mut entry, &final_path, &mut buf, ctx, true)?;
-        ctx.inc_processed_items();
+
+        let final_key = final_path.to_string_lossy().to_ascii_lowercase();
+        if let Some(&prev_slot) = task_slot_by_path.get(&final_key) {
+            // Duplicate archive path with Overwrite: supersede earlier entry cleanly.
+            let prev = &mut tasks[prev_slot];
+            skipped_bytes = skipped_bytes.saturating_add(prev.uncompressed_size);
+            skipped_items = skipped_items.saturating_add(1);
+            active_bytes = active_bytes
+                .saturating_sub(prev.uncompressed_size)
+                .saturating_add(raw_size);
+            *prev = ZipExtractTask {
+                index: i,
+                final_path,
+                display_name,
+                uncompressed_size: raw_size,
+            };
+        } else {
+            let slot = tasks.len();
+            reserved_paths.insert(final_key.clone());
+            task_slot_by_path.insert(final_key, slot);
+            active_bytes = active_bytes.saturating_add(raw_size);
+            tasks.push(ZipExtractTask {
+                index: i,
+                final_path,
+                display_name,
+                uncompressed_size: raw_size,
+            });
+        }
     }
+
+    ctx.set_totals(total_bytes, total_items);
+    if skipped_bytes > 0 {
+        ctx.add_processed_bytes(skipped_bytes);
+    }
+    ctx.add_processed_items(skipped_items);
+
+    if tasks.is_empty() {
+        return Ok(());
+    }
+
+    // Phase 2: Serial extraction for small archives, or work-stealing parallel extraction
+    // sorted largest-first (LPT) so large entries start immediately and all cores finish together.
+    let worker_count = choose_zip_worker_count(tasks.len(), active_bytes);
+    if worker_count <= 1 {
+        let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+        for task in &tasks {
+            ctx.check_cancelled()?;
+            let mut entry = archive
+                .by_index(task.index)
+                .map_err(|e| ctx.wrap_err(format!("Could not read ZIP entry: {e}")))?;
+            ctx.set_current_name(&task.display_name);
+            copy_reader_to_file_chunked(&mut entry, &task.final_path, &mut buf, ctx, true)?;
+            ctx.inc_processed_items();
+        }
+        return Ok(());
+    }
+
+    tasks.sort_unstable_by(|a, b| b.uncompressed_size.cmp(&a.uncompressed_size));
+
+    let next_idx = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    let first_err: Mutex<Option<ArchiveStop>> = Mutex::new(None);
+    let tasks_slice: &[ZipExtractTask] = &tasks;
+
+    std::thread::scope(|scope| {
+        for _ in 1..worker_count {
+            scope.spawn(|| {
+                let f = match File::open(src) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        abort.store(true, Ordering::Relaxed);
+                        if let Ok(mut guard) = first_err.lock()
+                            && guard.is_none()
+                        {
+                            *guard = Some(ArchiveStop::Error(format!(
+                                "Could not open ZIP for parallel extraction: {e}"
+                            )));
+                        }
+                        return;
+                    }
+                };
+                let mut worker_archive = match ZipArchive::new(BufReader::with_capacity(64 * 1024, f)) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        abort.store(true, Ordering::Relaxed);
+                        if let Ok(mut guard) = first_err.lock()
+                            && guard.is_none()
+                        {
+                            *guard = Some(ArchiveStop::Error(format!(
+                                "Invalid ZIP archive in worker: {e}"
+                            )));
+                        }
+                        return;
+                    }
+                };
+                run_zip_worker_loop(
+                    &mut worker_archive,
+                    tasks_slice,
+                    &next_idx,
+                    &abort,
+                    &first_err,
+                    ctx,
+                );
+            });
+        }
+
+        // Reuse the already-opened archive on the coordinator thread as worker #0.
+        run_zip_worker_loop(&mut archive, tasks_slice, &next_idx, &abort, &first_err, ctx);
+    });
+
+    if let Ok(mut guard) = first_err.lock()
+        && let Some(stop) = guard.take()
+    {
+        return Err(stop);
+    }
+    ctx.check_cancelled()?;
     Ok(())
 }
 
