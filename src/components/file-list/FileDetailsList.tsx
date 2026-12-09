@@ -1,6 +1,6 @@
 // Virtualized Details view for FileListView with resizable columns, grouping, global search columns, and drag/drop.
 import type { ListRef } from "nsh";
-import { cleanup, List, View } from "nsh";
+import { cleanup, effect, List, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
@@ -40,6 +40,13 @@ import {
   TagDots,
   type DetailsColumnLayout,
 } from "./fileListInteractions";
+import {
+  createMarqueeController,
+  estimateDetailsContentHeight,
+  hitTestDetailsRows,
+  MarqueeOverlay,
+  wasMarqueeJustEnded,
+} from "./marqueeSelection";
 
 export function FileDetailsList(props: {
   pane: PaneId;
@@ -59,6 +66,38 @@ export function FileDetailsList(props: {
 }) {
   const pane = () => props.pane;
   const state = () => paneState(pane());
+  let localListRef: ListRef | undefined;
+  const measuredRowHeights = new Map<string, number>();
+
+  const marquee = createMarqueeController({
+    pane,
+    getListRef: () => localListRef,
+    hitTest: (rect) =>
+      hitTestDetailsRows(props.rows, rect, {
+        compact: compactView(),
+        rowWidth: props.cols.rowWidth,
+        measuredHeights: measuredRowHeights,
+      }),
+    estimateContentHeight: () =>
+      estimateDetailsContentHeight(props.rows, compactView(), measuredRowHeights),
+  });
+
+  let lastPath = state().path;
+  effect(() => {
+    const nextPath = state().path;
+    if (nextPath === lastPath) return;
+    lastPath = nextPath;
+    measuredRowHeights.clear();
+    marquee.resetScroll();
+  });
+
+  let lastCompact = compactView();
+  effect(() => {
+    const nextCompact = compactView();
+    if (nextCompact === lastCompact) return;
+    lastCompact = nextCompact;
+    measuredRowHeights.clear();
+  });
 
   return (
     <View
@@ -130,17 +169,34 @@ export function FileDetailsList(props: {
         <View class="flex-1 min-w-0" />
       </View>
 
+      <View
+        ref={(r) => marquee.setContainerRef(r)}
+        onLayout={(e) => marquee.onContainerLayout(e.bounds.size.width, e.bounds.size.height)}
+        onTouchStartCapture={marquee.onTouchStartCapture}
+        onMoveShouldSetResponder={marquee.onMoveShouldSetResponder}
+        onResponderTerminationRequest={marquee.onResponderTerminationRequest}
+        onResponderGrant={marquee.onResponderGrant}
+        onResponderMove={marquee.onResponderMove}
+        onResponderRelease={marquee.onResponderRelease}
+        onResponderTerminate={marquee.onResponderTerminate}
+        class="relative flex-1 min-w-0"
+      >
       <List
-        ref={(r) => props.onListRef(r)}
+        ref={(r) => {
+          localListRef = r;
+          props.onListRef(r);
+        }}
         testID={`pane-${pane()}-list`}
         each={props.rows}
         keyExtractor={(row) => row.id}
         estimatedItemSize={compactView() ? 24 : 28}
         onPress={() => {
+          if (wasMarqueeJustEnded(pane())) return;
           setActivePane(pane());
           clearSelection(pane());
         }}
         onScroll={(e) => {
+          marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);
           props.onScrollMetrics(e.offset.y, e.size.height);
         }}
         class="flex-1"
@@ -172,7 +228,13 @@ export function FileDetailsList(props: {
                   const dragged = () => isPathBeingDragged(entry().path);
                   const renaming = () => isInlineRenaming(pane(), entry().path);
                   return (
-                    <View class="w-full flex-row items-center">
+                    <View
+                      onLayout={(e) => {
+                        const h = e.bounds.size.height;
+                        if (h > 0) measuredRowHeights.set(entry().path, h);
+                      }}
+                      class="w-full flex-row items-center"
+                    >
                       <ShellContextMenuHost
                         pane={pane()}
                         class="shrink-0"
@@ -210,6 +272,11 @@ export function FileDetailsList(props: {
                             role="option"
                             accessibilityLabel={entry().name}
                             accessibilityState={{ selected: props.isSelected(entry().path) }}
+                            onTouchStart={() => {
+                              if (renaming() || props.canDragEntries()) {
+                                marquee.markEntryTouchStart();
+                              }
+                            }}
                             onPress={(e) => {
                               if (!renaming()) handleItemPress(pane(), entry(), e);
                             }}
@@ -371,6 +438,7 @@ export function FileDetailsList(props: {
                       <View
                         testID={`pane-${pane()}-row-gutter`}
                         onPress={() => {
+                          if (wasMarqueeJustEnded(pane())) return;
                           setActivePane(pane());
                           clearSelection(pane());
                         }}
@@ -382,10 +450,21 @@ export function FileDetailsList(props: {
               </If>
             }
           >
-            {(grp) => <GroupSectionHeader label={grp().label} count={grp().count} />}
+            {(grp) => (
+              <View
+                onLayout={(e) => {
+                  const h = e.bounds.size.height;
+                  if (h > 0) measuredRowHeights.set(grp().id, h);
+                }}
+              >
+                <GroupSectionHeader label={grp().label} count={grp().count} />
+              </View>
+            )}
           </If>
         )}
       </List>
+      <MarqueeOverlay pane={pane()} rect={marquee.visualRect} />
+      </View>
     </View>
   );
 }

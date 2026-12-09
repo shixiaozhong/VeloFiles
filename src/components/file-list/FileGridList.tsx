@@ -1,6 +1,6 @@
 // Virtualized Grid view for FileListView with responsive icon size presets, grouping, and drag/drop.
 import type { ListRef } from "nsh";
-import { cleanup, Image, List, View } from "nsh";
+import { cleanup, effect, Image, List, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { displayEntryName, isPreviewableImage, pathToFileUrl } from "../../format";
 import {
@@ -36,6 +36,13 @@ import {
   markThumbnailFailed,
   TagDots,
 } from "./fileListInteractions";
+import {
+  createMarqueeController,
+  estimateGridContentHeight,
+  hitTestGridRows,
+  MarqueeOverlay,
+  wasMarqueeJustEnded,
+} from "./marqueeSelection";
 
 export function FileGridList(props: {
   pane: PaneId;
@@ -55,29 +62,80 @@ export function FileGridList(props: {
   const pane = () => props.pane;
   const state = () => paneState(pane());
   const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
+  let localListRef: ListRef | undefined;
+  const measuredRowHeights = new Map<string, number>();
+
+  const estimatedRowH = () =>
+    compactView() ? gridMetrics().compactRowHeight : gridMetrics().rowHeight;
+
+  const marquee = createMarqueeController({
+    pane,
+    getListRef: () => localListRef,
+    hitTest: (rect, viewportWidth) =>
+      hitTestGridRows(props.rows, rect, {
+        compact: compactView(),
+        cols: paneGridColumnCount(pane()),
+        viewportWidth,
+        estimatedRowHeight: estimatedRowH(),
+        measuredHeights: measuredRowHeights,
+      }),
+    estimateContentHeight: () =>
+      estimateGridContentHeight(props.rows, compactView(), estimatedRowH(), measuredRowHeights),
+  });
+
+  let lastPath = state().path;
+  effect(() => {
+    const nextPath = state().path;
+    if (nextPath === lastPath) return;
+    lastPath = nextPath;
+    measuredRowHeights.clear();
+    marquee.resetScroll();
+  });
+
+  let lastGridLayoutKey = `${compactView()}:${paneGridSize(pane())}:${paneGridColumnCount(pane())}`;
+  effect(() => {
+    const nextKey = `${compactView()}:${paneGridSize(pane())}:${paneGridColumnCount(pane())}`;
+    if (nextKey === lastGridLayoutKey) return;
+    lastGridLayoutKey = nextKey;
+    measuredRowHeights.clear();
+  });
 
   return (
-    <List
-      ref={(r) => props.onListRef(r)}
-      testID={`pane-${pane()}-grid`}
-      each={props.rows}
-      keyExtractor={(row) => row.id}
-      estimatedItemSize={
-        compactView()
-          ? gridMetrics().compactRowHeight
-          : gridMetrics().rowHeight
-      }
+    <View
+      ref={(r) => marquee.setContainerRef(r)}
       onLayout={(e) => {
         const w = e.bounds.size.width;
+        const h = e.bounds.size.height;
         if (w > 0) {
           props.onViewportWidth(w);
         }
+        marquee.onContainerLayout(w, h);
       }}
+      onTouchStartCapture={marquee.onTouchStartCapture}
+      onMoveShouldSetResponder={marquee.onMoveShouldSetResponder}
+      onResponderTerminationRequest={marquee.onResponderTerminationRequest}
+      onResponderGrant={marquee.onResponderGrant}
+      onResponderMove={marquee.onResponderMove}
+      onResponderRelease={marquee.onResponderRelease}
+      onResponderTerminate={marquee.onResponderTerminate}
+      class="relative flex-1 min-w-0"
+    >
+    <List
+      ref={(r) => {
+        localListRef = r;
+        props.onListRef(r);
+      }}
+      testID={`pane-${pane()}-grid`}
+      each={props.rows}
+      keyExtractor={(row) => row.id}
+      estimatedItemSize={estimatedRowH()}
       onPress={() => {
+        if (wasMarqueeJustEnded(pane())) return;
         setActivePane(pane());
         clearSelection(pane());
       }}
       onScroll={(e) => {
+        marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);
         props.onScrollMetrics(e.offset.y, e.size.height);
       }}
       class="flex-1"
@@ -99,7 +157,13 @@ export function FileGridList(props: {
               }
             >
               {(items) => (
-                <View class="w-full flex-row items-start gap-2">
+                <View
+                  onLayout={(e) => {
+                    const h = e.bounds.size.height;
+                    if (h > 0) measuredRowHeights.set(row().id, h);
+                  }}
+                  class="w-full flex-row items-start gap-2"
+                >
                   <Each of={items()} key={(e) => e.path}>
                     {(entry) => {
                       const canAcceptDrop = () => entry().isDir && !isArchiveView(entry().path);
@@ -149,6 +213,11 @@ export function FileGridList(props: {
                                 role="option"
                                 accessibilityLabel={entry().name}
                                 accessibilityState={{ selected: props.isSelected(entry().path) }}
+                                onTouchStart={() => {
+                                  if (renaming() || props.canDragEntries()) {
+                                    marquee.markEntryTouchStart();
+                                  }
+                                }}
                                 onPress={(e) => {
                                   if (!renaming()) handleItemPress(pane(), entry(), e);
                                 }}
@@ -282,9 +351,20 @@ export function FileGridList(props: {
             </If>
           }
         >
-          {(grp) => <GroupSectionHeader label={grp().label} count={grp().count} />}
+          {(grp) => (
+            <View
+              onLayout={(e) => {
+                const h = e.bounds.size.height;
+                if (h > 0) measuredRowHeights.set(grp().id, h);
+              }}
+            >
+              <GroupSectionHeader label={grp().label} count={grp().count} />
+            </View>
+          )}
         </If>
       )}
     </List>
+    <MarqueeOverlay pane={pane()} rect={marquee.visualRect} />
+    </View>
   );
 }

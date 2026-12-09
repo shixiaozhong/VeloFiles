@@ -72,6 +72,7 @@ import { ShellContextMenuHost } from "./ShellContextMenu";
 import { ArchiveHeaderBanner } from "./file-list/ArchiveHeaderBanner";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
+import { wasMarqueeJustEnded } from "./file-list/marqueeSelection";
 import {
   DualPaneHeader,
   GRID_SIZE_METRICS,
@@ -449,6 +450,7 @@ export function FileListView(props: { pane?: PaneId }) {
           focusable
           testID={`pane-${pane()}`}
           onPress={() => {
+            if (wasMarqueeJustEnded(pane())) return;
             setActivePane(pane());
             clearSelection(pane());
           }}

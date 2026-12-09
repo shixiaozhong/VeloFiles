@@ -3,6 +3,11 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { computeBreadcrumbLayout } from "../src/components/AddressBar";
+import {
+  hitTestDetailsRows,
+  hitTestGridRows,
+  mergeMarqueeSelection,
+} from "../src/components/file-list/marqueeSelection";
 import { folderTitleFromPath, formatBytes } from "../src/format";
 import {
   clearPinnedShellVerbs,
@@ -821,6 +826,110 @@ test("AddressBar collapses overflowing ancestor breadcrumbs into a dropdown and 
     await app.press("label:.nsh");
     const rootName = folderTitleFromPath(root);
     await app.waitFor(`label:${rootName}`);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("marquee drag-selection selects multiple items in Details and Grid views and supports modifier modes", async () => {
+  // 1. Unit checks for pure marquee geometry & modifier merge helpers
+  const mkEntry = (name: string) => ({
+    name,
+    path: `C:\\demo\\${name}`,
+    isDir: false,
+    isHidden: false,
+    size: 10,
+    modifiedMs: 1000,
+    extension: "txt",
+    kind: "document" as const,
+  });
+  const e1 = mkEntry("a.txt");
+  const e2 = mkEntry("b.txt");
+  const e3 = mkEntry("c.txt");
+  const detailsRows = [
+    { kind: "group" as const, id: "group:g1", label: "Text", count: 3 },
+    { kind: "entry" as const, id: e1.path, entry: e1 },
+    { kind: "entry" as const, id: e2.path, entry: e2 },
+    { kind: "entry" as const, id: e3.path, entry: e3 },
+  ];
+  // Group header is y=[2..28], e1=[28..56], e2=[56..84], e3=[84..112]
+  expect(
+    hitTestDetailsRows(detailsRows, { left: 100, top: 30, right: 300, bottom: 80 }, { compact: false, rowWidth: 600 }),
+  ).toEqual([e1.path, e2.path]);
+  // Dragging exclusively inside right-hand empty gutter does not hit entry rows
+  expect(
+    hitTestDetailsRows(detailsRows, { left: 650, top: 30, right: 750, bottom: 100 }, { compact: false, rowWidth: 600 }),
+  ).toEqual([]);
+
+  const gridRows = [{ kind: "items" as const, id: "row:0", items: [e1, e2, e3] }];
+  expect(
+    hitTestGridRows(
+      gridRows,
+      { left: 10, top: 10, right: 260, bottom: 100 },
+      { compact: false, cols: 3, viewportWidth: 400, estimatedRowHeight: 164 },
+    ),
+  ).toEqual([e1.path, e2.path]);
+
+  expect(mergeMarqueeSelection([e1.path], [e2.path, e3.path], "replace")).toEqual([e2.path, e3.path]);
+  expect(mergeMarqueeSelection([e1.path, e2.path], [e2.path, e3.path], "toggle")).toEqual([e1.path, e3.path]);
+  expect(mergeMarqueeSelection([e1.path], [e1.path, e2.path], "add")).toEqual([e1.path, e2.path]);
+
+  // 2. E2E checks in Details view and Grid view
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `marquee-e2e-${Date.now()}`);
+  try {
+    FileSystem.createFile(root, "alpha.txt");
+    FileSystem.createFile(root, "beta.txt");
+    FileSystem.createFile(root, "gamma.txt");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:alpha.txt");
+    await app.waitFor("label:gamma.txt");
+
+    // Drag from the empty area of Details list up-left across alpha.txt, beta.txt, gamma.txt
+    const listBox = app.layout("id:pane-left-list")!;
+    const alphaBox = app.layout("label:alpha.txt")!;
+    expect(listBox).not.toBeNull();
+    expect(alphaBox).not.toBeNull();
+    const listCenterX = listBox.x + listBox.width / 2;
+    const listCenterY = listBox.y + listBox.height / 2;
+    await app.dragAndHold("id:pane-left-list", {
+      x: alphaBox.x + 40 - listCenterX,
+      y: alphaBox.y + 4 - listCenterY,
+    });
+    await app.waitFor("id:pane-left-marquee");
+    await app.waitFor("3 selected");
+    await app.drop();
+    await app.waitFor("id:pane-left-marquee", { state: "gone" });
+    // Selection must stay intact after releasing mouse (blank onPress suppressed)
+    expect(app.shows("3 selected")).toBe(true);
+
+    // Switch to Grid view and marquee-select cards from empty bottom area
+    await app.press("label:Grid view >> nth=0");
+    await app.waitFor("id:pane-left-grid");
+    await app.press("id:pane-left-grid");
+    await app.waitFor("3 selected", { state: "gone" });
+
+    const gridBox = app.layout("id:pane-left-grid")!;
+    const alphaCard = app.layout("label:alpha.txt")!;
+    const betaCard = app.layout("label:beta.txt")!;
+    expect(gridBox).not.toBeNull();
+    expect(alphaCard).not.toBeNull();
+    expect(betaCard).not.toBeNull();
+
+    const gridCenterX = gridBox.x + gridBox.width / 2;
+    const gridCenterY = gridBox.y + gridBox.height / 2;
+    await app.dragAndHold("id:pane-left-grid", {
+      x: alphaCard.x + 20 - gridCenterX,
+      y: alphaCard.y + 20 - gridCenterY,
+    });
+    await app.waitFor("id:pane-left-marquee");
+    await app.waitFor("3 selected");
+    await app.drop();
+    await app.waitFor("id:pane-left-marquee", { state: "gone" });
+    expect(app.shows("3 selected")).toBe(true);
   } finally {
     FileSystem.deleteEntries([root]);
   }

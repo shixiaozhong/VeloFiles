@@ -1068,6 +1068,59 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     });
   }
 
+  function setSelection(
+    paths: readonly string[],
+    targetPane?: PaneId,
+    options?: { anchor?: string | null; focus?: string | null },
+  ) {
+    const pane = targetPane ?? activePane();
+    const nextPaths: string[] = [];
+    const seen = new Set<string>();
+    for (const p of paths) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        nextPaths.push(p);
+      }
+    }
+    const nextAnchor =
+      options?.anchor !== undefined ? options.anchor : (nextPaths[0] ?? null);
+    const nextFocus =
+      options?.focus !== undefined
+        ? options.focus
+        : (nextPaths[nextPaths.length - 1] ?? null);
+
+    const curTab = activeTab();
+    const curPane = curTab[pane];
+    const targetActivePane: PaneId = curTab.dualPane ? pane : "left";
+    const samePaths =
+      curPane.selectedPaths.length === nextPaths.length &&
+      curPane.selectedPaths.every((item, idx) => item === nextPaths[idx]);
+
+    if (
+      samePaths &&
+      curPane.selectionAnchor === nextAnchor &&
+      curPane.selectionFocus === nextFocus &&
+      curTab.activePane === targetActivePane &&
+      _keyboardZone() === "files"
+    ) {
+      return;
+    }
+
+    batch(() => {
+      _keyboardZone.set("files");
+      updateActiveTab((tab) => ({
+        ...tab,
+        activePane: tab.dualPane ? pane : "left",
+        [pane]: {
+          ...tab[pane],
+          selectedPaths: nextPaths,
+          selectionAnchor: nextAnchor,
+          selectionFocus: nextFocus,
+        },
+      }));
+    });
+  }
+
   function toggleSelect(path: string, targetPane?: PaneId) {
     const pane = targetPane ?? activePane();
     batch(() => {
@@ -1347,6 +1400,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     toggleSearchScope,
     clearSearch,
     selectOnly,
+    setSelection,
     toggleSelect,
     selectRange,
     moveSelection,

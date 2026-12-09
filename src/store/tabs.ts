@@ -273,6 +273,11 @@ export const clearSearch = (targetPane?: PaneId) => currentTabsStore().clearSear
 
 export const selectOnly = (path: string, targetPane?: PaneId) =>
   currentTabsStore().selectOnly(path, targetPane);
+export const setSelection = (
+  paths: readonly string[],
+  targetPane?: PaneId,
+  options?: { anchor?: string | null; focus?: string | null },
+) => currentTabsStore().setSelection(paths, targetPane, options);
 export const toggleSelect = (path: string, targetPane?: PaneId) =>
   currentTabsStore().toggleSelect(path, targetPane);
 export const selectRange = (targetPath: string, targetPane?: PaneId, additive = false) =>
