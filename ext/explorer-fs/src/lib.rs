@@ -1711,4 +1711,97 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn delete_job_parallel_removes_many_nested_readonly_files() {
+        let root = make_temp_dir("delete_job_parallel");
+        let target = root.join("node_modules_like");
+        let mut expected_bytes = 0u64;
+        let mut expected_dirs = 1u32; // target itself
+        let mut expected_files = 0u32;
+
+        for d in 0..12usize {
+            let sub = target.join(format!("pkg_{d:02}")).join("lib");
+            fs::create_dir_all(&sub).unwrap();
+            expected_dirs += 2; // pkg_XX + lib
+            for f in 0..15usize {
+                let p = sub.join(format!("mod_{f:02}.js"));
+                let content = vec![b'x'; 256 + (d * 15 + f)];
+                expected_bytes += content.len() as u64;
+                fs::write(&p, &content).unwrap();
+                if f % 5 == 0 {
+                    let mut perms = fs::metadata(&p).unwrap().permissions();
+                    perms.set_readonly(true);
+                    fs::set_permissions(&p, perms).unwrap();
+                }
+                expected_files += 1;
+            }
+        }
+
+        let target_str = target.to_string_lossy().into_owned();
+        let job_id = FileSystem::start_delete_job(vec![target_str.clone()]);
+
+        let mut final_snap = None;
+        for _ in 0..400 {
+            let snap = FileSystem::poll_delete_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_delete_job(job_id);
+
+        let snap = final_snap.expect("parallel delete job should finish");
+        assert_eq!(snap.state, TransferJobState::Done);
+        assert_eq!(snap.total_items, expected_dirs + expected_files);
+        assert_eq!(snap.processed_items, expected_dirs + expected_files);
+        assert_eq!(snap.total_bytes, expected_bytes as f64);
+        assert_eq!(snap.deleted_bytes, expected_bytes as f64);
+        assert_eq!(snap.removed_top_level, vec![target_str]);
+        assert!(!target.exists());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn delete_job_removes_windows_long_path_tree() {
+        let root = make_temp_dir("delete_job_longpath");
+        let target = root.join("deep_root");
+        // Build a nested path exceeding 280 chars using extended-length prefix for setup.
+        let mut cur = target.clone();
+        for i in 0..8 {
+            cur = cur.join(format!("segment_{i}_aaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        }
+        assert!(cur.to_string_lossy().len() > 280);
+
+        let setup_dir = std::path::PathBuf::from(format!(r"\\?\{}", cur.to_string_lossy()));
+        fs::create_dir_all(&setup_dir).unwrap();
+        let setup_file = setup_dir.join("leaf_file.txt");
+        fs::write(&setup_file, b"deep-data").unwrap();
+
+        let target_str = target.to_string_lossy().into_owned();
+        let job_id = FileSystem::start_delete_job(vec![target_str.clone()]);
+
+        let mut final_snap = None;
+        for _ in 0..300 {
+            let snap = FileSystem::poll_delete_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_delete_job(job_id);
+
+        let snap = final_snap.expect("long-path delete job should finish");
+        assert_eq!(snap.state, TransferJobState::Done, "error: {:?}", snap.error);
+        assert_eq!(snap.total_items, 10); // deep_root + 8 segments + leaf_file.txt
+        assert_eq!(snap.processed_items, 10);
+        assert_eq!(snap.deleted_bytes, 9.0);
+        assert!(!target.exists());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

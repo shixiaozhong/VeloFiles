@@ -1,10 +1,17 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use crate::types::{DeleteJobProgress, TransferJobState};
+
+const DELETE_PARALLEL_MIN_LEAVES: usize = 64;
+const DELETE_PARALLEL_MAX_WORKERS: usize = 8;
+const DELETE_WORKER_BATCH_SIZE: usize = 16;
+const CURRENT_NAME_THROTTLE_MS: u64 = 40;
 
 struct DeleteSnapshot {
     state: TransferJobState,
@@ -15,6 +22,8 @@ struct DeleteSnapshot {
 
 struct DeleteJob {
     id: u32,
+    started_at: Instant,
+    last_name_update_ms: AtomicU64,
     cancel: Arc<AtomicBool>,
     total_items: Arc<AtomicU32>,
     processed_items: Arc<AtomicU32>,
@@ -28,11 +37,47 @@ enum DeleteStop {
     Error(String),
 }
 
+struct LeafEntry {
+    path: PathBuf,
+    is_dir_symlink: bool,
+    bytes: u64,
+}
+
+struct TopLevelPlan {
+    raw_path: String,
+    leaves: Vec<LeafEntry>,
+    /// Real directories in post-order (deepest descendants before their parents).
+    dirs_post_order: Vec<PathBuf>,
+}
+
 static NEXT_DELETE_JOB_ID: AtomicU32 = AtomicU32::new(1);
 static DELETE_JOBS: OnceLock<Mutex<HashMap<u32, Arc<DeleteJob>>>> = OnceLock::new();
 
 fn delete_jobs_map() -> &'static Mutex<HashMap<u32, Arc<DeleteJob>>> {
     DELETE_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// On Windows, transparently applies the extended-length `\\?\` prefix for long absolute paths
+/// (>= 240 UTF-16/UTF-8 units) so deeply nested folders (e.g. `node_modules`) never hit MAX_PATH.
+#[cfg(windows)]
+fn to_fs_path(path: &Path) -> Cow<'_, Path> {
+    let raw = path.to_string_lossy();
+    if raw.len() < 240 || raw.starts_with(r"\\?\") || raw.starts_with(r"\\.\") {
+        return Cow::Borrowed(path);
+    }
+    let normalized = raw.replace('/', "\\");
+    if let Some(unc_rest) = normalized.strip_prefix(r"\\") {
+        Cow::Owned(PathBuf::from(format!(r"\\?\UNC\{unc_rest}")))
+    } else if normalized.as_bytes().get(1) == Some(&b':') {
+        Cow::Owned(PathBuf::from(format!(r"\\?\{normalized}")))
+    } else {
+        Cow::Borrowed(path)
+    }
+}
+
+#[cfg(not(windows))]
+fn to_fs_path(path: &Path) -> Cow<'_, Path> {
+    Cow::Borrowed(path)
 }
 
 /// True for symlinks and Windows junctions/mount points, WITHOUT matching CfApi cloud placeholders
@@ -67,12 +112,12 @@ fn is_dir_or_dir_symlink(meta: &fs::Metadata) -> bool {
     false
 }
 
-fn clear_readonly_if_needed(path: &Path) {
-    if let Ok(meta) = fs::symlink_metadata(path) {
+fn clear_readonly_if_needed(fs_path: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(fs_path) {
         let mut perms = meta.permissions();
         if perms.readonly() {
             perms.set_readonly(false);
-            let _ = fs::set_permissions(path, perms);
+            let _ = fs::set_permissions(fs_path, perms);
         }
     }
 }
@@ -83,93 +128,36 @@ fn display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-fn scan_targets(
-    paths: &[PathBuf],
-    cancel: &AtomicBool,
-    total_items: &AtomicU32,
-    total_bytes: &AtomicU64,
-) -> Result<(), DeleteStop> {
-    let mut stack: Vec<PathBuf> = paths.iter().rev().cloned().collect();
-    while let Some(cur) = stack.pop() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(DeleteStop::Cancelled);
-        }
-        let Ok(meta) = fs::symlink_metadata(&cur) else {
-            continue;
-        };
-        total_items.fetch_add(1, Ordering::Relaxed);
-        if is_symlink_or_junction(&meta) {
-            continue;
-        }
-        if meta.is_file() {
-            total_bytes.fetch_add(meta.len(), Ordering::Relaxed);
-        } else if meta.is_dir()
-            && let Ok(entries) = fs::read_dir(&cur)
-        {
-            for entry in entries.flatten() {
-                stack.push(entry.path());
-            }
-        }
+fn maybe_update_current_name(job: &DeleteJob, path: &Path) {
+    let elapsed_ms = job.started_at.elapsed().as_millis() as u64;
+    let prev = job.last_name_update_ms.load(Ordering::Relaxed);
+    if prev != 0 && elapsed_ms.saturating_sub(prev) < CURRENT_NAME_THROTTLE_MS {
+        return;
     }
-    Ok(())
-}
-
-fn remove_single_entry(
-    path: &Path,
-    meta: &fs::Metadata,
-    job: &DeleteJob,
-) -> Result<(), DeleteStop> {
-    if job.cancel.load(Ordering::Relaxed) {
-        return Err(DeleteStop::Cancelled);
-    }
-    if let Ok(mut snap) = job.snapshot.lock() {
+    if job
+        .last_name_update_ms
+        .compare_exchange(prev, elapsed_ms.max(1), Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+        && let Ok(mut snap) = job.snapshot.try_lock()
+    {
         snap.current_name = display_name(path);
     }
-    if is_dir_or_dir_symlink(meta) {
-        if let Err(e) = fs::remove_dir(path) {
-            if e.kind() == std::io::ErrorKind::PermissionDenied {
-                clear_readonly_if_needed(path);
-                fs::remove_dir(path).map_err(|e2| {
-                    DeleteStop::Error(format!("Could not delete “{}”: {e2}", path.display()))
-                })?;
-            } else {
-                return Err(DeleteStop::Error(format!(
-                    "Could not delete “{}”: {e}",
-                    path.display()
-                )));
-            }
-        }
-    } else {
-        let len = if is_symlink_or_junction(meta) {
-            0
-        } else {
-            meta.len()
-        };
-        if let Err(e) = fs::remove_file(path) {
-            if e.kind() == std::io::ErrorKind::PermissionDenied {
-                clear_readonly_if_needed(path);
-                fs::remove_file(path).map_err(|e2| {
-                    DeleteStop::Error(format!("Could not delete “{}”: {e2}", path.display()))
-                })?;
-            } else {
-                return Err(DeleteStop::Error(format!(
-                    "Could not delete “{}”: {e}",
-                    path.display()
-                )));
-            }
-        }
-        if len > 0 {
-            job.deleted_bytes.fetch_add(len, Ordering::Relaxed);
-        }
-    }
-    job.processed_items.fetch_add(1, Ordering::Relaxed);
-    Ok(())
 }
 
-fn delete_path_iterative(root: &Path, job: &DeleteJob) -> Result<(), DeleteStop> {
-    let meta = match fs::symlink_metadata(root) {
+/// Single-pass iterative traversal that both computes exact progress totals and collects
+/// all leaf entries + post-order directories so deletion never walks the tree a second time.
+fn scan_top_level_plan(raw_path: String, job: &DeleteJob) -> Result<TopLevelPlan, DeleteStop> {
+    let root = PathBuf::from(&raw_path);
+    let mut plan = TopLevelPlan {
+        raw_path,
+        leaves: Vec::new(),
+        dirs_post_order: Vec::new(),
+    };
+
+    let root_fs = to_fs_path(&root);
+    let root_meta = match fs::symlink_metadata(root_fs.as_ref()) {
         Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(plan),
         Err(e) => {
             return Err(DeleteStop::Error(format!(
                 "Could not inspect “{}”: {e}",
@@ -178,71 +166,245 @@ fn delete_path_iterative(root: &Path, job: &DeleteJob) -> Result<(), DeleteStop>
         }
     };
 
-    if is_symlink_or_junction(&meta) || !meta.is_dir() {
-        return remove_single_entry(root, &meta, job);
+    if is_symlink_or_junction(&root_meta) || !root_meta.is_dir() {
+        let is_link = is_symlink_or_junction(&root_meta);
+        let bytes = if is_link { 0 } else { root_meta.len() };
+        job.total_items.fetch_add(1, Ordering::Relaxed);
+        if bytes > 0 {
+            job.total_bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+        plan.leaves.push(LeafEntry {
+            path: root,
+            is_dir_symlink: is_dir_or_dir_symlink(&root_meta),
+            bytes,
+        });
+        return Ok(plan);
     }
 
-    // Iterative post-order traversal: (path, children_expanded)
-    let mut stack: Vec<(PathBuf, bool)> = vec![(root.to_path_buf(), false)];
-    while let Some((cur, expanded)) = stack.pop() {
+    // Iterative DFS collecting directories in pre-order (reversing at the end yields post-order:
+    // every descendant directory is guaranteed to appear before its parent).
+    let mut dir_stack: Vec<PathBuf> = vec![root];
+    let mut dirs_pre_order: Vec<PathBuf> = Vec::new();
+
+    while let Some(dir_path) = dir_stack.pop() {
         if job.cancel.load(Ordering::Relaxed) {
             return Err(DeleteStop::Cancelled);
         }
-        let meta = match fs::symlink_metadata(&cur) {
-            Ok(m) => m,
+        job.total_items.fetch_add(1, Ordering::Relaxed);
+        dirs_pre_order.push(dir_path.clone());
+
+        let dir_fs = to_fs_path(&dir_path);
+        let entries = match fs::read_dir(dir_fs.as_ref()) {
+            Ok(rd) => rd,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
                 return Err(DeleteStop::Error(format!(
-                    "Could not inspect “{}”: {e}",
-                    cur.display()
+                    "Could not read “{}”: {e}",
+                    dir_path.display()
                 )));
             }
         };
 
-        if !meta.is_dir() || is_symlink_or_junction(&meta) || expanded {
-            remove_single_entry(&cur, &meta, job)?;
-            continue;
-        }
-
-        stack.push((cur.clone(), true));
-        let entries = fs::read_dir(&cur)
-            .map_err(|e| DeleteStop::Error(format!("Could not read “{}”: {e}", cur.display())))?;
-        for entry in entries {
+        for entry_res in entries {
             if job.cancel.load(Ordering::Relaxed) {
                 return Err(DeleteStop::Cancelled);
             }
-            let child = entry
-                .map_err(|e| DeleteStop::Error(format!("Could not read “{}”: {e}", cur.display())))?;
-            stack.push((child.path(), false));
+            let entry = entry_res.map_err(|e| {
+                DeleteStop::Error(format!("Could not read “{}”: {e}", dir_path.display()))
+            })?;
+            let child_path = dir_path.join(entry.file_name());
+
+            // On Windows `DirEntry::metadata()` reuses WIN32_FIND_DATA from FindNextFileW
+            // without an extra kernel stat call and does not follow symlinks.
+            let meta = match entry.metadata() {
+                Ok(m) => m,
+                Err(_) => match fs::symlink_metadata(to_fs_path(&child_path).as_ref()) {
+                    Ok(m) => m,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => {
+                        return Err(DeleteStop::Error(format!(
+                            "Could not inspect “{}”: {e}",
+                            child_path.display()
+                        )));
+                    }
+                },
+            };
+
+            if is_symlink_or_junction(&meta) {
+                job.total_items.fetch_add(1, Ordering::Relaxed);
+                plan.leaves.push(LeafEntry {
+                    path: child_path,
+                    is_dir_symlink: is_dir_or_dir_symlink(&meta),
+                    bytes: 0,
+                });
+            } else if meta.is_dir() {
+                dir_stack.push(child_path);
+            } else {
+                let bytes = meta.len();
+                job.total_items.fetch_add(1, Ordering::Relaxed);
+                if bytes > 0 {
+                    job.total_bytes.fetch_add(bytes, Ordering::Relaxed);
+                }
+                plan.leaves.push(LeafEntry {
+                    path: child_path,
+                    is_dir_symlink: false,
+                    bytes,
+                });
+            }
         }
     }
 
+    dirs_pre_order.reverse();
+    plan.dirs_post_order = dirs_pre_order;
+    Ok(plan)
+}
+
+fn remove_leaf(leaf: &LeafEntry, job: &DeleteJob, abort: Option<&AtomicBool>) -> Result<(), DeleteStop> {
+    if job.cancel.load(Ordering::Relaxed) || abort.is_some_and(|a| a.load(Ordering::Relaxed)) {
+        return Err(DeleteStop::Cancelled);
+    }
+    maybe_update_current_name(job, &leaf.path);
+
+    let fs_path = to_fs_path(&leaf.path);
+    let res = if leaf.is_dir_symlink {
+        fs::remove_dir(fs_path.as_ref())
+    } else {
+        fs::remove_file(fs_path.as_ref())
+    };
+
+    if let Err(e) = res {
+        match e.kind() {
+            std::io::ErrorKind::NotFound => {}
+            std::io::ErrorKind::PermissionDenied => {
+                clear_readonly_if_needed(fs_path.as_ref());
+                let retry = if leaf.is_dir_symlink {
+                    fs::remove_dir(fs_path.as_ref())
+                } else {
+                    fs::remove_file(fs_path.as_ref())
+                };
+                if let Err(e2) = retry
+                    && e2.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(DeleteStop::Error(format!(
+                        "Could not delete “{}”: {e2}",
+                        leaf.path.display()
+                    )));
+                }
+            }
+            _ => {
+                return Err(DeleteStop::Error(format!(
+                    "Could not delete “{}”: {e}",
+                    leaf.path.display()
+                )));
+            }
+        }
+    }
+
+    if leaf.bytes > 0 {
+        job.deleted_bytes.fetch_add(leaf.bytes, Ordering::Relaxed);
+    }
+    job.processed_items.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 
-fn run_delete_job(job: Arc<DeleteJob>, paths: Vec<String>) {
-    crate::watch::unwatch_under(&paths);
-    let path_bufs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-
-    if let Err(stop) = scan_targets(&path_bufs, &job.cancel, &job.total_items, &job.total_bytes) {
-        finish_with_stop(&job, stop);
-        return;
+fn remove_empty_dir(dir_path: &Path, job: &DeleteJob) -> Result<(), DeleteStop> {
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err(DeleteStop::Cancelled);
     }
+    maybe_update_current_name(job, dir_path);
 
-    for (raw, pb) in paths.iter().zip(path_bufs.iter()) {
-        if let Err(stop) = delete_path_iterative(pb, &job) {
-            finish_with_stop(&job, stop);
-            return;
+    let fs_path = to_fs_path(dir_path);
+    if let Err(e) = fs::remove_dir(fs_path.as_ref()) {
+        match e.kind() {
+            std::io::ErrorKind::NotFound => {}
+            std::io::ErrorKind::PermissionDenied => {
+                clear_readonly_if_needed(fs_path.as_ref());
+                if let Err(e2) = fs::remove_dir(fs_path.as_ref())
+                    && e2.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(DeleteStop::Error(format!(
+                        "Could not delete “{}”: {e2}",
+                        dir_path.display()
+                    )));
+                }
+            }
+            _ => {
+                return Err(DeleteStop::Error(format!(
+                    "Could not delete “{}”: {e}",
+                    dir_path.display()
+                )));
+            }
         }
-        if let Ok(mut snap) = job.snapshot.lock() {
-            snap.removed_top_level.push(raw.clone());
-        }
     }
 
-    if let Ok(mut snap) = job.snapshot.lock() {
-        snap.state = TransferJobState::Done;
-        snap.current_name.clear();
+    job.processed_items.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
+fn choose_delete_worker_count(leaf_count: usize) -> usize {
+    if leaf_count < DELETE_PARALLEL_MIN_LEAVES {
+        return 1;
     }
+    let avail = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let by_work = (leaf_count / DELETE_WORKER_BATCH_SIZE).max(1);
+    avail.min(DELETE_PARALLEL_MAX_WORKERS).min(by_work).max(1)
+}
+
+fn delete_leaves_parallel(leaves: &[LeafEntry], job: &DeleteJob) -> Result<(), DeleteStop> {
+    let worker_count = choose_delete_worker_count(leaves.len());
+    if worker_count <= 1 {
+        for leaf in leaves {
+            remove_leaf(leaf, job, None)?;
+        }
+        return Ok(());
+    }
+
+    let next_idx = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    let first_err: Mutex<Option<DeleteStop>> = Mutex::new(None);
+
+    let run_worker = || {
+        loop {
+            if abort.load(Ordering::Relaxed) || job.cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let start = next_idx.fetch_add(DELETE_WORKER_BATCH_SIZE, Ordering::Relaxed);
+            if start >= leaves.len() {
+                break;
+            }
+            let end = (start + DELETE_WORKER_BATCH_SIZE).min(leaves.len());
+            for leaf in &leaves[start..end] {
+                if let Err(stop) = remove_leaf(leaf, job, Some(&abort)) {
+                    abort.store(true, Ordering::Relaxed);
+                    if let Ok(mut guard) = first_err.lock()
+                        && guard.is_none()
+                    {
+                        *guard = Some(stop);
+                    }
+                    return;
+                }
+            }
+        }
+    };
+
+    std::thread::scope(|scope| {
+        for _ in 1..worker_count {
+            scope.spawn(run_worker);
+        }
+        run_worker();
+    });
+
+    if let Ok(mut guard) = first_err.lock()
+        && let Some(stop) = guard.take()
+    {
+        return Err(stop);
+    }
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err(DeleteStop::Cancelled);
+    }
+    Ok(())
 }
 
 fn finish_with_stop(job: &DeleteJob, stop: DeleteStop) {
@@ -259,6 +421,45 @@ fn finish_with_stop(job: &DeleteJob, stop: DeleteStop) {
     }
 }
 
+fn run_delete_job(job: Arc<DeleteJob>, paths: Vec<String>) {
+    crate::watch::unwatch_under(&paths);
+
+    // Phase 1: Single-pass scan producing both exact progress totals and flat deletion plans.
+    let mut plans = Vec::with_capacity(paths.len());
+    for raw in paths {
+        match scan_top_level_plan(raw, &job) {
+            Ok(plan) => plans.push(plan),
+            Err(stop) => {
+                finish_with_stop(&job, stop);
+                return;
+            }
+        }
+    }
+
+    // Phase 2: Delete all leaf files (parallelized for large trees), then remove emptied folders
+    // bottom-up without walking the filesystem a second time.
+    for plan in &plans {
+        if let Err(stop) = delete_leaves_parallel(&plan.leaves, &job) {
+            finish_with_stop(&job, stop);
+            return;
+        }
+        for dir in &plan.dirs_post_order {
+            if let Err(stop) = remove_empty_dir(dir, &job) {
+                finish_with_stop(&job, stop);
+                return;
+            }
+        }
+        if let Ok(mut snap) = job.snapshot.lock() {
+            snap.removed_top_level.push(plan.raw_path.clone());
+        }
+    }
+
+    if let Ok(mut snap) = job.snapshot.lock() {
+        snap.state = TransferJobState::Done;
+        snap.current_name.clear();
+    }
+}
+
 pub fn start_delete_job(paths: Vec<String>) -> u32 {
     let id = NEXT_DELETE_JOB_ID.fetch_add(1, Ordering::Relaxed);
     let initial_name = paths
@@ -267,6 +468,8 @@ pub fn start_delete_job(paths: Vec<String>) -> u32 {
         .unwrap_or_default();
     let job = Arc::new(DeleteJob {
         id,
+        started_at: Instant::now(),
+        last_name_update_ms: AtomicU64::new(0),
         cancel: Arc::new(AtomicBool::new(false)),
         total_items: Arc::new(AtomicU32::new(0)),
         processed_items: Arc::new(AtomicU32::new(0)),
