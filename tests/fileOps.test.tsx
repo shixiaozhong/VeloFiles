@@ -609,7 +609,7 @@ test("warns before permanent delete when Recycle Bin reports item is too large",
     // 1. User chooses Move to Recycle Bin -> secondary warning pops up -> Cancel preserves file
     await app.press("label:huge-archive.bin");
     await app.press("label:Move to Recycle Bin");
-    await app.waitUntil(() => app.dialogs().length >= 2);
+    await app.waitUntil(() => app.dialogs().length >= 1);
     expect(app.shows("label:huge-archive.bin")).toBe(true);
 
     // 2. User confirms permanent delete -> file is deleted and notice accurately says permanently deleted

@@ -76,17 +76,45 @@ test("opens a new Home tab and closes it", async () => {
   await app.waitFor(`label:Close ${curDirName} tab`, { state: "gone" });
 });
 
-test("delete prompts to move to Recycle Bin by default", async () => {
-  const app = await open("./App.tsx", DESKTOP);
+test("moves to Recycle Bin without confirmation prompt while keeping confirmation for permanent delete", async () => {
+  let trashedPaths: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.startTrashJob": (paths: string[]) => {
+          trashedPaths = paths;
+          return 91;
+        },
+        "OsShell.pollTrashJob": () => ({
+          jobId: 91,
+          state: "done",
+          totalItems: 1,
+          processedItems: 1,
+          currentName: "nsh.json",
+          error: null,
+        }),
+        "OsShell.releaseTrashJob": () => {},
+      },
+    },
+  });
   await app.waitFor("nsh.json");
 
   await app.press("nsh.json");
+  await app.press("label:Move to Recycle Bin");
+  await app.waitFor("1 item moved to Recycle Bin");
+  expect(trashedPaths.length).toBe(1);
+  expect(app.dialogs().length).toBe(0);
+
+  // Permanent delete (Shift+Delete) still shows a destructive confirmation dialog
+  await app.press("label:App.tsx");
+  await app.waitUntil(() => app.texts().some((s) => s.startsWith("1 selected")));
   app.onDialog((dialog) => {
-    expect(dialog.title).toContain("Recycle Bin");
+    expect(dialog.title).toContain("permanently");
     return "Cancel";
   });
-  await app.press("label:Move to Recycle Bin");
-  expect(app.dialogs().length).toBe(1);
+  await app.keyboard.press("shift+delete");
+  await app.waitUntil(() => app.dialogs().length === 1);
 });
 
 test("pins and unpins the current folder in Favorites", async () => {

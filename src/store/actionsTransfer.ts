@@ -868,26 +868,23 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
 
   const isSingle = targets.length === 1;
   const targetLabel = isSingle ? targets[0].name : undefined;
-  const title = permanent
-    ? isSingle
+
+  // Move to Recycle Bin is reversible and runs immediately (matching Windows 11 Explorer);
+  // permanent deletion (Shift+Delete) always requires explicit confirmation.
+  if (permanent) {
+    const title = isSingle
       ? t("actions.deletePermOneTitle", { name: targets[0].name })
-      : t("actions.deletePermManyTitle", { count: targets.length })
-    : isSingle
-      ? t("actions.trashOneTitle", { name: targets[0].name })
-      : t("actions.trashManyTitle", { count: targets.length });
-
-  const description = permanent ? t("actions.deletePermDesc") : t("actions.trashDesc");
-  const confirmLabel = permanent ? t("common.deletePermanently") : t("common.moveToRecycleBin");
-
-  const { action } = await AlertDialog.show({
-    title,
-    description,
-    actions: [
-      { id: "cancel", label: t("common.cancel"), role: "cancel" },
-      { id: "delete", label: confirmLabel, role: "destructive" },
-    ],
-  });
-  if (action !== "delete") return;
+      : t("actions.deletePermManyTitle", { count: targets.length });
+    const { action } = await AlertDialog.show({
+      title,
+      description: t("actions.deletePermDesc"),
+      actions: [
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "delete", label: t("common.deletePermanently"), role: "destructive" },
+      ],
+    });
+    if (action !== "delete") return;
+  }
   const paths = targets.map((e) => e.path);
   let failed = false;
   let deletedPermanently = permanent;
