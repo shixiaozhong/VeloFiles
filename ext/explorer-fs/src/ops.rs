@@ -613,6 +613,37 @@ fn normalize_path(path: &Path) -> String {
     }
 }
 
+#[cfg(windows)]
+fn is_windows_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 fn validate_entry_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("Name cannot be empty.".to_owned());
@@ -622,6 +653,23 @@ fn validate_entry_name(name: &str) -> Result<(), String> {
     }
     if name.contains(['/', '\\', '\0']) {
         return Err("Name cannot contain path separators.".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        if name
+            .chars()
+            .any(|c| matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20)
+        {
+            return Err(
+                "Name cannot contain invalid characters (\\ / : * ? \" < > |).".to_owned(),
+            );
+        }
+        if name.ends_with('.') || name.ends_with(' ') {
+            return Err("Name cannot end with a space or period.".to_owned());
+        }
+        if is_windows_reserved_device_name(name) {
+            return Err(format!("“{name}” is a reserved device name."));
+        }
     }
     Ok(())
 }
@@ -660,4 +708,24 @@ fn is_entry_hidden(name: &str, meta: Option<&fs::Metadata>) -> bool {
     }
     let _ = meta;
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_entry_name;
+
+    #[test]
+    fn validates_entry_names_including_windows_illegal_characters() {
+        assert!(validate_entry_name("report_2026.pdf").is_ok());
+        assert!(validate_entry_name("").is_err());
+        assert!(validate_entry_name("..").is_err());
+        assert!(validate_entry_name("a/b").is_err());
+        #[cfg(windows)]
+        {
+            assert!(validate_entry_name("a:b").unwrap_err().contains("invalid characters"));
+            assert!(validate_entry_name("foo*bar").is_err());
+            assert!(validate_entry_name("name.").unwrap_err().contains("space or period"));
+            assert!(validate_entry_name("CON.txt").unwrap_err().contains("reserved device name"));
+        }
+    }
 }

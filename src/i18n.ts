@@ -107,3 +107,82 @@ export function localizedDiskCategoryLabel(category: string, fallback: string): 
       return fallback;
   }
 }
+
+/** Localizes common native Rust filesystem/shell error messages while preserving OS details. */
+export function localizeNativeError(raw: string): string {
+  const msg = raw.trim();
+  if (!msg) return msg;
+
+  if (msg === "Name cannot be empty.") return t("nativeErrors.nameEmpty");
+  if (msg === "Invalid name.") return t("nativeErrors.invalidName");
+  if (
+    msg === "Name cannot contain path separators." ||
+    msg === "Archive name cannot contain path separators."
+  ) {
+    return t("nativeErrors.pathSeparators");
+  }
+  if (msg === 'Name cannot contain invalid characters (\\ / : * ? " < > |).') {
+    return t("nativeErrors.invalidChars");
+  }
+  if (msg === "Name cannot end with a space or period.") {
+    return t("nativeErrors.trailingDotOrSpace");
+  }
+  if (msg === "Cannot rename a root directory.") {
+    return t("nativeErrors.cannotRenameRoot");
+  }
+
+  let m: RegExpExecArray | null;
+  if ((m = /^“(.+)” is a reserved device name\.$/.exec(msg))) {
+    return t("nativeErrors.reservedDeviceName", { name: m[1] });
+  }
+  if ((m = /^“(.+)” already exists\.$/.exec(msg))) {
+    return t("nativeErrors.alreadyExists", { name: m[1] });
+  }
+  if ((m = /^Destination “(.+)” already exists\.$/.exec(msg))) {
+    return t("nativeErrors.destAlreadyExists", { name: m[1] });
+  }
+  if ((m = /^Could not rename:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.renameFailed", { error: m[1] });
+  }
+  if ((m = /^Could not create (?:folder|directory):\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.createFolderFailed", { error: m[1] });
+  }
+  if ((m = /^Could not create file:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.createFileFailed", { error: m[1] });
+  }
+  if ((m = /^Could not delete “(.+)”:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.deleteFailedNamed", { name: m[1], error: m[2] });
+  }
+  if ((m = /^Could not move “(.+)”:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.moveFailedNamed", { name: m[1], error: m[2] });
+  }
+  if ((m = /^Could not read “(.+)”:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.readFailedNamed", { name: m[1], error: m[2] });
+  }
+  if ((m = /^Could not read file:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.readFailed", { error: m[1] });
+  }
+  if ((m = /^Could not write file:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.writeFailed", { error: m[1] });
+  }
+  if ((m = /^“(.+)” no longer exists\.$/.exec(msg))) {
+    return t("nativeErrors.noLongerExists", { name: m[1] });
+  }
+  if ((m = /^“(.+)” does not exist\.$/.exec(msg))) {
+    return t("nativeErrors.doesNotExist", { name: m[1] });
+  }
+  if ((m = /^Folder “(.+)” does not exist\.$/.exec(msg))) {
+    return t("nativeErrors.folderNotExist", { name: m[1] });
+  }
+  if ((m = /^Destination folder “(.+)” does not exist\.$/.exec(msg))) {
+    return t("nativeErrors.destFolderNotExist", { name: m[1] });
+  }
+  if ((m = /^Destination “(.+)” is not a directory\.$/.exec(msg))) {
+    return t("nativeErrors.destNotDir", { name: m[1] });
+  }
+  if ((m = /^Image “(.+)” does not exist\.$/.exec(msg))) {
+    return t("nativeErrors.imageNotExist", { name: m[1] });
+  }
+
+  return msg;
+}

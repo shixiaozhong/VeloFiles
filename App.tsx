@@ -28,6 +28,7 @@ import { ShelfPanel } from "./src/components/ShelfPanel";
 import { requestSettingsSection } from "./src/components/settings/settingsShared";
 import { Sidebar } from "./src/components/Sidebar";
 import { StatusBar } from "./src/components/StatusBar";
+import { ToastStack } from "./src/components/ToastStack";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
 import { TransferConflictDialog } from "./src/components/TransferConflictDialog";
 import { TransferProgressBanner } from "./src/components/TransferProgressBanner";
@@ -441,7 +442,7 @@ function App(props: { windowId: string }) {
     <View
       testID={`explorer-window-${props.windowId}`}
       onTouchStartCapture={() => setFocusedWindowId(props.windowId)}
-      class={hasBackdrop() ? "flex-1 bg-background/65" : "flex-1 bg-background"}
+      class={hasBackdrop() ? "relative flex-1 bg-background/65" : "relative flex-1 bg-background"}
     >
       <If when={canNavigateFileList()}>
         <FileListKeymap />
@@ -601,6 +602,7 @@ function App(props: { windowId: string }) {
         <QuickLauncherModal />
       </AppErrorBoundary>
       <ReleaseNotesModal />
+      <ToastStack />
     </View>
   );
 }

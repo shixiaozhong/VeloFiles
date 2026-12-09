@@ -7,7 +7,6 @@ import {
   clipboard,
   currentPath,
   detailsOpen,
-  dismissNotice,
   dualPaneEnabled,
   folderSizeFor,
   gitRepoSummaryFor,
@@ -15,7 +14,6 @@ import {
   gitStatusEnabled,
   isDropTargetHovered,
   isNonDirectoryPath,
-  notice,
   paneIsGlobalSearch,
   rawEntries,
   registerDropTarget,
@@ -150,30 +148,6 @@ export function StatusBar() {
                   ? t("statusBar.cutCount", { count: clip().paths.length })
                   : t("statusBar.copiedCount", { count: clip().paths.length })}
               </Text>
-            </>
-          )}
-        </If>
-
-        <If when={notice()}>
-          {(n) => (
-            <>
-              <Separator vertical class="h-3 shrink-0" />
-              <View class="flex-1 min-w-0 flex-row items-center gap-1">
-                <Text
-                  class={`min-w-0 truncate text-xs ${
-                    n().isError ? "text-destructive" : "text-primary"
-                  }`}
-                >
-                  {n().message}
-                </Text>
-                <IconButton
-                  icon="x"
-                  size="xs"
-                  accessibilityLabel={t("statusBar.dismissNotice")}
-                  onPress={dismissNotice}
-                  class="size-4 shrink-0"
-                />
-              </View>
             </>
           )}
         </If>

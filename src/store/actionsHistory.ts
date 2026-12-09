@@ -2,7 +2,7 @@
 import { batch, signal } from "nsh";
 import { FileSystem, type FileEntry, type TransferPair } from "explorer-fs";
 import { folderTitleFromPath } from "../format";
-import { t } from "../i18n";
+import { localizeNativeError, t } from "../i18n";
 import { isArchiveView } from "../archivePath";
 import { invalidateFolderSizesForDir } from "./folderSizes";
 import { migrateMovedTags } from "./tags";
@@ -326,7 +326,7 @@ export function createFolder(name: string): string | null {
     });
     return null;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return localizeNativeError(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -341,7 +341,7 @@ export function createFile(name: string): string | null {
     });
     return null;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return localizeNativeError(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -370,7 +370,7 @@ export function renameEntry(
     });
     return null;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return localizeNativeError(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -406,7 +406,7 @@ export function batchRenameEntries(renames: { entry: FileEntry; newName: string 
     );
     return null;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return localizeNativeError(err instanceof Error ? err.message : String(err));
   }
 }
 

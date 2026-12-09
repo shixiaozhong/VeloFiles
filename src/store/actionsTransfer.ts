@@ -198,7 +198,9 @@ export function openCompressDialog(overridePaths?: string[], pane?: PaneId) {
 export async function openArchiveInnerEntry(archivePath: string, innerPath: string) {
   if (!archivePath || !innerPath) return;
   const originUi = currentUi();
-  showNotice(t("actions.openingInner", { name: folderTitleFromPath(innerPath) }), false, originUi);
+  showNotice(t("actions.openingInner", { name: folderTitleFromPath(innerPath) }), false, originUi, {
+    tone: "info",
+  });
   try {
     const tempFile = await FilePreview.extractEntryToTemp(archivePath, innerPath);
     OsShell.openExternal(tempFile);
@@ -315,7 +317,7 @@ export async function transferEntries(
             origin.ui,
           );
           if (res.choice === "cancel") {
-            showNotice(t("actions.transferCancelled"), false, origin.ui);
+            showNotice(t("actions.transferCancelled"), false, origin.ui, { tone: "info" });
             return { completed: [], processedCount: 0, cancelled: true, error: null };
           }
           policy = res.choice;
@@ -389,7 +391,7 @@ export async function transferEntries(
   }
 
   if (!finalSnap) {
-    showNotice(t("actions.transferCancelled"), false, origin.ui);
+    showNotice(t("actions.transferCancelled"), false, origin.ui, { tone: "info" });
     return { completed: [], processedCount: 0, cancelled: true, error: null };
   }
 
@@ -448,7 +450,7 @@ export async function transferEntries(
     );
   } else if (cancelled) {
     if (completed.length === 0) {
-      showNotice(t("actions.transferCancelled"), false, origin.ui);
+      showNotice(t("actions.transferCancelled"), false, origin.ui, { tone: "info" });
     } else if (kind === "copy") {
       showNotice(
         completed.length === 1
@@ -599,7 +601,7 @@ export async function pinFolderPaths(
       origin.ui,
     );
   } else if (alreadyPinned > 0) {
-    showNotice(t("actions.alreadyPinned"), false, origin.ui);
+    showNotice(t("actions.alreadyPinned"), false, origin.ui, { tone: "info" });
   } else if (skippedNonDir > 0) {
     showNotice(t("actions.onlyFoldersPinned"), true, origin.ui);
   }
@@ -1035,7 +1037,7 @@ export async function compressEntries(
   }
 
   if (!finalSnap || finalSnap.state === "cancelled") {
-    showNotice(t("actions.compressionCancelled"), false, origin.ui);
+    showNotice(t("actions.compressionCancelled"), false, origin.ui, { tone: "info" });
     return;
   }
   if (finalSnap.state === "error") {
@@ -1135,7 +1137,7 @@ export async function extractArchiveEntry(
   }
 
   if (!finalSnap || finalSnap.state === "cancelled") {
-    showNotice(t("actions.extractionCancelled"), false, origin.ui);
+    showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
     return;
   }
   if (finalSnap.state === "error") {

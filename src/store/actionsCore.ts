@@ -11,7 +11,7 @@ import {
 } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
-import { t } from "../i18n";
+import { localizeNativeError, t } from "../i18n";
 import { logError } from "../logger";
 import { isArchiveView, isBrowsableArchivePath } from "../archivePath";
 import { cleanupFolderSizeJobs } from "./folderSizes";
@@ -45,9 +45,25 @@ export interface InlineRenameState {
   entry: FileEntry;
 }
 
+export type ToastTone = "success" | "info" | "warning" | "error";
+
 export interface Notice {
   message: string;
   isError?: boolean;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone: ToastTone;
+  isError: boolean;
+  durationMs: number;
+  createdAt: number;
+}
+
+export interface ShowNoticeOptions {
+  tone?: ToastTone;
+  durationMs?: number;
 }
 
 export interface UndoRecord {
@@ -95,7 +111,8 @@ export interface WindowActionUi {
   conflictPrompt: Signal<TransferConflictPrompt | null>;
   conflictResolver: ((res: { choice: ConflictChoice; applyAll: boolean }) => void) | null;
   notice: Signal<Notice | null>;
-  noticeTimer: ReturnType<typeof setTimeout> | null;
+  toasts: Signal<ToastItem[]>;
+  toastTimers: Map<string, ReturnType<typeof setTimeout>>;
 }
 
 export interface ActionOrigin {
@@ -118,7 +135,8 @@ export function createWindowActionUi(): WindowActionUi {
     conflictPrompt: signal<TransferConflictPrompt | null>(null),
     conflictResolver: null,
     notice: signal<Notice | null>(null),
-    noticeTimer: null,
+    toasts: signal<ToastItem[]>([]),
+    toastTimers: new Map<string, ReturnType<typeof setTimeout>>(),
   };
 }
 
@@ -130,10 +148,12 @@ export function unregisterWindowActionUi(windowId: string, ui?: WindowActionUi) 
   const existing = _windowActionUis.get(windowId);
   if (ui && existing && existing !== ui) return;
   if (existing) {
-    if (existing.noticeTimer) {
-      clearTimeout(existing.noticeTimer);
-      existing.noticeTimer = null;
+    for (const timer of existing.toastTimers.values()) {
+      clearTimeout(timer);
     }
+    existing.toastTimers.clear();
+    existing.toasts.set([]);
+    existing.notice.set(null);
     if (existing.conflictResolver) {
       const resolve = existing.conflictResolver;
       existing.conflictResolver = null;
@@ -302,10 +322,16 @@ export function cleanupActionResources() {
       ui.conflictPrompt.set(null);
       resolve({ choice: "cancel", applyAll: false });
     }
-    if (ui.noticeTimer) {
-      clearTimeout(ui.noticeTimer);
-      ui.noticeTimer = null;
+    for (const timer of ui.toastTimers.values()) {
+      clearTimeout(timer);
     }
+    ui.toastTimers.clear();
+  }
+  if (fallbackActionUi) {
+    for (const timer of fallbackActionUi.toastTimers.values()) {
+      clearTimeout(timer);
+    }
+    fallbackActionUi.toastTimers.clear();
   }
   if (fallbackActionUi?.conflictResolver) {
     const resolve = fallbackActionUi.conflictResolver;
@@ -356,6 +382,9 @@ export function copySelected(overridePaths?: string[]) {
     paths.length === 1
       ? t("actions.copiedOne")
       : t("actions.copiedMany", { count: paths.length }),
+    false,
+    undefined,
+    { tone: "info" },
   );
 }
 
@@ -368,6 +397,9 @@ export function cutSelected(overridePaths?: string[]) {
     paths.length === 1
       ? t("actions.cutOne")
       : t("actions.cutMany", { count: paths.length }),
+    false,
+    undefined,
+    { tone: "info" },
   );
 }
 
@@ -401,21 +433,128 @@ export function endBackgroundTask(failed: boolean) {
   }
 }
 
-export function showNotice(message: string, isError = false, targetUi?: WindowActionUi) {
-  if (isError) {
-    logError("actions", message);
-  }
-  const ui = targetUi ?? currentUi();
-  if (ui.noticeTimer) clearTimeout(ui.noticeTimer);
-  ui.notice.set({ message, isError });
-  ui.noticeTimer = setTimeout(() => {
-    ui.notice.set(null);
-    ui.noticeTimer = null;
-  }, 4000);
+const MAX_VISIBLE_TOASTS = 3;
+let nextToastSeq = 1;
+
+function defaultToastDurationMs(tone: ToastTone): number {
+  if (tone === "error") return 10_000;
+  if (tone === "warning") return 5_000;
+  return 3_500;
 }
 
-export function dismissNotice() {
-  currentUi().notice.set(null);
+function syncLatestNotice(ui: WindowActionUi) {
+  const list = ui.toasts();
+  const latest = list.length > 0 ? list[list.length - 1] : null;
+  ui.notice.set(latest ? { message: latest.message, isError: latest.isError } : null);
+}
+
+function clearToastTimer(ui: WindowActionUi, id: string) {
+  const timer = ui.toastTimers.get(id);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    ui.toastTimers.delete(id);
+  }
+}
+
+function scheduleToastDismiss(ui: WindowActionUi, id: string, delayMs: number) {
+  clearToastTimer(ui, id);
+  if (delayMs <= 0) return;
+  const timer = setTimeout(() => {
+    ui.toastTimers.delete(id);
+    dismissToast(id, ui);
+  }, delayMs);
+  ui.toastTimers.set(id, timer);
+}
+
+export function dismissToast(id: string, targetUi?: WindowActionUi) {
+  const ui = targetUi ?? currentUi();
+  clearToastTimer(ui, id);
+  const prev = ui.toasts();
+  const next = prev.filter((item) => item.id !== id);
+  if (next.length !== prev.length) {
+    ui.toasts.set(next);
+    syncLatestNotice(ui);
+  }
+}
+
+export function pauseToastTimer(id: string, targetUi?: WindowActionUi) {
+  const ui = targetUi ?? currentUi();
+  clearToastTimer(ui, id);
+}
+
+export function resumeToastTimer(id: string, targetUi?: WindowActionUi) {
+  const ui = targetUi ?? currentUi();
+  const item = ui.toasts().find((t) => t.id === id);
+  if (!item) return;
+  const graceMs = item.tone === "error" ? 4_000 : 2_000;
+  scheduleToastDismiss(ui, id, graceMs);
+}
+
+export function showNotice(
+  message: string,
+  isError = false,
+  targetUi?: WindowActionUi,
+  options?: ShowNoticeOptions,
+) {
+  const tone: ToastTone = options?.tone ?? (isError ? "error" : "success");
+  const errFlag = isError || tone === "error";
+  if (errFlag) {
+    logError("actions", message);
+  }
+  const displayMessage = errFlag ? localizeNativeError(message) : message;
+  const durationMs = options?.durationMs ?? defaultToastDurationMs(tone);
+  const ui = targetUi ?? currentUi();
+  const existing = ui.toasts();
+
+  // Deduplicate identical active toasts by refreshing their timer and moving them to the front.
+  const dup = existing.find((item) => item.message === displayMessage && item.tone === tone);
+  if (dup) {
+    const reordered = [...existing.filter((item) => item.id !== dup.id), { ...dup, durationMs }];
+    ui.toasts.set(reordered);
+    syncLatestNotice(ui);
+    scheduleToastDismiss(ui, dup.id, durationMs);
+    return;
+  }
+
+  const item: ToastItem = {
+    id: `toast-${nextToastSeq++}`,
+    message: displayMessage,
+    tone,
+    isError: errFlag,
+    durationMs,
+    createdAt: Date.now(),
+  };
+
+  const next = [...existing, item];
+  while (next.length > MAX_VISIBLE_TOASTS) {
+    // Prefer evicting the oldest non-error toast so errors aren't immediately knocked out.
+    const evictIdx = next.findIndex((t) => t.tone !== "error");
+    const removed = next.splice(evictIdx >= 0 ? evictIdx : 0, 1)[0];
+    if (removed) clearToastTimer(ui, removed.id);
+  }
+
+  ui.toasts.set(next);
+  syncLatestNotice(ui);
+  scheduleToastDismiss(ui, item.id, durationMs);
+}
+
+export function showToast(
+  message: string,
+  tone: ToastTone = "info",
+  targetUi?: WindowActionUi,
+  durationMs?: number,
+) {
+  showNotice(message, tone === "error", targetUi, { tone, durationMs });
+}
+
+export function dismissNotice(targetUi?: WindowActionUi) {
+  const ui = targetUi ?? currentUi();
+  const list = ui.toasts();
+  if (list.length === 0) {
+    ui.notice.set(null);
+    return;
+  }
+  dismissToast(list[list.length - 1].id, ui);
 }
 
 export const clipboard = () => _clipboard();
@@ -437,6 +576,7 @@ export const isInlineRenaming = (pane: PaneId, path: string) => {
 export const quickLookEntry = () => currentUi().quickLookEntry();
 export const propertiesEntry = () => currentUi().propertiesEntry();
 export const notice = () => currentUi().notice();
+export const toasts = () => currentUi().toasts();
 export const activeTaskCount = () => _activeTaskCount();
 
 export function resolveConflictPrompt(

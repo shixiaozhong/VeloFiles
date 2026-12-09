@@ -4,10 +4,12 @@ import {
   activeTransfersForWindow,
   askConflictResolution,
   createWindowActionUi,
+  dismissToast,
   registerWindowActionUi,
   removeActiveTransfer,
   resolveConflictPrompt,
   showNotice,
+  showToast,
   unregisterWindowActionUi,
   upsertActiveTransfer,
   type ActiveTransferProgress,
@@ -35,10 +37,27 @@ test("isolates per-window notices, conflict prompts, and concurrent transfer que
   registerWindowActionUi(winB, uiB);
 
   try {
-    // 1. Pinned origin UI keeps notices isolated even when another window exists
+    // 1. Pinned origin UI keeps toasts/notices isolated, preserves errors over routine evictions, and deduplicates
     showNotice("Copied in main", false, uiA);
     expect(uiA.notice()?.message).toBe("Copied in main");
+    expect(uiA.toasts().length).toBe(1);
     expect(uiB.notice()).toBeNull();
+    expect(uiB.toasts().length).toBe(0);
+
+    showNotice("Disk write failed", true, uiA);
+    showToast("Renamed item", "success", uiA);
+    showToast("Pinned folder", "info", uiA);
+    // Queue caps at 3 and evicts oldest non-error toast before the error toast
+    expect(uiA.toasts().map((item) => item.message)).toEqual([
+      "Disk write failed",
+      "Renamed item",
+      "Pinned folder",
+    ]);
+    // Duplicate identical toast refreshes rather than duplicating
+    showToast("Pinned folder", "info", uiA);
+    expect(uiA.toasts().length).toBe(3);
+    dismissToast(uiA.toasts()[0].id, uiA);
+    expect(uiA.toasts().some((item) => item.message === "Disk write failed")).toBe(false);
 
     // 2. Conflict prompt in Window A stays isolated from Window B
     const promptPromise = askConflictResolution(
