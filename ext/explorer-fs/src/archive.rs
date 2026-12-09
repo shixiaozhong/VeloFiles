@@ -2,7 +2,7 @@ mod browse;
 mod compress;
 mod extract;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -187,6 +187,31 @@ impl<R: Read> Read for ProgressReader<R> {
     }
 }
 
+pub(super) struct DirCache {
+    created: HashSet<PathBuf>,
+}
+
+impl DirCache {
+    pub(super) fn new() -> Self {
+        Self {
+            created: HashSet::new(),
+        }
+    }
+
+    pub(super) fn ensure_dir(&mut self, dir: &Path) -> io::Result<()> {
+        if self.created.contains(dir) {
+            return Ok(());
+        }
+        fs::create_dir_all(dir)?;
+        self.created.insert(dir.to_path_buf());
+        Ok(())
+    }
+
+    pub(super) fn invalidate(&mut self, dir: &Path) {
+        self.created.remove(dir);
+    }
+}
+
 pub(super) fn copy_reader_to_file_chunked<R: Read + ?Sized>(
     reader: &mut R,
     out_path: &Path,
@@ -213,9 +238,6 @@ pub(super) fn copy_reader_to_file_chunked<R: Read + ?Sized>(
                 ctx.add_processed_bytes(n as u64);
             }
         }
-        out_file
-            .flush()
-            .map_err(|e| ctx.wrap_err(format!("Could not flush extracted file: {e}")))?;
         Ok(())
     })();
 

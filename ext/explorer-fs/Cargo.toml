@@ -8,9 +8,9 @@ publish = false
 
 [dependencies]
 nsh-core = "0.8.0"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
 tar = "0.4"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 bzip2-rs = "0.1"
 lzma-rs = "0.3"
 ruzstd = "0.7"

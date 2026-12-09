@@ -16,9 +16,9 @@ use crate::types::{
 
 use super::browse::{list_rar_entries_raw, list_tar_entries_raw};
 use super::{
-    ARCHIVE_CHUNK_SIZE, ArchiveJob, ArchiveProgressCtx, ArchiveStop, ProgressReader, archive_stem,
-    copy_reader_to_file_chunked, is_supported_archive, is_tar_archive, normalize_rel_entry,
-    register_job, safe_join, unique_folder_path,
+    ARCHIVE_CHUNK_SIZE, ArchiveJob, ArchiveProgressCtx, ArchiveStop, DirCache, ProgressReader,
+    archive_stem, copy_reader_to_file_chunked, is_supported_archive, is_tar_archive,
+    normalize_rel_entry, register_job, safe_join, unique_folder_path,
 };
 
 #[derive(Debug, Clone)]
@@ -72,6 +72,7 @@ impl ExtractConflictResolver {
         rel_norm: &str,
         out_path: &Path,
         ctx: &ArchiveProgressCtx,
+        dir_cache: &mut DirCache,
     ) -> Result<Option<PathBuf>, ArchiveStop> {
         let Ok(meta) = fs::symlink_metadata(out_path) else {
             return Ok(Some(out_path.to_path_buf()));
@@ -92,6 +93,7 @@ impl ExtractConflictResolver {
                     fs::remove_dir_all(out_path).map_err(|e| {
                         ctx.wrap_err(format!("Could not replace existing folder: {e}"))
                     })?;
+                    dir_cache.invalidate(out_path);
                 }
                 Ok(Some(out_path.to_path_buf()))
             }
@@ -103,9 +105,11 @@ impl ExtractConflictResolver {
         rel_norm: &str,
         out_path: &Path,
         ctx: &ArchiveProgressCtx,
+        dir_cache: &mut DirCache,
     ) -> Result<(), ArchiveStop> {
         if let Ok(meta) = fs::symlink_metadata(out_path) {
             if meta.is_dir() {
+                let _ = dir_cache.ensure_dir(out_path);
                 return Ok(());
             }
             match self.policy_for(rel_norm) {
@@ -117,7 +121,8 @@ impl ExtractConflictResolver {
                 }
             }
         }
-        fs::create_dir_all(out_path)
+        dir_cache
+            .ensure_dir(out_path)
             .map_err(|e| ctx.wrap_err(format!("Could not create directory: {e}")))
     }
 }
@@ -497,6 +502,9 @@ fn extract_zip(
     ctx.set_totals(total_bytes, total_items);
 
     let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+    let mut dir_cache = DirCache::new();
+    let _ = dir_cache.ensure_dir(dest);
+
     for i in 0..archive.len() {
         ctx.check_cancelled()?;
         let (rel, is_dir, raw_size, display_name) = {
@@ -515,11 +523,13 @@ fn extract_zip(
         let out_path = safe_join(dest, &rel).map_err(ArchiveStop::Error)?;
 
         if is_dir {
-            resolver.ensure_dir_entry(&rel_norm, &out_path, ctx)?;
+            resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, &mut dir_cache)?;
             continue;
         }
 
-        let Some(final_path) = resolver.resolve_file_output(&rel_norm, &out_path, ctx)? else {
+        let Some(final_path) =
+            resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache)?
+        else {
             ctx.set_current_name(&display_name);
             ctx.add_processed_bytes(raw_size);
             ctx.inc_processed_items();
@@ -530,7 +540,7 @@ fn extract_zip(
             .by_index(i)
             .map_err(|e| ctx.wrap_err(format!("Could not read ZIP entry: {e}")))?;
         if let Some(parent) = final_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
+            dir_cache.ensure_dir(parent).map_err(|e| {
                 ctx.wrap_err(format!("Could not create parent directory: {e}"))
             })?;
         }
@@ -561,6 +571,8 @@ fn extract_7z(
     ctx.set_totals(total_bytes, total_items);
 
     let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+    let mut dir_cache = DirCache::new();
+    let _ = dir_cache.ensure_dir(dest);
     let mut stop_err: Option<ArchiveStop> = None;
 
     let res = reader.for_each_entries(|entry, entry_reader| {
@@ -578,14 +590,14 @@ fn extract_7z(
             }
         };
         if entry.is_directory() {
-            if let Err(stop) = resolver.ensure_dir_entry(&rel_norm, &out_path, ctx) {
+            if let Err(stop) = resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, &mut dir_cache) {
                 stop_err = Some(stop);
                 return Ok(false);
             }
             return Ok(true);
         }
 
-        let final_path = match resolver.resolve_file_output(&rel_norm, &out_path, ctx) {
+        let final_path = match resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache) {
             Ok(Some(p)) => p,
             Ok(None) => {
                 ctx.set_current_name(entry.name());
@@ -603,7 +615,7 @@ fn extract_7z(
         };
 
         if let Some(parent) = final_path.parent()
-            && let Err(e) = fs::create_dir_all(parent)
+            && let Err(e) = dir_cache.ensure_dir(parent)
         {
             stop_err = Some(ArchiveStop::Error(format!(
                 "Could not create parent directory: {e}"
@@ -643,6 +655,8 @@ fn extract_tar_reader<R: Read>(
         .entries()
         .map_err(|e| ctx.wrap_err(format!("Could not read TAR entries: {e}")))?;
     let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
+    let mut dir_cache = DirCache::new();
+    let _ = dir_cache.ensure_dir(dest);
 
     for entry_res in entries {
         ctx.check_cancelled()?;
@@ -656,9 +670,11 @@ fn extract_tar_reader<R: Read>(
         let out_path = safe_join(dest, &rel).map_err(ArchiveStop::Error)?;
 
         if entry.header().entry_type().is_dir() {
-            resolver.ensure_dir_entry(&rel_norm, &out_path, ctx)?;
+            resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, &mut dir_cache)?;
         } else if entry.header().entry_type().is_file() {
-            let Some(final_path) = resolver.resolve_file_output(&rel_norm, &out_path, ctx)? else {
+            let Some(final_path) =
+                resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache)?
+            else {
                 ctx.set_current_name(&rel.to_string_lossy());
                 if count_bytes {
                     ctx.add_processed_bytes(entry.size());
@@ -667,7 +683,7 @@ fn extract_tar_reader<R: Read>(
                 continue;
             };
             if let Some(parent) = final_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| {
+                dir_cache.ensure_dir(parent).map_err(|e| {
                     ctx.wrap_err(format!("Could not create parent directory: {e}"))
                 })?;
             }
@@ -690,8 +706,12 @@ fn extract_single_gz(
     let out_name = archive_stem(src);
     let rel_norm = normalize_rel_entry(&out_name);
     ctx.set_current_name(&out_name);
+    let mut dir_cache = DirCache::new();
+    let _ = dir_cache.ensure_dir(dest);
     let out_path = safe_join(dest, Path::new(&out_name)).map_err(ArchiveStop::Error)?;
-    let Some(final_path) = resolver.resolve_file_output(&rel_norm, &out_path, ctx)? else {
+    let Some(final_path) =
+        resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache)?
+    else {
         ctx.add_processed_bytes(size);
         ctx.inc_processed_items();
         return Ok(());
@@ -709,6 +729,7 @@ fn merge_staged_dir(
     dest_root: &Path,
     ctx: &ArchiveProgressCtx,
     resolver: &ExtractConflictResolver,
+    dir_cache: &mut DirCache,
 ) -> Result<(), ArchiveStop> {
     let entries = fs::read_dir(cur_stage)
         .map_err(|e| ctx.wrap_err(format!("Could not read staged RAR entries: {e}")))?;
@@ -726,15 +747,17 @@ fn merge_staged_dir(
         let meta = fs::symlink_metadata(&staged_path)
             .map_err(|e| ctx.wrap_err(format!("Could not inspect staged file: {e}")))?;
         if meta.is_dir() {
-            resolver.ensure_dir_entry(&rel_norm, &out_path, ctx)?;
-            merge_staged_dir(stage_root, &staged_path, dest_root, ctx, resolver)?;
+            resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, dir_cache)?;
+            merge_staged_dir(stage_root, &staged_path, dest_root, ctx, resolver, dir_cache)?;
         } else {
-            let Some(final_path) = resolver.resolve_file_output(&rel_norm, &out_path, ctx)? else {
+            let Some(final_path) =
+                resolver.resolve_file_output(&rel_norm, &out_path, ctx, dir_cache)?
+            else {
                 ctx.inc_processed_items();
                 continue;
             };
             if let Some(parent) = final_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| {
+                dir_cache.ensure_dir(parent).map_err(|e| {
                     ctx.wrap_err(format!("Could not create parent directory: {e}"))
                 })?;
             }
@@ -768,8 +791,10 @@ fn extract_rar_with_conflicts(
     fs::create_dir_all(&stage)
         .map_err(|e| ArchiveStop::Error(format!("Could not create RAR staging folder: {e}")))?;
 
+    let mut dir_cache = DirCache::new();
+    let _ = dir_cache.ensure_dir(dest);
     let res = extract_with_system_tar(src, &stage, ctx)
-        .and_then(|_| merge_staged_dir(&stage, &stage, dest, ctx, resolver));
+        .and_then(|_| merge_staged_dir(&stage, &stage, dest, ctx, resolver, &mut dir_cache));
     let _ = fs::remove_dir_all(&stage);
     res
 }
