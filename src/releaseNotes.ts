@@ -199,6 +199,45 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.3.0": {
+    date: "2026-12-10",
+    en: `### Added
+- **Marquee Drag-Selection in Details & Grid Views**: drag across empty space in Details or Grid view to select multiple files with \`Ctrl\` toggle, \`Shift\` additive mode, and edge auto-scroll without interfering with file drag-and-drop.
+- **Floating Toast Notification Stack & Localized Errors**: floating bottom-right toast notifications with hover-pause, one-click error copy, Windows filename validation, and localized native error messages.
+- **Rolling Local Logging & UI Error Boundary**: 2 MiB rolling local log file with Rust panic hooks, quick "Open logs folder" button in Settings → About, and resilient UI recovery fallbacks.
+- **Extract-Here Conflict Confirmation**: inspects collisions across \`.zip\`, \`.7z\`, \`.tar.*\`, \`.gz\`, and \`.rar\` before extracting into the current folder, prompting with Skip / Keep both / Overwrite / Apply to all.
+- **System Tray Update Badge & Actions**: badged tray icon, dynamic version/progress tooltip, and tray menu actions to view updates or restart to install.
+- **Address Bar Overflow & Navigation Polish**: caps long breadcrumb names with tooltips, collapses overflowing ancestors into a \`···\` dropdown, opens Home when clicking "This PC", and displays target folder names in extract context menus.
+
+### Changed
+- **Faster Archive Extraction (\`zlib-rs\` SIMD + Parallel ZIP)**: enabled \`zlib-rs\` SIMD decoding, directory creation caching, and multi-threaded parallel ZIP extraction.
+- **Faster Permanent Delete & Recycle Bin Preflight**: single-pass multi-threaded permanent deletion with Windows long-path support, plus \`FindNextFileW\` metadata reuse and 120ms budgeted Recycle Bin preflight checks.
+- **Streamlined Delete & System Tray Settings**: moving items to the Recycle Bin runs immediately without an extra confirmation dialog (keeping confirmation for \`Shift+Delete\`), and the tray icon automatically follows background-resident mode.
+- **Upgraded to NSH 0.9.0**: updated all native extensions and modules to NSH 0.9.0 for faster list/layout rendering, hidden-window memory reclamation, and embedded Windows executable version metadata.
+
+### Fixed
+- **Folder Size Calculation Infinite Loop**: fixed a reactive effect read-write loop when auto-calculating folder sizes.
+- **Global Hotkey & Native Error Localization**: localized global hotkey conflict messages and native filesystem error notices across English and Simplified Chinese.
+- **Marquee Blank-Press Timing**: cleared post-marquee blank-click suppression immediately on the next pointer press so rapid deselection clicks never drop.`,
+    zh: `### Added
+- **详细信息与网格视图鼠标框选**：在空白区域按住左键拖动即可拉出选框多选文件，支持 \`Ctrl\` 反选、\`Shift\` 增选与边缘自动滚动，不干扰原有文件拖拽。
+- **悬浮 Toast 通知栈与中文化报错**：右下角多条悬浮通知支持悬停暂停与错误一键复制，补齐 Windows 非法文件名校验与原生文件系统报错中文化。
+- **本地滚动日志与 UI 错误边界**：在本地生成 2 MiB 自动轮转日志并接入 Rust panic 钩子，在“设置 → 关于”提供一键打开日志目录，并为关键界面接入容错恢复卡片。
+- **“解压到当前位置”同名冲突确认**：支持 \`.zip\`、\`.7z\`、\`.tar.*\`、\`.gz\`、\`.rar\` 预检冲突，弹出统一冲突对话框选择跳过、保留两者、覆盖或应用到全部。
+- **系统托盘更新角标与快捷操作**：发现新版本或待重启安装时托盘自动显示红点角标、版本/进度悬停提示，并在托盘菜单提供一键查看或重启安装入口。
+- **地址栏超长折叠与导航体验打磨**：限制超长面包屑宽度并把溢出父级收进 \`···\` 下拉菜单，支持点击“此电脑”进入主页、箭头折叠展开，并在解压右键菜单直接显示目标文件夹名。
+
+### Changed
+- **解压性能大幅提速（\`zlib-rs\` SIMD + 多线程并行 ZIP）**：切换 \`zlib-rs\` SIMD 编解码后端、缓存已建目录，并实现自适应多线程并行 ZIP 解压。
+- **永久删除与移至回收站提速**：永久删除升级为单遍扫描多线程并行删除并兼容 Windows 超长路径；回收站预检复用 \`FindNextFileW\` 元数据并引入 120ms 限时放行机制。
+- **精简删除与系统托盘交互**：移至回收站直接执行不再弹窗（\`Shift+Delete\` 永久删除与超配额回退仍确认），托盘图标直接跟随后台驻留开关。
+- **升级至 NSH 0.9.0**：全量原生扩展与官方模块升级到 NSH 0.9.0，获得更快的列表渲染、隐藏到托盘内存回收及 Windows 可执行文件版本号写入。
+
+### Fixed
+- **文件夹大小计算死循环修复**：修复开启自动计算文件夹大小时触发响应式读写无限循环的问题。
+- **全局快捷键与错误提示本地化**：修复全局快捷键被占用时的英文硬编码提示，统一中英文报错体验。
+- **框选后快速取消选中响应修复**：在下一次按下指针时立即清除上次框选的空白点击抑制标记，避免快速点空白取消选中失效。`,
+  },
   "0.2.0": {
     date: "2026-12-08",
     en: `### Added
