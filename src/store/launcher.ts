@@ -51,7 +51,18 @@ const _launcherQuery = signal("");
 const _launcherScope = signal<LauncherScope>("all");
 const _launcherSelectedIndex = signal(0);
 const _launcherNotice = signal<string | null>(null);
-const _globalHotkeyError = signal<string | null>(null);
+type GlobalHotkeyErrorState =
+  | { kind: "in-use"; combo: string }
+  | { kind: "raw"; message: string };
+
+const _globalHotkeyError = signal<GlobalHotkeyErrorState | null>(null);
+
+function formatHotkeyLabel(combo: string): string {
+  return combo
+    .split("+")
+    .map((part) => (part ? `${part[0].toUpperCase()}${part.slice(1)}` : part))
+    .join("+");
+}
 const _indexStatus = signal<IndexStatus>(QuickSearch.status());
 const _serviceUpdateDismissed = signal(false);
 const _serviceUpdating = signal(false);
@@ -279,15 +290,16 @@ export function syncQuickSearchLifecycle() {
           _globalHotkeyError.set(null);
         } else {
           logWarn("launcher", `Could not register global hotkey "${hkCombo}"`);
-          _globalHotkeyError.set(
-            `Could not register "${hkCombo}" — it may already be in use by another app.`,
-          );
+          _globalHotkeyError.set({ kind: "in-use", combo: hkCombo });
         }
       })
       .catch((err) => {
         logWarn("launcher", `Global hotkey registration error for "${hkCombo}"`, err);
         if (epoch === hotkeySyncEpoch) {
-          _globalHotkeyError.set(err instanceof Error ? err.message : String(err));
+          _globalHotkeyError.set({
+            kind: "raw",
+            message: err instanceof Error ? err.message : String(err),
+          });
         }
       });
   } else {
@@ -695,7 +707,14 @@ export const launcherQuery = () => _launcherQuery();
 export const launcherScope = () => _launcherScope();
 export const launcherSelectedIndex = () => _launcherSelectedIndex();
 export const launcherNotice = () => _launcherNotice();
-export const globalHotkeyError = () => _globalHotkeyError();
+export const globalHotkeyError = (): string | null => {
+  const err = _globalHotkeyError();
+  if (!err) return null;
+  if (err.kind === "in-use") {
+    return t("settings.launcher.hotkeyInUse", { combo: formatHotkeyLabel(err.combo) });
+  }
+  return err.message;
+};
 export const indexStatus = () => _indexStatus();
 export const serviceUpdateDismissed = () => _serviceUpdateDismissed();
 export const serviceUpdating = () => _serviceUpdating();

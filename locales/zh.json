@@ -902,6 +902,7 @@
       "hotkeyDescMain": "在 Windows 任意界面将 VeloFiles 置前并打开快速启动器。",
       "hotkeyA11y": "启用全局唤起快捷键",
       "hotkeyOptionA11y": "全局快捷键 %{label}",
+      "hotkeyInUse": "无法注册快捷键“%{combo}”，可能已被其他应用占用。",
       "trayTitle": "关闭窗口后继续在后台运行",
       "trayDesc": "关闭主窗口后最小化到系统托盘并在后台待命，下次打开更快且全局快捷键随时可用。",
       "trayA11y": "关闭窗口后继续在后台运行",

@@ -902,6 +902,7 @@
       "hotkeyDescMain": "Bring VeloFiles to the front and open Quick Launcher from anywhere in Windows.",
       "hotkeyA11y": "Enable global wake hotkey",
       "hotkeyOptionA11y": "Global hotkey %{label}",
+      "hotkeyInUse": "Could not register “%{combo}” — it may already be in use by another app.",
       "trayTitle": "Keep running in background after closing window",
       "trayDesc": "Minimize to the Windows system tray and stay resident in the background for faster reopening and instant global hotkeys.",
       "trayA11y": "Keep running in background after closing window",
