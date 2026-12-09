@@ -980,6 +980,7 @@
       "tagline": "基于 NSH + Rust 构建的高性能原生 Windows 桌面文件管理器。",
       "copyInfo": "复制版本信息",
       "copied": "已复制",
+      "openLogs": "打开日志目录",
       "openGithub": "GitHub 仓库",
       "updateTitle": "软件更新",
       "updateDesc": "通过 GitHub Releases 检查整包更新并自动下载安装。",
@@ -1203,5 +1204,14 @@
     "removeItem": "从暂存架移除 %{name}",
     "remove": "从暂存架移除",
     "toggleTooltip": "切换文件暂存架"
+  },
+  "errorBoundary": {
+    "title": "当前视图发生异常",
+    "desc": "页面渲染遇到未预期的错误，已自动写入本地日志文件。你可以尝试重试或返回主页。",
+    "retry": "重试",
+    "goHome": "返回主页",
+    "copyDetails": "复制错误详情",
+    "copied": "已复制",
+    "openLogs": "打开日志"
   }
 }

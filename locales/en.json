@@ -980,6 +980,7 @@
       "tagline": "Fast native Windows desktop file explorer built with NSH + Rust.",
       "copyInfo": "Copy version info",
       "copied": "Copied",
+      "openLogs": "Open logs folder",
       "openGithub": "GitHub repository",
       "updateTitle": "Software updates",
       "updateDesc": "Check GitHub Releases for newer whole-app packages and install automatically.",
@@ -1203,5 +1204,14 @@
     "removeItem": "Remove %{name} from Shelf",
     "remove": "Remove from Shelf",
     "toggleTooltip": "Toggle File Shelf"
+  },
+  "errorBoundary": {
+    "title": "Something went wrong in this view",
+    "desc": "An unexpected error occurred and was saved to the local log file. You can retry or return to Home.",
+    "retry": "Try again",
+    "goHome": "Go to Home",
+    "copyDetails": "Copy error details",
+    "copied": "Copied",
+    "openLogs": "Open logs"
   }
 }

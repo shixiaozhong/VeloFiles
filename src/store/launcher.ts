@@ -7,6 +7,7 @@ import { QuickSearch, type IndexStatus, type MruEntry, type SearchHit } from "qu
 import { prewarmSystemIconPaths } from "../components/FileEntryIcon";
 import { folderTitleFromPath } from "../format";
 import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
+import { logWarn } from "../logger";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
 import {
@@ -277,12 +278,14 @@ export function syncQuickSearchLifecycle() {
           activeGlobalShortcut = hkCombo;
           _globalHotkeyError.set(null);
         } else {
+          logWarn("launcher", `Could not register global hotkey "${hkCombo}"`);
           _globalHotkeyError.set(
             `Could not register "${hkCombo}" — it may already be in use by another app.`,
           );
         }
       })
       .catch((err) => {
+        logWarn("launcher", `Global hotkey registration error for "${hkCombo}"`, err);
         if (epoch === hotkeySyncEpoch) {
           _globalHotkeyError.set(err instanceof Error ? err.message : String(err));
         }

@@ -1,6 +1,7 @@
 // Tab session serialization, debounced persistence, and disk-validated startup hydration.
 import { Storage } from "nsh";
 import { FileSystem } from "explorer-fs";
+import { logWarn } from "../logger";
 import { prefsHydrated, restoreTabsOnStartup } from "./prefs";
 import {
   HOME_VIEW_PATH,
@@ -103,7 +104,8 @@ export async function loadValidatedSavedTabs(
         ? Math.max(0, Math.min(restored.length - 1, Math.floor(parsed.activeIndex)))
         : 0;
     return { tabs: restored, activeIndex };
-  } catch {
+  } catch (err) {
+    logWarn("session", "Failed to restore saved tab session", err);
     return null;
   }
 }

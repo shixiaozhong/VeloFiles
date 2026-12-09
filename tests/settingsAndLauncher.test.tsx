@@ -1,6 +1,7 @@
 // E2E tests for Settings, Quick Launcher, i18n locale switching, and typography customization.
 import { expect, open, test } from "nsh/test";
 import { OsShell } from "os-shell";
+import { formatError } from "../src/logger";
 import { getBundledReleaseNotes, parseReleaseNotesMarkdown } from "../src/releaseNotes";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
@@ -368,4 +369,23 @@ test("renders localized Simplified Chinese release notes aligned with CHANGELOG 
 
   await app.press("id:release-notes-close-btn");
   await app.waitFor("id:release-notes-modal", { state: "gone" });
+});
+
+test("exposes local logs folder in Settings About and formats structured errors cleanly", async () => {
+  expect(formatError(new TypeError("Invalid path"))).toContain("TypeError: Invalid path");
+  expect(formatError("disk full")).toBe("disk full");
+
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-about");
+  await app.waitFor("id:about-open-logs-btn");
+
+  const logDir = OsShell.logDirPath();
+  expect(logDir.length).toBeGreaterThan(0);
+
+  await app.press("id:about-open-logs-btn");
+  await app.waitFor("id:settings-view", { state: "gone" });
 });

@@ -6,6 +6,7 @@ import appIcon from "../../../assets/icon.png";
 import nshManifest from "../../../nsh.json";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
+import { getLogDirPath } from "../../logger";
 import {
   applyUpdateNow,
   applyUpdateOnQuit,
@@ -18,6 +19,7 @@ import {
   installQueuedOnQuit,
   openAvailableReleaseNotes,
   openCurrentReleaseNotes,
+  openNewTab,
   openUpdateDownloadPage,
   serviceUpdating,
   setAutoDownloadUpdates,
@@ -45,12 +47,14 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
   });
 
   const copyAboutInfo = () => {
+    const logDir = getLogDirPath();
     const lines = [
       `${nshManifest.name} v${nshManifest.version}`,
       `App ID: ${nshManifest.id}`,
       `Platform: ${formatPlatformName()}`,
       `CPU: ${props.cpuCount} logical cores`,
       `Search Index: ${formatIndexSummary()}`,
+      ...(logDir ? [`Logs: ${logDir}`] : []),
     ].join("\n");
     void Clipboard.writeText(lines);
     copiedAboutInfo.set(true);
@@ -129,6 +133,17 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
               size="sm"
               testID="about-changelog-btn"
               onPress={openCurrentReleaseNotes}
+            />
+            <Button
+              label={t("settings.about.openLogs")}
+              icon="folder-open"
+              variant="outline"
+              size="sm"
+              testID="about-open-logs-btn"
+              onPress={() => {
+                const dir = getLogDirPath();
+                if (dir) openNewTab(dir);
+              }}
             />
             <Button
               label={t("settings.about.openGithub")}

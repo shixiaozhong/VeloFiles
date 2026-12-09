@@ -5,8 +5,11 @@ import { Application, isAvailable as desktopAvailable, Tray, Window } from "nsh/
 import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import nshManifest from "./nsh.json";
 import { t } from "./src/i18n";
+import { installGlobalErrorLogging, logWarn } from "./src/logger";
 import { AddressBar } from "./src/components/AddressBar";
+import { AppErrorBoundary } from "./src/components/AppErrorBoundary";
 import { BatchRenameDialog } from "./src/components/BatchRenameDialog";
 import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
@@ -84,6 +87,7 @@ import {
   goUp,
   gridColumnCount,
   hasVisibleExplorerWindow,
+  HOME_VIEW_PATH,
   inlineRename,
   isBrowsableArchivePath,
   isDiskTreeView,
@@ -94,6 +98,7 @@ import {
   launcherOpen,
   minimizeToTray,
   moveSelection,
+  navigate,
   navigateAndSelect,
   notifyLauncherWindowFocused,
   openEntry,
@@ -476,6 +481,7 @@ function App(props: { windowId: string }) {
 
         <ResizablePanel minSize={420}>
           <View class={hasBackdrop() ? "flex-1 min-w-0 bg-card/90" : "flex-1 min-w-0 bg-card"}>
+            <AppErrorBoundary scope="workspace" onGoHome={() => navigate(HOME_VIEW_PATH)}>
             <If
               when={isSettingsView(currentPath())}
               else={
@@ -578,6 +584,7 @@ function App(props: { windowId: string }) {
             >
               <SettingsView />
             </If>
+            </AppErrorBoundary>
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>
@@ -587,8 +594,12 @@ function App(props: { windowId: string }) {
       <TransferConflictDialog />
       <FileDragGhost />
       <PropertiesDialog />
-      <QuickLookModal />
-      <QuickLauncherModal />
+      <AppErrorBoundary scope="quick-look">
+        <QuickLookModal />
+      </AppErrorBoundary>
+      <AppErrorBoundary scope="launcher">
+        <QuickLauncherModal />
+      </AppErrorBoundary>
       <ReleaseNotesModal />
     </View>
   );
@@ -658,7 +669,9 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
       <WindowIdProvider value={spec.id}>
         <TabsStoreProvider value={tabsStore}>
           <WindowActionUiProvider value={actionUi}>
-            <App windowId={spec.id} />
+            <AppErrorBoundary scope="window">
+              <App windowId={spec.id} />
+            </AppErrorBoundary>
           </WindowActionUiProvider>
         </TabsStoreProvider>
       </WindowIdProvider>
@@ -667,6 +680,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
 }
 
 function Root() {
+  installGlobalErrorLogging(nshManifest.version);
   applyCurrentAppearance();
   prewarmCommonSystemIcons();
   scheduleStartupUpdateCheck();
@@ -811,7 +825,8 @@ function Root() {
             navigateAndSelect(info.parentPath, info.path);
           }
         })
-        .catch(() => {
+        .catch((err) => {
+          logWarn("app", `Failed to inspect launch target "${candidate}"`, err);
           showActiveWindow();
         });
     },
@@ -824,7 +839,8 @@ function Root() {
             openExplorerWindow({ initialPath: info.parentPath, selectPath: info.path });
           }
         })
-        .catch(() => {
+        .catch((err) => {
+          logWarn("app", `Failed to inspect new-window target "${candidate}"`, err);
           openExplorerWindow();
         });
     },

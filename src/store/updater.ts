@@ -14,6 +14,7 @@ import {
 import { OsShell } from "os-shell";
 import nshManifest from "../../nsh.json";
 import { locale } from "../i18n";
+import { logError, logWarn } from "../logger";
 import { getBundledReleaseNotes, type ReleaseNotesEntry } from "../releaseNotes";
 import { activeTaskCount, confirmQuitIfBusy } from "./actionsCore";
 import { autoDownloadUpdates, languagePref, prefsHydrated } from "./prefs";
@@ -108,8 +109,8 @@ async function persistPendingReleaseNotes(update: AppUpdate | null): Promise<voi
   };
   try {
     await Storage.setItem(PENDING_RELEASE_NOTES_KEY, JSON.stringify(payload));
-  } catch {
-    // non-fatal
+  } catch (err) {
+    logWarn("updater", "Failed to persist pending release notes", err);
   }
 }
 
@@ -197,8 +198,8 @@ export async function checkPostUpdateReleaseNotes(): Promise<void> {
         }
         await Storage.removeItem(PENDING_RELEASE_NOTES_KEY);
       }
-    } catch {
-      // ignore malformed pending notes
+    } catch (err) {
+      logWarn("updater", "Failed to parse pending release notes", err);
     }
 
     const activeLocale = activeUpdateLocale();
@@ -258,8 +259,9 @@ export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
         void downloadAvailableUpdate({ autoQueueOnQuit: true, quiet: true });
       }
       return found;
-    } catch {
+    } catch (err) {
       // Quiet background checks never surface error banners.
+      logWarn("updater", "Silent update check failed", err);
       return null;
     } finally {
       if (_checkInFlight === run) {
@@ -314,6 +316,7 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
       return found;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      logError("updater", "Manual update check failed", err);
       batch(() => {
         _updateError.set(msg);
         _updateStatus.set("error");
@@ -358,14 +361,16 @@ export async function downloadAvailableUpdate(options?: {
       try {
         await installOnQuit();
         _installQueuedOnQuit.set(true);
-      } catch {
+      } catch (err) {
         // Non-fatal: user can still click Update to installAndRestart().
+        logWarn("updater", "Failed to stage update for install-on-quit", err);
       }
     }
     return true;
   } catch (err) {
     if (options?.quiet) {
       // Preserve the `"available"` state & Sidebar update icon on transient background network failures.
+      logWarn("updater", "Background update download failed", err);
       batch(() => {
         _updateProgress.set(null);
         _updateError.set(null);
@@ -374,6 +379,7 @@ export async function downloadAvailableUpdate(options?: {
       return false;
     }
     const msg = err instanceof Error ? err.message : String(err);
+    logError("updater", "Update download failed", err);
     batch(() => {
       _updateError.set(msg);
       _updateStatus.set("error");
@@ -396,6 +402,7 @@ export async function applyUpdateNow(): Promise<boolean> {
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    logError("updater", "Install and restart failed", err);
     batch(() => {
       _updateError.set(msg);
       _updateStatus.set("error");
@@ -415,6 +422,7 @@ export async function applyUpdateOnQuit(): Promise<boolean> {
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    logError("updater", "Install on quit failed", err);
     batch(() => {
       _updateError.set(msg);
       _updateStatus.set("error");

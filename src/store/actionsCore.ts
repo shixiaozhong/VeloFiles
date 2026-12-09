@@ -12,6 +12,7 @@ import {
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { t } from "../i18n";
+import { logError } from "../logger";
 import { isArchiveView, isBrowsableArchivePath } from "../archivePath";
 import { cleanupFolderSizeJobs } from "./folderSizes";
 import { cleanupGitStatusJobs } from "./gitStatus";
@@ -401,6 +402,9 @@ export function endBackgroundTask(failed: boolean) {
 }
 
 export function showNotice(message: string, isError = false, targetUi?: WindowActionUi) {
+  if (isError) {
+    logError("actions", message);
+  }
   const ui = targetUi ?? currentUi();
   if (ui.noticeTimer) clearTimeout(ui.noticeTimer);
   ui.notice.set({ message, isError });

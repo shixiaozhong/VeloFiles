@@ -9,6 +9,7 @@ mod default_handler;
 mod drives;
 mod fonts;
 mod icons;
+mod logging;
 mod open;
 mod os_info;
 mod packaged_verbs;
@@ -30,6 +31,7 @@ pub use trash::{TrashItem, TrashJobProgress};
 /// Exports the `os-shell` native module to TSX.
 #[native_module("os-shell")]
 fn native(registry: &mut Registry) {
+    logging::install_panic_hook();
     registry.module::<OsShell>();
 }
 
@@ -370,6 +372,22 @@ impl OsShell {
     /// distinguishing Windows 11 (`build >= 22000`) from Windows 10 kernel version `10.0`.
     pub fn os_version_label() -> Option<String> {
         os_info::os_version_label()
+    }
+
+    /// Appends one structured entry (`info`, `warn`, `error`, `debug`) to VeloFiles' rolling
+    /// local log file (`%LocalAppData%\VeloFiles\logs\velofiles.log`).
+    pub fn write_log(level: String, scope: String, message: String) {
+        logging::write_log(&level, &scope, &message);
+    }
+
+    /// Ensures the per-user logs directory exists and returns its absolute path.
+    pub fn log_dir_path() -> String {
+        logging::ensure_log_dir_string()
+    }
+
+    /// Returns up to `max_lines` recent entries from `velofiles.log` (optionally WARN/ERROR only).
+    pub fn recent_logs(max_lines: u32, errors_only: bool) -> String {
+        logging::recent_logs(max_lines, errors_only)
     }
 
     /// Releases transient per-file icon caches and asks the OS to trim the process working set

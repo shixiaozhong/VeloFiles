@@ -9,6 +9,7 @@ import {
   t,
   type LanguagePreference,
 } from "../i18n";
+import { logWarn } from "../logger";
 import {
   applyUiFontFamily,
   applyUiFontSize,
@@ -423,7 +424,9 @@ function persistPrefs() {
     pinnedShellVerbs: _pinnedShellVerbs(),
     detailsColumns: _detailsColumnWidths(),
   };
-  void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch(() => {});
+  void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch((err) => {
+    logWarn("prefs", "Failed to persist preferences", err);
+  });
 }
 
 // Hydrate preferences once on startup.
@@ -639,7 +642,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       applyLanguagePreference(saved.language);
     }
   })
-  .catch(() => {});
+  .catch((err) => {
+    logWarn("prefs", "Failed to hydrate preferences", err);
+  });
 
 void Storage.getItem(FOLDER_LAYOUTS_KEY)
   .then((raw) => {
@@ -663,7 +668,9 @@ void Storage.getItem(FOLDER_LAYOUTS_KEY)
     // Preserve any overrides modified before hydration finished.
     _folderLayouts.update((current) => ({ ...clean, ...current }));
   })
-  .catch(() => {});
+  .catch((err) => {
+    logWarn("prefs", "Failed to hydrate folder layouts", err);
+  });
 
 export function viewModeForPath(path: string): ViewMode {
   const key = folderLayoutKey(path);
