@@ -180,7 +180,8 @@
     "foldersAndDrives": "文件夹与驱动器",
     "autocompleteHint": "Tab 补全 · ↑↓ 选择 · Enter 打开",
     "autocompleteLabel": "自动补全 %{label}",
-    "navigateTo": "前往 %{label}"
+    "navigateTo": "前往 %{label}",
+    "hiddenFolders": "显示隐藏的上级文件夹"
   },
   "commandBar": {
     "fileActions": "文件操作",

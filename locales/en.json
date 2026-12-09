@@ -180,7 +180,8 @@
     "foldersAndDrives": "Folders & Drives",
     "autocompleteHint": "Tab complete · ↑↓ select · Enter open",
     "autocompleteLabel": "Autocomplete %{label}",
-    "navigateTo": "Navigate to %{label}"
+    "navigateTo": "Navigate to %{label}",
+    "hiddenFolders": "Show parent folders"
   },
   "commandBar": {
     "fileActions": "File actions",

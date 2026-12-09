@@ -1,7 +1,7 @@
 import type { InputRef, ViewRef } from "nsh";
-import { cleanup, effect, keymap, Overlay, signal, View } from "nsh";
+import { cleanup, computed, effect, keymap, Overlay, signal, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
-import { FileSystem, type FileEntry } from "explorer-fs";
+import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
 import {
   archiveViewPath,
@@ -55,7 +55,99 @@ import {
   parsePathDraft,
   type PathSuggestion,
 } from "../pathAutocomplete";
-import { Icon, IconButton, Input, MOTION_CLASSES, Text, TooltipBubble } from "../ui";
+import {
+  Icon,
+  IconButton,
+  Input,
+  Menu,
+  MenuItem,
+  MOTION_CLASSES,
+  Text,
+  TooltipBubble,
+  TruncatedText,
+} from "../ui";
+import { estimateRenderedTextWidth } from "../ui/Primitives";
+
+export interface VisibleBreadcrumbSegment {
+  segment: PathSegment;
+  maxTextWidth: number;
+  isCurrent: boolean;
+}
+
+export interface BreadcrumbLayoutResult {
+  hidden: PathSegment[];
+  visible: VisibleBreadcrumbSegment[];
+}
+
+const BREADCRUMB_CHEVRON_W = 16;
+const BREADCRUMB_BTN_PAD_W = 18;
+const BREADCRUMB_OVERFLOW_BTN_W = 36;
+const BREADCRUMB_EDIT_RESERVE_W = 36;
+
+/**
+ * Windows Explorer-style breadcrumb layout: caps overly long folder names with ellipsis and
+ * collapses leading ancestor segments into an overflow dropdown when the path exceeds width.
+ */
+export function computeBreadcrumbLayout(
+  segments: PathSegment[],
+  containerWidth: number,
+): BreadcrumbLayoutResult {
+  if (segments.length === 0) {
+    return { hidden: [], visible: [] };
+  }
+
+  const budget = Math.max(
+    120,
+    (containerWidth > 0 ? containerWidth : 520) - BREADCRUMB_EDIT_RESERVE_W,
+  );
+  const ancestorMaxText = Math.min(148, Math.max(64, Math.floor(budget * 0.34)));
+  const currentMaxText = Math.min(220, Math.max(88, Math.floor(budget * 0.52)));
+
+  const naturalWidths = segments.map((s) =>
+    Math.ceil(estimateRenderedTextWidth(s.label, "text-xs font-medium")),
+  );
+  const cappedTextWidths = segments.map((_, idx) => {
+    const cap = idx === segments.length - 1 ? currentMaxText : ancestorMaxText;
+    return Math.min(naturalWidths[idx], cap);
+  });
+  const segmentCost = (idx: number) =>
+    BREADCRUMB_CHEVRON_W + BREADCRUMB_BTN_PAD_W + cappedTextWidths[idx];
+
+  // Always keep the deepest (current) folder visible, then pack ancestors right-to-left.
+  let firstVisibleIdx = segments.length - 1;
+  let usedWidth = segmentCost(firstVisibleIdx);
+
+  for (let i = segments.length - 2; i >= 0; i--) {
+    const cost = segmentCost(i);
+    const reserveOverflow = i > 0 ? BREADCRUMB_OVERFLOW_BTN_W : 0;
+    if (usedWidth + cost + reserveOverflow <= budget) {
+      usedWidth += cost;
+      firstVisibleIdx = i;
+    } else {
+      break;
+    }
+  }
+
+  const hidden = segments.slice(0, firstVisibleIdx);
+  const visibleSlice = segments.slice(firstVisibleIdx);
+  const lastIdx = segments.length - 1;
+  const nonCurrentUsed =
+    (hidden.length > 0 ? BREADCRUMB_OVERFLOW_BTN_W : 0) +
+    (usedWidth - cappedTextWidths[lastIdx]);
+  const remainingForCurrent = Math.max(64, budget - nonCurrentUsed);
+
+  const visible: VisibleBreadcrumbSegment[] = visibleSlice.map((segment, relIdx) => {
+    const origIdx = firstVisibleIdx + relIdx;
+    const isCurrent = origIdx === lastIdx;
+    return {
+      segment,
+      maxTextWidth: isCurrent ? Math.min(Math.max(currentMaxText, remainingForCurrent), remainingForCurrent) : ancestorMaxText,
+      isCurrent,
+    };
+  });
+
+  return { hidden, visible };
+}
 
 /** Active while editing the address bar path so Tab, arrows, and Escape drive autocomplete cleanly. */
 function PathAutocompleteKeys(props: {
@@ -104,6 +196,10 @@ export function AddressBar(props: {
 }) {
   const pathDraft = signal(currentPath());
   const searchFocused = signal(false);
+  const breadcrumbWidth = signal(0);
+  const breadcrumbLayout = computed(() =>
+    computeBreadcrumbLayout(pathSegments(), breadcrumbWidth()),
+  );
   let localSearchInputRef: InputRef | undefined;
 
   const focusResultsFromSearch = () => {
@@ -368,25 +464,69 @@ export function AddressBar(props: {
           <If
             when={editingPath()}
             else={
-              <View class="h-7 flex-row items-center overflow-hidden">
+              <View
+                onLayout={(e) => {
+                  const w = Math.round(e.bounds.size.width);
+                  if (w > 0 && Math.abs(w - breadcrumbWidth()) >= 2) {
+                    breadcrumbWidth.set(w);
+                  }
+                }}
+                class="h-7 flex-row items-center overflow-hidden"
+              >
                 <If
                   when={isVirtualView(currentPath()) || isTagView(currentPath())}
                   else={
                     <View class="flex-row items-center gap-0.5 overflow-hidden">
-                      <Each of={pathSegments()} key={(seg) => seg.path}>
-                        {(seg) => (
-                          <View class="flex-row items-center">
-                            <View class="px-0.5">
+                      <If when={breadcrumbLayout().hidden.length > 0}>
+                        <View class="flex-row items-center shrink-0">
+                          <View class="px-0.5">
+                            <Icon name="chevron-right" size={12} tone="muted" />
+                          </View>
+                          <Menu
+                            trigger={
+                              <BaseButton
+                                testID="addressbar-overflow-btn"
+                                accessibilityLabel={t("addressBar.hiddenFolders")}
+                                tooltip={<TooltipBubble label={t("addressBar.hiddenFolders")} />}
+                                class={`h-6 w-6 items-center justify-center rounded-full hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                              >
+                                <Icon name="more-horizontal" size={13} tone="muted" />
+                              </BaseButton>
+                            }
+                          >
+                            <Each of={breadcrumbLayout().hidden} key={(seg) => seg.path}>
+                              {(seg) => (
+                                <MenuItem
+                                  label={seg().label}
+                                  icon={/^[A-Za-z]:\\?$/.test(seg().path) ? "hard-drive" : "folder"}
+                                  onSelect={() => navigate(seg().path)}
+                                />
+                              )}
+                            </Each>
+                          </Menu>
+                        </View>
+                      </If>
+                      <Each of={breadcrumbLayout().visible} key={(item) => item.segment.path}>
+                        {(item) => (
+                          <View class="flex-row items-center min-w-0">
+                            <View class="px-0.5 shrink-0">
                               <Icon name="chevron-right" size={12} tone="muted" />
                             </View>
                             <BaseButton
-                              accessibilityLabel={t("addressBar.navigateTo", { label: seg().label })}
-                              onPress={() => navigate(seg().path)}
-                              class={`h-6 items-center justify-center rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                              accessibilityLabel={t("addressBar.navigateTo", {
+                                label: item().segment.label,
+                              })}
+                              onPress={() => navigate(item().segment.path)}
+                              style={{ maxWidth: item().maxTextWidth + 18 }}
+                              class={`h-6 min-w-0 items-center justify-center rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                             >
-                              <Text class="truncate text-xs font-medium text-foreground">
-                                {seg().label}
-                              </Text>
+                              <TruncatedText
+                                text={item().segment.label}
+                                knownWidth={item().maxTextWidth}
+                                class={`truncate text-xs font-medium ${
+                                  item().isCurrent ? "text-foreground" : "text-foreground"
+                                }`}
+                              />
                             </BaseButton>
                           </View>
                         )}

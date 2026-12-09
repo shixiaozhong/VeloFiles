@@ -2,6 +2,7 @@
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { computeBreadcrumbLayout } from "../src/components/AddressBar";
 import { folderTitleFromPath, formatBytes } from "../src/format";
 import {
   clearPinnedShellVerbs,
@@ -781,4 +782,46 @@ test("formatBytes matches Windows Explorer truncation and Home/Sidebar localize 
   await app.setLifecycle("background");
   await app.setLifecycle("active");
   await app.waitFor("50.1 GB 可用，共 399 GB");
+});
+
+test("AddressBar collapses overflowing ancestor breadcrumbs into a dropdown and caps overly long folder names", async () => {
+  const longA = "fasdfafdsafffffffffffffffffffffffffffffffffffffffffasdfasdfasdfasdfas";
+  const longB = "fasdffawefdsafe4faest_very_long_leaf_folder_name_example";
+  const layout = computeBreadcrumbLayout(
+    [
+      { label: "D:", path: "D:\\" },
+      { label: "3mf", path: "D:\\3mf" },
+      { label: longA, path: `D:\\3mf\\${longA}` },
+      { label: longB, path: `D:\\3mf\\${longA}\\${longB}` },
+    ],
+    460,
+  );
+  // Deepest segment is always visible, leading ancestors overflow into the dropdown, and each segment is width-capped
+  expect(layout.visible.length).toBeGreaterThanOrEqual(1);
+  expect(layout.visible[layout.visible.length - 1].segment.label).toBe(longB);
+  expect(layout.hidden.length).toBeGreaterThanOrEqual(1);
+  expect(layout.visible.every((v) => v.maxTextWidth <= 360)).toBe(true);
+
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `crumb-ovf-${Date.now()}`);
+  const mid = FileSystem.createDir(root, "parent_segment_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  const leaf = FileSystem.createDir(mid, "child_segment_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+  FileSystem.writeTextFile(`${leaf}\\hello.txt`, "ok");
+
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, leaf);
+    await app.waitFor("hello.txt");
+
+    // Overflow button appears for the deeply nested long path and navigates back to a collapsed ancestor
+    await app.waitFor("id:addressbar-overflow-btn");
+    await app.press("id:addressbar-overflow-btn");
+    await app.waitFor("label:.nsh");
+    await app.press("label:.nsh");
+    const rootName = folderTitleFromPath(root);
+    await app.waitFor(`label:${rootName}`);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
 });
