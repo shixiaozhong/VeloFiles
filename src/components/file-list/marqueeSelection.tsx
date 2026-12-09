@@ -45,6 +45,10 @@ export function markMarqueeEnded(pane: PaneId) {
   lastMarqueeEndByPane.set(paneKey(pane), Date.now());
 }
 
+export function clearMarqueeEnded(pane: PaneId) {
+  lastMarqueeEndByPane.delete(paneKey(pane));
+}
+
 export function wasMarqueeJustEnded(pane: PaneId): boolean {
   const ts = lastMarqueeEndByPane.get(paneKey(pane));
   if (ts === undefined) return false;
@@ -442,6 +446,7 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
     },
     cancel,
     onTouchStartCapture: (e: GestureResponderEvent) => {
+      clearMarqueeEnded(opts.pane());
       entryPressed = false;
       touchStartPageX = e.pageX;
       touchStartPageY = e.pageY;
