@@ -676,3 +676,41 @@ test("shows live non-blocking delete progress banner and supports cancelling mid
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("hands off to native OLE external drag when dragging a file outside the window bounds", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "drag-out-e2e-" + Date.now());
+  try {
+    FileSystem.createFile(root, "share-me.png");
+    let handedOffPaths: string[] = [];
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.startExternalFileDrag": async (paths: string[]) => {
+            handedOffPaths = paths;
+            return { effect: "copy", cancelled: false };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:share-me.png");
+
+    const srcBox = app.layout("label:share-me.png")!;
+    // Drag past the left edge of the window (starting from the row center) so OLE drag-out takes over cleanly
+    await app.dragAndHold("label:share-me.png", {
+      x: -(srcBox.x + srcBox.width / 2) - 40,
+      y: 0,
+    });
+    await app.waitUntil(() => handedOffPaths.length === 1);
+    expect(handedOffPaths[0].toLowerCase().endsWith("share-me.png")).toBe(true);
+    expect(app.shows("id:file-drag-ghost")).toBe(false);
+    await app.drop();
+    expect(app.shows("label:share-me.png")).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

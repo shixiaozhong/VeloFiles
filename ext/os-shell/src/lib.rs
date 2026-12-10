@@ -6,6 +6,7 @@
 mod cloud_wsl;
 mod context_menu;
 mod default_handler;
+mod drag_out;
 mod drives;
 mod fonts;
 mod icons;
@@ -24,6 +25,7 @@ use nsh_core::prelude::*;
 pub use cloud_wsl::{CloudDriveItem, WslDistroItem};
 pub use context_menu::ShellMenuResult;
 pub use default_handler::ShellIntegrationStatus;
+pub use drag_out::ExternalDragResult;
 pub use drives::DriveInfo;
 pub use icons::{SystemIconRequest, SystemIconResult};
 pub use quick_access::PinnedFolder;
@@ -232,6 +234,24 @@ impl OsShell {
     /// Opens the OS native "Open with…" application chooser dialog for `path`.
     pub fn open_with_dialog(path: String) -> Result<(), String> {
         open::open_with_dialog(&path)
+    }
+
+    /// Starts a native Windows OLE outbound drag-and-drop (`SHDoDragDrop`) for `paths` so files
+    /// and folders can be dragged from VeloFiles into browsers, WeChat/QQ, Desktop, Photoshop, etc.
+    pub async fn start_external_file_drag(paths: Vec<String>) -> ExternalDragResult {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || drag_out::start_external_file_drag(paths))
+                .await
+                .unwrap_or(ExternalDragResult {
+                    effect: "none".to_owned(),
+                    cancelled: true,
+                })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            drag_out::start_external_file_drag(paths)
+        }
     }
 
     /// Launches the system terminal rooted at `path` (or its parent folder if `path` is a file).

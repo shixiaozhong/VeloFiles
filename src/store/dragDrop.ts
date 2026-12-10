@@ -1,8 +1,9 @@
 // Internal drag-and-drop coordinator for moving/copying entries onto folders, tabs, sidebar, and dual panes.
 import type { Point, ViewRef } from "nsh";
-import { signal } from "nsh";
+import { signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
+import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
 import { t } from "../i18n";
 import {
@@ -12,11 +13,13 @@ import {
   pinFolderPaths,
   tagPathsWithColor,
 } from "./actions";
+import { invalidateFolderSizesForDir } from "./folderSizes";
 import { addPathsToShelf, SHELF_DROP_SENTINEL } from "./shelf";
 import { isTagColor } from "./tags";
 import { currentWindowId } from "./windows";
 import {
   activeTabId,
+  bumpRefreshTickAllWindows,
   canTabAcceptSplit,
   canTabMergeIntoDualPane,
   getTabsStore,
@@ -108,10 +111,26 @@ function targetsForWindow(winId: string): Map<string, RegisteredDropTarget> {
 }
 
 let activeFileDragWindowId: string | null = null;
+let fileDragWindowBounds: { width: number; height: number } | null = null;
+let externalDragInFlight = false;
+let recentExternalDrag: { paths: Set<string>; finishedAt: number | null } | null = null;
 let measuredTargets: MeasuredDropTarget[] = [];
 let measureGen = 0;
 let pendingMeasure: Promise<void> | null = null;
 let remeasureTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** True when `path` was just handed off to an outbound OS drag (used to ignore accidental self-drops). */
+export function isRecentExternalDragPath(path: string): boolean {
+  if (!recentExternalDrag) return false;
+  if (
+    recentExternalDrag.finishedAt !== null &&
+    Date.now() - recentExternalDrag.finishedAt > 500
+  ) {
+    recentExternalDrag = null;
+    return false;
+  }
+  return recentExternalDrag.paths.has(normalizePathKey(path));
+}
 
 function clearRemeasureTimer() {
   if (remeasureTimer !== null) {
@@ -325,6 +344,14 @@ export function startFileDrag(
   const fromSidebar = Boolean(options?.fromSidebarShortcut);
   clearRemeasureTimer();
   activeFileDragWindowId = winId;
+  const rawWinBounds = Window.get(winId)?.state()?.bounds;
+  const fallbackSize = windowSize();
+  fileDragWindowBounds =
+    rawWinBounds && rawWinBounds.size.width > 0 && rawWinBounds.size.height > 0
+      ? { width: rawWinBounds.size.width, height: rawWinBounds.size.height }
+      : fallbackSize.width > 0 && fallbackSize.height > 0
+        ? { width: fallbackSize.width, height: fallbackSize.height }
+        : null;
   const gen = ++measureGen;
   measuredTargets = [];
   _hoveredDropTarget.set(null);
@@ -344,9 +371,61 @@ export function startFileDrag(
   pendingMeasure = captureDropMeasurements(gen, winId);
 }
 
+function handoffToExternalFileDrag(paths: string[]) {
+  if (externalDragInFlight || paths.length === 0) return;
+  if (typeof OsShell.startExternalFileDrag !== "function") return;
+
+  externalDragInFlight = true;
+  recentExternalDrag = {
+    paths: new Set(paths.map(normalizePathKey)),
+    finishedAt: null,
+  };
+  cancelFileDrag();
+
+  void Promise.resolve(OsShell.startExternalFileDrag(paths))
+    .then((result) => {
+      if (result && !result.cancelled) {
+        const parents = new Set<string>();
+        for (const p of paths) {
+          const parent = FileSystem.parentDir(p);
+          if (parent) parents.add(parent);
+        }
+        for (const dir of parents) {
+          invalidateFolderSizesForDir(dir);
+        }
+        bumpRefreshTickAllWindows();
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      externalDragInFlight = false;
+      if (recentExternalDrag) {
+        recentExternalDrag.finishedAt = Date.now();
+      }
+    });
+}
+
 export function updateFileDrag(pageX: number, pageY: number, copyMode: boolean) {
   const cur = _activeFileDrag();
   if (!cur) return;
+
+  const outsideWindow =
+    fileDragWindowBounds !== null &&
+    (pageX < -4 ||
+      pageY < -4 ||
+      pageX > fileDragWindowBounds.width + 4 ||
+      pageY > fileDragWindowBounds.height + 4);
+
+  if (outsideWindow && !cur.fromSidebarShortcut && !externalDragInFlight) {
+    const localPaths = cur.paths.filter(
+      (p) => Boolean(p) && !isArchiveView(p) && !isNonDirectoryPath(p),
+    );
+    if (localPaths.length > 0 && typeof OsShell.startExternalFileDrag === "function") {
+      handoffToExternalFileDrag(localPaths);
+      return;
+    }
+  }
+
   const next: ActiveFileDrag = {
     ...cur,
     mode: copyMode ? "copy" : "move",
@@ -364,6 +443,7 @@ export function finishFileDrag() {
 
   clearRemeasureTimer();
   activeFileDragWindowId = null;
+  fileDragWindowBounds = null;
   _draggingFoldersWindowId.set(null);
   _dragFromSidebarWindowId.set(null);
   _activeFileDrag.set(null);
@@ -400,6 +480,7 @@ export function finishFileDrag() {
 export function cancelFileDrag() {
   clearRemeasureTimer();
   activeFileDragWindowId = null;
+  fileDragWindowBounds = null;
   measureGen += 1;
   pendingMeasure = null;
   measuredTargets = [];

@@ -34,6 +34,7 @@ import {
 } from "./actionsCore";
 import { historyRecord, pushUndo } from "./actionsHistory";
 import { extractSelectedArchiveItems } from "./actionsArchive";
+import { isRecentExternalDragPath } from "./dragDrop";
 
 const TRANSFER_POLL_MS = 40;
 
@@ -378,6 +379,15 @@ export function dropEntriesToFolder(
 /** Copies externally dragged local files (`onFileDrop` URIs) into `destDir`. */
 export function importDroppedFiles(uris: readonly string[], destDir: string) {
   if (!destDir || isNonDirectoryPath(destDir)) return;
-  const paths = fileUrlsToPaths(uris).filter((p) => !isSameOrAncestor(p, destDir));
+  const destKey = normalizeDirKey(destDir);
+  const paths = fileUrlsToPaths(uris).filter((p) => {
+    if (isSameOrAncestor(p, destDir)) return false;
+    // Ignore dropping an outbound VeloFiles OLE drag back onto its own source directory.
+    if (isRecentExternalDragPath(p)) {
+      const parent = FileSystem.parentDir(p) ?? "";
+      if (normalizeDirKey(parent) === destKey) return false;
+    }
+    return true;
+  });
   void transferEntries("copy", paths, destDir);
 }
