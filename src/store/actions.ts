@@ -86,45 +86,54 @@ export {
 } from "./actionsHistory";
 
 export {
-  calculateCurrentFolderSizes,
-  cleanupDiskTreeScans,
-  compressEntries,
-  compressToZip,
-  confirmDelete,
-  copyPathsToClipboard,
   copyToOtherPane,
   dropEntriesToFolder,
-  extractArchiveEntry,
-  extractCurrentArchiveAll,
-  extractSelectedArchiveItems,
   importDroppedFiles,
   moveToOtherPane,
-  openArchiveInExplorer,
-  openArchiveInnerEntry,
-  openCompressDialog,
+  pasteHere,
+  transferEntries,
+  type TransferBatchOutcome,
+} from "./actionsTransfer";
+
+export {
+  calculateCurrentFolderSizes,
+  cleanupDiskTreeScans,
+  copyPathsToClipboard,
   openDroppedFoldersInTabs,
   openEntry,
   openFileLocation,
   openFolderPathsInTabs,
   openInTerminal,
   openInVsCode,
-  parseRecycleFallbackError,
-  pasteHere,
   pinDroppedFolders,
   pinFolderPaths,
-  promptPermanentDeleteFallback,
   revealInFileExplorer,
   revealPathInExplorer,
   runAsAdministrator,
-  runPermanentDeleteJob,
-  runTrashJob,
   setAsDesktopWallpaper,
   tagDroppedUrisWithColor,
   tagPathsWithColor,
-  transferEntries,
-  unlockArchiveAndRefresh,
+} from "./actionsShell";
+
+export {
+  confirmDelete,
+  parseRecycleFallbackError,
+  promptPermanentDeleteFallback,
+  runPermanentDeleteJob,
+  runTrashJob,
   type DeleteJobOutcome,
   type RecycleFallbackReason,
-  type TransferBatchOutcome,
   type TrashJobOutcome,
-} from "./actionsTransfer";
+} from "./actionsDelete";
+
+export {
+  compressEntries,
+  compressToZip,
+  extractArchiveEntry,
+  extractCurrentArchiveAll,
+  extractSelectedArchiveItems,
+  openArchiveInExplorer,
+  openArchiveInnerEntry,
+  openCompressDialog,
+  unlockArchiveAndRefresh,
+} from "./actionsArchive";
