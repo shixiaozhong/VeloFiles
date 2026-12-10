@@ -217,6 +217,16 @@ export const navigate = (
 ) => currentTabsStore().navigate(nextPath, targetPane, options);
 export const navigateAndSelect = (parentDir: string, targetPath: string) =>
   currentTabsStore().navigateAndSelect(parentDir, targetPath);
+
+/** Selects `targetPaths` in the tab displaying `folderPath` inside `windowId` (used for SHOpenFolderAndSelectItems). */
+export function selectItemsInWindowFolder(
+  windowId: string,
+  folderPath: string,
+  targetPaths: string[],
+): boolean {
+  const store = _tabsStores.get(windowId) ?? currentTabsStore();
+  return store.selectItemsInFolder(folderPath, targetPaths);
+}
 export const goBack = (targetPane?: PaneId) => currentTabsStore().goBack(targetPane);
 export const goForward = (targetPane?: PaneId) => currentTabsStore().goForward(targetPane);
 export const goUp = (targetPane?: PaneId) => currentTabsStore().goUp(targetPane);

@@ -719,6 +719,44 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     schedulePersistTabSession();
   }
 
+  function selectItemsInFolder(folderPath: string, targetPaths: string[]) {
+    const clean = targetPaths.map((p) => p.trim()).filter(Boolean);
+    if (!folderPath.trim() || clean.length === 0) return false;
+    const list = _tabs();
+    const cur = activeTab();
+    const matchTab =
+      (pathsEqual(cur[cur.dualPane ? cur.activePane : "left"].path, folderPath)
+        ? cur
+        : list.find((t) => pathsEqual(t[t.dualPane ? t.activePane : "left"].path, folderPath))) ??
+      null;
+    if (!matchTab) return false;
+    const targetPane: PaneId = matchTab.dualPane ? matchTab.activePane : "left";
+    batch(() => {
+      _activeTabId.set(matchTab.id);
+      _tabs.update((tabsList) =>
+        tabsList.map((tab) =>
+          tab.id !== matchTab.id
+            ? tab
+            : {
+                ...tab,
+                activePane: tab.dualPane ? targetPane : "left",
+                [targetPane]: {
+                  ...tab[targetPane],
+                  selectedPaths: clean,
+                  selectionAnchor: clean[0],
+                  selectionFocus: clean[0],
+                },
+              },
+        ),
+      );
+      _selectionScrollSeq.update((n) => n + 1);
+      if (!isVirtualView(folderPath)) {
+        _focusPaneSeq.update((n) => n + 1);
+      }
+    });
+    return true;
+  }
+
   function goBack(targetPane?: PaneId) {
     const pane = targetPane ?? activePane();
     if (!paneCanGoBack(pane)) return;
@@ -1390,6 +1428,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     toggleDualPane,
     navigate,
     navigateAndSelect,
+    selectItemsInFolder,
     goBack,
     goForward,
     goUp,

@@ -30,6 +30,7 @@ mod imp {
     use windows::core::PCWSTR;
 
     const FOLDER_CMD_KEY: &str = r"Software\Classes\Folder\shell\open\command";
+    const FOLDER_EXPLORE_CMD_KEY: &str = r"Software\Classes\Folder\shell\explore\command";
     const DIRECTORY_CMD_KEY: &str = r"Software\Classes\Directory\shell\open\command";
     const WIN_E_CMD_KEY: &str =
         r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
@@ -210,12 +211,15 @@ mod imp {
             }
             let cmd = format!("\"{exe_path}\" \"%1\"");
             write_command_key(FOLDER_CMD_KEY, &cmd)?;
+            write_command_key(FOLDER_EXPLORE_CMD_KEY, &cmd)?;
             write_command_key(DIRECTORY_CMD_KEY, &cmd)?;
             notify_shell_assoc_changed();
             Ok(true)
         } else {
             delete_key_if_exists(FOLDER_CMD_KEY);
             delete_key_if_exists(r"Software\Classes\Folder\shell\open");
+            delete_key_if_exists(FOLDER_EXPLORE_CMD_KEY);
+            delete_key_if_exists(r"Software\Classes\Folder\shell\explore");
             delete_key_if_exists(r"Software\Classes\Folder\shell");
             delete_key_if_exists(r"Software\Classes\Folder");
 

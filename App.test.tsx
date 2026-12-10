@@ -510,4 +510,21 @@ test("parses Explorer /select CLI arguments and selects target file on cold star
   // Wait for cold-start inspection to select `nsh.json` inside the repo directory
   await app.waitUntil(() => app.accessibility("label:nsh.json")?.selected === true);
   expect(app.accessibility("label:nsh.json")?.selected).toBe(true);
+
+  // Also verify Windows `SHOpenFolderAndSelectItems` flow: shell launches folder path only,
+  // and `OsShell.captureShellSelection` delivers the exact child file to select.
+  const shellRevealApp = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.launchArgs": [repoDir],
+        "OsShell.captureShellSelection": [targetFile],
+      },
+    },
+  });
+  await shellRevealApp.waitFor("nsh.json");
+  await shellRevealApp.waitUntil(
+    () => shellRevealApp.accessibility("label:nsh.json")?.selected === true,
+  );
+  expect(shellRevealApp.accessibility("label:nsh.json")?.selected).toBe(true);
 });

@@ -87,6 +87,7 @@ import {
   floatingLauncher,
   flushTabSession,
   focusExplorerWindow,
+  focusedWindowId,
   goBack,
   goForward,
   goUp,
@@ -138,6 +139,7 @@ import {
   searchQuery,
   selectAll,
   selectEdge,
+  selectItemsInWindowFolder,
   setDetailsWidth,
   setEditingPath,
   setFocusedWindowId,
@@ -804,23 +806,41 @@ function Root() {
     });
   });
 
+  const startShellSelectionCapture = (target: LaunchTarget): Promise<string[]> | null => {
+    if (target.select || typeof OsShell.captureShellSelection !== "function") {
+      return null;
+    }
+    return Promise.resolve(OsShell.captureShellSelection(target.path)).catch(() => []);
+  };
+
   const applyLaunchTargetInActiveWindow = (
     target: LaunchTarget,
     reuseCurrentTab = false,
   ) => {
+    const capturePromise = startShellSelectionCapture(target);
     void FileSystem.inspectProperties(target.path)
       .then((info) => {
         showActiveWindow();
+        const winId = focusedWindowId();
         if ((target.select || !info.isDir) && info.parentPath) {
           if (reuseCurrentTab) {
             navigateAndSelect(info.parentPath, info.path);
           } else {
             openNewTab(info.parentPath, info.path);
           }
-        } else if (reuseCurrentTab) {
-          navigate(info.path);
         } else {
-          openNewTab(info.path);
+          if (reuseCurrentTab) {
+            navigate(info.path);
+          } else {
+            openNewTab(info.path);
+          }
+          if (capturePromise) {
+            void capturePromise.then((items) => {
+              if (items.length > 0) {
+                selectItemsInWindowFolder(winId, info.path, items);
+              }
+            });
+          }
         }
       })
       .catch((err) => {
@@ -839,12 +859,20 @@ function Root() {
       applyLaunchTargetInActiveWindow(target, false);
     },
     openTargetInNewWindow: (target) => {
+      const capturePromise = startShellSelectionCapture(target);
       void FileSystem.inspectProperties(target.path)
         .then((info) => {
           if ((target.select || !info.isDir) && info.parentPath) {
             openExplorerWindow({ initialPath: info.parentPath, selectPath: info.path });
           } else {
-            openExplorerWindow({ initialPath: info.path });
+            const winId = openExplorerWindow({ initialPath: info.path });
+            if (capturePromise) {
+              void capturePromise.then((items) => {
+                if (items.length > 0) {
+                  selectItemsInWindowFolder(winId, info.path, items);
+                }
+              });
+            }
           }
         })
         .catch((err) => {

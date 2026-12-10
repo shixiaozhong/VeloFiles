@@ -11,6 +11,7 @@ mod fonts;
 mod icons;
 mod logging;
 mod open;
+mod open_in_folder;
 mod os_info;
 mod packaged_verbs;
 mod quick_access;
@@ -361,6 +362,22 @@ impl OsShell {
     /// Returns command-line arguments passed on cold start (excluding argv[0]) for packaged builds.
     pub fn launch_args() -> Vec<String> {
         default_handler::launch_args()
+    }
+
+    /// Briefly registers an invisible Windows `IShellWindows` stand-in for `folder` so an external
+    /// `SHOpenFolderAndSelectItems` ("Show in folder") caller delivers the target file paths.
+    pub async fn capture_shell_selection(folder: String) -> Vec<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || open_in_folder::capture_shell_selection(folder))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = folder;
+            Vec::new()
+        }
     }
 
     /// Registers or unregisters VeloFiles in HKCU as the per-user default folder handler (zero UAC).

@@ -313,6 +313,15 @@ pub fn reveal_in_file_explorer(path: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         let norm = path.replace('/', "\\");
+        // When VeloFiles is registered as the per-user default folder handler, calling
+        // SHOpenFolderAndSelectItems would loop back into VeloFiles instead of Windows Explorer.
+        if crate::default_handler::status().default_folder_handler {
+            Command::new("explorer.exe")
+                .arg(format!("/select,{norm}"))
+                .spawn()
+                .map_err(|e| format!("Could not reveal “{path}” in File Explorer: {e}"))?;
+            return Ok(());
+        }
         let sta_ok = crate::sta::call(std::time::Duration::from_secs(3), move |_owner| {
             use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
             use windows::core::PCWSTR;
