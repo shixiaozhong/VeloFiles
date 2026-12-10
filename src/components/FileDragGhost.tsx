@@ -73,31 +73,43 @@ export function FileDragGhost() {
 
       <If when={activeTabDrag()}>
         {(drag) => {
-          const actionBadge = () => {
-            const target = hoveredTabDropTarget();
-            if (!target) return null;
-            if (target.kind === "tab") return t("dragGhost.splitWith", { label: target.label });
-            return target.label;
+          const target = () => hoveredTabDropTarget();
+          const showGhost = () => {
+            const t = target();
+            if (!t) return drag().y > 58;
+            return t.kind !== "reorder";
           };
-          const isDetaching = () => hoveredTabDropTarget()?.kind === "detach-window";
+          const actionBadge = () => {
+            const t = target();
+            if (!t || t.kind === "reorder") return null;
+            return t.label || null;
+          };
+          const tabGhostIcon = () => {
+            const kind = target()?.kind;
+            if (kind === "other-window") return "app-window";
+            if (kind === "detach-window") return "external-link";
+            return "columns-2";
+          };
 
           return (
-            <Overlay
-              anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-              placement="bottom"
-              align="start"
-            >
-              <View
-                testID="tab-drag-ghost"
-                class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+            <If when={showGhost()}>
+              <Overlay
+                anchor={{ x: drag().x + 14, y: drag().y + 14 }}
+                placement="bottom"
+                align="start"
               >
-                <Icon name={isDetaching() ? "external-link" : "columns-2"} size={14} tone="primary" />
-                <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
-                <If when={actionBadge()}>
-                  {(badge) => <Badge label={badge()} />}
-                </If>
-              </View>
-            </Overlay>
+                <View
+                  testID="tab-drag-ghost"
+                  class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+                >
+                  <Icon name={tabGhostIcon()} size={14} tone="primary" />
+                  <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
+                  <If when={actionBadge()}>
+                    {(badge) => <Badge label={badge()} />}
+                  </If>
+                </View>
+              </Overlay>
+            </If>
           );
         }}
       </If>

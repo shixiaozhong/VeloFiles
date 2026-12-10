@@ -152,6 +152,10 @@
     "scrollTabsLeft": "向左滚动标签页",
     "scrollTabsRight": "向右滚动标签页",
     "closeTab": "关闭标签页",
+    "closeOtherTabs": "关闭其他标签页",
+    "closeTabsToLeft": "关闭左侧标签页",
+    "closeTabsToRight": "关闭右侧标签页",
+    "closeAllTabs": "关闭所有未固定标签页",
     "closeNamedTab": "关闭“%{title}”标签页",
     "pinTab": "固定标签页",
     "unpinTab": "取消固定标签页",
@@ -162,6 +166,7 @@
     "splitIntoCurrent": "合并到当前标签页双栏",
     "splitIntoSeparate": "拆分为独立标签页",
     "dropDetachTab": "释放以拆分为新标签页",
+    "dropMoveToWindow": "释放以移入此窗口",
     "dropNewTab": "拖放至此新建标签页",
     "diskTreePrefix": "磁盘分析 · %{name}"
   },
@@ -531,6 +536,7 @@
     "splitRight": "分屏到右侧",
     "detachToNewTab": "拆分为新标签页",
     "detachToNewWindow": "拖出到新窗口",
+    "moveToWindow": "移入此窗口",
     "swapPanes": "交换窗格"
   },
   "trash": {

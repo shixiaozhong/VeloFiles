@@ -14,7 +14,13 @@ import {
   upsertActiveTransfer,
   type ActiveTransferProgress,
 } from "./actionsCore";
-import { openExplorerWindow, removeExplorerWindow } from "./windows";
+import { openExplorerWindow, openWindows, removeExplorerWindow } from "./windows";
+import {
+  createTabsStore,
+  moveTabToWindow,
+  registerTabsStore,
+  unregisterTabsStore,
+} from "./tabs";
 
 function sampleEntry(name: string): FileEntry {
   return {
@@ -144,5 +150,90 @@ test("isolates per-window notices, conflict prompts, and concurrent transfer que
     removeExplorerWindow(winB);
     unregisterWindowActionUi("main", uiA);
     unregisterWindowActionUi(winB, uiB);
+  }
+});
+
+test("supports batch tab close operations (respecting pinned tabs) and cross-window tab merging", () => {
+  const winB = openExplorerWindow({ initialPath: "C:\\WinB" });
+  const storeA = createTabsStore({
+    windowId: "main",
+    initialPath: "C:\\Tab1",
+    isPrimary: true,
+    skipSessionRestore: true,
+  });
+  const storeB = createTabsStore({
+    windowId: winB,
+    initialPath: "C:\\WinB",
+    skipSessionRestore: true,
+  });
+  registerTabsStore("main", storeA);
+  registerTabsStore(winB, storeB);
+
+  try {
+    storeA.openNewTab("C:\\Tab2");
+    storeA.openNewTab("C:\\Tab3");
+    storeA.openNewTab("C:\\Tab4");
+    storeA.openNewTab("C:\\Tab5");
+    const [t1, t2, t3, t4, t5] = storeA.tabs();
+
+    // Pin Tab1 so batch close operations never close it
+    storeA.togglePinTab(t1.id);
+
+    // Reorder Tab5 before Tab2, then move it back to the end
+    storeA.reorderTab(t5.id, 1);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual([
+      "C:\\Tab1",
+      "C:\\Tab5",
+      "C:\\Tab2",
+      "C:\\Tab3",
+      "C:\\Tab4",
+    ]);
+    storeA.reorderTab(t5.id, 5);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual([
+      "C:\\Tab1",
+      "C:\\Tab2",
+      "C:\\Tab3",
+      "C:\\Tab4",
+      "C:\\Tab5",
+    ]);
+
+    // Close tabs to the right of Tab3 -> removes Tab4 & Tab5
+    storeA.closeTabsToRight(t3.id);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual(["C:\\Tab1", "C:\\Tab2", "C:\\Tab3"]);
+    expect(storeA.canReopenClosedTab()).toBe(true);
+
+    // Reopen restores Tab5
+    storeA.reopenClosedTab();
+    expect(storeA.tabs().some((t) => t.left.path === "C:\\Tab5")).toBe(true);
+
+    // Close tabs to the left of Tab3 -> skips pinned Tab1, removes Tab2
+    storeA.closeTabsToLeft(t3.id);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual(["C:\\Tab1", "C:\\Tab3", "C:\\Tab5"]);
+
+    // Close other tabs around Tab3 -> keeps pinned Tab1 and Tab3, closes Tab5
+    storeA.closeOtherTabs(t3.id);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual(["C:\\Tab1", "C:\\Tab3"]);
+
+    // Move Tab3 from main window into winB
+    expect(moveTabToWindow(t3.id, "main", winB)).toBe(true);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual(["C:\\Tab1"]);
+    expect(storeB.tabs().map((t) => t.left.path)).toEqual(["C:\\WinB", "C:\\Tab3"]);
+
+    // Close all unpinned tabs in winB -> resets to a single fresh default tab
+    storeB.closeAllTabs();
+    expect(storeB.tabs().length).toBe(1);
+
+    // Moving the sole remaining tab from winB back into main closes winB automatically
+    const soleTabId = storeB.tabs()[0].id;
+    expect(moveTabToWindow(soleTabId, winB, "main")).toBe(true);
+    expect(storeA.tabs().length).toBe(2);
+    expect(openWindows().some((w) => w.id === winB)).toBe(false);
+    // Keep unused references satisfied
+    expect(t2.id).not.toBe(t4.id);
+    expect(t5.id).not.toBe(t1.id);
+  } finally {
+    removeExplorerWindow(winB);
+    unregisterTabsStore("main", storeA);
+    unregisterTabsStore(winB, storeB);
   }
 });

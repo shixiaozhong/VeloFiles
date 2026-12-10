@@ -987,27 +987,90 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     schedulePersistTabSession();
   }
 
-  /** Removes `id` from this window (only when 2+ tabs exist) and returns a detached copy for a new window. */
-  function detachTab(id: string): ExplorerTab | null {
+  function closeTabsByPredicate(
+    shouldClose: (tab: ExplorerTab, idx: number) => boolean,
+    preferredActiveId?: string,
+  ) {
     const list = _tabs();
-    if (list.length <= 1) return null;
+    const closedEntries: ClosedTabEntry[] = [];
+    const remaining: ExplorerTab[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const tab = list[i];
+      if (shouldClose(tab, i)) {
+        if (tab.dualPane || !isSettingsView(tab.left.path)) {
+          closedEntries.push({ ...snapshotTab(tab), index: i });
+        }
+      } else {
+        remaining.push(tab);
+      }
+    }
+    if (closedEntries.length === 0 && remaining.length === list.length) return;
+    const nextList = remaining.length > 0 ? remaining : [makeTab(resolveDefaultOpenPath())];
+    const curActive = _activeTabId();
+    const nextActiveId = nextList.some((t) => t.id === curActive)
+      ? curActive
+      : preferredActiveId && nextList.some((t) => t.id === preferredActiveId)
+        ? preferredActiveId
+        : nextList[0].id;
+    batch(() => {
+      if (closedEntries.length > 0) {
+        _closedTabs.update((stack) => [...stack, ...closedEntries].slice(-MAX_CLOSED_TABS));
+      }
+      _tabs.set(nextList);
+      _activeTabId.set(nextActiveId);
+      _editingPath.set(false);
+    });
+    pruneDiskTreeSessions(nextList);
+    schedulePersistTabSession();
+  }
+
+  function closeOtherTabs(id: string) {
+    if (!_tabs().some((t) => t.id === id)) return;
+    closeTabsByPredicate((t) => t.id !== id && !t.pinned, id);
+  }
+
+  function closeTabsToRight(id: string) {
+    const idx = _tabs().findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    closeTabsByPredicate((t, i) => i > idx && !t.pinned, id);
+  }
+
+  function closeTabsToLeft(id: string) {
+    const idx = _tabs().findIndex((t) => t.id === id);
+    if (idx <= 0) return;
+    closeTabsByPredicate((t, i) => i < idx && !t.pinned, id);
+  }
+
+  function closeAllTabs() {
+    closeTabsByPredicate((t) => !t.pinned);
+  }
+
+  /** Removes `id` from this window and returns a detached copy for another/new window. */
+  function detachTab(
+    id: string,
+    options?: { allowLast?: boolean; preservePinned?: boolean },
+  ): ExplorerTab | null {
+    const list = _tabs();
+    if (!options?.allowLast && list.length <= 1) return null;
     const idx = list.findIndex((t) => t.id === id);
     if (idx === -1) return null;
     const target = list[idx];
     const nextList = list.filter((t) => t.id !== id);
-    batch(() => {
-      _tabs.set(nextList);
-      if (_activeTabId() === id) {
-        const fallback = nextList[Math.min(idx, nextList.length - 1)];
-        _activeTabId.set(fallback.id);
-      }
-    });
-    pruneDiskTreeSessions(nextList);
-    schedulePersistTabSession();
+    if (nextList.length > 0) {
+      batch(() => {
+        _tabs.set(nextList);
+        if (_activeTabId() === id) {
+          const fallback = nextList[Math.min(idx, nextList.length - 1)];
+          _activeTabId.set(fallback.id);
+        }
+      });
+      pruneDiskTreeSessions(nextList);
+      schedulePersistTabSession();
+    }
     return {
       ...target,
       id: nextTabId(),
-      pinned: false,
+      pinned: options?.preservePinned ? target.pinned : false,
       left: {
         ...target.left,
         history: [...target.left.history],
@@ -1023,6 +1086,46 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
         selectionFocus: null,
       },
     };
+  }
+
+  /** Adopts a detached tab from another Explorer window into this window and activates it. */
+  function adoptTab(tab: ExplorerTab, insertIndex?: number): string {
+    const adopted: ExplorerTab = {
+      ...tab,
+      id: nextTabId(),
+      left: {
+        ...tab.left,
+        history: [...tab.left.history],
+        selectedPaths: [],
+        selectionAnchor: null,
+        selectionFocus: null,
+      },
+      right: {
+        ...tab.right,
+        history: [...tab.right.history],
+        selectedPaths: [],
+        selectionAnchor: null,
+        selectionFocus: null,
+      },
+    };
+    const currentList = _tabs();
+    const pos =
+      insertIndex === undefined
+        ? currentList.length
+        : Math.max(0, Math.min(insertIndex, currentList.length));
+    const nextList = [
+      ...currentList.slice(0, pos),
+      adopted,
+      ...currentList.slice(pos),
+    ];
+    batch(() => {
+      _tabs.set(nextList);
+      _activeTabId.set(adopted.id);
+      _editingPath.set(false);
+      _keyboardZone.set("files");
+    });
+    schedulePersistTabSession();
+    return adopted.id;
   }
 
   function reopenClosedTab() {
@@ -1072,6 +1175,21 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
 
   function togglePinTab(id: string) {
     _tabs.update((list) => list.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)));
+    schedulePersistTabSession();
+  }
+
+  /** Moves tab `id` to insertion slot `insertIndex` (0..tabs.length) within this window. */
+  function reorderTab(id: string, insertIndex: number) {
+    const list = _tabs();
+    const fromIdx = list.findIndex((t) => t.id === id);
+    if (fromIdx === -1) return;
+    const clampedSlot = Math.max(0, Math.min(list.length, insertIndex));
+    const destIdx = clampedSlot > fromIdx ? clampedSlot - 1 : clampedSlot;
+    if (destIdx === fromIdx) return;
+    const next = [...list];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(destIdx, 0, moved);
+    _tabs.set(next);
     schedulePersistTabSession();
   }
 
@@ -1455,10 +1573,16 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     closeDiskTree,
     closeOwnDiskTreeTabs,
     closeTab,
+    closeOtherTabs,
+    closeTabsToLeft,
+    closeTabsToRight,
+    closeAllTabs,
     detachTab,
+    adoptTab,
     reopenClosedTab,
     selectTab,
     togglePinTab,
+    reorderTab,
     duplicateTab,
     setSearchQuery,
     setSearchScope,

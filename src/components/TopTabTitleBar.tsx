@@ -10,11 +10,16 @@ import {
   canReopenClosedTab,
   canTabAcceptSplit,
   canTabMergeIntoDualPane,
+  closeAllTabs,
+  closeOtherTabs,
   closeTab,
+  closeTabsToLeft,
+  closeTabsToRight,
   duplicateTab,
   finishTabDrag,
   HOME_VIEW_PATH,
   isArchiveView,
+  isCrossWindowTabDropHovered,
   isDiskTreeView,
   isDraggingFolders,
   isDropTargetHovered,
@@ -30,6 +35,7 @@ import {
   moveTabToNewWindow,
   openDroppedFoldersInTabs,
   openNewTab,
+  openWindowCount,
   registerDropTarget,
   registerTabBarDropRef,
   registerTabElement,
@@ -39,6 +45,7 @@ import {
   splitPaneToNewTab,
   startTabDrag,
   TAB_BAR_DROP_SENTINEL,
+  tabReorderIndicator,
   tabs,
   tabTitle,
   togglePinTab,
@@ -80,7 +87,12 @@ export function TopTabTitleBar() {
   const tabBarFolderDropHovered = () =>
     isDropTargetHovered(TAB_BAR_DROP_ID) || extDropTabBar();
   const hasDropIndicator = () =>
-    Boolean(activePaneDrag() || draggingFolders() || extDropTabBar());
+    Boolean(
+      activePaneDrag() ||
+        draggingFolders() ||
+        extDropTabBar() ||
+        isCrossWindowTabDropHovered(),
+    );
 
   const tabLayout = computed(() => {
     const count = tabs().length;
@@ -219,7 +231,9 @@ export function TopTabTitleBar() {
             void openDroppedFoldersInTabs(e.uris);
           }}
           class={`flex-1 min-w-0 flex-row items-end gap-1 rounded-t-lg ${
-            isTabBarDetachHovered() || tabBarFolderDropHovered() ? "bg-primary/10" : ""
+            isTabBarDetachHovered() || tabBarFolderDropHovered() || isCrossWindowTabDropHovered()
+              ? "bg-primary/10"
+              : ""
           }`}
         >
           <If when={tabLayout().overflows}>
@@ -273,8 +287,24 @@ export function TopTabTitleBar() {
                 });
                 const dropHovered = () =>
                   isDropTargetHovered(dropId) || isTabSplitDropHovered(tab().id);
+                const reorderSide = () => tabReorderIndicator(tab().id);
                 const draggingTab = () => isTabBeingDragged(tab().id);
-                const canDragTab = () => tabs().length > 1;
+                const canDragTab = () => tabs().length > 1 || openWindowCount() > 1;
+                const canCloseOthers = () =>
+                  tabs().some((other) => other.id !== tab().id && !other.pinned);
+                const canCloseLeft = () => {
+                  const list = tabs();
+                  const idx = list.findIndex((item) => item.id === tab().id);
+                  return idx > 0 && list.slice(0, idx).some((item) => !item.pinned);
+                };
+                const canCloseRight = () => {
+                  const list = tabs();
+                  const idx = list.findIndex((item) => item.id === tab().id);
+                  return idx >= 0 && list.slice(idx + 1).some((item) => !item.pinned);
+                };
+                const canCloseAll = () =>
+                  tabs().some((item) => !item.pinned) &&
+                  (tabs().length > 1 || !isHomeView(activePath()));
                 const canSplitIntoCurrent = () =>
                   !isActive() &&
                   canTabMergeIntoDualPane(tab()) &&
@@ -286,15 +316,31 @@ export function TopTabTitleBar() {
                       canDragTab() && Math.hypot(g.dx, g.dy) > 8
                     }
                     onResponderGrant={(e) => {
-                      startTabDrag(tab().id, title(), e.pageX, e.pageY);
+                      startTabDrag(tab().id, title(), e.pageX, e.pageY, Boolean(e.modifiers.shift));
                       return true;
                     }}
-                    onResponderMove={(e) => updateTabDrag(e.pageX, e.pageY)}
+                    onResponderMove={(e) =>
+                      updateTabDrag(e.pageX, e.pageY, Boolean(e.modifiers.shift))
+                    }
                     onResponderRelease={finishTabDrag}
                     onResponderTerminate={cancelTabDrag}
                     onResponderTerminationRequest={() => false}
-                    class={`shrink-0 ${draggingTab() ? "opacity-45" : ""}`}
+                    class={`relative shrink-0 ${draggingTab() ? "opacity-45" : ""}`}
                   >
+                    <If when={reorderSide() === "left"}>
+                      <View
+                        testID="tab-reorder-indicator-left"
+                        style={{ pointerEvents: "none" }}
+                        class="absolute left-0 top-1 bottom-1 z-20 w-[3px] rounded-full bg-primary"
+                      />
+                    </If>
+                    <If when={reorderSide() === "right"}>
+                      <View
+                        testID="tab-reorder-indicator-right"
+                        style={{ pointerEvents: "none" }}
+                        class="absolute right-0 top-1 bottom-1 z-20 w-[3px] rounded-full bg-primary"
+                      />
+                    </If>
                     <ContextMenu
                       trigger={
                         <View
@@ -434,6 +480,26 @@ export function TopTabTitleBar() {
                         disabled={!canClose()}
                         onSelect={() => closeTab(tab().id)}
                       />
+                      <MenuItem
+                        label={t("tabs.closeOtherTabs")}
+                        disabled={!canCloseOthers()}
+                        onSelect={() => closeOtherTabs(tab().id)}
+                      />
+                      <MenuItem
+                        label={t("tabs.closeTabsToLeft")}
+                        disabled={!canCloseLeft()}
+                        onSelect={() => closeTabsToLeft(tab().id)}
+                      />
+                      <MenuItem
+                        label={t("tabs.closeTabsToRight")}
+                        disabled={!canCloseRight()}
+                        onSelect={() => closeTabsToRight(tab().id)}
+                      />
+                      <MenuItem
+                        label={t("tabs.closeAllTabs")}
+                        disabled={!canCloseAll()}
+                        onSelect={() => closeAllTabs()}
+                      />
                     </ContextMenu>
                   </View>
                 );
@@ -458,20 +524,34 @@ export function TopTabTitleBar() {
 
           <If when={hasDropIndicator()}>
             <View
-              testID={activePaneDrag() ? "tabbar-detach-indicator" : "tabbar-drop-folder-indicator"}
+              testID={
+                isCrossWindowTabDropHovered()
+                  ? "tabbar-cross-window-drop-indicator"
+                  : activePaneDrag()
+                    ? "tabbar-detach-indicator"
+                    : "tabbar-drop-folder-indicator"
+              }
               class={`h-8 min-w-28 shrink-0 flex-row items-center justify-center gap-1.5 rounded-t-lg border-x border-t border-dashed px-2.5 ${
-                isTabBarDetachHovered() || tabBarFolderDropHovered()
+                isTabBarDetachHovered() ||
+                tabBarFolderDropHovered() ||
+                isCrossWindowTabDropHovered()
                   ? "border-primary bg-primary/15"
                   : "border-primary/45 bg-primary/5"
               }`}
             >
-              <Icon name="plus" size={12} tone="primary" />
+              <Icon
+                name={isCrossWindowTabDropHovered() ? "app-window" : "plus"}
+                size={12}
+                tone="primary"
+              />
               <Text class="text-xs font-medium text-primary">
-                {activePaneDrag()
-                  ? isTabBarDetachHovered()
-                    ? t("tabs.dropDetachTab")
-                    : t("tabs.dropNewTab")
-                  : t("tabs.dropNewTab")}
+                {isCrossWindowTabDropHovered()
+                  ? t("tabs.dropMoveToWindow")
+                  : activePaneDrag()
+                    ? isTabBarDetachHovered()
+                      ? t("tabs.dropDetachTab")
+                      : t("tabs.dropNewTab")
+                    : t("tabs.dropNewTab")}
               </Text>
             </View>
           </If>

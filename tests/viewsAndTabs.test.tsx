@@ -395,15 +395,45 @@ test("drags a top tab onto another tab or workspace half to split into Dual Pane
     await app.press("role:tab[tab-alpha]");
     await app.waitFor("label:alpha-item.txt");
 
-    // 1. Drag Tab 2 (tab-beta) directly onto Tab 1 (tab-alpha) -> merges into Dual Pane
+    // 1. Drag Tab 2 (tab-beta) horizontally left onto the left half of Tab 1 (tab-alpha) -> reorders tabs
     const tabA = app.layout("role:tab[tab-alpha]")!;
     const tabB = app.layout("role:tab[tab-beta]")!;
     expect(tabA).not.toBeNull();
     expect(tabB).not.toBeNull();
+    expect(tabA.x).toBeLessThan(tabB.x);
     await app.drag("role:tab[tab-beta]", {
-      x: tabA.x + tabA.width / 2 - (tabB.x + tabB.width / 2),
+      x: tabA.x + 12 - (tabB.x + tabB.width / 2),
       y: tabA.y + tabA.height / 2 - (tabB.y + tabB.height / 2),
     });
+
+    await app.waitUntil(() => {
+      const a = app.layout("role:tab[tab-alpha]");
+      const b = app.layout("role:tab[tab-beta]");
+      return Boolean(a && b && b.x < a.x);
+    });
+
+    // Drag tab-beta back to the right edge of tab-alpha -> restores original order
+    const tabA2 = app.layout("role:tab[tab-alpha]")!;
+    const tabBReordered = app.layout("role:tab[tab-beta]")!;
+    await app.drag("role:tab[tab-beta]", {
+      x: tabA2.x + tabA2.width - 8 - (tabBReordered.x + tabBReordered.width / 2),
+      y: tabA2.y + tabA2.height / 2 - (tabBReordered.y + tabBReordered.height / 2),
+    });
+    await app.waitUntil(() => {
+      const a = app.layout("role:tab[tab-alpha]");
+      const b = app.layout("role:tab[tab-beta]");
+      return Boolean(a && b && a.x < b.x);
+    });
+
+    // 1b. Drag Tab 2 (tab-beta) onto center of Tab 1 (tab-alpha) and dwell ~400ms -> merges into Dual Pane
+    const tabA3 = app.layout("role:tab[tab-alpha]")!;
+    const tabB3 = app.layout("role:tab[tab-beta]")!;
+    await app.dragAndHold("role:tab[tab-beta]", {
+      x: tabA3.x + tabA3.width / 2 - (tabB3.x + tabB3.width / 2),
+      y: tabA3.y + tabA3.height / 2 - (tabB3.y + tabB3.height / 2),
+    });
+    await app.waitFor("Split with tab-alpha");
+    await app.drop();
 
     await app.waitFor("id:pane-right-header");
     await app.waitFor("role:tab[tab-alpha | tab-beta]");
@@ -930,6 +960,71 @@ test("marquee drag-selection selects multiple items in Details and Grid views an
     await app.drop();
     await app.waitFor("id:pane-left-marquee", { state: "gone" });
     expect(app.shows("3 selected")).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("tab context menu supports Pin, Duplicate, Close left/right/other/all unpinned tabs, and Ctrl+Shift+T reopen", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `tab-ops-${Date.now()}`);
+  const d1 = FileSystem.createDir(root, "TabAlpha");
+  const d2 = FileSystem.createDir(root, "TabBeta");
+  const d3 = FileSystem.createDir(root, "TabGamma");
+  const d4 = FileSystem.createDir(root, "TabDelta");
+
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+
+    await enterFolder(app, d1);
+    await app.waitFor("label:TabAlpha");
+
+    await app.keyboard.press("mod+t");
+    await enterFolder(app, d2);
+    await app.waitFor("label:TabBeta");
+
+    await app.keyboard.press("mod+t");
+    await enterFolder(app, d3);
+    await app.waitFor("label:TabGamma");
+
+    await app.keyboard.press("mod+t");
+    await enterFolder(app, d4);
+    await app.waitFor("label:TabDelta");
+
+    // Pin TabAlpha so batch close protects it
+    await app.rightClick("label:TabAlpha");
+    await app.press("label:Pin tab");
+    await app.waitFor("label:Unpin TabAlpha tab");
+
+    // Close tabs to the right of TabGamma -> closes TabDelta
+    await app.rightClick("label:TabGamma");
+    await app.press("label:Close tabs to the right");
+    await app.waitFor("label:TabDelta", { state: "gone" });
+    expect(app.shows("label:TabAlpha")).toBe(true);
+    expect(app.shows("label:TabBeta")).toBe(true);
+    expect(app.shows("label:TabGamma")).toBe(true);
+
+    // Close tabs to the left of TabGamma -> closes TabBeta, keeps pinned TabAlpha
+    await app.rightClick("label:TabGamma");
+    await app.press("label:Close tabs to the left");
+    await app.waitFor("label:TabBeta", { state: "gone" });
+    expect(app.shows("label:TabAlpha")).toBe(true);
+    expect(app.shows("label:TabGamma")).toBe(true);
+
+    // Duplicate TabGamma, then Close all unpinned tabs -> keeps pinned TabAlpha
+    await app.rightClick("label:TabGamma");
+    await app.press("label:Duplicate tab");
+    await app.waitUntil(() => app.texts().filter((txt) => txt === "TabGamma").length >= 2);
+
+    await app.rightClick("label:TabAlpha");
+    await app.press("label:Close all unpinned tabs");
+    await app.waitFor("label:TabGamma", { state: "gone" });
+    expect(app.shows("label:TabAlpha")).toBe(true);
+
+    // Ctrl+Shift+T restores the most recently closed tab
+    await app.keyboard.press("mod+shift+t");
+    await app.waitFor("label:TabGamma");
   } finally {
     FileSystem.deleteEntries([root]);
   }

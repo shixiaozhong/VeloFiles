@@ -152,6 +152,10 @@
     "scrollTabsLeft": "Scroll tabs left",
     "scrollTabsRight": "Scroll tabs right",
     "closeTab": "Close tab",
+    "closeOtherTabs": "Close other tabs",
+    "closeTabsToLeft": "Close tabs to the left",
+    "closeTabsToRight": "Close tabs to the right",
+    "closeAllTabs": "Close all unpinned tabs",
     "closeNamedTab": "Close %{title} tab",
     "pinTab": "Pin tab",
     "unpinTab": "Unpin tab",
@@ -162,6 +166,7 @@
     "splitIntoCurrent": "Split into current tab",
     "splitIntoSeparate": "Split into separate tabs",
     "dropDetachTab": "Drop to detach tab",
+    "dropMoveToWindow": "Drop to move into this window",
     "dropNewTab": "Drop here for new tab",
     "diskTreePrefix": "DiskTree · %{name}"
   },
@@ -531,6 +536,7 @@
     "splitRight": "Split right",
     "detachToNewTab": "Detach to new tab",
     "detachToNewWindow": "Open in new window",
+    "moveToWindow": "Move to window",
     "swapPanes": "Swap panes"
   },
   "trash": {

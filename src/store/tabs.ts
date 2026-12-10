@@ -15,7 +15,12 @@ import {
   type PaneSearchScope,
   type PaneState,
 } from "./tabsHelpers";
-import { currentWindowId, openExplorerWindow } from "./windows";
+import {
+  currentWindowId,
+  focusExplorerWindow,
+  openExplorerWindow,
+  removeExplorerWindow,
+} from "./windows";
 
 export * from "./tabsHelpers";
 export { createTabsStore, type CreateTabsStoreOptions, type TabsStore } from "./tabsFactory";
@@ -255,6 +260,10 @@ export function closeAllDiskTreeTabs() {
 }
 
 export const closeTab = (id: string) => currentTabsStore().closeTab(id);
+export const closeOtherTabs = (id: string) => currentTabsStore().closeOtherTabs(id);
+export const closeTabsToLeft = (id: string) => currentTabsStore().closeTabsToLeft(id);
+export const closeTabsToRight = (id: string) => currentTabsStore().closeTabsToRight(id);
+export const closeAllTabs = () => currentTabsStore().closeAllTabs();
 
 /** Detaches `id` from `sourceWindowId` (or the active window) into a brand-new independent Explorer window. */
 export function moveTabToNewWindow(
@@ -270,9 +279,36 @@ export function moveTabToNewWindow(
   return true;
 }
 
+/** Moves `id` from `sourceWindowId` into an existing `targetWindowId`, closing `sourceWindowId` if it becomes empty. */
+export function moveTabToWindow(
+  id: string,
+  sourceWindowId: string,
+  targetWindowId: string,
+  insertIndex?: number,
+): boolean {
+  if (!sourceWindowId || !targetWindowId || sourceWindowId === targetWindowId) return false;
+  const sourceStore = getTabsStore(sourceWindowId);
+  const targetStore = getTabsStore(targetWindowId);
+  if (!sourceStore || !targetStore) return false;
+  const wasSoleTab = sourceStore.tabs().length <= 1;
+  const detached = sourceStore.detachTab(id, {
+    allowLast: wasSoleTab,
+    preservePinned: true,
+  });
+  if (!detached) return false;
+  targetStore.adoptTab(detached, insertIndex);
+  if (wasSoleTab) {
+    removeExplorerWindow(sourceWindowId);
+  }
+  focusExplorerWindow(targetWindowId);
+  return true;
+}
+
 export const reopenClosedTab = () => currentTabsStore().reopenClosedTab();
 export const selectTab = (id: string) => currentTabsStore().selectTab(id);
 export const togglePinTab = (id: string) => currentTabsStore().togglePinTab(id);
+export const reorderTab = (id: string, insertIndex: number) =>
+  currentTabsStore().reorderTab(id, insertIndex);
 export const duplicateTab = (id: string) => currentTabsStore().duplicateTab(id);
 
 export const setSearchQuery = (query: string) => currentTabsStore().setSearchQuery(query);
