@@ -1,5 +1,11 @@
 // Rubber-band (marquee) drag selection controller, pure geometry hit-testers, and overlay for FileListView.
-import type { GestureResponderEvent, ListRef, ResponderGestureState, ViewRef } from "nsh";
+import type {
+  GestureResponderEvent,
+  ListRef,
+  ReadonlyListSource,
+  ResponderGestureState,
+  ViewRef,
+} from "nsh";
 import { cleanup, signal, View } from "nsh";
 import {
   currentWindowId,
@@ -148,8 +154,21 @@ export function computeMarqueeRects(params: {
   };
 }
 
+type RowCollection<T> = readonly T[] | ReadonlyListSource<T>;
+
+function rowAt<T>(rows: RowCollection<T>, index: number): T {
+  return Array.isArray(rows) ? rows[index] : (rows as ReadonlyListSource<T>).at(index);
+}
+
+function knownGroupCount<T>(rows: RowCollection<T>): number | null {
+  if (!Array.isArray(rows) && "groupCount" in rows && typeof (rows as { groupCount?: unknown }).groupCount === "number") {
+    return (rows as { groupCount: number }).groupCount;
+  }
+  return null;
+}
+
 export function hitTestDetailsRows(
-  rows: readonly DetailsListRow[],
+  rows: RowCollection<DetailsListRow>,
   rect: Rect,
   opts: {
     compact: boolean;
@@ -169,9 +188,26 @@ export function hitTestDetailsRows(
 
   const defaultEntryH = opts.compact ? 24 : 28;
   const hits: string[] = [];
-  let y = padTop;
 
-  for (const row of rows) {
+  // Fast O(visible hits) path for large flat ungrouped directories when uniform row height holds.
+  const hasMeasured = (opts.measuredHeights?.size ?? 0) > 0;
+  const groups = knownGroupCount(rows);
+  if (!hasMeasured && groups === 0) {
+    const startIdx = Math.max(0, Math.floor((rect.top - padTop) / defaultEntryH));
+    for (let i = startIdx; i < rows.length; i++) {
+      const y = padTop + i * defaultEntryH;
+      if (y >= rect.bottom) break;
+      const row = rowAt(rows, i);
+      if (row.kind === "entry" && y + defaultEntryH > rect.top) {
+        hits.push(row.entry.path);
+      }
+    }
+    return hits;
+  }
+
+  let y = padTop;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rowAt(rows, i);
     const h =
       opts.measuredHeights?.get(row.id) ??
       (row.kind === "group" ? DEFAULT_GROUP_HEADER_HEIGHT : defaultEntryH);
@@ -187,13 +223,18 @@ export function hitTestDetailsRows(
 }
 
 export function estimateDetailsContentHeight(
-  rows: readonly DetailsListRow[],
+  rows: RowCollection<DetailsListRow>,
   compact: boolean,
   measuredHeights?: ReadonlyMap<string, number>,
 ): number {
   const defaultEntryH = compact ? 24 : 28;
+  const groups = knownGroupCount(rows);
+  if (groups !== null && rows.length > 2000) {
+    return 4 + groups * DEFAULT_GROUP_HEADER_HEIGHT + (rows.length - groups) * defaultEntryH;
+  }
   let total = 4; // py-0.5 top + bottom
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rowAt(rows, i);
     total +=
       measuredHeights?.get(row.id) ??
       (row.kind === "group" ? DEFAULT_GROUP_HEADER_HEIGHT : defaultEntryH);
@@ -202,7 +243,7 @@ export function estimateDetailsContentHeight(
 }
 
 export function hitTestGridRows(
-  rows: readonly GridListRow[],
+  rows: RowCollection<GridListRow>,
   rect: Rect,
   opts: {
     compact: boolean;
@@ -224,10 +265,32 @@ export function hitTestGridRows(
   if (cellWidth <= 0) return [];
 
   const hits: string[] = [];
-  let y = padTop;
+  const hasMeasured = (opts.measuredHeights?.size ?? 0) > 0;
+  const groups = knownGroupCount(rows);
+  const uniformStep = opts.estimatedRowHeight + rowGap;
 
+  if (!hasMeasured && groups === 0 && uniformStep > 0) {
+    const startIdx = Math.max(0, Math.floor((rect.top - padTop) / uniformStep));
+    for (let i = startIdx; i < rows.length; i++) {
+      const y = padTop + i * uniformStep;
+      if (y >= rect.bottom) break;
+      const row = rowAt(rows, i);
+      if (row.kind === "items" && y + opts.estimatedRowHeight > rect.top) {
+        for (let c = 0; c < row.items.length; c++) {
+          const cellLeft = padX + c * (cellWidth + colGap);
+          const cellRight = cellLeft + cellWidth;
+          if (rect.left < cellRight && rect.right > cellLeft) {
+            hits.push(row.items[c].path);
+          }
+        }
+      }
+    }
+    return hits;
+  }
+
+  let y = padTop;
   for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
+    const row = rowAt(rows, i);
     const h =
       opts.measuredHeights?.get(row.id) ??
       (row.kind === "group" ? DEFAULT_GROUP_HEADER_HEIGHT : opts.estimatedRowHeight);
@@ -251,16 +314,26 @@ export function hitTestGridRows(
 }
 
 export function estimateGridContentHeight(
-  rows: readonly GridListRow[],
+  rows: RowCollection<GridListRow>,
   compact: boolean,
   estimatedRowHeight: number,
   measuredHeights?: ReadonlyMap<string, number>,
 ): number {
   const padY = compact ? 8 : 12;
   const rowGap = compact ? 6 : 8;
+  const groups = knownGroupCount(rows);
+  if (groups !== null && rows.length > 2000) {
+    const gaps = rows.length > 1 ? (rows.length - 1) * rowGap : 0;
+    return (
+      padY * 2 +
+      groups * DEFAULT_GROUP_HEADER_HEIGHT +
+      (rows.length - groups) * estimatedRowHeight +
+      gaps
+    );
+  }
   let total = padY * 2;
   for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
+    const row = rowAt(rows, i);
     total +=
       measuredHeights?.get(row.id) ??
       (row.kind === "group" ? DEFAULT_GROUP_HEADER_HEIGHT : estimatedRowHeight);

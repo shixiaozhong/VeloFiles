@@ -33,6 +33,7 @@ import { FileEntryIcon } from "../FileEntryIcon";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
 import { ColumnHeader, GroupSectionHeader, type DetailsListRow } from "./FileListChrome";
+import type { IndexedDetailsListSource } from "./listSources";
 import { ArchiveEntryContextMenuItems, EntryContextMenuItems } from "./FileListContextMenus";
 import {
   allocateDropSlotId,
@@ -50,7 +51,7 @@ import {
 
 export function FileDetailsList(props: {
   pane: PaneId;
-  rows: DetailsListRow[];
+  rows: IndexedDetailsListSource;
   cols: DetailsColumnLayout;
   isSelected: (path: string) => boolean;
   isFocusCursor: (path: string) => boolean;

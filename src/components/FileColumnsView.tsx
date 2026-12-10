@@ -38,6 +38,7 @@ import {
   type PaneId,
 } from "../store";
 import { Icon, MOTION_CLASSES, Text, TruncatedText } from "../ui";
+import { createArrayListSource } from "./file-list/listSources";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { InlineRenameInput } from "./InlineRenameInput";
 
@@ -65,6 +66,7 @@ function AncestorColumn(props: {
       sortDirForPath(props.dirPath),
     ),
   );
+  const sortedSource = computed(() => createArrayListSource(sorted()));
 
   const ownerWin = currentWindowId();
   const colGitChannel = () => `git-col:${ownerWin}:${props.pane}:${props.dirPath}`;
@@ -100,7 +102,7 @@ function AncestorColumn(props: {
         when={listing.state() === "pending" && sorted().length === 0}
         else={
           <List
-            each={sorted()}
+            each={sortedSource()}
             keyExtractor={(e) => e.path}
             estimatedItemSize={compactView() ? 26 : 32}
             class="flex-1"
@@ -152,11 +154,27 @@ function AncestorColumn(props: {
 
 function ActiveColumn(props: { pane: PaneId; label: string }) {
   const entries = () => paneVisibleEntries(props.pane);
-  const selected = () => paneState(props.pane).selectedPaths;
-  const isSelected = (path: string) => selected().some((p) => pathsEqual(p, path));
-  const isCut = (path: string) => {
+  const entriesSource = computed(() => createArrayListSource(entries()));
+  const selectedSet = computed(() => {
+    const set = new Set<string>();
+    for (const p of paneState(props.pane).selectedPaths) {
+      set.add(normalize(p));
+    }
+    return set;
+  });
+  const cutSet = computed(() => {
     const clip = clipboard();
-    return clip?.mode === "cut" && clip.paths.some((p) => pathsEqual(p, path));
+    if (!clip || clip.mode !== "cut") return null;
+    const set = new Set<string>();
+    for (const p of clip.paths) {
+      set.add(normalize(p));
+    }
+    return set;
+  });
+  const isSelected = (path: string) => selectedSet().has(normalize(path));
+  const isCut = (path: string) => {
+    const set = cutSet();
+    return set !== null && set.has(normalize(path));
   };
   const listRef = signal<ListRef | undefined>(undefined);
 
@@ -207,7 +225,7 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
       >
         <List
           ref={(r) => listRef.set(r)}
-          each={entries()}
+          each={entriesSource()}
           keyExtractor={(e) => e.path}
           estimatedItemSize={compactView() ? 26 : 32}
           onPress={() => clearSelection(props.pane)}

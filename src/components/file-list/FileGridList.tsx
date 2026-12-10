@@ -28,6 +28,7 @@ import { GitStatusBadgeOverlay } from "../GitStatusBadge";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
 import { GRID_SIZE_METRICS, GroupSectionHeader, type GridListRow } from "./FileListChrome";
+import type { IndexedGridListSource } from "./listSources";
 import { ArchiveEntryContextMenuItems, EntryContextMenuItems } from "./FileListContextMenus";
 import {
   allocateDropSlotId,
@@ -46,7 +47,7 @@ import {
 
 export function FileGridList(props: {
   pane: PaneId;
-  rows: GridListRow[];
+  rows: IndexedGridListSource;
   isSelected: (path: string) => boolean;
   isFocusCursor: (path: string) => boolean;
   isCut: (path: string) => boolean;

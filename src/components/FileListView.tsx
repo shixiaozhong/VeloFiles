@@ -75,12 +75,16 @@ import { ShellContextMenuHost } from "./ShellContextMenu";
 import { ArchiveHeaderBanner } from "./file-list/ArchiveHeaderBanner";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
+import {
+  createDetailsListSource,
+  createGridListSource,
+  type IndexedDetailsListSource,
+  type IndexedGridListSource,
+} from "./file-list/listSources";
 import { wasMarqueeJustEnded } from "./file-list/marqueeSelection";
 import {
   DualPaneHeader,
   GRID_SIZE_METRICS,
-  type DetailsListRow,
-  type GridListRow,
 } from "./file-list/FileListChrome";
 import {
   ArchiveBlankContextMenuItems,
@@ -116,43 +120,16 @@ export function FileListView(props: { pane?: PaneId }) {
     return groupEntries(list, group);
   });
 
-  const detailsRows = computed<DetailsListRow[]>(() => {
-    if (paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none") {
-      return entries().map((entry) => ({ kind: "entry", id: entry.path, entry }));
-    }
-    const rows: DetailsListRow[] = [];
-    for (const grp of entryGroups()) {
-      rows.push({ kind: "group", id: `group:${grp.id}`, label: grp.label, count: grp.items.length });
-      for (const entry of grp.items) {
-        rows.push({ kind: "entry", id: entry.path, entry });
-      }
-    }
-    return rows;
+  const detailsRows = computed<IndexedDetailsListSource>(() => {
+    const groups =
+      paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
+    return createDetailsListSource(entries(), groups);
   });
 
-  const gridRows = computed<GridListRow[]>(() => {
-    const cols = paneGridColumnCount(pane());
-    const sizeKey = paneGridSize(pane());
-    const pushChunks = (rows: GridListRow[], list: FileEntry[], prefix: string) => {
-      for (let i = 0; i < list.length; i += cols) {
-        const slice = list.slice(i, i + cols);
-        rows.push({
-          kind: "items",
-          id: `${prefix}:${sizeKey}:${cols}:${slice.map((e) => e.path).join("|")}`,
-          items: slice,
-        });
-      }
-    };
-    const rows: GridListRow[] = [];
-    if (paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none") {
-      pushChunks(rows, entries(), "all");
-      return rows;
-    }
-    for (const grp of entryGroups()) {
-      rows.push({ kind: "group", id: `group:${grp.id}`, label: grp.label, count: grp.items.length });
-      pushChunks(rows, grp.items, grp.id);
-    }
-    return rows;
+  const gridRows = computed<IndexedGridListSource>(() => {
+    const groups =
+      paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
+    return createGridListSource(entries(), groups, paneGridColumnCount(pane()), paneGridSize(pane()));
   });
 
   const externalDropActive = signal(false);
@@ -345,9 +322,7 @@ export function FileListView(props: { pane?: PaneId }) {
     if (isDetails) {
       const listRef = detailsListRef();
       if (!listRef) return;
-      const idx = detailsRows().findIndex(
-        (r) => r.kind === "entry" && pathsEqual(r.entry.path, focusPath),
-      );
+      const idx = detailsRows().findEntryIndex(focusPath);
       if (idx === -1) return;
       const rowStep = compactView() ? 26 : 34;
       const top = idx * rowStep;
@@ -370,9 +345,7 @@ export function FileListView(props: { pane?: PaneId }) {
     } else if (!isDetails && mode === "grid") {
       const listRef = gridListRef();
       if (!listRef) return;
-      const rowIdx = gridRows().findIndex(
-        (r) => r.kind === "items" && r.items.some((e) => pathsEqual(e.path, focusPath)),
-      );
+      const rowIdx = gridRows().findEntryRowIndex(focusPath);
       if (rowIdx === -1) return;
       const metrics = gridMetrics();
       const rowStep = compactView() ? metrics.compactRowHeight : metrics.rowHeight;
@@ -396,12 +369,28 @@ export function FileListView(props: { pane?: PaneId }) {
     }
   });
 
-  const isSelected = (path: string) => state().selectedPaths.some((p) => pathsEqual(p, path));
+  const selectedPathSet = computed(() => {
+    const set = new Set<string>();
+    for (const p of state().selectedPaths) {
+      set.add(normalizeDirKey(p));
+    }
+    return set;
+  });
+  const cutPathSet = computed(() => {
+    const clip = clipboard();
+    if (!clip || clip.mode !== "cut") return null;
+    const set = new Set<string>();
+    for (const p of clip.paths) {
+      set.add(normalizeDirKey(p));
+    }
+    return set;
+  });
+  const isSelected = (path: string) => selectedPathSet().has(normalizeDirKey(path));
   const isFocusCursor = (path: string) =>
     state().selectedPaths.length > 1 && pathsEqual(state().selectionFocus, path);
   const isCut = (path: string) => {
-    const clip = clipboard();
-    return clip?.mode === "cut" && clip.paths.includes(path);
+    const set = cutPathSet();
+    return set !== null && set.has(normalizeDirKey(path));
   };
 
   const paneDropId = () => `pane:${pane()}`;

@@ -2086,4 +2086,135 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn parallel_transfer_job_copies_many_loose_files_and_nested_folder_in_order_with_conflicts() {
+        let root = make_temp_dir("parallel_transfer");
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        // 1. 40 loose files -> triggers top-level multi-threaded worker pool with mixed conflicts
+        let mut plan = Vec::with_capacity(40);
+        let mut expected_payloads: Vec<(String, Vec<u8>)> = Vec::with_capacity(40);
+        for i in 0..40usize {
+            let name = format!("item_{i:02}.dat");
+            let data: Vec<u8> = (0..(1024 + i * 97)).map(|b| ((b + i * 7) % 251) as u8).collect();
+            let p = src_dir.join(&name);
+            fs::write(&p, &data).unwrap();
+            let policy = match i {
+                0 => ConflictPolicy::Skip,
+                1 => ConflictPolicy::KeepBoth,
+                2 => ConflictPolicy::Overwrite,
+                _ => ConflictPolicy::Overwrite,
+            };
+            plan.push(TransferPlanItem {
+                source: p.to_string_lossy().into_owned(),
+                policy,
+            });
+            expected_payloads.push((name, data));
+        }
+
+        // Pre-seed collisions for items 0, 1, 2
+        fs::write(dst_dir.join("item_00.dat"), b"KEEP-EXISTING-00").unwrap();
+        fs::write(dst_dir.join("item_01.dat"), b"KEEP-BOTH-OLD-01").unwrap();
+        fs::write(dst_dir.join("item_02.dat"), b"OVERWRITE-OLD-02").unwrap();
+
+        let job_id = FileSystem::start_transfer_job(
+            plan.clone(),
+            dst_dir.to_string_lossy().into_owned(),
+            TransferKind::Copy,
+        )
+        .unwrap();
+
+        let mut final_snap = None;
+        for _ in 0..400 {
+            let snap = FileSystem::poll_transfer_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_transfer_job(job_id);
+
+        let snap = final_snap.expect("parallel batch transfer should finish");
+        assert_eq!(snap.state, TransferJobState::Done, "error: {:?}", snap.error);
+        assert_eq!(snap.total_items, 40);
+        assert_eq!(snap.processed_items, 40);
+        assert_eq!(snap.skipped_count, 1);
+        assert_eq!(snap.completed.len(), 39);
+        assert_eq!(snap.overwritten_destinations.len(), 1);
+        assert_eq!(snap.transferred_bytes, snap.total_bytes);
+
+        // Verify deterministic input order in completed pairs
+        for (pair, expected_plan) in snap.completed.iter().zip(plan.iter().skip(1)) {
+            assert_eq!(pair.from, expected_plan.source);
+        }
+
+        // Verify exact file contents
+        assert_eq!(fs::read(dst_dir.join("item_00.dat")).unwrap(), b"KEEP-EXISTING-00");
+        assert_eq!(fs::read(dst_dir.join("item_01.dat")).unwrap(), b"KEEP-BOTH-OLD-01");
+        assert_eq!(
+            fs::read(dst_dir.join("item_01 - Copy.dat")).unwrap(),
+            expected_payloads[1].1
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("item_02.dat")).unwrap(),
+            expected_payloads[2].1
+        );
+        for (name, data) in expected_payloads.iter().skip(3) {
+            assert_eq!(&fs::read(dst_dir.join(name)).unwrap(), data);
+        }
+
+        // 2. Single nested folder with 36 files -> triggers internal recursive parallel pool
+        let tree_src = root.join("big_folder");
+        let tree_dst_parent = root.join("tree_dst");
+        fs::create_dir_all(&tree_dst_parent).unwrap();
+        let mut tree_expected = Vec::new();
+        for d in 0..6usize {
+            let sub = tree_src.join(format!("sub_{d}"));
+            fs::create_dir_all(&sub).unwrap();
+            for f in 0..6usize {
+                let rel = format!("sub_{d}/file_{f}.bin");
+                let data = vec![((d * 17 + f * 31) % 251) as u8; 4096 + f * 512];
+                fs::write(sub.join(format!("file_{f}.bin")), &data).unwrap();
+                tree_expected.push((rel, data));
+            }
+        }
+
+        let tree_job = FileSystem::start_transfer_job(
+            vec![TransferPlanItem {
+                source: tree_src.to_string_lossy().into_owned(),
+                policy: ConflictPolicy::Overwrite,
+            }],
+            tree_dst_parent.to_string_lossy().into_owned(),
+            TransferKind::Copy,
+        )
+        .unwrap();
+
+        let mut tree_snap = None;
+        for _ in 0..400 {
+            let snap = FileSystem::poll_transfer_job(tree_job).unwrap();
+            if snap.state != TransferJobState::Running {
+                tree_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_transfer_job(tree_job);
+
+        let tree_snap = tree_snap.expect("parallel tree copy should finish");
+        assert_eq!(tree_snap.state, TransferJobState::Done, "error: {:?}", tree_snap.error);
+        assert_eq!(tree_snap.completed.len(), 1);
+        for (rel, data) in &tree_expected {
+            assert_eq!(
+                &fs::read(tree_dst_parent.join("big_folder").join(rel)).unwrap(),
+                data
+            );
+        }
+
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
