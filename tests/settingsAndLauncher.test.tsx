@@ -169,10 +169,10 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   const app = await open(APP_ENTRY, DESKTOP);
   await app.waitFor("App.tsx");
 
-  // Default frame 0 uses bundled Noto Sans SC Variable font and default 14px body size
+  // Default frame 0 uses bundled Noto Sans SC Variable font and unified 13px sidebar nav size
   const initialStyle = app.spanStyle("text:Home");
   expect(initialStyle.fontFamily ?? "").toContain("Noto Sans SC");
-  expect(initialStyle.fontSize).toBe(14);
+  expect(initialStyle.fontSize).toBe(13);
 
   // Open Settings -> Appearance -> Font & size card
   await app.keyboard.press("mod+,");
@@ -199,17 +199,17 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   // Bundled Noto Sans SC remains as CJK fallback behind the selected system font
   expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
 
-  // Switch font size via preset pill and fine + stepper and verify live global scaling
+  // Switch font size via preset pill and fine + stepper and verify live global scaling (+2 -> 15px, +3 -> 16px)
   await app.press("id:font-size-option-16");
-  expect(app.spanStyle("text:Home").fontSize).toBe(16);
+  expect(app.spanStyle("text:Home").fontSize).toBe(15);
 
   await app.press("id:font-size-inc");
-  expect(app.spanStyle("text:Home").fontSize).toBe(17);
+  expect(app.spanStyle("text:Home").fontSize).toBe(16);
 
-  // Reset restores bundled Noto Sans SC + 14px default
+  // Reset restores bundled Noto Sans SC + 13px default sidebar nav size
   await app.press("id:typography-reset-btn");
   expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
-  expect(app.spanStyle("text:Home").fontSize).toBe(14);
+  expect(app.spanStyle("text:Home").fontSize).toBe(13);
 });
 
 test("Settings About exposes auto-download toggle, manual update check, Sidebar update button, and Release Notes modal", async () => {

@@ -374,7 +374,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                         <BaseButton
                           accessibilityLabel={t("fileList.navigatePaneUp", { pane: pane() })}
                           onPress={() => navigate(parentPath(), pane())}
-                          class="h-5 items-center justify-center rounded px-1 hover:bg-muted"
+                          class="h-6 items-center justify-center rounded px-1 hover:bg-muted"
                         >
                           <Text class="text-xs text-muted-foreground">…</Text>
                         </BaseButton>
@@ -394,7 +394,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                             label: seg().label,
                           })}
                           onPress={() => navigate(seg().path, pane())}
-                          class="h-5 max-w-28 items-center justify-center rounded px-1 hover:bg-muted active:bg-accent"
+                          class="h-6 max-w-28 items-center justify-center rounded px-1 hover:bg-muted active:bg-accent"
                         >
                           <Text
                             class={`truncate text-xs ${

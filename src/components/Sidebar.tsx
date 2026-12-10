@@ -79,15 +79,15 @@ export function Sidebar() {
           selected={isHomeView(currentPath())}
           accessibilityLabel={t("common.home")}
           onPress={() => navigate(HOME_VIEW_PATH)}
-          class={`h-9 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+          class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
         >
           <Icon
             name="home"
-            size={16}
+            size={15}
             tone={isHomeView(currentPath()) ? "primary" : "folder"}
           />
           <Text
-            class={`text-sm ${
+            class={`text-[13px] ${
               isHomeView(currentPath())
                 ? "font-semibold text-foreground"
                 : "text-sidebar-foreground"
@@ -145,7 +145,7 @@ export function Sidebar() {
                     tone={isTrashView(currentPath()) ? "primary" : "muted"}
                   />
                   <Text
-                    class={`flex-1 truncate text-xs ${
+                    class={`flex-1 truncate text-[13px] ${
                       isTrashView(currentPath())
                         ? "font-semibold text-foreground"
                         : "text-sidebar-foreground"

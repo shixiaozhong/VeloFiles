@@ -230,7 +230,7 @@ export function SettingCard(props: {
     <View class="gap-3 rounded-xl border border-border bg-background/50 p-4">
       <View class="flex-row items-center justify-between gap-4">
         <View class="flex-1 min-w-0 gap-0.5">
-          <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+          <Text class="text-[13px] font-medium text-foreground">{props.title}</Text>
           <If when={props.description}>
             {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
           </If>
@@ -258,7 +258,7 @@ export function SettingGroupRow(props: {
             <Icon name={props.icon} size={15} tone="muted" />
           </View>
           <View class="flex-1 min-w-0 gap-0.5">
-            <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+            <Text class="text-[13px] font-medium text-foreground">{props.title}</Text>
             <If when={props.description}>
               {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
             </If>

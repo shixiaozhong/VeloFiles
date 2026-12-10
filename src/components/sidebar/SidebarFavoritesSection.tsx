@@ -190,7 +190,7 @@ export function SidebarFavoritesSection(props: {
             </View>
           }
         >
-          <View class="h-7 flex-row items-center gap-1 px-1">
+          <View class="min-h-8 flex-row items-center gap-1 px-1">
             <BaseButton
               accessibilityLabel={t("sidebar.toggleFavTags")}
               onPress={props.toggleFavoritesOpen}
@@ -229,7 +229,7 @@ export function SidebarFavoritesSection(props: {
                     favTab.set("favorites");
                     props.setFavoritesOpen(true);
                   }}
-                  class={`h-5 w-full items-center justify-center rounded-sm px-1.5 focus-visible:outline-none ${
+                  class={`min-h-6 w-full items-center justify-center rounded-sm px-1.5 py-0.5 focus-visible:outline-none ${
                     isDropTargetHovered(FAV_TAB_DROP_ID)
                       ? "bg-primary/20"
                       : activeFavTab() === "favorites"
@@ -273,7 +273,7 @@ export function SidebarFavoritesSection(props: {
                     favTab.set("tags");
                     props.setFavoritesOpen(true);
                   }}
-                  class={`h-5 w-full flex-row items-center justify-center gap-1 rounded-sm px-1.5 focus-visible:outline-none ${
+                  class={`min-h-6 w-full flex-row items-center justify-center gap-1 rounded-sm px-1.5 py-0.5 focus-visible:outline-none ${
                     isDropTargetHovered(TAGS_TAB_DROP_ID)
                       ? "bg-primary/20"
                       : activeFavTab() === "tags"
@@ -417,7 +417,7 @@ export function SidebarFavoritesSection(props: {
                                     entry().item.id,
                                     entry().item.label,
                                   )}
-                                  class="flex-1 truncate text-xs text-sidebar-foreground"
+                                  class="flex-1 truncate text-[13px] text-sidebar-foreground"
                                 />
                                 <Icon name="pin" size={11} tone="muted" />
                               </BaseButton>
@@ -526,7 +526,7 @@ export function SidebarFavoritesSection(props: {
                           style={{ backgroundColor: tag().hex }}
                           class="size-2.5 shrink-0 rounded-full"
                         />
-                        <Text class="flex-1 truncate text-xs text-sidebar-foreground">
+                        <Text class="flex-1 truncate text-[13px] text-sidebar-foreground">
                           {localizedTagLabel(tag().id)}
                         </Text>
                         <If when={count() > 0}>

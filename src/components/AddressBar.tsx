@@ -740,7 +740,7 @@ export function AddressBar(props: {
                   />
                 }
                 onPress={() => toggleSearchScope()}
-                class={`h-5 shrink-0 flex-row items-center rounded-full px-2 focus-visible:outline-none ${
+                class={`min-h-6 shrink-0 flex-row items-center rounded-full px-2 py-0.5 focus-visible:outline-none ${
                   searchScope() === "global"
                     ? "bg-primary/15"
                     : "bg-muted/80 hover:bg-muted"

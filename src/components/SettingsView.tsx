@@ -113,7 +113,7 @@ export function SettingsView() {
                     filterQuery.set("");
                     activeSection.set(sec().id);
                   }}
-                  class={`h-9 flex-row items-center gap-2.5 rounded-lg px-3 focus-visible:outline-2 focus-visible:outline-ring ${
+                  class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                     selected()
                       ? "bg-accent"
                       : "bg-transparent hover:bg-muted/70"
@@ -121,11 +121,11 @@ export function SettingsView() {
                 >
                   <Icon
                     name={sec().icon}
-                    size={15}
+                    size={14}
                     tone={selected() ? "primary" : "muted"}
                   />
                   <Text
-                    class={`flex-1 truncate text-sm ${
+                    class={`flex-1 truncate text-[13px] ${
                       selected()
                         ? "font-semibold text-foreground"
                         : "font-medium text-muted-foreground"
@@ -144,7 +144,7 @@ export function SettingsView() {
           <View class="w-full max-w-[740px] gap-5 px-8 py-6">
             {/* Page Heading */}
             <View class="gap-1">
-              <Text role="header" class="text-xl font-semibold text-foreground">
+              <Text role="header" class="text-lg font-semibold text-foreground">
                 {isSearching() ? t("settings.searchResults") : currentSectionMeta().label()}
               </Text>
               <Text class="text-xs text-muted-foreground">

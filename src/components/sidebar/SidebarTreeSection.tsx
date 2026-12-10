@@ -286,7 +286,7 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                             <TruncatedText
                               text={row().label}
                               disabled={Boolean(drive() && (drive()?.totalBytes ?? 0) > 0)}
-                              class="flex-1 truncate text-xs text-sidebar-foreground"
+                              class="flex-1 truncate text-[13px] text-sidebar-foreground"
                             />
                             <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
                               <Text class="text-xs text-muted-foreground tabular-nums">

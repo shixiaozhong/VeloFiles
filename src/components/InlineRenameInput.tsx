@@ -68,7 +68,7 @@ export function InlineRenameInput(props: {
       ? "h-auto min-h-7 w-full min-w-0 rounded-sm border-primary bg-card px-1 py-0.5 text-center text-xs leading-4"
       : props.variant === "columns"
         ? "h-6 flex-1 min-w-0 rounded-sm border-primary bg-card px-1.5 text-xs"
-        : "h-6 flex-1 min-w-0 rounded-sm border-primary bg-card px-1.5 text-sm";
+        : "h-6 flex-1 min-w-0 rounded-sm border-primary bg-card px-1.5 text-[13px]";
 
   return (
     <>

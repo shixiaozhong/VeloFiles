@@ -35,7 +35,7 @@ export function SidebarFooter() {
           tone={isSettingsView(currentPath()) ? "primary" : "muted"}
         />
         <Text
-          class={`truncate text-xs ${
+          class={`truncate text-[13px] ${
             isSettingsView(currentPath())
               ? "font-semibold text-foreground"
               : "text-muted-foreground"

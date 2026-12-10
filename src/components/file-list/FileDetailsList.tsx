@@ -331,7 +331,7 @@ export function FileDetailsList(props: {
                                     tooltipText={entry().name}
                                     knownWidth={Math.max(40, props.cols.name - 32)}
                                     noWrapSingleLine
-                                    class="min-w-0 flex-1 overflow-hidden truncate text-sm text-foreground"
+                                    class="min-w-0 flex-1 overflow-hidden truncate text-[13px] text-foreground"
                                   />
                                 }
                               >

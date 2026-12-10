@@ -63,7 +63,7 @@ export function HomeView(props: { pane: PaneId }) {
       class="flex-1 bg-card"
       contentClass="p-6 gap-6"
     >
-      <Text role="header" class="text-xl font-semibold text-foreground">
+      <Text role="header" class="text-lg font-semibold text-foreground">
         {t("common.home")}
       </Text>
 
@@ -88,7 +88,7 @@ export function HomeView(props: { pane: PaneId }) {
                     size={24}
                     tone={favoriteTone(item().id ?? "folder")}
                   />
-                  <Text class="truncate text-xs font-medium text-foreground">
+                  <Text class="truncate text-[13px] font-medium text-foreground">
                     {itemLabel()}
                   </Text>
                 </BaseButton>
@@ -111,7 +111,7 @@ export function HomeView(props: { pane: PaneId }) {
                       class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                     >
                       <Icon name="folder" size={24} tone="folder" />
-                      <Text class="truncate text-xs font-medium text-foreground">
+                      <Text class="truncate text-[13px] font-medium text-foreground">
                         {favLabel()}
                       </Text>
                     </BaseButton>
@@ -170,7 +170,7 @@ export function HomeView(props: { pane: PaneId }) {
                     >
                       <Icon name="hard-drive" size={22} tone="primary" />
                       <View class="flex-1 min-w-0 gap-1.5">
-                        <Text class="truncate text-sm font-medium text-foreground">
+                        <Text class="truncate text-[13px] font-medium text-foreground">
                           {driveLabel()}
                         </Text>
                         <If when={drive().totalBytes > 0}>
@@ -240,7 +240,7 @@ export function HomeView(props: { pane: PaneId }) {
                   class={`h-8 flex-row items-center gap-2.5 rounded-(--radius) px-2.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                 >
                   <Icon name="folder" size={15} tone="folder" />
-                  <Text class="text-sm font-medium text-foreground">
+                  <Text class="text-[13px] font-medium text-foreground">
                     {folderTitleFromPath(path())}
                   </Text>
                   <Text class="flex-1 truncate text-xs text-muted-foreground">

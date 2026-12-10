@@ -83,7 +83,7 @@ export function SidebarCloudSection() {
                         />
                         <TruncatedText
                           text={item().label}
-                          class={`flex-1 truncate text-xs ${
+                          class={`flex-1 truncate text-[13px] ${
                             active()
                               ? "font-semibold text-foreground"
                               : "text-sidebar-foreground"

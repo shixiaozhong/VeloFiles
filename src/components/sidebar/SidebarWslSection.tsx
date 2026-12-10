@@ -165,7 +165,7 @@ export function SidebarWslSection() {
                 />
                 <TruncatedText
                   text={t("sidebar.wsl")}
-                  class={`flex-1 truncate text-xs ${
+                  class={`flex-1 truncate text-[13px] ${
                     rootActive()
                       ? "font-semibold text-foreground"
                       : "text-sidebar-foreground"
@@ -313,7 +313,7 @@ export function SidebarWslSection() {
                             <TruncatedText
                               text={row().label}
                               disabled={Boolean(distroTooltip())}
-                              class={`flex-1 truncate text-xs ${
+                              class={`flex-1 truncate text-[13px] ${
                                 active()
                                   ? "font-semibold text-foreground"
                                   : "text-sidebar-foreground"
