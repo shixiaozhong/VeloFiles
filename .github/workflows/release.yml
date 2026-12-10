@@ -103,4 +103,4 @@ jobs:
             - **Updater Manifest**: `latest.json`
             - **Checksums**: `SHA256SUMS.txt`
 
-            See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) for detailed highlights.
+            See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) ([中文更新日志](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.zh-CN.md)) for detailed highlights.

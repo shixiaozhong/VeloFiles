@@ -8,23 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.3.0] - 2026-12-10
 
 ### Added
-- **Marquee Drag-Selection in Details & Grid Views**: click and drag across empty space in Details or Grid view to lasso-select multiple files with live visual highlight, `Ctrl` toggle and `Shift` additive modes, edge auto-scroll, and zero conflict with file drag-and-drop.
-- **Floating Toast Notification Stack & Localized Errors**: upgraded cramped status bar notices into a floating multi-toast stack with hover-pause, one-click error copying, Windows illegal filename validation, and localized native error messages.
-- **Rolling Local Logging & UI Error Boundary**: added a 2 MiB rolling local log file under `%LocalAppData%\VeloFiles\logs` with Rust panic hooks, an "Open logs folder" shortcut in Settings → About, and resilient `AppErrorBoundary` recovery cards.
-- **Extract-Here Conflict Confirmation**: extracting an archive directly into the current folder now inspects collisions across `.zip`, `.7z`, `.tar.*`, `.gz`, and `.rar` first and prompts with `Skip` / `Keep both` / `Overwrite` / `Apply to all` before writing.
-- **System Tray Update Badge & Actions**: shows a badged tray icon, dynamic version/progress tooltip, and one-click "Update Available…" / "Restart to Install" tray menu actions when updates are detected or ready.
-- **Address Bar Breadcrumb Overflow & Sidebar Navigation Polish**: caps overly long breadcrumb folder names with end ellipsis and full-name tooltips, collapses overflowing ancestor segments into a `···` dropdown menu, opens Home when clicking the "This PC" header (folding via chevron), and shows target subfolder names in extract context menu labels.
+- **Marquee Drag-Selection in Details & Grid Views**: Click and drag across empty space in Details or Grid view to lasso-select multiple files with live visual highlight, `Ctrl` toggle and `Shift` additive modes, edge auto-scroll, and zero conflict with file drag-and-drop.
+- **Floating Toast Notification Stack & Localized Errors**: Upgraded cramped status bar notices into a floating multi-toast stack with hover-pause, one-click error copying, Windows illegal filename validation, and localized native error messages.
+- **Rolling Local Logging & UI Error Boundary**: Added a 2 MiB rolling local log file under `%LocalAppData%\VeloFiles\logs` with Rust panic hooks, an "Open logs folder" shortcut in Settings → About, and resilient `AppErrorBoundary` recovery cards.
+- **Extract-Here Conflict Confirmation**: Extracting an archive directly into the current folder now inspects collisions across `.zip`, `.7z`, `.tar.*`, `.gz`, and `.rar` first and prompts with `Skip` / `Keep both` / `Overwrite` / `Apply to all` before writing.
+- **System Tray Update Badge & Actions**: Shows a badged tray icon, dynamic version/progress tooltip, and one-click "Update Available…" / "Restart to Install" tray menu actions when updates are detected or ready.
+- **Address Bar Breadcrumb Overflow & Sidebar Navigation Polish**: Caps overly long breadcrumb folder names with end ellipsis and full-name tooltips, collapses overflowing ancestor segments into a `···` dropdown menu, opens Home when clicking the "This PC" header (folding via chevron), and shows target subfolder names in extract context menu labels.
 
 ### Changed
-- **Faster Archive Extraction (`zlib-rs` SIMD + Multi-Threaded ZIP)**: switched `flate2` to the `zlib-rs` SIMD backend, added directory creation caching and raw metadata scanning, and implemented multi-threaded work-stealing parallel ZIP extraction.
-- **Faster Permanent Delete & Instant Recycle Bin Preflight**: upgraded permanent deletion to a single-pass multi-threaded leaf-file remover with Windows `\\?\` long-path support, and optimized Recycle Bin preflight with `FindNextFileW` metadata reuse plus a 120ms scan budget backed by `RecycleGuardSink`.
-- **Streamlined Delete & System Tray Settings**: moving items to the Recycle Bin now executes immediately without a confirmation dialog (while `Shift+Delete` and Recycle Bin overflow still confirm), and the system tray icon now follows background-resident mode directly.
-- **Upgraded to NSH 0.9.0**: upgraded all native extensions to `nsh-core 0.9.0` and icon modules to `0.2.4` for lower hidden-window memory usage, faster list/layout rendering, and embedded Windows executable version metadata.
+- **Faster Archive Extraction (`zlib-rs` SIMD + Multi-Threaded ZIP)**: Switched `flate2` to the `zlib-rs` SIMD backend, added directory creation caching and raw metadata scanning, and implemented multi-threaded work-stealing parallel ZIP extraction.
+- **Faster Permanent Delete & Instant Recycle Bin Preflight**: Upgraded permanent deletion to a single-pass multi-threaded leaf-file remover with Windows `\\?\` long-path support, and optimized Recycle Bin preflight with `FindNextFileW` metadata reuse plus a 120ms scan budget backed by `RecycleGuardSink`.
+- **Streamlined Delete & System Tray Settings**: Moving items to the Recycle Bin now executes immediately without a confirmation dialog (while `Shift+Delete` and Recycle Bin overflow still confirm), and the system tray icon now follows background-resident mode directly.
+- **Upgraded to NSH 0.9.0**: Upgraded all native extensions to `nsh-core 0.9.0` and icon modules to `0.2.4` for lower hidden-window memory usage, faster list/layout rendering, and embedded Windows executable version metadata.
 
 ### Fixed
-- **Folder Size Calculation Infinite Loop**: eliminated a reactive read-write ping-pong loop in `folderSizes.ts` when auto-calculating folder sizes during directory navigation.
-- **Global Hotkey & Native Error Localization**: localized global hotkey conflict error messages and native filesystem error feedback cleanly across English and Simplified Chinese.
-- **Marquee Blank-Press Timing**: cleared post-marquee blank-click suppression immediately on the next pointer down so rapid follow-up clicks to deselect always register.
+- **Folder Size Calculation Infinite Loop**: Eliminated a reactive read-write ping-pong loop in `folderSizes.ts` when auto-calculating folder sizes during directory navigation.
+- **Global Hotkey & Native Error Localization**: Localized global hotkey conflict error messages and native filesystem error feedback cleanly across English and Simplified Chinese.
+- **Marquee Blank-Press Timing**: Cleared post-marquee blank-click suppression immediately on the next pointer down so rapid follow-up clicks to deselect always register.
 
 ## [0.2.0] - 2026-12-08
 

@@ -155,18 +155,29 @@ try {
   }
 
   if (-not $SkipUpdateManifest -and $null -ne $manifest.updater) {
+    $escapedVer = [regex]::Escape($appVersion)
+    $sectionPattern = "(?ms)^##\s+\[${escapedVer}\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $notesPath = $null
     $changelogPath = Join-Path $repoRoot "CHANGELOG.md"
     if (Test-Path -LiteralPath $changelogPath -PathType Leaf) {
-      $changelogText = Get-Content -LiteralPath $changelogPath -Raw
-      $escapedVer = [regex]::Escape($appVersion)
-      $sectionMatch = [regex]::Match(
-        $changelogText,
-        "(?ms)^##\s+\[${escapedVer}\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
-      )
+      $changelogText = Get-Content -LiteralPath $changelogPath -Raw -Encoding utf8
+      $sectionMatch = [regex]::Match($changelogText, $sectionPattern)
       if ($sectionMatch.Success -and -not [string]::IsNullOrWhiteSpace($sectionMatch.Groups[1].Value)) {
         $notesPath = Join-Path $resolvedOutDir "release-notes.md"
-        Set-Content -LiteralPath $notesPath -Value $sectionMatch.Groups[1].Value.Trim() -Encoding utf8
+        [System.IO.File]::WriteAllText($notesPath, $sectionMatch.Groups[1].Value.Trim(), $utf8NoBom)
+      }
+    }
+
+    $zhNotesPath = $null
+    $zhChangelogPath = Join-Path $repoRoot "CHANGELOG.zh-CN.md"
+    if (Test-Path -LiteralPath $zhChangelogPath -PathType Leaf) {
+      $zhChangelogText = Get-Content -LiteralPath $zhChangelogPath -Raw -Encoding utf8
+      $zhSectionMatch = [regex]::Match($zhChangelogText, $sectionPattern)
+      if ($zhSectionMatch.Success -and -not [string]::IsNullOrWhiteSpace($zhSectionMatch.Groups[1].Value)) {
+        $zhNotesPath = Join-Path $resolvedOutDir "release-notes.zh.md"
+        [System.IO.File]::WriteAllText($zhNotesPath, $zhSectionMatch.Groups[1].Value.Trim(), $utf8NoBom)
       }
     }
 
@@ -195,6 +206,10 @@ try {
     if ($null -ne $notesPath) {
       $umArgs.Add("--notes")
       $umArgs.Add($notesPath)
+      if ($null -ne $zhNotesPath) {
+        $umArgs.Add("--notes")
+        $umArgs.Add("zh=$zhNotesPath")
+      }
     }
     if (-not [string]::IsNullOrWhiteSpace($effectiveKeyPath)) {
       $umArgs.Add("--key")
@@ -213,6 +228,9 @@ try {
       if (Test-Path -LiteralPath $mfPath -PathType Leaf) {
         $releaseAssets.Add($mfPath)
       }
+    }
+    foreach ($localizedNotesFile in (Get-ChildItem -LiteralPath $releaseDir -Filter "notes.*.md" -File -ErrorAction SilentlyContinue)) {
+      $releaseAssets.Add($localizedNotesFile.FullName)
     }
   }
 
