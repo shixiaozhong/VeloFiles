@@ -149,6 +149,8 @@
     "hideSidebar": "Hide sidebar",
     "showSidebar": "Show sidebar",
     "newTab": "New tab",
+    "scrollTabsLeft": "Scroll tabs left",
+    "scrollTabsRight": "Scroll tabs right",
     "closeTab": "Close tab",
     "closeNamedTab": "Close %{title} tab",
     "pinTab": "Pin tab",

@@ -12,6 +12,7 @@ import {
   ChartPie,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
   CircleAlert,
@@ -104,6 +105,7 @@ export type IconName =
   | "arrow-up"
   | "arrow-up-down"
   | "refresh-cw"
+  | "chevron-left"
   | "chevron-right"
   | "chevron-down"
   | "chevron-up"
@@ -213,6 +215,7 @@ const ICONS: Record<IconName, string> = {
   "arrow-up": ArrowUp,
   "arrow-up-down": ArrowUpDown,
   "refresh-cw": RefreshCw,
+  "chevron-left": ChevronLeft,
   "chevron-right": ChevronRight,
   "chevron-down": ChevronDown,
   "chevron-up": ChevronUp,

@@ -149,6 +149,8 @@
     "hideSidebar": "隐藏侧边栏",
     "showSidebar": "显示侧边栏",
     "newTab": "新建标签页",
+    "scrollTabsLeft": "向左滚动标签页",
+    "scrollTabsRight": "向右滚动标签页",
     "closeTab": "关闭标签页",
     "closeNamedTab": "关闭“%{title}”标签页",
     "pinTab": "固定标签页",
