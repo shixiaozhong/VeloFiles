@@ -40,7 +40,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Drive usage bar fill | Static / `transition-all duration-200` on refresh | Instant |
 | File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories); Git status overlays appear cleanly without row enter motion | None |
 | Status bar Git branch pill | `transition-colors duration-120` hover/active wash (`MOTION_CLASSES.hoverWash`) | Instant |
-| Sidebar update button & download spinner | `animate-spin` loop while downloading; `transition-colors duration-120` hover wash on action pill | `motion-reduce:animate-none` (static icon) |
+| Sidebar update pill & download spinner | `animate-spin` loop while downloading; `MOTION_CLASSES.buttonPress` (`active:scale-[0.97]`) on action pill | `motion-reduce:animate-none` / `motion-reduce:active:scale-100` |
 | File Shelf dock show / hide & drop highlight | `LayoutAnimation` (`200ms`) on open/close; `transition-colors duration-120` drop-target highlight | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Transfer pause / resume banner state | Semantic `warning` progress bar & icon swap with instant pause/resume button feedback | Instant |
 | Tab drag-to-detach ghost | Floating `FileDragGhost` badge & icon swap (`external-link`) when dragged away from the tab bar | Instant |

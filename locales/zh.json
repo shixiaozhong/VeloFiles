@@ -252,6 +252,8 @@
     "collapseNamed": "折叠 %{label}",
     "expandNamed": "展开 %{label}",
     "updateBtn": "更新",
+    "updateDownloadingShort": "更新中",
+    "updateRestartBtn": "重启更新",
     "updateAvailableA11y": "发现新版本 v%{version}，点击下载",
     "updateAvailableTooltip": "发现新版本 VeloFiles v%{version}，点击开始下载",
     "updateDownloadingA11y": "正在下载更新 v%{version}",

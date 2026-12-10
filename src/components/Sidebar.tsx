@@ -1842,13 +1842,13 @@ export function Sidebar() {
 
       {/* Drag preview is rendered by the unified FileDragGhost overlay */}
 
-      {/* Bottom Settings Footer with unobtrusive update action on the right */}
-      <View class="flex-row items-center gap-1 border-t border-sidebar-border p-1.5">
+      {/* Bottom Settings Footer aligned with StatusBar (h-7) and quiet update pill */}
+      <View class="h-7 flex-row items-center gap-1.5 border-t border-border px-2">
         <BaseButton
           selected={isSettingsView(currentPath())}
           accessibilityLabel={t("common.settings")}
           onPress={openSettings}
-          class={`h-8 flex-1 min-w-0 flex-row items-center gap-2 rounded-(--radius) px-2.5 focus-visible:outline-none ${
+          class={`h-6 flex-1 min-w-0 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-2 focus-visible:outline-ring ${
             isSettingsView(currentPath())
               ? "bg-accent"
               : "hover:bg-sidebar-accent active:bg-accent"
@@ -1876,6 +1876,14 @@ export function Sidebar() {
             accessibilityLabel={t("sidebar.updateAvailableA11y", {
               version: availableUpdate()?.version ?? "",
             })}
+            tooltip={
+              <TooltipBubble
+                placement="top"
+                label={t("sidebar.updateAvailableTooltip", {
+                  version: availableUpdate()?.version ?? "",
+                })}
+              />
+            }
             onPress={() => {
               const upd = availableUpdate();
               if (upd?.canInstall) {
@@ -1884,15 +1892,12 @@ export function Sidebar() {
                 openUpdateDownloadPage();
               }
             }}
-            class={`size-8 shrink-0 items-center justify-center rounded-(--radius) bg-primary/12 hover:bg-primary/20 active:bg-primary/25 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            class={`h-5 shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-transparent px-2 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
           >
-            <Icon name="cloud-download" size={15} tone="primary" />
-            <TooltipBubble
-              placement="top"
-              label={t("sidebar.updateAvailableTooltip", {
-                version: availableUpdate()?.version ?? "",
-              })}
-            />
+            <Icon name="cloud-download" size={12} tone="primary" />
+            <Text class="text-xs font-medium text-muted-foreground">
+              {t("sidebar.updateBtn")}
+            </Text>
           </BaseButton>
         </If>
 
@@ -1902,31 +1907,38 @@ export function Sidebar() {
             accessibilityLabel={t("sidebar.updateDownloadingA11y", {
               version: availableUpdate()?.version ?? "",
             })}
+            tooltip={
+              <TooltipBubble
+                placement="top"
+                label={
+                  updateProgressPercent() !== null
+                    ? t("sidebar.updateDownloadingPctTooltip", {
+                        version: availableUpdate()?.version ?? "",
+                        pct: updateProgressPercent() ?? 0,
+                      })
+                    : t("sidebar.updateDownloadingTooltip", {
+                        version: availableUpdate()?.version ?? "",
+                      })
+                }
+              />
+            }
             onPress={() => {
               requestSettingsSection("about");
               openSettings();
             }}
-            class={`size-8 shrink-0 items-center justify-center rounded-(--radius) bg-transparent hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            class={`h-5 shrink-0 flex-row items-center gap-1 rounded-full bg-transparent px-1.5 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
           >
             <Icon
               name="loader-circle"
-              size={15}
+              size={12}
               tone="primary"
               class="animate-spin motion-reduce:animate-none"
             />
-            <TooltipBubble
-              placement="top"
-              label={
-                updateProgressPercent() !== null
-                  ? t("sidebar.updateDownloadingPctTooltip", {
-                      version: availableUpdate()?.version ?? "",
-                      pct: updateProgressPercent() ?? 0,
-                    })
-                  : t("sidebar.updateDownloadingTooltip", {
-                      version: availableUpdate()?.version ?? "",
-                    })
-              }
-            />
+            <Text class="text-xs text-muted-foreground tabular-nums">
+              {updateProgressPercent() !== null
+                ? `${updateProgressPercent()}%`
+                : t("sidebar.updateDownloadingShort")}
+            </Text>
           </BaseButton>
         </If>
 
@@ -1936,16 +1948,21 @@ export function Sidebar() {
             accessibilityLabel={t("sidebar.updateReadyA11y", {
               version: availableUpdate()?.version ?? "",
             })}
+            tooltip={
+              <TooltipBubble
+                placement="top"
+                label={t("sidebar.updateReadyTooltip", {
+                  version: availableUpdate()?.version ?? "",
+                })}
+              />
+            }
             onPress={() => void applyUpdateNow()}
-            class={`size-8 shrink-0 items-center justify-center rounded-(--radius) bg-primary hover:bg-primary/90 active:bg-primary/80 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            class={`h-5 shrink-0 flex-row items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 hover:bg-primary/20 active:bg-primary/30 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
           >
-            <Icon name="circle-arrow-up" size={15} tone="primary-foreground" />
-            <TooltipBubble
-              placement="top"
-              label={t("sidebar.updateReadyTooltip", {
-                version: availableUpdate()?.version ?? "",
-              })}
-            />
+            <Icon name="arrow-up" size={12} tone="primary" />
+            <Text class="text-xs font-medium text-primary">
+              {t("sidebar.updateRestartBtn")}
+            </Text>
           </BaseButton>
         </If>
       </View>
