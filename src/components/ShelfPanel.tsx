@@ -10,6 +10,7 @@ import {
   closeShelf,
   currentPath,
   finishFileDrag,
+  isDraggingForShelf,
   isDropTargetHovered,
   isNonDirectoryPath,
   navigateAndSelect,
@@ -38,9 +39,11 @@ import {
 import { FileEntryIcon } from "./FileEntryIcon";
 
 const SHELF_PANEL_DROP_ID = "shelf:panel";
+const SHELF_DRAG_HINT_DROP_ID = "shelf:drag-hint";
 
 function ShelfDropSurface(props: {
   dropHovered: () => boolean;
+  draggingForShelf: () => boolean;
   children: unknown;
 }) {
   cleanup(() => unregisterDropTarget(SHELF_PANEL_DROP_ID));
@@ -60,8 +63,10 @@ function ShelfDropSurface(props: {
       testID="shelf-panel"
       class={`w-full border-t px-3 py-2 gap-2 ${
         props.dropHovered()
-          ? "border-primary bg-primary/10"
-          : "border-border bg-background"
+          ? "border-primary bg-primary/12"
+          : props.draggingForShelf()
+            ? "border-primary/50 bg-primary/5"
+            : "border-border bg-background"
       } ${MOTION_CLASSES.hoverWash}`}
     >
       {props.children as any}
@@ -69,8 +74,48 @@ function ShelfDropSurface(props: {
   );
 }
 
+function ShelfCollapsedDropHint(props: { dropHovered: () => boolean }) {
+  cleanup(() => unregisterDropTarget(SHELF_DRAG_HINT_DROP_ID));
+
+  return (
+    <View
+      ref={(r) =>
+        registerDropTarget({
+          id: SHELF_DRAG_HINT_DROP_ID,
+          kind: "shelf",
+          priority: 60,
+          ref: r,
+          getDestPath: () => SHELF_DROP_SENTINEL,
+          getLabel: () => t("shelf.title"),
+        })
+      }
+      testID="shelf-drag-drop-hint"
+      class={`w-full border-t px-3 py-1.5 ${
+        props.dropHovered()
+          ? "border-primary bg-primary/12"
+          : "border-primary/40 bg-primary/5"
+      } ${MOTION_CLASSES.hoverWash}`}
+    >
+      <View
+        class={`h-8 w-full flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-dashed px-3 ${
+          props.dropHovered()
+            ? "border-primary bg-primary/15"
+            : "border-primary/50 bg-background/80"
+        }`}
+      >
+        <Icon name="inbox" size={13} tone="primary" />
+        <Text class="text-xs font-medium text-primary">
+          {props.dropHovered() ? t("shelf.dropToStage") : t("shelf.dropHere")}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export function ShelfPanel() {
   const dropHovered = () => isDropTargetHovered(SHELF_PANEL_DROP_ID);
+  const compactDropHovered = () => isDropTargetHovered(SHELF_DRAG_HINT_DROP_ID);
+  const draggingForShelf = () => isDraggingForShelf();
   const canDropToCurrentDir = () => {
     const dest = currentPath();
     return Boolean(dest) && !isNonDirectoryPath(dest);
@@ -78,14 +123,21 @@ export function ShelfPanel() {
   const hasItems = () => shelfCount() > 0;
 
   return (
-    <If when={shelfOpen()}>
-      <ShelfDropSurface dropHovered={dropHovered}>
+    <If
+      when={shelfOpen()}
+      else={
+        <If when={draggingForShelf()}>
+          <ShelfCollapsedDropHint dropHovered={compactDropHovered} />
+        </If>
+      }
+    >
+      <ShelfDropSurface dropHovered={dropHovered} draggingForShelf={draggingForShelf}>
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-1.5 min-w-0">
             <Icon
               name="inbox"
               size={14}
-              tone={dropHovered() || hasItems() ? "primary" : "muted"}
+              tone={dropHovered() || draggingForShelf() || hasItems() ? "primary" : "muted"}
             />
             <Text class="text-xs font-semibold text-foreground">{t("shelf.title")}</Text>
             <If when={hasItems()}>
@@ -142,12 +194,29 @@ export function ShelfPanel() {
           else={
             <View
               testID="shelf-empty-hint"
-              class={`h-9 items-center justify-center rounded-(--radius) border border-dashed px-3 ${
-                dropHovered() ? "border-primary bg-primary/10" : "border-border bg-card/60"
+              class={`h-9 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-dashed px-3 ${
+                dropHovered()
+                  ? "border-primary bg-primary/15"
+                  : draggingForShelf()
+                    ? "border-primary/55 bg-primary/5"
+                    : "border-border bg-card/60"
               }`}
             >
-              <Text class="text-xs text-muted-foreground">
-                {dropHovered() ? t("shelf.dropToStage") : t("shelf.emptyHint")}
+              <If when={draggingForShelf() || dropHovered()}>
+                <Icon name="inbox" size={13} tone="primary" />
+              </If>
+              <Text
+                class={`text-xs ${
+                  draggingForShelf() || dropHovered()
+                    ? "font-medium text-primary"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {dropHovered()
+                  ? t("shelf.dropToStage")
+                  : draggingForShelf()
+                    ? t("shelf.dropHere")
+                    : t("shelf.emptyHint")}
               </Text>
             </View>
           }
@@ -171,6 +240,7 @@ export function ShelfPanel() {
                           e.pageY,
                           false,
                           item().entry.isDir ? [item().entry.path] : [],
+                          { fromShelf: true },
                         );
                         return true;
                       }}
@@ -217,6 +287,21 @@ export function ShelfPanel() {
                   );
                 }}
               </Each>
+              <If when={draggingForShelf()}>
+                <View
+                  testID="shelf-inline-drop-hint"
+                  class={`h-8 shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-dashed px-2.5 ${
+                    dropHovered()
+                      ? "border-primary bg-primary/15"
+                      : "border-primary/50 bg-primary/5"
+                  }`}
+                >
+                  <Icon name="plus" size={12} tone="primary" />
+                  <Text class="text-xs font-medium text-primary">
+                    {dropHovered() ? t("shelf.dropToStage") : t("shelf.dropHere")}
+                  </Text>
+                </View>
+              </If>
             </View>
           </Scroll>
         </If>

@@ -78,6 +78,7 @@ export interface ActiveFileDrag {
   sourcePane: PaneId;
   mode: TransferKind;
   fromSidebarShortcut?: boolean;
+  fromShelf?: boolean;
   x: number;
   y: number;
 }
@@ -157,6 +158,11 @@ export const activeFileDrag = () => {
 };
 export const isDraggingFolders = () => _draggingFoldersWindowId() === currentWindowId();
 export const isFileDragFromSidebar = () => _dragFromSidebarWindowId() === currentWindowId();
+export const isDraggingForShelf = () => {
+  const drag = activeFileDrag();
+  if (!drag || drag.fromShelf) return false;
+  return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
+};
 export const hoveredDropTarget = () => {
   const drag = _activeFileDrag();
   return drag && drag.windowId === currentWindowId() ? _hoveredDropTarget() : null;
@@ -198,6 +204,7 @@ function canDropOnTarget(drag: ActiveFileDrag, target: MeasuredDropTarget): bool
     return false;
   }
   if (target.kind === "shelf" || target.destPath === SHELF_DROP_SENTINEL) {
+    if (drag.fromShelf) return false;
     return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
   }
   if (
@@ -338,12 +345,13 @@ export function startFileDrag(
   pageY: number,
   copyMode: boolean,
   dirPaths: string[] = [],
-  options?: { fromSidebarShortcut?: boolean },
+  options?: { fromSidebarShortcut?: boolean; fromShelf?: boolean },
 ) {
   if (paths.length === 0) return;
   const winId = currentWindowId();
   const cleanDirPaths = dirPaths.filter((p) => !isArchiveView(p) && !isVirtualView(p));
   const fromSidebar = Boolean(options?.fromSidebarShortcut);
+  const fromShelf = Boolean(options?.fromShelf);
   clearRemeasureTimer();
   activeFileDragWindowId = winId;
   const rawWinBounds = Window.get(winId)?.state()?.bounds;
@@ -367,6 +375,7 @@ export function startFileDrag(
     sourcePane,
     mode: copyMode ? "copy" : "move",
     fromSidebarShortcut: fromSidebar,
+    fromShelf,
     x: pageX,
     y: pageY,
   });

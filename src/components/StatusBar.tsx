@@ -12,6 +12,7 @@ import {
   gitRepoSummaryFor,
   gitShowStatusBarBranch,
   gitStatusEnabled,
+  isDraggingForShelf,
   isDropTargetHovered,
   isNonDirectoryPath,
   paneIsGlobalSearch,
@@ -36,6 +37,7 @@ export function StatusBar() {
   const SHELF_PILL_DROP_ID = "shelf:statusbar";
   cleanup(() => unregisterDropTarget(SHELF_PILL_DROP_ID));
   const shelfDropHovered = () => isDropTargetHovered(SHELF_PILL_DROP_ID);
+  const draggingForShelf = () => isDraggingForShelf();
   const totalCount = () => rawEntries().length;
   const shownCount = () => visibleEntries().length;
   const selCount = () => selectedEntries().length;
@@ -170,18 +172,24 @@ export function StatusBar() {
           selected={shelfOpen()}
           accessibilityLabel={t("shelf.toggleTooltip")}
           onPress={toggleShelf}
-          class={`h-6 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 focus-visible:outline-2 focus-visible:outline-ring ${
+          class={`h-6 shrink-0 flex-row items-center gap-1 rounded-(--radius) border px-1.5 focus-visible:outline-2 focus-visible:outline-ring ${
             shelfDropHovered()
-              ? "bg-primary/20"
-              : shelfOpen()
-                ? "bg-accent"
-                : "hover:bg-muted active:bg-accent"
+              ? "border-primary bg-primary/20"
+              : draggingForShelf()
+                ? "border-dashed border-primary/55 bg-primary/10"
+                : shelfOpen()
+                  ? "border-transparent bg-accent"
+                  : "border-transparent hover:bg-muted active:bg-accent"
           } ${MOTION_CLASSES.hoverWash}`}
         >
           <Icon
             name="inbox"
             size={12}
-            tone={shelfDropHovered() || shelfOpen() || shelfCount() > 0 ? "primary" : "muted"}
+            tone={
+              shelfDropHovered() || draggingForShelf() || shelfOpen() || shelfCount() > 0
+                ? "primary"
+                : "muted"
+            }
           />
           <If when={shelfCount() > 0}>
             <Text class="text-xs font-medium text-foreground tabular-nums">

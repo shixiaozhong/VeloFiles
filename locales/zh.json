@@ -1236,6 +1236,7 @@
     "copyHere": "复制到此处",
     "clear": "清空",
     "hide": "隐藏暂存架",
+    "dropHere": "拖放至此加入暂存架",
     "dropToStage": "松开鼠标以加入暂存架",
     "emptyHint": "将文件拖放到此处，或在右键/工具栏点击「加入暂存架」以跨目录收集文件。",
     "removeItem": "从暂存架移除 %{name}",

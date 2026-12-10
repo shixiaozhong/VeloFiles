@@ -27,11 +27,20 @@ test("File Shelf collects files across folders, copies them, and moves them with
     await app.press("id:shelf-close-btn");
     await app.waitFor("id:shelf-panel", { state: "gone" });
 
-    // Navigate to dir-a, select alpha.txt, and add to Shelf
+    // Navigate to dir-a, drag alpha.txt onto the collapsed Shelf drop strip that appears mid-drag
     await enterFolder(app, dirA);
     await app.waitFor("label:alpha.txt");
-    await app.press("label:alpha.txt");
-    await app.press("id:commandbar-add-shelf-btn");
+    const alphaBox = app.layout("label:alpha.txt")!;
+    const statusShelfBtn = app.layout("id:statusbar-shelf-btn")!;
+    expect(alphaBox).not.toBeNull();
+    expect(statusShelfBtn).not.toBeNull();
+    await app.dragAndHold("label:alpha.txt", {
+      x: 0,
+      y: statusShelfBtn.y - 22 - (alphaBox.y + alphaBox.height / 2),
+    });
+    await app.waitFor("id:shelf-drag-drop-hint");
+    await app.waitFor("Drop to add to Shelf");
+    await app.drop();
     await app.waitFor("id:shelf-panel");
     await app.waitFor("id:shelf-item-alpha.txt");
 
