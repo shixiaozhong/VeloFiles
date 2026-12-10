@@ -65,6 +65,7 @@ import {
   Link2,
   List,
   LoaderCircle,
+  Lock,
   Minus,
   Monitor,
   Moon,
@@ -193,7 +194,8 @@ export type IconName =
   | "circle-arrow-up"
   | "cloud"
   | "cloud-download"
-  | "loader-circle";
+  | "loader-circle"
+  | "lock";
 
 export type IconTone =
   | "default"
@@ -304,6 +306,7 @@ const ICONS: Record<IconName, string> = {
   cloud: Cloud,
   "cloud-download": CloudDownload,
   "loader-circle": LoaderCircle,
+  lock: Lock,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {

@@ -113,6 +113,12 @@ export function localizeNativeError(raw: string): string {
   const msg = raw.trim();
   if (!msg) return msg;
 
+  if (msg.startsWith("ARCHIVE_INVALID_PASSWORD:")) {
+    return t("nativeErrors.archiveInvalidPassword");
+  }
+  if (msg.startsWith("ARCHIVE_PASSWORD_REQUIRED:")) {
+    return t("nativeErrors.archivePasswordRequired");
+  }
   if (msg === "Name cannot be empty.") return t("nativeErrors.nameEmpty");
   if (msg === "Invalid name.") return t("nativeErrors.invalidName");
   if (

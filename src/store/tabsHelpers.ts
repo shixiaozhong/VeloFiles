@@ -25,6 +25,7 @@ import {
   parentArchiveViewPath,
   parseArchiveViewPath,
 } from "../archivePath";
+import { getArchivePassword } from "./archivePasswords";
 import { folderSizeFor, folderSizesVersion } from "./folderSizes";
 import {
   defaultOpenLocation,
@@ -198,7 +199,11 @@ export function pathSegmentsForPath(cur: string): PathSegment[] {
 export async function loadPaneListing(path: string, hidden: boolean): Promise<DirListing> {
   const archive = parseArchiveViewPath(path);
   if (archive) {
-    return FileSystem.listArchiveDir(archive.archivePath, archive.innerPath);
+    return FileSystem.listArchiveDir(
+      archive.archivePath,
+      archive.innerPath,
+      getArchivePassword(archive.archivePath),
+    );
   }
   const tagColor = tagColorFromPath(path);
   if (tagColor) {

@@ -9,7 +9,11 @@ use zip::ZipArchive;
 
 use crate::types::{DirListing, FileEntry};
 
-use super::{is_tar_archive, normalize_rel_entry, run_system_tar_output, safe_join};
+use super::{
+    archive_worker_threads, classify_rar_error, classify_sevenz_error, decode_zip_name_bytes,
+    has_non_empty_password, invalid_password_err, is_tar_archive, normalize_rel_entry,
+    open_rar_archive, open_zip_entry, safe_join, sevenz_password,
+};
 
 fn collect_tar_entries<R: Read>(reader: R) -> Result<Vec<(String, bool, f64)>, String> {
     let mut archive = tar::Archive::new(reader);
@@ -47,11 +51,8 @@ pub(super) fn list_tar_entries_raw(src: &Path, lower: &str) -> Result<Vec<(Strin
         collect_tar_entries(bzip2_rs::DecoderReader::new(BufReader::new(file)))
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         let file = File::open(src).map_err(|e| format!("Could not open TAR.XZ archive: {e}"))?;
-        let mut reader = BufReader::new(file);
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut reader, &mut decoded)
-            .map_err(|e| format!("Could not decompress TAR.XZ archive: {e}"))?;
-        collect_tar_entries(io::Cursor::new(decoded))
+        let decoder = lzma_rust2::XzReader::new(BufReader::with_capacity(64 * 1024, file), true);
+        collect_tar_entries(decoder)
     } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
         let file = File::open(src).map_err(|e| format!("Could not open TAR.ZST archive: {e}"))?;
         let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
@@ -62,66 +63,33 @@ pub(super) fn list_tar_entries_raw(src: &Path, lower: &str) -> Result<Vec<(Strin
     }
 }
 
-fn parse_bsdtar_verbose_meta(tvf_line: &str, raw_name: &str) -> (bool, f64) {
-    let trimmed = tvf_line.trim_end_matches(['\r', '\n']);
-    let is_dir = raw_name.ends_with('/') || trimmed.starts_with('d');
-    if is_dir {
-        return (true, 0.0);
-    }
-    let clean_name = raw_name.trim_end_matches('/');
-    let prefix = trimmed
-        .strip_suffix(raw_name)
-        .or_else(|| trimmed.strip_suffix(clean_name))
-        .unwrap_or("");
-    let tokens: Vec<&str> = prefix.split_whitespace().collect();
-    let size = if tokens.len() >= 4 {
-        tokens[tokens.len() - 4].parse::<u64>().unwrap_or(0) as f64
-    } else {
-        0.0
-    };
-    (false, size)
-}
-
-pub(super) fn list_rar_entries_raw(src: &Path) -> Result<Vec<(String, bool, f64)>, String> {
-    let tf_out = run_system_tar_output(&[std::ffi::OsStr::new("-tf"), src.as_os_str()])?;
-    let tf_text = String::from_utf8_lossy(&tf_out);
-    let raw_names: Vec<&str> = tf_text
-        .lines()
-        .map(|l| l.trim_end_matches('\r'))
-        .filter(|l| !l.is_empty())
-        .collect();
-
-    let tvf_lines: Vec<String> =
-        run_system_tar_output(&[std::ffi::OsStr::new("-tvf"), src.as_os_str()])
-            .ok()
-            .map(|bytes| {
-                String::from_utf8_lossy(&bytes)
-                    .lines()
-                    .map(|l| l.trim_end_matches('\r').to_owned())
-                    .filter(|l| !l.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
-
-    let use_tvf = tvf_lines.len() == raw_names.len();
-    let mut entries = Vec::with_capacity(raw_names.len());
-    for (idx, raw_name) in raw_names.iter().enumerate() {
-        let norm = normalize_rel_entry(raw_name);
+pub(super) fn list_rar_entries_raw(
+    src: &Path,
+    password: Option<&str>,
+) -> Result<Vec<(String, bool, f64)>, String> {
+    let archive = open_rar_archive(src, password)?;
+    let mut entries = Vec::with_capacity(archive.len());
+    for member in archive.entries() {
+        let norm = normalize_rel_entry(&member.name);
         if norm.is_empty() {
             continue;
         }
-        let (is_dir, size) = if use_tvf {
-            parse_bsdtar_verbose_meta(&tvf_lines[idx], raw_name)
+        let size = if member.is_directory {
+            0.0
         } else {
-            (raw_name.ends_with('/'), 0.0)
+            member.unpacked_size.unwrap_or(0) as f64
         };
-        entries.push((norm, is_dir, size));
+        entries.push((norm, member.is_directory, size));
     }
     Ok(entries)
 }
 
 /// Lists direct children (virtual folders and files) inside `.zip`, `.3mf`, `.7z`, `.tar.*`, or `.rar`.
-pub fn list_archive_dir(archive_path: &str, inner_dir: &str) -> Result<DirListing, String> {
+pub fn list_archive_dir(
+    archive_path: &str,
+    inner_dir: &str,
+    password: Option<&str>,
+) -> Result<DirListing, String> {
     let src = Path::new(archive_path);
     if !src.is_file() {
         return Err(format!("Archive “{archive_path}” does not exist."));
@@ -134,6 +102,7 @@ pub fn list_archive_dir(archive_path: &str, inner_dir: &str) -> Result<DirListin
         .unwrap_or(0.0);
 
     let lower = archive_path.to_ascii_lowercase();
+    let has_pw = has_non_empty_password(password);
     let mut raw_entries: Vec<(String, bool, f64)> = Vec::new();
 
     if lower.ends_with(".zip") || lower.ends_with(".3mf") {
@@ -141,17 +110,18 @@ pub fn list_archive_dir(archive_path: &str, inner_dir: &str) -> Result<DirListin
         let mut archive =
             ZipArchive::new(file).map_err(|e| format!("Invalid ZIP/3MF archive: {e}"))?;
         for i in 0..archive.len() {
-            if let Ok(entry) = archive.by_index(i) {
+            if let Ok(entry) = archive.by_index_raw(i) {
+                let decoded_name = decode_zip_name_bytes(entry.name_raw(), entry.name());
                 raw_entries.push((
-                    normalize_rel_entry(entry.name()),
+                    normalize_rel_entry(&decoded_name),
                     entry.is_dir(),
                     if entry.is_dir() { 0.0 } else { entry.size() as f64 },
                 ));
             }
         }
     } else if lower.ends_with(".7z") {
-        let reader = sevenz_rust::SevenZReader::open(src, sevenz_rust::Password::empty())
-            .map_err(|e| format!("Invalid 7z archive: {e}"))?;
+        let reader = sevenz_rust2::ArchiveReader::open(src, sevenz_password(password))
+            .map_err(|e| classify_sevenz_error(&e, has_pw))?;
         for entry in &reader.archive().files {
             raw_entries.push((
                 normalize_rel_entry(entry.name()),
@@ -166,7 +136,7 @@ pub fn list_archive_dir(archive_path: &str, inner_dir: &str) -> Result<DirListin
     } else if is_tar_archive(&lower) {
         raw_entries = list_tar_entries_raw(src, &lower)?;
     } else if lower.ends_with(".rar") {
-        raw_entries = list_rar_entries_raw(src)?;
+        raw_entries = list_rar_entries_raw(src, password)?;
     } else {
         return Err(
             "Virtual directory browsing is supported for .zip, .7z, .3mf, .tar.*, and .rar archives."
@@ -317,75 +287,48 @@ fn extract_rar_entries_selective(
     src: &Path,
     targets: &[String],
     dest: &Path,
+    password: Option<&str>,
     push_top: &mut impl FnMut(&str),
 ) -> Result<(), String> {
-    let tf_out = run_system_tar_output(&[std::ffi::OsStr::new("-tf"), src.as_os_str()])?;
-    let tf_text = String::from_utf8_lossy(&tf_out);
-    let mut matched_members: Vec<(String, String, String, bool)> = Vec::new();
-    for raw_line in tf_text.lines() {
-        let raw_name = raw_line.trim_end_matches('\r');
-        if raw_name.is_empty() {
-            continue;
-        }
-        let entry_norm = normalize_rel_entry(raw_name);
-        if entry_norm.is_empty() {
-            continue;
-        }
-        if let Some((top_name, rel_out)) = match_selected_target(&entry_norm, targets) {
-            matched_members.push((
-                raw_name.to_owned(),
-                top_name,
-                rel_out,
-                raw_name.ends_with('/'),
-            ));
-        }
-    }
-    if matched_members.is_empty() {
-        return Ok(());
-    }
+    let has_pw = has_non_empty_password(password);
+    let mut archive = open_rar_archive(src, password)?;
+    let matched_members: Vec<(usize, String, String, bool)> = archive
+        .entries()
+        .enumerate()
+        .filter_map(|(idx, member)| {
+            let entry_norm = normalize_rel_entry(&member.name);
+            if entry_norm.is_empty() {
+                return None;
+            }
+            let (top_name, rel_out) = match_selected_target(&entry_norm, targets)?;
+            Some((idx, top_name, rel_out, member.is_directory))
+        })
+        .collect();
 
-    let stamp = std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let stage = std::env::temp_dir().join(format!("velofiles_rar_sel_{stamp}"));
-    fs::create_dir_all(&stage)
-        .map_err(|e| format!("Could not create temp extraction folder: {e}"))?;
-
-    let mut args: Vec<std::ffi::OsString> = vec![
-        "-xf".into(),
-        src.as_os_str().to_os_string(),
-        "-C".into(),
-        stage.as_os_str().to_os_string(),
-    ];
-    for (raw_name, _, _, _) in &matched_members {
-        args.push(raw_name.into());
-    }
-    let arg_refs: Vec<&std::ffi::OsStr> = args.iter().map(|s| s.as_os_str()).collect();
-    let res = run_system_tar_output(&arg_refs).and_then(|_| {
-        for (raw_name, top_name, rel_out, is_dir) in &matched_members {
-            let staged_rel = normalize_rel_entry(raw_name);
-            let staged_path = safe_join(&stage, Path::new(&staged_rel))?;
-            let out_path = safe_join(dest, Path::new(rel_out))?;
-            if *is_dir || staged_path.is_dir() {
-                fs::create_dir_all(&out_path)
-                    .map_err(|e| format!("Could not create directory: {e}"))?;
-                push_top(top_name);
-            } else if staged_path.is_file() {
-                if let Some(parent) = out_path.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("Could not create parent directory: {e}"))?;
-                }
-                fs::copy(&staged_path, &out_path)
-                    .map_err(|e| format!("Could not copy extracted RAR file: {e}"))?;
-                push_top(top_name);
+    for (idx, top_name, rel_out, is_dir) in matched_members {
+        let out_path = safe_join(dest, Path::new(&rel_out))?;
+        if is_dir {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| format!("Could not create directory: {e}"))?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create parent directory: {e}"))?;
+            }
+            let mut out_file =
+                File::create(&out_path).map_err(|e| format!("Could not write file: {e}"))?;
+            let copy_res = archive
+                .by_index(idx)
+                .and_then(|entry| entry.copy_to(&mut out_file))
+                .map_err(|e| classify_rar_error(&e, has_pw));
+            if let Err(err) = copy_res {
+                let _ = fs::remove_file(&out_path);
+                return Err(err);
             }
         }
-        Ok(())
-    });
-
-    let _ = fs::remove_dir_all(&stage);
-    res
+        push_top(&top_name);
+    }
+    Ok(())
 }
 
 /// Extracts specific inner file or folder paths from `.zip`, `.3mf`, `.7z`, `.tar.*`, or `.rar` into `dest_dir`,
@@ -394,6 +337,7 @@ pub fn extract_archive_entries(
     archive_path: &str,
     entry_paths: &[String],
     dest_dir: &str,
+    password: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let src = Path::new(archive_path);
     if !src.is_file() {
@@ -414,6 +358,7 @@ pub fn extract_archive_entries(
     }
 
     let lower = archive_path.to_ascii_lowercase();
+    let has_pw = has_non_empty_password(password);
     let mut created_top: Vec<String> = Vec::new();
     let mut seen_top: HashSet<String> = HashSet::new();
     let mut push_top = |top_name: &str| {
@@ -428,36 +373,49 @@ pub fn extract_archive_entries(
         let file = File::open(src).map_err(|e| format!("Could not open archive: {e}"))?;
         let mut archive =
             ZipArchive::new(file).map_err(|e| format!("Invalid ZIP/3MF archive: {e}"))?;
+        let mut matched: Vec<(usize, String, String, bool, bool)> = Vec::new();
         for i in 0..archive.len() {
-            let mut entry = archive
-                .by_index(i)
+            let raw = archive
+                .by_index_raw(i)
                 .map_err(|e| format!("Could not read ZIP entry: {e}"))?;
-            let entry_norm = normalize_rel_entry(entry.name());
+            let decoded_name = decode_zip_name_bytes(raw.name_raw(), raw.name());
+            let entry_norm = normalize_rel_entry(&decoded_name);
             if entry_norm.is_empty() {
                 continue;
             }
-            let Some((top_name, rel_out)) = match_selected_target(&entry_norm, &targets) else {
-                continue;
-            };
+            if let Some((top_name, rel_out)) = match_selected_target(&entry_norm, &targets) {
+                matched.push((i, top_name, rel_out, raw.is_dir(), raw.encrypted()));
+            }
+        }
+        for (i, top_name, rel_out, is_dir, encrypted) in matched {
             let out_path = safe_join(dest, Path::new(&rel_out))?;
-            if entry.is_dir() {
+            if is_dir {
                 fs::create_dir_all(&out_path)
                     .map_err(|e| format!("Could not create directory: {e}"))?;
             } else {
+                let mut entry = open_zip_entry(&mut archive, i, encrypted, password)?;
                 if let Some(parent) = out_path.parent() {
                     fs::create_dir_all(parent)
                         .map_err(|e| format!("Could not create parent directory: {e}"))?;
                 }
                 let mut out_file =
                     File::create(&out_path).map_err(|e| format!("Could not write file: {e}"))?;
-                io::copy(&mut entry, &mut out_file)
-                    .map_err(|e| format!("Could not extract file: {e}"))?;
+                if let Err(e) = io::copy(&mut entry, &mut out_file) {
+                    let _ = fs::remove_file(&out_path);
+                    if encrypted {
+                        return Err(invalid_password_err(&format!(
+                            "Incorrect password or corrupted ZIP entry: {e}"
+                        )));
+                    }
+                    return Err(format!("Could not extract file: {e}"));
+                }
             }
             push_top(&top_name);
         }
     } else if lower.ends_with(".7z") {
-        let mut reader = sevenz_rust::SevenZReader::open(src, sevenz_rust::Password::empty())
-            .map_err(|e| format!("Invalid 7z archive: {e}"))?;
+        let mut reader = sevenz_rust2::ArchiveReader::open(src, sevenz_password(password))
+            .map_err(|e| classify_sevenz_error(&e, has_pw))?;
+        reader.set_thread_count(archive_worker_threads(8));
         let mut op_err: Option<String> = None;
         let res = reader.for_each_entries(|entry, entry_reader| {
             let entry_norm = normalize_rel_entry(entry.name());
@@ -494,7 +452,12 @@ pub fn extract_archive_entries(
                     }
                 };
                 if let Err(e) = io::copy(entry_reader, &mut out_file) {
-                    op_err = Some(format!("Could not extract file: {e}"));
+                    let _ = fs::remove_file(&out_path);
+                    op_err = Some(if has_pw {
+                        invalid_password_err(&format!("Incorrect password for 7z archive: {e}"))
+                    } else {
+                        format!("Could not extract file: {e}")
+                    });
                     return Ok(false);
                 }
             }
@@ -504,7 +467,7 @@ pub fn extract_archive_entries(
         if let Some(err) = op_err {
             return Err(err);
         }
-        res.map_err(|e| format!("Could not extract 7z entry: {e}"))?;
+        res.map_err(|e| classify_sevenz_error(&e, has_pw))?;
     } else if lower.ends_with(".tar") {
         let file = File::open(src).map_err(|e| format!("Could not open TAR archive: {e}"))?;
         extract_tar_entries_selective(BufReader::new(file), &targets, dest, &mut push_top)?;
@@ -526,18 +489,15 @@ pub fn extract_archive_entries(
         )?;
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         let file = File::open(src).map_err(|e| format!("Could not open TAR.XZ archive: {e}"))?;
-        let mut reader = BufReader::new(file);
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut reader, &mut decoded)
-            .map_err(|e| format!("Could not decompress TAR.XZ archive: {e}"))?;
-        extract_tar_entries_selective(io::Cursor::new(decoded), &targets, dest, &mut push_top)?;
+        let decoder = lzma_rust2::XzReader::new(BufReader::with_capacity(64 * 1024, file), true);
+        extract_tar_entries_selective(decoder, &targets, dest, &mut push_top)?;
     } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
         let file = File::open(src).map_err(|e| format!("Could not open TAR.ZST archive: {e}"))?;
         let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
             .map_err(|e| format!("Could not open ZST stream: {e}"))?;
         extract_tar_entries_selective(decoder, &targets, dest, &mut push_top)?;
     } else if lower.ends_with(".rar") {
-        extract_rar_entries_selective(src, &targets, dest, &mut push_top)?;
+        extract_rar_entries_selective(src, &targets, dest, password, &mut push_top)?;
     } else {
         return Err(
             "Selective extraction is supported for .zip, .7z, .3mf, .tar.*, and .rar archives."

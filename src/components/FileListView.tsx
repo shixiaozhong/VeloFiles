@@ -9,6 +9,7 @@ import {
   calculateFolderSizes,
   cancelFolderSizeChannel,
   cancelGitStatusChannel,
+  classifyArchivePasswordError,
   clearSearch,
   clearSelection,
   clipboard,
@@ -63,6 +64,7 @@ import {
   setSearchScope,
   startFileDrag,
   tagColorFromPath,
+  unlockArchiveAndRefresh,
   tagDef,
   unregisterDropTarget,
   type PaneId,
@@ -686,24 +688,73 @@ export function FileListView(props: { pane?: PaneId }) {
           </If>
         }
       >
-        {(err) => (
-          <EmptyState
-            icon="alert-circle"
-            title={t("fileList.couldNotOpenFolder")}
-            description={err()}
-            action={
-              <View class="flex-row gap-2">
-                <Button label={t("common.retry")} variant="outline" size="sm" onPress={refresh} />
-                <Button
-                  label={t("fileList.goHome")}
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => navigate(FileSystem.homeDir(), pane())}
+        {(err) => {
+          const pwKind = () => classifyArchivePasswordError(err());
+          const archiveInfo = () => parseArchiveViewPath(state().path);
+          return (
+            <If
+              when={pwKind() && archiveInfo()}
+              else={
+                <EmptyState
+                  icon="alert-circle"
+                  title={t("fileList.couldNotOpenFolder")}
+                  description={err()}
+                  action={
+                    <View class="flex-row gap-2">
+                      <Button label={t("common.retry")} variant="outline" size="sm" onPress={refresh} />
+                      <Button
+                        label={t("fileList.goHome")}
+                        variant="secondary"
+                        size="sm"
+                        onPress={() => navigate(FileSystem.homeDir(), pane())}
+                      />
+                    </View>
+                  }
                 />
-              </View>
-            }
-          />
-        )}
+              }
+            >
+              <EmptyState
+                icon="lock"
+                title={
+                  pwKind() === "invalid"
+                    ? t("dialogs.wrongPasswordTitle")
+                    : t("dialogs.encryptedArchiveTitle")
+                }
+                description={
+                  archiveInfo()
+                    ? folderTitleFromPath(archiveInfo()!.archivePath)
+                    : t("dialogs.encryptedArchiveDesc")
+                }
+                action={
+                  <View class="flex-row gap-2">
+                    <Button
+                      label={t("dialogs.enterPasswordAction")}
+                      variant="primary"
+                      size="sm"
+                      testID="archive-unlock-btn"
+                      onPress={() => {
+                        const info = archiveInfo();
+                        if (info) {
+                          void unlockArchiveAndRefresh(
+                            info.archivePath,
+                            pwKind() === "invalid",
+                            pane(),
+                          );
+                        }
+                      }}
+                    />
+                    <Button
+                      label={t("fileList.goHome")}
+                      variant="secondary"
+                      size="sm"
+                      onPress={() => navigate(FileSystem.homeDir(), pane())}
+                    />
+                  </View>
+                }
+              />
+            </If>
+          );
+        }}
           </If>
           </>
         }

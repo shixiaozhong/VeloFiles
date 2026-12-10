@@ -24,6 +24,223 @@ pub use extract::{
 pub(super) const ARCHIVE_CHUNK_SIZE: usize = 128 * 1024;
 const NOOP_CURRENT_NAME: &str = "";
 
+pub(super) const ERR_PASSWORD_REQUIRED: &str = "ARCHIVE_PASSWORD_REQUIRED:";
+pub(super) const ERR_INVALID_PASSWORD: &str = "ARCHIVE_INVALID_PASSWORD:";
+
+pub(super) fn password_required_err(detail: &str) -> String {
+    format!("{ERR_PASSWORD_REQUIRED} {detail}")
+}
+
+pub(super) fn invalid_password_err(detail: &str) -> String {
+    format!("{ERR_INVALID_PASSWORD} {detail}")
+}
+
+pub(super) fn has_non_empty_password(password: Option<&str>) -> bool {
+    password.is_some_and(|p| !p.is_empty())
+}
+
+pub(super) fn archive_worker_threads(max_threads: usize) -> u32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(max_threads)
+        .max(1) as u32
+}
+
+/// Decodes raw ZIP filename bytes with UTF-8 first, then falls back to GB18030/GBK (legacy
+/// Windows Chinese ZIP tools where UTF-8 flag bit 11 is unset and `zip`'s default CP437 decoder
+/// would produce box-drawing mojibake), then Big5, Shift-JIS, and finally `fallback_name`.
+pub(super) fn decode_zip_name_bytes(name_raw: &[u8], fallback_name: &str) -> String {
+    if let Ok(utf8) = std::str::from_utf8(name_raw) {
+        return utf8.to_owned();
+    }
+    let (gb_decoded, _, gb_errors) = encoding_rs::GB18030.decode(name_raw);
+    if !gb_errors {
+        return gb_decoded.into_owned();
+    }
+    let (big5_decoded, _, big5_errors) = encoding_rs::BIG5.decode(name_raw);
+    if !big5_errors {
+        return big5_decoded.into_owned();
+    }
+    let (sjis_decoded, _, sjis_errors) = encoding_rs::SHIFT_JIS.decode(name_raw);
+    if !sjis_errors {
+        return sjis_decoded.into_owned();
+    }
+    if !fallback_name.is_empty() && !fallback_name.contains('\u{FFFD}') {
+        return fallback_name.to_owned();
+    }
+    gb_decoded.into_owned()
+}
+
+/// Decodes and validates a ZIP entry's relative path so unsafe traversal (`..`, root, drive
+/// prefixes, NUL bytes) is blocked while preserving GBK/GB18030 filenames cleanly.
+pub(super) fn safe_zip_rel_path(name_raw: &[u8], fallback_name: &str) -> Result<PathBuf, String> {
+    let decoded = decode_zip_name_bytes(name_raw, fallback_name);
+    if decoded.contains('\0') {
+        return Err(format!("Blocked unsafe path in ZIP: {decoded}"));
+    }
+    let normalized = decoded.replace('\\', "/");
+    let mut rel = PathBuf::new();
+    for comp in Path::new(&normalized).components() {
+        match comp {
+            Component::Normal(part) => rel.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("Blocked unsafe path in ZIP: {decoded}"));
+            }
+        }
+    }
+    Ok(rel)
+}
+
+pub(super) fn open_zip_entry<'a, R: Read + io::Seek>(
+    archive: &'a mut zip::ZipArchive<R>,
+    index: usize,
+    encrypted: bool,
+    password: Option<&str>,
+) -> Result<zip::read::ZipFile<'a, R>, String> {
+    if encrypted {
+        let Some(pw) = password.filter(|s| !s.is_empty()) else {
+            return Err(password_required_err("This ZIP archive is encrypted."));
+        };
+        match archive.by_index_decrypt(index, pw.as_bytes()) {
+            Ok(file) => Ok(file),
+            Err(zip::result::ZipError::InvalidPassword) => {
+                Err(invalid_password_err("Incorrect password for ZIP archive."))
+            }
+            Err(zip::result::ZipError::UnsupportedArchive(msg))
+                if msg.to_ascii_lowercase().contains("password") =>
+            {
+                Err(invalid_password_err("Incorrect password for ZIP archive."))
+            }
+            Err(e) => Err(format!("Could not decrypt ZIP entry: {e}")),
+        }
+    } else {
+        match archive.by_index(index) {
+            Ok(file) => Ok(file),
+            Err(zip::result::ZipError::UnsupportedArchive(msg))
+                if msg.to_ascii_lowercase().contains("password") =>
+            {
+                Err(password_required_err("This ZIP archive is encrypted."))
+            }
+            Err(e) => Err(format!("Could not read ZIP entry: {e}")),
+        }
+    }
+}
+
+pub(super) fn sevenz_password(password: Option<&str>) -> sevenz_rust2::Password {
+    match password.filter(|s| !s.is_empty()) {
+        Some(pw) => sevenz_rust2::Password::from(pw),
+        None => sevenz_rust2::Password::empty(),
+    }
+}
+
+pub(super) fn classify_sevenz_error(err: &sevenz_rust2::Error, has_password: bool) -> String {
+    use sevenz_rust2::Error as SzErr;
+    match err {
+        SzErr::PasswordRequired => password_required_err("This 7z archive is encrypted."),
+        SzErr::MaybeBadPassword(_) => {
+            if has_password {
+                invalid_password_err("Incorrect password for 7z archive.")
+            } else {
+                password_required_err("This 7z archive is encrypted.")
+            }
+        }
+        SzErr::ChecksumVerificationFailed
+        | SzErr::NextHeaderCrcMismatch
+        | SzErr::BadTerminatedStreamsInfo(_)
+        | SzErr::BadTerminatedHeader(_)
+        | SzErr::BadTerminatedPackInfo(_)
+        | SzErr::BadTerminatedUnpackInfo
+        | SzErr::BadTerminatedSubStreamsInfo
+            if has_password =>
+        {
+            invalid_password_err("Incorrect password for 7z archive.")
+        }
+        other => format!("Could not read 7z archive: {other}"),
+    }
+}
+
+pub(super) fn classify_rar_error(err: &unrar_rs::RarError, has_password: bool) -> String {
+    use unrar_rs::RarError;
+    match err {
+        RarError::EncryptedArchive | RarError::EncryptedMember { .. } => {
+            if has_password {
+                invalid_password_err("Incorrect password for RAR archive.")
+            } else {
+                password_required_err("This RAR archive is encrypted.")
+            }
+        }
+        RarError::InvalidPassword | RarError::WrongPassword { .. } => {
+            if has_password {
+                invalid_password_err("Incorrect password for RAR archive.")
+            } else {
+                password_required_err("This RAR archive is encrypted.")
+            }
+        }
+        RarError::DataCrcMismatch { .. } | RarError::Blake2Mismatch { .. } if has_password => {
+            invalid_password_err("Incorrect password for RAR archive.")
+        }
+        other => format!("Could not read RAR archive: {other}"),
+    }
+}
+
+pub(super) fn open_rar_archive(
+    src: &Path,
+    password: Option<&str>,
+) -> Result<unrar_rs::RarArchive, String> {
+    let file = File::open(src).map_err(|e| format!("Could not open RAR archive: {e}"))?;
+    let has_pw = has_non_empty_password(password);
+    let res = match password.filter(|s| !s.is_empty()) {
+        Some(pw) => unrar_rs::RarArchive::open_with_password(file, pw),
+        None => unrar_rs::RarArchive::open(file),
+    };
+    res.map_err(|e| classify_rar_error(&e, has_pw))
+}
+
+/// Locates an installed native 7-Zip CLI (`7z.exe` / `7z`) once per process to accelerate
+/// large solid `.7z` extractions while keeping pure-Rust `sevenz-rust2` as universal fallback.
+pub(super) fn find_native_7z_cli() -> Option<&'static Path> {
+    static NATIVE_7Z: OnceLock<Option<PathBuf>> = OnceLock::new();
+    NATIVE_7Z
+        .get_or_init(|| {
+            #[cfg(windows)]
+            {
+                let candidates = [
+                    PathBuf::from(r"C:\Program Files\7-Zip\7z.exe"),
+                    PathBuf::from(r"C:\Program Files (x86)\7-Zip\7z.exe"),
+                ];
+                for c in candidates {
+                    if c.is_file() {
+                        return Some(c);
+                    }
+                }
+                if let Some(path_var) = std::env::var_os("PATH") {
+                    for dir in std::env::split_paths(&path_var) {
+                        let exe = dir.join("7z.exe");
+                        if exe.is_file() {
+                            return Some(exe);
+                        }
+                    }
+                }
+                None
+            }
+            #[cfg(not(windows))]
+            {
+                if let Some(path_var) = std::env::var_os("PATH") {
+                    for dir in std::env::split_paths(&path_var) {
+                        let bin = dir.join("7z");
+                        if bin.is_file() {
+                            return Some(bin);
+                        }
+                    }
+                }
+                None
+            }
+        })
+        .as_deref()
+}
+
 /// Supported output archive formats for compression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
 pub enum ArchiveFormat {
@@ -93,10 +310,6 @@ impl ArchiveProgressCtx {
     pub(super) fn set_totals(&self, total_bytes: u64, total_items: u32) {
         self.total_bytes.store(total_bytes, Ordering::Relaxed);
         self.total_items.store(total_items, Ordering::Relaxed);
-    }
-
-    pub(super) fn set_total_bytes(&self, total_bytes: u64) {
-        self.total_bytes.store(total_bytes, Ordering::Relaxed);
     }
 
     pub(super) fn add_processed_bytes(&self, delta: u64) {
@@ -373,32 +586,6 @@ pub(super) fn is_tar_archive(lower: &str) -> bool {
         || lower.ends_with(".txz")
         || lower.ends_with(".tar.zst")
         || lower.ends_with(".tzst")
-}
-
-pub(super) fn run_system_tar_output(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
-    use std::process::{Command, Stdio};
-
-    let mut cmd = Command::new("tar");
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Could not invoke system tar for RAR archive: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "RAR operation failed (requires Windows 11 23H2+ libarchive or unrar): {}",
-            stderr.trim()
-        ));
-    }
-    Ok(output.stdout)
 }
 
 pub(super) fn register_job(kind: ArchiveJobKind, initial_name: String) -> Arc<ArchiveJob> {

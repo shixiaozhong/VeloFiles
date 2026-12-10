@@ -15,7 +15,9 @@ import { FileEntryIcon } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
 import {
   activeDialog,
+  archivePasswordsVersion,
   currentPath,
+  getArchivePassword,
   isArchiveView,
   isBrowsableArchivePath,
   launcherOpen,
@@ -100,10 +102,17 @@ export function DetailsPane() {
         return undefined;
       }
       const parsed = parseArchiveViewPath(entry.path);
-      return parsed && parsed.innerPath ? parsed : undefined;
+      return parsed && parsed.innerPath
+        ? { ...parsed, pwVer: archivePasswordsVersion() }
+        : undefined;
     },
     async (req) => {
-      const res = await FilePreview.inspectArchiveEntry(req.archivePath, req.innerPath, 1024);
+      const res = await FilePreview.inspectArchiveEntry(
+        req.archivePath,
+        req.innerPath,
+        1024,
+        getArchivePassword(req.archivePath),
+      );
       return res.fileUrl;
     },
   );

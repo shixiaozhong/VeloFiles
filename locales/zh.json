@@ -409,7 +409,19 @@
     "enterName": "请输入名称。",
     "archiveName": "压缩包名称",
     "format": "压缩格式",
-    "formatLabel": "%{label} 格式"
+    "formatLabel": "%{label} 格式",
+    "compressPassword": "密码（可选）",
+    "compressPasswordPlaceholder": "留空则不加密",
+    "archivePasswordTitle": "输入解压密码",
+    "passwordLabel": "密码",
+    "passwordPlaceholder": "输入压缩包密码",
+    "enterPassword": "请输入密码。",
+    "wrongPassword": "密码错误，请重试。",
+    "unlockAction": "解锁",
+    "enterPasswordAction": "输入密码",
+    "encryptedArchiveTitle": "压缩包已加密",
+    "encryptedArchiveDesc": "需要密码才能查看此压缩包。",
+    "wrongPasswordTitle": "密码不正确"
   },
   "batchRename": {
     "title": "批量重命名 %{count} 个项目",
@@ -1236,6 +1248,8 @@
     "copied": "已复制"
   },
   "nativeErrors": {
+    "archivePasswordRequired": "压缩包已加密，需要密码。",
+    "archiveInvalidPassword": "压缩包密码错误。",
     "nameEmpty": "名称不能为空。",
     "invalidName": "名称无效。",
     "pathSeparators": "名称不能包含路径分隔符（/ 或 \\）。",

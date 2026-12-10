@@ -268,18 +268,31 @@ impl FileSystem {
         dest_dir: String,
         format: ArchiveFormat,
         archive_name: Option<String>,
+        password: Option<String>,
     ) -> Result<String, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                archive::compress_entries(&sources, &dest_dir, format, archive_name.as_deref())
+                archive::compress_entries(
+                    &sources,
+                    &dest_dir,
+                    format,
+                    archive_name.as_deref(),
+                    password.as_deref(),
+                )
             })
             .await
             .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            archive::compress_entries(&sources, &dest_dir, format, archive_name.as_deref())
+            archive::compress_entries(
+                &sources,
+                &dest_dir,
+                format,
+                archive_name.as_deref(),
+                password.as_deref(),
+            )
         }
     }
 
@@ -303,16 +316,29 @@ impl FileSystem {
         archive_path: String,
         dest_dir: String,
         into_subfolder: bool,
+        password: Option<String>,
     ) -> Result<String, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || archive::extract_archive(&archive_path, &dest_dir, into_subfolder))
-                .await
-                .map_err(|e| e.to_string())?
+            blocking(move || {
+                archive::extract_archive(
+                    &archive_path,
+                    &dest_dir,
+                    into_subfolder,
+                    password.as_deref(),
+                )
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            archive::extract_archive(&archive_path, &dest_dir, into_subfolder)
+            archive::extract_archive(
+                &archive_path,
+                &dest_dir,
+                into_subfolder,
+                password.as_deref(),
+            )
         }
     }
 
@@ -322,8 +348,9 @@ impl FileSystem {
         dest_dir: String,
         format: ArchiveFormat,
         archive_name: Option<String>,
+        password: Option<String>,
     ) -> Result<u32, String> {
-        archive::start_compress_job(sources, dest_dir, format, archive_name)
+        archive::start_compress_job(sources, dest_dir, format, archive_name, password)
     }
 
     /// Inspects an archive against `dest_dir` and returns destination collisions that would occur
@@ -331,16 +358,19 @@ impl FileSystem {
     pub async fn inspect_extract_conflicts(
         archive_path: String,
         dest_dir: String,
+        password: Option<String>,
     ) -> Result<Vec<ExtractConflictItem>, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || archive::inspect_extract_conflicts(&archive_path, &dest_dir))
-                .await
-                .map_err(|e| e.to_string())?
+            blocking(move || {
+                archive::inspect_extract_conflicts(&archive_path, &dest_dir, password.as_deref())
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            archive::inspect_extract_conflicts(&archive_path, &dest_dir)
+            archive::inspect_extract_conflicts(&archive_path, &dest_dir, password.as_deref())
         }
     }
 
@@ -349,8 +379,9 @@ impl FileSystem {
         archive_path: String,
         dest_dir: String,
         into_subfolder: bool,
+        password: Option<String>,
     ) -> Result<u32, String> {
-        archive::start_extract_job(archive_path, dest_dir, into_subfolder)
+        archive::start_extract_job(archive_path, dest_dir, into_subfolder, password)
     }
 
     /// Starts an asynchronous background extraction job with per-entry conflict policies
@@ -361,6 +392,7 @@ impl FileSystem {
         into_subfolder: bool,
         conflict_rules: Vec<ExtractConflictRule>,
         default_policy: ConflictPolicy,
+        password: Option<String>,
     ) -> Result<u32, String> {
         archive::start_extract_job_with_conflicts(
             archive_path,
@@ -368,6 +400,7 @@ impl FileSystem {
             into_subfolder,
             conflict_rules,
             default_policy,
+            password,
         )
     }
 
@@ -417,16 +450,22 @@ impl FileSystem {
     }
 
     /// Lists direct virtual folders and files inside `.zip`, `.7z`, `.3mf`, `.tar.*`, or `.rar` at `inner_dir`.
-    pub async fn list_archive_dir(archive_path: String, inner_dir: String) -> Result<DirListing, String> {
+    pub async fn list_archive_dir(
+        archive_path: String,
+        inner_dir: String,
+        password: Option<String>,
+    ) -> Result<DirListing, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || archive::list_archive_dir(&archive_path, &inner_dir))
-                .await
-                .map_err(|e| e.to_string())?
+            blocking(move || {
+                archive::list_archive_dir(&archive_path, &inner_dir, password.as_deref())
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            archive::list_archive_dir(&archive_path, &inner_dir)
+            archive::list_archive_dir(&archive_path, &inner_dir, password.as_deref())
         }
     }
 
@@ -435,16 +474,29 @@ impl FileSystem {
         archive_path: String,
         entry_paths: Vec<String>,
         dest_dir: String,
+        password: Option<String>,
     ) -> Result<Vec<String>, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || archive::extract_archive_entries(&archive_path, &entry_paths, &dest_dir))
-                .await
-                .map_err(|e| e.to_string())?
+            blocking(move || {
+                archive::extract_archive_entries(
+                    &archive_path,
+                    &entry_paths,
+                    &dest_dir,
+                    password.as_deref(),
+                )
+            })
+            .await
+            .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            archive::extract_archive_entries(&archive_path, &entry_paths, &dest_dir)
+            archive::extract_archive_entries(
+                &archive_path,
+                &entry_paths,
+                &dest_dir,
+                password.as_deref(),
+            )
         }
     }
 
@@ -749,7 +801,8 @@ mod tests {
         // Extract ZIP into subfolder
         let out_dir = root.join("extracted");
         fs::create_dir_all(&out_dir).unwrap();
-        let target = archive::extract_archive(&zip_path, &out_dir.to_string_lossy(), true).unwrap();
+        let target =
+            archive::extract_archive(&zip_path, &out_dir.to_string_lossy(), true, None).unwrap();
         assert_eq!(
             fs::read_to_string(Path::new(&target).join("sample").join("hello.txt")).unwrap(),
             "hello"
@@ -777,10 +830,12 @@ mod tests {
                 &root.to_string_lossy(),
                 fmt,
                 Some("multi_test"),
+                None,
             )
             .unwrap();
             assert!(Path::new(&arc).is_file());
-            let dest = archive::extract_archive(&arc, &out_dir.to_string_lossy(), true).unwrap();
+            let dest =
+                archive::extract_archive(&arc, &out_dir.to_string_lossy(), true, None).unwrap();
             assert_eq!(
                 fs::read_to_string(Path::new(&dest).join("sample").join("hello.txt")).unwrap(),
                 "hello"
@@ -1107,6 +1162,7 @@ mod tests {
                 out_dir.to_string_lossy().into_owned(),
                 fmt,
                 Some(name),
+                None,
             )
             .unwrap();
 
@@ -1132,6 +1188,7 @@ mod tests {
                 archive_path,
                 ext_dest.to_string_lossy().into_owned(),
                 true,
+                None,
             )
             .unwrap();
 
@@ -1181,6 +1238,7 @@ mod tests {
             out_dir.to_string_lossy().into_owned(),
             ArchiveFormat::SevenZ,
             Some("cancelled_pack".to_owned()),
+            None,
         )
         .unwrap();
         FileSystem::cancel_archive_job(comp_id);
@@ -1218,6 +1276,7 @@ mod tests {
             &out_dir.to_string_lossy(),
             ArchiveFormat::Zip,
             Some("multi_part"),
+            None,
         )
         .unwrap();
 
@@ -1225,6 +1284,7 @@ mod tests {
             zip_path,
             ext_dir.to_string_lossy().into_owned(),
             true,
+            None,
         )
         .unwrap();
         FileSystem::cancel_archive_job(ext_id);
@@ -1359,6 +1419,7 @@ mod tests {
                 &root.to_string_lossy(),
                 fmt,
                 Some(name),
+                None,
             )
             .unwrap();
             if is_3mf {
@@ -1368,13 +1429,13 @@ mod tests {
                 assert!(archive::is_supported_archive(&archive_path));
             }
 
-            let root_list = archive::list_archive_dir(&archive_path, "").unwrap();
+            let root_list = archive::list_archive_dir(&archive_path, "", None).unwrap();
             let root_names: Vec<&str> = root_list.entries.iter().map(|e| e.name.as_str()).collect();
             assert_eq!(root_names, vec!["3D", "Metadata", "readme.txt"]);
             assert!(root_list.entries[0].is_dir);
             assert!(!root_list.entries[2].is_dir);
 
-            let meta_list = archive::list_archive_dir(&archive_path, "Metadata").unwrap();
+            let meta_list = archive::list_archive_dir(&archive_path, "Metadata", None).unwrap();
             let meta_names: Vec<&str> = meta_list.entries.iter().map(|e| e.name.as_str()).collect();
             assert_eq!(meta_names, vec!["plate_1.png", "slice_info.config"]);
 
@@ -1385,6 +1446,7 @@ mod tests {
                 &archive_path,
                 &["Metadata/slice_info.config".to_owned()],
                 &single_out.to_string_lossy(),
+                None,
             )
             .unwrap();
             assert_eq!(created.len(), 1);
@@ -1400,6 +1462,7 @@ mod tests {
                 &archive_path,
                 &["3D".to_owned()],
                 &dir_out.to_string_lossy(),
+                None,
             )
             .unwrap();
             assert_eq!(created_dirs.len(), 1);
@@ -1408,7 +1471,8 @@ mod tests {
             if is_3mf {
                 let full_out = root.join("out_full_3mf");
                 fs::create_dir_all(&full_out).unwrap();
-                archive::extract_archive(&archive_path, &full_out.to_string_lossy(), true).unwrap();
+                archive::extract_archive(&archive_path, &full_out.to_string_lossy(), true, None)
+                    .unwrap();
                 assert!(full_out.join("model").join("3D").join("3dmodel.model").is_file());
             }
         }
@@ -1536,6 +1600,7 @@ mod tests {
                 &root.to_string_lossy(),
                 fmt,
                 Some(name),
+                None,
             )
             .unwrap();
 
@@ -1544,8 +1609,12 @@ mod tests {
             fs::write(dest.join("alpha.txt"), "OLD-ALPHA").unwrap();
             fs::write(dest.join("docs").join("beta.txt"), "OLD-BETA").unwrap();
 
-            let conflicts =
-                archive::inspect_extract_conflicts(&archive_path, &dest.to_string_lossy()).unwrap();
+            let conflicts = archive::inspect_extract_conflicts(
+                &archive_path,
+                &dest.to_string_lossy(),
+                None,
+            )
+            .unwrap();
             let rels: Vec<&str> = conflicts.iter().map(|c| c.relative_path.as_str()).collect();
             // Existing directory "docs" is NOT flagged as a conflict; only the 2 colliding files are.
             assert_eq!(rels.len(), 2, "expected 2 conflicts for {name}, got {rels:?}");
@@ -1568,6 +1637,7 @@ mod tests {
                     },
                 ],
                 ConflictPolicy::Overwrite,
+                None,
             )
             .unwrap();
 
@@ -1592,6 +1662,7 @@ mod tests {
                     policy: ConflictPolicy::Overwrite,
                 }],
                 ConflictPolicy::Skip,
+                None,
             )
             .unwrap();
             assert_eq!(fs::read_to_string(dest.join("alpha.txt")).unwrap(), "NEW-ALPHA");
@@ -1635,9 +1706,14 @@ mod tests {
             }
         }
 
-        let archive_path =
-            archive::compress_entries(&sources, &root.to_string_lossy(), ArchiveFormat::Zip, Some("many"))
-                .unwrap();
+        let archive_path = archive::compress_entries(
+            &sources,
+            &root.to_string_lossy(),
+            ArchiveFormat::Zip,
+            Some("many"),
+            None,
+        )
+        .unwrap();
 
         // 1. Background parallel job into fresh folder -> verify progress & exact bytes for all 48 files.
         let dest1 = root.join("out_parallel");
@@ -1648,6 +1724,7 @@ mod tests {
             false,
             Vec::new(),
             ConflictPolicy::Overwrite,
+            None,
         )
         .unwrap();
 
@@ -1699,6 +1776,7 @@ mod tests {
                 },
             ],
             ConflictPolicy::Overwrite,
+            None,
         )
         .unwrap();
 
@@ -1801,6 +1879,210 @@ mod tests {
         assert_eq!(snap.processed_items, 10);
         assert_eq!(snap.deleted_bytes, 9.0);
         assert!(!target.exists());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Builds a minimal valid Stored ZIP file whose entry filename is raw GBK bytes with
+    /// UTF-8 general-purpose flag bit 11 unset (matching legacy Windows ZIP tools).
+    fn build_raw_gbk_zip(entry_name_gbk: &[u8], payload: &[u8]) -> Vec<u8> {
+        let crc = crc32_ieee(payload);
+        let name_len = entry_name_gbk.len() as u16;
+        let size = payload.len() as u32;
+        let mut out = Vec::new();
+
+        // Local file header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags (bit 11 = 0, non-UTF-8)
+        out.extend_from_slice(&0u16.to_le_bytes()); // method = Stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0x0021u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(entry_name_gbk);
+        out.extend_from_slice(payload);
+
+        let cd_offset = out.len() as u32;
+        // Central directory header
+        out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags (bit 11 = 0)
+        out.extend_from_slice(&0u16.to_le_bytes()); // method = Stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0x0021u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+        out.extend_from_slice(entry_name_gbk);
+
+        let cd_size = (out.len() as u32) - cd_offset;
+        // End of central directory
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    fn crc32_ieee(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    #[test]
+    fn gbk_encoded_zip_filenames_decode_cleanly_across_browse_conflicts_and_extract() {
+        let root = make_temp_dir("gbk_zip");
+        let zip_file = root.join("legacy_gbk.zip");
+        let (gbk_bytes, _, had_err) = encoding_rs::GBK.encode("文档/中文说明.txt");
+        assert!(!had_err);
+        fs::write(&zip_file, build_raw_gbk_zip(&gbk_bytes, b"hello gbk")).unwrap();
+        let zip_str = zip_file.to_string_lossy().into_owned();
+
+        // 1. Virtual directory browsing decodes Chinese folder & filename cleanly
+        let root_listing = archive::list_archive_dir(&zip_str, "", None).unwrap();
+        assert_eq!(root_listing.entries.len(), 1);
+        assert_eq!(root_listing.entries[0].name, "文档");
+        assert!(root_listing.entries[0].is_dir);
+
+        let sub_listing = archive::list_archive_dir(&zip_str, "文档", None).unwrap();
+        assert_eq!(sub_listing.entries.len(), 1);
+        assert_eq!(sub_listing.entries[0].name, "中文说明.txt");
+
+        // 2. Conflict inspection uses decoded GBK path
+        let dest = root.join("dest");
+        fs::create_dir_all(dest.join("文档")).unwrap();
+        fs::write(dest.join("文档").join("中文说明.txt"), "old").unwrap();
+        let conflicts =
+            archive::inspect_extract_conflicts(&zip_str, &dest.to_string_lossy(), None).unwrap();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].relative_path, "文档/中文说明.txt");
+
+        // 3. Selective extraction decodes GBK path
+        let sel_out = root.join("sel");
+        fs::create_dir_all(&sel_out).unwrap();
+        archive::extract_archive_entries(
+            &zip_str,
+            &["文档/中文说明.txt".to_owned()],
+            &sel_out.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(sel_out.join("中文说明.txt")).unwrap(),
+            "hello gbk"
+        );
+
+        // 4. Full extraction preserves GBK Chinese folder & filename
+        let full_out = root.join("full");
+        fs::create_dir_all(&full_out).unwrap();
+        let extracted_dir =
+            archive::extract_archive(&zip_str, &full_out.to_string_lossy(), true, None).unwrap();
+        assert_eq!(
+            fs::read_to_string(Path::new(&extracted_dir).join("文档").join("中文说明.txt"))
+                .unwrap(),
+            "hello gbk"
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn password_protected_zip_and_7z_require_validate_and_extract_with_password() {
+        let root = make_temp_dir("encrypted_archives");
+        let src_dir = root.join("secret");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(src_dir.join("note.txt"), "top secret payload").unwrap();
+
+        let pw = "VeloFiles#2026";
+        for (fmt, name) in [(ArchiveFormat::Zip, "enc_zip"), (ArchiveFormat::SevenZ, "enc_7z")] {
+            let archive_path = archive::compress_entries(
+                &[src_dir.to_string_lossy().into_owned()],
+                &root.to_string_lossy(),
+                fmt,
+                Some(name),
+                Some(pw),
+            )
+            .unwrap();
+
+            let out_dir = root.join(format!("out_{name}"));
+            fs::create_dir_all(&out_dir).unwrap();
+
+            // Missing password -> structured ARCHIVE_PASSWORD_REQUIRED error
+            let missing_err =
+                archive::extract_archive(&archive_path, &out_dir.to_string_lossy(), true, None)
+                    .unwrap_err();
+            assert!(
+                missing_err.starts_with("ARCHIVE_PASSWORD_REQUIRED:"),
+                "expected password required for {name}, got: {missing_err}"
+            );
+
+            // Wrong password -> structured ARCHIVE_INVALID_PASSWORD error
+            let wrong_err = archive::extract_archive(
+                &archive_path,
+                &out_dir.to_string_lossy(),
+                true,
+                Some("wrong-pass"),
+            )
+            .unwrap_err();
+            assert!(
+                wrong_err.starts_with("ARCHIVE_INVALID_PASSWORD:"),
+                "expected invalid password for {name}, got: {wrong_err}"
+            );
+
+            // Correct password -> list, selective extract, and full extract all succeed
+            let listing = archive::list_archive_dir(&archive_path, "secret", Some(pw)).unwrap();
+            assert_eq!(listing.entries.len(), 1);
+            assert_eq!(listing.entries[0].name, "note.txt");
+
+            let sel_dir = root.join(format!("sel_{name}"));
+            fs::create_dir_all(&sel_dir).unwrap();
+            archive::extract_archive_entries(
+                &archive_path,
+                &["secret/note.txt".to_owned()],
+                &sel_dir.to_string_lossy(),
+                Some(pw),
+            )
+            .unwrap();
+            assert_eq!(
+                fs::read_to_string(sel_dir.join("note.txt")).unwrap(),
+                "top secret payload"
+            );
+
+            let extracted = archive::extract_archive(
+                &archive_path,
+                &out_dir.to_string_lossy(),
+                true,
+                Some(pw),
+            )
+            .unwrap();
+            assert_eq!(
+                fs::read_to_string(Path::new(&extracted).join("secret").join("note.txt")).unwrap(),
+                "top secret payload"
+            );
+        }
 
         fs::remove_dir_all(&root).unwrap();
     }

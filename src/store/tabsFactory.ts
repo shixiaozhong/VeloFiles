@@ -1,6 +1,7 @@
 // Per-window Explorer tabs, dual-pane state, directory listings, selection, and navigation store.
 import { batch, computed, LayoutAnimation, reduceMotion, resource, signal, Storage } from "nsh";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
+import { archivePasswordsVersion } from "./archivePasswords";
 import { invalidateFolderSizesForDir } from "./folderSizes";
 import { invalidateGitStatusForDir } from "./gitStatus";
 import {
@@ -238,6 +239,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
             hidden: showHidden(),
             tick: _leftRefreshTick(),
             tagVer: isTagView(activeTab().left.path) ? tagsVersion() : 0,
+            pwVer: isArchiveView(activeTab().left.path) ? archivePasswordsVersion() : 0,
           },
     async (req) => loadPaneListing(req.path, req.hidden),
   );
@@ -250,6 +252,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
             hidden: showHidden(),
             tick: _rightRefreshTick(),
             tagVer: isTagView(activeTab().right.path) ? tagsVersion() : 0,
+            pwVer: isArchiveView(activeTab().right.path) ? archivePasswordsVersion() : 0,
           }
         : undefined,
     async (req) => loadPaneListing(req.path, req.hidden),

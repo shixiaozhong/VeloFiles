@@ -1,4 +1,5 @@
 export * from "./actions";
+export * from "./archivePasswords";
 export * from "./dragDrop";
 export * from "./folderSizes";
 export * from "./gitStatus";

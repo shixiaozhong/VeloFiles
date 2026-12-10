@@ -56,6 +56,7 @@ export function Field(props: {
   error?: string | null;
   help?: string;
   placeholder?: string;
+  masked?: boolean;
   returnKeyType?: "next" | "done";
   onSubmit?: () => void;
   testID?: string;
@@ -72,6 +73,7 @@ export function Field(props: {
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}
         placeholder={props.placeholder}
+        masked={props.masked}
         accessibilityLabel={props.label}
         accessibilityState={{ invalid: !!props.error }}
         accessibilityDescribedBy={message() ? (line() ?? null) : null}

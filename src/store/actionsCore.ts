@@ -14,6 +14,7 @@ import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { logError } from "../logger";
 import { isArchiveView, isBrowsableArchivePath } from "../archivePath";
+import { clearAllArchivePasswords } from "./archivePasswords";
 import { cleanupFolderSizeJobs } from "./folderSizes";
 import { cleanupGitStatusJobs } from "./gitStatus";
 import {
@@ -38,7 +39,8 @@ export type ExplorerDialog =
   | { kind: "newFolder" }
   | { kind: "newFile" }
   | { kind: "batchRename"; entries: FileEntry[] }
-  | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId };
+  | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId }
+  | { kind: "archivePassword"; archivePath: string; archiveName: string; invalidAttempt: boolean };
 
 export interface InlineRenameState {
   pane: PaneId;
@@ -114,6 +116,7 @@ export interface WindowActionUi {
   propertiesEntry: Signal<FileEntry | null>;
   conflictPrompt: Signal<TransferConflictPrompt | null>;
   conflictResolver: ((res: { choice: ConflictChoice; applyAll: boolean }) => void) | null;
+  archivePasswordResolver: ((password: string | null) => void) | null;
   notice: Signal<Notice | null>;
   toasts: Signal<ToastItem[]>;
   toastTimers: Map<string, ReturnType<typeof setTimeout>>;
@@ -138,6 +141,7 @@ export function createWindowActionUi(): WindowActionUi {
     propertiesEntry: signal<FileEntry | null>(null),
     conflictPrompt: signal<TransferConflictPrompt | null>(null),
     conflictResolver: null,
+    archivePasswordResolver: null,
     notice: signal<Notice | null>(null),
     toasts: signal<ToastItem[]>([]),
     toastTimers: new Map<string, ReturnType<typeof setTimeout>>(),
@@ -163,6 +167,12 @@ export function unregisterWindowActionUi(windowId: string, ui?: WindowActionUi) 
       existing.conflictResolver = null;
       existing.conflictPrompt.set(null);
       resolve({ choice: "cancel", applyAll: false });
+    }
+    if (existing.archivePasswordResolver) {
+      const resolve = existing.archivePasswordResolver;
+      existing.archivePasswordResolver = null;
+      existing.dialog.set(null);
+      resolve(null);
     }
     _windowActionUis.delete(windowId);
   }
@@ -343,6 +353,13 @@ export function cleanupActionResources() {
     fallbackActionUi.conflictPrompt.set(null);
     resolve({ choice: "cancel", applyAll: false });
   }
+  if (fallbackActionUi?.archivePasswordResolver) {
+    const resolve = fallbackActionUi.archivePasswordResolver;
+    fallbackActionUi.archivePasswordResolver = null;
+    fallbackActionUi.dialog.set(null);
+    resolve(null);
+  }
+  clearAllArchivePasswords();
   FileSystem.cancelAllTransferJobs();
   FileSystem.cancelAllArchiveJobs();
   FileSystem.cancelAllDeleteJobs();
@@ -733,8 +750,49 @@ export function openNewFileDialog() {
   setDialogState({ kind: "newFile" });
 }
 
+export function askArchivePassword(
+  archivePath: string,
+  archiveName: string,
+  invalidAttempt = false,
+  targetUi?: WindowActionUi,
+): Promise<string | null> {
+  const ui = targetUi ?? currentUi();
+  if (ui.archivePasswordResolver) {
+    const prev = ui.archivePasswordResolver;
+    ui.archivePasswordResolver = null;
+    prev(null);
+  }
+  return new Promise<string | null>((resolve) => {
+    ui.archivePasswordResolver = resolve;
+    ui.dialog.set({
+      kind: "archivePassword",
+      archivePath,
+      archiveName,
+      invalidAttempt,
+    });
+  });
+}
+
+export function resolveArchivePasswordPrompt(
+  password: string | null,
+  targetUi?: WindowActionUi,
+) {
+  const ui = targetUi ?? currentUi();
+  const resolve = ui.archivePasswordResolver;
+  ui.archivePasswordResolver = null;
+  if (ui.dialog()?.kind === "archivePassword") {
+    ui.dialog.set(null);
+  }
+  resolve?.(password);
+}
+
 export function closeDialog() {
-  setDialogState(null);
+  const ui = currentUi();
+  if (ui.dialog()?.kind === "archivePassword" || ui.archivePasswordResolver) {
+    resolveArchivePasswordPrompt(null, ui);
+    return;
+  }
+  setDialogState(null, ui);
 }
 
 export type { ArchiveFormat };

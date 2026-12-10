@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,15 +17,18 @@ use crate::types::{
 use super::browse::{list_rar_entries_raw, list_tar_entries_raw};
 use super::{
     ARCHIVE_CHUNK_SIZE, ArchiveJob, ArchiveProgressCtx, ArchiveStop, DirCache, ProgressReader,
-    archive_stem, copy_reader_to_file_chunked, copy_reader_to_file_chunked_abortable,
-    is_supported_archive, is_tar_archive, normalize_rel_entry, register_job, safe_join,
-    unique_folder_path,
+    archive_stem, archive_worker_threads, classify_rar_error, classify_sevenz_error,
+    copy_reader_to_file_chunked, copy_reader_to_file_chunked_abortable, decode_zip_name_bytes,
+    find_native_7z_cli, has_non_empty_password, invalid_password_err, is_supported_archive,
+    is_tar_archive, normalize_rel_entry, open_rar_archive, open_zip_entry, password_required_err,
+    register_job, safe_join, safe_zip_rel_path, sevenz_password, unique_folder_path,
 };
 
 const ZIP_PARALLEL_MIN_TASKS: usize = 4;
 const ZIP_PARALLEL_MIN_FILES_ANY_SIZE: usize = 32;
 const ZIP_PARALLEL_MIN_BYTES: u64 = 4 * 1024 * 1024;
 const ZIP_PARALLEL_MAX_WORKERS: usize = 8;
+const NATIVE_7Z_MIN_BYTES: u64 = 4 * 1024 * 1024;
 
 fn unique_destination_reserved(
     dest_dir: &Path,
@@ -265,6 +268,7 @@ fn build_disk_file_entry(path: &Path) -> Option<FileEntry> {
 pub fn inspect_extract_conflicts(
     archive_path: &str,
     dest_dir: &str,
+    password: Option<&str>,
 ) -> Result<Vec<ExtractConflictItem>, String> {
     let (src, dest) = validate_extract_target(archive_path, dest_dir, false)?;
     let archive_modified_ms = fs::metadata(&src)
@@ -275,6 +279,7 @@ pub fn inspect_extract_conflicts(
         .unwrap_or(0.0);
 
     let lower = archive_path.to_ascii_lowercase();
+    let has_pw = has_non_empty_password(password);
     let mut raw_entries: Vec<(String, bool, f64, f64)> = Vec::new();
 
     if lower.ends_with(".zip") || lower.ends_with(".3mf") {
@@ -285,7 +290,7 @@ pub fn inspect_extract_conflicts(
             let Ok(entry) = archive.by_index_raw(i) else {
                 continue;
             };
-            let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            let Ok(rel) = safe_zip_rel_path(entry.name_raw(), entry.name()) else {
                 continue;
             };
             let norm = normalize_rel_entry(&rel.to_string_lossy());
@@ -299,8 +304,8 @@ pub fn inspect_extract_conflicts(
             raw_entries.push((norm, entry.is_dir(), entry.size() as f64, modified_ms));
         }
     } else if lower.ends_with(".7z") {
-        let reader = sevenz_rust::SevenZReader::open(&src, sevenz_rust::Password::empty())
-            .map_err(|e| format!("Invalid 7z archive: {e}"))?;
+        let reader = sevenz_rust2::ArchiveReader::open(&src, sevenz_password(password))
+            .map_err(|e| classify_sevenz_error(&e, has_pw))?;
         for entry in &reader.archive().files {
             let norm = normalize_rel_entry(entry.name());
             if norm.is_empty() {
@@ -324,7 +329,7 @@ pub fn inspect_extract_conflicts(
             raw_entries.push((out_name, false, size, archive_modified_ms));
         }
     } else if lower.ends_with(".rar") {
-        for (norm, is_dir, size) in list_rar_entries_raw(&src)? {
+        for (norm, is_dir, size) in list_rar_entries_raw(&src, password)? {
             raw_entries.push((norm, is_dir, size, archive_modified_ms));
         }
     } else {
@@ -421,15 +426,16 @@ fn drain_reader_chunked<R: Read + ?Sized>(
 fn run_extract_inner(
     src: &Path,
     target_dir: &Path,
+    password: Option<&str>,
     ctx: &ArchiveProgressCtx,
     resolver: &ExtractConflictResolver,
 ) -> Result<(), ArchiveStop> {
     ctx.check_cancelled()?;
     let lower = src.to_string_lossy().to_ascii_lowercase();
     if lower.ends_with(".zip") || lower.ends_with(".3mf") {
-        extract_zip(src, target_dir, ctx, resolver)
+        extract_zip(src, target_dir, password, ctx, resolver)
     } else if lower.ends_with(".7z") {
-        extract_7z(src, target_dir, ctx, resolver)
+        extract_7z(src, target_dir, password, ctx, resolver)
     } else if lower.ends_with(".tar") {
         let (reader, size) = open_archive_progress_reader(src, ctx)?;
         ctx.set_totals(size, 0);
@@ -452,12 +458,8 @@ fn run_extract_inner(
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         let (reader, size) = open_archive_progress_reader(src, ctx)?;
         ctx.set_totals(size, 0);
-        let mut buffered = BufReader::new(reader);
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut buffered, &mut decoded)
-            .map_err(|e| ctx.wrap_err(format!("Could not decompress .xz archive: {e}")))?;
-        ctx.check_cancelled()?;
-        extract_tar_reader(io::Cursor::new(decoded), target_dir, ctx, false, resolver)
+        let decoder = lzma_rust2::XzReader::new(BufReader::with_capacity(64 * 1024, reader), true);
+        extract_tar_reader(decoder, target_dir, ctx, false, resolver)
     } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
         let (reader, size) = open_archive_progress_reader(src, ctx)?;
         ctx.set_totals(size, 0);
@@ -467,11 +469,7 @@ fn run_extract_inner(
     } else if lower.ends_with(".gz") {
         extract_single_gz(src, target_dir, ctx, resolver)
     } else if lower.ends_with(".rar") {
-        ctx.set_totals(0, 0);
-        if let Some(name) = src.file_name().and_then(|n| n.to_str()) {
-            ctx.set_current_name(name);
-        }
-        extract_rar_with_conflicts(src, target_dir, ctx, resolver)
+        extract_rar(src, target_dir, password, ctx, resolver)
     } else {
         Err(ArchiveStop::Error("Unsupported archive format.".to_owned()))
     }
@@ -483,6 +481,7 @@ pub fn extract_archive(
     archive_path: &str,
     dest_dir: &str,
     into_subfolder: bool,
+    password: Option<&str>,
 ) -> Result<String, String> {
     extract_archive_with_conflicts(
         archive_path,
@@ -490,6 +489,7 @@ pub fn extract_archive(
         into_subfolder,
         Vec::new(),
         ConflictPolicy::Overwrite,
+        password,
     )
 }
 
@@ -500,6 +500,7 @@ pub fn extract_archive_with_conflicts(
     into_subfolder: bool,
     conflict_rules: Vec<ExtractConflictRule>,
     default_policy: ConflictPolicy,
+    password: Option<&str>,
 ) -> Result<String, String> {
     let (src, target_dir) = validate_extract_target(archive_path, dest_dir, into_subfolder)?;
     if into_subfolder {
@@ -512,7 +513,7 @@ pub fn extract_archive_with_conflicts(
     } else {
         ExtractConflictResolver::from_rules(conflict_rules, default_policy)
     };
-    if let Err(stop) = run_extract_inner(&src, &target_dir, &ctx, &resolver) {
+    if let Err(stop) = run_extract_inner(&src, &target_dir, password, &ctx, &resolver) {
         if into_subfolder {
             let _ = fs::remove_dir_all(&target_dir);
         }
@@ -529,6 +530,7 @@ struct ZipExtractTask {
     final_path: PathBuf,
     display_name: String,
     uncompressed_size: u64,
+    encrypted: bool,
 }
 
 fn choose_zip_worker_count(task_count: usize, active_bytes: u64) -> usize {
@@ -549,6 +551,7 @@ fn choose_zip_worker_count(task_count: usize, active_bytes: u64) -> usize {
 fn run_zip_worker_loop<R: Read + io::Seek>(
     archive: &mut ZipArchive<R>,
     tasks: &[ZipExtractTask],
+    password: Option<&str>,
     next_idx: &AtomicUsize,
     abort: &AtomicBool,
     first_err: &Mutex<Option<ArchiveStop>>,
@@ -563,14 +566,14 @@ fn run_zip_worker_loop<R: Read + io::Seek>(
         let Some(task) = tasks.get(pos) else {
             break;
         };
-        let mut entry = match archive.by_index(task.index) {
+        let mut entry = match open_zip_entry(archive, task.index, task.encrypted, password) {
             Ok(e) => e,
-            Err(e) => {
+            Err(msg) => {
                 abort.store(true, Ordering::Relaxed);
                 if let Ok(mut guard) = first_err.lock()
                     && guard.is_none()
                 {
-                    *guard = Some(ctx.wrap_err(format!("Could not read ZIP entry: {e}")));
+                    *guard = Some(ctx.wrap_err(msg));
                 }
                 break;
             }
@@ -584,11 +587,17 @@ fn run_zip_worker_loop<R: Read + io::Seek>(
             true,
             Some(abort),
         ) {
+            let final_stop = match stop {
+                ArchiveStop::Error(msg) if task.encrypted => ArchiveStop::Error(
+                    invalid_password_err(&format!("Incorrect password or corrupted ZIP entry: {msg}")),
+                ),
+                other => other,
+            };
             abort.store(true, Ordering::Relaxed);
             if let Ok(mut guard) = first_err.lock()
                 && guard.is_none()
             {
-                *guard = Some(stop);
+                *guard = Some(final_stop);
             }
             break;
         }
@@ -599,6 +608,7 @@ fn run_zip_worker_loop<R: Read + io::Seek>(
 fn extract_zip(
     src: &Path,
     dest: &Path,
+    password: Option<&str>,
     ctx: &ArchiveProgressCtx,
     resolver: &ExtractConflictResolver,
 ) -> Result<(), ArchiveStop> {
@@ -608,8 +618,8 @@ fn extract_zip(
         .map_err(|e| ArchiveStop::Error(format!("Invalid ZIP archive: {e}")))?;
 
     // Phase 1: Single fast Central Directory pass (by_index_raw, no decoder init) to
-    // validate paths, create all directories, resolve conflict policies, and deduplicate
-    // destination paths so worker threads never contend on the same output file.
+    // decode names (with GBK/GB18030 fallback), detect encryption, validate paths, create all
+    // directories, resolve conflict policies, and deduplicate destination paths.
     let mut total_bytes = 0u64;
     let mut total_items = 0u32;
     let mut skipped_bytes = 0u64;
@@ -622,21 +632,23 @@ fn extract_zip(
     let mut tasks: Vec<ZipExtractTask> = Vec::with_capacity(archive.len());
     let mut reserved_paths: HashSet<String> = HashSet::with_capacity(archive.len());
     let mut task_slot_by_path: HashMap<String, usize> = HashMap::with_capacity(archive.len());
+    let has_pw = has_non_empty_password(password);
 
     for i in 0..archive.len() {
         ctx.check_cancelled()?;
-        let (rel, is_dir, raw_size, display_name) = {
+        let (rel, is_dir, raw_size, display_name, encrypted) = {
             let raw = archive
                 .by_index_raw(i)
                 .map_err(|e| ctx.wrap_err(format!("Could not read ZIP entry: {e}")))?;
-            let Some(rel) = raw.enclosed_name().map(|p| p.to_path_buf()) else {
-                return Err(ArchiveStop::Error(format!(
-                    "Blocked unsafe path in ZIP: {}",
-                    raw.name()
-                )));
-            };
-            (rel, raw.is_dir(), raw.size(), raw.name().to_owned())
+            let decoded = decode_zip_name_bytes(raw.name_raw(), raw.name());
+            let rel = safe_zip_rel_path(raw.name_raw(), raw.name()).map_err(ArchiveStop::Error)?;
+            (rel, raw.is_dir(), raw.size(), decoded, raw.encrypted())
         };
+        if !is_dir && encrypted && !has_pw {
+            return Err(ArchiveStop::Error(password_required_err(
+                "This ZIP archive is encrypted.",
+            )));
+        }
         let rel_norm = normalize_rel_entry(&rel.to_string_lossy());
         let out_path = safe_join(dest, &rel).map_err(ArchiveStop::Error)?;
 
@@ -704,6 +716,7 @@ fn extract_zip(
                 final_path,
                 display_name,
                 uncompressed_size: raw_size,
+                encrypted,
             };
         } else {
             let slot = tasks.len();
@@ -715,6 +728,7 @@ fn extract_zip(
                 final_path,
                 display_name,
                 uncompressed_size: raw_size,
+                encrypted,
             });
         }
     }
@@ -736,11 +750,18 @@ fn extract_zip(
         let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
         for task in &tasks {
             ctx.check_cancelled()?;
-            let mut entry = archive
-                .by_index(task.index)
-                .map_err(|e| ctx.wrap_err(format!("Could not read ZIP entry: {e}")))?;
+            let mut entry = open_zip_entry(&mut archive, task.index, task.encrypted, password)
+                .map_err(|msg| ctx.wrap_err(msg))?;
             ctx.set_current_name(&task.display_name);
-            copy_reader_to_file_chunked(&mut entry, &task.final_path, &mut buf, ctx, true)?;
+            copy_reader_to_file_chunked(&mut entry, &task.final_path, &mut buf, ctx, true)
+                .map_err(|stop| match stop {
+                    ArchiveStop::Error(msg) if task.encrypted => ArchiveStop::Error(
+                        invalid_password_err(&format!(
+                            "Incorrect password or corrupted ZIP entry: {msg}"
+                        )),
+                    ),
+                    other => other,
+                })?;
             ctx.inc_processed_items();
         }
         return Ok(());
@@ -787,6 +808,7 @@ fn extract_zip(
                 run_zip_worker_loop(
                     &mut worker_archive,
                     tasks_slice,
+                    password,
                     &next_idx,
                     &abort,
                     &first_err,
@@ -796,7 +818,15 @@ fn extract_zip(
         }
 
         // Reuse the already-opened archive on the coordinator thread as worker #0.
-        run_zip_worker_loop(&mut archive, tasks_slice, &next_idx, &abort, &first_err, ctx);
+        run_zip_worker_loop(
+            &mut archive,
+            tasks_slice,
+            password,
+            &next_idx,
+            &abort,
+            &first_err,
+            ctx,
+        );
     });
 
     if let Ok(mut guard) = first_err.lock()
@@ -808,14 +838,187 @@ fn extract_zip(
     Ok(())
 }
 
-fn extract_7z(
+fn extract_7z_native_cli_inner(
+    cli: &Path,
     src: &Path,
     dest: &Path,
+    password: Option<&str>,
+    ctx: &ArchiveProgressCtx,
+) -> Result<(), ArchiveStop> {
+    use std::process::{Command, Stdio};
+
+    let has_pw = has_non_empty_password(password);
+    let mut cmd = Command::new(cli);
+    let mut out_arg = std::ffi::OsString::from("-o");
+    out_arg.push(dest.as_os_str());
+    let mut pw_arg = std::ffi::OsString::from("-p");
+    if let Some(pw) = password.filter(|s| !s.is_empty()) {
+        pw_arg.push(pw);
+    }
+    cmd.arg("x")
+        .arg("-y")
+        .arg("-mmt=on")
+        .arg("-bsp1")
+        .arg("-bso0")
+        .arg(out_arg)
+        .arg(pw_arg)
+        .arg("--")
+        .arg(src)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| ArchiveStop::Error(format!("Could not invoke native 7-Zip CLI: {e}")))?;
+
+    let progress_ctx = ctx.clone();
+    let stdout_handle = child.stdout.take().map(|mut out| {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            let mut acc = String::new();
+            while let Ok(n) = out.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                acc.push_str(&String::from_utf8_lossy(&buf[..n]));
+                if let Some(pct_idx) = acc.rfind('%') {
+                    let prefix = acc[..pct_idx].trim_end();
+                    let digits: String = prefix
+                        .chars()
+                        .rev()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect();
+                    if let Ok(pct) = digits.parse::<u64>() {
+                        let clamped = pct.min(100);
+                        let total = progress_ctx.total_bytes.load(Ordering::Relaxed);
+                        if total > 0 {
+                            let approx = total.saturating_mul(clamped) / 100;
+                            progress_ctx
+                                .processed_bytes
+                                .store(approx, Ordering::Relaxed);
+                        }
+                    }
+                    acc.clear();
+                } else if acc.len() > 512 {
+                    acc.clear();
+                }
+            }
+        })
+    });
+
+    loop {
+        if ctx.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = stdout_handle {
+                let _ = h.join();
+            }
+            return Err(ArchiveStop::Cancelled);
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                let output = child
+                    .wait_with_output()
+                    .map_err(|e| ArchiveStop::Error(format!("7z extraction failed: {e}")))?;
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                    let lower_err = stderr.to_ascii_lowercase();
+                    if lower_err.contains("wrong password")
+                        || lower_err.contains("encrypted")
+                        || lower_err.contains("password")
+                    {
+                        return Err(ArchiveStop::Error(if has_pw {
+                            invalid_password_err("Incorrect password for 7z archive.")
+                        } else {
+                            password_required_err("This 7z archive is encrypted.")
+                        }));
+                    }
+                    return Err(ArchiveStop::Error(format!(
+                        "Could not extract 7z archive: {stderr}"
+                    )));
+                }
+                return Ok(());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(35)),
+            Err(e) => {
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                return Err(ArchiveStop::Error(format!("7z extraction failed: {e}")));
+            }
+        }
+    }
+}
+
+fn extract_7z_with_native_cli(
+    cli: &Path,
+    src: &Path,
+    dest: &Path,
+    password: Option<&str>,
     ctx: &ArchiveProgressCtx,
     resolver: &ExtractConflictResolver,
 ) -> Result<(), ArchiveStop> {
-    let mut reader = sevenz_rust::SevenZReader::open(src, sevenz_rust::Password::empty())
-        .map_err(|e| ArchiveStop::Error(format!("Could not extract 7z archive: {e}")))?;
+    let size = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    ctx.set_totals(size, 0);
+    if let Some(name) = src.file_name().and_then(|n| n.to_str()) {
+        ctx.set_current_name(name);
+    }
+
+    if !resolver.needs_staging() {
+        return extract_7z_native_cli_inner(cli, src, dest, password, ctx);
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stage = dest.join(format!(".velofiles-7z-stage-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&stage)
+        .map_err(|e| ArchiveStop::Error(format!("Could not create 7z staging folder: {e}")))?;
+
+    let mut dir_cache = DirCache::new();
+    let _ = dir_cache.ensure_dir(dest);
+    let res = extract_7z_native_cli_inner(cli, src, &stage, password, ctx)
+        .and_then(|_| merge_staged_dir(&stage, &stage, dest, ctx, resolver, &mut dir_cache));
+    let _ = fs::remove_dir_all(&stage);
+    res
+}
+
+fn extract_7z(
+    src: &Path,
+    dest: &Path,
+    password: Option<&str>,
+    ctx: &ArchiveProgressCtx,
+    resolver: &ExtractConflictResolver,
+) -> Result<(), ArchiveStop> {
+    let has_pw = has_non_empty_password(password);
+
+    // Accelerate large `.7z` archives (especially large solid blocks) with native 7-Zip CLI
+    // when installed, falling back seamlessly to multi-threaded pure-Rust `sevenz-rust2`.
+    let compressed_size = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    if compressed_size >= NATIVE_7Z_MIN_BYTES
+        && let Some(cli) = find_native_7z_cli()
+    {
+        return extract_7z_with_native_cli(cli, src, dest, password, ctx, resolver);
+    }
+
+    let mut reader = sevenz_rust2::ArchiveReader::open(src, sevenz_password(password))
+        .map_err(|e| ArchiveStop::Error(classify_sevenz_error(&e, has_pw)))?;
+    reader.set_thread_count(archive_worker_threads(8));
 
     let mut total_bytes = 0u64;
     let mut total_items = 0u32;
@@ -883,7 +1086,14 @@ fn extract_7z(
         if let Err(stop) =
             copy_reader_to_file_chunked(entry_reader, &final_path, &mut buf, ctx, true)
         {
-            stop_err = Some(stop);
+            stop_err = Some(match stop {
+                ArchiveStop::Error(msg) if has_pw => {
+                    ArchiveStop::Error(invalid_password_err(&format!(
+                        "Incorrect password for 7z archive: {msg}"
+                    )))
+                }
+                other => other,
+            });
             return Ok(false);
         }
         ctx.inc_processed_items();
@@ -896,7 +1106,7 @@ fn extract_7z(
     if ctx.is_cancelled() {
         return Err(ArchiveStop::Cancelled);
     }
-    res.map_err(|e| ctx.wrap_err(format!("Could not extract 7z archive: {e}")))?;
+    res.map_err(|e| ctx.wrap_err(classify_sevenz_error(&e, has_pw)))?;
     Ok(())
 }
 
@@ -1030,84 +1240,122 @@ fn merge_staged_dir(
     Ok(())
 }
 
-fn extract_rar_with_conflicts(
+struct ProgressWriter<'a, W> {
+    inner: W,
+    ctx: &'a ArchiveProgressCtx,
+}
+
+impl<W: Write> Write for ProgressWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.ctx.is_cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Archive operation cancelled",
+            ));
+        }
+        let n = self.inner.write(buf)?;
+        if n > 0 {
+            self.ctx.add_processed_bytes(n as u64);
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn extract_rar(
     src: &Path,
     dest: &Path,
+    password: Option<&str>,
     ctx: &ArchiveProgressCtx,
     resolver: &ExtractConflictResolver,
 ) -> Result<(), ArchiveStop> {
-    if !resolver.needs_staging() {
-        return extract_with_system_tar(src, dest, ctx);
+    let has_pw = has_non_empty_password(password);
+    let mut archive = open_rar_archive(src, password).map_err(ArchiveStop::Error)?;
+
+    let members: Vec<(usize, String, bool, u64, bool)> = archive
+        .entries()
+        .enumerate()
+        .map(|(idx, m)| {
+            (
+                idx,
+                normalize_rel_entry(&m.name),
+                m.is_directory,
+                m.unpacked_size.unwrap_or(0),
+                m.is_encrypted,
+            )
+        })
+        .collect();
+
+    if !has_pw && members.iter().any(|(_, _, is_dir, _, enc)| !*is_dir && *enc) {
+        return Err(ArchiveStop::Error(password_required_err(
+            "This RAR archive is encrypted.",
+        )));
     }
 
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let stage = dest.join(format!(".velofiles-extract-stage-{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&stage)
-        .map_err(|e| ArchiveStop::Error(format!("Could not create RAR staging folder: {e}")))?;
+    let mut total_bytes = 0u64;
+    let mut total_items = 0u32;
+    for (_, norm, is_dir, size, _) in &members {
+        if !norm.is_empty() && !*is_dir {
+            total_bytes = total_bytes.saturating_add(*size);
+            total_items = total_items.saturating_add(1);
+        }
+    }
+    ctx.set_totals(total_bytes, total_items);
 
     let mut dir_cache = DirCache::new();
     let _ = dir_cache.ensure_dir(dest);
-    let res = extract_with_system_tar(src, &stage, ctx)
-        .and_then(|_| merge_staged_dir(&stage, &stage, dest, ctx, resolver, &mut dir_cache));
-    let _ = fs::remove_dir_all(&stage);
-    res
-}
 
-fn extract_with_system_tar(
-    src: &Path,
-    dest: &Path,
-    ctx: &ArchiveProgressCtx,
-) -> Result<(), ArchiveStop> {
-    use std::process::{Command, Stdio};
-
-    let mut cmd = Command::new("tar");
-    cmd.arg("-xf")
-        .arg(src)
-        .arg("-C")
-        .arg(dest)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd.spawn().map_err(|e| {
-        ArchiveStop::Error(format!("Could not invoke system tar for RAR extraction: {e}"))
-    })?;
-
-    loop {
-        if ctx.is_cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(ArchiveStop::Cancelled);
+    for (idx, rel_norm, is_dir, size, _) in members {
+        ctx.check_cancelled()?;
+        if rel_norm.is_empty() {
+            continue;
         }
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                let output = child
-                    .wait_with_output()
-                    .map_err(|e| ArchiveStop::Error(format!("RAR extraction failed: {e}")))?;
-                if !output.status.success() {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    return Err(ArchiveStop::Error(format!(
-                        "RAR extraction failed (requires Windows 11 23H2+ libarchive or unrar): {}",
-                        stderr.trim()
-                    )));
-                }
-                return Ok(());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
-            Err(e) => {
-                return Err(ArchiveStop::Error(format!("RAR extraction failed: {e}")));
-            }
+        let out_path = safe_join(dest, Path::new(&rel_norm)).map_err(ArchiveStop::Error)?;
+        if is_dir {
+            resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, &mut dir_cache)?;
+            continue;
         }
+
+        let Some(final_path) =
+            resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache)?
+        else {
+            ctx.set_current_name(&rel_norm);
+            let _ = archive.by_index(idx).and_then(|entry| entry.skip());
+            ctx.add_processed_bytes(size);
+            ctx.inc_processed_items();
+            continue;
+        };
+
+        if let Some(parent) = final_path.parent() {
+            dir_cache
+                .ensure_dir(parent)
+                .map_err(|e| ctx.wrap_err(format!("Could not create parent directory: {e}")))?;
+        }
+
+        ctx.set_current_name(&rel_norm);
+        let out_file = File::create(&final_path)
+            .map_err(|e| ctx.wrap_err(format!("Could not write extracted RAR file: {e}")))?;
+        let mut writer = ProgressWriter {
+            inner: out_file,
+            ctx,
+        };
+        let res = archive
+            .by_index(idx)
+            .and_then(|entry| entry.copy_to(&mut writer));
+        if let Err(err) = res {
+            drop(writer);
+            let _ = fs::remove_file(&final_path);
+            if ctx.is_cancelled() {
+                return Err(ArchiveStop::Cancelled);
+            }
+            return Err(ctx.wrap_err(classify_rar_error(&err, has_pw)));
+        }
+        ctx.inc_processed_items();
     }
+    Ok(())
 }
 
 fn run_extract_job(
@@ -1116,6 +1364,7 @@ fn run_extract_job(
     target_dir: PathBuf,
     into_subfolder: bool,
     resolver: ExtractConflictResolver,
+    password: Option<String>,
 ) {
     if into_subfolder && let Err(e) = fs::create_dir_all(&target_dir) {
         if let Ok(mut guard) = job.state.lock() {
@@ -1125,7 +1374,7 @@ fn run_extract_job(
         return;
     }
 
-    let res = run_extract_inner(&src, &target_dir, &job.ctx, &resolver);
+    let res = run_extract_inner(&src, &target_dir, password.as_deref(), &job.ctx, &resolver);
     match res {
         Ok(()) => {
             let total = job.ctx.total_bytes.load(Ordering::Relaxed);
@@ -1162,6 +1411,7 @@ pub fn start_extract_job(
     archive_path: String,
     dest_dir: String,
     into_subfolder: bool,
+    password: Option<String>,
 ) -> Result<u32, String> {
     start_extract_job_with_conflicts(
         archive_path,
@@ -1169,6 +1419,7 @@ pub fn start_extract_job(
         into_subfolder,
         Vec::new(),
         ConflictPolicy::Overwrite,
+        password,
     )
 }
 
@@ -1180,6 +1431,7 @@ pub fn start_extract_job_with_conflicts(
     into_subfolder: bool,
     conflict_rules: Vec<ExtractConflictRule>,
     default_policy: ConflictPolicy,
+    password: Option<String>,
 ) -> Result<u32, String> {
     let (src, target_dir) = validate_extract_target(&archive_path, &dest_dir, into_subfolder)?;
     let initial_name = src
@@ -1195,7 +1447,7 @@ pub fn start_extract_job_with_conflicts(
         ExtractConflictResolver::from_rules(conflict_rules, default_policy)
     };
     std::thread::spawn(move || {
-        run_extract_job(job, src, target_dir, into_subfolder, resolver);
+        run_extract_job(job, src, target_dir, into_subfolder, resolver, password);
     });
     Ok(job_id)
 }

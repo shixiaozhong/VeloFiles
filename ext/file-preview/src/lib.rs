@@ -88,23 +88,34 @@ impl FilePreview {
         }
     }
 
-    /// Inspects a single file inside an archive (`.3mf`, `.zip`, `.tar`, `.tar.gz`) for inline viewing.
+    /// Inspects a single file inside an archive (`.3mf`, `.zip`, `.7z`, `.tar.*`, `.rar`) for inline viewing.
     pub async fn inspect_archive_entry(
         archive_path: String,
         entry_name: String,
         max_bytes: u32,
+        password: Option<String>,
     ) -> Result<FilePreviewResult, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                archive::inspect_archive_entry(Path::new(&archive_path), &entry_name, max_bytes)
+                archive::inspect_archive_entry(
+                    Path::new(&archive_path),
+                    &entry_name,
+                    max_bytes,
+                    password.as_deref(),
+                )
             })
             .await
             .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            archive::inspect_archive_entry(Path::new(&archive_path), &entry_name, max_bytes)
+            archive::inspect_archive_entry(
+                Path::new(&archive_path),
+                &entry_name,
+                max_bytes,
+                password.as_deref(),
+            )
         }
     }
 
@@ -128,18 +139,27 @@ impl FilePreview {
     pub async fn extract_entry_to_temp(
         archive_path: String,
         entry_name: String,
+        password: Option<String>,
     ) -> Result<String, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                archive::extract_entry_to_temp(Path::new(&archive_path), &entry_name)
+                archive::extract_entry_to_temp(
+                    Path::new(&archive_path),
+                    &entry_name,
+                    password.as_deref(),
+                )
             })
             .await
             .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            archive::extract_entry_to_temp(Path::new(&archive_path), &entry_name)
+            archive::extract_entry_to_temp(
+                Path::new(&archive_path),
+                &entry_name,
+                password.as_deref(),
+            )
         }
     }
 
@@ -225,7 +245,7 @@ mod tests {
         let zip_res = inspect::inspect(&zip_path.to_string_lossy(), 8192).unwrap();
         assert_eq!(zip_res.mode, PreviewMode::Binary);
         let zip_inner =
-            archive::inspect_archive_entry(&zip_path, "hello.txt", 8192).unwrap();
+            archive::inspect_archive_entry(&zip_path, "hello.txt", 8192, None).unwrap();
         assert_eq!(zip_inner.mode, PreviewMode::Text);
         assert_eq!(zip_inner.content, "hi zip");
 
@@ -315,13 +335,13 @@ mod tests {
             .starts_with("file:///"));
 
         let entry_xml =
-            archive::inspect_archive_entry(&threemf, "3D/3dmodel.model", 8192).unwrap();
+            archive::inspect_archive_entry(&threemf, "3D/3dmodel.model", 8192, None).unwrap();
         assert_eq!(entry_xml.mode, PreviewMode::Code);
         assert_eq!(entry_xml.language, "xml");
         assert!(entry_xml.content.contains("<model"));
 
         let entry_png =
-            archive::inspect_archive_entry(&threemf, "Metadata/thumbnail.png", 8192).unwrap();
+            archive::inspect_archive_entry(&threemf, "Metadata/thumbnail.png", 8192, None).unwrap();
         assert_eq!(entry_png.mode, PreviewMode::Image);
         assert!(entry_png.file_url.starts_with("file:///"));
 
@@ -392,8 +412,8 @@ mod tests {
         fs::write(stage.join("sub").join("note.md"), "# Inside 7z\nHello").unwrap();
 
         let sz_path = root.join("bundle.7z");
-        let mut writer = sevenz_rust::SevenZWriter::create(&sz_path).unwrap();
-        let entry = sevenz_rust::SevenZArchiveEntry::from_path(
+        let mut writer = sevenz_rust2::ArchiveWriter::create(&sz_path).unwrap();
+        let entry = sevenz_rust2::ArchiveEntry::from_path(
             stage.join("sub").join("note.md"),
             "sub/note.md".to_owned(),
         );
@@ -401,11 +421,11 @@ mod tests {
         writer.push_archive_entry(entry, Some(file)).unwrap();
         writer.finish().unwrap();
 
-        let md_res = archive::inspect_archive_entry(&sz_path, "sub/note.md", 8192).unwrap();
+        let md_res = archive::inspect_archive_entry(&sz_path, "sub/note.md", 8192, None).unwrap();
         assert_eq!(md_res.mode, PreviewMode::Markdown);
         assert!(md_res.content.contains("# Inside 7z"));
 
-        let temp_extracted = archive::extract_entry_to_temp(&sz_path, "sub/note.md").unwrap();
+        let temp_extracted = archive::extract_entry_to_temp(&sz_path, "sub/note.md", None).unwrap();
         assert!(Path::new(&temp_extracted).is_file());
         assert_eq!(fs::read_to_string(&temp_extracted).unwrap(), "# Inside 7z\nHello");
 
@@ -476,20 +496,24 @@ mod tests {
         // Write .tar.xz
         let txz_path = root.join("bundle.tar.xz");
         {
-            let mut out = fs::File::create(&txz_path).unwrap();
-            let mut reader = std::io::BufReader::new(std::io::Cursor::new(&tar_bytes));
-            lzma_rs::xz_compress(&mut reader, &mut out).unwrap();
+            let out = fs::File::create(&txz_path).unwrap();
+            let mut writer =
+                lzma_rust2::XzWriter::new(out, lzma_rust2::XzOptions::with_preset(6)).unwrap();
+            writer.write_all(&tar_bytes).unwrap();
+            writer.finish().unwrap();
         }
 
-        let md_res = archive::inspect_archive_entry(&txz_path, "docs/readme.md", 8192).unwrap();
+        let md_res =
+            archive::inspect_archive_entry(&txz_path, "docs/readme.md", 8192, None).unwrap();
         assert_eq!(md_res.mode, PreviewMode::Markdown);
         assert!(md_res.content.contains("From compressed tar"));
 
-        let img_res = archive::inspect_archive_entry(&txz_path, "img/thumb.png", 8192).unwrap();
+        let img_res =
+            archive::inspect_archive_entry(&txz_path, "img/thumb.png", 8192, None).unwrap();
         assert_eq!(img_res.mode, PreviewMode::Image);
         assert!(img_res.file_url.starts_with("file:///"));
 
-        let temp_md = archive::extract_entry_to_temp(&txz_path, "docs/readme.md").unwrap();
+        let temp_md = archive::extract_entry_to_temp(&txz_path, "docs/readme.md", None).unwrap();
         assert_eq!(fs::read_to_string(&temp_md).unwrap(), "# Tar Preview\nFrom compressed tar");
 
         let _ = fs::remove_dir_all(&root);

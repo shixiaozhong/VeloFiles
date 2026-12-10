@@ -12,6 +12,144 @@ use crate::inspect::{is_previewable_image_ext, language_for_ext, path_to_file_ur
 use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, ThreeMfSummary};
 
+const ERR_PASSWORD_REQUIRED: &str = "ARCHIVE_PASSWORD_REQUIRED:";
+const ERR_INVALID_PASSWORD: &str = "ARCHIVE_INVALID_PASSWORD:";
+
+fn password_required_err(detail: &str) -> String {
+    format!("{ERR_PASSWORD_REQUIRED} {detail}")
+}
+
+fn invalid_password_err(detail: &str) -> String {
+    format!("{ERR_INVALID_PASSWORD} {detail}")
+}
+
+fn has_non_empty_password(password: Option<&str>) -> bool {
+    password.is_some_and(|p| !p.is_empty())
+}
+
+fn decode_zip_name_bytes(name_raw: &[u8], fallback_name: &str) -> String {
+    if let Ok(utf8) = std::str::from_utf8(name_raw) {
+        return utf8.to_owned();
+    }
+    let (gb_decoded, _, gb_errors) = encoding_rs::GB18030.decode(name_raw);
+    if !gb_errors {
+        return gb_decoded.into_owned();
+    }
+    let (big5_decoded, _, big5_errors) = encoding_rs::BIG5.decode(name_raw);
+    if !big5_errors {
+        return big5_decoded.into_owned();
+    }
+    let (sjis_decoded, _, sjis_errors) = encoding_rs::SHIFT_JIS.decode(name_raw);
+    if !sjis_errors {
+        return sjis_decoded.into_owned();
+    }
+    if !fallback_name.is_empty() && !fallback_name.contains('\u{FFFD}') {
+        return fallback_name.to_owned();
+    }
+    gb_decoded.into_owned()
+}
+
+fn open_zip_entry<'a, R: Read + io::Seek>(
+    archive: &'a mut ZipArchive<R>,
+    index: usize,
+    encrypted: bool,
+    password: Option<&str>,
+) -> Result<zip::read::ZipFile<'a, R>, String> {
+    if encrypted {
+        let Some(pw) = password.filter(|s| !s.is_empty()) else {
+            return Err(password_required_err("This ZIP archive is encrypted."));
+        };
+        match archive.by_index_decrypt(index, pw.as_bytes()) {
+            Ok(file) => Ok(file),
+            Err(zip::result::ZipError::InvalidPassword) => {
+                Err(invalid_password_err("Incorrect password for ZIP archive."))
+            }
+            Err(zip::result::ZipError::UnsupportedArchive(msg))
+                if msg.to_ascii_lowercase().contains("password") =>
+            {
+                Err(invalid_password_err("Incorrect password for ZIP archive."))
+            }
+            Err(e) => Err(format!("Could not decrypt ZIP entry: {e}")),
+        }
+    } else {
+        match archive.by_index(index) {
+            Ok(file) => Ok(file),
+            Err(zip::result::ZipError::UnsupportedArchive(msg))
+                if msg.to_ascii_lowercase().contains("password") =>
+            {
+                Err(password_required_err("This ZIP archive is encrypted."))
+            }
+            Err(e) => Err(format!("Cannot read ZIP entry: {e}")),
+        }
+    }
+}
+
+fn sevenz_password(password: Option<&str>) -> sevenz_rust2::Password {
+    match password.filter(|s| !s.is_empty()) {
+        Some(pw) => sevenz_rust2::Password::from(pw),
+        None => sevenz_rust2::Password::empty(),
+    }
+}
+
+fn classify_sevenz_error(err: &sevenz_rust2::Error, has_password: bool) -> String {
+    use sevenz_rust2::Error as SzErr;
+    match err {
+        SzErr::PasswordRequired => password_required_err("This 7z archive is encrypted."),
+        SzErr::MaybeBadPassword(_) => {
+            if has_password {
+                invalid_password_err("Incorrect password for 7z archive.")
+            } else {
+                password_required_err("This 7z archive is encrypted.")
+            }
+        }
+        SzErr::ChecksumVerificationFailed
+        | SzErr::NextHeaderCrcMismatch
+        | SzErr::BadTerminatedStreamsInfo(_)
+        | SzErr::BadTerminatedHeader(_)
+        | SzErr::BadTerminatedPackInfo(_)
+        | SzErr::BadTerminatedUnpackInfo
+        | SzErr::BadTerminatedSubStreamsInfo
+            if has_password =>
+        {
+            invalid_password_err("Incorrect password for 7z archive.")
+        }
+        other => format!("Failed reading 7z archive: {other}"),
+    }
+}
+
+fn classify_rar_error(err: &unrar_rs::RarError, has_password: bool) -> String {
+    use unrar_rs::RarError;
+    match err {
+        RarError::EncryptedArchive
+        | RarError::EncryptedMember { .. }
+        | RarError::InvalidPassword
+        | RarError::WrongPassword { .. } => {
+            if has_password {
+                invalid_password_err("Incorrect password for RAR archive.")
+            } else {
+                password_required_err("This RAR archive is encrypted.")
+            }
+        }
+        RarError::DataCrcMismatch { .. } | RarError::Blake2Mismatch { .. } if has_password => {
+            invalid_password_err("Incorrect password for RAR archive.")
+        }
+        other => format!("Failed reading RAR archive: {other}"),
+    }
+}
+
+fn open_rar_archive(
+    archive_path: &Path,
+    password: Option<&str>,
+) -> Result<unrar_rs::RarArchive, String> {
+    let file = File::open(archive_path).map_err(|e| format!("Cannot open RAR archive: {e}"))?;
+    let has_pw = has_non_empty_password(password);
+    let res = match password.filter(|s| !s.is_empty()) {
+        Some(pw) => unrar_rs::RarArchive::open_with_password(file, pw),
+        None => unrar_rs::RarArchive::open(file),
+    };
+    res.map_err(|e| classify_rar_error(&e, has_pw))
+}
+
 fn normalize_zip_path(raw: &str) -> String {
     let mut s = raw.replace('\\', "/");
     while let Some(rest) = s.strip_prefix("./") {
@@ -29,12 +167,13 @@ fn read_archive_entry_bytes(
     archive_path: &Path,
     entry_name: &str,
     limit: usize,
+    password: Option<&str>,
 ) -> Result<(Vec<u8>, f64, bool), String> {
     let lower = archive_path.to_string_lossy().to_ascii_lowercase();
     if lower.ends_with(".zip") || lower.ends_with(".3mf") {
-        read_zip_entry_bytes(archive_path, entry_name, limit)
+        read_zip_entry_bytes(archive_path, entry_name, limit, password)
     } else if lower.ends_with(".7z") {
-        read_7z_entry_bytes(archive_path, entry_name, limit)
+        read_7z_entry_bytes(archive_path, entry_name, limit, password)
     } else if lower.ends_with(".tar") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR: {e}"))?;
         read_tar_entry_bytes(BufReader::new(file), entry_name, limit)
@@ -50,18 +189,15 @@ fn read_archive_entry_bytes(
         )
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.XZ: {e}"))?;
-        let mut reader = BufReader::new(file);
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut reader, &mut decoded)
-            .map_err(|e| format!("Cannot decompress TAR.XZ: {e}"))?;
-        read_tar_entry_bytes(io::Cursor::new(decoded), entry_name, limit)
+        let decoder = lzma_rust2::XzReader::new(BufReader::with_capacity(64 * 1024, file), true);
+        read_tar_entry_bytes(decoder, entry_name, limit)
     } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.ZST: {e}"))?;
         let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
             .map_err(|e| format!("Cannot open ZST stream: {e}"))?;
         read_tar_entry_bytes(decoder, entry_name, limit)
     } else if lower.ends_with(".rar") {
-        read_rar_entry_bytes(archive_path, entry_name, limit)
+        read_rar_entry_bytes(archive_path, entry_name, limit, password)
     } else {
         Err(
             "Inline entry inspection is supported for ZIP, 3MF, 7z, TAR.*, and RAR archives."
@@ -146,11 +282,12 @@ pub fn extract_3mf_thumbnail(path: &Path) -> Option<String> {
     }
 }
 
-/// Reads and inspects a single entry inside an archive (`.3mf`, `.zip`, `.tar.*`) for inline preview.
+/// Reads and inspects a single entry inside an archive (`.3mf`, `.zip`, `.7z`, `.tar.*`, `.rar`) for inline preview.
 pub fn inspect_archive_entry(
     archive_path: &Path,
     entry_name: &str,
     max_bytes: u32,
+    password: Option<&str>,
 ) -> Result<FilePreviewResult, String> {
     let lower = archive_path.to_string_lossy().to_ascii_lowercase();
     let limit = (max_bytes as usize).clamp(256, 256 * 1024);
@@ -168,7 +305,8 @@ pub fn inspect_archive_entry(
         }
     }
 
-    let (raw_bytes, total_bytes, is_dir) = read_archive_entry_bytes(archive_path, entry_name, limit)?;
+    let (raw_bytes, total_bytes, is_dir) =
+        read_archive_entry_bytes(archive_path, entry_name, limit, password)?;
 
     let empty = |mode: PreviewMode| FilePreviewResult {
         mode,
@@ -194,7 +332,7 @@ pub fn inspect_archive_entry(
         let full_bytes = if (total_bytes as usize) <= raw_bytes.len() {
             raw_bytes
         } else {
-            read_archive_entry_bytes(archive_path, entry_name, 16 * 1024 * 1024)?.0
+            read_archive_entry_bytes(archive_path, entry_name, 16 * 1024 * 1024, password)?.0
         };
         let mut hasher = DefaultHasher::new();
         archive_path.to_string_lossy().hash(&mut hasher);
@@ -444,10 +582,14 @@ pub fn summarize_large_model_xml<R: BufRead>(
     (cleaned, total_lines)
 }
 
-/// Extracts a single file from an archive (`.3mf`, `.zip`, `.tar`, `.tar.gz`, `.tar.bz2`,
-/// `.tar.xz`, `.tar.zst`) into a temporary directory preserving its basename & extension,
-/// returning the extracted file's absolute path so external apps can open it.
-pub fn extract_entry_to_temp(archive_path: &Path, entry_name: &str) -> Result<String, String> {
+/// Extracts a single file from an archive (`.3mf`, `.zip`, `.7z`, `.tar.*`, `.rar`) into a
+/// temporary directory preserving its basename & extension, returning the extracted file's
+/// absolute path so external apps can open it.
+pub fn extract_entry_to_temp(
+    archive_path: &Path,
+    entry_name: &str,
+    password: Option<&str>,
+) -> Result<String, String> {
     let lower = archive_path.to_string_lossy().to_ascii_lowercase();
     let base_name = Path::new(entry_name)
         .file_name()
@@ -476,18 +618,37 @@ pub fn extract_entry_to_temp(archive_path: &Path, entry_name: &str) -> Result<St
     if lower.ends_with(".zip") || lower.ends_with(".3mf") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
         let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
-        let mut entry = archive
-            .by_name(entry_name)
-            .map_err(|e| format!("Entry “{entry_name}” not found: {e}"))?;
-        if entry.is_dir() {
+        let target = normalize_zip_path(entry_name);
+        let mut matched: Option<(usize, bool, bool)> = None;
+        for i in 0..archive.len() {
+            if let Ok(raw) = archive.by_index_raw(i) {
+                let decoded = decode_zip_name_bytes(raw.name_raw(), raw.name());
+                if normalize_zip_path(&decoded) == target {
+                    matched = Some((i, raw.is_dir(), raw.encrypted()));
+                    break;
+                }
+            }
+        }
+        let Some((idx, is_dir, encrypted)) = matched else {
+            return Err(format!("Entry “{entry_name}” not found."));
+        };
+        if is_dir {
             return Err("Cannot open a directory entry externally.".to_owned());
         }
+        let mut entry = open_zip_entry(&mut archive, idx, encrypted, password)?;
         let mut dst = File::create(&out_file)
             .map_err(|e| format!("Could not write temp file: {e}"))?;
-        io::copy(&mut entry, &mut dst)
-            .map_err(|e| format!("Could not extract archive entry: {e}"))?;
+        if let Err(e) = io::copy(&mut entry, &mut dst) {
+            let _ = fs::remove_file(&out_file);
+            if encrypted {
+                return Err(invalid_password_err(&format!(
+                    "Incorrect password or corrupted ZIP entry: {e}"
+                )));
+            }
+            return Err(format!("Could not extract archive entry: {e}"));
+        }
     } else if lower.ends_with(".7z") {
-        extract_7z_entry_to_file(archive_path, entry_name, &out_file)?;
+        extract_7z_entry_to_file(archive_path, entry_name, &out_file, password)?;
     } else if lower.ends_with(".tar") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR: {e}"))?;
         extract_tar_entry_to_file(BufReader::new(file), entry_name, &out_file)?;
@@ -503,18 +664,15 @@ pub fn extract_entry_to_temp(archive_path: &Path, entry_name: &str) -> Result<St
         )?;
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.XZ: {e}"))?;
-        let mut reader = BufReader::new(file);
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut reader, &mut decoded)
-            .map_err(|e| format!("Cannot decompress TAR.XZ: {e}"))?;
-        extract_tar_entry_to_file(io::Cursor::new(decoded), entry_name, &out_file)?;
+        let decoder = lzma_rust2::XzReader::new(BufReader::with_capacity(64 * 1024, file), true);
+        extract_tar_entry_to_file(decoder, entry_name, &out_file)?;
     } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.ZST: {e}"))?;
         let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
             .map_err(|e| format!("Cannot open ZST stream: {e}"))?;
         extract_tar_entry_to_file(decoder, entry_name, &out_file)?;
     } else if lower.ends_with(".rar") {
-        extract_rar_entry_to_file(archive_path, entry_name, &out_file)?;
+        extract_rar_entry_to_file(archive_path, entry_name, &out_file, password)?;
     } else {
         return Err("Opening entries directly is not supported for this archive format yet.".to_owned());
     }
@@ -554,134 +712,99 @@ fn extract_tar_entry_to_file<R: Read>(
     Err(format!("Entry “{entry_name}” not found in TAR archive."))
 }
 
-fn find_rar_member_name(archive_path: &Path, entry_name: &str) -> Result<(String, bool), String> {
-    use std::process::{Command, Stdio};
+struct LimitedPreviewWriter {
+    buf: Vec<u8>,
+    limit: usize,
+    total_written: u64,
+}
 
-    let target = normalize_zip_path(entry_name);
-    let mut cmd = Command::new("tar");
-    cmd.arg("-tf")
-        .arg(archive_path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Cannot invoke system tar for RAR preview: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Cannot inspect RAR archive: {}", stderr.trim()));
-    }
-    let list = String::from_utf8_lossy(&output.stdout);
-    for line in list.lines() {
-        let raw = line.trim_end_matches('\r');
-        if normalize_zip_path(raw) == target {
-            return Ok((raw.to_owned(), raw.ends_with('/')));
+impl io::Write for LimitedPreviewWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.total_written = self.total_written.saturating_add(data.len() as u64);
+        if self.buf.len() < self.limit {
+            let take = (self.limit - self.buf.len()).min(data.len());
+            self.buf.extend_from_slice(&data[..take]);
         }
+        Ok(data.len())
     }
-    Err(format!("Entry “{entry_name}” not found in RAR archive."))
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn read_rar_entry_bytes(
     archive_path: &Path,
     entry_name: &str,
     limit: usize,
+    password: Option<&str>,
 ) -> Result<(Vec<u8>, f64, bool), String> {
-    use std::process::{Command, Stdio};
-
-    let (raw_member, is_dir) = find_rar_member_name(archive_path, entry_name)?;
+    let target = normalize_zip_path(entry_name);
+    let has_pw = has_non_empty_password(password);
+    let mut archive = open_rar_archive(archive_path, password)?;
+    let found = archive.entries().enumerate().find_map(|(idx, m)| {
+        if normalize_zip_path(&m.name) == target {
+            Some((idx, m.is_directory, m.unpacked_size, m.is_encrypted))
+        } else {
+            None
+        }
+    });
+    let Some((idx, is_dir, unpacked_size, is_encrypted)) = found else {
+        return Err(format!("Entry “{entry_name}” not found in RAR archive."));
+    };
     if is_dir {
         return Ok((Vec::new(), 0.0, true));
     }
-
-    let mut cmd = Command::new("tar");
-    cmd.arg("-xOf")
-        .arg(archive_path)
-        .arg(&raw_member)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    if is_encrypted && !has_pw {
+        return Err(password_required_err("This RAR archive is encrypted."));
     }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Cannot invoke system tar for RAR preview: {e}"))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Could not capture RAR entry stream.".to_owned())?;
-
-    let mut buf = Vec::with_capacity(limit.min(64 * 1024));
-    let mut extra = [0u8; 1];
-    stdout
-        .by_ref()
-        .take(limit as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("Failed reading RAR entry: {e}"))?;
-    let has_more = stdout.read(&mut extra).unwrap_or(0) > 0;
-    drop(stdout);
-    if has_more {
-        let _ = child.kill();
-    }
-    let status = child.wait();
-    if !has_more
-        && let Ok(s) = status
-        && !s.success()
-    {
-        let mut err_buf = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            let _ = stderr.read_to_string(&mut err_buf);
-        }
-        return Err(format!("Failed extracting RAR entry: {}", err_buf.trim()));
-    }
-    let total = if has_more {
-        (buf.len() + 1) as f64
-    } else {
-        buf.len() as f64
+    let mut writer = LimitedPreviewWriter {
+        buf: Vec::with_capacity(limit.min(64 * 1024)),
+        limit,
+        total_written: 0,
     };
-    Ok((buf, total, false))
+    archive
+        .by_index(idx)
+        .and_then(|entry| entry.copy_to(&mut writer))
+        .map_err(|e| classify_rar_error(&e, has_pw))?;
+    let total = unpacked_size.unwrap_or(writer.total_written) as f64;
+    Ok((writer.buf, total, false))
 }
 
 fn extract_rar_entry_to_file(
     archive_path: &Path,
     entry_name: &str,
     out_file: &Path,
+    password: Option<&str>,
 ) -> Result<(), String> {
-    use std::process::{Command, Stdio};
-
-    let (raw_member, is_dir) = find_rar_member_name(archive_path, entry_name)?;
+    let target = normalize_zip_path(entry_name);
+    let has_pw = has_non_empty_password(password);
+    let mut archive = open_rar_archive(archive_path, password)?;
+    let found = archive.entries().enumerate().find_map(|(idx, m)| {
+        if normalize_zip_path(&m.name) == target {
+            Some((idx, m.is_directory, m.is_encrypted))
+        } else {
+            None
+        }
+    });
+    let Some((idx, is_dir, is_encrypted)) = found else {
+        return Err(format!("Entry “{entry_name}” not found in RAR archive."));
+    };
     if is_dir {
         return Err("Cannot open a directory entry externally.".to_owned());
     }
-    let mut cmd = Command::new("tar");
-    cmd.arg("-xOf")
-        .arg(archive_path)
-        .arg(&raw_member)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
+    if is_encrypted && !has_pw {
+        return Err(password_required_err("This RAR archive is encrypted."));
+    }
+    let mut dst =
+        File::create(out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
+    if let Err(e) = archive
+        .by_index(idx)
+        .and_then(|entry| entry.copy_to(&mut dst))
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = fs::remove_file(out_file);
+        return Err(classify_rar_error(&e, has_pw));
     }
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Cannot invoke system tar for RAR extraction: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Could not extract RAR entry: {}", stderr.trim()));
-    }
-    fs::write(out_file, &output.stdout)
-        .map_err(|e| format!("Could not write temp file: {e}"))?;
     Ok(())
 }
 
@@ -689,36 +812,38 @@ fn read_zip_entry_bytes(
     archive_path: &Path,
     entry_name: &str,
     limit: usize,
+    password: Option<&str>,
 ) -> Result<(Vec<u8>, f64, bool), String> {
     let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
     let target = normalize_zip_path(entry_name);
-    let mut matched_idx = None;
+    let mut matched: Option<(usize, bool, bool)> = None;
     for i in 0..archive.len() {
-        if let Ok(e) = archive.by_index(i)
-            && normalize_zip_path(e.name()) == target
-        {
-            matched_idx = Some(i);
-            break;
+        if let Ok(raw) = archive.by_index_raw(i) {
+            let decoded = decode_zip_name_bytes(raw.name_raw(), raw.name());
+            if normalize_zip_path(&decoded) == target {
+                matched = Some((i, raw.is_dir(), raw.encrypted()));
+                break;
+            }
         }
     }
-    let entry = match matched_idx {
-        Some(idx) => archive
-            .by_index(idx)
-            .map_err(|e| format!("Entry “{entry_name}” not found: {e}"))?,
-        None => archive
-            .by_name(entry_name)
-            .map_err(|e| format!("Entry “{entry_name}” not found: {e}"))?,
+    let Some((idx, is_dir, encrypted)) = matched else {
+        return Err(format!("Entry “{entry_name}” not found."));
     };
-    if entry.is_dir() {
+    if is_dir {
         return Ok((Vec::new(), 0.0, true));
     }
+    let entry = open_zip_entry(&mut archive, idx, encrypted, password)?;
     let total = entry.size() as f64;
     let mut buf = Vec::with_capacity((entry.size() as usize).min(limit));
-    entry
-        .take(limit as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("Failed reading archive entry: {e}"))?;
+    if let Err(e) = entry.take(limit as u64).read_to_end(&mut buf) {
+        if encrypted {
+            return Err(invalid_password_err(&format!(
+                "Incorrect password or corrupted ZIP entry: {e}"
+            )));
+        }
+        return Err(format!("Failed reading archive entry: {e}"));
+    }
     Ok((buf, total, false))
 }
 
@@ -760,10 +885,12 @@ fn read_7z_entry_bytes(
     archive_path: &Path,
     entry_name: &str,
     limit: usize,
+    password: Option<&str>,
 ) -> Result<(Vec<u8>, f64, bool), String> {
     let target = normalize_zip_path(entry_name);
-    let mut reader = sevenz_rust::SevenZReader::open(archive_path, sevenz_rust::Password::empty())
-        .map_err(|e| format!("Cannot open 7z archive: {e}"))?;
+    let has_pw = has_non_empty_password(password);
+    let mut reader = sevenz_rust2::ArchiveReader::open(archive_path, sevenz_password(password))
+        .map_err(|e| classify_sevenz_error(&e, has_pw))?;
     let mut matched: Option<(Vec<u8>, f64, bool)> = None;
     let mut read_err: Option<String> = None;
 
@@ -778,7 +905,11 @@ fn read_7z_entry_bytes(
         let total = entry.size() as f64;
         let mut buf = Vec::with_capacity((entry.size() as usize).min(limit));
         if let Err(e) = entry_reader.take(limit as u64).read_to_end(&mut buf) {
-            read_err = Some(format!("Failed reading 7z entry: {e}"));
+            read_err = Some(if has_pw {
+                invalid_password_err(&format!("Incorrect password for 7z archive: {e}"))
+            } else {
+                format!("Failed reading 7z entry: {e}")
+            });
             return Ok(false);
         }
         matched = Some((buf, total, false));
@@ -788,7 +919,7 @@ fn read_7z_entry_bytes(
     if let Some(err) = read_err {
         return Err(err);
     }
-    res.map_err(|e| format!("Failed reading 7z archive: {e}"))?;
+    res.map_err(|e| classify_sevenz_error(&e, has_pw))?;
     matched.ok_or_else(|| format!("Entry “{entry_name}” not found in 7z archive."))
 }
 
@@ -796,10 +927,12 @@ fn extract_7z_entry_to_file(
     archive_path: &Path,
     entry_name: &str,
     out_file: &Path,
+    password: Option<&str>,
 ) -> Result<(), String> {
     let target = normalize_zip_path(entry_name);
-    let mut reader = sevenz_rust::SevenZReader::open(archive_path, sevenz_rust::Password::empty())
-        .map_err(|e| format!("Cannot open 7z archive: {e}"))?;
+    let has_pw = has_non_empty_password(password);
+    let mut reader = sevenz_rust2::ArchiveReader::open(archive_path, sevenz_password(password))
+        .map_err(|e| classify_sevenz_error(&e, has_pw))?;
     let mut found = false;
     let mut op_err: Option<String> = None;
 
@@ -819,7 +952,12 @@ fn extract_7z_entry_to_file(
             }
         };
         if let Err(e) = io::copy(entry_reader, &mut dst) {
-            op_err = Some(format!("Could not extract 7z entry: {e}"));
+            let _ = fs::remove_file(out_file);
+            op_err = Some(if has_pw {
+                invalid_password_err(&format!("Incorrect password for 7z archive: {e}"))
+            } else {
+                format!("Could not extract 7z entry: {e}")
+            });
             return Ok(false);
         }
         found = true;
@@ -829,7 +967,7 @@ fn extract_7z_entry_to_file(
     if let Some(err) = op_err {
         return Err(err);
     }
-    res.map_err(|e| format!("Failed extracting 7z archive: {e}"))?;
+    res.map_err(|e| classify_sevenz_error(&e, has_pw))?;
     if !found {
         return Err(format!("Entry “{entry_name}” not found in 7z archive."));
     }

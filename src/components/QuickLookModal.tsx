@@ -4,14 +4,18 @@ import { FilePreview } from "file-preview";
 import { formatBytes, formatDate, kindLabel } from "../format";
 import { t } from "../i18n";
 import {
+  archivePasswordsVersion,
+  classifyArchivePasswordError,
   closeQuickLook,
+  getArchivePassword,
   openEntry,
   parseArchiveViewPath,
   quickLookEntry,
   stepQuickLook,
+  unlockArchiveAndRefresh,
   visibleEntries,
 } from "../store";
-import { Badge, Button, IconButton, Text } from "../ui";
+import { Badge, Button, Icon, IconButton, Text } from "../ui";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
 import { TablePreviewBody } from "./preview/TablePreview";
@@ -26,17 +30,25 @@ export function QuickLookModal() {
   const codeWrap = signal(false);
 
   const previewRes = resource(
-    () => quickLookEntry()?.path,
-    async (path) => {
+    () => {
+      const path = quickLookEntry()?.path;
+      if (!path) return undefined;
       const inner = parseArchiveViewPath(path);
+      return inner && inner.innerPath
+        ? { path, pwVer: archivePasswordsVersion() }
+        : { path, pwVer: 0 };
+    },
+    async (req) => {
+      const inner = parseArchiveViewPath(req.path);
       if (inner && inner.innerPath) {
         return FilePreview.inspectArchiveEntry(
           inner.archivePath,
           inner.innerPath,
           TEXT_PREVIEW_LIMIT_BYTES,
+          getArchivePassword(inner.archivePath),
         );
       }
-      return FilePreview.inspect(path, TEXT_PREVIEW_LIMIT_BYTES);
+      return FilePreview.inspect(req.path, TEXT_PREVIEW_LIMIT_BYTES);
     },
   );
 
@@ -159,7 +171,15 @@ export function QuickLookModal() {
             {/* Preview Body */}
             <View class="flex-1 min-h-0 bg-background">
               <If
-                when={previewRes.state() === "pending" && !previewRes()}
+                when={
+                  Boolean(
+                    classifyArchivePasswordError(previewRes.error()) &&
+                      parseArchiveViewPath(entry().path),
+                  )
+                }
+                else={
+                  <If
+                    when={previewRes.state() === "pending" && !previewRes()}
                 else={
                   <If
                     when={previewRes()?.mode === "image" && !imageFailed()[entry().path]}
@@ -320,6 +340,36 @@ export function QuickLookModal() {
               >
                 <View class="flex-1 items-center justify-center">
                   <Text class="text-sm text-muted-foreground">{t("quickLook.loading")}</Text>
+                </View>
+                  </If>
+                }
+              >
+                <View class="flex-1 items-center justify-center gap-4 p-8">
+                  <View class="size-16 items-center justify-center rounded-2xl border border-border bg-card">
+                    <Icon name="lock" size={28} tone="muted" />
+                  </View>
+                  <View class="items-center gap-1">
+                    <Text class="text-base font-semibold text-foreground">
+                      {classifyArchivePasswordError(previewRes.error()) === "invalid"
+                        ? t("dialogs.wrongPasswordTitle")
+                        : t("dialogs.encryptedArchiveTitle")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground">{entry().name}</Text>
+                  </View>
+                  <Button
+                    label={t("dialogs.enterPasswordAction")}
+                    variant="primary"
+                    size="sm"
+                    onPress={() => {
+                      const inner = parseArchiveViewPath(entry().path);
+                      if (inner) {
+                        void unlockArchiveAndRefresh(
+                          inner.archivePath,
+                          classifyArchivePasswordError(previewRes.error()) === "invalid",
+                        );
+                      }
+                    }}
+                  />
                 </View>
               </If>
             </View>

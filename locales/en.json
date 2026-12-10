@@ -409,7 +409,19 @@
     "enterName": "Enter a name.",
     "archiveName": "Archive name",
     "format": "Format",
-    "formatLabel": "%{label} format"
+    "formatLabel": "%{label} format",
+    "compressPassword": "Password (optional)",
+    "compressPasswordPlaceholder": "Leave blank for no encryption",
+    "archivePasswordTitle": "Enter archive password",
+    "passwordLabel": "Password",
+    "passwordPlaceholder": "Enter archive password",
+    "enterPassword": "Enter a password.",
+    "wrongPassword": "Incorrect password. Try again.",
+    "unlockAction": "Unlock",
+    "enterPasswordAction": "Enter password",
+    "encryptedArchiveTitle": "Encrypted archive",
+    "encryptedArchiveDesc": "Enter the password to open this archive.",
+    "wrongPasswordTitle": "Incorrect password"
   },
   "batchRename": {
     "title": "Batch rename %{count} items",
@@ -1236,6 +1248,8 @@
     "copied": "Copied"
   },
   "nativeErrors": {
+    "archivePasswordRequired": "This archive is encrypted and requires a password.",
+    "archiveInvalidPassword": "Incorrect archive password.",
     "nameEmpty": "Name cannot be empty.",
     "invalidName": "Invalid name.",
     "pathSeparators": "Name cannot contain path separators (/ or \\).",

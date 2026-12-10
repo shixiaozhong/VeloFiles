@@ -1,19 +1,20 @@
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, Read, Write};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::write::{FileOptions, SimpleFileOptions};
+use zip::{AesMode, CompressionMethod, ZipWriter};
 
 use crate::types::{ArchiveJobKind, TransferJobState};
 
 use super::{
     ARCHIVE_CHUNK_SIZE, ArchiveFormat, ArchiveJob, ArchiveProgressCtx, ArchiveStop, ProgressReader,
-    register_job, unique_archive_path,
+    archive_worker_threads, register_job, unique_archive_path,
 };
 
 fn validate_compress_target(
@@ -102,14 +103,16 @@ fn run_compress_inner(
     sources: &[String],
     out_path: &Path,
     format: ArchiveFormat,
+    password: Option<&str>,
     ctx: &ArchiveProgressCtx,
 ) -> Result<(), ArchiveStop> {
     let (total_bytes, total_items) = measure_compress_sources(sources, ctx)?;
     ctx.set_totals(total_bytes, total_items);
+    let pw = password.filter(|s| !s.is_empty());
 
     match format {
-        ArchiveFormat::Zip => write_zip(sources, out_path, ctx),
-        ArchiveFormat::SevenZ => write_7z(sources, out_path, ctx),
+        ArchiveFormat::Zip => write_zip(sources, out_path, pw, ctx),
+        ArchiveFormat::SevenZ => write_7z(sources, out_path, total_bytes, pw, ctx),
         ArchiveFormat::Tar => write_tar(sources, out_path, ctx),
         ArchiveFormat::TarGz => write_tar_gz(sources, out_path, ctx),
         ArchiveFormat::TarXz => write_tar_xz(sources, out_path, total_bytes, ctx),
@@ -123,10 +126,11 @@ pub fn compress_entries(
     dest_dir: &str,
     format: ArchiveFormat,
     archive_name: Option<&str>,
+    password: Option<&str>,
 ) -> Result<String, String> {
     let out_path = validate_compress_target(sources, dest_dir, format, archive_name)?;
     let ctx = ArchiveProgressCtx::noop();
-    if let Err(stop) = run_compress_inner(sources, &out_path, format, &ctx) {
+    if let Err(stop) = run_compress_inner(sources, &out_path, format, password, &ctx) {
         let _ = fs::remove_file(&out_path);
         return match stop {
             ArchiveStop::Cancelled => Err("Compression cancelled.".to_owned()),
@@ -138,12 +142,13 @@ pub fn compress_entries(
 
 /// Compresses `sources` into a `.zip` file inside `dest_dir`.
 pub fn compress_to_zip(sources: &[String], dest_dir: &str) -> Result<String, String> {
-    compress_entries(sources, dest_dir, ArchiveFormat::Zip, None)
+    compress_entries(sources, dest_dir, ArchiveFormat::Zip, None, None)
 }
 
 fn write_zip(
     sources: &[String],
     out_path: &Path,
+    password: Option<&str>,
     ctx: &ArchiveProgressCtx,
 ) -> Result<(), ArchiveStop> {
     let file = File::create(out_path).map_err(|e| {
@@ -153,7 +158,11 @@ fn write_zip(
         ))
     })?;
     let mut writer = ZipWriter::new(file);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let base_options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let options = match password {
+        Some(pw) => base_options.with_aes_encryption(AesMode::Aes256, pw),
+        None => base_options,
+    };
     let mut buf = vec![0u8; ARCHIVE_CHUNK_SIZE];
 
     for src_str in sources {
@@ -176,11 +185,11 @@ fn write_zip(
     Ok(())
 }
 
-fn add_path_to_zip(
+fn add_path_to_zip<'a>(
     writer: &mut ZipWriter<File>,
     src: &Path,
     rel: &Path,
-    options: SimpleFileOptions,
+    options: FileOptions<'a, ()>,
     buf: &mut [u8],
     ctx: &ArchiveProgressCtx,
 ) -> Result<(), ArchiveStop> {
@@ -230,14 +239,38 @@ fn add_path_to_zip(
 fn write_7z(
     sources: &[String],
     out_path: &Path,
+    total_bytes: u64,
+    password: Option<&str>,
     ctx: &ArchiveProgressCtx,
 ) -> Result<(), ArchiveStop> {
-    let mut writer = sevenz_rust::SevenZWriter::create(out_path).map_err(|e| {
+    let mut writer = sevenz_rust2::ArchiveWriter::create(out_path).map_err(|e| {
         ArchiveStop::Error(format!(
             "Could not create 7z archive “{}”: {e}",
             out_path.display()
         ))
     })?;
+    let threads = archive_worker_threads(8);
+    let lzma2_cfg: sevenz_rust2::EncoderConfiguration =
+        if threads > 1 && total_bytes >= 512 * 1024 {
+            sevenz_rust2::encoder_options::Lzma2Options::from_level_mt(
+                6,
+                threads,
+                8 * 1024 * 1024,
+            )
+            .into()
+        } else {
+            sevenz_rust2::encoder_options::Lzma2Options::from_level(6).into()
+        };
+    if let Some(pw) = password {
+        let aes_cfg: sevenz_rust2::EncoderConfiguration =
+            sevenz_rust2::encoder_options::AesEncoderOptions::new(sevenz_rust2::Password::from(pw))
+                .into();
+        writer.set_content_methods(vec![aes_cfg, lzma2_cfg]);
+        writer.set_encrypt_header(true);
+    } else {
+        writer.set_content_methods(vec![lzma2_cfg]);
+    }
+
     for src_str in sources {
         ctx.check_cancelled()?;
         let src = Path::new(src_str);
@@ -258,7 +291,7 @@ fn write_7z(
 }
 
 fn add_path_to_7z<W: Write + io::Seek>(
-    writer: &mut sevenz_rust::SevenZWriter<W>,
+    writer: &mut sevenz_rust2::ArchiveWriter<W>,
     src: &Path,
     rel: &Path,
     ctx: &ArchiveProgressCtx,
@@ -266,7 +299,7 @@ fn add_path_to_7z<W: Write + io::Seek>(
     ctx.check_cancelled()?;
     let rel_str = rel.to_string_lossy().replace('\\', "/");
     if src.is_dir() {
-        let entry = sevenz_rust::SevenZArchiveEntry::from_path(src, rel_str);
+        let entry = sevenz_rust2::ArchiveEntry::from_path(src, rel_str);
         writer
             .push_archive_entry::<&[u8]>(entry, None)
             .map_err(|e| ctx.wrap_err(format!("Could not add folder to 7z: {e}")))?;
@@ -277,7 +310,7 @@ fn add_path_to_7z<W: Write + io::Seek>(
         }
     } else {
         ctx.set_current_name(&rel_str);
-        let entry = sevenz_rust::SevenZArchiveEntry::from_path(src, rel_str);
+        let entry = sevenz_rust2::ArchiveEntry::from_path(src, rel_str);
         let file =
             File::open(src).map_err(|e| ctx.wrap_err(format!("Could not open file: {e}")))?;
         let reader = ProgressReader::new(file, ctx.clone(), true);
@@ -384,27 +417,40 @@ fn write_tar_xz(
     raw_bytes: u64,
     ctx: &ArchiveProgressCtx,
 ) -> Result<(), ArchiveStop> {
-    let mut tar_buf = Vec::new();
-    {
-        let mut builder = tar::Builder::new(&mut tar_buf);
-        append_sources_to_tar(&mut builder, sources, ctx)?;
-    }
-    ctx.check_cancelled()?;
-    ctx.set_total_bytes(raw_bytes.saturating_add(tar_buf.len() as u64));
-    if let Some(name) = out_path.file_name().and_then(|n| n.to_str()) {
-        ctx.set_current_name(name);
-    }
-
-    let mut out_file = File::create(out_path)
+    let out_file = File::create(out_path)
         .map_err(|e| ArchiveStop::Error(format!("Could not create TAR.XZ archive: {e}")))?;
-    let reader = ProgressReader::new(io::Cursor::new(tar_buf), ctx.clone(), true);
-    let mut buffered = BufReader::new(reader);
-    lzma_rs::xz_compress(&mut buffered, &mut out_file)
-        .map_err(|e| ctx.wrap_err(format!("Could not compress TAR.XZ archive: {e}")))?;
-    ctx.check_cancelled()?;
-    out_file
-        .flush()
-        .map_err(|e| ctx.wrap_err(format!("Could not flush TAR.XZ archive: {e}")))?;
+    let threads = archive_worker_threads(8);
+    if threads > 1 && raw_bytes >= 2 * 1024 * 1024 {
+        let mut opts = lzma_rust2::XzOptions::with_preset(6);
+        opts.block_size = NonZeroU64::new(4 * 1024 * 1024);
+        let encoder = lzma_rust2::XzWriterMt::new(out_file, opts, threads)
+            .map_err(|e| ctx.wrap_err(format!("Could not initialize TAR.XZ stream: {e}")))?;
+        let mut builder = tar::Builder::new(encoder);
+        append_sources_to_tar(&mut builder, sources, ctx)?;
+        ctx.check_cancelled()?;
+        let encoder = builder
+            .into_inner()
+            .map_err(|e| ctx.wrap_err(format!("Could not flush TAR stream: {e}")))?;
+        let mut file = encoder
+            .finish()
+            .map_err(|e| ctx.wrap_err(format!("Could not finalize TAR.XZ archive: {e}")))?;
+        file.flush()
+            .map_err(|e| ctx.wrap_err(format!("Could not flush TAR.XZ archive: {e}")))?;
+    } else {
+        let encoder = lzma_rust2::XzWriter::new(out_file, lzma_rust2::XzOptions::with_preset(6))
+            .map_err(|e| ctx.wrap_err(format!("Could not initialize TAR.XZ stream: {e}")))?;
+        let mut builder = tar::Builder::new(encoder);
+        append_sources_to_tar(&mut builder, sources, ctx)?;
+        ctx.check_cancelled()?;
+        let encoder = builder
+            .into_inner()
+            .map_err(|e| ctx.wrap_err(format!("Could not flush TAR stream: {e}")))?;
+        let mut file = encoder
+            .finish()
+            .map_err(|e| ctx.wrap_err(format!("Could not finalize TAR.XZ archive: {e}")))?;
+        file.flush()
+            .map_err(|e| ctx.wrap_err(format!("Could not flush TAR.XZ archive: {e}")))?;
+    }
     Ok(())
 }
 
@@ -413,8 +459,9 @@ fn run_compress_job(
     sources: Vec<String>,
     out_path: PathBuf,
     format: ArchiveFormat,
+    password: Option<String>,
 ) {
-    let res = run_compress_inner(&sources, &out_path, format, &job.ctx);
+    let res = run_compress_inner(&sources, &out_path, format, password.as_deref(), &job.ctx);
     match res {
         Ok(()) => {
             let total = job.ctx.total_bytes.load(Ordering::Relaxed);
@@ -446,6 +493,7 @@ pub fn start_compress_job(
     dest_dir: String,
     format: ArchiveFormat,
     archive_name: Option<String>,
+    password: Option<String>,
 ) -> Result<u32, String> {
     let out_path = validate_compress_target(&sources, &dest_dir, format, archive_name.as_deref())?;
     let initial_name = out_path
@@ -456,7 +504,7 @@ pub fn start_compress_job(
     let job = register_job(ArchiveJobKind::Compress, initial_name);
     let job_id = job.id;
     std::thread::spawn(move || {
-        run_compress_job(job, sources, out_path, format);
+        run_compress_job(job, sources, out_path, format, password);
     });
     Ok(job_id)
 }

@@ -527,3 +527,63 @@ test("extracting here prompts on destination conflicts with Cancel, Skip, Keep b
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("supports password-protected ZIP and 7z archives for compression, browsing, and extraction", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `archive-password-e2e-${Date.now()}`);
+  const stage = FileSystem.createDir(root, "vault");
+  try {
+    const secretFile = FileSystem.createFile(stage, "secret.txt");
+    FileSystem.writeTextFile(secretFile, "TOP-SECRET-CONTENT");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:vault");
+
+    // 1. Compress folder into a password-protected 7z archive via the Compress dialog
+    await app.rightClick("label:vault");
+    await app.press("label:Compress as…");
+    await app.waitFor("id:dialog-name-input");
+    await app.press("label:7z format");
+    await app.type("id:dialog-compress-password-input", "pass7z");
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+    await app.waitFor("label:vault.7z");
+
+    // 2. Also create a password-protected ZIP via FileSystem API
+    const encZip = await FileSystem.compressEntries([stage], root, "zip", "locked", "passzip");
+    expect(encZip.endsWith("locked.zip")).toBe(true);
+    FileSystem.deleteEntries([stage]);
+    await app.keyboard.press("f5");
+    await app.waitFor("label:locked.zip");
+
+    // 3. Extract password-protected ZIP -> wrong password retries -> right password succeeds
+    await app.rightClick("label:locked.zip");
+    await app.press("label:Extract to “locked\\”");
+    await app.waitFor("id:dialog-password-input");
+    await app.type("id:dialog-password-input", "wrong");
+    await app.press("id:dialog-submit");
+    await app.waitFor("Incorrect password. Try again.");
+    await app.type("id:dialog-password-input", "passzip");
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-password-input", { state: "gone" });
+    await app.waitUntil(() => app.texts().some((txt) => txt.includes("Extracted to “locked”")));
+    expect(
+      (await FilePreview.readText(`${root}\\locked\\vault\\secret.txt`, 1024)).content,
+    ).toBe("TOP-SECRET-CONTENT");
+
+    // 4. Browse header-encrypted 7z archive -> unlock button -> enter password -> lists inner file
+    await app.rightClick("label:vault.7z");
+    await app.press("label:Browse archive");
+    await app.waitFor("id:archive-unlock-btn");
+    await app.press("id:archive-unlock-btn");
+    await app.waitFor("id:dialog-password-input");
+    await app.type("id:dialog-password-input", "pass7z");
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-password-input", { state: "gone" });
+    await app.waitFor("label:vault");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

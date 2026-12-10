@@ -22,6 +22,12 @@ import {
 } from "../archivePath";
 import { fileUrlsToPaths, folderTitleFromPath, formatBytes } from "../format";
 import { localizedTagLabel, t } from "../i18n";
+import {
+  classifyArchivePasswordError,
+  clearArchivePassword,
+  getArchivePassword,
+  setArchivePassword,
+} from "./archivePasswords";
 import { calculateFolderSizes, invalidateFolderSizesForDir } from "./folderSizes";
 import { isFavorite, toggleFavorite } from "./prefs";
 import {
@@ -47,6 +53,7 @@ import {
 import { addTagToPaths, migrateMovedTags, type TagColor } from "./tags";
 import { currentWindowId } from "./windows";
 import {
+  askArchivePassword,
   askConflictResolution,
   beginBackgroundTask,
   captureActionOrigin,
@@ -195,18 +202,56 @@ export function openCompressDialog(overridePaths?: string[], pane?: PaneId) {
   setDialogState({ kind: "compress", paths: targets, defaultName, pane: p });
 }
 
+/** Prompts for an archive password and caches it so virtual archive views & previews refresh automatically. */
+export async function unlockArchiveAndRefresh(
+  archivePath: string,
+  invalidAttempt = false,
+  pane?: PaneId,
+): Promise<boolean> {
+  const origin = captureActionOrigin();
+  const archiveName = folderTitleFromPath(archivePath);
+  if (invalidAttempt) {
+    clearArchivePassword(archivePath);
+  }
+  const entered = await askArchivePassword(archivePath, archiveName, invalidAttempt, origin.ui);
+  if (!entered) return false;
+  setArchivePassword(archivePath, entered);
+  void pane;
+  return true;
+}
+
 /** Extracts a single inner archive entry to temp and opens it with the default OS app. */
 export async function openArchiveInnerEntry(archivePath: string, innerPath: string) {
   if (!archivePath || !innerPath) return;
   const originUi = currentUi();
+  const archiveName = folderTitleFromPath(archivePath);
   showNotice(t("actions.openingInner", { name: folderTitleFromPath(innerPath) }), false, originUi, {
     tone: "info",
   });
-  try {
-    const tempFile = await FilePreview.extractEntryToTemp(archivePath, innerPath);
-    OsShell.openExternal(tempFile);
-  } catch (err) {
-    showNotice(err instanceof Error ? err.message : String(err), true, originUi);
+  let password = getArchivePassword(archivePath);
+  while (true) {
+    try {
+      const tempFile = await FilePreview.extractEntryToTemp(archivePath, innerPath, password);
+      OsShell.openExternal(tempFile);
+      return;
+    } catch (err) {
+      const pwKind = classifyArchivePasswordError(err);
+      if (pwKind) {
+        if (pwKind === "invalid") clearArchivePassword(archivePath);
+        const entered = await askArchivePassword(
+          archivePath,
+          archiveName,
+          pwKind === "invalid",
+          originUi,
+        );
+        if (!entered) return;
+        password = entered;
+        setArchivePassword(archivePath, entered);
+        continue;
+      }
+      showNotice(err instanceof Error ? err.message : String(err), true, originUi);
+      return;
+    }
   }
 }
 
@@ -965,6 +1010,7 @@ export async function compressEntries(
   overridePaths?: string[],
   archiveName?: string,
   pane?: PaneId,
+  password?: string,
 ) {
   const origin = captureActionOrigin();
   const p = pane ?? origin.tabs.activePane();
@@ -987,7 +1033,8 @@ export async function compressEntries(
 
   let jobId = 0;
   try {
-    jobId = FileSystem.startCompressJob(targets, destDir, format, archiveName ?? null);
+    const cleanPw = password && password.length > 0 ? password : null;
+    jobId = FileSystem.startCompressJob(targets, destDir, format, archiveName ?? null, cleanPw);
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
     return;
@@ -1086,17 +1133,39 @@ export async function extractArchiveEntry(
     return;
   }
 
+  let password = getArchivePassword(entry.path);
+
   // Stage 1: When extracting directly into an existing folder, check for collisions first
   // so existing files are never silently overwritten without confirmation.
   const conflictRules: ExtractConflictRule[] = [];
   let defaultPolicy: ConflictPolicy = "overwrite";
   if (!intoSubfolder) {
     let conflicts: Awaited<ReturnType<typeof FileSystem.inspectExtractConflicts>> = [];
-    try {
-      conflicts = await FileSystem.inspectExtractConflicts(entry.path, destDir);
-    } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
-      return;
+    while (true) {
+      try {
+        conflicts = await FileSystem.inspectExtractConflicts(entry.path, destDir, password);
+        break;
+      } catch (err) {
+        const pwKind = classifyArchivePasswordError(err);
+        if (pwKind) {
+          if (pwKind === "invalid") clearArchivePassword(entry.path);
+          const entered = await askArchivePassword(
+            entry.path,
+            entry.name,
+            pwKind === "invalid",
+            origin.ui,
+          );
+          if (!entered) {
+            showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
+            return;
+          }
+          password = entered;
+          setArchivePassword(entry.path, entered);
+          continue;
+        }
+        showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+        return;
+      }
     }
 
     if (conflicts.length > 0) {
@@ -1142,61 +1211,103 @@ export async function extractArchiveEntry(
     }
   }
 
-  let jobId = 0;
-  try {
-    jobId = intoSubfolder
-      ? FileSystem.startExtractJob(entry.path, destDir, true)
-      : FileSystem.startExtractJobWithConflicts(
-          entry.path,
-          destDir,
-          false,
-          conflictRules,
-          defaultPolicy,
-        );
-  } catch (err) {
-    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
-    return;
-  }
-
-  const taskKey = `archive:${jobId}`;
-  beginBackgroundTask();
-  const startedAt = Date.now();
   let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
-
-  try {
-    while (true) {
-      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
-      const snap = FileSystem.pollArchiveJob(jobId);
-      if (!snap) {
-        finalSnap = null;
-        break;
+  while (true) {
+    let jobId = 0;
+    try {
+      jobId = intoSubfolder
+        ? FileSystem.startExtractJob(entry.path, destDir, true, password)
+        : FileSystem.startExtractJobWithConflicts(
+            entry.path,
+            destDir,
+            false,
+            conflictRules,
+            defaultPolicy,
+            password,
+          );
+    } catch (err) {
+      const pwKind = classifyArchivePasswordError(err);
+      if (pwKind) {
+        if (pwKind === "invalid") clearArchivePassword(entry.path);
+        const entered = await askArchivePassword(
+          entry.path,
+          entry.name,
+          pwKind === "invalid",
+          origin.ui,
+        );
+        if (!entered) {
+          showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
+          return;
+        }
+        password = entered;
+        setArchivePassword(entry.path, entered);
+        continue;
       }
-      finalSnap = snap;
-      if (snap.state !== "running") {
-        break;
-      }
-      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
-      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
-      upsertActiveTransfer({
-        taskKey,
-        windowId: origin.windowId,
-        jobId,
-        kind: "extract",
-        destDir,
-        targetLabel: entry.name,
-        totalBytes: snap.totalBytes,
-        transferredBytes: snap.processedBytes,
-        totalItems: snap.totalItems,
-        processedItems: snap.processedItems,
-        currentName: snap.currentName,
-        bytesPerSec,
-        cancelling: false,
-      });
+      showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+      return;
     }
-  } finally {
-    FileSystem.releaseArchiveJob(jobId);
-    removeActiveTransfer(taskKey);
-    endBackgroundTask(finalSnap?.state === "error");
+
+    const taskKey = `archive:${jobId}`;
+    beginBackgroundTask();
+    const startedAt = Date.now();
+    finalSnap = null;
+
+    try {
+      while (true) {
+        await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
+        const snap = FileSystem.pollArchiveJob(jobId);
+        if (!snap) {
+          finalSnap = null;
+          break;
+        }
+        finalSnap = snap;
+        if (snap.state !== "running") {
+          break;
+        }
+        const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+        const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
+        upsertActiveTransfer({
+          taskKey,
+          windowId: origin.windowId,
+          jobId,
+          kind: "extract",
+          destDir,
+          targetLabel: entry.name,
+          totalBytes: snap.totalBytes,
+          transferredBytes: snap.processedBytes,
+          totalItems: snap.totalItems,
+          processedItems: snap.processedItems,
+          currentName: snap.currentName,
+          bytesPerSec,
+          cancelling: false,
+        });
+      }
+    } finally {
+      FileSystem.releaseArchiveJob(jobId);
+      removeActiveTransfer(taskKey);
+      endBackgroundTask(finalSnap?.state === "error" && !classifyArchivePasswordError(finalSnap.error));
+    }
+
+    if (finalSnap?.state === "error") {
+      const pwKind = classifyArchivePasswordError(finalSnap.error);
+      if (pwKind) {
+        if (pwKind === "invalid") clearArchivePassword(entry.path);
+        const entered = await askArchivePassword(
+          entry.path,
+          entry.name,
+          pwKind === "invalid",
+          origin.ui,
+        );
+        if (!entered) {
+          showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
+          return;
+        }
+        password = entered;
+        setArchivePassword(entry.path, entered);
+        continue;
+      }
+    }
+    break;
   }
 
   if (!finalSnap || finalSnap.state === "cancelled") {
@@ -1292,34 +1403,59 @@ export async function extractSelectedArchiveItems(
     false,
     origin.ui,
   );
-  beginBackgroundTask();
-  let failed = false;
-  try {
-    const extracted = await FileSystem.extractArchiveEntries(
+  const archiveName = folderTitleFromPath(archivePath);
+  let password = getArchivePassword(archivePath);
+  while (true) {
+    beginBackgroundTask();
+    let failed = false;
+    let pwRetryKind: "required" | "invalid" | null = null;
+    try {
+      const extracted = await FileSystem.extractArchiveEntries(
+        archivePath,
+        innerTargets,
+        destDir,
+        password,
+      );
+      invalidateFolderSizesForDir(destDir);
+      bumpRefreshTickAllWindows();
+      showNotice(
+        extracted.length === 1
+          ? t("actions.extractedNamedTo", {
+              name: folderTitleFromPath(extracted[0]),
+              dest: folderTitleFromPath(destDir),
+            })
+          : t("actions.extractedManyTo", {
+              count: extracted.length,
+              dest: folderTitleFromPath(destDir),
+            }),
+        false,
+        origin.ui,
+      );
+      return;
+    } catch (err) {
+      pwRetryKind = classifyArchivePasswordError(err);
+      if (!pwRetryKind) {
+        failed = true;
+        showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+        return;
+      }
+    } finally {
+      endBackgroundTask(failed);
+    }
+
+    if (pwRetryKind === "invalid") clearArchivePassword(archivePath);
+    const entered = await askArchivePassword(
       archivePath,
-      innerTargets,
-      destDir,
-    );
-    invalidateFolderSizesForDir(destDir);
-    bumpRefreshTickAllWindows();
-    showNotice(
-      extracted.length === 1
-        ? t("actions.extractedNamedTo", {
-            name: folderTitleFromPath(extracted[0]),
-            dest: folderTitleFromPath(destDir),
-          })
-        : t("actions.extractedManyTo", {
-            count: extracted.length,
-            dest: folderTitleFromPath(destDir),
-          }),
-      false,
+      archiveName,
+      pwRetryKind === "invalid",
       origin.ui,
     );
-  } catch (err) {
-    failed = true;
-    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
-  } finally {
-    endBackgroundTask(failed);
+    if (!entered) {
+      showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
+      return;
+    }
+    password = entered;
+    setArchivePassword(archivePath, entered);
   }
 }
 
