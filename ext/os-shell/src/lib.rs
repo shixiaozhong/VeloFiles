@@ -358,6 +358,11 @@ impl OsShell {
         default_handler::status()
     }
 
+    /// Returns command-line arguments passed on cold start (excluding argv[0]) for packaged builds.
+    pub fn launch_args() -> Vec<String> {
+        default_handler::launch_args()
+    }
+
     /// Registers or unregisters VeloFiles in HKCU as the per-user default folder handler (zero UAC).
     pub fn set_default_folder_handler(enabled: bool) -> Result<bool, String> {
         default_handler::set_default_folder_handler(enabled)

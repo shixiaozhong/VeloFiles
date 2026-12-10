@@ -927,7 +927,7 @@
       "loginUnavailable": "Launch at login is available in packaged release builds.",
       "startupSectionTitle": "Startup & Windows integration",
       "defaultFolderTitle": "Open folders with VeloFiles",
-      "defaultFolderDesc": "Register VeloFiles as the folder handler for this Windows user so “Show in folder” opens VeloFiles. Turning off restores Explorer.",
+      "defaultFolderDesc": "Register VeloFiles as the folder handler for this Windows user; turning off restores Explorer. Due to a Windows limitation, “Show in folder” from some apps opens the folder without selecting the file.",
       "defaultFolderA11y": "Open folders with VeloFiles",
       "winETitle": "Also open VeloFiles for Win+E and File Explorer icon",
       "winEDesc": "When turned off, launching File Explorer manually still opens Windows File Explorer.",

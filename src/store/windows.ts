@@ -10,6 +10,7 @@ export interface ExplorerWindowSpec {
   selectPath?: string;
   initialTab?: ExplorerTab;
   isPrimary?: boolean;
+  skipSessionRestore?: boolean;
   defaultPosition?: Point | "center";
 }
 
@@ -40,6 +41,13 @@ export function setFocusedWindowId(id: string) {
   if (_openWindows().some((w) => w.id === id)) {
     _focusedWindowId.set(id);
   }
+}
+
+/** Prevents saved tab-session hydration from overwriting an explicit cold-start CLI launch target. */
+export function markPrimaryWindowSkipSessionRestore() {
+  _openWindows.update((list) =>
+    list.map((w) => (w.isPrimary ? { ...w, skipSessionRestore: true } : w)),
+  );
 }
 
 export function focusExplorerWindow(id?: string): string {
@@ -95,14 +103,68 @@ export function hasVisibleExplorerWindow(): boolean {
   return _openWindows().some((w) => Boolean(Window.get(w.id)?.state()?.visible));
 }
 
-export interface RelaunchCoordinatorDeps {
+export interface LaunchTarget {
+  path: string;
+  /** True when `/select` or `--select` was passed, so even a directory should be selected inside its parent. */
+  select: boolean;
+}
+
+function resolveLaunchPath(rawArg: string, cwd: string): string {
+  let trimmed = rawArg.trim().replace(/^"(.*)"$/, "$1").trim();
+  if (!trimmed) return "";
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      trimmed = decodeURIComponent(trimmed.replace(/^file:\/+/i, ""));
+      if (/^[a-zA-Z]:/.test(trimmed)) {
+        trimmed = trimmed.replace(/\//g, "\\");
+      } else {
+        trimmed = `\\\\${trimmed.replace(/\//g, "\\")}`;
+      }
+    } catch {
+      // keep raw trimmed value on malformed percent-encoding
+    }
+  }
+  if (/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed)) return trimmed;
+  if (!cwd) return trimmed;
+  return `${cwd.replace(/[\\/]+$/, "")}\\${trimmed}`;
+}
+
+/** Parses Explorer-style CLI launch arguments (`/select,"path"`, `--select path`, or bare path). */
+export function parseLaunchTarget(args: readonly string[], cwd: string): LaunchTarget | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]?.trim() ?? "";
+    if (!arg) continue;
+    const lower = arg.toLowerCase();
+    for (const prefix of ["/select,", "/select=", "/select:", "--select=", "-select,"]) {
+      if (lower.startsWith(prefix)) {
+        const resolved = resolveLaunchPath(arg.slice(prefix.length), cwd);
+        if (resolved) return { path: resolved, select: true };
+        break;
+      }
+    }
+    if (lower === "/select" || lower === "--select" || lower === "-select") {
+      const next = args[i + 1];
+      if (next) {
+        const resolved = resolveLaunchPath(next, cwd);
+        if (resolved) return { path: resolved, select: true };
+      }
+      continue;
+    }
+    if (arg.startsWith("-") || arg.startsWith("/")) continue;
+    const resolved = resolveLaunchPath(arg, cwd);
+    if (resolved) return { path: resolved, select: false };
+  }
+  return null;
+}
+
+export interface RelaunchCoordinatorDeps<T = string> {
   hasVisibleWindow: () => boolean;
   isSingleWindowMode: () => boolean;
   showActiveWindow: () => void;
   openNewTab: (path?: string) => void;
   openNewWindow: (options?: { initialPath?: string; selectPath?: string }) => void;
-  openTargetInActiveWindow: (candidate: string) => void;
-  openTargetInNewWindow: (candidate: string) => void;
+  openTargetInActiveWindow: (candidate: T) => void;
+  openTargetInNewWindow: (candidate: T) => void;
   deferReopenMs?: number;
   now?: () => number;
 }
@@ -112,7 +174,7 @@ export interface RelaunchCoordinatorDeps {
  * hidden in the system tray restores the existing hidden window instead of popping up BOTH
  * the hidden window (via `reopen`) AND a second Explorer window (via `secondInstance`).
  */
-export function createRelaunchCoordinator(deps: RelaunchCoordinatorDeps) {
+export function createRelaunchCoordinator<T = string>(deps: RelaunchCoordinatorDeps<T>) {
   const deferMs = deps.deferReopenMs ?? 50;
   const getNow = deps.now ?? (() => Date.now());
   let pendingReopenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -142,7 +204,7 @@ export function createRelaunchCoordinator(deps: RelaunchCoordinatorDeps) {
       }, deferMs);
     },
 
-    handleSecondInstance(candidate: string) {
+    handleSecondInstance(candidate: T | null | "") {
       const now = getNow();
       lastSecondInstanceAt = now;
       const hadPendingReopen = pendingReopenTimer !== null;

@@ -192,6 +192,16 @@ mod imp {
         }
     }
 
+    /// Returns command-line arguments passed to the packaged VeloFiles executable on cold start
+    /// (excluding argv[0]), or an empty list when running inside the `nsh` dev/test runner.
+    pub fn launch_args() -> Vec<String> {
+        let (available, _) = current_exe_info();
+        if !available {
+            return Vec::new();
+        }
+        std::env::args().skip(1).collect()
+    }
+
     pub fn set_default_folder_handler(enabled: bool) -> Result<bool, String> {
         let (available, exe_path) = current_exe_info();
         if enabled {
@@ -259,6 +269,10 @@ mod imp {
         }
     }
 
+    pub fn launch_args() -> Vec<String> {
+        Vec::new()
+    }
+
     pub fn set_default_folder_handler(_enabled: bool) -> Result<bool, String> {
         Err("UNAVAILABLE: Windows only".to_owned())
     }
@@ -268,4 +282,4 @@ mod imp {
     }
 }
 
-pub use imp::{set_default_folder_handler, set_win_e_handler, status};
+pub use imp::{launch_args, set_default_folder_handler, set_win_e_handler, status};

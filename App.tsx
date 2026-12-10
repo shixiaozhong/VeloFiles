@@ -101,6 +101,7 @@ import {
   isVirtualView,
   keyboardZone,
   launcherOpen,
+  markPrimaryWindowSkipSessionRestore,
   minimizeToTray,
   moveSelection,
   navigate,
@@ -118,6 +119,7 @@ import {
   openWindowCount,
   openWindows,
   paneIsGlobalSearch,
+  parseLaunchTarget,
   pasteHere,
   primarySelectedEntry,
   propertiesEntry,
@@ -173,43 +175,9 @@ import {
   workspaceSplitDropSide,
   workspaceSwapDropSide,
   type ExplorerWindowSpec,
+  type LaunchTarget,
 } from "./src/store";
 import { Icon, Text } from "./src/ui";
-
-function resolveLaunchTarget(rawArg: string, cwd: string): string {
-  const trimmed = rawArg.trim().replace(/^"(.*)"$/, "$1");
-  if (!trimmed) return "";
-  if (/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed)) return trimmed;
-  if (!cwd) return trimmed;
-  return `${cwd.replace(/[\\/]+$/, "")}\\${trimmed}`;
-}
-
-function extractLaunchTarget(args: readonly string[], cwd: string): string {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]?.trim() ?? "";
-    if (!arg) continue;
-    // Handle Explorer-style `/select,"C:\path\file.txt"` or `/select C:\path\file.txt`.
-    const lower = arg.toLowerCase();
-    if (lower.startsWith("/select,")) {
-      const rest = arg.slice("/select,".length);
-      const resolved = resolveLaunchTarget(rest, cwd);
-      if (resolved) return resolved;
-      continue;
-    }
-    if (lower === "/select") {
-      const next = args[i + 1];
-      if (next) {
-        const resolved = resolveLaunchTarget(next, cwd);
-        if (resolved) return resolved;
-      }
-      continue;
-    }
-    if (arg.startsWith("-") || arg.startsWith("/")) continue;
-    const resolved = resolveLaunchTarget(arg, cwd);
-    if (resolved) return resolved;
-  }
-  return "";
-}
 
 /** Active only while browsing a real folder; auto-unbinds when dialogs, Settings, Home, or Quick Look open. */
 function FileListKeymap() {
@@ -621,6 +589,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
     selectPath: spec.selectPath,
     initialTab: spec.initialTab,
     isPrimary: spec.isPrimary,
+    skipSessionRestore: spec.skipSessionRestore,
   });
   const actionUi = createWindowActionUi();
   registerTabsStore(spec.id, tabsStore);
@@ -835,50 +804,76 @@ function Root() {
     });
   });
 
-  const relaunch = createRelaunchCoordinator({
+  const applyLaunchTargetInActiveWindow = (
+    target: LaunchTarget,
+    reuseCurrentTab = false,
+  ) => {
+    void FileSystem.inspectProperties(target.path)
+      .then((info) => {
+        showActiveWindow();
+        if ((target.select || !info.isDir) && info.parentPath) {
+          if (reuseCurrentTab) {
+            navigateAndSelect(info.parentPath, info.path);
+          } else {
+            openNewTab(info.parentPath, info.path);
+          }
+        } else if (reuseCurrentTab) {
+          navigate(info.path);
+        } else {
+          openNewTab(info.path);
+        }
+      })
+      .catch((err) => {
+        logWarn("app", `Failed to inspect launch target "${target.path}"`, err);
+        showActiveWindow();
+      });
+  };
+
+  const relaunch = createRelaunchCoordinator<LaunchTarget>({
     hasVisibleWindow: hasVisibleExplorerWindow,
     isSingleWindowMode: singleWindowMode,
     showActiveWindow,
     openNewTab: (path?: string) => openNewTab(path),
     openNewWindow: (opts) => openExplorerWindow(opts),
-    openTargetInActiveWindow: (candidate) => {
-      void FileSystem.inspectProperties(candidate)
-        .then((info) => {
-          showActiveWindow();
-          if (info.isDir) {
-            openNewTab(info.path);
-          } else if (info.parentPath) {
-            openNewTab(info.parentPath);
-            navigateAndSelect(info.parentPath, info.path);
-          }
-        })
-        .catch((err) => {
-          logWarn("app", `Failed to inspect launch target "${candidate}"`, err);
-          showActiveWindow();
-        });
+    openTargetInActiveWindow: (target) => {
+      applyLaunchTargetInActiveWindow(target, false);
     },
-    openTargetInNewWindow: (candidate) => {
-      void FileSystem.inspectProperties(candidate)
+    openTargetInNewWindow: (target) => {
+      void FileSystem.inspectProperties(target.path)
         .then((info) => {
-          if (info.isDir) {
-            openExplorerWindow({ initialPath: info.path });
-          } else if (info.parentPath) {
+          if ((target.select || !info.isDir) && info.parentPath) {
             openExplorerWindow({ initialPath: info.parentPath, selectPath: info.path });
+          } else {
+            openExplorerWindow({ initialPath: info.path });
           }
         })
         .catch((err) => {
-          logWarn("app", `Failed to inspect new-window target "${candidate}"`, err);
+          logWarn("app", `Failed to inspect new-window target "${target.path}"`, err);
           openExplorerWindow();
         });
     },
   });
+
+  // Handle cold-start CLI arguments (e.g. `VeloFiles.exe /select,"C:\dir\file.txt"` or folder path).
+  const initialLaunchArgs = (() => {
+    try {
+      return OsShell.launchArgs?.() ?? [];
+    } catch {
+      return [];
+    }
+  })();
+  const initialLaunchTarget = parseLaunchTarget(initialLaunchArgs, FileSystem.currentDir());
+  if (initialLaunchTarget) {
+    markPrimaryWindowSkipSessionRestore();
+    applyLaunchTargetInActiveWindow(initialLaunchTarget, true);
+  }
 
   const stopReopen = Application.on("reopen", () => {
     relaunch.handleReopen();
   });
 
   const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
-    relaunch.handleSecondInstance(extractLaunchTarget(args, cwd));
+    relaunch.handleSecondInstance(parseLaunchTarget(args, cwd));
   });
 
   const stopQuitRequest = Application.on("quitRequest", () => {

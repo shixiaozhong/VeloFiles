@@ -59,6 +59,17 @@ export const isVirtualView = (path: string) =>
 export const isNonDirectoryPath = (path: string) =>
   isVirtualView(path) || isTagView(path) || isArchiveView(path);
 
+/** Normalizes a filesystem path for case-insensitive, slash-tolerant comparison on Windows. */
+export function normalizePathKey(path: string): string {
+  return path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+/** Returns true when two paths refer to the same item regardless of slash style or Windows casing. */
+export function pathsEqual(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  return normalizePathKey(a) === normalizePathKey(b);
+}
+
 export {
   ARCHIVE_VIEW_PREFIX,
   archiveViewPath,

@@ -230,7 +230,8 @@ export function refresh() {
 }
 
 export const openTrash = () => currentTabsStore().openTrash();
-export const openNewTab = (path?: string) => currentTabsStore().openNewTab(path);
+export const openNewTab = (path?: string, selectPath?: string) =>
+  currentTabsStore().openNewTab(path, selectPath);
 export const openSettings = () => currentTabsStore().openSettings();
 export const closeSettings = () => currentTabsStore().closeSettings();
 export const openDiskTree = (targetPath?: string) => currentTabsStore().openDiskTree(targetPath);

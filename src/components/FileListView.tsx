@@ -51,6 +51,7 @@ import {
   paneViewMode,
   paneVisibleEntries,
   parseArchiveViewPath,
+  pathsEqual,
   refresh,
   registerDropTarget,
   requestGitStatusForDir,
@@ -196,13 +197,14 @@ export function FileListView(props: { pane?: PaneId }) {
     };
   });
   let paneFocusRef: ViewRef | undefined;
-  let detailsListRef: ListRef | undefined;
-  let gridListRef: ListRef | undefined;
+  const detailsListRef = signal<ListRef | undefined>(undefined);
+  const gridListRef = signal<ListRef | undefined>(undefined);
   let detailsScrollTop = 0;
   let detailsViewportH = 520;
   let gridScrollTop = 0;
   let gridViewportH = 520;
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
   let slowSwitchTimer: ReturnType<typeof setTimeout> | undefined;
   const slowSwitchingDir = signal(false);
 
@@ -240,6 +242,10 @@ export function FileListView(props: { pane?: PaneId }) {
     if (focusTimer !== undefined) {
       clearTimeout(focusTimer);
       focusTimer = undefined;
+    }
+    if (scrollTimer !== undefined) {
+      clearTimeout(scrollTimer);
+      scrollTimer = undefined;
     }
     if (slowSwitchTimer !== undefined) {
       clearTimeout(slowSwitchTimer);
@@ -325,7 +331,7 @@ export function FileListView(props: { pane?: PaneId }) {
     }, 0);
   });
 
-  // Keep keyboard-selected row visible inside the active pane's virtualized list.
+  // Keep keyboard-selected or revealed row visible inside the active pane's virtualized list.
   effect(() => {
     const seq = selectionScrollSeq();
     if (seq === 0 || !isActive()) return;
@@ -334,21 +340,36 @@ export function FileListView(props: { pane?: PaneId }) {
 
     const mode = paneViewMode(pane());
     const isDetails = mode !== "grid";
-    if (isDetails && detailsListRef) {
-      const idx = detailsRows().findIndex((r) => r.kind === "entry" && r.entry.path === focusPath);
+    if (isDetails) {
+      const listRef = detailsListRef();
+      if (!listRef) return;
+      const idx = detailsRows().findIndex(
+        (r) => r.kind === "entry" && pathsEqual(r.entry.path, focusPath),
+      );
       if (idx === -1) return;
       const rowStep = compactView() ? 26 : 34;
       const top = idx * rowStep;
       const bottom = top + rowStep;
       const viewH = detailsViewportH > 0 ? detailsViewportH : 520;
-      if (top < detailsScrollTop) {
-        detailsListRef.scrollToIndex({ index: idx, viewPosition: 0, animated: false });
-      } else if (bottom > detailsScrollTop + viewH) {
-        detailsListRef.scrollToIndex({ index: idx, viewPosition: 1, animated: false });
+      if (top < detailsScrollTop || bottom > detailsScrollTop + viewH) {
+        const viewPosition =
+          Math.abs(top - detailsScrollTop) > viewH * 1.5
+            ? 0.5
+            : top < detailsScrollTop
+              ? 0
+              : 1;
+        const runScroll = () => {
+          detailsListRef()?.scrollToIndex({ index: idx, viewPosition, animated: false });
+        };
+        runScroll();
+        if (scrollTimer !== undefined) clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(runScroll, 0);
       }
-    } else if (!isDetails && mode === "grid" && gridListRef) {
+    } else if (!isDetails && mode === "grid") {
+      const listRef = gridListRef();
+      if (!listRef) return;
       const rowIdx = gridRows().findIndex(
-        (r) => r.kind === "items" && r.items.some((e) => e.path === focusPath),
+        (r) => r.kind === "items" && r.items.some((e) => pathsEqual(e.path, focusPath)),
       );
       if (rowIdx === -1) return;
       const metrics = gridMetrics();
@@ -356,17 +377,26 @@ export function FileListView(props: { pane?: PaneId }) {
       const top = rowIdx * rowStep;
       const bottom = top + rowStep;
       const viewH = gridViewportH > 0 ? gridViewportH : 520;
-      if (top < gridScrollTop) {
-        gridListRef.scrollToIndex({ index: rowIdx, viewPosition: 0, animated: false });
-      } else if (bottom > gridScrollTop + viewH) {
-        gridListRef.scrollToIndex({ index: rowIdx, viewPosition: 1, animated: false });
+      if (top < gridScrollTop || bottom > gridScrollTop + viewH) {
+        const viewPosition =
+          Math.abs(top - gridScrollTop) > viewH * 1.5
+            ? 0.5
+            : top < gridScrollTop
+              ? 0
+              : 1;
+        const runScroll = () => {
+          gridListRef()?.scrollToIndex({ index: rowIdx, viewPosition, animated: false });
+        };
+        runScroll();
+        if (scrollTimer !== undefined) clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(runScroll, 0);
       }
     }
   });
 
-  const isSelected = (path: string) => state().selectedPaths.includes(path);
+  const isSelected = (path: string) => state().selectedPaths.some((p) => pathsEqual(p, path));
   const isFocusCursor = (path: string) =>
-    state().selectedPaths.length > 1 && state().selectionFocus === path;
+    state().selectedPaths.length > 1 && pathsEqual(state().selectionFocus, path);
   const isCut = (path: string) => {
     const clip = clipboard();
     return clip?.mode === "cut" && clip.paths.includes(path);
@@ -544,7 +574,7 @@ export function FileListView(props: { pane?: PaneId }) {
                         entryMenuPaths={entryMenuPaths}
                         ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
                         beginEntryDrag={beginEntryDrag}
-                        onListRef={(r) => (gridListRef = r)}
+                        onListRef={(r) => gridListRef.set(r)}
                         onViewportWidth={(w) => gridViewportWidth.set(w)}
                         onScrollMetrics={(top, h) => {
                           gridScrollTop = top;
@@ -566,7 +596,7 @@ export function FileListView(props: { pane?: PaneId }) {
                       entryMenuPaths={entryMenuPaths}
                       ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
                       beginEntryDrag={beginEntryDrag}
-                      onListRef={(r) => (detailsListRef = r)}
+                      onListRef={(r) => detailsListRef.set(r)}
                       onViewportWidth={(w) => {
                         if (Math.abs(w - detailsViewportWidth()) >= 2) {
                           detailsViewportWidth.set(w);

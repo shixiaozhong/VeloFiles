@@ -927,7 +927,7 @@
       "loginUnavailable": "开机自启动仅在打包发布版本中可用。",
       "startupSectionTitle": "启动与系统集成",
       "defaultFolderTitle": "用 VeloFiles 打开文件夹",
-      "defaultFolderDesc": "将 VeloFiles 注册为当前 Windows 账户的文件夹打开程序，其他程序的“在文件夹中显示”也会打开 VeloFiles，关闭即还原。",
+      "defaultFolderDesc": "将 VeloFiles 注册为当前 Windows 账户的文件夹打开程序，关闭即还原。受 Windows 限制，部分应用的“在文件夹中显示”仅能打开所在文件夹，不会自动选中对应文件。",
       "defaultFolderA11y": "用 VeloFiles 打开文件夹",
       "winETitle": "Win+E 和文件资源管理器图标也打开 VeloFiles",
       "winEDesc": "关闭时，手动打开的文件资源管理器仍为系统默认文件资源管理器。",

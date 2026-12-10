@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { folderTitleFromPath } from "./src/format";
-import { createRelaunchCoordinator } from "./src/store";
+import { createRelaunchCoordinator, parseLaunchTarget } from "./src/store";
 import { DESKTOP, enterFolder } from "./tests/testHelpers";
 
 test("renders Arke-style explorer shell and lists current project files", async () => {
@@ -471,4 +471,43 @@ test("re-launching while hidden in system tray restores one window instead of op
   await app.wait(100);
   await app.waitUntil(() => app.window("main").state()?.visible === true);
   expect(app.windowIds()).toEqual(["main"]);
+});
+
+test("parses Explorer /select CLI arguments and selects target file on cold start", async () => {
+  expect(parseLaunchTarget(['/select,"C:\\Users\\me\\file.txt"'], "F:\\work")).toEqual({
+    path: "C:\\Users\\me\\file.txt",
+    select: true,
+  });
+  expect(parseLaunchTarget(["/select", "sub\\doc.md"], "F:\\work")).toEqual({
+    path: "F:\\work\\sub\\doc.md",
+    select: true,
+  });
+  expect(parseLaunchTarget(["--select=C:\\Dir\\MyFolder"], "F:\\work")).toEqual({
+    path: "C:\\Dir\\MyFolder",
+    select: true,
+  });
+  expect(parseLaunchTarget(["file:///C:/Users/me/My%20File.txt"], "F:\\work")).toEqual({
+    path: "C:\\Users\\me\\My File.txt",
+    select: false,
+  });
+  expect(parseLaunchTarget(["C:\\Users\\me\\Downloads"], "F:\\work")).toEqual({
+    path: "C:\\Users\\me\\Downloads",
+    select: false,
+  });
+
+  const repoDir = FileSystem.currentDir();
+  const targetFile = `${repoDir}\\nsh.json`;
+
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.launchArgs": [`/select,"${targetFile}"`],
+      },
+    },
+  });
+  await app.waitFor("nsh.json");
+  // Wait for cold-start inspection to select `nsh.json` inside the repo directory
+  await app.waitUntil(() => app.accessibility("label:nsh.json")?.selected === true);
+  expect(app.accessibility("label:nsh.json")?.selected).toBe(true);
 });

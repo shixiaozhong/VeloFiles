@@ -1,5 +1,5 @@
 import type { ListRef, ScrollRef } from "nsh";
-import { cleanup, computed, effect, List, resource, Scroll, View } from "nsh";
+import { cleanup, computed, effect, List, resource, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, sortEntries } from "../format";
@@ -26,6 +26,7 @@ import {
   openEntry,
   paneState,
   paneVisibleEntries,
+  pathsEqual,
   requestGitStatusForDir,
   selectionScrollSeq,
   selectOnly,
@@ -152,21 +153,22 @@ function AncestorColumn(props: {
 function ActiveColumn(props: { pane: PaneId; label: string }) {
   const entries = () => paneVisibleEntries(props.pane);
   const selected = () => paneState(props.pane).selectedPaths;
-  const isSelected = (path: string) => selected().includes(path);
+  const isSelected = (path: string) => selected().some((p) => pathsEqual(p, path));
   const isCut = (path: string) => {
     const clip = clipboard();
-    return clip?.mode === "cut" && clip.paths.includes(path);
+    return clip?.mode === "cut" && clip.paths.some((p) => pathsEqual(p, path));
   };
-  let listRef: ListRef | undefined;
+  const listRef = signal<ListRef | undefined>(undefined);
 
   effect(() => {
     const seq = selectionScrollSeq();
-    if (seq === 0 || activePane() !== props.pane || !listRef) return;
+    const ref = listRef();
+    if (seq === 0 || activePane() !== props.pane || !ref) return;
     const focusPath = paneState(props.pane).selectionFocus;
     if (!focusPath) return;
-    const idx = entries().findIndex((e) => e.path === focusPath);
+    const idx = entries().findIndex((e) => pathsEqual(e.path, focusPath));
     if (idx !== -1) {
-      listRef.scrollToIndex({ index: idx, animated: false });
+      ref.scrollToIndex({ index: idx, animated: false });
     }
   });
 
@@ -204,7 +206,7 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
         }
       >
         <List
-          ref={(r) => (listRef = r)}
+          ref={(r) => listRef.set(r)}
           each={entries()}
           keyExtractor={(e) => e.path}
           estimatedItemSize={compactView() ? 26 : 32}

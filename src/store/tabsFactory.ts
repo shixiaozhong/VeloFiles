@@ -46,6 +46,8 @@ import {
   makeTab,
   MAX_CLOSED_TABS,
   nextTabId,
+  normalizePathKey,
+  pathsEqual,
   orderPaneEntries,
   parentArchiveViewPath,
   parseArchiveViewPath,
@@ -72,6 +74,7 @@ export interface CreateTabsStoreOptions {
   selectPath?: string;
   initialTab?: ExplorerTab;
   isPrimary?: boolean;
+  skipSessionRestore?: boolean;
 }
 
 export function createTabsStore(options: CreateTabsStoreOptions) {
@@ -102,7 +105,9 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   const _activeTabId = signal<string>(firstTab.id);
   const _closedTabs = signal<ClosedTabEntry[]>([]);
 
-  let userMutatedTabs = Boolean(options.initialPath || options.initialTab);
+  let userMutatedTabs = Boolean(
+    options.initialPath || options.initialTab || options.skipSessionRestore,
+  );
   let sessionPersistTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
@@ -150,7 +155,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   }
 
   async function hydrateTabSession(): Promise<void> {
-    if (!isPrimary || options.initialPath || options.initialTab) return;
+    if (!isPrimary || options.initialPath || options.initialTab || options.skipSessionRestore) return;
     const restored = await loadValidatedSavedTabs(() => !disposed && !userMutatedTabs);
     if (!restored) return;
     batch(() => {
@@ -162,7 +167,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
 
   void hydrateTabSession();
 
-  const _selectionScrollSeq = signal(0);
+  const _selectionScrollSeq = signal(options.selectPath ? 1 : 0);
   const _focusPaneSeq = signal(0);
   const _keyboardZone = signal<KeyboardZone>("files");
   const _recentPaths = signal<string[]>(isNonDirectoryPath(initialDir) ? [] : [initialDir]);
@@ -408,9 +413,10 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   const visibleEntries = () => paneVisibleEntries(activePane());
 
   const selectedEntries = computed<FileEntry[]>(() => {
-    const set = new Set(selectedPaths());
-    if (set.size === 0) return [];
-    return visibleEntries().filter((e) => set.has(e.path));
+    const paths = selectedPaths();
+    if (paths.length === 0) return [];
+    const set = new Set(paths.map((p) => normalizePathKey(p)));
+    return visibleEntries().filter((e) => set.has(normalizePathKey(e.path)));
   });
 
   const primarySelectedEntry = computed<FileEntry | null>(() => {
@@ -418,7 +424,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     if (sel.length === 0) return null;
     const focus = paneState(activePane()).selectionFocus;
     if (focus) {
-      const focused = sel.find((e) => e.path === focus);
+      const focused = sel.find((e) => pathsEqual(e.path, focus));
       if (focused) return focused;
     }
     return sel[0];
@@ -804,13 +810,19 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     navigate(TRASH_VIEW_PATH);
   }
 
-  function openNewTab(path?: string) {
-    const tab = makeTab(path ?? resolveDefaultOpenPath());
+  function openNewTab(path?: string, selectPath?: string) {
+    const tab = makeTab(path ?? resolveDefaultOpenPath(), selectPath);
     batch(() => {
       _tabs.update((list) => [...list, tab]);
       _activeTabId.set(tab.id);
       _editingPath.set(false);
       _keyboardZone.set("files");
+      if (selectPath) {
+        _selectionScrollSeq.update((n) => n + 1);
+        if (!isVirtualView(tab.left.path)) {
+          _focusPaneSeq.update((n) => n + 1);
+        }
+      }
     });
     schedulePersistTabSession();
   }
