@@ -114,7 +114,7 @@ function ToastCard(props: { item: ToastItem }) {
 export function ToastStack() {
   // Keep toasts cleanly above StatusBar, TransferProgressBanner(s), and ShelfPanel when visible.
   const bottomOffset = () => {
-    let offset = 38;
+    let offset = 42;
     const txCount = activeTransfers().length;
     if (txCount > 0) offset += txCount * 54;
     if (shelfOpen()) offset += 62;

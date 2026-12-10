@@ -52,7 +52,7 @@ export function StatusBar() {
   };
 
   return (
-    <View class="h-7 flex-row items-center justify-between border-t border-border bg-background px-3">
+    <View class="h-8 flex-row items-center justify-between border-t border-border bg-background px-3">
       {/* Left: counts & selection size */}
       <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
         <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -99,7 +99,7 @@ export function StatusBar() {
                   testID="statusbar-git-pill"
                   accessibilityLabel={tooltipText()}
                   onPress={() => triggerGitStatusRefresh(currentPath())}
-                  class={`h-5 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                  class={`h-6 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                 >
                   <Icon
                     name="git-branch"
@@ -170,7 +170,7 @@ export function StatusBar() {
           selected={shelfOpen()}
           accessibilityLabel={t("shelf.toggleTooltip")}
           onPress={toggleShelf}
-          class={`h-5 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 focus-visible:outline-2 focus-visible:outline-ring ${
+          class={`h-6 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 focus-visible:outline-2 focus-visible:outline-ring ${
             shelfDropHovered()
               ? "bg-primary/20"
               : shelfOpen()
