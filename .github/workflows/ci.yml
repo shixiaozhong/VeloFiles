@@ -69,7 +69,9 @@ jobs:
             "src/batchRename.test.tsx",
             "src/pathAutocomplete.test.tsx",
             "src/archivePath.test.tsx",
-            "src/store/actions.test.tsx"
+            "src/components/file-list/listSources.test.tsx",
+            "src/store/actions.test.tsx",
+            "src/store/updater.test.tsx"
           )
           foreach ($suite in $unitSuites) {
             Write-Host "=== nsh test $suite ==="

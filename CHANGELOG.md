@@ -5,6 +5,27 @@ All notable changes to **VeloFiles** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-11
+
+### Added
+- **Native Windows OLE Outbound File Drag-and-Drop**: Drag local files and folders out of VeloFiles directly into browsers, chat apps, Desktop, or other native Windows applications via `SHDoDragDrop` with self-drop protection.
+- **Enhanced Tab Management & Drag Interactions**: Overflowing top tabs shrink and scroll smoothly with a pinned `+` button; tab context menus add Close Others / Close to Left / Close to Right / Close All (preserving pinned tabs); drag tabs across windows to merge, drag horizontally to reorder, or dwell 400ms (or hold `Shift`) over another tab to split into Dual Pane.
+- **Encrypted Archives & Legacy GBK ZIP Support**: Browse and extract password-protected `.zip`, `.7z`, and `.rar` archives with password prompts, plus automatic GBK/GB18030 filename fallback for legacy Windows ZIP files.
+- **Windows 11-Style WSL Linux Integration**: Collapsible top-level `Linux` Sidebar tree node with Tux icon, lazy distribution & subfolder expansion, `linux://` overview view, and `Linux > Distro > …` breadcrumb navigation.
+- **File Shelf Drag-and-Drop Cues**: Displays a blue dashed drop bar above the Status Bar when dragging files while Shelf is collapsed, along with active highlights and an inline drop pill when Shelf is open.
+- **Cancelable Update Downloads & Delta Patch Releases**: Auto-updater supports `AbortSignal` download cancellation and publishes binary `.patch` delta updates against recent releases.
+
+### Changed
+- **Large Folder Virtualization & Parallel Bulk Transfers**: Adopted NSH 0.9.0 `ReadonlyListSource` for large folders and parallelized cross-volume copy/move transfers.
+- **Streaming `.tar.xz` & Faster `.7z` Extraction**: Switched `.tar.xz` extraction to streaming I/O without loading full archives into memory and improved `.7z` decoding throughput.
+- **Unified Desktop Typography & Layout Alignment**: Standardized desktop font sizing across Sidebar, Settings, Address Bar, and compact controls, aligned the full-bleed Sidebar settings footer with the Status Bar, and eliminated CJK vertical clipping.
+- **Modular Core Refactoring**: Split `actionsTransfer`, `App`, and `Sidebar` into focused, maintainable modules.
+
+### Fixed
+- **Exact File Selection for "Show in Folder" (`SHOpenFolderAndSelectItems`)**: Added an `IShellWindows` COM proxy and cold-start `/select` argument handling so revealing a file from external apps opens its folder, scrolls to it, and selects it directly.
+- **Launch-at-Login Switch Jump**: Cached Windows login-startup state so re-entering Settings no longer causes the startup toggle to animate unexpectedly.
+- **Release Notes Locale Sync**: Synced the What's New dialog immediately when switching UI languages and included localized Chinese release notes in update manifests.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

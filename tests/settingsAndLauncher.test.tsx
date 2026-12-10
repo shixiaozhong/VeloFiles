@@ -307,7 +307,7 @@ test("automatically opens What's New release notes modal once after upgrading fr
     ...DESKTOP,
     modules: {
       "nsh/updater": {
-        shellInfo: { version: "0.3.0", build: 3, nshVersion: "0.9.0", packages: false },
+        shellInfo: { version: "0.4.0", build: 4, nshVersion: "0.9.0", packages: false },
         checkForUpdate: null,
         downloadUpdate: null,
         installOnQuit: null,
@@ -315,26 +315,26 @@ test("automatically opens What's New release notes modal once after upgrading fr
       },
     },
     storage: {
-      "explorer.updater.lastSeenVersion.v1": "0.2.0",
+      "explorer.updater.lastSeenVersion.v1": "0.3.0",
       "explorer.updater.pendingReleaseNotes.v1": JSON.stringify({
-        version: "0.3.0",
-        date: "2026-12-10",
+        version: "0.4.0",
+        date: "2026-12-11",
         notes: "### Added\n- **Post-Update Notes**: Automatically shown once after upgrading.",
-        url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.3.0",
+        url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.4.0",
         source: "post-update",
       }),
     },
   });
   await app.waitFor("id:release-notes-modal");
-  await app.waitFor("What's New in VeloFiles 0.3.0");
+  await app.waitFor("What's New in VeloFiles 0.4.0");
   await app.waitFor("Post-Update Notes");
   await app.press("id:release-notes-close-btn");
   await app.waitFor("id:release-notes-modal", { state: "gone" });
 });
 
 test("renders localized Simplified Chinese release notes aligned with CHANGELOG and keeps body text upright", async () => {
-  const enBundled = getBundledReleaseNotes("0.3.0", "en");
-  const zhBundled = getBundledReleaseNotes("0.3.0", "zh-CN");
+  const enBundled = getBundledReleaseNotes("0.4.0", "en");
+  const zhBundled = getBundledReleaseNotes("0.4.0", "zh-CN");
   expect(enBundled).toBeDefined();
   expect(zhBundled).toBeDefined();
 
@@ -364,11 +364,11 @@ test("renders localized Simplified Chinese release notes aligned with CHANGELOG 
   await app.press("id:about-changelog-btn");
 
   await app.waitFor("id:release-notes-modal");
-  await app.waitFor("VeloFiles 0.3.0 的更新内容");
-  await app.waitFor("详细信息与网格视图鼠标框选");
+  await app.waitFor("VeloFiles 0.4.0 的更新内容");
+  await app.waitFor("原生 Windows OLE 对外文件拖拽");
   await app.waitFor("问题修复");
-  expect(app.spanStyle("text:详细信息与网格视图鼠标框选").italic).toBe(false);
-  expect(app.spanStyle("text:悬浮 Toast 通知栈与中文化报错").italic).toBe(false);
+  expect(app.spanStyle("text:原生 Windows OLE 对外文件拖拽").italic).toBe(false);
+  expect(app.spanStyle("text:标签页批量操作与拖拽增强").italic).toBe(false);
 
   await app.press("id:release-notes-close-btn");
   await app.waitFor("id:release-notes-modal", { state: "gone" });
@@ -488,11 +488,11 @@ test("passes AbortSignal to downloadUpdate, handles AbortError cleanly without e
     },
     modules: {
       "nsh/updater": {
-        shellInfo: { version: "0.3.0", build: 3, nshVersion: "0.9.0", packages: false },
+        shellInfo: { version: "0.4.0", build: 4, nshVersion: "0.9.0", packages: false },
         checkForUpdate: {
-          version: "0.4.0",
+          version: "0.4.1",
           notes: "### Added\n- Cancelable updates",
-          url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.4.0",
+          url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.4.1",
           canInstall: true,
           shell: false,
         },

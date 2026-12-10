@@ -206,6 +206,45 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.4.0": {
+    date: "2026-12-11",
+    en: `### Added
+- **Native Windows OLE Outbound File Drag-and-Drop**: Drag local files and folders out of VeloFiles directly into browsers, chat apps, Desktop, or other Windows applications via \`SHDoDragDrop\` with self-drop protection.
+- **Enhanced Tab Management & Drag Interactions**: Overflowing top tabs shrink and scroll smoothly with a pinned \`+\` button; context menus add Close Others / Left / Right / All (preserving pinned tabs); drag tabs across windows to merge, drag horizontally to reorder, or dwell 400ms (or hold \`Shift\`) over another tab to split into Dual Pane.
+- **Encrypted Archives & Legacy GBK ZIP Support**: Browse and extract password-protected \`.zip\`, \`.7z\`, and \`.rar\` archives with password prompts, plus automatic GBK/GB18030 filename fallback for legacy Windows ZIP files.
+- **Windows 11-Style WSL Linux Integration**: Collapsible top-level \`Linux\` Sidebar tree node with Tux icon, lazy distribution & subfolder expansion, \`linux://\` overview view, and \`Linux > Distro > …\` breadcrumb navigation.
+- **File Shelf Drag-and-Drop Cues**: Shows a blue dashed drop bar above the Status Bar when dragging files while Shelf is collapsed, plus active highlights and an inline drop pill when Shelf is open.
+- **Cancelable Update Downloads & Delta Patch Releases**: Auto-updater supports \`AbortSignal\` download cancellation and publishes binary \`.patch\` delta updates against recent releases.
+
+### Changed
+- **Large Folder Virtualization & Parallel Bulk Transfers**: Adopted NSH 0.9.0 \`ReadonlyListSource\` for large folders and parallelized cross-volume copy/move transfers.
+- **Streaming \`.tar.xz\` & Faster \`.7z\` Extraction**: Switched \`.tar.xz\` extraction to streaming I/O without loading full archives into memory and improved \`.7z\` decoding throughput.
+- **Unified Desktop Typography & Layout Alignment**: Standardized desktop font sizing across Sidebar, Settings, Address Bar, and compact controls, aligned the full-bleed Sidebar footer with the Status Bar, and fixed CJK vertical clipping.
+- **Modular Core Refactoring**: Split \`actionsTransfer\`, \`App\`, and \`Sidebar\` into focused, maintainable modules.
+
+### Fixed
+- **Exact File Selection for "Show in Folder" (\`SHOpenFolderAndSelectItems\`)**: Added an \`IShellWindows\` COM proxy and cold-start \`/select\` handling so revealing a file from external apps opens its folder, scrolls to it, and selects it directly.
+- **Launch-at-Login Switch Jump**: Cached Windows startup registration state so re-entering Settings no longer causes the toggle to jump visually.
+- **Release Notes Locale Sync**: Synced the What's New dialog immediately on language switching and included localized Chinese release notes in update manifests.`,
+    zh: `### Added
+- **原生 Windows OLE 对外文件拖拽**：支持将 VeloFiles 内的本地文件与文件夹直接拖出到浏览器上传框、微信/QQ、桌面或其他 Windows 原生程序（基于 \`SHDoDragDrop\`，并自动防护拖回自身误触发）。
+- **标签页批量操作与拖拽增强**：标签溢出时自动缩窄并支持横向滚动与固定新建按钮；右键菜单新增关闭其他/左侧/右侧/全部标签页（自动保留已固定标签）；支持跨窗口拖入合并、标签栏横拖排序，以及在目标标签上停顿 400ms（或按住 \`Shift\`）触发双栏分屏。
+- **加密压缩包与 GBK 中文 ZIP 支持**：支持带密码 \`.zip\`、\`.7z\`、\`.rar\` 的浏览与解压密码弹窗，并为老版本 Windows 工具打包的 GBK/GB18030 中文 ZIP 自动回退解码。
+- **对齐 Windows 11 的 WSL Linux 体验**：侧边栏新增默认折叠的顶级 \`Linux\` 树节点、发行版与子目录懒加载展开、\`linux://\` 总览视图以及 \`Linux > 发行版 > …\` 面包屑导航。
+- **文件暂存架拖拽投放提示**：暂存架收起时拖动文件会在状态栏上方自动浮现蓝色虚线投放条，展开态同步蓝色高亮并在已有项目末尾显示投放胶囊。
+- **更新下载取消与差分补丁发布**：自动更新下载接入 \`AbortSignal\` 支持随时取消，并在发布流水线自动生成相对近期版本的 \`.patch\` 差分更新包。
+
+### Changed
+- **超大目录渲染与批量传输并发提速**：接入 NSH 0.9.0 \`ReadonlyListSource\` 优化超大目录列表性能，并实现跨盘大批量复制/移动并发传输。
+- **流式 \`.tar.xz\` 与 \`.7z\` 解压提速**：\`.tar.xz\` 改为流式边读边解、不再整包缓存在内存中，同时优化 \`.7z\` 解压性能。
+- **桌面字体层级统一与底栏对齐**：统一侧边栏、设置页、地址栏与紧凑控件的字号规范并消除中文裁切，侧边栏底部设置按钮铺满并与状态栏等高对齐。
+- **核心模块拆分重构**：将 \`actionsTransfer\`、\`App\` 与 \`Sidebar\` 拆分为职责清晰的子模块，提升后续可维护性。
+
+### Fixed
+- **“在文件夹中显示”精准定位选中文件**：通过 \`IShellWindows\` COM 代理捕获 \`SHOpenFolderAndSelectItems\` 调用并完善冷启动 \`/select\` 参数处理，从其他软件唤起时自动定位、滚动并高亮选中目标文件。
+- **登录自启开关进入设置跳动修复**：缓存“登录 Windows 时启动”注册表状态，修复每次打开设置页时开关闪动的问题。
+- **更新说明弹窗语言同步**：切换应用语言时即时刷新更新说明内容，并在更新清单 \`latest.json\` 中同步发布中文更新说明。`,
+  },
   "0.3.0": {
     date: "2026-12-10",
     en: `### Added
