@@ -1,15 +1,19 @@
 // General & Startup settings section (tray, tab restore, Windows shell integration, window mode, default location).
 import { platform, signal, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
-import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
+import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
 import {
   defaultOpenLocation,
   flushTabSession,
+  launchAtLogin,
+  launchAtLoginBusy,
   minimizeToTray,
+  refreshLaunchAtLogin,
   restoreTabsOnStartup,
   setDefaultOpenLocation,
+  setLaunchAtLogin,
   setMinimizeToTray,
   setRestoreTabsOnStartup,
   setSingleWindowMode,
@@ -32,8 +36,6 @@ const DEFAULT_OPEN_LOCATION_OPTIONS: {
 ];
 
 export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
-  const launchAtLogin = signal(false);
-  const launchAtLoginBusy = signal(false);
   const launchAtLoginNote = signal<string | null>(null);
   const initialShellStatus = OsShell.shellIntegrationStatus();
   const defaultFolderHandler = signal(initialShellStatus.defaultFolderHandler);
@@ -42,9 +44,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
   const winENote = signal<string | null>(null);
 
   if (desktopAvailable) {
-    void Application.launchAtLogin()
-      .then((enabled) => launchAtLogin.set(enabled))
-      .catch(() => {});
+    void refreshLaunchAtLogin();
   }
 
   const toggleDefaultFolderHandler = (next: boolean) => {
@@ -87,11 +87,9 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
 
   const toggleLaunchAtLogin = async (next: boolean) => {
     if (launchAtLoginBusy()) return;
-    launchAtLoginBusy.set(true);
     launchAtLoginNote.set(null);
     try {
-      await Application.setLaunchAtLogin(next);
-      launchAtLogin.set(next);
+      await setLaunchAtLogin(next);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       launchAtLoginNote.set(
@@ -99,8 +97,6 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
           ? t("settings.launcher.loginUnavailable")
           : msg,
       );
-    } finally {
-      launchAtLoginBusy.set(false);
     }
   };
 
@@ -203,14 +199,20 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
               description={t("settings.launcher.loginDesc")}
               note={launchAtLoginNote()}
               right={
-                <Switch
-                  checked={launchAtLogin()}
-                  disabled={launchAtLoginBusy()}
-                  onChange={(e) => void toggleLaunchAtLogin(e.checked)}
-                  accessibilityLabel={t("settings.launcher.loginA11y")}
-                  trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                  thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
-                />
+                <If
+                  when={launchAtLogin() !== null}
+                  else={<View class="h-5 w-10 rounded-full bg-muted p-0.5 opacity-60" />}
+                >
+                  <Switch
+                    testID="launch-at-login-switch"
+                    checked={launchAtLogin() === true}
+                    disabled={launchAtLoginBusy()}
+                    onChange={(e) => void toggleLaunchAtLogin(e.checked)}
+                    accessibilityLabel={t("settings.launcher.loginA11y")}
+                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+                  />
+                </If>
               }
             />
           </If>

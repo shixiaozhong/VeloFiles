@@ -1,5 +1,6 @@
 // Persistent user preferences & UI layout toggles backed by NSH Storage.
 import { batch, setColorScheme, setTheme, signal, Storage } from "nsh";
+import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { folderTitleFromPath, type GroupByKey, type SortDir, type SortKey } from "../format";
@@ -208,6 +209,10 @@ const _minimizeToTray = signal(false);
 const _singleWindowMode = signal(false);
 const _defaultOpenLocation = signal<DefaultOpenLocation>("home");
 const _restoreTabsOnStartup = signal(true);
+const _launchAtLogin = signal<boolean | null>(null);
+const _launchAtLoginBusy = signal(false);
+let _launchAtLoginGen = 0;
+let _launchAtLoginRefreshPromise: Promise<boolean> | null = null;
 const _autoDownloadUpdates = signal(true);
 const _fileTagsEnabled = signal(true);
 const _autoCalculateFolderSizes = signal(false);
@@ -725,6 +730,63 @@ export const minimizeToTray = () => _minimizeToTray();
 export const singleWindowMode = () => _singleWindowMode();
 export const defaultOpenLocation = () => _defaultOpenLocation();
 export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
+export const launchAtLogin = () => _launchAtLogin();
+export const launchAtLoginBusy = () => _launchAtLoginBusy();
+
+/** Refreshes the OS "launch at login" state without resetting the cached toggle or racing a write. */
+export async function refreshLaunchAtLogin(): Promise<boolean> {
+  if (!desktopAvailable) {
+    _launchAtLogin.set(false);
+    return false;
+  }
+  if (_launchAtLoginBusy()) {
+    return _launchAtLogin() ?? false;
+  }
+  if (_launchAtLoginRefreshPromise) {
+    return _launchAtLoginRefreshPromise;
+  }
+  const gen = ++_launchAtLoginGen;
+  const pending = Application.launchAtLogin()
+    .then((enabled) => {
+      if (gen === _launchAtLoginGen && !_launchAtLoginBusy()) {
+        _launchAtLogin.set(enabled);
+      }
+      return enabled;
+    })
+    .catch(() => {
+      if (gen === _launchAtLoginGen && _launchAtLogin() === null) {
+        _launchAtLogin.set(false);
+      }
+      return _launchAtLogin() ?? false;
+    })
+    .finally(() => {
+      if (_launchAtLoginRefreshPromise === pending) {
+        _launchAtLoginRefreshPromise = null;
+      }
+    });
+  _launchAtLoginRefreshPromise = pending;
+  return pending;
+}
+
+/** Updates the OS "launch at login" setting and keeps the cached store signal in sync. */
+export async function setLaunchAtLogin(next: boolean): Promise<void> {
+  if (!desktopAvailable || _launchAtLoginBusy()) return;
+  _launchAtLoginBusy.set(true);
+  _launchAtLoginRefreshPromise = null;
+  const gen = ++_launchAtLoginGen;
+  try {
+    await Application.setLaunchAtLogin(next);
+    if (gen === _launchAtLoginGen) {
+      _launchAtLogin.set(next);
+    }
+  } finally {
+    _launchAtLoginBusy.set(false);
+  }
+}
+
+if (desktopAvailable) {
+  void refreshLaunchAtLogin();
+}
 export const autoDownloadUpdates = () => _autoDownloadUpdates();
 export const fileTagsEnabled = () => _fileTagsEnabled();
 export const autoCalculateFolderSizes = () => _autoCalculateFolderSizes();

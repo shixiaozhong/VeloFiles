@@ -417,3 +417,62 @@ test("derives system tray badge, tooltip, and menu action for each updater state
   expect(ready.menuLabel).toContain("0.3.0");
   expect(ready.action).toBe("install");
 });
+
+test("keeps Launch at Windows login switch hydrated across Settings re-entries and syncs external changes", async () => {
+  let enabled = true;
+  let queryCalls = 0;
+
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "nsh/desktop": {
+        "Application.launchAtLogin": () => {
+          queryCalls += 1;
+          return enabled;
+        },
+        "Application.setLaunchAtLogin": (next: boolean) => {
+          enabled = next;
+        },
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  // Startup pre-hydration already queried OS login state before Settings was ever opened
+  expect(queryCalls).toBe(1);
+
+  // First open: switch renders checked immediately and refreshes in background
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("id:launch-at-login-switch");
+  expect(app.accessibility("id:launch-at-login-switch")?.checked).toBe("true");
+  expect(queryCalls).toBe(2);
+
+  // Close and re-open Settings: switch stays checked and refreshes cleanly
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("id:launch-at-login-switch");
+  expect(app.accessibility("id:launch-at-login-switch")?.checked).toBe("true");
+  expect(queryCalls).toBe(3);
+
+  // Toggling updates both the switch and the underlying OS setting
+  await app.press("id:launch-at-login-switch");
+  expect(app.accessibility("id:launch-at-login-switch")?.checked).toBe("false");
+  expect(enabled).toBe(false);
+
+  await app.press("id:launch-at-login-switch");
+  expect(app.accessibility("id:launch-at-login-switch")?.checked).toBe("true");
+  expect(enabled).toBe(true);
+
+  // External change in Windows Settings while Settings tab is closed is picked up on re-entry
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+  enabled = false;
+
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("id:launch-at-login-switch");
+  expect(app.accessibility("id:launch-at-login-switch")?.checked).toBe("false");
+});
