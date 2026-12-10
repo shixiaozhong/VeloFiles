@@ -34,6 +34,7 @@ import {
   isArchiveView,
   isDropTargetHovered,
   isHomeView,
+  isLinuxView,
   isNonDirectoryPath,
   isTagView,
   isVirtualView,
@@ -614,23 +615,34 @@ export function FileListView(props: { pane?: PaneId }) {
                         <If
                           when={isArchiveView(state().path)}
                           else={
-                            <EmptyState
-                              icon="folder"
-                              title={t("fileList.emptyFolder")}
-                              description={t("fileList.emptyFolderDesc")}
-                              action={
-                                <Button
-                                  label={t("fileList.newFolderEllipsis")}
-                                  icon="folder-plus"
-                                  variant="outline"
-                                  size="sm"
-                                  onPress={() => {
-                                    setActivePane(pane());
-                                    openNewFolderDialog();
-                                  }}
+                            <If
+                              when={isLinuxView(state().path)}
+                              else={
+                                <EmptyState
+                                  icon="folder"
+                                  title={t("fileList.emptyFolder")}
+                                  description={t("fileList.emptyFolderDesc")}
+                                  action={
+                                    <Button
+                                      label={t("fileList.newFolderEllipsis")}
+                                      icon="folder-plus"
+                                      variant="outline"
+                                      size="sm"
+                                      onPress={() => {
+                                        setActivePane(pane());
+                                        openNewFolderDialog();
+                                      }}
+                                    />
+                                  }
                                 />
                               }
-                            />
+                            >
+                              <EmptyState
+                                icon="linux"
+                                title={t("sidebar.wslEmpty")}
+                                description={t("sidebar.wslEmptyDesc")}
+                              />
+                            </If>
                           }
                         >
                           <EmptyState

@@ -21,6 +21,7 @@ import {
   isArchiveView,
   isBrowsableArchivePath,
   isHomeView,
+  isLinuxView,
   isSettingsView,
   isTagView,
   isTrashView,
@@ -279,7 +280,9 @@ export function AddressBar(props: {
   effect(() => {
     const p = currentPath();
     if (!editingPath()) {
-      pathDraft.set(isVirtualView(p) ? "" : (parseArchiveViewPath(p)?.archivePath ?? p));
+      pathDraft.set(
+        isVirtualView(p) || isLinuxView(p) ? "" : (parseArchiveViewPath(p)?.archivePath ?? p),
+      );
     }
   });
 
@@ -355,7 +358,9 @@ export function AddressBar(props: {
   const startPathEdit = () => {
     clearBlurTimer();
     const cur = currentPath();
-    pathDraft.set(isVirtualView(cur) ? "" : (parseArchiveViewPath(cur)?.archivePath ?? cur));
+    pathDraft.set(
+      isVirtualView(cur) || isLinuxView(cur) ? "" : (parseArchiveViewPath(cur)?.archivePath ?? cur),
+    );
     setEditingPath(true);
   };
 
@@ -474,7 +479,11 @@ export function AddressBar(props: {
                 class="h-7 flex-row items-center overflow-hidden"
               >
                 <If
-                  when={isVirtualView(currentPath()) || isTagView(currentPath())}
+                  when={
+                    isVirtualView(currentPath()) ||
+                    isTagView(currentPath()) ||
+                    isLinuxView(currentPath())
+                  }
                   else={
                     <View class="flex-row items-center gap-0.5 overflow-hidden">
                       <If when={breadcrumbLayout().hidden.length > 0}>
@@ -543,9 +552,23 @@ export function AddressBar(props: {
                           <If
                             when={isTrashView(currentPath())}
                             else={
-                              <Text class="px-1 text-xs font-medium text-muted-foreground">
-                                {isSettingsView(currentPath()) ? t("common.settings") : t("common.home")}
-                              </Text>
+                              <If
+                                when={isLinuxView(currentPath())}
+                                else={
+                                  <Text class="px-1 text-xs font-medium text-muted-foreground">
+                                    {isSettingsView(currentPath())
+                                      ? t("common.settings")
+                                      : t("common.home")}
+                                  </Text>
+                                }
+                              >
+                                <View class="flex-row items-center gap-1.5 px-1.5">
+                                  <Icon name="linux" size={13} tone="primary" />
+                                  <Text class="text-xs font-medium text-foreground">
+                                    {t("sidebar.wsl")}
+                                  </Text>
+                                </View>
+                              </If>
                             }
                           >
                             <View class="flex-row items-center gap-1.5 px-1.5">

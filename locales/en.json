@@ -235,7 +235,9 @@
   "sidebar": {
     "section": "%{title} section",
     "cloudDrives": "Cloud Drives",
-    "wsl": "Linux (WSL)",
+    "wsl": "Linux",
+    "wslEmpty": "No Linux distributions found",
+    "wslEmptyDesc": "Install a Linux distribution via WSL to browse it here.",
     "wslDefaultTooltip": "%{name} · WSL %{version} (Default)",
     "wslTooltip": "%{name} · WSL %{version}",
     "openInTerminal": "Open in Terminal",

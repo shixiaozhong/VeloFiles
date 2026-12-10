@@ -235,7 +235,9 @@
   "sidebar": {
     "section": "%{title}分区",
     "cloudDrives": "云盘",
-    "wsl": "Linux (WSL)",
+    "wsl": "Linux",
+    "wslEmpty": "未检测到 Linux 发行版",
+    "wslEmptyDesc": "通过 WSL 安装 Linux 发行版后，将自动在此处显示。",
     "wslDefaultTooltip": "%{name} · WSL %{version}（默认）",
     "wslTooltip": "%{name} · WSL %{version}",
     "openInTerminal": "在终端中打开",

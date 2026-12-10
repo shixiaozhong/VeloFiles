@@ -181,6 +181,7 @@ test("Sidebar renders detected Cloud Drives and WSL distributions, navigates on 
   try {
     const fakeOneDrive = FileSystem.createDir(root, "OneDriveDemo");
     const fakeWslDir = FileSystem.createDir(root, "UbuntuDemo");
+    FileSystem.createDir(fakeWslDir, "home");
     FileSystem.createFile(fakeOneDrive, "cloud-doc.txt");
     FileSystem.createFile(fakeWslDir, "bashrc.sh");
 
@@ -199,25 +200,37 @@ test("Sidebar renders detected Cloud Drives and WSL distributions, navigates on 
     });
     await app.waitFor("App.tsx");
 
-    // Both sections render in Sidebar with expected items
+    // Cloud Drives section and collapsed Linux root node render in Sidebar
     await app.waitFor("id:sidebar-cloud-section");
     await app.waitFor("id:sidebar-cloud-onedrive");
     await app.waitFor("id:sidebar-wsl-section");
-    await app.waitFor("id:sidebar-wsl-Ubuntu-24.04");
-    await app.waitFor("text:WSL 2");
+    await app.waitFor("id:sidebar-linux-root");
+    expect(app.shows("id:sidebar-wsl-Ubuntu-24.04")).toBe(false);
 
     // Clicking Cloud Drive navigates into its folder
     await app.press("id:sidebar-cloud-onedrive");
     await app.waitFor("label:cloud-doc.txt");
 
-    // Clicking WSL distro navigates into its root path
+    // Clicking Linux root opens the Linux view listing all WSL distributions
+    await app.press("id:sidebar-linux-root");
+    await app.waitFor("label:Ubuntu-24.04");
+
+    // Expanding Linux node reveals distros, and expanding a distro reveals its Linux subfolders
+    await app.press("id:sidebar-linux-toggle");
+    await app.waitFor("id:sidebar-wsl-Ubuntu-24.04");
+    await app.press("id:sidebar-wsl-toggle-Ubuntu-24.04");
+    await app.waitFor("label:home");
+
+    // Clicking WSL distro navigates into its root path, and Up returns to the Linux view
     await app.press("id:sidebar-wsl-Ubuntu-24.04");
     await app.waitFor("label:bashrc.sh");
+    await app.press("label:Up to parent folder");
+    await app.waitFor("label:Ubuntu-24.04");
 
     // Collapsing both sections hides their rows cleanly
     await app.press("label:Cloud Drives section");
     await app.waitFor("id:sidebar-cloud-onedrive", { state: "gone" });
-    await app.press("label:Linux (WSL) section");
+    await app.press("id:sidebar-linux-toggle");
     await app.waitFor("id:sidebar-wsl-Ubuntu-24.04", { state: "gone" });
 
     // When neither Cloud Drives nor WSL are present, both sections stay hidden (zero clutter)

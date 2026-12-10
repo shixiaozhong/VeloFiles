@@ -39,9 +39,12 @@ import {
   HOME_VIEW_PATH,
   isArchiveView,
   isDiskTreeView,
+  isLinuxView,
   isNonDirectoryPath,
   isSettingsView,
   isVirtualView,
+  isWslDistroRoot,
+  LINUX_VIEW_PATH,
   loadPaneListing,
   makePane,
   makeTab,
@@ -59,6 +62,7 @@ import {
   snapshotTab,
   TAB_SESSION_KEY,
   TRASH_VIEW_PATH,
+  wslVersion,
   type ClosedTabEntry,
   type ExplorerTab,
   type GlobalSearchMeta,
@@ -217,6 +221,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   const paneCanGoUp = (pane: PaneId) => {
     const cur = paneState(pane).path;
     if (isArchiveView(cur)) return true;
+    if (isWslDistroRoot(cur)) return true;
     return !isNonDirectoryPath(cur) && FileSystem.parentDir(cur) !== null;
   };
   const canGoBack = () => paneCanGoBack(activePane());
@@ -240,6 +245,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
             tick: _leftRefreshTick(),
             tagVer: isTagView(activeTab().left.path) ? tagsVersion() : 0,
             pwVer: isArchiveView(activeTab().left.path) ? archivePasswordsVersion() : 0,
+            wslVer: isLinuxView(activeTab().left.path) ? wslVersion() : 0,
           },
     async (req) => loadPaneListing(req.path, req.hidden),
   );
@@ -253,6 +259,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
             tick: _rightRefreshTick(),
             tagVer: isTagView(activeTab().right.path) ? tagsVersion() : 0,
             pwVer: isArchiveView(activeTab().right.path) ? archivePasswordsVersion() : 0,
+            wslVer: isLinuxView(activeTab().right.path) ? wslVersion() : 0,
           }
         : undefined,
     async (req) => loadPaneListing(req.path, req.hidden),
@@ -833,6 +840,10 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     if (archive) {
       const target = parentArchiveViewPath(cur, FileSystem.parentDir(archive.archivePath));
       if (target) navigate(target, pane);
+      return;
+    }
+    if (isWslDistroRoot(cur)) {
+      navigate(LINUX_VIEW_PATH, pane);
       return;
     }
     const parent = FileSystem.parentDir(cur);

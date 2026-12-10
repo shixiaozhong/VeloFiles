@@ -45,6 +45,8 @@ export const HOME_VIEW_PATH = "home://";
 export const SETTINGS_VIEW_PATH = "settings://";
 /** Virtual path representing the in-app Recycle Bin / Trash view. */
 export const TRASH_VIEW_PATH = "trash://";
+/** Virtual path representing the top-level Linux (WSL) distributions overview. */
+export const LINUX_VIEW_PATH = "linux://";
 /** Virtual path prefix representing a DiskTree space analyzer tab. */
 export const DISK_TREE_PREFIX = "disktree://";
 export const diskTreeViewPath = (rootPath: string) => `${DISK_TREE_PREFIX}${rootPath}`;
@@ -55,10 +57,11 @@ export const diskTreeTargetFromPath = (path: string): string | null =>
 export const isHomeView = (path: string) => path === HOME_VIEW_PATH;
 export const isSettingsView = (path: string) => path === SETTINGS_VIEW_PATH;
 export const isTrashView = (path: string) => path === TRASH_VIEW_PATH;
+export const isLinuxView = (path: string) => path === LINUX_VIEW_PATH;
 export const isVirtualView = (path: string) =>
   isHomeView(path) || isSettingsView(path) || isTrashView(path) || isDiskTreeView(path);
 export const isNonDirectoryPath = (path: string) =>
-  isVirtualView(path) || isTagView(path) || isArchiveView(path);
+  isVirtualView(path) || isTagView(path) || isArchiveView(path) || isLinuxView(path);
 
 /** Normalizes a filesystem path for case-insensitive, slash-tolerant comparison on Windows. */
 export function normalizePathKey(path: string): string {
@@ -186,6 +189,24 @@ export function isTransientPath(path: string): boolean {
   return isSettingsView(path) || isDiskTreeView(path) || isArchiveView(path);
 }
 
+export function wslDistroForPath(path: string): WslDistroItem | null {
+  const norm = normalizePathKey(path);
+  if (!norm) return null;
+  for (const distro of _wslDistros()) {
+    const root = normalizePathKey(distro.path);
+    if (norm === root || norm.startsWith(`${root}\\`)) {
+      return distro;
+    }
+  }
+  return null;
+}
+
+export function isWslDistroRoot(path: string): boolean {
+  const norm = normalizePathKey(path);
+  if (!norm) return false;
+  return _wslDistros().some((d) => normalizePathKey(d.path) === norm);
+}
+
 export function pathSegmentsForPath(cur: string): PathSegment[] {
   const archive = parseArchiveViewPath(cur);
   if (archive) {
@@ -193,10 +214,36 @@ export function pathSegmentsForPath(cur: string): PathSegment[] {
     const hostSegs = parent ? FileSystem.pathSegments(parent) : [];
     return buildArchiveBreadcrumbs(archive.archivePath, archive.innerPath, hostSegs);
   }
-  return isNonDirectoryPath(cur) ? [] : FileSystem.pathSegments(cur);
+  if (isNonDirectoryPath(cur)) return [];
+  const segs = FileSystem.pathSegments(cur);
+  const distro = wslDistroForPath(cur);
+  if (distro) {
+    const rootKey = normalizePathKey(distro.path);
+    const rootIdx = segs.findIndex((s) => normalizePathKey(s.path) === rootKey);
+    const tail = rootIdx >= 0 ? segs.slice(rootIdx + 1) : [];
+    return [
+      { label: t("sidebar.wsl"), path: LINUX_VIEW_PATH },
+      { label: distro.name, path: distro.path },
+      ...tail,
+    ];
+  }
+  return segs;
 }
 
 export async function loadPaneListing(path: string, hidden: boolean): Promise<DirListing> {
+  if (isLinuxView(path)) {
+    const entries: FileEntry[] = wslDistros().map((d) => ({
+      name: d.name,
+      path: d.path,
+      isDir: true,
+      isHidden: false,
+      size: 0,
+      modifiedMs: 0,
+      extension: "",
+      kind: "folder",
+    }));
+    return { path, entries };
+  }
   const archive = parseArchiveViewPath(path);
   if (archive) {
     return FileSystem.listArchiveDir(
@@ -262,6 +309,7 @@ export function resolveDefaultOpenPath(
 function paneTitle(path: string): string {
   if (isSettingsView(path)) return t("common.settings");
   if (isTrashView(path)) return t("common.recycleBin");
+  if (isLinuxView(path)) return t("sidebar.wsl");
   const dtTarget = diskTreeTargetFromPath(path);
   if (dtTarget !== null) return t("tabs.diskTreePrefix", { name: folderTitleFromPath(dtTarget) });
   const archive = parseArchiveViewPath(path);
@@ -292,6 +340,7 @@ let _cloudDrivesCache: CloudDriveItem[] = [];
 const _cloudDrives = signal<CloudDriveItem[]>([]);
 let _wslDistrosCache: WslDistroItem[] = [];
 const _wslDistros = signal<WslDistroItem[]>([]);
+const _wslVersion = signal(0);
 const _trashVersion = signal(0);
 let _drivesRefreshInFlight: Promise<DriveInfo[]> | null = null;
 let _lastDrivesRefreshAt = 0;
@@ -359,6 +408,7 @@ export function refreshGlobalCloudAndWsl(minIntervalMs = 0): Promise<void> {
       if (!wslDistrosEqual(_wslDistrosCache, distros)) {
         _wslDistrosCache = distros;
         _wslDistros.set(distros);
+        _wslVersion.update((n) => n + 1);
       }
     })
     .finally(() => {
@@ -409,6 +459,7 @@ export function drives(): DriveInfo[] {
 
 export const cloudDrives = (): CloudDriveItem[] => _cloudDrives();
 export const wslDistros = (): WslDistroItem[] => _wslDistros();
+export const wslVersion = (): number => _wslVersion();
 
 export function bumpTrashVersion() {
   _trashVersion.update((n) => n + 1);

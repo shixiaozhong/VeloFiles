@@ -26,6 +26,7 @@ import {
   is3mfPath,
   isArchiveView,
   isFavorite,
+  isLinuxView,
   isTagView,
   navigate,
   openDiskTree,
@@ -71,8 +72,9 @@ export function CommandBar() {
   const hasSelection = () => selectedPaths().length > 0;
   const inArchive = () => isArchiveView(currentPath());
   const archiveInfo = () => parseArchiveViewPath(currentPath());
-  const hasClipboard = () => hasPasteableFiles() && !isTagView(currentPath()) && !inArchive();
-  const inTagView = () => isTagView(currentPath());
+  const hasClipboard = () =>
+    hasPasteableFiles() && !isTagView(currentPath()) && !isLinuxView(currentPath()) && !inArchive();
+  const inTagView = () => isTagView(currentPath()) || isLinuxView(currentPath());
 
   return (
     <Toolbar

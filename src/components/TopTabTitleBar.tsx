@@ -19,6 +19,7 @@ import {
   isDraggingFolders,
   isDropTargetHovered,
   isHomeView,
+  isLinuxView,
   isNonDirectoryPath,
   isSettingsView,
   isTabBarDetachHovered,
@@ -262,6 +263,7 @@ export function TopTabTitleBar() {
                 const onHome = () => isHomeView(activePath());
                 const onSettings = () => isSettingsView(activePath());
                 const onTrash = () => isTrashView(activePath());
+                const onLinux = () => isLinuxView(activePath());
                 const onDiskTree = () => isDiskTreeView(activePath());
                 const onArchive = () => isArchiveView(activePath());
                 const dropId = `tab:${tab().id}`;
@@ -330,22 +332,24 @@ export function TopTabTitleBar() {
                                   ? "settings"
                                   : onTrash()
                                     ? "trash-2"
-                                    : onDiskTree()
-                                      ? "chart-pie"
-                                      : onArchive()
-                                        ? "file-archive"
-                                        : tab().dualPane
-                                          ? "columns-2"
-                                          : onHome()
-                                            ? "home"
-                                            : "folder"
+                                    : onLinux()
+                                      ? "linux"
+                                      : onDiskTree()
+                                        ? "chart-pie"
+                                        : onArchive()
+                                          ? "file-archive"
+                                          : tab().dualPane
+                                            ? "columns-2"
+                                            : onHome()
+                                              ? "home"
+                                              : "folder"
                               }
                               size={14}
                               tone={
                                 isActive()
                                   ? onArchive()
                                     ? "archive"
-                                    : onHome() || onSettings() || onTrash() || onDiskTree()
+                                    : onHome() || onSettings() || onTrash() || onLinux() || onDiskTree()
                                       ? "primary"
                                       : "folder"
                                   : "muted"

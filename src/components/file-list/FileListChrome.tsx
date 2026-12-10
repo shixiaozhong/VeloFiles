@@ -15,6 +15,7 @@ import {
   isArchiveView,
   isBrowsableArchivePath,
   isHomeView,
+  isLinuxView,
   isPaneBeingDragged,
   isVirtualView,
   navigate,
@@ -257,7 +258,9 @@ export function DualPaneHeader(props: { pane: PaneId }) {
   const startEdit = () => {
     setActivePane(pane());
     const cur = path();
-    draft.set(isVirtualView(cur) ? "" : (parseArchiveViewPath(cur)?.archivePath ?? cur));
+    draft.set(
+      isVirtualView(cur) || isLinuxView(cur) ? "" : (parseArchiveViewPath(cur)?.archivePath ?? cur),
+    );
     didSelectInitial = false;
     userEdited = false;
     editing.set(true);
@@ -295,7 +298,11 @@ export function DualPaneHeader(props: { pane: PaneId }) {
       testID={`pane-${pane()}-header`}
       onMoveShouldSetResponder={(_e, g) => !editing() && Math.hypot(g.dx, g.dy) > 8}
       onResponderGrant={(e) => {
-        const title = isHomeView(path()) ? t("common.home") : folderTitleFromPath(path());
+        const title = isHomeView(path())
+          ? t("common.home")
+          : isLinuxView(path())
+            ? t("sidebar.wsl")
+            : folderTitleFromPath(path());
         startPaneDrag(pane(), title, e.pageX, e.pageY);
         return true;
       }}
@@ -352,7 +359,11 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                       isActive() ? "font-semibold text-foreground" : "text-muted-foreground"
                     }`}
                   >
-                    {isHomeView(path()) ? t("common.home") : folderTitleFromPath(path())}
+                    {isHomeView(path())
+                      ? t("common.home")
+                      : isLinuxView(path())
+                        ? t("sidebar.wsl")
+                        : folderTitleFromPath(path())}
                   </Text>
                 }
               >

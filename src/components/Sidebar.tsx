@@ -120,12 +120,12 @@ export function Sidebar() {
         {/* Cloud Drives (OneDrive, iCloud, Dropbox, Google Drive, Nutstore, etc.) */}
         <SidebarCloudSection />
 
-        {/* This PC (user home + drives expandable folder tree), WSL, and Recycle Bin */}
-        <View class="flex-1 gap-0.5">
+        {/* This PC, Linux (WSL), and Recycle Bin (matching Windows 11 File Explorer) */}
+        <View class="gap-0.5">
           <SidebarTreeSection overlaysIdle={sidebarOverlaysIdle} />
           <SidebarWslSection />
 
-          {/* Recycle Bin inside scrollable navigation below This PC */}
+          {/* Recycle Bin inside scrollable navigation below system roots */}
           <View class="pt-1">
             <ContextMenu
               trigger={
@@ -169,7 +169,7 @@ export function Sidebar() {
 
       {/* Drag preview is rendered by the unified FileDragGhost overlay */}
 
-      {/* Bottom Settings Footer aligned with StatusBar (h-7) and quiet update pill */}
+      {/* Bottom Settings Footer aligned with StatusBar (h-8) and quiet update pill */}
       <SidebarFooter />
     </View>
   );
