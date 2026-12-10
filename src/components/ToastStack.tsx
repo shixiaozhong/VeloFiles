@@ -5,8 +5,11 @@ import { t } from "../i18n";
 import {
   activeTransfers,
   dismissToast,
+  indexStatus,
   pauseToastTimer,
+  quickSearchEnabled,
   resumeToastTimer,
+  serviceUpdateDismissed,
   shelfOpen,
   toasts,
   type ToastItem,
@@ -112,12 +115,20 @@ function ToastCard(props: { item: ToastItem }) {
 
 /** Floating bottom-right toast stack mounted once inside each Explorer window. */
 export function ToastStack() {
-  // Keep toasts cleanly above StatusBar, TransferProgressBanner(s), and ShelfPanel when visible.
+  // Keep toasts cleanly above StatusBar, TransferProgressBanner(s), ServiceUpdateBanner, and ShelfPanel when visible.
   const bottomOffset = () => {
     let offset = 42;
     const txCount = activeTransfers().length;
     if (txCount > 0) offset += txCount * 54;
-    if (shelfOpen()) offset += 62;
+    if (
+      quickSearchEnabled() &&
+      indexStatus().serviceInstalled &&
+      indexStatus().serviceUpdateAvailable &&
+      !serviceUpdateDismissed()
+    ) {
+      offset += 42;
+    }
+    if (shelfOpen()) offset += 92;
     return offset;
   };
 

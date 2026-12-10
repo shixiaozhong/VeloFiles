@@ -31,12 +31,12 @@ test("File Shelf collects files across folders, copies them, and moves them with
     await enterFolder(app, dirA);
     await app.waitFor("label:alpha.txt");
     const alphaBox = app.layout("label:alpha.txt")!;
-    const statusShelfBtn = app.layout("id:statusbar-shelf-btn")!;
+    const paneBox = app.layout("id:pane-left")!;
     expect(alphaBox).not.toBeNull();
-    expect(statusShelfBtn).not.toBeNull();
+    expect(paneBox).not.toBeNull();
     await app.dragAndHold("label:alpha.txt", {
       x: 0,
-      y: statusShelfBtn.y - 22 - (alphaBox.y + alphaBox.height / 2),
+      y: paneBox.y + paneBox.height - 22 - (alphaBox.y + alphaBox.height / 2),
     });
     await app.waitFor("id:shelf-drag-drop-hint");
     await app.waitFor("Drop to add to Shelf");
