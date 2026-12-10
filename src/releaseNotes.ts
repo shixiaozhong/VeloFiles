@@ -77,13 +77,20 @@ function stripInlineMarkdown(raw: string): string {
     .trim();
 }
 
+function capitalizeCardBody(body: string): string {
+  // When `- **Title**: description` splits into a card heading + standalone paragraph,
+  // capitalize a leading plain English word while keeping paths/identifiers intact.
+  if (!/^[a-z]{2,}(?:[\s,.;:!?]|$)/.test(body)) return body;
+  return body[0].toUpperCase() + body.slice(1);
+}
+
 function parseBulletItem(rawLine: string): ReleaseNoteItem {
   const cleaned = rawLine.replace(/^[-*•]\s+/, "").trim();
   // Match `- **Title**: description` or `- **Title**：description` or `- **Title** — description`
   const boldMatch = /^\*\*([^*]+)\*\*\s*(?:[:：—–-]\s*)?(.*)$/.exec(cleaned);
   if (boldMatch) {
     const title = stripInlineMarkdown(boldMatch[1]);
-    const body = stripInlineMarkdown(boldMatch[2] ?? "");
+    const body = capitalizeCardBody(stripInlineMarkdown(boldMatch[2] ?? ""));
     return { title, body };
   }
   return {
@@ -98,7 +105,7 @@ function parseBulletItem(rawLine: string): ReleaseNoteItem {
  * callers can render the raw Markdown cleanly via NSH's native `<TextView>`.
  */
 export function parseReleaseNotesMarkdown(markdown: string): ParsedReleaseNotes {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const lines = markdown.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
   const introParagraphs: string[] = [];
   const sections: ReleaseNoteSection[] = [];
 
@@ -202,23 +209,23 @@ export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes>
   "0.3.0": {
     date: "2026-12-10",
     en: `### Added
-- **Marquee Drag-Selection in Details & Grid Views**: drag across empty space in Details or Grid view to select multiple files with \`Ctrl\` toggle, \`Shift\` additive mode, and edge auto-scroll without interfering with file drag-and-drop.
-- **Floating Toast Notification Stack & Localized Errors**: floating bottom-right toast notifications with hover-pause, one-click error copy, Windows filename validation, and localized native error messages.
+- **Marquee Drag-Selection in Details & Grid Views**: Drag across empty space in Details or Grid view to select multiple files with \`Ctrl\` toggle, \`Shift\` additive mode, and edge auto-scroll without interfering with file drag-and-drop.
+- **Floating Toast Notification Stack & Localized Errors**: Floating bottom-right toast notifications with hover-pause, one-click error copy, Windows filename validation, and localized native error messages.
 - **Rolling Local Logging & UI Error Boundary**: 2 MiB rolling local log file with Rust panic hooks, quick "Open logs folder" button in Settings → About, and resilient UI recovery fallbacks.
-- **Extract-Here Conflict Confirmation**: inspects collisions across \`.zip\`, \`.7z\`, \`.tar.*\`, \`.gz\`, and \`.rar\` before extracting into the current folder, prompting with Skip / Keep both / Overwrite / Apply to all.
-- **System Tray Update Badge & Actions**: badged tray icon, dynamic version/progress tooltip, and tray menu actions to view updates or restart to install.
-- **Address Bar Overflow & Navigation Polish**: caps long breadcrumb names with tooltips, collapses overflowing ancestors into a \`···\` dropdown, opens Home when clicking "This PC", and displays target folder names in extract context menus.
+- **Extract-Here Conflict Confirmation**: Inspects collisions across \`.zip\`, \`.7z\`, \`.tar.*\`, \`.gz\`, and \`.rar\` before extracting into the current folder, prompting with Skip / Keep both / Overwrite / Apply to all.
+- **System Tray Update Badge & Actions**: Badged tray icon, dynamic version/progress tooltip, and tray menu actions to view updates or restart to install.
+- **Address Bar Overflow & Navigation Polish**: Caps long breadcrumb names with tooltips, collapses overflowing ancestors into a \`···\` dropdown, opens Home when clicking "This PC", and displays target folder names in extract context menus.
 
 ### Changed
-- **Faster Archive Extraction (\`zlib-rs\` SIMD + Parallel ZIP)**: enabled \`zlib-rs\` SIMD decoding, directory creation caching, and multi-threaded parallel ZIP extraction.
-- **Faster Permanent Delete & Recycle Bin Preflight**: single-pass multi-threaded permanent deletion with Windows long-path support, plus \`FindNextFileW\` metadata reuse and 120ms budgeted Recycle Bin preflight checks.
-- **Streamlined Delete & System Tray Settings**: moving items to the Recycle Bin runs immediately without an extra confirmation dialog (keeping confirmation for \`Shift+Delete\`), and the tray icon automatically follows background-resident mode.
-- **Upgraded to NSH 0.9.0**: updated all native extensions and modules to NSH 0.9.0 for faster list/layout rendering, hidden-window memory reclamation, and embedded Windows executable version metadata.
+- **Faster Archive Extraction (\`zlib-rs\` SIMD + Parallel ZIP)**: Enabled \`zlib-rs\` SIMD decoding, directory creation caching, and multi-threaded parallel ZIP extraction.
+- **Faster Permanent Delete & Recycle Bin Preflight**: Single-pass multi-threaded permanent deletion with Windows long-path support, plus \`FindNextFileW\` metadata reuse and 120ms budgeted Recycle Bin preflight checks.
+- **Streamlined Delete & System Tray Settings**: Moving items to the Recycle Bin runs immediately without an extra confirmation dialog (keeping confirmation for \`Shift+Delete\`), and the tray icon automatically follows background-resident mode.
+- **Upgraded to NSH 0.9.0**: Updated all native extensions and modules to NSH 0.9.0 for faster list/layout rendering, hidden-window memory reclamation, and embedded Windows executable version metadata.
 
 ### Fixed
-- **Folder Size Calculation Infinite Loop**: fixed a reactive effect read-write loop when auto-calculating folder sizes.
-- **Global Hotkey & Native Error Localization**: localized global hotkey conflict messages and native filesystem error notices across English and Simplified Chinese.
-- **Marquee Blank-Press Timing**: cleared post-marquee blank-click suppression immediately on the next pointer press so rapid deselection clicks never drop.`,
+- **Folder Size Calculation Infinite Loop**: Fixed a reactive effect read-write loop when auto-calculating folder sizes.
+- **Global Hotkey & Native Error Localization**: Localized global hotkey conflict messages and native filesystem error notices across English and Simplified Chinese.
+- **Marquee Blank-Press Timing**: Cleared post-marquee blank-click suppression immediately on the next pointer press so rapid deselection clicks never drop.`,
     zh: `### Added
 - **详细信息与网格视图鼠标框选**：在空白区域按住左键拖动即可拉出选框多选文件，支持 \`Ctrl\` 反选、\`Shift\` 增选与边缘自动滚动，不干扰原有文件拖拽。
 - **悬浮 Toast 通知栈与中文化报错**：右下角多条悬浮通知支持悬停暂停与错误一键复制，补齐 Windows 非法文件名校验与原生文件系统报错中文化。
@@ -287,6 +294,15 @@ export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes>
 - **内置应用自动更新**：后台静默检测更新、可选自动下载与侧边栏进度提示、退出时自动安装，以及升级后更新说明弹窗。`,
   },
 };
+
+/** True when `notes` matches the script expected by `lang` (CJK for `zh*`, non-CJK otherwise). */
+export function notesMatchLocale(notes: string, lang?: string): boolean {
+  const trimmed = notes.trim();
+  if (!trimmed) return false;
+  const isZh = (lang ?? "").trim().toLowerCase().startsWith("zh");
+  const hasCjk = /[\u3400-\u9fff]/.test(trimmed);
+  return isZh ? hasCjk : !hasCjk;
+}
 
 /** Returns localized bundled release notes for `version` matching `lang` (`zh*` -> Simplified Chinese, else English). */
 export function getBundledReleaseNotes(

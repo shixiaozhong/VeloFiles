@@ -1,13 +1,14 @@
 // Argus-inspired "What's New / Release Notes" modal dialog.
 // Displays app icon, version heading, release date, categorized badge sections with 2-column
 // feature cards (or native TextView Markdown fallback), GitHub release link, and Close action.
-import { computed, Image, platform, Scroll, View } from "nsh";
+import { computed, effect, Image, platform, Scroll, View } from "nsh";
 import { Dialog as BaseDialog, TextView } from "nsh/base";
 import { OsShell } from "os-shell";
 import appIcon from "../../assets/icon.png";
 import { t } from "../i18n";
 import {
   getBundledReleaseNotes,
+  notesMatchLocale,
   parseReleaseNotesMarkdown,
   type ReleaseNoteItem,
   type ReleaseSectionTone,
@@ -19,6 +20,7 @@ import {
   closeReleaseNotesModal,
   downloadAvailableUpdate,
   githubReleaseUrlForVersion,
+  refreshAvailableUpdateLocale,
   releaseNotesModal,
   updateStatus,
 } from "../store";
@@ -70,11 +72,23 @@ function chunkPairs(items: ReleaseNoteItem[]): [ReleaseNoteItem, ReleaseNoteItem
 
 export function ReleaseNotesModal() {
   const entry = () => releaseNotesModal();
+  effect(() => {
+    const info = entry();
+    const _loc = activeUpdateLocale();
+    if (info && info.source === "available" && _loc) {
+      void refreshAvailableUpdateLocale();
+    }
+  });
   const resolvedNotes = computed(() => {
     const info = entry();
     if (!info) return "";
+    const loc = activeUpdateLocale();
     if (info.source === "current") {
-      return getBundledReleaseNotes(info.version, activeUpdateLocale())?.notes ?? info.notes;
+      return getBundledReleaseNotes(info.version, loc)?.notes ?? info.notes;
+    }
+    if (!notesMatchLocale(info.notes, loc)) {
+      const bundled = getBundledReleaseNotes(info.version, loc)?.notes;
+      if (bundled) return bundled;
     }
     return info.notes;
   });

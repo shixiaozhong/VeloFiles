@@ -15,7 +15,7 @@ import { OsShell } from "os-shell";
 import nshManifest from "../../nsh.json";
 import { locale, t } from "../i18n";
 import { logError, logWarn } from "../logger";
-import { getBundledReleaseNotes, type ReleaseNotesEntry } from "../releaseNotes";
+import { getBundledReleaseNotes, notesMatchLocale, type ReleaseNotesEntry } from "../releaseNotes";
 import { activeTaskCount, confirmQuitIfBusy } from "./actionsCore";
 import { autoDownloadUpdates, languagePref, prefsHydrated } from "./prefs";
 import { currentWindowId } from "./windows";
@@ -38,6 +38,7 @@ const PERIODIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours for tray-resid
 
 const _updateStatus = signal<UpdateStatus>("idle");
 const _availableUpdate = signal<AppUpdate | null>(null);
+const _availableUpdateLocale = signal<string | null>(null);
 const _updateProgress = signal<UpdateProgress | null>(null);
 const _updateError = signal<string | null>(null);
 const _installQueuedOnQuit = signal(false);
@@ -163,6 +164,42 @@ export function openAvailableReleaseNotes(): void {
       source: "available",
     },
   });
+  void refreshAvailableUpdateLocale();
+}
+
+/**
+ * Re-fetches localized release notes for an already-discovered `"available"` update when the user
+ * switches UI language. Never runs during `"downloading"` or `"ready"` so staged updates stay intact.
+ */
+export async function refreshAvailableUpdateLocale(): Promise<void> {
+  if (!isUpdaterPackaged()) return;
+  if (_checkInFlight) return;
+  if (_updateStatus() !== "available") return;
+  const existing = _availableUpdate();
+  if (!existing) return;
+  const targetLocale = activeUpdateLocale();
+  if (_availableUpdateLocale() === targetLocale) return;
+
+  try {
+    const refreshed = await checkForUpdate({ locale: targetLocale });
+    if (!refreshed || _updateStatus() !== "available") return;
+    batch(() => {
+      _availableUpdate.set(refreshed);
+      _availableUpdateLocale.set(targetLocale);
+      const modal = _releaseNotesModal();
+      if (modal && modal.entry.source === "available" && modal.entry.version === refreshed.version) {
+        _releaseNotesModal.set({
+          windowId: modal.windowId,
+          entry: {
+            ...modal.entry,
+            notes: (refreshed.notes ?? "").trim(),
+          },
+        });
+      }
+    });
+  } catch (err) {
+    logWarn("updater", "Failed to refresh localized update notes", err);
+  }
 }
 
 /**
@@ -206,10 +243,9 @@ export async function checkPostUpdateReleaseNotes(): Promise<void> {
     const bundled = getBundledReleaseNotes(currentVersion, activeLocale);
     const pendingNotes = pending?.notes?.trim() ?? "";
     const preferBundledLocalized =
-      activeLocale.toLowerCase().startsWith("zh") &&
       Boolean(bundled?.notes) &&
       pendingNotes.length > 0 &&
-      !/[\u3400-\u9fff]/.test(pendingNotes);
+      !notesMatchLocale(pendingNotes, activeLocale);
     const notes = (preferBundledLocalized ? bundled?.notes : pendingNotes || bundled?.notes) || "";
     if (notes || pending) {
       _releaseNotesModal.set({
@@ -243,7 +279,8 @@ export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
   let run: Promise<AppUpdate | null> | null = null;
   run = (async (): Promise<AppUpdate | null> => {
     try {
-      const found = await checkForUpdate({ locale: activeUpdateLocale() });
+      const reqLocale = activeUpdateLocale();
+      const found = await checkForUpdate({ locale: reqLocale });
       const cur = _updateStatus();
       if (cur === "downloading" || cur === "ready") {
         return _availableUpdate();
@@ -251,6 +288,7 @@ export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
       if (!found) return null;
       batch(() => {
         _availableUpdate.set(found);
+        _availableUpdateLocale.set(reqLocale);
         _installQueuedOnQuit.set(false);
         _updateError.set(null);
         _updateStatus.set("available");
@@ -288,6 +326,7 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
     batch(() => {
       _updateStatus.set("dev");
       _availableUpdate.set(null);
+      _availableUpdateLocale.set(null);
       _updateProgress.set(null);
       _updateError.set(null);
       _installQueuedOnQuit.set(false);
@@ -304,9 +343,11 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
   let run: Promise<AppUpdate | null> | null = null;
   run = (async (): Promise<AppUpdate | null> => {
     try {
-      const found = await checkForUpdate({ locale: activeUpdateLocale() });
+      const reqLocale = activeUpdateLocale();
+      const found = await checkForUpdate({ locale: reqLocale });
       batch(() => {
         _availableUpdate.set(found);
+        _availableUpdateLocale.set(found ? reqLocale : null);
         _installQueuedOnQuit.set(false);
         _updateStatus.set(found ? "available" : "up-to-date");
       });
@@ -533,6 +574,7 @@ export function resetUpdaterStateForTest(): void {
   batch(() => {
     _updateStatus.set("idle");
     _availableUpdate.set(null);
+    _availableUpdateLocale.set(null);
     _updateProgress.set(null);
     _updateError.set(null);
     _installQueuedOnQuit.set(false);
