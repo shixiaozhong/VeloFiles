@@ -15,7 +15,8 @@ param(
   [switch]$SkipUpdateManifest,
   [string]$IsccPath = "",
   [string]$ReleaseTag = "",
-  [string]$UpdateKeyPath = ""
+  [string]$UpdateKeyPath = "",
+  [string[]]$PreviousArchives = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -215,6 +216,14 @@ try {
       $umArgs.Add("--key")
       $umArgs.Add($effectiveKeyPath)
     }
+    foreach ($prevArchive in $PreviousArchives) {
+      if (-not [string]::IsNullOrWhiteSpace($prevArchive) -and (Test-Path -LiteralPath $prevArchive -PathType Leaf)) {
+        $resolvedPrev = (Resolve-Path -LiteralPath $prevArchive).Path
+        Write-Host "  + delta base archive: $(Split-Path -Leaf $resolvedPrev)"
+        $umArgs.Add("--previous")
+        $umArgs.Add($resolvedPrev)
+      }
+    }
     $umArgs.Add("-o")
     $umArgs.Add($releaseDir)
 
@@ -228,6 +237,9 @@ try {
       if (Test-Path -LiteralPath $mfPath -PathType Leaf) {
         $releaseAssets.Add($mfPath)
       }
+    }
+    foreach ($patchFile in (Get-ChildItem -LiteralPath $releaseDir -Filter "*.patch" -File -ErrorAction SilentlyContinue)) {
+      $releaseAssets.Add($patchFile.FullName)
     }
     foreach ($localizedNotesFile in (Get-ChildItem -LiteralPath $releaseDir -Filter "notes.*.md" -File -ErrorAction SilentlyContinue)) {
       $releaseAssets.Add($localizedNotesFile.FullName)

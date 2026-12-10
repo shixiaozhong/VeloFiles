@@ -1016,6 +1016,7 @@
       "updateChecking": "Checking for updates…",
       "updateDownloading": "Downloading…",
       "updateDownloadingVersion": "Downloading v%{version}…",
+      "updateCancelling": "Cancelling…",
       "updateAutoDownloadTitle": "Automatically download updates",
       "updateAutoDownloadDesc": "Download new releases quietly in the background when detected, then prompt to restart.",
       "changelog": "Release notes",

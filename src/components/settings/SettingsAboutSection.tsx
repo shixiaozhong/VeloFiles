@@ -12,6 +12,7 @@ import {
   applyUpdateOnQuit,
   autoDownloadUpdates,
   availableUpdate,
+  cancelUpdateDownload,
   checkUpdatesManually,
   downloadAvailableUpdate,
   indexStatus,
@@ -23,6 +24,7 @@ import {
   openUpdateDownloadPage,
   serviceUpdating,
   setAutoDownloadUpdates,
+  updateCancelling,
   updateError,
   updateProgress,
   updateProgressPercent,
@@ -296,9 +298,23 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                           version: availableUpdate()?.version ?? "",
                         })}
                       </Text>
-                      <Text class="font-mono text-xs text-muted-foreground">
-                        {downloadProgressText()}
-                      </Text>
+                      <View class="flex-row items-center gap-2">
+                        <Text class="font-mono text-xs text-muted-foreground tabular-nums">
+                          {downloadProgressText()}
+                        </Text>
+                        <Button
+                          label={
+                            updateCancelling()
+                              ? t("settings.about.updateCancelling")
+                              : t("common.cancel")
+                          }
+                          variant="outline"
+                          size="xs"
+                          disabled={updateCancelling()}
+                          testID="about-cancel-download-btn"
+                          onPress={cancelUpdateDownload}
+                        />
+                      </View>
                     </View>
                     <View class="h-1.5 overflow-hidden rounded-full bg-muted">
                       <View

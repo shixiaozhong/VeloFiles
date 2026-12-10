@@ -42,18 +42,39 @@ const _availableUpdateLocale = signal<string | null>(null);
 const _updateProgress = signal<UpdateProgress | null>(null);
 const _updateError = signal<string | null>(null);
 const _installQueuedOnQuit = signal(false);
+const _cancellingDownload = signal(false);
 const _releaseNotesModal = signal<{ windowId: string; entry: ReleaseNotesEntry } | null>(null);
 
 let _startupCheckScheduled = false;
 let _startupCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let _periodicCheckTimer: ReturnType<typeof setInterval> | null = null;
 let _postUpdateChecked = false;
+let _downloadController: AbortController | null = null;
+let _downloadImpl: typeof downloadUpdate = downloadUpdate;
+
+/** Overrides `downloadUpdate` for in-process unit tests (reset by `resetUpdaterStateForTest`). */
+export function setDownloadUpdateImplForTest(
+  impl: typeof downloadUpdate | null,
+  seedAvailable?: AppUpdate | null,
+): void {
+  _downloadImpl = impl ?? downloadUpdate;
+  if (seedAvailable !== undefined) {
+    batch(() => {
+      _availableUpdate.set(seedAvailable);
+      _updateStatus.set(seedAvailable ? "available" : "idle");
+      _updateProgress.set(null);
+      _updateError.set(null);
+      _installQueuedOnQuit.set(false);
+    });
+  }
+}
 
 export const updateStatus = () => _updateStatus();
 export const availableUpdate = () => _availableUpdate();
 export const updateProgress = () => _updateProgress();
 export const updateError = () => _updateError();
 export const installQueuedOnQuit = () => _installQueuedOnQuit();
+export const updateCancelling = () => _cancellingDownload();
 export const releaseNotesModal = (windowId?: string): ReleaseNotesEntry | null => {
   const cur = _releaseNotesModal();
   if (!cur) return null;
@@ -374,7 +395,20 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
   return run;
 }
 
-/** Downloads the last discovered update archive with live progress updates. */
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { name?: unknown; code?: unknown };
+  return e.name === "AbortError" || e.code === "ABORT_ERR";
+}
+
+/** Cancels an in-flight update download via `AbortSignal`, returning cleanly to the `available` state. */
+export function cancelUpdateDownload(): void {
+  if (_updateStatus() !== "downloading" || !_downloadController) return;
+  _cancellingDownload.set(true);
+  _downloadController.abort();
+}
+
+/** Downloads the last discovered update archive with live progress updates and `AbortSignal` cancellation. */
 export async function downloadAvailableUpdate(options?: {
   autoQueueOnQuit?: boolean;
   quiet?: boolean;
@@ -384,16 +418,50 @@ export async function downloadAvailableUpdate(options?: {
   const st = _updateStatus();
   if (st === "downloading" || st === "ready") return st === "ready";
 
+  const controller = new AbortController();
+  _downloadController = controller;
+
   batch(() => {
     _updateStatus.set("downloading");
     _updateProgress.set({ received: 0, total: null });
     _updateError.set(null);
+    _cancellingDownload.set(false);
   });
 
   try {
-    await downloadUpdate((progress) => {
-      _updateProgress.set(progress);
+    const abortPromise = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener(
+        "abort",
+        () => {
+          const err = new Error("Update download cancelled");
+          err.name = "AbortError";
+          (err as Error & { code?: string }).code = "ABORT_ERR";
+          reject(err);
+        },
+        { once: true },
+      );
     });
+    const dlPromise = Promise.resolve(
+      _downloadImpl(
+        (progress) => {
+          if (!controller.signal.aborted) {
+            _updateProgress.set(progress);
+          }
+        },
+        { signal: controller.signal },
+      ),
+    );
+    // Avoid unhandled rejection if the underlying transfer settles after cancellation.
+    dlPromise.catch(() => {});
+    await Promise.race([dlPromise, abortPromise]);
+    if (controller.signal.aborted) {
+      batch(() => {
+        _updateProgress.set(null);
+        _updateError.set(null);
+        _updateStatus.set("available");
+      });
+      return false;
+    }
     await persistPendingReleaseNotes(found);
     _updateStatus.set("ready");
 
@@ -409,6 +477,14 @@ export async function downloadAvailableUpdate(options?: {
     }
     return true;
   } catch (err) {
+    if (controller.signal.aborted || isAbortError(err)) {
+      batch(() => {
+        _updateProgress.set(null);
+        _updateError.set(null);
+        _updateStatus.set("available");
+      });
+      return false;
+    }
     if (options?.quiet) {
       // Preserve the `"available"` state & Sidebar update icon on transient background network failures.
       logWarn("updater", "Background update download failed", err);
@@ -426,6 +502,11 @@ export async function downloadAvailableUpdate(options?: {
       _updateStatus.set("error");
     });
     return false;
+  } finally {
+    if (_downloadController === controller) {
+      _downloadController = null;
+      _cancellingDownload.set(false);
+    }
   }
 }
 
@@ -503,7 +584,7 @@ export function scheduleStartupUpdateCheck(): void {
   });
 }
 
-/** Stops background update check timers cleanly on shutdown. */
+/** Stops background update check timers and aborts any active download cleanly on shutdown. */
 export function cleanupUpdaterTimers(): void {
   _timerGen += 1;
   if (_startupCheckTimer !== null) {
@@ -515,6 +596,11 @@ export function cleanupUpdaterTimers(): void {
     _periodicCheckTimer = null;
   }
   _startupCheckScheduled = false;
+  if (_downloadController) {
+    _downloadController.abort();
+    _downloadController = null;
+  }
+  _cancellingDownload.set(false);
 }
 
 /** Resets in-memory updater state (used by unit tests). */
@@ -570,6 +656,7 @@ export function describeTrayUpdateState(
 
 export function resetUpdaterStateForTest(): void {
   cleanupUpdaterTimers();
+  _downloadImpl = downloadUpdate;
   _postUpdateChecked = false;
   batch(() => {
     _updateStatus.set("idle");
@@ -578,6 +665,7 @@ export function resetUpdaterStateForTest(): void {
     _updateProgress.set(null);
     _updateError.set(null);
     _installQueuedOnQuit.set(false);
+    _cancellingDownload.set(false);
     _releaseNotesModal.set(null);
   });
 }

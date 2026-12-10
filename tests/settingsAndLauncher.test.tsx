@@ -476,3 +476,63 @@ test("keeps Launch at Windows login switch hydrated across Settings re-entries a
   await app.waitFor("id:launch-at-login-switch");
   expect(app.accessibility("id:launch-at-login-switch")?.checked).toBe("false");
 });
+
+test("passes AbortSignal to downloadUpdate, handles AbortError cleanly without error banner, and retries", async () => {
+  let attempt = 0;
+  let receivedOptions: unknown = null;
+
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({ autoDownloadUpdates: false }),
+    },
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: "0.3.0", build: 3, nshVersion: "0.9.0", packages: false },
+        checkForUpdate: {
+          version: "0.4.0",
+          notes: "### Added\n- Cancelable updates",
+          url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.4.0",
+          canInstall: true,
+          shell: false,
+        },
+        downloadUpdate: (_onProgress?: unknown, options?: unknown) => {
+          attempt += 1;
+          receivedOptions = options ?? null;
+          if (attempt === 1) {
+            const err = new Error("The operation was aborted");
+            err.name = "AbortError";
+            (err as Error & { code?: string }).code = "ABORT_ERR";
+            return Promise.reject(err);
+          }
+          return Promise.resolve();
+        },
+        installOnQuit: null,
+        installAndRestart: null,
+      },
+    },
+  });
+
+  await app.waitFor("App.tsx");
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-about");
+  await app.waitFor("id:about-check-updates-btn");
+
+  // 1. Check for update -> lands in available state
+  await app.press("id:about-check-updates-btn");
+  await app.waitFor("id:about-download-update-btn");
+
+  // 2. First download aborts -> passes { signal } and returns cleanly to available (no error banner)
+  await app.press("id:about-download-update-btn");
+  await app.waitFor("id:about-download-update-btn");
+  expect(attempt).toBe(1);
+  expect(receivedOptions).not.toBeNull();
+  expect(typeof (receivedOptions as { signal?: unknown }).signal).toBe("object");
+  expect(app.texts().some((txt) => txt.includes("Update check failed"))).toBe(false);
+
+  // 3. Retry download -> completes cleanly and offers Install & Restart
+  await app.press("id:about-download-update-btn");
+  await app.waitFor("id:about-install-now-btn");
+  expect(attempt).toBe(2);
+});
