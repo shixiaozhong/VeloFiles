@@ -485,6 +485,30 @@ test("drags a top tab onto another tab or workspace half to split into Dual Pane
   }
 });
 
+/**
+ * Labels the native Windows shell itself contributes for `paths`. Packaged `IExplorerCommand`
+ * extensions (e.g. Windows Terminal's "Open in Terminal" on folder backgrounds) are promoted onto
+ * the primary menu as soon as the async COM query resolves, so "VeloFiles has no built-in item"
+ * assertions must skip labels the machine's own shell provides.
+ */
+async function nativeShellMenuLabels(paths: string[], background: boolean): Promise<Set<string>> {
+  const menu = await OsShell.queryShellMenu(paths, background, false);
+  try {
+    const labels = new Set<string>();
+    const walk = (items: unknown) => {
+      if (!Array.isArray(items)) return;
+      for (const item of items as { label?: string; children?: unknown }[]) {
+        if (item.label) labels.add(item.label);
+        walk(item.children);
+      }
+    };
+    walk(JSON.parse(menu.itemsJson));
+    return labels;
+  } finally {
+    if (menu.sessionId > 0) OsShell.releaseShellMenu(menu.sessionId);
+  }
+}
+
 test("context menu shows quick-action bar, type-specific actions, and More options shell extensions", async () => {
   const root = FileSystem.createDir(
     FileSystem.currentDir() + "\\.nsh",
@@ -496,7 +520,14 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     FileSystem.createFile(root, "shortcut.lnk");
     FileSystem.createFile(root, "pack.zip");
 
+    const fileShellLabels = await nativeShellMenuLabels([imgPath], false);
+    const blankShellLabels = await nativeShellMenuLabels([root], true);
+
     const app = await open(APP_ENTRY, DESKTOP);
+    const expectNoBuiltIn = (label: string, shellLabels: Set<string>) => {
+      if (shellLabels.has(label)) return;
+      expect(app.shows(`label:${label}`)).toBe(false);
+    };
     await app.waitFor("App.tsx");
     await enterFolder(app, root);
     await app.waitFor("label:wallpaper.png");
@@ -511,11 +542,11 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     await app.waitFor("label:Set as desktop background");
     await app.waitFor("label:Properties");
     await app.waitFor("More options");
-    expect(app.shows("label:Open in VS Code")).toBe(false);
-    expect(app.shows("label:Calculate size")).toBe(false);
-    expect(app.shows("label:Open in Terminal")).toBe(false);
-    expect(app.shows("label:Reveal in File Explorer")).toBe(false);
-    expect(app.shows("label:Delete permanently…")).toBe(false);
+    expectNoBuiltIn("Open in VS Code", fileShellLabels);
+    expectNoBuiltIn("Calculate size", fileShellLabels);
+    expectNoBuiltIn("Open in Terminal", fileShellLabels);
+    expectNoBuiltIn("Reveal in File Explorer", fileShellLabels);
+    expectNoBuiltIn("Delete permanently…", fileShellLabels);
     const propsBox = app.layout("label:Properties")!;
     const moreBox = app.layout("More options")!;
     expect(propsBox).not.toBeNull();
@@ -569,10 +600,10 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     await app.waitFor("New");
     await app.waitFor("label:Properties");
     await app.waitFor("More options");
-    expect(app.shows("label:Open in VS Code")).toBe(false);
-    expect(app.shows("label:Calculate all folder sizes")).toBe(false);
-    expect(app.shows("label:Open in Terminal")).toBe(false);
-    expect(app.shows("label:Reveal in File Explorer")).toBe(false);
+    expectNoBuiltIn("Open in VS Code", blankShellLabels);
+    expectNoBuiltIn("Calculate all folder sizes", blankShellLabels);
+    expectNoBuiltIn("Open in Terminal", blankShellLabels);
+    expectNoBuiltIn("Reveal in File Explorer", blankShellLabels);
     const blankPropsBox = app.layout("label:Properties")!;
     const blankMoreBox = app.layout("More options")!;
     expect(blankPropsBox.y).toBeLessThan(blankMoreBox.y);
