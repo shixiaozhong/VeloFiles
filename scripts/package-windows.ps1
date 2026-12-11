@@ -8,6 +8,7 @@ copies `VeloFilesIndexService.exe` alongside `VeloFiles.exe`, refreshes `VeloFil
 compiles the Inno Setup installer (`VeloFiles-setup.exe`) when `ISCC.exe` is available,
 and generates the NSH whole-app update manifest (`latest.json`) for GitHub Releases.
 #>
+[CmdletBinding(PositionalBinding = $false)]
 param(
   [string]$OutDir = ".nsh\out",
   [switch]$SkipServiceBuild,
@@ -44,7 +45,11 @@ function Resolve-IsccExecutable([string]$ExplicitPath) {
   $candidates.Add("C:\Program Files\Inno Setup 6\ISCC.exe")
 
   foreach ($candidate in $candidates) {
-    if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+    if (
+      -not [string]::IsNullOrWhiteSpace($candidate) -and
+      $candidate.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase) -and
+      (Test-Path -LiteralPath $candidate -PathType Leaf)
+    ) {
       return (Resolve-Path -LiteralPath $candidate).Path
     }
   }
@@ -66,6 +71,13 @@ try {
   $serviceSrc = Join-Path $repoRoot "ext\quick-search\target\release\VeloFilesIndexService.exe"
   if (-not (Test-Path -LiteralPath $serviceSrc -PathType Leaf)) {
     throw "Missing service binary at '$serviceSrc'. Run without -SkipServiceBuild first."
+  }
+
+  if (Test-Path -LiteralPath $resolvedOutDir -PathType Leaf) {
+    throw "Output directory '$resolvedOutDir' points to an existing file."
+  }
+  if (Test-Path -LiteralPath $resolvedOutDir -PathType Container) {
+    Remove-Item -LiteralPath $resolvedOutDir -Recurse -Force
   }
 
   Write-Host "[2/5] Packaging VeloFiles desktop app with nsh..."
@@ -216,12 +228,16 @@ try {
       $umArgs.Add("--key")
       $umArgs.Add($effectiveKeyPath)
     }
-    foreach ($prevArchive in $PreviousArchives) {
-      if (-not [string]::IsNullOrWhiteSpace($prevArchive) -and (Test-Path -LiteralPath $prevArchive -PathType Leaf)) {
-        $resolvedPrev = (Resolve-Path -LiteralPath $prevArchive).Path
-        Write-Host "  + delta base archive: $(Split-Path -Leaf $resolvedPrev)"
-        $umArgs.Add("--previous")
-        $umArgs.Add($resolvedPrev)
+    foreach ($rawEntry in $PreviousArchives) {
+      if ([string]::IsNullOrWhiteSpace($rawEntry)) { continue }
+      foreach ($prevArchive in $rawEntry.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries)) {
+        $trimmedPrev = $prevArchive.Trim()
+        if (-not [string]::IsNullOrWhiteSpace($trimmedPrev) -and (Test-Path -LiteralPath $trimmedPrev -PathType Leaf)) {
+          $resolvedPrev = (Resolve-Path -LiteralPath $trimmedPrev).Path
+          Write-Host "  + delta base archive: $(Split-Path -Leaf $resolvedPrev)"
+          $umArgs.Add("--previous")
+          $umArgs.Add($resolvedPrev)
+        }
       }
     }
     $umArgs.Add("-o")
