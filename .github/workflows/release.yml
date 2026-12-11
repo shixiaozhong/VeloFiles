@@ -90,7 +90,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $prevDir = Join-Path ".nsh\out" "prev-releases"
+          # Keep downloads outside `.nsh\out` so `nsh package -o .nsh\out` starts from the same
+          # clean output directory as the last successful release (v0.3.0).
+          $prevDir = Join-Path $env:RUNNER_TEMP "prev-releases"
           New-Item -ItemType Directory -Path $prevDir -Force | Out-Null
           $downloaded = New-Object System.Collections.Generic.List[string]
           try {
