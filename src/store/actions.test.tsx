@@ -1,5 +1,12 @@
 import { expect, test } from "nsh/test";
-import type { FileEntry } from "explorer-fs";
+import { FileSystem, type FileEntry } from "explorer-fs";
+import {
+  groupByForPath,
+  setFolderGroupBy,
+  setFolderSort,
+  sortDirForPath,
+  sortKeyForPath,
+} from "./prefs";
 import {
   activeTransfersForWindow,
   askConflictResolution,
@@ -236,4 +243,32 @@ test("supports batch tab close operations (respecting pinned tabs) and cross-win
     unregisterTabsStore("main", storeA);
     unregisterTabsStore(winB, storeB);
   }
+});
+
+test("defaults Downloads folder to Group by Date modified and Sort by Date modified desc while allowing overrides", () => {
+  const downloadsPath =
+    FileSystem.quickAccess().find((item) => item.id === "downloads")?.path ??
+    `${FileSystem.homeDir()}\\Downloads`;
+  const plainPath = "C:\\PlainRegularFolder";
+
+  // Regular folders default to Name asc / Group by none
+  expect(sortKeyForPath(plainPath)).toBe("name");
+  expect(sortDirForPath(plainPath)).toBe("asc");
+  expect(groupByForPath(plainPath)).toBe("none");
+
+  // Uncustomized Downloads folder defaults to Date modified desc + Group by Date modified
+  expect(sortKeyForPath(downloadsPath)).toBe("modified");
+  expect(sortDirForPath(downloadsPath)).toBe("desc");
+  expect(groupByForPath(downloadsPath)).toBe("modified");
+
+  // Explicit override to Group by none and Name sort works cleanly
+  setFolderGroupBy(downloadsPath, "none");
+  expect(groupByForPath(downloadsPath)).toBe("none");
+  setFolderSort(downloadsPath, "name");
+  expect(sortKeyForPath(downloadsPath)).toBe("name");
+  expect(sortDirForPath(downloadsPath)).toBe("asc");
+
+  // Restoring Downloads defaults
+  setFolderGroupBy(downloadsPath, "modified");
+  expect(groupByForPath(downloadsPath)).toBe("modified");
 });

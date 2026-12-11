@@ -665,7 +665,9 @@ void Storage.getItem(FOLDER_LAYOUTS_KEY)
       if (isValidGridSize(pref.gridSize)) entry.gridSize = pref.gridSize;
       if (isValidSortKey(pref.sortKey)) entry.sortKey = pref.sortKey;
       if (isValidSortDir(pref.sortDir)) entry.sortDir = pref.sortDir;
-      if (isValidGroupBy(pref.groupBy) && pref.groupBy !== "none") entry.groupBy = pref.groupBy;
+      if (isValidGroupBy(pref.groupBy) && pref.groupBy !== defaultGroupByForKey(key)) {
+        entry.groupBy = pref.groupBy;
+      }
       if (hasFolderLayoutOverride(entry)) {
         clean[key] = entry;
       }
@@ -676,6 +678,45 @@ void Storage.getItem(FOLDER_LAYOUTS_KEY)
   .catch((err) => {
     logWarn("prefs", "Failed to hydrate folder layouts", err);
   });
+
+let _cachedDownloadsKey: string | null = null;
+function downloadsLayoutKey(): string {
+  if (_cachedDownloadsKey !== null) return _cachedDownloadsKey;
+  try {
+    const qa = FileSystem.quickAccess().find((item) => item.id === "downloads");
+    if (qa?.path) {
+      _cachedDownloadsKey = folderLayoutKey(qa.path);
+      return _cachedDownloadsKey;
+    }
+  } catch {
+    // Fall back below when quickAccess is unavailable.
+  }
+  try {
+    const home = FileSystem.homeDir();
+    _cachedDownloadsKey = home ? folderLayoutKey(`${home}\\Downloads`) : "";
+  } catch {
+    _cachedDownloadsKey = "";
+  }
+  return _cachedDownloadsKey;
+}
+
+function isDownloadsLayoutKey(key: string): boolean {
+  if (!key) return false;
+  const dlKey = downloadsLayoutKey();
+  return Boolean(dlKey && key === dlKey);
+}
+
+function defaultSortKeyForKey(key: string): SortKey {
+  return isDownloadsLayoutKey(key) ? "modified" : DEFAULT_SORT_KEY;
+}
+
+function defaultSortDirForKey(key: string): SortDir {
+  return isDownloadsLayoutKey(key) ? "desc" : DEFAULT_SORT_DIR;
+}
+
+function defaultGroupByForKey(key: string): GroupByKey {
+  return isDownloadsLayoutKey(key) ? "modified" : DEFAULT_GROUP_BY;
+}
 
 export function viewModeForPath(path: string): ViewMode {
   const key = folderLayoutKey(path);
@@ -689,17 +730,17 @@ export function gridSizeForPath(path: string): GridIconSize {
 
 export function sortKeyForPath(path: string): SortKey {
   const key = folderLayoutKey(path);
-  return (key ? _folderLayouts()[key]?.sortKey : undefined) ?? DEFAULT_SORT_KEY;
+  return (key ? _folderLayouts()[key]?.sortKey : undefined) ?? defaultSortKeyForKey(key);
 }
 
 export function sortDirForPath(path: string): SortDir {
   const key = folderLayoutKey(path);
-  return (key ? _folderLayouts()[key]?.sortDir : undefined) ?? DEFAULT_SORT_DIR;
+  return (key ? _folderLayouts()[key]?.sortDir : undefined) ?? defaultSortDirForKey(key);
 }
 
 export function groupByForPath(path: string): GroupByKey {
   const key = folderLayoutKey(path);
-  return (key ? _folderLayouts()[key]?.groupBy : undefined) ?? DEFAULT_GROUP_BY;
+  return (key ? _folderLayouts()[key]?.groupBy : undefined) ?? defaultGroupByForKey(key);
 }
 export const showHidden = () => _showHidden();
 export const showFileExtensions = () => _showFileExtensions();
@@ -878,7 +919,8 @@ export function setFolderSort(path: string, key: SortKey) {
   if (!folderLayoutKey(path)) return;
   const curKey = sortKeyForPath(path);
   const curDir = sortDirForPath(path);
-  const nextDir: SortDir = curKey === key ? (curDir === "asc" ? "desc" : "asc") : "asc";
+  const initialDir: SortDir = key === "modified" || key === "size" ? "desc" : "asc";
+  const nextDir: SortDir = curKey === key ? (curDir === "asc" ? "desc" : "asc") : initialDir;
   updateFolderLayoutEntry(path, (prev) => ({ ...prev, sortKey: key, sortDir: nextDir }));
 }
 
@@ -889,10 +931,12 @@ export function setFolderSortDirection(path: string, dir: SortDir) {
 }
 
 export function setFolderGroupBy(path: string, groupBy: GroupByKey) {
-  if (!folderLayoutKey(path)) return;
+  const key = folderLayoutKey(path);
+  if (!key) return;
+  const defaultGroup = defaultGroupByForKey(key);
   updateFolderLayoutEntry(path, (prev) => {
     const next: FolderLayoutPref = { ...prev };
-    if (groupBy === "none") {
+    if (groupBy === defaultGroup) {
       delete next.groupBy;
     } else {
       next.groupBy = groupBy;

@@ -49,10 +49,30 @@ test("sorts folders by calculated size while keeping uncached folders ordered", 
   ]);
 
   const desc = sortEntries(entries, "size", "desc", (e) => sizes.get(e.name) ?? null);
-  expect(desc.map((e) => e.name)).toEqual(["large-dir", "small-dir", "unknown-dir", "file.txt"]);
+  expect(desc.map((e) => e.name)).toEqual(["file.txt", "large-dir", "small-dir", "unknown-dir"]);
 
   const asc = sortEntries(entries, "size", "asc", (e) => sizes.get(e.name) ?? null);
   expect(asc.map((e) => e.name)).toEqual(["unknown-dir", "small-dir", "large-dir", "file.txt"]);
+
+  // Windows Explorer descending date sort puts newest files first and folders at the bottom
+  const datedEntries = [
+    { ...mk("older-dir", true), modifiedMs: 100 },
+    { ...mk("newer-dir", true), modifiedMs: 200 },
+    { ...mk("older.exe", false), modifiedMs: 300 },
+    { ...mk("newest.exe", false), modifiedMs: 500 },
+  ];
+  expect(sortEntries(datedEntries, "modified", "desc").map((e) => e.name)).toEqual([
+    "newest.exe",
+    "older.exe",
+    "newer-dir",
+    "older-dir",
+  ]);
+  expect(sortEntries(datedEntries, "modified", "asc").map((e) => e.name)).toEqual([
+    "older-dir",
+    "newer-dir",
+    "older.exe",
+    "newest.exe",
+  ]);
 
   const desktopSample = [
     mk("file10.txt", false),
@@ -118,6 +138,21 @@ test("formats displayEntryName with extension toggle and groups entries like Win
 
   const byName = groupEntries(entries, "name", undefined, now);
   expect(byName.map((g) => g.label)).toEqual(["0–9", "A–H", "I–P", "Q–Z", "Other"]);
+  expect(groupEntries(entries, "name", undefined, now, "desc").map((g) => g.label)).toEqual([
+    "Other",
+    "Q–Z",
+    "I–P",
+    "A–H",
+    "0–9",
+  ]);
+  expect(groupEntries(entries, "modified", undefined, now, "asc").map((g) => g.id)).toEqual([
+    "modified:Unspecified",
+    "modified:A long time ago",
+    "modified:Last month",
+    "modified:Earlier this week",
+    "modified:Yesterday",
+    "modified:Today",
+  ]);
 
   const byKind = groupEntries(entries, "kind", undefined, now);
   expect(byKind[0].label).toBe("Folder");

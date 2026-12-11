@@ -286,8 +286,9 @@ export function sortEntries(
     rank: nameRanks[idx] ?? idx,
   }));
   decorated.sort((a, b) => {
-    // Keep folders grouped above files (Files App / Windows Explorer convention).
-    if (a.entry.isDir !== b.entry.isDir) return a.entry.isDir ? -1 : 1;
+    // Match Windows File Explorer (IShellFolder::CompareIDs): folders precede files in
+    // ascending order and follow files in descending order.
+    if (a.entry.isDir !== b.entry.isDir) return (a.entry.isDir ? -1 : 1) * factor;
     let cmp = 0;
     switch (key) {
       case "name":
@@ -435,6 +436,7 @@ export function groupEntries(
   groupBy: GroupByKey,
   folderSizeLookup?: (entry: FileEntry) => number | null,
   nowMs: number = Date.now(),
+  groupDir?: SortDir,
 ): EntryGroup[] {
   if (groupBy === "none" || entries.length === 0) return [];
 
@@ -447,7 +449,8 @@ export function groupEntries(
 
   if (groupBy === "name") {
     for (const entry of entries) push(nameGroupBucket(entry.name), entry);
-    return NAME_BUCKET_ORDER.filter((id) => buckets.has(id)).map((id) => ({
+    const order = groupDir === "desc" ? [...NAME_BUCKET_ORDER].reverse() : NAME_BUCKET_ORDER;
+    return order.filter((id) => buckets.has(id)).map((id) => ({
       id: `name:${id}`,
       label: nameBucketLabel(id),
       items: buckets.get(id)!,
@@ -456,7 +459,8 @@ export function groupEntries(
 
   if (groupBy === "modified") {
     for (const entry of entries) push(modifiedGroupBucket(entry.modifiedMs, nowMs), entry);
-    return MODIFIED_BUCKET_ORDER.filter((id) => buckets.has(id)).map((id) => ({
+    const order = groupDir === "asc" ? [...MODIFIED_BUCKET_ORDER].reverse() : MODIFIED_BUCKET_ORDER;
+    return order.filter((id) => buckets.has(id)).map((id) => ({
       id: `modified:${id}`,
       label: modifiedBucketLabel(id),
       items: buckets.get(id)!,
@@ -465,7 +469,8 @@ export function groupEntries(
 
   if (groupBy === "size") {
     for (const entry of entries) push(sizeGroupBucket(entry, folderSizeLookup), entry);
-    return SIZE_BUCKET_ORDER.filter((id) => buckets.has(id)).map((id) => ({
+    const order = groupDir === "desc" ? [...SIZE_BUCKET_ORDER].reverse() : SIZE_BUCKET_ORDER;
+    return order.filter((id) => buckets.has(id)).map((id) => ({
       id: `size:${id}`,
       label: sizeBucketLabel(id),
       items: buckets.get(id)!,
@@ -474,11 +479,12 @@ export function groupEntries(
 
   // groupBy === "kind"
   const folderLabel = t("kind.folder");
+  const factor = groupDir === "desc" ? -1 : 1;
   for (const entry of entries) push(kindLabel(entry), entry);
   const labels = Array.from(buckets.keys()).sort((a, b) => {
-    if (a === folderLabel && b !== folderLabel) return -1;
-    if (b === folderLabel && a !== folderLabel) return 1;
-    return a.localeCompare(b);
+    if (a === folderLabel && b !== folderLabel) return -1 * factor;
+    if (b === folderLabel && a !== folderLabel) return 1 * factor;
+    return a.localeCompare(b) * factor;
   });
   return labels.map((label) => ({
     id: `kind:${label}`,
