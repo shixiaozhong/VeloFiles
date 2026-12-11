@@ -1,9 +1,13 @@
 // Unit tests for updater AbortSignal download cancellation and state transitions.
 import { expect, test } from "nsh/test";
 import {
+  availableUpdate,
   cancelUpdateDownload,
+  cleanupUpdaterTimers,
   downloadAvailableUpdate,
   resetUpdaterStateForTest,
+  scheduleStartupUpdateCheck,
+  setCheckForUpdateImplForTest,
   setDownloadUpdateImplForTest,
   updateCancelling,
   updateError,
@@ -11,6 +15,7 @@ import {
   updateProgressPercent,
   updateStatus,
 } from "./updater";
+import { setAutoDownloadUpdates } from "./prefs";
 
 test("cancels an in-flight download via live AbortSignal and recovers cleanly for retry", async () => {
   resetUpdaterStateForTest();
@@ -78,6 +83,105 @@ test("cancels an in-flight download via live AbortSignal and recovers cleanly fo
     expect(updateStatus()).toBe("ready");
     expect(updateProgressPercent()).toBe(100);
     expect(calls).toBe(2);
+  } finally {
+    resetUpdaterStateForTest();
+  }
+});
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 1500): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+test("retries startup silent update check up to 2 times after transient failures and recovers", async () => {
+  resetUpdaterStateForTest();
+  setAutoDownloadUpdates(false);
+  let attempts = 0;
+
+  setCheckForUpdateImplForTest(
+    async () => {
+      attempts += 1;
+      if (attempts <= 2) {
+        throw new Error("timeout: receive response");
+      }
+      return {
+        version: "0.4.2",
+        notes: "Retry success notes",
+        url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.4.2",
+        canInstall: true,
+        shell: false,
+      };
+    },
+    {
+      packaged: true,
+      startupDelayMs: 15,
+      retryDelaysMs: [20, 20],
+      periodicIntervalMs: 60_000,
+    },
+  );
+
+  try {
+    scheduleStartupUpdateCheck();
+    await waitUntil(() => updateStatus() === "available");
+    expect(attempts).toBe(3);
+    expect(updateStatus()).toBe("available");
+    expect(availableUpdate()?.version).toBe("0.4.2");
+
+    // No extra retries once a check succeeds.
+    await new Promise((r) => setTimeout(r, 60));
+    expect(attempts).toBe(3);
+  } finally {
+    resetUpdaterStateForTest();
+  }
+});
+
+test("caps startup silent update check retries at configured limit and cancels pending retry on cleanup", async () => {
+  resetUpdaterStateForTest();
+  let attempts = 0;
+
+  setCheckForUpdateImplForTest(
+    async () => {
+      attempts += 1;
+      throw new Error("network unreachable");
+    },
+    {
+      packaged: true,
+      startupDelayMs: 10,
+      retryDelaysMs: [15, 15],
+      periodicIntervalMs: 60_000,
+    },
+  );
+
+  try {
+    scheduleStartupUpdateCheck();
+    await waitUntil(() => attempts === 3);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(attempts).toBe(3);
+    expect(updateStatus()).toBe("idle");
+
+    // Verify cleanup cancels a pending retry before it fires.
+    resetUpdaterStateForTest();
+    let cancelledAttempts = 0;
+    setCheckForUpdateImplForTest(
+      async () => {
+        cancelledAttempts += 1;
+        throw new Error("temporary failure");
+      },
+      {
+        packaged: true,
+        startupDelayMs: 10,
+        retryDelaysMs: [80, 80],
+        periodicIntervalMs: 60_000,
+      },
+    );
+    scheduleStartupUpdateCheck();
+    await waitUntil(() => cancelledAttempts === 1);
+    cleanupUpdaterTimers();
+    await new Promise((r) => setTimeout(r, 120));
+    expect(cancelledAttempts).toBe(1);
   } finally {
     resetUpdaterStateForTest();
   }

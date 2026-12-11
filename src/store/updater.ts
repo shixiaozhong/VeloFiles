@@ -34,6 +34,7 @@ const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
 const LAST_SEEN_VERSION_KEY = "explorer.updater.lastSeenVersion.v1";
 const PENDING_RELEASE_NOTES_KEY = "explorer.updater.pendingReleaseNotes.v1";
 const STARTUP_CHECK_DELAY_MS = 4000;
+const STARTUP_RETRY_DELAYS_MS: readonly number[] = [30_000, 120_000];
 const PERIODIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours for tray-resident sessions
 
 const _updateStatus = signal<UpdateStatus>("idle");
@@ -47,10 +48,48 @@ const _releaseNotesModal = signal<{ windowId: string; entry: ReleaseNotesEntry }
 
 let _startupCheckScheduled = false;
 let _startupCheckTimer: ReturnType<typeof setTimeout> | null = null;
+let _startupRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let _periodicCheckTimer: ReturnType<typeof setInterval> | null = null;
 let _postUpdateChecked = false;
 let _downloadController: AbortController | null = null;
 let _downloadImpl: typeof downloadUpdate = downloadUpdate;
+let _checkImpl: typeof checkForUpdate = checkForUpdate;
+let _packagedOverrideForTest: boolean | null = null;
+let _startupDelayMs = STARTUP_CHECK_DELAY_MS;
+let _startupRetryDelaysMs: readonly number[] = STARTUP_RETRY_DELAYS_MS;
+let _periodicIntervalMs = PERIODIC_CHECK_INTERVAL_MS;
+
+function clearStartupRetryTimer(): void {
+  if (_startupRetryTimer !== null) {
+    clearTimeout(_startupRetryTimer);
+    _startupRetryTimer = null;
+  }
+}
+
+/** Overrides `checkForUpdate` and startup retry timing for unit tests (reset by `resetUpdaterStateForTest`). */
+export function setCheckForUpdateImplForTest(
+  impl: typeof checkForUpdate | null,
+  options?: {
+    packaged?: boolean | null;
+    startupDelayMs?: number;
+    retryDelaysMs?: readonly number[];
+    periodicIntervalMs?: number;
+  },
+): void {
+  _checkImpl = impl ?? checkForUpdate;
+  if (options?.packaged !== undefined) {
+    _packagedOverrideForTest = options.packaged;
+  }
+  if (options?.startupDelayMs !== undefined) {
+    _startupDelayMs = options.startupDelayMs;
+  }
+  if (options?.retryDelaysMs !== undefined) {
+    _startupRetryDelaysMs = options.retryDelaysMs;
+  }
+  if (options?.periodicIntervalMs !== undefined) {
+    _periodicIntervalMs = options.periodicIntervalMs;
+  }
+}
 
 /** Overrides `downloadUpdate` for in-process unit tests (reset by `resetUpdaterStateForTest`). */
 export function setDownloadUpdateImplForTest(
@@ -97,6 +136,7 @@ export function activeUpdateLocale(): string {
 
 /** True when running inside a packaged desktop bundle configured with `updater` (false in dev/test runs). */
 export function isUpdaterPackaged(): boolean {
+  if (_packagedOverrideForTest !== null) return _packagedOverrideForTest;
   try {
     const info = shellInfo();
     return Boolean(info && info.version);
@@ -202,7 +242,7 @@ export async function refreshAvailableUpdateLocale(): Promise<void> {
   if (_availableUpdateLocale() === targetLocale) return;
 
   try {
-    const refreshed = await checkForUpdate({ locale: targetLocale });
+    const refreshed = await _checkImpl({ locale: targetLocale });
     if (!refreshed || _updateStatus() !== "available") return;
     batch(() => {
       _availableUpdate.set(refreshed);
@@ -288,20 +328,23 @@ export async function checkPostUpdateReleaseNotes(): Promise<void> {
 let _checkInFlight: Promise<AppUpdate | null> | null = null;
 let _timerGen = 0;
 
-/** Silently checks for a newer whole-app version and auto-downloads when enabled. */
-export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
-  if (!isUpdaterPackaged()) return null;
-  if (_checkInFlight) return _checkInFlight;
+async function performSilentUpdateCheck(): Promise<{ update: AppUpdate | null; failed: boolean }> {
+  if (!isUpdaterPackaged()) return { update: null, failed: false };
+  if (_checkInFlight) {
+    return { update: await _checkInFlight, failed: false };
+  }
   const st = _updateStatus();
   if (st === "checking" || st === "downloading" || st === "ready") {
-    return _availableUpdate();
+    return { update: _availableUpdate(), failed: false };
   }
 
+  let failed = false;
   let run: Promise<AppUpdate | null> | null = null;
   run = (async (): Promise<AppUpdate | null> => {
     try {
       const reqLocale = activeUpdateLocale();
-      const found = await checkForUpdate({ locale: reqLocale });
+      const found = await _checkImpl({ locale: reqLocale });
+      clearStartupRetryTimer();
       const cur = _updateStatus();
       if (cur === "downloading" || cur === "ready") {
         return _availableUpdate();
@@ -319,6 +362,7 @@ export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
       }
       return found;
     } catch (err) {
+      failed = true;
       // Quiet background checks never surface error banners.
       logWarn("updater", "Silent update check failed", err);
       return null;
@@ -330,7 +374,14 @@ export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
   })();
 
   _checkInFlight = run;
-  return run;
+  const update = await run;
+  return { update, failed };
+}
+
+/** Silently checks for a newer whole-app version and auto-downloads when enabled. */
+export async function checkUpdatesSilently(): Promise<AppUpdate | null> {
+  const { update } = await performSilentUpdateCheck();
+  return update;
 }
 
 /** Manually checks GitHub Releases (`latest.json`) for a newer whole-app version. */
@@ -365,7 +416,8 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
   run = (async (): Promise<AppUpdate | null> => {
     try {
       const reqLocale = activeUpdateLocale();
-      const found = await checkForUpdate({ locale: reqLocale });
+      const found = await _checkImpl({ locale: reqLocale });
+      clearStartupRetryTimer();
       batch(() => {
         _availableUpdate.set(found);
         _availableUpdateLocale.set(found ? reqLocale : null);
@@ -560,11 +612,29 @@ export function openUpdateDownloadPage(): void {
   OsShell.openExternal(found.url);
 }
 
-/** Schedules always-on quiet startup & periodic (6h) update checks plus post-upgrade changelog check. */
+/** Schedules always-on quiet startup (with bounded failure retries) & periodic (6h) update checks plus post-upgrade changelog check. */
 export function scheduleStartupUpdateCheck(): void {
   if (_startupCheckScheduled) return;
   _startupCheckScheduled = true;
   const gen = ++_timerGen;
+
+  const runStartupAttempt = (retryIndex: number) => {
+    if (gen !== _timerGen || !_startupCheckScheduled) return;
+    const st = _updateStatus();
+    if (st === "available" || st === "downloading" || st === "ready" || st === "up-to-date") {
+      return;
+    }
+    void performSilentUpdateCheck().then(({ failed }) => {
+      if (!failed || gen !== _timerGen || !_startupCheckScheduled) return;
+      const nextDelay = _startupRetryDelaysMs[retryIndex];
+      if (nextDelay === undefined) return;
+      clearStartupRetryTimer();
+      _startupRetryTimer = setTimeout(() => {
+        _startupRetryTimer = null;
+        runStartupAttempt(retryIndex + 1);
+      }, nextDelay);
+    });
+  };
 
   void prefsHydrated.then(() => {
     if (gen !== _timerGen || !_startupCheckScheduled) return;
@@ -573,14 +643,13 @@ export function scheduleStartupUpdateCheck(): void {
 
     _startupCheckTimer = setTimeout(() => {
       _startupCheckTimer = null;
-      if (gen !== _timerGen) return;
-      void checkUpdatesSilently();
-    }, STARTUP_CHECK_DELAY_MS);
+      runStartupAttempt(0);
+    }, _startupDelayMs);
 
     _periodicCheckTimer = setInterval(() => {
       if (gen !== _timerGen) return;
       void checkUpdatesSilently();
-    }, PERIODIC_CHECK_INTERVAL_MS);
+    }, _periodicIntervalMs);
   });
 }
 
@@ -591,6 +660,7 @@ export function cleanupUpdaterTimers(): void {
     clearTimeout(_startupCheckTimer);
     _startupCheckTimer = null;
   }
+  clearStartupRetryTimer();
   if (_periodicCheckTimer !== null) {
     clearInterval(_periodicCheckTimer);
     _periodicCheckTimer = null;
@@ -657,6 +727,11 @@ export function describeTrayUpdateState(
 export function resetUpdaterStateForTest(): void {
   cleanupUpdaterTimers();
   _downloadImpl = downloadUpdate;
+  _checkImpl = checkForUpdate;
+  _packagedOverrideForTest = null;
+  _startupDelayMs = STARTUP_CHECK_DELAY_MS;
+  _startupRetryDelaysMs = STARTUP_RETRY_DELAYS_MS;
+  _periodicIntervalMs = PERIODIC_CHECK_INTERVAL_MS;
   _postUpdateChecked = false;
   batch(() => {
     _updateStatus.set("idle");

@@ -44,6 +44,7 @@ import {
   applyCurrentAppearance,
   bumpGitRefreshSeq,
   cancelInlineRename,
+  cancelUpdateDownload,
   cleanupWindowDragRefs,
   cleanupWindowShelf,
   closeLauncher,
@@ -82,6 +83,7 @@ import {
   TabsStoreProvider,
   unregisterTabsStore,
   unregisterWindowActionUi,
+  updateStatus,
   WindowActionUiProvider,
   windowBackdrop,
   WindowIdProvider,
@@ -318,7 +320,10 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
       defaultPosition={spec.defaultPosition}
       restoreBounds={Boolean(spec.isPrimary)}
       backdrop={windowBackdrop()}
-      closeOnPress={!isSoleWindow() || (!minimizeToTray() && activeTaskCount() === 0)}
+      closeOnPress={
+        !isSoleWindow() ||
+        (!minimizeToTray() && activeTaskCount() === 0 && updateStatus() !== "downloading")
+      }
       onFocusChange={(e) => {
         if (e.focused) {
           setFocusedWindowId(spec.id);
@@ -340,6 +345,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
           return;
         }
         if (activeTaskCount() <= 0) {
+          cancelUpdateDownload();
           Window.get(spec.id)?.close();
           return;
         }
@@ -371,12 +377,14 @@ function Root() {
 
   const requestAppQuit = () => {
     if (activeTaskCount() <= 0) {
+      cancelUpdateDownload();
       Application.quit();
       return;
     }
     showActiveWindow();
     void confirmQuitIfBusy().then((allowQuit) => {
       if (allowQuit) {
+        cancelUpdateDownload();
         Application.quit();
       } else {
         Application.cancelQuitRequest();
