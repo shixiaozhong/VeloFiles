@@ -42,7 +42,7 @@ import {
   type GridIconSize,
   type PaneId,
 } from "../../store";
-import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../../ui";
+import { ContextMenu, Icon, IconButton, Input, MenuItem, MOTION_CLASSES, Text } from "../../ui";
 
 function ColumnResizeHandle(props: {
   col: DetailsColumnKey;
@@ -194,22 +194,63 @@ export const GRID_SIZE_METRICS: Record<GridIconSize, GridSizeMetrics> = {
 };
 
 export type DetailsListRow =
-  | { kind: "group"; id: string; label: string; count: number }
+  | { kind: "group"; id: string; groupId: string; label: string; count: number; collapsed: boolean }
   | { kind: "entry"; id: string; entry: FileEntry };
 
 export type GridListRow =
-  | { kind: "group"; id: string; label: string; count: number }
+  | { kind: "group"; id: string; groupId: string; label: string; count: number; collapsed: boolean }
   | { kind: "items"; id: string; items: FileEntry[] };
 
-export function GroupSectionHeader(props: { label: string; count: number }) {
+export function GroupSectionHeader(props: {
+  groupId: string;
+  label: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+  onCollapseAll?: () => void;
+  onExpandAll?: () => void;
+}) {
   return (
-    <View
-      testID="group-section-header"
-      class="flex-row items-center gap-2 px-2 pb-0.5 pt-2"
-    >
-      <Text class="text-xs font-semibold text-primary">{props.label}</Text>
-      <Text class="text-xs text-muted-foreground tabular-nums">({props.count})</Text>
-      <View class="h-px flex-1 bg-border" />
+    <View testID="group-section-header" class="px-0.5 pt-1.5 pb-0.5">
+      <ContextMenu
+        trigger={
+          <BaseButton
+            testID={`group-section-header-${props.groupId}`}
+            accessibilityLabel={t("fileList.toggleGroupA11y", { label: props.label })}
+            onPress={props.onToggle}
+            class={`w-full flex-row items-center gap-1.5 rounded-(--radius) px-1.5 py-1 hover:bg-muted/60 active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+          >
+            <Icon
+              name={props.collapsed ? "chevron-right" : "chevron-down"}
+              size={13}
+              tone="muted"
+            />
+            <Text class="text-xs font-semibold text-primary">{props.label}</Text>
+            <Text class="text-xs text-muted-foreground tabular-nums">({props.count})</Text>
+            <View class="ms-1 h-px flex-1 bg-border" />
+          </BaseButton>
+        }
+      >
+        <MenuItem
+          label={props.collapsed ? t("fileList.expandGroup") : t("fileList.collapseGroup")}
+          icon={props.collapsed ? "chevron-down" : "chevron-right"}
+          onSelect={props.onToggle}
+        />
+        <If when={props.onCollapseAll}>
+          <MenuItem
+            label={t("fileList.collapseAllGroups")}
+            icon="chevron-right"
+            onSelect={() => props.onCollapseAll?.()}
+          />
+        </If>
+        <If when={props.onExpandAll}>
+          <MenuItem
+            label={t("fileList.expandAllGroups")}
+            icon="chevron-down"
+            onSelect={() => props.onExpandAll?.()}
+          />
+        </If>
+      </ContextMenu>
     </View>
   );
 }

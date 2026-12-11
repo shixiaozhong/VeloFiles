@@ -101,21 +101,84 @@ test("grouped Details and Grid ReadonlyListSource resolve group headers and entr
   // 2 group headers + 12 entries = 14 rows
   expect(detailsSrc.length).toBe(14);
   expect(detailsSrc.groupCount).toBe(2);
-  expect(detailsSrc.at(0)).toEqual({ kind: "group", id: "group:g1", label: "Group A", count: 5 });
+  expect(detailsSrc.at(0)).toEqual({
+    kind: "group",
+    id: "group:g1",
+    groupId: "g1",
+    label: "Group A",
+    count: 5,
+    collapsed: false,
+  });
   expect(detailsSrc.at(1).id).toBe("C:\\HugeDir\\file_00000.txt");
-  expect(detailsSrc.at(6)).toEqual({ kind: "group", id: "group:g2", label: "Group B", count: 7 });
+  expect(detailsSrc.at(6)).toEqual({
+    kind: "group",
+    id: "group:g2",
+    groupId: "g2",
+    label: "Group B",
+    count: 7,
+    collapsed: false,
+  });
   expect(detailsSrc.at(7).id).toBe("C:\\HugeDir\\file_00005.txt");
   expect(detailsSrc.findEntryIndex("C:\\HugeDir\\file_00005.txt")).toBe(7);
+
+  // Collapsing Group A keeps its header (with count=5) and hides its 5 item rows
+  const collapsedDetails = createDetailsListSource(entries, groups, new Set(["g1"]));
+  expect(collapsedDetails.length).toBe(9);
+  expect(collapsedDetails.at(0)).toEqual({
+    kind: "group",
+    id: "group:g1",
+    groupId: "g1",
+    label: "Group A",
+    count: 5,
+    collapsed: true,
+  });
+  expect(collapsedDetails.at(1)).toEqual({
+    kind: "group",
+    id: "group:g2",
+    groupId: "g2",
+    label: "Group B",
+    count: 7,
+    collapsed: false,
+  });
+  expect(collapsedDetails.findEntryIndex("C:\\HugeDir\\file_00000.txt")).toBe(-1);
+  expect(collapsedDetails.findEntryIndex("C:\\HugeDir\\file_00005.txt")).toBe(2);
 
   const gridSrc = createGridListSource(entries, groups, 3, "md");
   // Group A: 1 header + ceil(5/3)=2 rows = 3; Group B: 1 header + ceil(7/3)=3 rows = 4 -> total 7
   expect(gridSrc.length).toBe(7);
-  expect(gridSrc.at(0)).toEqual({ kind: "group", id: "group:g1", label: "Group A", count: 5 });
+  expect(gridSrc.at(0)).toEqual({
+    kind: "group",
+    id: "group:g1",
+    groupId: "g1",
+    label: "Group A",
+    count: 5,
+    collapsed: false,
+  });
   const g1Row2 = gridSrc.at(2);
   expect(g1Row2.kind).toBe("items");
   if (g1Row2.kind === "items") {
     expect(g1Row2.items.map((e) => e.name)).toEqual(["file_00003.txt", "file_00004.txt"]);
   }
-  expect(gridSrc.at(3)).toEqual({ kind: "group", id: "group:g2", label: "Group B", count: 7 });
+  expect(gridSrc.at(3)).toEqual({
+    kind: "group",
+    id: "group:g2",
+    groupId: "g2",
+    label: "Group B",
+    count: 7,
+    collapsed: false,
+  });
   expect(gridSrc.findEntryRowIndex("C:\\HugeDir\\file_00011.txt")).toBe(6);
+
+  const collapsedGrid = createGridListSource(entries, groups, 3, "md", new Set(["g1"]));
+  expect(collapsedGrid.length).toBe(5);
+  expect(collapsedGrid.at(0)).toEqual({
+    kind: "group",
+    id: "group:g1",
+    groupId: "g1",
+    label: "Group A",
+    count: 5,
+    collapsed: true,
+  });
+  expect(collapsedGrid.findEntryRowIndex("C:\\HugeDir\\file_00000.txt")).toBe(-1);
+  expect(collapsedGrid.findEntryRowIndex("C:\\HugeDir\\file_00011.txt")).toBe(4);
 });

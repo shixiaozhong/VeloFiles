@@ -34,6 +34,7 @@ export function createArrayListSource<T>(items: readonly T[]): ReadonlyListSourc
 export function createDetailsListSource(
   entries: readonly FileEntry[],
   groups: readonly EntryGroup[] | null,
+  collapsedGroupIds?: ReadonlySet<string> | null,
 ): IndexedDetailsListSource {
   if (!groups) {
     return {
@@ -56,7 +57,8 @@ export function createDetailsListSource(
   let totalRows = 0;
   for (let g = 0; g < groups.length; g++) {
     groupStarts[g] = totalRows;
-    totalRows += 1 + groups[g].items.length;
+    const isCollapsed = Boolean(collapsedGroupIds?.has(groups[g].id));
+    totalRows += 1 + (isCollapsed ? 0 : groups[g].items.length);
   }
 
   return {
@@ -74,13 +76,22 @@ export function createDetailsListSource(
       const grp = groups[lo];
       const offset = index - groupStarts[lo];
       if (offset === 0) {
-        return { kind: "group", id: `group:${grp.id}`, label: grp.label, count: grp.items.length };
+        const collapsed = Boolean(collapsedGroupIds?.has(grp.id));
+        return {
+          kind: "group",
+          id: `group:${grp.id}`,
+          groupId: grp.id,
+          label: grp.label,
+          count: grp.items.length,
+          collapsed,
+        };
       }
       const entry = grp.items[offset - 1];
       return { kind: "entry", id: entry.path, entry };
     },
     findEntryIndex(targetPath: string): number {
       for (let g = 0; g < groups.length; g++) {
+        if (collapsedGroupIds?.has(groups[g].id)) continue;
         const items = groups[g].items;
         const base = groupStarts[g] + 1;
         for (let i = 0; i < items.length; i++) {
@@ -119,6 +130,7 @@ export function createGridListSource(
   groups: readonly EntryGroup[] | null,
   rawCols: number,
   sizeKey: string,
+  collapsedGroupIds?: ReadonlySet<string> | null,
 ): IndexedGridListSource {
   const cols = Math.max(1, rawCols);
 
@@ -145,7 +157,9 @@ export function createGridListSource(
   let totalRows = 0;
   for (let g = 0; g < groups.length; g++) {
     groupStarts[g] = totalRows;
-    const itemRows = groups[g].items.length === 0 ? 0 : Math.ceil(groups[g].items.length / cols);
+    const isCollapsed = Boolean(collapsedGroupIds?.has(groups[g].id));
+    const itemRows =
+      isCollapsed || groups[g].items.length === 0 ? 0 : Math.ceil(groups[g].items.length / cols);
     totalRows += 1 + itemRows;
   }
 
@@ -163,12 +177,21 @@ export function createGridListSource(
       const grp = groups[lo];
       const offset = index - groupStarts[lo];
       if (offset === 0) {
-        return { kind: "group", id: `group:${grp.id}`, label: grp.label, count: grp.items.length };
+        const collapsed = Boolean(collapsedGroupIds?.has(grp.id));
+        return {
+          kind: "group",
+          id: `group:${grp.id}`,
+          groupId: grp.id,
+          label: grp.label,
+          count: grp.items.length,
+          collapsed,
+        };
       }
       return makeGridItemsRow(grp.items, (offset - 1) * cols, cols, grp.id, sizeKey);
     },
     findEntryRowIndex(targetPath: string): number {
       for (let g = 0; g < groups.length; g++) {
+        if (collapsedGroupIds?.has(groups[g].id)) continue;
         const items = groups[g].items;
         const base = groupStarts[g] + 1;
         for (let i = 0; i < items.length; i++) {

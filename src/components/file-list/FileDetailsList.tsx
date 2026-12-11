@@ -64,6 +64,9 @@ export function FileDetailsList(props: {
   onListRef: (ref: ListRef | undefined) => void;
   onViewportWidth: (w: number) => void;
   onScrollMetrics: (scrollTop: number, viewportHeight: number) => void;
+  onToggleGroup: (groupId: string) => void;
+  onCollapseAllGroups: () => void;
+  onExpandAllGroups: () => void;
 }) {
   const pane = () => props.pane;
   const state = () => paneState(pane());
@@ -458,7 +461,15 @@ export function FileDetailsList(props: {
                   if (h > 0) measuredRowHeights.set(grp().id, h);
                 }}
               >
-                <GroupSectionHeader label={grp().label} count={grp().count} />
+                <GroupSectionHeader
+                  groupId={grp().groupId}
+                  label={grp().label}
+                  count={grp().count}
+                  collapsed={grp().collapsed}
+                  onToggle={() => props.onToggleGroup(grp().groupId)}
+                  onCollapseAll={props.onCollapseAllGroups}
+                  onExpandAll={props.onExpandAllGroups}
+                />
               </View>
             )}
           </If>

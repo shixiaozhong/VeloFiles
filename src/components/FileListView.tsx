@@ -49,6 +49,8 @@ import {
   paneListingError,
   paneListingLoading,
   paneListingPath,
+  paneSortDir,
+  paneSortKey,
   paneState,
   paneViewMode,
   paneVisibleEntries,
@@ -110,27 +112,98 @@ export function FileListView(props: { pane?: PaneId }) {
     }
   });
 
+  const normalizeDirKey = (p: string) =>
+    p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+
+  const collapsedGroups = signal<Record<string, boolean>>({});
+  const groupCollapsePrefix = () =>
+    `${normalizeDirKey(state().path)}::${paneGroupBy(pane())}::`;
+
   const entryGroups = computed<EntryGroup[]>(() => {
     const group = paneGroupBy(pane());
     if (group === "none") return [];
     const list = entries();
+    const sKey = paneSortKey(pane());
+    const sDir = paneSortDir(pane());
+    const gDir = group === sKey ? sDir : undefined;
     if (group === "size") {
       void folderSizesVersion();
-      return groupEntries(list, group, (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null);
+      return groupEntries(
+        list,
+        group,
+        (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null,
+        undefined,
+        gDir,
+      );
     }
-    return groupEntries(list, group);
+    return groupEntries(list, group, undefined, undefined, gDir);
   });
+
+  const collapsedGroupIds = computed<ReadonlySet<string> | null>(() => {
+    if (state().searchQuery.trim().length > 0) return null;
+    const map = collapsedGroups();
+    const prefix = groupCollapsePrefix();
+    let set: Set<string> | null = null;
+    for (const [k, v] of Object.entries(map)) {
+      if (v && k.startsWith(prefix)) {
+        if (!set) set = new Set();
+        set.add(k.slice(prefix.length));
+      }
+    }
+    return set;
+  });
+
+  const toggleGroupCollapsed = (groupId: string) => {
+    const key = `${groupCollapsePrefix()}${groupId}`;
+    const prev = collapsedGroups();
+    const next = { ...prev };
+    if (next[key]) delete next[key];
+    else next[key] = true;
+    collapsedGroups.set(next);
+  };
+
+  const collapseAllGroups = () => {
+    const groups = entryGroups();
+    if (groups.length === 0) return;
+    const prefix = groupCollapsePrefix();
+    const next = { ...collapsedGroups() };
+    for (const grp of groups) {
+      next[`${prefix}${grp.id}`] = true;
+    }
+    collapsedGroups.set(next);
+  };
+
+  const expandAllGroups = () => {
+    const prefix = groupCollapsePrefix();
+    const prev = collapsedGroups();
+    let changed = false;
+    const next: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(prev)) {
+      if (k.startsWith(prefix)) {
+        changed = true;
+      } else if (v) {
+        next[k] = true;
+      }
+    }
+    if (changed) collapsedGroups.set(next);
+  };
 
   const detailsRows = computed<IndexedDetailsListSource>(() => {
     const groups =
       paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
-    return createDetailsListSource(entries(), groups);
+    return createDetailsListSource(entries(), groups, collapsedGroupIds());
   });
 
   const gridRows = computed<IndexedGridListSource>(() => {
     const groups =
       paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
-    return createGridListSource(entries(), groups, paneGridColumnCount(pane()), paneGridSize(pane()));
+    return createGridListSource(
+      entries(),
+      groups,
+      paneGridColumnCount(pane()),
+      paneGridSize(pane()),
+      collapsedGroupIds(),
+    );
   });
 
   const externalDropActive = signal(false);
@@ -187,8 +260,6 @@ export function FileListView(props: { pane?: PaneId }) {
   let scrollTimer: ReturnType<typeof setTimeout> | undefined;
   let slowSwitchTimer: ReturnType<typeof setTimeout> | undefined;
   const slowSwitchingDir = signal(false);
-
-  const normalizeDirKey = (p: string) => p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 
   effect(() => {
     const targetPath = state().path;
@@ -317,6 +388,20 @@ export function FileListView(props: { pane?: PaneId }) {
     if (seq === 0 || !isActive()) return;
     const focusPath = state().selectionFocus;
     if (!focusPath) return;
+
+    const collapsed = collapsedGroupIds();
+    if (collapsed && collapsed.size > 0 && paneGroupBy(pane()) !== "none" && !paneIsGlobalSearch(pane())) {
+      const targetGrp = entryGroups().find(
+        (grp) =>
+          collapsed.has(grp.id) &&
+          grp.items.some((item) => pathsEqual(item.path, focusPath)),
+      );
+      if (targetGrp) {
+        const next = { ...collapsedGroups() };
+        delete next[`${groupCollapsePrefix()}${targetGrp.id}`];
+        collapsedGroups.set(next);
+      }
+    }
 
     const mode = paneViewMode(pane());
     const isDetails = mode !== "grid";
@@ -572,6 +657,9 @@ export function FileListView(props: { pane?: PaneId }) {
                           gridScrollTop = top;
                           if (h > 0) gridViewportH = h;
                         }}
+                        onToggleGroup={toggleGroupCollapsed}
+                        onCollapseAllGroups={collapseAllGroups}
+                        onExpandAllGroups={expandAllGroups}
                       />
                     }
                   >
@@ -598,6 +686,9 @@ export function FileListView(props: { pane?: PaneId }) {
                         detailsScrollTop = top;
                         if (h > 0) detailsViewportH = h;
                       }}
+                      onToggleGroup={toggleGroupCollapsed}
+                      onCollapseAllGroups={collapseAllGroups}
+                      onExpandAllGroups={expandAllGroups}
                     />
                   </If>
                   }

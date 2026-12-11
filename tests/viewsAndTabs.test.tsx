@@ -291,6 +291,25 @@ test("supports CommandBar View menu (icon sizes, compact view, show extensions) 
     expect(app.texts()).toContain("PNG File");
     expect(app.texts()).toContain("TXT File");
 
+    // 4b. Clicking a group header collapses its rows while keeping the header & count; clicking again expands it
+    await app.press("label:Toggle TXT File group");
+    await app.waitFor("label:alpha.txt", { state: "gone" });
+    expect(app.shows("label:photo.png")).toBe(true);
+    await app.press("label:Toggle TXT File group");
+    await app.waitFor("label:alpha.txt");
+
+    // 4c. Right-clicking a group header offers Collapse all groups / Expand all groups
+    await app.rightClick("label:Toggle Folder group");
+    await app.waitFor("label:Collapse all groups");
+    await app.press("label:Collapse all groups");
+    await app.waitFor("label:alpha.txt", { state: "gone" });
+    await app.waitFor("label:photo.png", { state: "gone" });
+    await app.rightClick("label:Toggle Folder group");
+    await app.waitFor("label:Expand all groups");
+    await app.press("label:Expand all groups");
+    await app.waitFor("label:alpha.txt");
+    await app.waitFor("label:photo.png");
+
     // 5. Group by is remembered per folder: dirB has no group headers, returning to dirA restores them
     await enterFolder(app, dirB);
     await app.waitFor("label:readme.txt");
@@ -908,7 +927,7 @@ test("marquee drag-selection selects multiple items in Details and Grid views an
   const e2 = mkEntry("b.txt");
   const e3 = mkEntry("c.txt");
   const detailsRows = [
-    { kind: "group" as const, id: "group:g1", label: "Text", count: 3 },
+    { kind: "group" as const, id: "group:g1", groupId: "g1", label: "Text", count: 3, collapsed: false },
     { kind: "entry" as const, id: e1.path, entry: e1 },
     { kind: "entry" as const, id: e2.path, entry: e2 },
     { kind: "entry" as const, id: e3.path, entry: e3 },
