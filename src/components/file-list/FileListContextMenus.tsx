@@ -36,6 +36,7 @@ import {
   openDiskTree,
   openEntry,
   openExplorerWindow,
+  openExtractDialog,
   openFileLocation,
   openFolderProperties,
   openNewFileDialog,
@@ -343,6 +344,11 @@ export function EntryContextMenuItems(props: {
           label={t("fileList.extractHere")}
           icon="folder"
           onSelect={() => void extractArchiveEntry(props.entry(), false, props.pane)}
+        />
+        <MenuItem
+          label={t("fileList.extractToCustom")}
+          icon="folder-input"
+          onSelect={() => openExtractDialog(props.entry(), props.pane)}
         />
       </If>
       <MenuItem

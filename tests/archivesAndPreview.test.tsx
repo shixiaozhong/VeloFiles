@@ -204,19 +204,29 @@ test("compresses and extracts archives asynchronously and supports progress bann
     await app.waitFor("label:bundle");
     await app.waitFor("label:corpus");
 
-    // 1. Async compress to ZIP via context menu and extract into folder
+    // 1. Async compress to ZIP via context menu -> auto-selects bundle.zip and shows CommandBar Extract all
+    expect(app.shows("id:commandbar-extract-all-btn")).toBe(false);
     await app.rightClick("label:bundle");
     await app.press("label:Compress to ZIP");
     await app.waitFor("label:bundle.zip");
     await app.waitUntil(() => app.texts().some((t) => t.includes("Created “bundle.zip”")));
 
     FileSystem.deleteEntries([bundle]);
-    await app.rightClick("label:bundle.zip");
-    await app.press("label:Extract to “bundle\\”");
+    await app.waitFor("id:commandbar-extract-all-btn");
+    await app.press("id:commandbar-extract-all-btn");
+    await app.waitFor("Extract Compressed Folder");
+    await app.waitFor("id:dialog-extract-dest-input");
+    await app.waitFor("id:dialog-extract-browse-btn");
+    await app.waitFor("id:dialog-extract-show-switch");
+    // Uncheck "Show extracted files when complete" to stay in root and verify custom path extraction
+    await app.press("id:dialog-extract-show-switch");
+    await app.press("id:dialog-submit");
     await app.waitUntil(() => app.texts().some((t) => t.includes("Extracted to “bundle”")));
     expect((await FileSystem.listDir(bundle + "\\bundle", true)).entries.map((e) => e.name)).toContain(
       "App.tsx",
     );
+    await app.press("label:corpus");
+    await app.waitFor("id:commandbar-extract-all-btn", { state: "gone" });
 
     // 2. Async compress large Rust corpus as 7z, verify live progress banner & cancel cleanup
     await app.rightClick("label:corpus");

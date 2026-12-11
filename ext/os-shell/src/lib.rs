@@ -289,6 +289,22 @@ impl OsShell {
         open::show_system_properties(&path)
     }
 
+    /// Opens the native OS folder picker dialog rooted at `initial_dir` (falling back to the
+    /// nearest existing ancestor directory) and returns the selected folder path, or `null` when
+    /// cancelled.
+    pub async fn pick_folder(initial_dir: String, title: String) -> Result<Option<String>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || open::pick_folder(&initial_dir, &title))
+                .await
+                .map_err(|e| format!("Folder picker worker failed: {e}"))?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            open::pick_folder(&initial_dir, &title)
+        }
+    }
+
     /// Asynchronously queries third-party Windows Shell context menu extensions (`IContextMenu` + Win11 `IExplorerCommand`)
     /// on a blocking worker + dedicated STA thread so the UI thread never stalls.
     pub async fn query_shell_menu(

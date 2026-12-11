@@ -40,6 +40,7 @@ export type ExplorerDialog =
   | { kind: "newFile" }
   | { kind: "batchRename"; entries: FileEntry[] }
   | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId }
+  | { kind: "extract"; entry: FileEntry; defaultDestDir: string; pane: PaneId }
   | { kind: "archivePassword"; archivePath: string; archiveName: string; invalidAttempt: boolean };
 
 export interface InlineRenameState {

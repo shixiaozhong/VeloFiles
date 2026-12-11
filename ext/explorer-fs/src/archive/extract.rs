@@ -271,6 +271,9 @@ pub fn inspect_extract_conflicts(
     password: Option<&str>,
 ) -> Result<Vec<ExtractConflictItem>, String> {
     let (src, dest) = validate_extract_target(archive_path, dest_dir, false)?;
+    if !dest.exists() {
+        return Ok(Vec::new());
+    }
     let archive_modified_ms = fs::metadata(&src)
         .and_then(|m| m.modified())
         .ok()
@@ -379,7 +382,13 @@ fn validate_extract_target(
         return Err("Unsupported archive format.".to_owned());
     }
     let base_dest = Path::new(dest_dir);
-    if !base_dest.is_dir() {
+    if dest_dir.trim().is_empty() {
+        return Err("Destination folder cannot be empty.".to_owned());
+    }
+    if base_dest.exists() && !base_dest.is_dir() {
+        return Err(format!("Destination “{dest_dir}” is not a directory."));
+    }
+    if into_subfolder && !base_dest.is_dir() {
         return Err(format!("Destination “{dest_dir}” is not a directory."));
     }
 
@@ -1366,7 +1375,8 @@ fn run_extract_job(
     resolver: ExtractConflictResolver,
     password: Option<String>,
 ) {
-    if into_subfolder && let Err(e) = fs::create_dir_all(&target_dir) {
+    let created_target_dir = !target_dir.exists();
+    if (into_subfolder || created_target_dir) && let Err(e) = fs::create_dir_all(&target_dir) {
         if let Ok(mut guard) = job.state.lock() {
             guard.error = Some(format!("Could not create extraction folder: {e}"));
             guard.state = TransferJobState::Error;
@@ -1387,7 +1397,7 @@ fn run_extract_job(
             }
         }
         Err(ArchiveStop::Cancelled) => {
-            if into_subfolder {
+            if into_subfolder || created_target_dir {
                 let _ = fs::remove_dir_all(&target_dir);
             }
             if let Ok(mut guard) = job.state.lock() {

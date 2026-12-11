@@ -2,6 +2,7 @@ import { View } from "nsh";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { archiveExtractFolderName } from "../archivePath";
 import { localizedTagLabel, t } from "../i18n";
 import {
   addSelectedToShelf,
@@ -16,7 +17,6 @@ import {
   cutSelected,
   detailsOpen,
   diskTreeEnabled,
-  extractCurrentArchiveAll,
   extractSelectedArchiveItems,
   fileTagsEnabled,
   gridSize,
@@ -30,6 +30,8 @@ import {
   isTagView,
   navigate,
   openDiskTree,
+  openExtractCurrentArchiveDialog,
+  openExtractDialog,
   openNewFileDialog,
   openNewFolderDialog,
   openRenameDialog,
@@ -37,6 +39,7 @@ import {
   pasteHere,
   redoLabel,
   redoLastAction,
+  selectedEntries,
   selectedPaths,
   setGridSize,
   setGroupBy,
@@ -75,6 +78,13 @@ export function CommandBar() {
   const hasClipboard = () =>
     hasPasteableFiles() && !isTagView(currentPath()) && !isLinuxView(currentPath()) && !inArchive();
   const inTagView = () => isTagView(currentPath()) || isLinuxView(currentPath());
+  const selectedExtractableArchive = () => {
+    if (inArchive()) return null;
+    const entries = selectedEntries();
+    if (entries.length !== 1) return null;
+    const entry = entries[0];
+    return !entry.isDir && FileSystem.isSupportedArchive(entry.path) ? entry : null;
+  };
 
   return (
     <Toolbar
@@ -256,7 +266,7 @@ export function CommandBar() {
               variant="outline"
               size="xs"
               testID="archive-extract-all-btn"
-              onPress={() => void extractCurrentArchiveAll()}
+              onPress={() => openExtractCurrentArchiveDialog()}
             />
             <If when={(() => { const info = archiveInfo(); return Boolean(info && is3mfPath(info.archivePath)); })()}>
               <Button
@@ -430,6 +440,26 @@ export function CommandBar() {
             />
           </MenuSub>
         </Menu>
+
+        <If when={selectedExtractableArchive()}>
+          {(archive) => (
+            <>
+              <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+              <Button
+                label={t("commandBar.extractAll")}
+                icon="folder-input"
+                iconTone="primary"
+                variant="ghost"
+                size="xs"
+                testID="commandbar-extract-all-btn"
+                tooltip={t("fileList.extractToFolder", {
+                  name: archiveExtractFolderName(archive().name),
+                })}
+                onPress={() => openExtractDialog(archive())}
+              />
+            </>
+          )}
+        </If>
       </View>
 
       <View class="flex-row items-center gap-1.5">

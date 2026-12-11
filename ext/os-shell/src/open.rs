@@ -398,3 +398,127 @@ pub fn show_system_properties(path: &str) -> Result<(), String> {
         reveal_in_file_explorer(path)
     }
 }
+
+/// Walks `initial_dir` upward until an existing directory is found (or returns `None`).
+pub(crate) fn resolve_existing_initial_dir(initial_dir: &str) -> Option<std::path::PathBuf> {
+    let trimmed = initial_dir.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut cur = Path::new(trimmed);
+    loop {
+        if cur.is_dir() {
+            return Some(cur.to_path_buf());
+        }
+        match cur.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() && parent != cur => cur = parent,
+            _ => return None,
+        }
+    }
+}
+
+/// Opens the native OS folder picker dialog rooted at `initial_dir` (or its nearest existing
+/// ancestor) and returns the selected directory path, or `Ok(None)` if the user cancelled.
+pub fn pick_folder(initial_dir: &str, title: &str) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let start_dir = resolve_existing_initial_dir(initial_dir);
+        let title_owned = title.trim().to_owned();
+        let handle = std::thread::Builder::new()
+            .name("os-shell-pick-folder".to_owned())
+            .spawn(move || -> Result<Option<String>, String> {
+                use windows::Win32::Foundation::ERROR_CANCELLED;
+                use windows::Win32::System::Com::{
+                    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+                    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                };
+                use windows::Win32::UI::Shell::{
+                    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+                    FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+                    SIGDN_FILESYSPATH,
+                };
+                use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+                use windows::core::{HRESULT, PCWSTR};
+
+                struct ComGuard(bool);
+                impl Drop for ComGuard {
+                    fn drop(&mut self) {
+                        if self.0 {
+                            unsafe { CoUninitialize() };
+                        }
+                    }
+                }
+
+                let hr = unsafe {
+                    CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+                };
+                let _guard = ComGuard(hr.is_ok());
+
+                unsafe {
+                    let dialog: IFileOpenDialog =
+                        CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                            .map_err(|e| format!("Could not open folder picker: {e}"))?;
+                    let opts = dialog
+                        .GetOptions()
+                        .map_err(|e| format!("Could not read folder picker options: {e}"))?;
+                    dialog
+                        .SetOptions(
+                            opts | FOS_PICKFOLDERS
+                                | FOS_FORCEFILESYSTEM
+                                | FOS_PATHMUSTEXIST
+                                | FOS_NOCHANGEDIR,
+                        )
+                        .map_err(|e| format!("Could not configure folder picker: {e}"))?;
+
+                    if !title_owned.is_empty() {
+                        let w_title = wide(&title_owned);
+                        let _ = dialog.SetTitle(PCWSTR(w_title.as_ptr()));
+                    }
+
+                    if let Some(dir) = start_dir {
+                        let norm = dir.to_string_lossy().replace('/', "\\");
+                        let w_dir = wide(&norm);
+                        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                            PCWSTR(w_dir.as_ptr()),
+                            None,
+                        ) {
+                            let _ = dialog.SetFolder(&item);
+                        }
+                    }
+
+                    let owner = GetForegroundWindow();
+                    match dialog.Show(owner) {
+                        Ok(()) => {
+                            let result = dialog
+                                .GetResult()
+                                .map_err(|e| format!("Could not read selected folder: {e}"))?;
+                            let pwstr = result
+                                .GetDisplayName(SIGDN_FILESYSPATH)
+                                .map_err(|e| format!("Could not resolve selected path: {e}"))?;
+                            let path_str = pwstr
+                                .to_string()
+                                .map_err(|e| format!("Invalid Unicode folder path: {e}"))?;
+                            CoTaskMemFree(Some(pwstr.0 as *const _));
+                            if path_str.is_empty() {
+                                Ok(None)
+                            } else {
+                                Ok(Some(path_str))
+                            }
+                        }
+                        Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
+                        Err(e) => Err(format!("Folder picker failed: {e}")),
+                    }
+                }
+            })
+            .map_err(|e| format!("Could not spawn folder picker thread: {e}"))?;
+
+        handle
+            .join()
+            .map_err(|_| "Folder picker thread panicked.".to_owned())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (initial_dir, title);
+        Ok(None)
+    }
+}

@@ -10,6 +10,7 @@ import {
 import { FilePreview } from "file-preview";
 import { OsShell } from "os-shell";
 import {
+  archiveStemName,
   archiveViewPath,
   isBrowsableArchivePath,
   parseArchiveViewPath,
@@ -57,6 +58,40 @@ export function openCompressDialog(overridePaths?: string[], pane?: PaneId) {
       ? folderTitleFromPath(targets[0]).replace(/\.[^.]+$/, "") || "Archive"
       : "Archive";
   setDialogState({ kind: "compress", paths: targets, defaultName, pane: p });
+}
+
+export function openExtractDialog(entry: FileEntry, pane?: PaneId) {
+  const tabsStore = currentTabsStore();
+  const p = pane ?? tabsStore.activePane();
+  const panePath = tabsStore.paneState(p).path;
+  const fallbackParent = FileSystem.parentDir(entry.path) ?? "";
+  const baseDir = isNonDirectoryPath(panePath) ? fallbackParent : panePath || fallbackParent;
+  const stem = archiveStemName(entry.name);
+  const sep = baseDir.endsWith("\\") || baseDir.endsWith("/") ? "" : "\\";
+  const defaultDestDir = baseDir ? `${baseDir}${sep}${stem}` : stem;
+  setDialogState({ kind: "extract", entry, defaultDestDir, pane: p });
+}
+
+export function openExtractCurrentArchiveDialog(pane?: PaneId) {
+  const tabsStore = currentTabsStore();
+  const p = pane ?? tabsStore.activePane();
+  const cur = tabsStore.currentPath();
+  const parsed = parseArchiveViewPath(cur) ?? parseArchiveViewPath(tabsStore.paneState(p).path);
+  if (!parsed) return;
+  const name = folderTitleFromPath(parsed.archivePath);
+  openExtractDialog(
+    {
+      name,
+      path: parsed.archivePath,
+      isDir: false,
+      isHidden: false,
+      size: 0,
+      modifiedMs: 0,
+      extension: name.split(".").pop()?.toLowerCase() ?? "",
+      kind: "archive",
+    },
+    p,
+  );
 }
 
 /** Prompts for an archive password and caches it so virtual archive views & previews refresh automatically. */
@@ -234,6 +269,7 @@ export async function extractArchiveEntry(
   intoSubfolder: boolean,
   pane?: PaneId,
   overrideDestDir?: string,
+  options?: { showWhenComplete?: boolean },
 ) {
   const origin = captureActionOrigin();
   const p = pane ?? origin.tabs.activePane();
@@ -437,16 +473,20 @@ export async function extractArchiveEntry(
     return;
   }
 
-  const outDir = finalSnap.outputPath;
+  const outDir = finalSnap.outputPath || destDir;
   invalidateFolderSizesForDir(destDir);
+  const parentOfOut = FileSystem.parentDir(outDir);
+  if (parentOfOut) invalidateFolderSizesForDir(parentOfOut);
   batch(() => {
     bumpRefreshTickAllWindows();
-    if (intoSubfolder && outDir) {
+    if (options?.showWhenComplete && outDir) {
+      origin.tabs.navigate(outDir, p);
+    } else if (intoSubfolder && outDir) {
       origin.tabs.selectOnly(outDir, p);
     }
   });
   showNotice(
-    intoSubfolder && outDir
+    (intoSubfolder || Boolean(overrideDestDir)) && outDir
       ? t("actions.extractedTo", { folder: folderTitleFromPath(outDir) })
       : t("actions.extractedHere", { name: entry.name }),
     false,

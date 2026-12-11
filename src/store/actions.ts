@@ -135,5 +135,7 @@ export {
   openArchiveInExplorer,
   openArchiveInnerEntry,
   openCompressDialog,
+  openExtractCurrentArchiveDialog,
+  openExtractDialog,
   unlockArchiveAndRefresh,
 } from "./actionsArchive";
