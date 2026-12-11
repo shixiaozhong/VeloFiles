@@ -206,6 +206,25 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.4.1": {
+    date: "2026-12-11",
+    en: `### Added
+- **CommandBar "Extract All" & Custom Destination Dialog**: Selecting any supported archive reveals a contextual **Extract all** button in the CommandBar (and **Extract to…** in the context menu) opening a Windows-style **Extract Compressed Folder** dialog with native folder picker (\`Browse…\`), auto-creation of new folders, and **Show extracted files when complete**.
+- **Collapsible Group Headers in Details & Grid Views**: Group headers now include expand/collapse chevrons, click-to-toggle, right-click **Collapse/Expand all groups**, per-folder session memory, and automatic expansion on search or file reveal.
+- **Windows Explorer-Style Downloads Defaults**: Uncustomized **Downloads** folders default to **Group by Date modified** and **Sort by Date modified (descending)** while honoring manual overrides.
+
+### Changed
+- **Explorer-Aligned Sort & Group Ordering**: Folders precede files when sorting ascending and follow files when descending, group bucket order flips cleanly with sort direction, and first-clicking **Date modified** or **Size** columns defaults to descending.
+- **Reliable Automated Release Pipeline**: Adopted cached \`native-shell/setup-nsh@v1\` pinned to NSH \`0.9.0\` and fixed PowerShell delta-archive argument binding in release packaging.`,
+    zh: `### Added
+- **工具栏「全部解压」与自定义解压目录弹窗**：单选压缩包后工具栏自动显示「全部解压」（右键菜单新增「解压到…」），支持原生文件夹选择器（浏览…）、自动创建新目标目录及「完成时显示提取的文件」。
+- **详细信息与网格视图分组折叠/展开**：分组标题栏新增折叠箭头与右键「折叠/展开所有分组」，支持会话内按目录记忆，搜索筛选与文件定位时自动展开。
+- **「下载」目录默认布局对齐系统**：未自定义的「下载」目录默认按「修改日期」分组并降序排序（最新在前），同时支持手动覆盖。
+
+### Changed
+- **升降序与分组顺序对齐系统文件管理器**：升序文件夹在前、降序最新文件在前且文件夹在底，切换升降序同步反转分组顺序，首次点击「修改日期」或「大小」列头默认降序。
+- **发版与 CI 流水线加固**：CI/发版接入固定 \`0.9.0\` 的 \`native-shell/setup-nsh@v1\` 缓存并修复差分补丁打包脚本参数绑定问题。`,
+  },
   "0.4.0": {
     date: "2026-12-11",
     en: `### Added

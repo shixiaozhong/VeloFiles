@@ -5,6 +5,17 @@ All notable changes to **VeloFiles** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-11
+
+### Added
+- **CommandBar "Extract All" & Custom Destination Dialog**: Selecting any supported archive (`.zip`, `.7z`, `.rar`, `.tar.*`, `.gz`, `.3mf`) shows a contextual **Extract all** button in the CommandBar (alongside **Extract to…** in the context menu) that opens a Windows-style **Extract Compressed Folder** dialog with pre-filled destination path, native Windows folder picker (`Browse…`), automatic creation of new destination directories, and a **Show extracted files when complete** toggle.
+- **Collapsible Group Headers in Details & Grid Views**: Added Windows File Explorer-style expand/collapse chevrons to group headers with click-to-toggle, right-click actions (**Collapse/Expand group**, **Collapse all groups**, **Expand all groups**), per-folder session memory, temporary auto-expand during search filtering, and auto-expand when revealing a file inside a collapsed group.
+- **Windows Explorer-Style Downloads Defaults**: Uncustomized **Downloads** folders now default to **Group by Date modified** and **Sort by Date modified (descending)** while preserving any manual layout overrides.
+
+### Changed
+- **Explorer-Aligned Sort & Group Bucket Ordering**: Aligned folder/file positioning with Windows File Explorer (`IShellFolder::CompareIDs`, folders first when ascending and last when descending), reversed group bucket order when toggling ascending/descending direction, and defaulted first-click sorting on **Date modified** and **Size** columns to descending.
+- **Reliable Automated Release Pipeline**: Adopted cached `native-shell/setup-nsh@v1` pinned to NSH `0.9.0` and fixed PowerShell `-PreviousArchives` argument binding in `scripts/package-windows.ps1` for delta patch packaging.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added
