@@ -37,10 +37,10 @@ jobs:
             ext/os-shell
             ext/quick-search
 
-      - name: Install NSH CLI
-        run: |
-          irm https://nsh.dev/install.ps1 | iex
-          Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\nsh\bin"
+      - name: Setup NSH CLI
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: 0.9.0
 
       - name: Verify NSH CLI & Type-check
         run: |
