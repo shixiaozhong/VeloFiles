@@ -121,6 +121,9 @@ jobs:
           Write-Host "Prepared $($downloaded.Count) previous archive(s) for delta patch generation."
 
       - name: Package Windows installer, portable ZIP & update manifest
+        env:
+          # Full nsh/cargo logs so packaging failures (e.g. os error 183) name the failing path.
+          NSH_VERBOSE: "1"
         run: |
           $prevRaw = "${{ steps.prev_releases.outputs.archives }}"
           $prevList = if (-not [string]::IsNullOrWhiteSpace($prevRaw)) {
