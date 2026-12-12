@@ -68,12 +68,9 @@ export function SidebarFooter() {
                 openUpdateDownloadPage();
               }
             }}
-            class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-transparent px-2 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+            class={`size-6 shrink-0 items-center justify-center rounded-(--radius) bg-transparent hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
           >
-            <Icon name="cloud-download" size={12} tone="primary" />
-            <Text class="text-xs font-medium text-muted-foreground">
-              {t("sidebar.updateBtn")}
-            </Text>
+            <Icon name="circle-arrow-down" size={14} tone="primary" />
           </BaseButton>
         </View>
       </If>

@@ -16,6 +16,7 @@ import {
   ChevronRight,
   ChevronUp,
   CircleAlert,
+  CircleArrowDown,
   CircleArrowUp,
   ClipboardPaste,
   Cloud,
@@ -191,6 +192,7 @@ export type IconName =
   | "rotate-cw"
   | "tag"
   | "chart-pie"
+  | "circle-arrow-down"
   | "circle-arrow-up"
   | "cloud"
   | "cloud-download"
@@ -306,6 +308,7 @@ const ICONS: Record<IconName, string> = {
   "rotate-cw": RotateCw,
   tag: Tag,
   "chart-pie": ChartPie,
+  "circle-arrow-down": CircleArrowDown,
   "circle-arrow-up": CircleArrowUp,
   cloud: Cloud,
   "cloud-download": CloudDownload,
