@@ -12,7 +12,12 @@ import {
   openArchiveInExplorer,
   openEntry,
   parseArchiveViewPath,
+  previewCodeWrap,
+  previewMarkdownMode,
+  previewTextMaxKb,
   quickLookEntry,
+  setPreviewCodeWrap,
+  setPreviewMarkdownMode,
   stepQuickLook,
   unlockArchiveAndRefresh,
   visibleEntries,
@@ -24,35 +29,38 @@ import { TablePreviewBody } from "./preview/TablePreview";
 import { PdfPreviewBody } from "./preview/PdfPreview";
 import { AudioPreviewBody, VideoPreviewBody } from "./preview/MediaPreview";
 
-const TEXT_PREVIEW_LIMIT_BYTES = 512 * 1024;
-
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
-  const codeWrap = signal(false);
 
   const previewRes = resource(
     () => {
       const path = quickLookEntry()?.path;
       if (!path) return undefined;
       const inner = parseArchiveViewPath(path);
-      return inner && inner.innerPath
-        ? { path, pwVer: archivePasswordsVersion() }
-        : { path, pwVer: 0 };
+      const pwVer = inner && inner.innerPath ? archivePasswordsVersion() : 0;
+      const limitBytes = previewTextMaxKb() * 1024;
+      return `${path}\0${pwVer}\0${limitBytes}`;
     },
-    async (req) => {
-      const inner = parseArchiveViewPath(req.path);
+    async (key) => {
+      const parts = key.split("\0");
+      const path = parts[0] ?? "";
+      const limitBytes = Number(parts[2]) || 512 * 1024;
+      const inner = parseArchiveViewPath(path);
       if (inner && inner.innerPath) {
         return FilePreview.inspectArchiveEntry(
           inner.archivePath,
           inner.innerPath,
-          TEXT_PREVIEW_LIMIT_BYTES,
+          limitBytes,
           getArchivePassword(inner.archivePath),
         );
       }
-      return FilePreview.inspect(req.path, TEXT_PREVIEW_LIMIT_BYTES);
+      return FilePreview.inspect(path, limitBytes);
     },
   );
+
+  const showMarkdownSource = () =>
+    previewRes()?.mode === "markdown" && previewMarkdownMode() === "source";
 
   const canStep = () => visibleEntries().length > 1;
 
@@ -139,13 +147,37 @@ export function QuickLookModal() {
                     onPress={() => stepQuickLook(1)}
                   />
                 </If>
-                  <If when={previewRes()?.mode === "code" || previewRes()?.mode === "text"}>
+                  <If when={previewRes()?.mode === "markdown"}>
+                    <Button
+                      testID="quick-look-md-mode-btn"
+                      label={
+                        previewMarkdownMode() === "source"
+                          ? t("quickLook.markdownRendered")
+                          : t("quickLook.markdownSource")
+                      }
+                      variant="outline"
+                      size="xs"
+                      selected={previewMarkdownMode() === "source"}
+                      onPress={() =>
+                        setPreviewMarkdownMode(
+                          previewMarkdownMode() === "source" ? "rendered" : "source",
+                        )
+                      }
+                    />
+                  </If>
+                  <If
+                    when={
+                      previewRes()?.mode === "code" ||
+                      previewRes()?.mode === "text" ||
+                      showMarkdownSource()
+                    }
+                  >
                     <Button
                       label={t("quickLook.wrap")}
                       variant="outline"
                       size="xs"
-                      selected={codeWrap()}
-                      onPress={() => codeWrap.update((w) => !w)}
+                      selected={previewCodeWrap()}
+                      onPress={() => setPreviewCodeWrap(!previewCodeWrap())}
                     />
                   </If>
                   <If when={!entry().isDir && is3mfPath(entry().path) && !parseArchiveViewPath(entry().path)}>
@@ -250,13 +282,17 @@ export function QuickLookModal() {
                                             >
                                               {/* Markdown or Syntax-Highlighted Code / Text with Line Numbers */}
                                               <If
-                                                when={previewRes()?.mode === "markdown"}
+                                                when={
+                                                  previewRes()?.mode === "markdown" &&
+                                                  previewMarkdownMode() === "rendered"
+                                                }
                                                 else={
                                                   <View class="flex-1 min-h-0">
                                                     <If when={previewRes()?.truncated}>
                                                       <View class="h-7 flex-row items-center border-b border-border bg-card px-4">
                                                         <Text class="text-xs text-muted-foreground">
                                                           {t("quickLook.truncatedNotice", {
+                                                            limit: formatBytes(previewTextMaxKb() * 1024),
                                                             size: formatBytes(entry().size),
                                                           })}
                                                         </Text>
@@ -267,7 +303,7 @@ export function QuickLookModal() {
                                                       language={previewRes()?.language || entry().name}
                                                       readOnly
                                                       lineNumbers
-                                                      softWrap={codeWrap()}
+                                                      softWrap={previewCodeWrap()}
                                                       folding
                                                       indentGuides
                                                       activeLine={false}

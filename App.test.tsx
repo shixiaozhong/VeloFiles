@@ -49,19 +49,20 @@ test("selects a file and inspects it in the details pane", async () => {
 
   await app.press("nsh.json");
   await app.press("label:Show details pane");
-  await app.waitFor("Preview");
+  await app.waitFor("Quick Look");
   expect(app.texts()).toContain("JSON File");
+  expect(app.texts()).not.toContain("Preview");
 
   await app.press("label:Hide details pane");
-  await app.waitFor("Preview", { state: "gone" });
+  await app.waitFor("Quick Look", { state: "gone" });
 
   // Also verify toggling details pane & left sidebar while in Columns view
   await app.press("label:Columns view >> nth=0");
   await app.waitFor("id:columns-view");
   await app.press("label:Show details pane");
-  await app.waitFor("Preview");
+  await app.waitFor("Quick Look");
   await app.press("label:Hide details pane");
-  await app.waitFor("Preview", { state: "gone" });
+  await app.waitFor("Quick Look", { state: "gone" });
 
   await app.press("label:Hide sidebar");
   await app.waitFor("This PC", { state: "gone" });

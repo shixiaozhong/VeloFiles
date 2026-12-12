@@ -49,6 +49,7 @@ import {
   openWindowCount,
   paneIsGlobalSearch,
   pasteHere,
+  previewSpaceQuickLook,
   primarySelectedEntry,
   propertiesEntry,
   quickLookEntry,
@@ -181,6 +182,7 @@ export function canToggleQuickLook(): boolean {
     return false;
   }
   if (quickLookEntry() !== null) return true;
+  if (!previewSpaceQuickLook()) return false;
   const selected = primarySelectedEntry();
   return (
     selected !== null &&

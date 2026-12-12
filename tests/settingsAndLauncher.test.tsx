@@ -534,3 +534,55 @@ test("passes AbortSignal to downloadUpdate, handles AbortError cleanly without e
   await app.waitFor("id:about-install-now-btn");
   expect(attempt).toBe(2);
 });
+
+test("File Preview Settings controls Space Quick Look, media defaults, Markdown mode, and Details pane inline preview", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+
+  // Open Settings -> File Preview section
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-preview");
+  await app.waitFor("id:preview-general-group");
+  await app.waitFor("id:preview-media-group");
+  await app.waitFor("id:preview-code-group");
+
+  // Toggle media defaults, code wrap, Markdown source mode, text limit, and disable Space Quick Look
+  await app.press("label:Auto-play media");
+  await app.press("label:Mute by default");
+  await app.press("label:Loop playback");
+  await app.press("label:Soft wrap lines");
+  await app.press("label:Source");
+  await app.press("label:1 MB");
+  await app.press("label:Spacebar Quick Look");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+
+  // With Spacebar Quick Look disabled, pressing Space on README.md must NOT open Quick Look
+  await app.press("label:README.md");
+  await app.waitUntil(() => app.texts().some((s) => s.startsWith("1 selected")));
+  await app.keyboard.press("space");
+  await app.wait(150);
+  expect(app.shows("id:quick-look-modal")).toBe(false);
+
+  // Re-enable Spacebar Quick Look via Settings search and verify Markdown opens in Source mode with Wrap button
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.type("id:settings-search-input", "spacebar");
+  await app.waitFor("Spacebar Quick Look");
+  await app.press("label:Spacebar Quick Look");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+
+  await app.press("label:README.md");
+  await app.keyboard.press("space");
+  await app.waitFor("id:quick-look-modal");
+  await app.waitFor("id:quick-look-md-mode-btn");
+  await app.waitFor("label:Wrap");
+
+  // Toggle back to Rendered mode right inside Quick Look
+  await app.press("id:quick-look-md-mode-btn");
+  await app.waitFor("label:Source");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:quick-look-modal", { state: "gone" });
+});

@@ -25,6 +25,8 @@ import {
   openEntry,
   openQuickLook,
   parseArchiveViewPath,
+  previewDetailsPane3d,
+  previewDetailsPaneText,
   primarySelectedEntry,
   propertiesEntry,
   quickLookEntry,
@@ -65,6 +67,7 @@ export function DetailsPane() {
 
   const textPreview = resource(
     () => {
+      if (!previewDetailsPaneText()) return undefined;
       const entry = primarySelectedEntry();
       if (!entry || entry.isDir || entry.size === 0 || isArchiveView(entry.path)) return undefined;
       const ext = entry.extension.toLowerCase();
@@ -119,6 +122,7 @@ export function DetailsPane() {
 
   const model3dRes = resource(
     () => {
+      if (!previewDetailsPane3d()) return undefined;
       const entry = primarySelectedEntry();
       if (!entry || isArchiveView(entry.path) || !is3dModelEntry(entry)) return undefined;
       return entry.path;
@@ -190,7 +194,7 @@ export function DetailsPane() {
               {/* Header icon / 3D viewport / image thumbnail & name */}
               <View class="items-center gap-2 pt-2">
                 <If
-                  when={is3dModelEntry(entry())}
+                  when={previewDetailsPane3d() && is3dModelEntry(entry())}
                   else={
                     <If
                       when={previewImageSrc(entry()).length > 0 && !imageFailed()[entry().path]}

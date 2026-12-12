@@ -10,6 +10,7 @@ import {
   DISK_TREE_KEYWORDS,
   GIT_KEYWORDS,
   matchesFilter,
+  PREVIEW_KEYWORDS,
   requestedSettingsSection,
   SECTIONS,
   SETTINGS_KEYWORDS,
@@ -22,6 +23,7 @@ import { SettingsAppearanceSection } from "./settings/SettingsAppearanceSection"
 import { SettingsFilesSection } from "./settings/SettingsFilesSection";
 import { SettingsGeneralSection } from "./settings/SettingsGeneralSection";
 import { SettingsGitSection } from "./settings/SettingsGitSection";
+import { SettingsPreviewSection } from "./settings/SettingsPreviewSection";
 import { SettingsToolsSection } from "./settings/SettingsToolsSection";
 
 export function SettingsView() {
@@ -54,11 +56,13 @@ export function SettingsView() {
     showCard("appearance", SETTINGS_KEYWORDS.backdrop) ||
     showCard("appearance", SETTINGS_KEYWORDS.typography) ||
     showCard("appearance", SETTINGS_KEYWORDS.icons) ||
+    showCard("files", SETTINGS_KEYWORDS.folderView) ||
     showCard("files", SETTINGS_KEYWORDS.hidden) ||
     showCard("files", SETTINGS_KEYWORDS.fileTags) ||
     showCard("files", SETTINGS_KEYWORDS.folderSizes) ||
     showCard("files", SETTINGS_KEYWORDS.quickAccess) ||
     showCard("files", SETTINGS_KEYWORDS.pinnedMenu) ||
+    showCard("preview", PREVIEW_KEYWORDS) ||
     showCard("shortcuts", SETTINGS_KEYWORDS.shortcuts) ||
     showCard("launcher", SETTINGS_KEYWORDS.launcher) ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
@@ -157,6 +161,7 @@ export function SettingsView() {
             <SettingsGeneralSection showCard={showCard} />
             <SettingsAppearanceSection showCard={showCard} />
             <SettingsFilesSection showCard={showCard} />
+            <SettingsPreviewSection showCard={showCard} />
             <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
             <SettingsGitSection showCard={showCard} />
             <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />

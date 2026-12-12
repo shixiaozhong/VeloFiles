@@ -38,6 +38,9 @@ export type WindowBackdropPreference = "none" | "window" | "sidebar";
 export type DiskTreeMetric = "size" | "files";
 export type DiskTreeSort = "metric" | "oldest" | "newest";
 export type DiskTreeWorkerPreset = "miser" | "balanced" | "aggressive" | "max";
+export type PreviewMarkdownMode = "rendered" | "source";
+export type PreviewTextLimitKb = 256 | 512 | 1024 | 2048;
+export const PREVIEW_TEXT_LIMIT_PRESETS: readonly PreviewTextLimitKb[] = [256, 512, 1024, 2048];
 export type { AccentColor, FontFamilyPreference, LanguagePreference, ThemePreference };
 export { BUNDLED_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_SIZE_PRESETS, MAX_FONT_SIZE, MIN_FONT_SIZE };
 
@@ -148,6 +151,15 @@ interface SavedPrefs {
   autoDownloadUpdates?: boolean;
   fileTagsEnabled?: boolean;
   autoCalculateFolderSizes?: boolean;
+  previewSpaceQuickLook?: boolean;
+  previewMediaAutoPlay?: boolean;
+  previewMediaMuted?: boolean;
+  previewMediaLoop?: boolean;
+  previewCodeWrap?: boolean;
+  previewMarkdownMode?: PreviewMarkdownMode;
+  previewTextMaxKb?: PreviewTextLimitKb;
+  previewDetailsPane3d?: boolean;
+  previewDetailsPaneText?: boolean;
   diskTreeEnabled?: boolean;
   diskTreeMetric?: DiskTreeMetric | "age";
   diskTreeSort?: DiskTreeSort;
@@ -222,6 +234,15 @@ let _launchAtLoginRefreshPromise: Promise<boolean> | null = null;
 const _autoDownloadUpdates = signal(true);
 const _fileTagsEnabled = signal(true);
 const _autoCalculateFolderSizes = signal(false);
+const _previewSpaceQuickLook = signal(true);
+const _previewMediaAutoPlay = signal(true);
+const _previewMediaMuted = signal(true);
+const _previewMediaLoop = signal(true);
+const _previewCodeWrap = signal(false);
+const _previewMarkdownMode = signal<PreviewMarkdownMode>("rendered");
+const _previewTextMaxKb = signal<PreviewTextLimitKb>(512);
+const _previewDetailsPane3d = signal(false);
+const _previewDetailsPaneText = signal(false);
 const _diskTreeEnabled = signal(false);
 const _diskTreeMetric = signal<DiskTreeMetric>("size");
 const _diskTreeSort = signal<DiskTreeSort>("metric");
@@ -440,6 +461,15 @@ function persistPrefs() {
     autoDownloadUpdates: _autoDownloadUpdates(),
     fileTagsEnabled: _fileTagsEnabled(),
     autoCalculateFolderSizes: _autoCalculateFolderSizes(),
+    previewSpaceQuickLook: _previewSpaceQuickLook(),
+    previewMediaAutoPlay: _previewMediaAutoPlay(),
+    previewMediaMuted: _previewMediaMuted(),
+    previewMediaLoop: _previewMediaLoop(),
+    previewCodeWrap: _previewCodeWrap(),
+    previewMarkdownMode: _previewMarkdownMode(),
+    previewTextMaxKb: _previewTextMaxKb(),
+    previewDetailsPane3d: _previewDetailsPane3d(),
+    previewDetailsPaneText: _previewDetailsPaneText(),
     diskTreeEnabled: _diskTreeEnabled(),
     diskTreeMetric: _diskTreeMetric(),
     diskTreeSort: _diskTreeSort(),
@@ -581,6 +611,38 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       }
       if (typeof saved.autoCalculateFolderSizes === "boolean") {
         _autoCalculateFolderSizes.set(saved.autoCalculateFolderSizes);
+      }
+      if (typeof saved.previewSpaceQuickLook === "boolean") {
+        _previewSpaceQuickLook.set(saved.previewSpaceQuickLook);
+      }
+      if (typeof saved.previewMediaAutoPlay === "boolean") {
+        _previewMediaAutoPlay.set(saved.previewMediaAutoPlay);
+      }
+      if (typeof saved.previewMediaMuted === "boolean") {
+        _previewMediaMuted.set(saved.previewMediaMuted);
+      }
+      if (typeof saved.previewMediaLoop === "boolean") {
+        _previewMediaLoop.set(saved.previewMediaLoop);
+      }
+      if (typeof saved.previewCodeWrap === "boolean") {
+        _previewCodeWrap.set(saved.previewCodeWrap);
+      }
+      if (saved.previewMarkdownMode === "rendered" || saved.previewMarkdownMode === "source") {
+        _previewMarkdownMode.set(saved.previewMarkdownMode);
+      }
+      if (
+        saved.previewTextMaxKb === 256 ||
+        saved.previewTextMaxKb === 512 ||
+        saved.previewTextMaxKb === 1024 ||
+        saved.previewTextMaxKb === 2048
+      ) {
+        _previewTextMaxKb.set(saved.previewTextMaxKb);
+      }
+      if (typeof saved.previewDetailsPane3d === "boolean") {
+        _previewDetailsPane3d.set(saved.previewDetailsPane3d);
+      }
+      if (typeof saved.previewDetailsPaneText === "boolean") {
+        _previewDetailsPaneText.set(saved.previewDetailsPaneText);
       }
       if (typeof saved.diskTreeEnabled === "boolean") {
         _diskTreeEnabled.set(saved.diskTreeEnabled);
@@ -896,6 +958,15 @@ if (desktopAvailable) {
 export const autoDownloadUpdates = () => _autoDownloadUpdates();
 export const fileTagsEnabled = () => _fileTagsEnabled();
 export const autoCalculateFolderSizes = () => _autoCalculateFolderSizes();
+export const previewSpaceQuickLook = () => _previewSpaceQuickLook();
+export const previewMediaAutoPlay = () => _previewMediaAutoPlay();
+export const previewMediaMuted = () => _previewMediaMuted();
+export const previewMediaLoop = () => _previewMediaLoop();
+export const previewCodeWrap = () => _previewCodeWrap();
+export const previewMarkdownMode = () => _previewMarkdownMode();
+export const previewTextMaxKb = () => _previewTextMaxKb();
+export const previewDetailsPane3d = () => _previewDetailsPane3d();
+export const previewDetailsPaneText = () => _previewDetailsPaneText();
 export const diskTreeEnabled = () => _diskTreeEnabled();
 export const diskTreeMetric = () => _diskTreeMetric();
 export const diskTreeSort = () => _diskTreeSort();
@@ -1531,4 +1602,58 @@ export function setDetailsColumnWidth(col: DetailsColumnKey, width: number, pers
 
 export function resetDetailsColumnWidth(col: DetailsColumnKey) {
   setDetailsColumnWidth(col, DEFAULT_DETAILS_COLUMN_WIDTHS[col], true);
+}
+
+export function setPreviewSpaceQuickLook(enabled: boolean) {
+  if (_previewSpaceQuickLook() === enabled) return;
+  _previewSpaceQuickLook.set(enabled);
+  persistPrefs();
+}
+
+export function setPreviewMediaAutoPlay(enabled: boolean) {
+  if (_previewMediaAutoPlay() === enabled) return;
+  _previewMediaAutoPlay.set(enabled);
+  persistPrefs();
+}
+
+export function setPreviewMediaMuted(enabled: boolean) {
+  if (_previewMediaMuted() === enabled) return;
+  _previewMediaMuted.set(enabled);
+  persistPrefs();
+}
+
+export function setPreviewMediaLoop(enabled: boolean) {
+  if (_previewMediaLoop() === enabled) return;
+  _previewMediaLoop.set(enabled);
+  persistPrefs();
+}
+
+export function setPreviewCodeWrap(enabled: boolean) {
+  if (_previewCodeWrap() === enabled) return;
+  _previewCodeWrap.set(enabled);
+  persistPrefs();
+}
+
+export function setPreviewMarkdownMode(mode: PreviewMarkdownMode) {
+  if (_previewMarkdownMode() === mode) return;
+  _previewMarkdownMode.set(mode);
+  persistPrefs();
+}
+
+export function setPreviewTextMaxKb(limitKb: PreviewTextLimitKb) {
+  if (_previewTextMaxKb() === limitKb) return;
+  _previewTextMaxKb.set(limitKb);
+  persistPrefs();
+}
+
+export function setPreviewDetailsPane3d(enabled: boolean) {
+  if (_previewDetailsPane3d() === enabled) return;
+  _previewDetailsPane3d.set(enabled);
+  persistPrefs();
+}
+
+export function setPreviewDetailsPaneText(enabled: boolean) {
+  if (_previewDetailsPaneText() === enabled) return;
+  _previewDetailsPaneText.set(enabled);
+  persistPrefs();
 }

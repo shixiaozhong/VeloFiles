@@ -3,6 +3,11 @@ import { AudioPlayer, cleanup, effect, signal, Video, View } from "nsh";
 import { Slider } from "nsh/base";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
+import {
+  previewMediaAutoPlay,
+  previewMediaLoop,
+  previewMediaMuted,
+} from "../../store";
 import { Button, Icon, IconButton, Text } from "../../ui";
 
 const MEDIA_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -24,9 +29,9 @@ export function VideoPreviewBody(props: {
   onOpenExternal: () => void;
 }) {
   let videoRef: VideoRef | undefined;
-  const paused = signal(false);
-  const muted = signal(false);
-  const loop = signal(false);
+  const paused = signal(!previewMediaAutoPlay());
+  const muted = signal(previewMediaMuted());
+  const loop = signal(previewMediaLoop());
   const rateIdx = signal(1); // 1x
   const duration = signal(0);
   const currentTime = signal(0);
@@ -35,7 +40,9 @@ export function VideoPreviewBody(props: {
 
   effect(() => {
     void props.fileUrl;
-    paused.set(false);
+    paused.set(!previewMediaAutoPlay());
+    muted.set(previewMediaMuted());
+    loop.set(previewMediaLoop());
     duration.set(0);
     currentTime.set(0);
     videoSize.set(null);
@@ -182,8 +189,8 @@ export function AudioPreviewBody(props: {
   const duration = signal(0);
   const currentTime = signal(0);
   const volume = signal(0.85);
-  const muted = signal(false);
-  const loop = signal(false);
+  const muted = signal(previewMediaMuted());
+  const loop = signal(previewMediaLoop());
   const rateIdx = signal(1); // 1x
   const errorMsg = signal<string | null>(null);
 
@@ -203,8 +210,13 @@ export function AudioPreviewBody(props: {
 
   effect(() => {
     const url = props.fileUrl;
+    const autoPlay = previewMediaAutoPlay();
+    const initMuted = previewMediaMuted();
+    const initLoop = previewMediaLoop();
     disposePlayer();
     playing.set(false);
+    muted.set(initMuted);
+    loop.set(initLoop);
     duration.set(0);
     currentTime.set(0);
     errorMsg.set(null);
@@ -212,9 +224,9 @@ export function AudioPreviewBody(props: {
 
     try {
       const next = new AudioPlayer(url, {
-        volume: muted() ? 0 : volume(),
-        rate: MEDIA_RATES[rateIdx()] ?? 1,
-        loop: loop(),
+        volume: initMuted ? 0 : 0.85,
+        rate: 1,
+        loop: initLoop,
       });
       player = next;
 
@@ -238,12 +250,14 @@ export function AudioPreviewBody(props: {
       });
 
       next.preload();
-      playing.set(true);
-      void next.play().catch((err) => {
-        if (player !== next) return;
-        playing.set(false);
-        errorMsg.set(err instanceof Error ? err.message : String(err));
-      });
+      if (autoPlay) {
+        playing.set(true);
+        void next.play().catch((err) => {
+          if (player !== next) return;
+          playing.set(false);
+          errorMsg.set(err instanceof Error ? err.message : String(err));
+        });
+      }
     } catch (err) {
       errorMsg.set(err instanceof Error ? err.message : String(err));
     }
