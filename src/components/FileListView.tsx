@@ -258,6 +258,9 @@ export function FileListView(props: { pane?: PaneId }) {
   let gridViewportH = 520;
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
   let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastHandledScrollSeq = 0;
+  let pendingScrollSeq = 0;
+  let pendingScrollTarget = "";
   let slowSwitchTimer: ReturnType<typeof setTimeout> | undefined;
   const slowSwitchingDir = signal(false);
 
@@ -383,11 +386,25 @@ export function FileListView(props: { pane?: PaneId }) {
   });
 
   // Keep keyboard-selected or revealed row visible inside the active pane's virtualized list.
+  // Consume each `selectionScrollSeq` token once so subsequent mouse clicks (which update
+  // `selectionFocus` without bumping `selectionScrollSeq`) never jump the viewport unexpectedly.
   effect(() => {
     const seq = selectionScrollSeq();
-    if (seq === 0 || !isActive()) return;
+    if (seq === 0 || seq === lastHandledScrollSeq || !isActive()) return;
     const focusPath = state().selectionFocus;
-    if (!focusPath) return;
+    if (!focusPath) {
+      lastHandledScrollSeq = seq;
+      return;
+    }
+    const focusKey = normalizeDirKey(focusPath);
+    if (pendingScrollSeq !== seq) {
+      pendingScrollSeq = seq;
+      pendingScrollTarget = focusKey;
+    } else if (pendingScrollTarget !== focusKey) {
+      // User changed selection manually before the original target finished loading.
+      lastHandledScrollSeq = seq;
+      return;
+    }
 
     const collapsed = collapsedGroupIds();
     if (collapsed && collapsed.size > 0 && paneGroupBy(pane()) !== "none" && !paneIsGlobalSearch(pane())) {
@@ -408,10 +425,19 @@ export function FileListView(props: { pane?: PaneId }) {
     if (isDetails) {
       const listRef = detailsListRef();
       if (!listRef) return;
-      const idx = detailsRows().findEntryIndex(focusPath);
+      const rows = detailsRows();
+      const idx = rows.findEntryIndex(focusPath);
       if (idx === -1) return;
-      const rowStep = compactView() ? 26 : 34;
-      const top = idx * rowStep;
+      lastHandledScrollSeq = seq;
+      const rowStep = compactView() ? 24 : 28;
+      let top = 0;
+      if (idx <= 2000) {
+        for (let i = 0; i < idx; i++) {
+          top += rows.at(i)?.kind === "group" ? 34 : rowStep;
+        }
+      } else {
+        top = idx * rowStep;
+      }
       const bottom = top + rowStep;
       const viewH = detailsViewportH > 0 ? detailsViewportH : 520;
       if (top < detailsScrollTop || bottom > detailsScrollTop + viewH) {
@@ -433,6 +459,7 @@ export function FileListView(props: { pane?: PaneId }) {
       if (!listRef) return;
       const rowIdx = gridRows().findEntryRowIndex(focusPath);
       if (rowIdx === -1) return;
+      lastHandledScrollSeq = seq;
       const metrics = gridMetrics();
       const rowStep = compactView() ? metrics.compactRowHeight : metrics.rowHeight;
       const top = rowIdx * rowStep;

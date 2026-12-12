@@ -177,15 +177,30 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
     return set !== null && set.has(normalize(path));
   };
   const listRef = signal<ListRef | undefined>(undefined);
+  let lastHandledScrollSeq = 0;
+  let pendingScrollSeq = 0;
+  let pendingScrollTarget = "";
 
   effect(() => {
     const seq = selectionScrollSeq();
     const ref = listRef();
-    if (seq === 0 || activePane() !== props.pane || !ref) return;
+    if (seq === 0 || seq === lastHandledScrollSeq || activePane() !== props.pane || !ref) return;
     const focusPath = paneState(props.pane).selectionFocus;
-    if (!focusPath) return;
+    if (!focusPath) {
+      lastHandledScrollSeq = seq;
+      return;
+    }
+    const focusKey = normalize(focusPath);
+    if (pendingScrollSeq !== seq) {
+      pendingScrollSeq = seq;
+      pendingScrollTarget = focusKey;
+    } else if (pendingScrollTarget !== focusKey) {
+      lastHandledScrollSeq = seq;
+      return;
+    }
     const idx = entries().findIndex((e) => pathsEqual(e.path, focusPath));
     if (idx !== -1) {
+      lastHandledScrollSeq = seq;
       ref.scrollToIndex({ index: idx, animated: false });
     }
   });
