@@ -12,11 +12,12 @@
 
 [![CI](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml/badge.svg)](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/shixiaozhong/VeloFiles?display_name=tag)](https://github.com/shixiaozhong/VeloFiles/releases)
+[![Downloads](https://img.shields.io/github/downloads/shixiaozhong/VeloFiles/total?color=8B5CF6)](https://github.com/shixiaozhong/VeloFiles/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#下载与安装)
 [![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#开发与构建)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-[下载与安装](#下载与安装) · [核心特性](#核心特性) · [快捷键](#快捷键速查) · [开发与构建](#开发与构建) · [更新日志](CHANGELOG.md)
+[下载与安装](#下载与安装) · [核心特性](#核心特性) · [快捷键](#快捷键速查) · [开发与构建](#开发与构建) · [更新日志](CHANGELOG.zh-CN.md)
 
 </div>
 
@@ -181,3 +182,13 @@ pwsh -File scripts/package-windows.ps1
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。
+
+## Star 趋势
+
+<a href="https://www.star-history.com/#shixiaozhong/VeloFiles&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shixiaozhong/VeloFiles&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shixiaozhong/VeloFiles&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shixiaozhong/VeloFiles&type=Date" />
+  </picture>
+</a>
