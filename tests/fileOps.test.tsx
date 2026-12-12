@@ -522,7 +522,6 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
   const stamp = Date.now();
   const root = FileSystem.createDir(curDir + "\\.nsh", "folder-size-e2e-" + stamp);
   const autoRoot = FileSystem.createDir(curDir + "\\.nsh", "folder-size-auto-" + stamp);
-  const app = await open(APP_ENTRY, DESKTOP);
   try {
     const smallDir = FileSystem.createDir(root, "small-dir");
     FileSystem.createFile(smallDir, "empty.txt");
@@ -537,14 +536,18 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
     const autoProps = await FileSystem.inspectProperties(autoNested);
     const autoFormatted = formatBytes(autoProps.totalBytes);
 
+    const app = await open(APP_ENTRY, DESKTOP);
     await app.waitFor("App.tsx");
     await enterFolder(app, root);
     await app.waitFor("label:small-dir");
     await app.waitFor("label:large-dir");
 
-    // 1. Calculate all folder sizes via CommandBar Sort menu and sort by Size
+    // 1. Calculate all folder sizes via CommandBar Sort menu and verify same-folder selection
+    // updates never cancel the in-flight scan before results arrive.
     await app.press("label:Sort");
+    await app.waitFor("label:Calculate folder sizes");
     await app.press("label:Calculate folder sizes");
+    await app.press("label:small-dir");
     await app.waitFor(largeFormatted);
     await app.waitFor("0 B");
 

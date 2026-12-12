@@ -29,6 +29,7 @@ jobs:
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: |
             ext/disk-tree
             ext/explorer-fs
@@ -36,6 +37,16 @@ jobs:
             ext/git
             ext/os-shell
             ext/quick-search
+
+      - name: Cache NSH headless runner target
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/debug
+            target/describe
+          key: ${{ runner.os }}-nsh-target-0.9.0-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-nsh-target-0.9.0-
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1

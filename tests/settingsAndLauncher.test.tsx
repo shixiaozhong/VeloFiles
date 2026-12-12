@@ -1,6 +1,8 @@
 // E2E tests for Settings, Quick Launcher, i18n locale switching, and typography customization.
 import { expect, open, test } from "nsh/test";
+import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { folderTitleFromPath } from "../src/format";
 import { formatError } from "../src/logger";
 import { getBundledReleaseNotes, parseReleaseNotesMarkdown } from "../src/releaseNotes";
 import {
@@ -604,7 +606,8 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
   await app.press("id:settings-nav-git");
   await app.waitFor("Show Git status badges");
 
-  await app.press("role:tab[nsh-file-explorer]");
+  const workspaceTabTitle = folderTitleFromPath(FileSystem.currentDir());
+  await app.press(`role:tab[${workspaceTabTitle}]`);
   await app.waitFor("id:settings-view", { state: "gone" });
   await app.press("role:tab[Settings]");
   await app.waitFor("id:settings-view");

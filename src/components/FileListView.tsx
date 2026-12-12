@@ -431,11 +431,23 @@ export function FileListView(props: { pane?: PaneId }) {
     }
   });
 
-  // Stop stale folder-size / git-status scans when navigating to another folder.
+  // Stop stale folder-size / git-status scans only when switching tabs, panes, or directories
+  // (never on selection/sort/menu updates within the same folder).
+  let lastScanChannel = folderSizeChannel();
+  let lastScanPath = state().path;
   effect(() => {
-    void state().path;
-    cancelFolderSizeChannel(folderSizeChannel());
-    cancelGitStatusChannel(gitStatusChannel());
+    const nextChannel = folderSizeChannel();
+    const nextPath = state().path;
+    if (nextChannel === lastScanChannel && nextPath === lastScanPath) return;
+    const prevChannel = lastScanChannel;
+    lastScanChannel = nextChannel;
+    lastScanPath = nextPath;
+    cancelFolderSizeChannel(prevChannel);
+    cancelGitStatusChannel(prevChannel);
+    if (nextChannel !== prevChannel) {
+      cancelFolderSizeChannel(nextChannel);
+      cancelGitStatusChannel(nextChannel);
+    }
   });
 
   // Optionally auto-calculate uncached folder sizes in the active folder.
