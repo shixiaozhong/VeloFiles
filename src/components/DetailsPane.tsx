@@ -267,7 +267,7 @@ export function DetailsPane() {
                         icon="eye"
                         variant="outline"
                         size="sm"
-                        class="flex-1"
+                        class="min-w-0 flex-1 overflow-hidden"
                         onPress={() => openQuickLook(entry())}
                       />
                       <Button
@@ -275,7 +275,7 @@ export function DetailsPane() {
                         icon={entry().isDir ? "folder" : "external-link"}
                         variant="secondary"
                         size="sm"
-                        class="flex-1"
+                        class="min-w-0 flex-1 overflow-hidden"
                         onPress={() => openEntry(entry())}
                       />
                     </>
@@ -286,15 +286,16 @@ export function DetailsPane() {
                     icon="folder-open"
                     variant="outline"
                     size="sm"
-                    class="flex-1"
+                    class="min-w-0 flex-1 overflow-hidden"
                     onPress={() => openArchiveInExplorer(entry().path)}
                   />
                   <Button
-                    label={t("common.openInApp")}
+                    label={t("common.open")}
+                    tooltip={t("common.openInApp")}
                     icon="external-link"
                     variant="secondary"
                     size="sm"
-                    class="flex-1"
+                    class="min-w-0 flex-1 overflow-hidden"
                     onPress={() => OsShell.openExternal(entry().path)}
                   />
                 </If>

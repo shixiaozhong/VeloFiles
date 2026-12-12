@@ -305,7 +305,17 @@ test("browses .zip, .7z, and .3mf archives as virtual folders with Quick Look an
 
     FileSystem.deleteEntries([stage, stage3mf]);
 
-    const app = await open(APP_ENTRY, DESKTOP);
+    const openedExternal: string[] = [];
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.openExternal": (p: string) => {
+            openedExternal.push(p);
+          },
+        },
+      },
+    });
     await app.waitFor("App.tsx");
     await enterFolder(app, root);
     await app.waitFor("label:sample.zip");
@@ -363,7 +373,21 @@ test("browses .zip, .7z, and .3mf archives as virtual folders with Quick Look an
     await app.press("id:archive-exit-btn");
     await app.waitFor("label:calibration.3mf");
 
-    // 3. Browse .3mf archive and verify dedicated metadata banner + Metadata/ quick jump
+    // 3. .3mf opens with system default app on Enter/double-click, supports Space Quick Look,
+    //    and can still be opened as a virtual archive folder via Quick Look / context menu.
+    await app.press("label:calibration.3mf");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => openedExternal.length === 1);
+    expect(openedExternal[0].toLowerCase()).toBe(threeMfOut.toLowerCase());
+    expect(app.accessibility("id:threemf-archive-banner")).toBeNull();
+
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("id:quick-look-browse-3mf-btn");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    // Browse .3mf archive via context menu and verify dedicated metadata banner + Metadata/ quick jump
     await app.rightClick("label:calibration.3mf");
     await app.press("label:Browse 3MF contents");
     await app.waitFor("id:threemf-archive-banner");

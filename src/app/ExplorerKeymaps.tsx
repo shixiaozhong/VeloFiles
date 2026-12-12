@@ -1,6 +1,7 @@
 // Window-scoped keyboard shortcut bindings for the Explorer shell and file list.
 import type { InputRef } from "nsh";
 import { keymap } from "nsh";
+import { is3mfPath } from "../archivePath";
 import {
   activeDialog,
   activeFileDrag,
@@ -181,7 +182,10 @@ export function canToggleQuickLook(): boolean {
   }
   if (quickLookEntry() !== null) return true;
   const selected = primarySelectedEntry();
-  return selected !== null && (selected.isDir || !isBrowsableArchivePath(selected.path));
+  return (
+    selected !== null &&
+    (selected.isDir || is3mfPath(selected.path) || !isBrowsableArchivePath(selected.path))
+  );
 }
 
 export function bindExplorerWindowKeymaps(options: {

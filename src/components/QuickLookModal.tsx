@@ -1,6 +1,7 @@
 import { Image, platform, resource, Scroll, signal, View } from "nsh";
 import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import { FilePreview } from "file-preview";
+import { is3mfPath } from "../archivePath";
 import { formatBytes, formatDate, kindLabel } from "../format";
 import { t } from "../i18n";
 import {
@@ -8,6 +9,7 @@ import {
   classifyArchivePasswordError,
   closeQuickLook,
   getArchivePassword,
+  openArchiveInExplorer,
   openEntry,
   parseArchiveViewPath,
   quickLookEntry,
@@ -144,6 +146,20 @@ export function QuickLookModal() {
                       size="xs"
                       selected={codeWrap()}
                       onPress={() => codeWrap.update((w) => !w)}
+                    />
+                  </If>
+                  <If when={!entry().isDir && is3mfPath(entry().path) && !parseArchiveViewPath(entry().path)}>
+                    <Button
+                      testID="quick-look-browse-3mf-btn"
+                      label={t("detailsPane.browse")}
+                      icon="folder-open"
+                      variant="outline"
+                      size="sm"
+                      onPress={() => {
+                        const target = entry();
+                        closeQuickLook();
+                        openArchiveInExplorer(target.path);
+                      }}
                     />
                   </If>
                   <Button

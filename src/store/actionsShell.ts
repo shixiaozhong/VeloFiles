@@ -4,6 +4,7 @@ import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import {
   archiveViewPath,
+  is3mfPath,
   isArchiveView,
   isBrowsableArchivePath,
   parseArchiveViewPath,
@@ -137,7 +138,7 @@ export function openEntry(entry: FileEntry, targetPane?: PaneId) {
     void openArchiveInnerEntry(inner.archivePath, inner.innerPath);
     return;
   }
-  if (isBrowsableArchivePath(entry.path)) {
+  if (isBrowsableArchivePath(entry.path) && !is3mfPath(entry.path)) {
     navigate(archiveViewPath(entry.path), targetPane);
     return;
   }

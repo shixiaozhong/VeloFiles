@@ -188,21 +188,44 @@ export function EntryContextMenuItems(props: {
           </>
         }
       >
-        <MenuItem
-          label={is3mfPath(props.entry().path) ? t("fileList.browse3mf") : t("fileList.browseArchive")}
-          icon="folder-open"
-          onSelect={() => openArchiveInExplorer(props.entry().path, false, props.pane)}
-        />
-        <MenuItem
-          label={t("fileList.browseInNewTab")}
-          icon="plus"
-          onSelect={() => openArchiveInExplorer(props.entry().path, true, props.pane)}
-        />
-        <MenuItem
-          label={t("common.openWithDefaultApp")}
-          icon="external-link"
-          onSelect={() => OsShell.openExternal(props.entry().path)}
-        />
+        <If
+          when={is3mfPath(props.entry().path)}
+          else={
+            <>
+              <MenuItem
+                label={t("fileList.browseArchive")}
+                icon="folder-open"
+                onSelect={() => openArchiveInExplorer(props.entry().path, false, props.pane)}
+              />
+              <MenuItem
+                label={t("fileList.browseInNewTab")}
+                icon="plus"
+                onSelect={() => openArchiveInExplorer(props.entry().path, true, props.pane)}
+              />
+              <MenuItem
+                label={t("common.openWithDefaultApp")}
+                icon="external-link"
+                onSelect={() => OsShell.openExternal(props.entry().path)}
+              />
+            </>
+          }
+        >
+          <MenuItem
+            label={t("common.openWithDefaultApp")}
+            icon="external-link"
+            onSelect={() => OsShell.openExternal(props.entry().path)}
+          />
+          <MenuItem
+            label={t("fileList.browse3mf")}
+            icon="folder-open"
+            onSelect={() => openArchiveInExplorer(props.entry().path, false, props.pane)}
+          />
+          <MenuItem
+            label={t("fileList.browseInNewTab")}
+            icon="plus"
+            onSelect={() => openArchiveInExplorer(props.entry().path, true, props.pane)}
+          />
+        </If>
       </If>
       <If when={!props.entry().isDir}>
         <MenuItem
@@ -211,7 +234,13 @@ export function EntryContextMenuItems(props: {
           onSelect={() => OsShell.openWithDialog(props.entry().path)}
         />
       </If>
-      <If when={props.entry().isDir || !isBrowsableArchivePath(props.entry().path)}>
+      <If
+        when={
+          props.entry().isDir ||
+          is3mfPath(props.entry().path) ||
+          !isBrowsableArchivePath(props.entry().path)
+        }
+      >
         <MenuItem
           label={t("common.quickLook")}
           icon="eye"

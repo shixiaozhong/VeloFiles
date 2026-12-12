@@ -13,7 +13,7 @@ import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { logError } from "../logger";
-import { isArchiveView, isBrowsableArchivePath } from "../archivePath";
+import { is3mfPath, isArchiveView, isBrowsableArchivePath } from "../archivePath";
 import { clearAllArchivePasswords } from "./archivePasswords";
 import { cleanupFolderSizeJobs } from "./folderSizes";
 import { cleanupGitStatusJobs } from "./gitStatus";
@@ -698,7 +698,7 @@ export function closeProperties() {
 }
 
 function isQuickLookDisabled(entry: FileEntry): boolean {
-  return !entry.isDir && isBrowsableArchivePath(entry.path);
+  return !entry.isDir && isBrowsableArchivePath(entry.path) && !is3mfPath(entry.path);
 }
 
 export function openQuickLook(entry?: FileEntry) {

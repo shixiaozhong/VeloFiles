@@ -105,7 +105,7 @@ export function Button(props: {
         {(name) => <Icon name={name()} size={SIZE_ICON[size()]} tone={iconTone()} />}
       </If>
       <If when={props.label}>
-        {(text) => <Text class={`font-medium ${SIZE_TEXT[size()]} ${VARIANT_TEXT[variant()]}`}>{text()}</Text>}
+        {(text) => <Text class={`min-w-0 truncate font-medium ${SIZE_TEXT[size()]} ${VARIANT_TEXT[variant()]}`}>{text()}</Text>}
       </If>
       {props.children}
       <If when={props.trailingIcon}>
