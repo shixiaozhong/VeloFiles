@@ -312,3 +312,43 @@ test("defaults Downloads folder to Group by Date modified and Sort by Date modif
   setFolderGroupBy(downloadsPath, "modified");
   expect(groupByForPath(downloadsPath)).toBe("modified");
 });
+
+test("no-op clearSelection and selection changes never re-trigger folder listing fetches", async () => {
+  const curDir = FileSystem.currentDir();
+  const emptyDir = FileSystem.createDir(`${curDir}\\.nsh`, `empty-click-test-${Date.now()}`);
+  const store = createTabsStore({
+    windowId: "click-stability-test",
+    initialPath: emptyDir,
+    skipSessionRestore: true,
+  });
+  try {
+    const deadline = Date.now() + 3000;
+    while ((store.paneListingLoading("left") || !store.paneListingPath("left")) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(store.paneListingLoading("left")).toBe(false);
+    expect(store.paneListingPath("left")).toBeTruthy();
+
+    // No-op clearSelection when nothing is selected must not allocate a new tabs() array or reload
+    const tabsBefore = store.tabs();
+    store.clearSelection("left");
+    expect(store.tabs()).toBe(tabsBefore);
+    expect(store.paneListingLoading("left")).toBe(false);
+
+    // Selecting then clearing updates selection cleanly without re-fetching the directory listing
+    store.selectOnly(`${emptyDir}\\ghost.txt`, "left");
+    expect(store.selectedPaths()).toEqual([`${emptyDir}\\ghost.txt`]);
+    expect(store.paneListingLoading("left")).toBe(false);
+    store.clearSelection("left");
+    expect(store.selectedPaths()).toEqual([]);
+    expect(store.paneListingLoading("left")).toBe(false);
+
+    // Second consecutive clearSelection is again a strict no-op
+    const tabsAfterClear = store.tabs();
+    store.clearSelection("left");
+    expect(store.tabs()).toBe(tabsAfterClear);
+  } finally {
+    store.dispose();
+    FileSystem.deleteEntries([emptyDir]);
+  }
+});

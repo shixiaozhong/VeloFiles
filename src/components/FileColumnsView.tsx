@@ -55,8 +55,11 @@ function AncestorColumn(props: {
   activeChildPath: string;
 }) {
   const listing = resource(
-    () => ({ path: props.dirPath, hidden: showHidden() }),
-    async (req) => FileSystem.listDir(req.path, req.hidden),
+    () => `${props.dirPath}\0${showHidden() ? 1 : 0}`,
+    async (key) => {
+      const [dirPath, hiddenFlag] = key.split("\0");
+      return FileSystem.listDir(dirPath, hiddenFlag === "1");
+    },
   );
 
   const sorted = computed<FileEntry[]>(() =>

@@ -18,10 +18,14 @@ export function PdfPreviewBody(props: {
   const pageRes = resource(
     () => {
       const idx = pageIndex();
-      if (idx === 0) return undefined;
-      return { path: props.path, idx };
+      return idx === 0 ? undefined : `${props.path}\0${idx}`;
     },
-    async (req) => FilePreview.renderPdfPage(req.path, req.idx, 1200),
+    async (key) => {
+      const sep = key.lastIndexOf("\0");
+      const path = key.slice(0, sep);
+      const idx = Number(key.slice(sep + 1));
+      return FilePreview.renderPdfPage(path, idx, 1200);
+    },
   );
 
   const currentUrl = () => (pageIndex() === 0 ? props.initialUrl : pageRes()?.imageUrl ?? "");

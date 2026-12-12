@@ -40,7 +40,7 @@ export function TrashView() {
   const statusBanner = signal<{ message: string; isError?: boolean } | null>(null);
 
   const trashResource = resource(
-    () => ({ ver: trashVersion(), local: reloadTick() }),
+    () => `${trashVersion()}:${reloadTick()}`,
     async () => OsShell.listTrash(),
   );
 

@@ -263,6 +263,12 @@ export function FileListView(props: { pane?: PaneId }) {
   let pendingScrollTarget = "";
   let slowSwitchTimer: ReturnType<typeof setTimeout> | undefined;
   const slowSwitchingDir = signal(false);
+  const isInitialListingLoad = () => {
+    if (!paneListingLoading(pane()) || entries().length > 0) return false;
+    const loadedPath = paneListingPath(pane());
+    if (loadedPath === null) return true;
+    return normalizeDirKey(loadedPath) !== normalizeDirKey(state().path);
+  };
 
   effect(() => {
     const targetPath = state().path;
@@ -655,7 +661,7 @@ export function FileListView(props: { pane?: PaneId }) {
             when={paneListingError(pane())}
         else={
           <If
-            when={(paneListingLoading(pane()) && entries().length === 0) || slowSwitchingDir()}
+            when={isInitialListingLoad() || slowSwitchingDir()}
             else={
               <If
                 when={

@@ -236,34 +236,44 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     pathSegmentsForPath(paneState(pane).path);
   const pathSegments = computed<PathSegment[]>(() => pathSegmentsForPath(currentPath()));
 
+  const _leftListingKey = computed<string | undefined>(() => {
+    const path = activeTab().left.path;
+    if (isVirtualView(path)) return undefined;
+    const hidden = showHidden() ? 1 : 0;
+    const tick = _leftRefreshTick();
+    const tagVer = isTagView(path) ? tagsVersion() : 0;
+    const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
+    const wslVer = isLinuxView(path) ? wslVersion() : 0;
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}`;
+  });
+
   const _leftListing = resource(
-    () =>
-      isVirtualView(activeTab().left.path)
-        ? undefined
-        : {
-            path: activeTab().left.path,
-            hidden: showHidden(),
-            tick: _leftRefreshTick(),
-            tagVer: isTagView(activeTab().left.path) ? tagsVersion() : 0,
-            pwVer: isArchiveView(activeTab().left.path) ? archivePasswordsVersion() : 0,
-            wslVer: isLinuxView(activeTab().left.path) ? wslVersion() : 0,
-          },
-    async (req) => loadPaneListing(req.path, req.hidden),
+    () => _leftListingKey(),
+    async (key) => {
+      const [path, hiddenFlag] = key.split("\0");
+      return loadPaneListing(path, hiddenFlag === "1");
+    },
   );
 
+  const _rightListingKey = computed<string | undefined>(() => {
+    const tab = activeTab();
+    if (!tab.dualPane) return undefined;
+    const path = tab.right.path;
+    if (isVirtualView(path)) return undefined;
+    const hidden = showHidden() ? 1 : 0;
+    const tick = _rightRefreshTick();
+    const tagVer = isTagView(path) ? tagsVersion() : 0;
+    const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
+    const wslVer = isLinuxView(path) ? wslVersion() : 0;
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}`;
+  });
+
   const _rightListing = resource(
-    () =>
-      activeTab().dualPane && !isVirtualView(activeTab().right.path)
-        ? {
-            path: activeTab().right.path,
-            hidden: showHidden(),
-            tick: _rightRefreshTick(),
-            tagVer: isTagView(activeTab().right.path) ? tagsVersion() : 0,
-            pwVer: isArchiveView(activeTab().right.path) ? archivePasswordsVersion() : 0,
-            wslVer: isLinuxView(activeTab().right.path) ? wslVersion() : 0,
-          }
-        : undefined,
-    async (req) => loadPaneListing(req.path, req.hidden),
+    () => _rightListingKey(),
+    async (key) => {
+      const [path, hiddenFlag] = key.split("\0");
+      return loadPaneListing(path, hiddenFlag === "1");
+    },
   );
 
   const _leftGlobalRetryTick = signal(0);
@@ -298,37 +308,37 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     });
   }
 
+  const _leftGlobalSearchKey = computed<string | undefined>(() => {
+    const left = activeTab().left;
+    const q = left.searchQuery.trim();
+    if (!quickSearchEnabled() || left.searchScope !== "global" || !q) return undefined;
+    return `${q}\0${left.path}\0${_leftRefreshTick()}\0${_leftGlobalRetryTick()}`;
+  });
+
   const _leftGlobalSearch = resource(
-    () => {
-      const left = activeTab().left;
-      const q = left.searchQuery.trim();
-      if (!quickSearchEnabled() || left.searchScope !== "global" || !q) return undefined;
-      return {
-        query: q,
-        dir: left.path,
-        tick: _leftRefreshTick(),
-        retry: _leftGlobalRetryTick(),
-      };
+    () => _leftGlobalSearchKey(),
+    async (key) => {
+      const [query, dir] = key.split("\0");
+      return runPaneGlobalSearch("left", query, dir);
     },
-    async (req) => runPaneGlobalSearch("left", req.query, req.dir),
   );
 
+  const _rightGlobalSearchKey = computed<string | undefined>(() => {
+    const tab = activeTab();
+    const right = tab.right;
+    const q = right.searchQuery.trim();
+    if (!tab.dualPane || !quickSearchEnabled() || right.searchScope !== "global" || !q) {
+      return undefined;
+    }
+    return `${q}\0${right.path}\0${_rightRefreshTick()}\0${_rightGlobalRetryTick()}`;
+  });
+
   const _rightGlobalSearch = resource(
-    () => {
-      const tab = activeTab();
-      const right = tab.right;
-      const q = right.searchQuery.trim();
-      if (!tab.dualPane || !quickSearchEnabled() || right.searchScope !== "global" || !q) {
-        return undefined;
-      }
-      return {
-        query: q,
-        dir: right.path,
-        tick: _rightRefreshTick(),
-        retry: _rightGlobalRetryTick(),
-      };
+    () => _rightGlobalSearchKey(),
+    async (key) => {
+      const [query, dir] = key.split("\0");
+      return runPaneGlobalSearch("right", query, dir);
     },
-    async (req) => runPaneGlobalSearch("right", req.query, req.dir),
   );
 
   function paneGlobalSearchMeta(pane: PaneId): GlobalSearchMeta {
@@ -460,16 +470,20 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   }
 
   function updateActiveTab(updater: (tab: ExplorerTab) => ExplorerTab) {
-    const id = activeTab().id;
-    _tabs.update((list) => list.map((t) => (t.id === id ? updater(t) : t)));
+    const cur = activeTab();
+    const next = updater(cur);
+    if (next === cur) return;
+    const id = cur.id;
+    _tabs.update((list) => list.map((t) => (t.id === id ? next : t)));
     pruneDiskTreeSessions(_tabs());
   }
 
   function updatePane(pane: PaneId, updater: (state: PaneState) => PaneState) {
-    updateActiveTab((tab) => ({
-      ...tab,
-      [pane]: updater(tab[pane]),
-    }));
+    updateActiveTab((tab) => {
+      const prevPane = tab[pane];
+      const nextPane = updater(prevPane);
+      return nextPane === prevPane ? tab : { ...tab, [pane]: nextPane };
+    });
   }
 
   function bumpRefreshTick(pane?: PaneId) {
