@@ -4,6 +4,12 @@ import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { computeBreadcrumbLayout } from "../src/components/AddressBar";
 import {
+  adjacentTabId,
+  createTabDoubleClickDetector,
+  createTabWheelStepper,
+  shouldMiddleClickCloseTab,
+} from "../src/components/tabBarInteractions";
+import {
   hitTestDetailsRows,
   hitTestGridRows,
   mergeMarqueeSelection,
@@ -1075,6 +1081,96 @@ test("tab context menu supports Pin, Duplicate, Close left/right/other/all unpin
     // Ctrl+Shift+T restores the most recently closed tab
     await app.keyboard.press("mod+shift+t");
     await app.waitFor("label:TabGamma");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("supports double-click close, middle-click close, and wheel tab switching in the tab bar", async () => {
+  // 1. Unit checks for double-click close, middle-click close, and wheel tab stepping
+  const dbl = createTabDoubleClickDetector(380);
+  expect(
+    dbl.recordPress({ tabId: "t1", clickCount: 1, hasModifier: false, pinned: false, canClose: true, now: 1000 }),
+  ).toBe("select");
+  expect(
+    dbl.recordPress({ tabId: "t1", clickCount: 2, hasModifier: false, pinned: false, canClose: true, now: 1120 }),
+  ).toBe("close");
+  // Fast consecutive clicks on different tabs must not close
+  expect(
+    dbl.recordPress({ tabId: "t1", clickCount: 1, hasModifier: false, pinned: false, canClose: true, now: 2000 }),
+  ).toBe("select");
+  expect(
+    dbl.recordPress({ tabId: "t2", clickCount: 1, hasModifier: false, pinned: false, canClose: true, now: 2080 }),
+  ).toBe("select");
+  // Keyboard activation (clickCount === 0), pinned tabs, and single-tab windows never close
+  expect(
+    dbl.recordPress({ tabId: "t2", clickCount: 0, hasModifier: false, pinned: false, canClose: true, now: 2100 }),
+  ).toBe("select");
+  expect(
+    dbl.recordPress({ tabId: "t2", clickCount: 2, hasModifier: false, pinned: true, canClose: true, now: 2200 }),
+  ).toBe("select");
+  expect(
+    dbl.recordPress({ tabId: "t2", clickCount: 2, hasModifier: false, pinned: false, canClose: false, now: 2300 }),
+  ).toBe("select");
+
+  expect(shouldMiddleClickCloseTab("middle", false, true)).toBe(true);
+  expect(shouldMiddleClickCloseTab("middle", true, true)).toBe(false);
+  expect(shouldMiddleClickCloseTab("middle", false, false)).toBe(false);
+  expect(shouldMiddleClickCloseTab("left", false, true)).toBe(false);
+
+  const wheel = createTabWheelStepper({ pointsThreshold: 28, resetIdleMs: 250, lineDebounceMs: 25 });
+  expect(wheel.step({ delta: { x: 0, y: 3 }, deltaMode: "lines" }, 1000)).toBe(1);
+  expect(wheel.step({ delta: { x: 0, y: 3 }, deltaMode: "lines" }, 1010)).toBe(0);
+  expect(wheel.step({ delta: { x: 0, y: -3 }, deltaMode: "lines" }, 1050)).toBe(-1);
+  // Smooth trackpad points accumulate until reaching threshold
+  expect(wheel.step({ delta: { x: 0, y: 12 }, deltaMode: "points" }, 2000)).toBe(0);
+  expect(wheel.step({ delta: { x: 0, y: 18 }, deltaMode: "points" }, 2020)).toBe(1);
+  expect(wheel.step({ delta: { x: 0, y: -30 }, deltaMode: "points" }, 2040)).toBe(-1);
+
+  expect(adjacentTabId(["t1", "t2", "t3"], "t1", 1)).toBe("t2");
+  expect(adjacentTabId(["t1", "t2", "t3"], "t3", 1)).toBe("t1");
+  expect(adjacentTabId(["t1", "t2", "t3"], "t1", -1)).toBe("t3");
+  expect(adjacentTabId(["t1"], "t1", 1)).toBeNull();
+
+  // 2. E2E check: double-clicking an unpinned tab closes it, pinned & sole tabs stay open
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `tab-dblclick-${Date.now()}`);
+  const d1 = FileSystem.createDir(root, "KeepTab");
+  const d2 = FileSystem.createDir(root, "CloseByDbl");
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+
+    await enterFolder(app, d1);
+    await app.waitFor("role:tab[KeepTab]");
+
+    await app.keyboard.press("mod+t");
+    await enterFolder(app, d2);
+    await app.waitFor("role:tab[CloseByDbl]");
+
+    // Pin KeepTab and double-click it -> remains open
+    await app.rightClick("role:tab[KeepTab]");
+    await app.press("label:Pin tab");
+    await app.waitFor("label:Unpin KeepTab tab");
+    await app.press("role:tab[KeepTab]");
+    await app.press("role:tab[KeepTab]");
+    expect(app.shows("role:tab[KeepTab]")).toBe(true);
+
+    // Double-click unpinned CloseByDbl tab -> closes it cleanly
+    await app.press("role:tab[CloseByDbl]");
+    await app.press("role:tab[CloseByDbl]");
+    await app.waitFor("role:tab[CloseByDbl]", { state: "gone" });
+    expect(app.shows("role:tab[KeepTab]")).toBe(true);
+
+    // Unpin sole remaining tab and double-click -> stays open (cannot close last tab)
+    await app.press("label:Unpin KeepTab tab");
+    await app.press("role:tab[KeepTab]");
+    await app.press("role:tab[KeepTab]");
+    expect(app.shows("role:tab[KeepTab]")).toBe(true);
+
+    // Ctrl+Shift+T restores the double-click-closed tab
+    await app.keyboard.press("mod+shift+t");
+    await app.waitFor("role:tab[CloseByDbl]");
   } finally {
     FileSystem.deleteEntries([root]);
   }

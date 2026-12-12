@@ -1,6 +1,6 @@
-import type { ScrollRef } from "nsh";
+import type { PressEvent, ScrollRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, reduceMotion, Scroll, signal, View } from "nsh";
-import { Button as BaseButton, TitleBar } from "nsh/base";
+import { TitleBar } from "nsh/base";
 import { t } from "../i18n";
 import {
   activePaneDrag,
@@ -65,6 +65,12 @@ import {
   Text,
   TruncatedText,
 } from "../ui";
+import {
+  adjacentTabId,
+  createTabDoubleClickDetector,
+  createTabWheelStepper,
+  shouldMiddleClickCloseTab,
+} from "./tabBarInteractions";
 
 const TAB_BAR_DROP_ID = "tabbar:new-tab";
 const TAB_MAX_W = 196;
@@ -82,6 +88,41 @@ export function TopTabTitleBar() {
   const scrollX = signal(0);
   let currentScrollX = 0;
   let tabScrollRef: ScrollRef | null = null;
+  const doubleClickDetector = createTabDoubleClickDetector();
+  const wheelStepper = createTabWheelStepper();
+
+  const handleTabBarWheel = (e: WheelEvent) => {
+    const step = wheelStepper.step(e);
+    if (step === 0) return;
+    const list = tabs();
+    const targetId = adjacentTabId(
+      list.map((item) => item.id),
+      activeTabId(),
+      step,
+    );
+    if (targetId && targetId !== activeTabId()) {
+      doubleClickDetector.reset();
+      selectTab(targetId);
+    }
+  };
+
+  const handleTabPress = (tabId: string, pinned: boolean, e: PressEvent) => {
+    const hasModifier = Boolean(
+      e.modifiers.control || e.modifiers.shift || e.modifiers.alt || e.modifiers.platform,
+    );
+    const action = doubleClickDetector.recordPress({
+      tabId,
+      clickCount: e.clickCount,
+      hasModifier,
+      pinned,
+      canClose: tabs().length > 1,
+    });
+    if (action === "close") {
+      closeTab(tabId);
+    } else {
+      selectTab(tabId);
+    }
+  };
 
   const draggingFolders = () => isDraggingFolders();
   const tabBarFolderDropHovered = () =>
@@ -230,6 +271,7 @@ export function TopTabTitleBar() {
             extDropTabBar.set(false);
             void openDroppedFoldersInTabs(e.uris);
           }}
+          onWheel={handleTabBarWheel}
           class={`flex-1 min-w-0 flex-row items-end gap-1 rounded-t-lg ${
             isTabBarDetachHovered() || tabBarFolderDropHovered() || isCrossWindowTabDropHovered()
               ? "bg-primary/10"
@@ -312,6 +354,7 @@ export function TopTabTitleBar() {
 
                 return (
                   <View
+                    onWheel={handleTabBarWheel}
                     onMoveShouldSetResponder={(_e, g) =>
                       canDragTab() && Math.hypot(g.dx, g.dy) > 8
                     }
@@ -356,6 +399,12 @@ export function TopTabTitleBar() {
                               getLabel: () => title(),
                             });
                           }}
+                          onMouseUp={(e) => {
+                            if (shouldMiddleClickCloseTab(e.button, Boolean(tab().pinned), canClose())) {
+                              doubleClickDetector.reset();
+                              closeTab(tab().id);
+                            }
+                          }}
                           style={{ width: tabLayout().tabWidth }}
                           class={`h-8 flex-row items-center rounded-t-lg border-x border-t px-2 gap-1 ${
                             dropHovered()
@@ -365,11 +414,13 @@ export function TopTabTitleBar() {
                                 : "border-transparent bg-transparent hover:bg-muted/70"
                           } ${MOTION_CLASSES.hoverWash}`}
                         >
-                          <BaseButton
+                          <View
+                            accessible
+                            focusable
                             role="tab"
-                            selected={isActive()}
                             accessibilityLabel={title()}
-                            onPress={() => selectTab(tab().id)}
+                            accessibilityState={{ selected: isActive() }}
+                            onPress={(e) => handleTabPress(tab().id, Boolean(tab().pinned), e)}
                             class="flex-1 min-w-0 flex-row items-center gap-1.5 py-1 focus-visible:outline-2 focus-visible:outline-ring"
                           >
                             <Icon
@@ -409,7 +460,7 @@ export function TopTabTitleBar() {
                                   : "text-muted-foreground"
                               }`}
                             />
-                          </BaseButton>
+                          </View>
                           <If when={tab().pinned}>
                             <IconButton
                               icon="pin"
