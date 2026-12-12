@@ -206,6 +206,39 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.4.2": {
+    date: "2026-12-12",
+    en: `### Added
+- **Customizable Keyboard Shortcuts**: Redesigned **Settings → Shortcuts** with grouped keybindings, live key recording, conflict detection & replacement, per-action clear/reset, instant hot rebinding, and synced hints across menus and toolbars.
+- **Dedicated File Preview Settings**: Added **Settings → File Preview** for Spacebar Quick Look, default video/audio playback (auto-play, mute, loop), code soft-wrap, Markdown rendered/source mode, text preview limit, and Details pane inline previews.
+- **Global Columns View & Per-Folder View Toggle (#2)**: Columns view now applies globally across all hierarchical folders while preserving per-folder Details/Grid memory, and adds a **Remember view per folder** toggle in **Settings → Files & folders**.
+- **Tab Bar Quick Gestures & Pinned Tab Ordering (#1)**: Added double-click/middle-click close, wheel tab switching, window close on last unpinned tab, and left-grouped pinned tabs.
+
+### Changed
+- **Streamlined \`.3mf\` Interaction & Details Pane Layout**: Double-clicking \`.3mf\` files opens them with the system default app while \`Space\` triggers Quick Look; fixed Details pane button overflow.
+
+### Fixed
+- **RTL Arabic/Persian Shaping & Tab Path Tooltips (#3)**: Fixed broken Arabic/Persian cursive ligatures in filenames and added full-path hover tooltips to tabs.
+- **Tab-Switch Scroll & View State Preservation**: Preserved list/grid scroll offsets, active Settings section & scroll position, Trash filters, and folder group collapse state across tab switches.
+- **Click Flicker & List Viewport Jumps**: Eliminated redundant directory reloads on click and stopped repeated list viewport jumps after search reveal.
+- **Shell Virtual Namespaces & Stale Favorites/Tags**: Forwarded Control Panel and virtual shell paths to Windows Explorer; added one-click unpin for missing favorites and pruned deleted local paths from tags.
+- **Auto-Updater Startup Retries & Clean Quit**: Retried failed startup checks and aborted in-progress update downloads when quitting from the system tray.`,
+    zh: `### Added
+- **自定义快捷键**：重做「设置 → 快捷键」，支持分组展示、点击录键、冲突检测与一键替换、单条清除/恢复默认与全部重置，修改实时生效并同步全界面提示。
+- **独立「文件预览」设置栏**：新增「设置 → 文件预览」，支持空格快速预览、音视频默认播放（自动播放/静音/循环）、代码换行、Markdown 渲染/源码模式、文本上限及详情窗格内联预览开关。
+- **全局分栏视图与按文件夹记忆视图开关（#2）**：分栏视图改为跨目录全局生效且保留原有详细信息/图标记忆，并在「设置 → 文件与文件夹」新增「按文件夹记忆视图」开关。
+- **标签页快捷手势与固定标签排序（#1）**：支持双击/中键关闭、滚轮切换、关闭最后未固定标签关闭窗口，以及固定标签自动靠左归组。
+
+### Changed
+- **优化 \`.3mf\` 交互与详情窗格排版**：\`.3mf\` 改为双击使用系统默认程序打开、空格键快速预览；修复详情窗格按钮排版溢出。
+
+### Fixed
+- **RTL 阿拉伯语/波斯语连写修复与标签路径提示（#3）**：修复阿拉伯语/波斯语文件名连写断裂，并为标签页补充完整路径悬浮提示。
+- **切换标签页保留滚动与页面状态**：完整保留列表/网格滚动位置、设置页分类与滚动、回收站筛选排序及分组折叠状态。
+- **消除点击闪烁与视口跳动**：消除点击选中时的重复刷盘闪烁与搜索跳转后的列表视口跳动。
+- **系统虚拟目录转发与失效收藏夹/标签清理**：控制面板等系统虚拟目录自动转交资源管理器；失效收藏夹支持一键取消固定，失效本地标签自动清理。
+- **自动更新启动重试与下载中顺畅退出**：启动检查失败自动重试，托盘退出时自动中止下载避免卡住退出。`,
+  },
   "0.4.1": {
     date: "2026-12-11",
     en: `### Added

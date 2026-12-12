@@ -5,6 +5,24 @@ All notable changes to **VeloFiles** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-12
+
+### Added
+- **Customizable Keyboard Shortcuts**: Redesigned **Settings → Shortcuts** into an interactive keybinding editor grouped by **Navigation & Tabs**, **File Operations**, and **Views & Tools** with live key recording, platform-reserved key validation, inline conflict detection & replacement, per-action clear/reset, one-click reset-all, instant hot rebinding, and synced shortcut hints across toolbars, menus, and tray items.
+- **Dedicated File Preview Settings**: Added **Settings → File Preview** to configure Spacebar Quick Look, default video/audio playback behavior (auto-play, mute, loop), code soft-wrap, Markdown rendered/source mode (plus live header toggle inside Quick Look), max inline text preview size, and Details pane inline text / 3D previews.
+- **Global Columns View & Per-Folder View Toggle (#2)**: Columns view now applies globally across all hierarchical folders without clobbering saved per-folder Details/Grid layouts, preserves Columns view inside empty subfolders, and adds a **Remember view per folder** toggle under **Settings → Files & folders**.
+- **Tab Bar Quick Gestures & Pinned Tab Ordering (#1)**: Added double-click and middle-click tab closing, mouse-wheel tab switching, automatic window close when closing the last unpinned tab, left-grouped pinned tab ordering, and streamlined tab context menus.
+
+### Changed
+- **Streamlined `.3mf` Interaction & Details Pane Layout**: Double-clicking `.3mf` files now opens them in the system default application (e.g. slicer) while pressing `Space` opens Quick Look and **Browse contents** enters the virtual archive view; fixed Details pane action button overflow.
+
+### Fixed
+- **RTL Arabic/Persian Cursive Shaping & Tab Path Tooltips (#3)**: Removed legacy zero-width Word Joiner injection that broke Arabic/Persian cursive ligatures, locked LTR base direction on single-line labels so RTL filenames keep proper layout and trailing extensions, calibrated Arabic/Persian width estimation, and added full-path hover tooltips to truncated tabs.
+- **Tab-Switch Scroll & View State Preservation**: Preserved file list/grid scroll offsets, active Settings section/search/scroll position, Trash filter/sort state, and collapsed folder groups when switching between tabs.
+- **Click Flicker & List Viewport Jump Prevention**: Stabilized `resource()` source keys and skipped no-op pane updates to eliminate redundant disk reloads and empty-folder flicker on click, and consumed `selectionScrollSeq` once so clicking list items never causes repeated viewport jumps.
+- **Windows Shell Virtual Namespaces & Stale Favorites/Tags**: Forwarded Control Panel and virtual Windows shell namespaces back to Windows Explorer when registered as default handler; added one-click **Unpin from Favorites** on missing favorite folders and pruned deleted local paths from colored tags.
+- **Auto-Updater Startup Retries & Clean Quit**: Retried failed startup update checks cleanly and aborted in-progress update downloads automatically when quitting from the system tray.
+
 ## [0.4.1] - 2026-12-11
 
 ### Added
