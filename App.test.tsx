@@ -123,16 +123,43 @@ test("moves to Recycle Bin without confirmation prompt while keeping confirmatio
 });
 
 test("pins and unpins the current folder in Favorites", async () => {
-  const curDirName = folderTitleFromPath(FileSystem.currentDir());
+  const curDir = FileSystem.currentDir();
+  const curDirName = folderTitleFromPath(curDir);
+  const deadDirName = `stale-fav-${Date.now()}`;
+  const deadDir = FileSystem.createDir(`${curDir}\\.nsh`, deadDirName);
   const app = await open("./App.tsx", DESKTOP);
-  await app.waitFor("App.tsx");
+  try {
+    await app.waitFor("App.tsx");
 
-  await app.press("label:Pin folder to Favorites");
-  await app.waitFor("id:sidebar-favorites");
-  await app.waitFor(`label:Favorite ${curDirName}`);
+    await app.press("label:Pin folder to Favorites");
+    await app.waitFor("id:sidebar-favorites");
+    await app.waitFor(`label:Favorite ${curDirName}`);
 
-  await app.press("label:Unpin folder from Favorites");
-  await app.waitFor("id:sidebar-favorites", { state: "gone" });
+    await app.press("label:Unpin folder from Favorites");
+    await app.waitFor("id:sidebar-favorites", { state: "gone" });
+
+    // Pin a temp folder, delete it externally, click its stale favorite -> offers one-click removal
+    await enterFolder(app, deadDir);
+    await app.waitFor("This folder is empty");
+    await app.press("label:Pin folder to Favorites");
+    await app.waitFor(`label:Favorite ${deadDirName}`);
+    await enterFolder(app, curDir);
+    await app.waitFor("App.tsx");
+    FileSystem.deleteEntries([deadDir]);
+
+    await app.press(`label:Favorite ${deadDirName}`);
+    await app.waitFor("Could not open folder");
+    await app.waitFor("Unpin from Favorites");
+    await app.press("role:button[Unpin from Favorites]");
+    await app.waitFor("Recent locations");
+    await app.waitFor(`label:Favorite ${deadDirName}`, { state: "gone" });
+  } finally {
+    try {
+      FileSystem.deleteEntries([deadDir]);
+    } catch {
+      // already deleted during test
+    }
+  }
 });
 
 test("opens Properties via Alt+Enter and computes SHA-256 hash", async () => {

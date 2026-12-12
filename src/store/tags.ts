@@ -168,6 +168,28 @@ export function clearTagsOnPaths(paths: readonly string[]) {
   persistTags(next);
 }
 
+/** Clears tags on `paths` as well as any tagged descendants inside deleted directories. */
+export function clearTagsUnderPaths(paths: readonly string[]) {
+  if (paths.length === 0) return;
+  const prefixes = paths.map(normalizeTagKey).filter(Boolean);
+  if (prefixes.length === 0) return;
+  const cur = _tagMap();
+  let changed = false;
+  const next: Record<string, TagEntryRecord> = { ...cur };
+  for (const key of Object.keys(cur)) {
+    if (prefixes.some((prefix) => key === prefix || key.startsWith(`${prefix}\\`))) {
+      delete next[key];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  batch(() => {
+    _tagMap.set(next);
+    _tagsVersion.update((v) => v + 1);
+  });
+  persistTags(next);
+}
+
 /** Relocate direct and descendant tags using the paths actually returned by the filesystem. */
 export function migrateMovedTags(pairs: TransferPair[]) {
   const moves = new Map(pairs.map((pair) => [normalizeTagKey(pair.from), pair.to]));

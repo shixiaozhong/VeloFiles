@@ -29,10 +29,12 @@ import {
   gitShowIgnoredBadge,
   gitStatusEnabled,
   gitTimeoutSecs,
+  HOME_VIEW_PATH,
   importDroppedFiles,
   inlineRename,
   isArchiveView,
   isDropTargetHovered,
+  isFavorite,
   isHomeView,
   isLinuxView,
   isNonDirectoryPath,
@@ -58,6 +60,7 @@ import {
   pathsEqual,
   refresh,
   registerDropTarget,
+  removeFavorite,
   requestGitStatusForDir,
   selectionScrollSeq,
   selectOnly,
@@ -831,6 +834,18 @@ export function FileListView(props: { pane?: PaneId }) {
                   action={
                     <View class="flex-row gap-2">
                       <Button label={t("common.retry")} variant="outline" size="sm" onPress={refresh} />
+                      <If when={isFavorite(state().path)}>
+                        <Button
+                          label={t("commandBar.unpinFromFavorites")}
+                          icon="pin-off"
+                          variant="outline"
+                          size="sm"
+                          onPress={() => {
+                            removeFavorite(state().path);
+                            navigate(HOME_VIEW_PATH, pane());
+                          }}
+                        />
+                      </If>
                       <Button
                         label={t("fileList.goHome")}
                         variant="secondary"

@@ -34,7 +34,13 @@ import {
   sortKeyForPath,
   type DefaultOpenLocation,
 } from "./prefs";
-import { isTagView, tagColorFromPath, tagDef, taggedPathsForColor } from "./tags";
+import {
+  clearTagsOnPaths,
+  isTagView,
+  tagColorFromPath,
+  tagDef,
+  taggedPathsForColor,
+} from "./tags";
 
 export type PaneId = "left" | "right";
 export type KeyboardZone = "files" | "sidebar-grid" | "sidebar-favorites" | "sidebar-tree";
@@ -254,7 +260,30 @@ export async function loadPaneListing(path: string, hidden: boolean): Promise<Di
   }
   const tagColor = tagColorFromPath(path);
   if (tagColor) {
-    const entries = await FileSystem.statEntries(taggedPathsForColor(tagColor));
+    const requested = taggedPathsForColor(tagColor);
+    const entries = await FileSystem.statEntries(requested);
+    if (requested.length > entries.length) {
+      const existingKeys = new Set(entries.map((e) => normalizePathKey(e.path)));
+      const mountedDrives = new Set(
+        drives()
+          .map((d) => normalizePathKey(d.path))
+          .filter((k) => /^[a-z]:$/.test(k)),
+      );
+      const missing = requested.filter((raw) => {
+        const key = normalizePathKey(raw);
+        if (existingKeys.has(key)) return false;
+        // Preserve tags on offline UNC/network/WSL paths or unmounted removable drives.
+        if (key.startsWith("\\\\")) return false;
+        const driveMatch = /^([a-z]:)(?:\\|$)/.exec(key);
+        if (driveMatch && mountedDrives.size > 0 && !mountedDrives.has(driveMatch[1])) {
+          return false;
+        }
+        return true;
+      });
+      if (missing.length > 0) {
+        clearTagsOnPaths(missing);
+      }
+    }
     return { path, entries };
   }
   return FileSystem.listDir(path, hidden);

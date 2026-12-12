@@ -8,6 +8,7 @@ import { isArchiveView } from "../archivePath";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
 import { invalidateFolderSizesForDir } from "./folderSizes";
+import { clearTagsUnderPaths } from "./tags";
 import {
   bumpRefreshTickAllWindows,
   bumpTrashVersion,
@@ -271,6 +272,9 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
     batch(() => {
       if (removedPaths.length > 0) {
         origin.tabs.removePathsFromSelection(removedPaths);
+        if (deletedPermanently) {
+          clearTagsUnderPaths(removedPaths);
+        }
       }
       void refreshGlobalDrives();
       bumpRefreshTickAllWindows();

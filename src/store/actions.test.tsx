@@ -24,10 +24,18 @@ import {
 import { openExplorerWindow, openWindows, removeExplorerWindow } from "./windows";
 import {
   createTabsStore,
+  loadPaneListing,
   moveTabToWindow,
   registerTabsStore,
   unregisterTabsStore,
 } from "./tabs";
+import {
+  clearTagsOnPaths,
+  clearTagsUnderPaths,
+  tagCounts,
+  taggedPathsForColor,
+  toggleTagOnPaths,
+} from "./tags";
 
 function sampleEntry(name: string): FileEntry {
   return {
@@ -350,5 +358,38 @@ test("no-op clearSelection and selection changes never re-trigger folder listing
   } finally {
     store.dispose();
     FileSystem.deleteEntries([emptyDir]);
+  }
+});
+
+test("prunes missing local paths when opening a tag view and clears descendant tags on permanent delete", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `tag-prune-test-${Date.now()}`);
+  const liveFile = FileSystem.createFile(root, "alive.txt");
+  const goneFile = FileSystem.createFile(root, "gone.txt");
+  const subDir = FileSystem.createDir(root, "sub");
+  const childFile = FileSystem.createFile(subDir, "nested.txt");
+  const uncPath = "\\\\offline-test-host\\share\\remote.txt";
+
+  try {
+    toggleTagOnPaths([liveFile, goneFile, childFile, uncPath], "red");
+    expect(tagCounts().red).toBe(4);
+
+    // Deleting a directory clears tags on both the directory and tagged descendants inside it
+    clearTagsUnderPaths([subDir]);
+    expect(taggedPathsForColor("red")).not.toContain(childFile);
+    expect(tagCounts().red).toBe(3);
+
+    // Externally deleting `goneFile` and opening `tag://red` prunes the dead local path
+    // while keeping both the live local file and the offline UNC path untouched
+    FileSystem.deleteEntries([goneFile]);
+    const listing = await loadPaneListing("tag://red", false);
+    expect(listing.entries.map((e) => e.path)).toEqual([liveFile]);
+    expect(taggedPathsForColor("red")).toContain(liveFile);
+    expect(taggedPathsForColor("red")).not.toContain(goneFile);
+    expect(taggedPathsForColor("red")).toContain(uncPath);
+    expect(tagCounts().red).toBe(2);
+  } finally {
+    clearTagsOnPaths([liveFile, goneFile, childFile, uncPath]);
+    FileSystem.deleteEntries([root]);
   }
 });
