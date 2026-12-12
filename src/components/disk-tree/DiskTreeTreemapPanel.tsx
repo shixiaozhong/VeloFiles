@@ -13,6 +13,7 @@ import {
   openInTerminal,
   openNewTab,
   revealPathInExplorer,
+  shortcutLabel,
 } from "../../store";
 import {
   ContextMenu,
@@ -164,7 +165,7 @@ export function DiskTreeTreemapPanel(props: {
                       <MenuItem
                         label={t("diskTree.openFolderInTerminal")}
                         icon="terminal"
-                        shortcut="Ctrl+`"
+                        shortcut={shortcutLabel("openTerminal")}
                         onSelect={() => openInTerminal(props.focusedPath)}
                       />
                       <MenuItem

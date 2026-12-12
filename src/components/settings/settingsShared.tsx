@@ -81,7 +81,7 @@ export const SETTINGS_KEYWORDS = {
   folderSizes: "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小",
   quickAccess: "windows quick access sync pinned favorites 快速访问 同步 收藏夹",
   pinnedMenu: "context menu pinned shell extensions order sort reorder drag more options 右键 菜单 固定 扩展 排序 拖拽",
-  shortcuts: "keyboard shortcuts keybindings 快捷键",
+  shortcuts: "keyboard shortcuts keybindings hotkey custom rebind reset conflict navigation tabs files workspace quick look 快捷键 按键 键位 自定义 修改 冲突 恢复默认 导航 标签页 文件",
   launcher: "quick launcher search listary ntfs mft refs service hotkey floating popup 快速启动器 搜索 索引 服务 快捷键 悬浮窗",
 } as const;
 

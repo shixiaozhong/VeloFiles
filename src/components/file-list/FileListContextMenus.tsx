@@ -40,6 +40,7 @@ import {
   openFileLocation,
   openFolderProperties,
   openNewFileDialog,
+  shortcutLabel,
   openNewFolderDialog,
   openNewTab,
   openProperties,
@@ -125,20 +126,20 @@ export function EntryContextMenuItems(props: {
         <MenuQuickAction
           label={isCut() ? t("fileList.cutInClipboard") : `${t("common.cut")}${countSuffix()}`}
           icon="scissors"
-          shortcut="Ctrl+X"
+          shortcut={shortcutLabel("cut")}
           active={isCut()}
           onSelect={() => cutSelected(multiPaths())}
         />
         <MenuQuickAction
           label={`${t("common.copy")}${countSuffix()}`}
           icon="copy"
-          shortcut="Ctrl+C"
+          shortcut={shortcutLabel("copy")}
           onSelect={() => copySelected(multiPaths())}
         />
         <MenuQuickAction
           label={t("common.pasteHere")}
           icon="clipboard-paste"
-          shortcut="Ctrl+V"
+          shortcut={shortcutLabel("paste")}
           disabled={!hasPasteableFiles()}
           onSelect={() => void pasteHere(props.pane)}
         />
@@ -149,7 +150,7 @@ export function EntryContextMenuItems(props: {
               : t("common.rename")
           }
           icon="pencil"
-          shortcut="F2"
+          shortcut={shortcutLabel("rename")}
           onSelect={() =>
             multiEntries().length > 1
               ? openBatchRenameDialog(multiEntries())
@@ -159,7 +160,7 @@ export function EntryContextMenuItems(props: {
         <MenuQuickAction
           label={`${t("common.moveToRecycleBinEllipsis")}${countSuffix()}`}
           icon="trash-2"
-          shortcut="Del"
+          shortcut={shortcutLabel("deleteToTrash")}
           destructive
           onSelect={() => void confirmDelete(multiEntries(), false)}
         />
@@ -292,7 +293,7 @@ export function EntryContextMenuItems(props: {
       <MenuItem
         label={`${t("common.copyPath")}${countSuffix()}`}
         icon="link-2"
-        shortcut="Ctrl+Shift+C"
+        shortcut={shortcutLabel("copyPath")}
         onSelect={() => void copyPathsToClipboard(multiPaths())}
       />
       <If when={fileTagsEnabled()}>
@@ -384,7 +385,7 @@ export function EntryContextMenuItems(props: {
       <MenuItem
         label={t("common.properties")}
         icon="info"
-        shortcut="Alt+Enter"
+        shortcut={shortcutLabel("properties")}
         onSelect={() => openProperties(props.entry())}
       />
       <MenuSeparator />
@@ -407,28 +408,28 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
         <MenuQuickAction
           label={t("common.pasteHere")}
           icon="clipboard-paste"
-          shortcut="Ctrl+V"
+          shortcut={shortcutLabel("paste")}
           disabled={!hasPasteableFiles()}
           onSelect={() => void pasteHere(props.pane)}
         />
         <MenuQuickAction
           label={canUndo() ? t("commandBar.undoAction", { action: undoLabel() }) : t("common.undo")}
           icon="undo-2"
-          shortcut="Ctrl+Z"
+          shortcut={shortcutLabel("undo")}
           disabled={!canUndo()}
           onSelect={() => undoLastAction()}
         />
         <MenuQuickAction
           label={canRedo() ? t("commandBar.redoAction", { action: redoLabel() }) : t("common.redo")}
           icon="redo-2"
-          shortcut="Ctrl+Y"
+          shortcut={shortcutLabel("redo")}
           disabled={!canRedo()}
           onSelect={() => redoLastAction()}
         />
         <MenuQuickAction
           label={t("common.refresh")}
           icon="refresh-cw"
-          shortcut="F5"
+          shortcut={shortcutLabel("refresh")}
           onSelect={refresh}
         />
       </MenuQuickBar>
@@ -544,7 +545,7 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
         <MenuItem
           label={t("fileList.newFolderEllipsis")}
           icon="folder-plus"
-          shortcut="Ctrl+Shift+N"
+          shortcut={shortcutLabel("newFolder")}
           onSelect={() => {
             setActivePane(props.pane);
             openNewFolderDialog();
@@ -562,7 +563,7 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
       <MenuItem
         label={t("common.copyFolderPath")}
         icon="link-2"
-        shortcut="Ctrl+Shift+C"
+        shortcut={shortcutLabel("copyPath")}
         onSelect={() => void copyPathsToClipboard([folderPath()])}
       />
       <If when={diskTreeEnabled()}>
@@ -576,7 +577,7 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
       <MenuItem
         label={t("common.properties")}
         icon="info"
-        shortcut="Alt+Enter"
+        shortcut={shortcutLabel("properties")}
         onSelect={() => void openFolderProperties(folderPath())}
       />
       <MenuSeparator />

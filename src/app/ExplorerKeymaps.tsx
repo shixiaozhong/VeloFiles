@@ -1,6 +1,6 @@
 // Window-scoped keyboard shortcut bindings for the Explorer shell and file list.
-import type { InputRef } from "nsh";
-import { keymap } from "nsh";
+import type { InputRef, KeyBindingOptions } from "nsh";
+import { cleanup, effect, keymap } from "nsh";
 import { is3mfPath } from "../archivePath";
 import {
   activeDialog,
@@ -28,12 +28,15 @@ import {
   cutSelected,
   dualPaneEnabled,
   editingPath,
+  globalHotkeyCombo,
   goBack,
   goForward,
   goUp,
   gridColumnCount,
   inlineRename,
   isBrowsableArchivePath,
+  isKeystrokeBound,
+  isShortcutCustomized,
   isVirtualView,
   keyboardZone,
   launcherOpen,
@@ -65,6 +68,8 @@ import {
   setSearchQuery,
   setSearchScope,
   settingsOpen,
+  shortcutKey,
+  shortcutRecording,
   stepQuickLook,
   switchActivePane,
   tabs,
@@ -74,6 +79,7 @@ import {
   toggleShelf,
   undoLastAction,
   viewMode,
+  type ShortcutActionId,
 } from "../store";
 
 /** Active only when at least one file/folder is selected in the file list so Enter opens it instead of re-clicking a focused row. */
@@ -148,16 +154,27 @@ export function FileListKeymap() {
 
 /** Active only while Quick Look can toggle (open or an entry is selected). */
 export function QuickLookSpaceKey() {
-  keymap.bind(
-    "space",
-    () => toggleQuickLook(),
-    { when: "notEditing", forFocus: true, overFocused: true },
-  );
+  effect(() => {
+    if (shortcutRecording() !== null) return;
+    const stroke = shortcutKey("quickLook");
+    if (!stroke) return;
+    try {
+      const unbind = keymap.bind(stroke, () => toggleQuickLook(), {
+        when: "notEditing",
+        forFocus: true,
+        overFocused: true,
+      });
+      cleanup(unbind);
+    } catch {
+      // Ignore invalid/reserved keystrokes safely.
+    }
+  });
   return null;
 }
 
 export function canNavigateFileList(): boolean {
   return (
+    shortcutRecording() === null &&
     !activeDialog() &&
     !inlineRename() &&
     !conflictPrompt() &&
@@ -173,6 +190,7 @@ export function canNavigateFileList(): boolean {
 
 export function canToggleQuickLook(): boolean {
   if (
+    shortcutRecording() !== null ||
     activeDialog() ||
     inlineRename() ||
     conflictPrompt() ||
@@ -181,8 +199,10 @@ export function canToggleQuickLook(): boolean {
   ) {
     return false;
   }
+  const stroke = shortcutKey("quickLook");
+  if (!stroke) return false;
   if (quickLookEntry() !== null) return true;
-  if (!previewSpaceQuickLook()) return false;
+  if (stroke === "space" && !previewSpaceQuickLook()) return false;
   const selected = primarySelectedEntry();
   return (
     selected !== null &&
@@ -196,16 +216,43 @@ export function bindExplorerWindowKeymaps(options: {
   getSearchInput: () => InputRef | undefined;
   onCloseWindow: () => void;
 }) {
-  keymap.bind({
-    "alt+left": () => goBack(),
-    "alt+right": () => goForward(),
-    "alt+up": () => goUp(),
-    f5: () => refresh(),
-    "mod+r": () => refresh(),
-    "mod+n": () => openExplorerWindow(),
-    "mod+t": () => openNewTab(),
-    "mod+shift+t": () => reopenClosedTab(),
-    "mod+w": () => {
+  effect(() => {
+    // Suspend all Explorer shortcuts while the user is recording a new keybinding in Settings.
+    if (shortcutRecording() !== null) return;
+
+    const unbinds: (() => void)[] = [];
+    const bindOne = (
+      stroke: string | null | undefined,
+      handler: () => void,
+      opts?: KeyBindingOptions,
+    ) => {
+      if (!stroke) return;
+      try {
+        unbinds.push(keymap.bind(stroke, handler, opts));
+      } catch {
+        // Ignore platform-reserved or malformed bindings so other shortcuts remain active.
+      }
+    };
+    const bindAction = (
+      id: ShortcutActionId,
+      handler: () => void,
+      opts?: KeyBindingOptions,
+    ) => {
+      bindOne(shortcutKey(id), handler, opts);
+    };
+
+    // Core navigation, tab, and workspace shortcuts
+    bindAction("goBack", () => goBack());
+    bindAction("goForward", () => goForward());
+    bindAction("goUp", () => goUp());
+    bindAction("refresh", () => refresh());
+    if (!isShortcutCustomized("refresh") && !isKeystrokeBound("mod+r")) {
+      bindOne("mod+r", () => refresh());
+    }
+    bindAction("newWindow", () => openExplorerWindow());
+    bindAction("newTab", () => openNewTab());
+    bindAction("reopenTab", () => reopenClosedTab());
+    bindAction("closeTab", () => {
       const list = tabs();
       const curId = activeTabId();
       const curTab = list.find((item) => item.id === curId);
@@ -215,28 +262,31 @@ export function bindExplorerWindowKeymaps(options: {
       } else {
         options.onCloseWindow();
       }
-    },
-    "mod+k": () => {
+    });
+    bindAction("fullDiskSearch", () => {
       if (quickSearchEnabled()) {
         setSearchScope("global");
         const searchInput = options.getSearchInput();
         searchInput?.focus();
         searchInput?.setSelection(0, 99999);
       }
-    },
-    "alt+space": () => {
-      if (quickSearchEnabled()) toggleLauncher();
-    },
-    "mod+shift+n": () => openNewFolderDialog(),
-    "mod+,": () => openSettings(),
-    "mod+`": () => openInTerminal(),
-    "alt+shift+p": () => toggleDualPane(),
-    "alt+shift+s": () => toggleShelf(),
-  });
+    });
+    const launcherCombo = globalHotkeyCombo();
+    if (!isKeystrokeBound(launcherCombo)) {
+      bindOne(launcherCombo, () => {
+        if (quickSearchEnabled()) toggleLauncher();
+      });
+    }
+    bindAction("newFolder", () => openNewFolderDialog());
+    bindAction("openSettings", () => openSettings());
+    bindAction("openTerminal", () => openInTerminal());
+    bindAction("dualPane", () => toggleDualPane());
+    bindAction("fileShelf", () => toggleShelf());
 
-  keymap.bind(
-    {
-      "mod+l": () => {
+    // Always-active focus shortcuts (work even inside text inputs)
+    bindAction(
+      "editAddress",
+      () => {
         if (editingPath()) {
           const pathInput = options.getPathInput();
           pathInput?.focus();
@@ -245,31 +295,29 @@ export function bindExplorerWindowKeymaps(options: {
           setEditingPath(true);
         }
       },
-      "mod+f": () => options.getSearchInput()?.focus(),
-    },
-    { when: "always" },
-  );
+      { when: "always" },
+    );
+    bindAction("focusFilter", () => options.getSearchInput()?.focus(), { when: "always" });
 
-  keymap.bind(
-    {
-      f2: () => openRenameDialog(),
-      "mod+c": () => copySelected(),
-      "mod+shift+c": () => void copyPathsToClipboard(),
-      "mod+x": () => cutSelected(),
-      "mod+v": () => void pasteHere(),
-      "mod+z": () => undoLastAction(),
-      "mod+y": () => redoLastAction(),
-      "mod+shift+z": () => redoLastAction(),
-      "mod+a": () => selectAll(),
-      delete: () => void confirmDelete(undefined, false),
-      "shift+delete": () => void confirmDelete(undefined, true),
-      left: () => {
-        if (quickLookEntry()) stepQuickLook(-1);
-      },
-      right: () => {
-        if (quickLookEntry()) stepQuickLook(1);
-      },
-      "alt+enter": () => {
+    // File operations (disabled while typing inside text inputs)
+    bindAction("rename", () => openRenameDialog(), { when: "notEditing" });
+    bindAction("copy", () => copySelected(), { when: "notEditing" });
+    bindAction("copyPath", () => void copyPathsToClipboard(), { when: "notEditing" });
+    bindAction("cut", () => cutSelected(), { when: "notEditing" });
+    bindAction("paste", () => void pasteHere(), { when: "notEditing" });
+    bindAction("undo", () => undoLastAction(), { when: "notEditing" });
+    bindAction("redo", () => redoLastAction(), { when: "notEditing" });
+    if (!isShortcutCustomized("redo") && !isKeystrokeBound("mod+shift+z")) {
+      bindOne("mod+shift+z", () => redoLastAction(), { when: "notEditing" });
+    }
+    bindAction("selectAll", () => selectAll(), { when: "notEditing" });
+    bindAction("deleteToTrash", () => void confirmDelete(undefined, false), { when: "notEditing" });
+    bindAction("permanentDelete", () => void confirmDelete(undefined, true), {
+      when: "notEditing",
+    });
+    bindAction(
+      "properties",
+      () => {
         if (
           activeDialog() ||
           conflictPrompt() ||
@@ -281,7 +329,27 @@ export function bindExplorerWindowKeymaps(options: {
         }
         openProperties();
       },
-      escape: () => {
+      { when: "notEditing" },
+    );
+
+    // Fixed built-in Quick Look stepping and Escape dismissal
+    bindOne(
+      "left",
+      () => {
+        if (quickLookEntry()) stepQuickLook(-1);
+      },
+      { when: "notEditing" },
+    );
+    bindOne(
+      "right",
+      () => {
+        if (quickLookEntry()) stepQuickLook(1);
+      },
+      { when: "notEditing" },
+    );
+    bindOne(
+      "escape",
+      () => {
         if (launcherOpen()) {
           closeLauncher();
         } else if (inlineRename()) {
@@ -308,7 +376,13 @@ export function bindExplorerWindowKeymaps(options: {
           clearSelection();
         }
       },
-    },
-    { when: "notEditing" },
-  );
+      { when: "notEditing" },
+    );
+
+    cleanup(() => {
+      for (const unbind of unbinds) {
+        unbind();
+      }
+    });
+  });
 }

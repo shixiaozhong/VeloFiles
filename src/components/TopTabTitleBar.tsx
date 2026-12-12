@@ -40,6 +40,7 @@ import {
   registerTabElement,
   reopenClosedTab,
   selectTab,
+  shortcutLabel,
   sidebarOpen,
   splitPaneToNewTab,
   startTabDrag,
@@ -535,7 +536,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                       <MenuItem
                         label={t("tabs.reopenClosedTab")}
                         icon="rotate-ccw"
-                        shortcut="Ctrl+Shift+T"
+                        shortcut={shortcutLabel("reopenTab")}
                         disabled={!canReopenClosedTab()}
                         onSelect={() => reopenClosedTab()}
                       />
@@ -543,7 +544,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                       <MenuItem
                         label={t("tabs.closeTab")}
                         icon="x"
-                        shortcut="Ctrl+W"
+                        shortcut={shortcutLabel("closeTab")}
                         onSelect={() => handleCloseTab(tab().id)}
                       />
                       <MenuItem
@@ -624,7 +625,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
               variant="outline"
               accessibilityLabel={t("tabs.newTab")}
               tooltip={t("tabs.newTab")}
-              shortcut="Ctrl+T"
+              shortcut={shortcutLabel("newTab")}
               onPress={() => openNewTab()}
               class="size-6 rounded-full"
             />

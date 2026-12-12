@@ -1,4 +1,4 @@
-// Shortcuts, Quick Launcher & Search, and Disk Space Analyzer (DiskTree) settings sections.
+// Quick Launcher & Search and Disk Space Analyzer (DiskTree) settings sections.
 import { View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { t } from "../../i18n";
@@ -55,27 +55,6 @@ const HOTKEY_OPTIONS: { id: GlobalHotkeyCombo; label: string }[] = [
   { id: "alt+q", label: "Alt+Q" },
 ];
 
-const SHORTCUT_ROWS: { keys: string; action: () => string }[] = [
-  { keys: "Ctrl+K", action: () => t("settings.shortcuts.fullDiskSearch") },
-  { keys: "Alt+Space", action: () => t("settings.shortcuts.quickLauncher") },
-  { keys: "Space", action: () => t("settings.shortcuts.quickLook") },
-  { keys: "Alt+Enter", action: () => t("settings.shortcuts.properties") },
-  { keys: "Alt+Shift+P", action: () => t("settings.shortcuts.dualPane") },
-  { keys: "Alt+Shift+S", action: () => t("settings.shortcuts.fileShelf") },
-  { keys: "Ctrl+N", action: () => t("settings.shortcuts.newWindow") },
-  { keys: "Ctrl+T / Ctrl+W / Ctrl+Shift+T", action: () => t("settings.shortcuts.tabs") },
-  { keys: "Ctrl+L / Ctrl+F", action: () => t("settings.shortcuts.addressAndFilter") },
-  { keys: "Ctrl+,", action: () => t("settings.shortcuts.settings") },
-  { keys: "Ctrl+`", action: () => t("settings.shortcuts.terminal") },
-  { keys: "F2 / Del / Shift+Del", action: () => t("settings.shortcuts.renameDelete") },
-  { keys: "Ctrl+Shift+C", action: () => t("settings.shortcuts.copyPath") },
-  { keys: "Ctrl+Z / Ctrl+Y", action: () => t("settings.shortcuts.undoRedo") },
-  { keys: "Ctrl+Click / Shift+Click", action: () => t("settings.shortcuts.multiSelect") },
-  { keys: "↑ / ↓ / Shift+↑↓ / Home / End", action: () => t("settings.shortcuts.keyboardNav") },
-  { keys: "Alt+Left / Right / Up / Backspace", action: () => t("settings.shortcuts.historyNav") },
-  { keys: "F5 / Ctrl+R", action: () => t("settings.shortcuts.refresh") },
-];
-
 const DISK_TREE_METRIC_OPTIONS: { id: DiskTreeMetric; label: () => string }[] = [
   { id: "size", label: () => t("diskTree.metricSize") },
   { id: "files", label: () => t("diskTree.metricFiles") },
@@ -97,25 +76,6 @@ const DISK_TREE_WORKER_PRESETS: { id: DiskTreeWorkerPreset; label: () => string 
 export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: number }) {
   return (
     <>
-      {/* === Shortcuts Card === */}
-      <If when={props.showCard("shortcuts", SETTINGS_KEYWORDS.shortcuts)}>
-        <SettingCard
-          title={t("settings.shortcuts.title")}
-          description={t("settings.shortcuts.desc")}
-        >
-          <View class="gap-2">
-            <Each of={SHORTCUT_ROWS} key={(row) => row.keys}>
-              {(row) => (
-                <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-1.5">
-                  <Text class="flex-1 text-xs text-foreground">{row().action()}</Text>
-                  <Badge label={row().keys} />
-                </View>
-              )}
-            </Each>
-          </View>
-        </SettingCard>
-      </If>
-
       {/* === Search & Launcher Cards === */}
       <If when={props.showCard("launcher", SETTINGS_KEYWORDS.launcher)}>
         <View class="gap-4">

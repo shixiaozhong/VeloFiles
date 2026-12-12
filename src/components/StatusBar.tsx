@@ -23,6 +23,7 @@ import {
   SHELF_DROP_SENTINEL,
   shelfCount,
   shelfOpen,
+  shortcutLabel,
   supportsColumnsViewForPath,
   toggleDetailsPane,
   toggleDualPane,
@@ -197,7 +198,7 @@ export function StatusBar() {
               {String(shelfCount())}
             </Text>
           </If>
-          <TooltipBubble label={t("shelf.toggleTooltip")} shortcut="Alt+Shift+S" placement="top" />
+          <TooltipBubble label={t("shelf.toggleTooltip")} shortcut={shortcutLabel("fileShelf")} placement="top" />
         </BaseButton>
         <Separator vertical class="h-3 shrink-0" />
         <IconButton

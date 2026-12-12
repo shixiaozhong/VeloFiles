@@ -28,6 +28,7 @@ import { SettingsFilesSection } from "./settings/SettingsFilesSection";
 import { SettingsGeneralSection } from "./settings/SettingsGeneralSection";
 import { SettingsGitSection } from "./settings/SettingsGitSection";
 import { SettingsPreviewSection } from "./settings/SettingsPreviewSection";
+import { SettingsShortcutsSection } from "./settings/SettingsShortcutsSection";
 import { SettingsToolsSection } from "./settings/SettingsToolsSection";
 
 export function SettingsView() {
@@ -220,6 +221,7 @@ export function SettingsView() {
             <SettingsAppearanceSection showCard={showCard} />
             <SettingsFilesSection showCard={showCard} />
             <SettingsPreviewSection showCard={showCard} />
+            <SettingsShortcutsSection showCard={showCard} />
             <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
             <SettingsGitSection showCard={showCard} />
             <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />

@@ -3,7 +3,16 @@ import { expect, open, test } from "nsh/test";
 import { OsShell } from "os-shell";
 import { formatError } from "../src/logger";
 import { getBundledReleaseNotes, parseReleaseNotesMarkdown } from "../src/releaseNotes";
-import { describeTrayUpdateState } from "../src/store";
+import {
+  describeTrayUpdateState,
+  isReservedKeystroke,
+  normalizeKeystroke,
+  parseKeyEventToShortcut,
+  resetAllShortcuts,
+  setShortcutKey,
+  shortcutKey,
+  shortcutLabel,
+} from "../src/store";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
@@ -597,4 +606,128 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
   await app.press("role:tab[Settings]");
   await app.waitFor("id:settings-view");
   await app.waitFor("Show Git status badges");
+});
+
+test("shortcut registry normalizes keys, validates reserved/standalone keys, and resolves conflicts", () => {
+  resetAllShortcuts();
+  expect(normalizeKeystroke("Ctrl+Shift+C")).toBe("mod+shift+c");
+  expect(normalizeKeystroke("Alt+Left")).toBe("alt+left");
+  expect(normalizeKeystroke("F2")).toBe("f2");
+  expect(isReservedKeystroke("alt+f4")).toBe(true);
+  expect(isReservedKeystroke("f11")).toBe(true);
+  expect(isReservedKeystroke("mod+k")).toBe(false);
+
+  const baseModifiers = {
+    control: false,
+    alt: false,
+    shift: false,
+    platform: false,
+    altGraph: false,
+  };
+  const makeKeyEvent = (
+    key: string,
+    code: string,
+    mods: Partial<typeof baseModifiers> = {},
+  ) => ({
+    key,
+    code,
+    modifiers: { ...baseModifiers, ...mods },
+    repeat: false,
+    defaultPrevented: false,
+    timestamp: 0,
+    cancelled: false,
+  });
+
+  expect(parseKeyEventToShortcut(makeKeyEvent("Escape", "Escape"))).toEqual({ kind: "cancel" });
+  expect(parseKeyEventToShortcut(makeKeyEvent("Control", "ControlLeft", { control: true }))).toEqual({
+    kind: "modifier-only",
+    preview: "Ctrl",
+  });
+  expect(parseKeyEventToShortcut(makeKeyEvent("a", "KeyA")).kind).toBe("needs-modifier");
+  expect(parseKeyEventToShortcut(makeKeyEvent("F4", "F4", { alt: true })).kind).toBe("reserved");
+  expect(parseKeyEventToShortcut(makeKeyEvent("d", "KeyD", { alt: true, shift: true }))).toMatchObject({
+    kind: "ok",
+    keystroke: "alt+shift+d",
+  });
+
+  // Conflict detection and replacement
+  expect(setShortcutKey("dualPane", "mod+t")).toEqual({ ok: false, conflictId: "newTab" });
+  expect(shortcutKey("dualPane")).toBe("alt+shift+p");
+  expect(setShortcutKey("dualPane", "mod+t", { replaceConflict: true })).toEqual({ ok: true });
+  expect(shortcutKey("dualPane")).toBe("mod+t");
+  expect(shortcutKey("newTab")).toBe(null);
+  expect(shortcutLabel("newTab")).toBe(undefined);
+
+  resetAllShortcuts();
+  expect(shortcutKey("dualPane")).toBe("alt+shift+p");
+  expect(shortcutKey("newTab")).toBe("mod+t");
+});
+
+test("Settings Shortcuts section records custom keybindings, resolves conflicts, rebinds live keys, and resets", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+
+  // Open Settings -> Shortcuts section
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-shortcuts");
+  await app.waitFor("id:settings-shortcuts-section");
+  await app.waitFor("id:shortcuts-group-navigation");
+  await app.waitFor("id:shortcuts-group-files");
+  await app.waitFor("id:shortcuts-group-workspace");
+  await app.waitFor("id:shortcut-row-fullDiskSearch");
+  expect(app.shows("id:shortcut-row-quickLauncher")).toBe(false);
+  await app.waitFor("id:shortcuts-builtin-group");
+
+  // Inline filter narrows to Dual Pane
+  await app.type("id:shortcuts-filter-input", "Dual Pane");
+  await app.waitFor("id:shortcut-row-dualPane");
+  expect(app.shows("id:shortcut-row-newTab")).toBe(false);
+  await app.press("label:Clear shortcut filter");
+  await app.waitFor("id:shortcut-row-newTab");
+
+  // Start recording Dual Pane shortcut and cancel with Escape
+  await app.press("id:shortcut-edit-dualPane");
+  await app.waitFor("id:shortcuts-recording-banner");
+  await app.waitFor("id:shortcut-capture-dualPane");
+  await app.wait(40);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:shortcuts-recording-banner", { state: "gone" });
+
+  // Record a conflicting shortcut (Ctrl+T, owned by New Tab) -> inline conflict bar appears -> Replace
+  await app.press("id:shortcut-edit-dualPane");
+  await app.waitFor("id:shortcut-capture-dualPane");
+  await app.wait(40);
+  await app.keyboard.press("mod+t");
+  await app.waitFor("id:shortcut-conflict-dualPane");
+  await app.press("id:shortcut-conflict-replace-dualPane");
+  await app.waitFor("id:shortcut-conflict-dualPane", { state: "gone" });
+  await app.waitFor("Unbound");
+
+  // Rebind Dual Pane to a fresh keybinding (Alt+Shift+D)
+  await app.press("id:shortcut-edit-dualPane");
+  await app.waitFor("id:shortcut-capture-dualPane");
+  await app.wait(40);
+  await app.keyboard.press("alt+shift+d");
+  await app.waitFor("id:shortcuts-recording-banner", { state: "gone" });
+  await app.waitFor("Alt+Shift+D");
+
+  // Close Settings and verify the new live shortcut Alt+Shift+D toggles Dual Pane while old Alt+Shift+P does not
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+  await app.keyboard.press("alt+shift+p");
+  await app.wait(120);
+  expect(app.shows("id:pane-right")).toBe(false);
+  await app.keyboard.press("alt+shift+d");
+  await app.waitFor("id:pane-right");
+  await app.keyboard.press("alt+shift+d");
+  await app.waitFor("id:pane-right", { state: "gone" });
+
+  // Reopen Settings -> Shortcuts and Reset All Defaults
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-shortcuts");
+  await app.waitFor("id:shortcuts-reset-all-btn");
+  await app.press("id:shortcuts-reset-all-btn");
+  await app.waitFor("Alt+Shift+P");
 });

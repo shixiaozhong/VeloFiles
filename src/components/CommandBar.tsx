@@ -43,6 +43,7 @@ import {
   redoLabel,
   redoLastAction,
   selectedEntries,
+  shortcutLabel,
   selectedPaths,
   setGridSize,
   setGroupBy,
@@ -117,7 +118,7 @@ export function CommandBar() {
             <MenuItem
               label={t("commandBar.newFolderEllipsis")}
               icon="folder-plus"
-              shortcut="Ctrl+Shift+N"
+              shortcut={shortcutLabel("newFolder")}
               onSelect={openNewFolderDialog}
             />
             <MenuItem
@@ -135,7 +136,7 @@ export function CommandBar() {
             icon="scissors"
             size="xs"
             accessibilityLabel={t("common.cut")}
-            shortcut="Ctrl+X"
+            shortcut={shortcutLabel("cut")}
             disabled={!hasSelection()}
             onPress={() => cutSelected()}
           />
@@ -143,7 +144,7 @@ export function CommandBar() {
             icon="copy"
             size="xs"
             accessibilityLabel={t("common.copy")}
-            shortcut="Ctrl+C"
+            shortcut={shortcutLabel("copy")}
             disabled={!hasSelection()}
             onPress={() => copySelected()}
           />
@@ -151,7 +152,7 @@ export function CommandBar() {
             icon="clipboard-paste"
             size="xs"
             accessibilityLabel={t("common.paste")}
-            shortcut="Ctrl+V"
+            shortcut={shortcutLabel("paste")}
             disabled={!hasClipboard()}
             onPress={() => void pasteHere()}
           />
@@ -160,7 +161,7 @@ export function CommandBar() {
             size="xs"
             accessibilityLabel={t("common.rename")}
             tooltip={selectedPaths().length > 1 ? t("common.batchRename") : t("common.rename")}
-            shortcut="F2"
+            shortcut={shortcutLabel("rename")}
             disabled={!hasSelection()}
             onPress={() => openRenameDialog()}
           />
@@ -178,7 +179,7 @@ export function CommandBar() {
             size="xs"
             accessibilityLabel={t("common.moveToRecycleBin")}
             tooltip={t("common.moveToRecycleBin")}
-            shortcut="Del"
+            shortcut={shortcutLabel("deleteToTrash")}
             iconTone={hasSelection() ? "destructive" : "muted"}
             disabled={!hasSelection()}
             onPress={() => void confirmDelete(undefined, false)}
@@ -225,7 +226,7 @@ export function CommandBar() {
             size="xs"
             accessibilityLabel={t("common.undo")}
             tooltip={canUndo() ? t("commandBar.undoAction", { action: undoLabel() }) : t("common.undo")}
-            shortcut="Ctrl+Z"
+            shortcut={shortcutLabel("undo")}
             disabled={!canUndo()}
             onPress={() => undoLastAction()}
           />
@@ -234,7 +235,7 @@ export function CommandBar() {
             size="xs"
             accessibilityLabel={t("common.redo")}
             tooltip={canRedo() ? t("commandBar.redoAction", { action: redoLabel() }) : t("common.redo")}
-            shortcut="Ctrl+Y"
+            shortcut={shortcutLabel("redo")}
             disabled={!canRedo()}
             onPress={() => redoLastAction()}
           />

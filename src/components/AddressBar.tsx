@@ -42,6 +42,7 @@ import {
   setKeyboardZone,
   setSearchQuery,
   setSearchScope,
+  shortcutLabel,
   showHidden,
   tagColorFromPath,
   tagDef,
@@ -424,28 +425,28 @@ export function AddressBar(props: {
         <IconButton
           icon="arrow-left"
           accessibilityLabel={t("addressBar.back")}
-          shortcut="Alt+Left"
+          shortcut={shortcutLabel("goBack")}
           disabled={!canGoBack()}
           onPress={goBack}
         />
         <IconButton
           icon="arrow-right"
           accessibilityLabel={t("addressBar.forward")}
-          shortcut="Alt+Right"
+          shortcut={shortcutLabel("goForward")}
           disabled={!canGoForward()}
           onPress={goForward}
         />
         <IconButton
           icon="arrow-up"
           accessibilityLabel={t("addressBar.upToParent")}
-          shortcut="Alt+Up"
+          shortcut={shortcutLabel("goUp")}
           disabled={!canGoUp()}
           onPress={goUp}
         />
         <IconButton
           icon="refresh-cw"
           accessibilityLabel={t("common.refresh")}
-          shortcut="F5"
+          shortcut={shortcutLabel("refresh")}
           onPress={refresh}
         />
       </Toolbar>
@@ -736,7 +737,7 @@ export function AddressBar(props: {
                         ? t("addressBar.switchToFolderSearch")
                         : t("addressBar.switchToGlobalSearch")
                     }
-                    shortcut="Ctrl+K"
+                    shortcut={shortcutLabel("fullDiskSearch")}
                   />
                 }
                 onPress={() => toggleSearchScope()}
@@ -766,7 +767,7 @@ export function AddressBar(props: {
           icon="columns-2"
           accessibilityLabel={t("addressBar.dualPane")}
           tooltip={dualPaneEnabled() ? t("addressBar.closeDualPane") : t("addressBar.dualPane")}
-          shortcut="Alt+Shift+P"
+          shortcut={shortcutLabel("dualPane")}
           selected={dualPaneEnabled()}
           onPress={toggleDualPane}
         />
