@@ -1,10 +1,16 @@
 import type { PressEvent } from "nsh";
-import { Clipboard, computed, List, resource, signal, View } from "nsh";
+import { Clipboard, computed, effect, List, resource, signal, View } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { OsShell, type TrashItem } from "os-shell";
 import { formatBytes, formatDate } from "../format";
 import { t } from "../i18n";
-import { bumpRefreshTick, refreshGlobalDrives, trashVersion } from "../store";
+import {
+  activeTabId,
+  bumpRefreshTick,
+  currentWindowId,
+  refreshGlobalDrives,
+  trashVersion,
+} from "../store";
 import {
   Badge,
   Button,
@@ -28,16 +34,43 @@ const SORT_OPTIONS: { id: TrashSortKey; label: () => string }[] = [
   { id: "location", label: () => t("trash.sortOriginalPath") },
 ];
 
+interface TrashTabUiState {
+  filterQuery: string;
+  sortBy: TrashSortKey;
+  sortAsc: boolean;
+}
+
+const _trashTabStates = new Map<string, TrashTabUiState>();
+
+function saveTrashTabState(key: string, state: TrashTabUiState) {
+  _trashTabStates.delete(key);
+  _trashTabStates.set(key, state);
+  if (_trashTabStates.size > 32) {
+    const oldest = _trashTabStates.keys().next().value;
+    if (oldest !== undefined) _trashTabStates.delete(oldest);
+  }
+}
+
 /** Full-page in-app Recycle Bin browser (`trash://`) with restore, permanent delete, and empty actions. */
 export function TrashView() {
-  const filterQuery = signal("");
-  const sortBy = signal<TrashSortKey>("deleted");
-  const sortAsc = signal(false);
+  const initialKey = `${currentWindowId()}:${activeTabId()}`;
+  const saved = _trashTabStates.get(initialKey);
+  const filterQuery = signal(saved?.filterQuery ?? "");
+  const sortBy = signal<TrashSortKey>(saved?.sortBy ?? "deleted");
+  const sortAsc = signal(saved?.sortAsc ?? false);
   const selectedIds = signal<string[]>([]);
   const anchorId = signal<string | null>(null);
   const reloadTick = signal(0);
   const busy = signal(false);
   const statusBanner = signal<{ message: string; isError?: boolean } | null>(null);
+
+  effect(() => {
+    saveTrashTabState(`${currentWindowId()}:${activeTabId()}`, {
+      filterQuery: filterQuery(),
+      sortBy: sortBy(),
+      sortAsc: sortAsc(),
+    });
+  });
 
   const trashResource = resource(
     () => `${trashVersion()}:${reloadTick()}`,

@@ -1,17 +1,21 @@
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
-import { effect, Scroll, signal, View } from "nsh";
+import type { ScrollRef } from "nsh";
+import { cleanup, effect, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
+import { activeTabId, currentWindowId } from "../store";
 import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
   clearRequestedSettingsSection,
   DISK_TREE_KEYWORDS,
+  getSettingsTabState,
   GIT_KEYWORDS,
   matchesFilter,
   PREVIEW_KEYWORDS,
   requestedSettingsSection,
+  saveSettingsTabState,
   SECTIONS,
   SETTINGS_KEYWORDS,
   STARTUP_GROUP_KEYWORDS,
@@ -27,15 +31,41 @@ import { SettingsPreviewSection } from "./settings/SettingsPreviewSection";
 import { SettingsToolsSection } from "./settings/SettingsToolsSection";
 
 export function SettingsView() {
-  const activeSection = signal<SettingsSectionId>("general");
-  const filterQuery = signal("");
+  const initialKey = `${currentWindowId()}:${activeTabId()}`;
+  const initialSaved = getSettingsTabState(initialKey);
+  const activeSection = signal<SettingsSectionId>(initialSaved?.section ?? "general");
+  const filterQuery = signal(initialSaved?.query ?? "");
   const cpuCount = DiskTree.cpuCount();
+  let scrollRef: ScrollRef | undefined;
+  let scrollY = initialSaved?.scrollY ?? 0;
+  let scrollRestoreLockUntil = scrollY > 0 ? Date.now() + 140 : 0;
+  let scrollTimer1: ReturnType<typeof setTimeout> | undefined;
+  let scrollTimer2: ReturnType<typeof setTimeout> | undefined;
+
+  const persistCurrentState = () => {
+    saveSettingsTabState(`${currentWindowId()}:${activeTabId()}`, {
+      section: activeSection(),
+      query: filterQuery(),
+      scrollY,
+    });
+  };
+
+  cleanup(() => {
+    if (scrollTimer1 !== undefined) clearTimeout(scrollTimer1);
+    if (scrollTimer2 !== undefined) clearTimeout(scrollTimer2);
+  });
+
+  effect(() => {
+    persistCurrentState();
+  });
 
   effect(() => {
     const requested = requestedSettingsSection();
     if (requested) {
       filterQuery.set("");
       activeSection.set(requested);
+      scrollY = 0;
+      scrollRef?.scrollTo({ y: 0, animated: false });
       clearRequestedSettingsSection();
     }
   });
@@ -116,6 +146,9 @@ export function SettingsView() {
                   onPress={() => {
                     filterQuery.set("");
                     activeSection.set(sec().id);
+                    scrollY = 0;
+                    scrollRef?.scrollTo({ y: 0, animated: false });
+                    persistCurrentState();
                   }}
                   class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                     selected()
@@ -144,7 +177,32 @@ export function SettingsView() {
         </View>
 
         {/* Right Scrollable Settings Canvas */}
-        <Scroll class="flex-1 min-w-0">
+        <Scroll
+          ref={(r) => {
+            scrollRef = r;
+            const targetY = scrollY;
+            if (targetY > 0) {
+              scrollRestoreLockUntil = Date.now() + 140;
+              r.scrollTo({ y: targetY, animated: false });
+              if (scrollTimer1 !== undefined) clearTimeout(scrollTimer1);
+              if (scrollTimer2 !== undefined) clearTimeout(scrollTimer2);
+              scrollTimer1 = setTimeout(() => {
+                scrollTimer1 = undefined;
+                scrollRef?.scrollTo({ y: targetY, animated: false });
+              }, 0);
+              scrollTimer2 = setTimeout(() => {
+                scrollTimer2 = undefined;
+                scrollRef?.scrollTo({ y: targetY, animated: false });
+              }, 50);
+            }
+          }}
+          onScroll={(e) => {
+            if (Date.now() < scrollRestoreLockUntil) return;
+            scrollY = Math.max(0, Math.round(e.offset.y));
+            persistCurrentState();
+          }}
+          class="flex-1 min-w-0"
+        >
           <View class="w-full max-w-[740px] gap-5 px-8 py-6">
             {/* Page Heading */}
             <View class="gap-1">

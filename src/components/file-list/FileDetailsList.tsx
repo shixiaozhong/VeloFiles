@@ -71,6 +71,10 @@ export function FileDetailsList(props: {
   const pane = () => props.pane;
   const state = () => paneState(pane());
   let localListRef: ListRef | undefined;
+  cleanup(() => {
+    localListRef = undefined;
+    props.onListRef(undefined);
+  });
   const measuredRowHeights = new Map<string, number>();
 
   const marquee = createMarqueeController({

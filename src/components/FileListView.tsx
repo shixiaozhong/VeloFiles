@@ -5,6 +5,7 @@ import { folderTitleFromPath, groupEntries, type EntryGroup } from "../format";
 import { localizedTagLabel, t } from "../i18n";
 import {
   activePane,
+  activeTabId,
   autoCalculateFolderSizes,
   calculateFolderSizes,
   cancelFolderSizeChannel,
@@ -98,6 +99,25 @@ import {
 } from "./file-list/FileListContextMenus";
 import { Button, EmptyState, Icon, Text } from "../ui";
 
+// Module-level group collapse memory so collapsing groups (e.g. in Downloads) survives
+// switching to Settings, Trash, or DiskTree tabs and returning.
+const collapsedGroups = signal<Record<string, boolean>>({});
+
+// Module-level scroll offset memory keyed by `window:tab:pane:dir:viewMode` so switching tabs
+// or navigating Back/Forward restores the previous vertical scroll position.
+const _paneScrollOffsets = new Map<string, number>();
+const MAX_SAVED_SCROLL_OFFSETS = 256;
+
+function savePaneScrollOffset(key: string, offset: number) {
+  const clean = Math.max(0, Math.round(offset));
+  _paneScrollOffsets.delete(key);
+  _paneScrollOffsets.set(key, clean);
+  if (_paneScrollOffsets.size > MAX_SAVED_SCROLL_OFFSETS) {
+    const oldest = _paneScrollOffsets.keys().next().value;
+    if (oldest !== undefined) _paneScrollOffsets.delete(oldest);
+  }
+}
+
 export function FileListView(props: { pane?: PaneId }) {
   const pane = (): PaneId => props.pane ?? "left";
   const state = () => paneState(pane());
@@ -118,7 +138,6 @@ export function FileListView(props: { pane?: PaneId }) {
   const normalizeDirKey = (p: string) =>
     p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 
-  const collapsedGroups = signal<Record<string, boolean>>({});
   const groupCollapsePrefix = () =>
     `${normalizeDirKey(state().path)}::${paneGroupBy(pane())}::`;
 
@@ -265,7 +284,22 @@ export function FileListView(props: { pane?: PaneId }) {
   let pendingScrollSeq = 0;
   let pendingScrollTarget = "";
   let slowSwitchTimer: ReturnType<typeof setTimeout> | undefined;
+  let restoreScrollTimer: ReturnType<typeof setTimeout> | undefined;
+  let restoreScrollTimer2: ReturnType<typeof setTimeout> | undefined;
+  let lastRestoredScrollKey = "";
+  let scrollRestoreLockUntil = 0;
   const slowSwitchingDir = signal(false);
+
+  const cancelRestoreScrollTimers = () => {
+    if (restoreScrollTimer !== undefined) {
+      clearTimeout(restoreScrollTimer);
+      restoreScrollTimer = undefined;
+    }
+    if (restoreScrollTimer2 !== undefined) {
+      clearTimeout(restoreScrollTimer2);
+      restoreScrollTimer2 = undefined;
+    }
+  };
   const isInitialListingLoad = () => {
     if (!paneListingLoading(pane()) || entries().length > 0) return false;
     const loadedPath = paneListingPath(pane());
@@ -314,17 +348,92 @@ export function FileListView(props: { pane?: PaneId }) {
       clearTimeout(slowSwitchTimer);
       slowSwitchTimer = undefined;
     }
+    cancelRestoreScrollTimers();
   });
 
   const ownerWindowId = currentWindowId();
   const folderSizeChannel = () => `${ownerWindowId}:${pane()}`;
   const gitStatusChannel = () => `git:${ownerWindowId}:${pane()}`;
 
-  // Reset tracked scroll offsets and stop stale folder-size / git-status scans when navigating.
+  const activeScrollKey = (): string => {
+    const path = state().path;
+    if (!path || isVirtualView(path) || paneIsGlobalSearch(pane())) return "";
+    const mode = paneViewMode(pane());
+    if (mode !== "details" && mode !== "grid") return "";
+    return `${ownerWindowId}:${activeTabId()}:${pane()}:${normalizeDirKey(path)}:${mode}`;
+  };
+
+  const recordScrollOffset = (mode: "details" | "grid", top: number) => {
+    if (mode === "grid") {
+      gridScrollTop = top;
+    } else {
+      detailsScrollTop = top;
+    }
+    if (Date.now() < scrollRestoreLockUntil) return;
+    const key = activeScrollKey();
+    if (!key || key !== lastRestoredScrollKey) return;
+    const loadedPath = paneListingPath(pane());
+    if (!loadedPath || normalizeDirKey(loadedPath) !== normalizeDirKey(state().path)) return;
+    savePaneScrollOffset(key, top);
+  };
+
+  // Restore saved scroll offset when returning to a tab/folder or switching between Details & Grid.
+  effect(() => {
+    const key = activeScrollKey();
+    const mode = paneViewMode(pane());
+    const ref = mode === "grid" ? gridListRef() : detailsListRef();
+    const listLen = entries().length;
+    const loadedPath = paneListingPath(pane());
+    const targetPath = state().path;
+
+    if (!key) {
+      lastRestoredScrollKey = "";
+      cancelRestoreScrollTimers();
+      return;
+    }
+    if (!ref) {
+      lastRestoredScrollKey = "";
+      cancelRestoreScrollTimers();
+      return;
+    }
+    if (key === lastRestoredScrollKey) return;
+    if (listLen === 0) return;
+    if (!loadedPath || normalizeDirKey(loadedPath) !== normalizeDirKey(targetPath)) return;
+
+    lastRestoredScrollKey = key;
+    cancelRestoreScrollTimers();
+
+    if (selectionScrollSeq() !== lastHandledScrollSeq) return;
+
+    const saved = _paneScrollOffsets.get(key) ?? 0;
+    if (mode === "grid") {
+      gridScrollTop = saved;
+    } else {
+      detailsScrollTop = saved;
+    }
+    scrollRestoreLockUntil = Date.now() + 140;
+    ref.scrollToOffset({ offset: saved, animated: false });
+    if (saved > 0) {
+      restoreScrollTimer = setTimeout(() => {
+        restoreScrollTimer = undefined;
+        if (activeScrollKey() === key) {
+          const curRef = mode === "grid" ? gridListRef() : detailsListRef();
+          curRef?.scrollToOffset({ offset: saved, animated: false });
+        }
+      }, 0);
+      restoreScrollTimer2 = setTimeout(() => {
+        restoreScrollTimer2 = undefined;
+        if (activeScrollKey() === key) {
+          const curRef = mode === "grid" ? gridListRef() : detailsListRef();
+          curRef?.scrollToOffset({ offset: saved, animated: false });
+        }
+      }, 50);
+    }
+  });
+
+  // Stop stale folder-size / git-status scans when navigating to another folder.
   effect(() => {
     void state().path;
-    detailsScrollTop = 0;
-    gridScrollTop = 0;
     cancelFolderSizeChannel(folderSizeChannel());
     cancelGitStatusChannel(gitStatusChannel());
   });
@@ -694,7 +803,7 @@ export function FileListView(props: { pane?: PaneId }) {
                           onListRef={(r) => gridListRef.set(r)}
                           onViewportWidth={(w) => gridViewportWidth.set(w)}
                           onScrollMetrics={(top, h) => {
-                            gridScrollTop = top;
+                            recordScrollOffset("grid", top);
                             if (h > 0) gridViewportH = h;
                           }}
                           onToggleGroup={toggleGroupCollapsed}
@@ -723,7 +832,7 @@ export function FileListView(props: { pane?: PaneId }) {
                           }
                         }}
                         onScrollMetrics={(top, h) => {
-                          detailsScrollTop = top;
+                          recordScrollOffset("details", top);
                           if (h > 0) detailsViewportH = h;
                         }}
                         onToggleGroup={toggleGroupCollapsed}

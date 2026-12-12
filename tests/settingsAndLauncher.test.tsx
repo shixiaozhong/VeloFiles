@@ -585,4 +585,16 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
   await app.waitFor("label:Source");
   await app.keyboard.press("escape");
   await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+  // Switching away from Settings tab and back preserves the selected Settings section (e.g. Git)
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-git");
+  await app.waitFor("Show Git status badges");
+
+  await app.press("role:tab[nsh-file-explorer]");
+  await app.waitFor("id:settings-view", { state: "gone" });
+  await app.press("role:tab[Settings]");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("Show Git status badges");
 });

@@ -30,6 +30,27 @@ export function clearRequestedSettingsSection() {
   _requestedSettingsSection.set(null);
 }
 
+export interface SettingsTabUiState {
+  section: SettingsSectionId;
+  query: string;
+  scrollY: number;
+}
+
+const _settingsTabStates = new Map<string, SettingsTabUiState>();
+
+export function getSettingsTabState(tabKey: string): SettingsTabUiState | undefined {
+  return _settingsTabStates.get(tabKey);
+}
+
+export function saveSettingsTabState(tabKey: string, state: SettingsTabUiState) {
+  _settingsTabStates.delete(tabKey);
+  _settingsTabStates.set(tabKey, state);
+  if (_settingsTabStates.size > 32) {
+    const oldest = _settingsTabStates.keys().next().value;
+    if (oldest !== undefined) _settingsTabStates.delete(oldest);
+  }
+}
+
 export type ShowCardFn = (section: SettingsSectionId, keywords: string) => boolean;
 
 export const STARTUP_GROUP_KEYWORDS =

@@ -67,6 +67,10 @@ export function FileGridList(props: {
   const state = () => paneState(pane());
   const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
   let localListRef: ListRef | undefined;
+  cleanup(() => {
+    localListRef = undefined;
+    props.onListRef(undefined);
+  });
   const measuredRowHeights = new Map<string, number>();
 
   const estimatedRowH = () =>
