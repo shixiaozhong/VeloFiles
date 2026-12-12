@@ -10,7 +10,6 @@ import {
   canReopenClosedTab,
   canTabAcceptSplit,
   canTabMergeIntoDualPane,
-  closeAllTabs,
   closeOtherTabs,
   closeTab,
   closeTabsToLeft,
@@ -351,9 +350,6 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                   const idx = list.findIndex((item) => item.id === tab().id);
                   return idx >= 0 && list.slice(idx + 1).some((item) => !item.pinned);
                 };
-                const canCloseAll = () =>
-                  tabs().some((item) => !item.pinned) &&
-                  (tabs().length > 1 || !isHomeView(activePath()));
                 const canSplitIntoCurrent = () =>
                   !isActive() &&
                   canTabMergeIntoDualPane(tab()) &&
@@ -550,11 +546,6 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                         label={t("tabs.closeTabsToRight")}
                         disabled={!canCloseRight()}
                         onSelect={() => closeTabsToRight(tab().id)}
-                      />
-                      <MenuItem
-                        label={t("tabs.closeAllTabs")}
-                        disabled={!canCloseAll()}
-                        onSelect={() => closeAllTabs()}
                       />
                     </ContextMenu>
                   </View>

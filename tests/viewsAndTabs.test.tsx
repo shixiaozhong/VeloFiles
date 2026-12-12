@@ -1068,13 +1068,13 @@ test("tab context menu supports Pin, Duplicate, Close left/right/other/all unpin
     expect(app.shows("label:TabAlpha")).toBe(true);
     expect(app.shows("label:TabGamma")).toBe(true);
 
-    // Duplicate TabGamma, then Close all unpinned tabs -> keeps pinned TabAlpha
+    // Duplicate TabGamma, then Close other tabs from pinned TabAlpha -> keeps TabAlpha
     await app.rightClick("label:TabGamma");
     await app.press("label:Duplicate tab");
     await app.waitUntil(() => app.texts().filter((txt) => txt === "TabGamma").length >= 2);
 
     await app.rightClick("label:TabAlpha");
-    await app.press("label:Close all unpinned tabs");
+    await app.press("label:Close other tabs");
     await app.waitFor("label:TabGamma", { state: "gone" });
     expect(app.shows("label:TabAlpha")).toBe(true);
 
