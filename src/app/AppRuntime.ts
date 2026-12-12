@@ -5,7 +5,7 @@ import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { t } from "../i18n";
-import { logWarn } from "../logger";
+import { logInfo, logWarn } from "../logger";
 import { trimSystemIconCache } from "../components/FileEntryIcon";
 import { requestSettingsSection } from "../components/settings/settingsShared";
 import {
@@ -33,6 +33,7 @@ import {
   openNewTab,
   openSettings,
   parseLaunchTarget,
+  parseVirtualShellNamespaceArg,
   quickSearchEnabled,
   refreshGlobalDrives,
   refreshSystemClipboard,
@@ -256,6 +257,27 @@ export function setupAppRuntime(options: {
     },
   });
 
+  let lastForwardedShellTarget = "";
+  let lastForwardedShellAt = 0;
+
+  const forwardVirtualShellNamespace = (virtualTarget: string) => {
+    const now = Date.now();
+    if (
+      virtualTarget.toLowerCase() === lastForwardedShellTarget &&
+      now - lastForwardedShellAt < 1500
+    ) {
+      return;
+    }
+    lastForwardedShellTarget = virtualTarget.toLowerCase();
+    lastForwardedShellAt = now;
+    logInfo("app", `Forwarding Windows shell target "${virtualTarget}" to Explorer`);
+    try {
+      OsShell.openInSystemExplorer?.(virtualTarget);
+    } catch (err) {
+      logWarn("app", `Failed to forward "${virtualTarget}" to Explorer`, err);
+    }
+  };
+
   // Handle cold-start CLI arguments (e.g. `VeloFiles.exe /select,"C:\dir\file.txt"` or folder path).
   const initialLaunchArgs = (() => {
     try {
@@ -264,10 +286,15 @@ export function setupAppRuntime(options: {
       return [];
     }
   })();
-  const initialLaunchTarget = parseLaunchTarget(initialLaunchArgs, FileSystem.currentDir());
-  if (initialLaunchTarget) {
-    markPrimaryWindowSkipSessionRestore();
-    applyLaunchTargetInActiveWindow(initialLaunchTarget, true);
+  const initialVirtualShellTarget = parseVirtualShellNamespaceArg(initialLaunchArgs);
+  if (initialVirtualShellTarget) {
+    forwardVirtualShellNamespace(initialVirtualShellTarget);
+  } else {
+    const initialLaunchTarget = parseLaunchTarget(initialLaunchArgs, FileSystem.currentDir());
+    if (initialLaunchTarget) {
+      markPrimaryWindowSkipSessionRestore();
+      applyLaunchTargetInActiveWindow(initialLaunchTarget, true);
+    }
   }
 
   const stopReopen = Application.on("reopen", () => {
@@ -275,6 +302,12 @@ export function setupAppRuntime(options: {
   });
 
   const stopSecondInstance = Application.on("secondInstance", ({ args, cwd }) => {
+    const virtualTarget = parseVirtualShellNamespaceArg(args);
+    if (virtualTarget) {
+      relaunch.suppressNextReopen();
+      forwardVirtualShellNamespace(virtualTarget);
+      return;
+    }
     relaunch.handleSecondInstance(parseLaunchTarget(args, cwd));
   });
 

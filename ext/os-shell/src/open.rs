@@ -305,6 +305,44 @@ pub fn set_desktop_wallpaper(path: &str) -> Result<(), String> {
     }
 }
 
+/// Formats a Windows Shell virtual namespace target (e.g. `::{26EE0668-...}` for Control Panel)
+/// into the canonical `explorer.exe` command-line argument so Windows opens it natively without
+/// re-entering `HKCU\Software\Classes\Folder\shell\open\command`.
+pub fn format_explorer_shell_arg(target: &str) -> String {
+    let trimmed = target.trim().trim_matches('"').trim();
+    if trimmed.starts_with("::{") {
+        format!("shell:{trimmed}")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Launches Windows File Explorer (`explorer.exe`) directly for a virtual shell namespace target
+/// (such as Control Panel `::{26EE0668-A00A-44D7-9371-BEB064C98683}`, `shell:...`, or CLSID shell
+/// junctions), bypassing `Folder\shell\open\command` so VeloFiles never hijacks system applets.
+pub fn open_in_system_explorer(target: &str) -> Result<(), String> {
+    let arg = format_explorer_shell_arg(target);
+    if arg.is_empty() {
+        return Err("Empty shell target.".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        let explorer = std::env::var_os("WINDIR")
+            .map(|dir| PathBuf::from(dir).join("explorer.exe"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+        Command::new(&explorer)
+            .arg(&arg)
+            .spawn()
+            .map_err(|e| format!("Could not open “{arg}” in Windows Explorer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        open_external(&arg)
+    }
+}
+
 /// Opens the system file manager (Windows File Explorer) with `path` revealed/selected.
 pub fn reveal_in_file_explorer(path: &str) -> Result<(), String> {
     if !Path::new(path).exists() {

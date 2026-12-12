@@ -109,9 +109,63 @@ export interface LaunchTarget {
   select: boolean;
 }
 
+const SHELL_GUID_SEGMENT_RE =
+  /^::\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}(?:[\\/].*)?$/;
+const SHELL_URI_RE = /^(?:shell|search-ms|search-home):/i;
+const SHELL_JUNCTION_SUFFIX_RE =
+  /\.\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}$/;
+
+function stripSurroundingQuotes(rawArg: string): string {
+  return rawArg.trim().replace(/^"(.*)"$/, "$1").trim();
+}
+
+/**
+ * Returns true when `rawArg` refers to a Windows virtual Shell namespace (such as Control Panel
+ * `::{26EE0668-A00A-44D7-9371-BEB064C98683}`, its sub-applets, `shell:...`, `search-ms:...`, or
+ * a `.{CLSID}` shell folder junction) that must be opened by native Windows Explorer instead of
+ * VeloFiles.
+ */
+export function isWindowsShellNamespacePath(rawArg: string): boolean {
+  const cleaned = stripSurroundingQuotes(rawArg);
+  if (!cleaned) return false;
+  return (
+    SHELL_GUID_SEGMENT_RE.test(cleaned) ||
+    SHELL_URI_RE.test(cleaned) ||
+    SHELL_JUNCTION_SUFFIX_RE.test(cleaned)
+  );
+}
+
+/**
+ * Extracts a Windows virtual Shell namespace target from CLI launch arguments (passed via
+ * `Folder\shell\open\command`), or `null` for ordinary filesystem paths / empty launches.
+ */
+export function parseVirtualShellNamespaceArg(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]?.trim() ?? "";
+    if (!arg) continue;
+    const lower = arg.toLowerCase();
+    if (
+      lower === "/select" ||
+      lower === "--select" ||
+      lower === "-select"
+    ) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("-") || arg.startsWith("/")) continue;
+    const cleaned = stripSurroundingQuotes(arg);
+    if (isWindowsShellNamespacePath(cleaned)) {
+      return cleaned;
+    }
+    return null;
+  }
+  return null;
+}
+
 function resolveLaunchPath(rawArg: string, cwd: string): string {
-  let trimmed = rawArg.trim().replace(/^"(.*)"$/, "$1").trim();
+  let trimmed = stripSurroundingQuotes(rawArg);
   if (!trimmed) return "";
+  if (isWindowsShellNamespacePath(trimmed)) return trimmed;
   if (/^file:\/\//i.test(trimmed)) {
     try {
       trimmed = decodeURIComponent(trimmed.replace(/^file:\/+/i, ""));
@@ -202,6 +256,12 @@ export function createRelaunchCoordinator<T = string>(deps: RelaunchCoordinatorD
         pendingReopenTimer = null;
         deps.showActiveWindow();
       }, deferMs);
+    },
+
+    /** Cancels any pending/imminent `reopen` focus when a second-instance launch was handled externally. */
+    suppressNextReopen() {
+      lastSecondInstanceAt = getNow();
+      clearPendingReopen();
     },
 
     handleSecondInstance(candidate: T | null | "") {

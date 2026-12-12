@@ -2,10 +2,11 @@ import type { InputRef } from "nsh";
 import { cleanup, effect, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Window } from "nsh/desktop";
+import { OsShell } from "os-shell";
 import nshManifest from "./nsh.json";
 import appUpdateIcon from "./assets/icon-update.png";
 import { t } from "./src/i18n";
-import { installGlobalErrorLogging } from "./src/logger";
+import { installGlobalErrorLogging, logInfo, logWarn } from "./src/logger";
 import {
   bindExplorerWindowKeymaps,
   canNavigateFileList,
@@ -69,6 +70,7 @@ import {
   notifyLauncherWindowFocused,
   openWindowCount,
   openWindows,
+  parseVirtualShellNamespaceArg,
   quickSearchEnabled,
   registerTabsStore,
   registerWindowActionUi,
@@ -367,6 +369,29 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
 
 function Root() {
   installGlobalErrorLogging(nshManifest.version);
+
+  // If Windows invoked VeloFiles via Folder\shell\open\command for a virtual Shell namespace
+  // (e.g. Control Panel `::{26EE0668-A00A-44D7-9371-BEB064C98683}`), forward directly to native
+  // Windows Explorer and exit without mounting any VeloFiles window.
+  const coldLaunchArgs = (() => {
+    try {
+      return OsShell.launchArgs?.() ?? [];
+    } catch {
+      return [];
+    }
+  })();
+  const coldVirtualShellTarget = parseVirtualShellNamespaceArg(coldLaunchArgs);
+  if (coldVirtualShellTarget) {
+    logInfo("app", `Forwarding Windows shell target "${coldVirtualShellTarget}" to Explorer`);
+    try {
+      OsShell.openInSystemExplorer?.(coldVirtualShellTarget);
+    } catch (err) {
+      logWarn("app", `Failed to forward "${coldVirtualShellTarget}" to Explorer`, err);
+    }
+    Application.quit();
+    return null;
+  }
+
   applyCurrentAppearance();
   prewarmCommonSystemIcons();
   scheduleStartupUpdateCheck();

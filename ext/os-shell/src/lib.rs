@@ -284,6 +284,13 @@ impl OsShell {
         open::reveal_in_file_explorer(&path)
     }
 
+    /// Launches Windows File Explorer (`explorer.exe`) directly for a virtual shell namespace
+    /// target (e.g. Control Panel `::{26EE0668-...}` or `shell:...`) without triggering
+    /// `Folder\shell\open\command`.
+    pub fn open_in_system_explorer(target: String) -> Result<(), String> {
+        open::open_in_system_explorer(&target)
+    }
+
     /// Opens the OS native Properties dialog (Windows File Explorer Properties sheet) for `path`.
     pub fn show_system_properties(path: String) -> Result<(), String> {
         open::show_system_properties(&path)
@@ -716,5 +723,33 @@ mod tests {
             let _ = trash::delete_trash_items(vec![found.id]);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_virtual_shell_namespace_args_for_system_explorer() {
+        assert_eq!(
+            open::format_explorer_shell_arg("::{26EE0668-A00A-44D7-9371-BEB064C98683}"),
+            "shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}"
+        );
+        assert_eq!(
+            open::format_explorer_shell_arg(
+                r#"  "::{26EE0668-A00A-44D7-9371-BEB064C98683}\8\::{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}"  "#
+            ),
+            r"shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}\8\::{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}"
+        );
+        assert_eq!(
+            open::format_explorer_shell_arg("shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}"),
+            "shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}"
+        );
+        assert_eq!(
+            open::format_explorer_shell_arg("shell:ControlPanelFolder"),
+            "shell:ControlPanelFolder"
+        );
+        assert_eq!(
+            open::format_explorer_shell_arg(
+                r"C:\Users\me\Desktop\GodMode.{ED7BA470-8E54-465E-825C-99712043E01C}"
+            ),
+            r"C:\Users\me\Desktop\GodMode.{ED7BA470-8E54-465E-825C-99712043E01C}"
+        );
     }
 }

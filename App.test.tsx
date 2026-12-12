@@ -3,7 +3,12 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { folderTitleFromPath } from "./src/format";
-import { createRelaunchCoordinator, parseLaunchTarget } from "./src/store";
+import {
+  createRelaunchCoordinator,
+  isWindowsShellNamespacePath,
+  parseLaunchTarget,
+  parseVirtualShellNamespaceArg,
+} from "./src/store";
 import { DESKTOP, enterFolder } from "./tests/testHelpers";
 
 test("renders Arke-style explorer shell and lists current project files", async () => {
@@ -527,4 +532,63 @@ test("parses Explorer /select CLI arguments and selects target file on cold star
     () => shellRevealApp.accessibility("label:nsh.json")?.selected === true,
   );
   expect(shellRevealApp.accessibility("label:nsh.json")?.selected).toBe(true);
+});
+
+test("forwards Windows virtual Shell namespaces (e.g. Control Panel) to Explorer without opening VeloFiles", async () => {
+  const controlPanelClsid = "::{26EE0668-A00A-44D7-9371-BEB064C98683}";
+  const programsApplet =
+    "::{26EE0668-A00A-44D7-9371-BEB064C98683}\\8\\::{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}";
+  const godModeDir = "C:\\Users\\me\\Desktop\\GodMode.{ED7BA470-8E54-465E-825C-99712043E01C}";
+
+  expect(isWindowsShellNamespacePath(controlPanelClsid)).toBe(true);
+  expect(isWindowsShellNamespacePath(programsApplet)).toBe(true);
+  expect(isWindowsShellNamespacePath("shell:ControlPanelFolder")).toBe(true);
+  expect(isWindowsShellNamespacePath("shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}")).toBe(true);
+  expect(isWindowsShellNamespacePath("search-ms:query=test")).toBe(true);
+  expect(isWindowsShellNamespacePath(godModeDir)).toBe(true);
+
+  expect(isWindowsShellNamespacePath("C:\\Users\\me\\Downloads")).toBe(false);
+  expect(isWindowsShellNamespacePath("\\\\wsl.localhost\\Ubuntu\\home")).toBe(false);
+  expect(parseVirtualShellNamespaceArg([controlPanelClsid])).toBe(controlPanelClsid);
+  expect(parseVirtualShellNamespaceArg([`"${programsApplet}"`])).toBe(programsApplet);
+  expect(parseVirtualShellNamespaceArg(["C:\\Users\\me\\Downloads"])).toBeNull();
+  expect(parseVirtualShellNamespaceArg(['/select,"C:\\Users\\me\\file.txt"'])).toBeNull();
+
+  // Coordinator must suppress any pending reopen when a second-instance launch is forwarded.
+  const events: string[] = [];
+  let now = 1000;
+  const coord = createRelaunchCoordinator({
+    hasVisibleWindow: () => false,
+    isSingleWindowMode: () => false,
+    showActiveWindow: () => events.push("show"),
+    openNewTab: () => events.push("tab"),
+    openNewWindow: () => events.push("window"),
+    openTargetInActiveWindow: () => events.push("target-active"),
+    openTargetInNewWindow: () => events.push("target-new"),
+    deferReopenMs: 25,
+    now: () => now,
+  });
+  coord.handleReopen();
+  now += 5;
+  coord.suppressNextReopen();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(events).toEqual([]);
+  coord.dispose();
+
+  // Cold start with Control Panel CLSID forwards to system Explorer and exits without opening any window.
+  const forwardedCold: string[] = [];
+  const coldApp = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.launchArgs": [controlPanelClsid],
+        "OsShell.openInSystemExplorer": (target: string) => {
+          forwardedCold.push(target);
+        },
+      },
+    },
+  });
+  expect(forwardedCold).toEqual([controlPanelClsid]);
+  expect(coldApp.quit()).toBe(true);
+  expect(coldApp.accessibility()?.children ?? []).toEqual([]);
 });
