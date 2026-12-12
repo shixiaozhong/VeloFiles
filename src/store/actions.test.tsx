@@ -183,6 +183,46 @@ test("supports batch tab close operations (respecting pinned tabs) and cross-win
     storeA.openNewTab("C:\\Tab5");
     const [t1, t2, t3, t4, t5] = storeA.tabs();
 
+    // Pin Tab4 -> moves to far left; pin Tab2 next -> appends after Tab4 in pinned group
+    storeA.togglePinTab(t4.id);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual([
+      "C:\\Tab4",
+      "C:\\Tab1",
+      "C:\\Tab2",
+      "C:\\Tab3",
+      "C:\\Tab5",
+    ]);
+    storeA.togglePinTab(t2.id);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual([
+      "C:\\Tab4",
+      "C:\\Tab2",
+      "C:\\Tab1",
+      "C:\\Tab3",
+      "C:\\Tab5",
+    ]);
+    // Unpin Tab4 -> moves right after remaining pinned Tab2; then unpin Tab2 to restore order
+    storeA.togglePinTab(t4.id);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual([
+      "C:\\Tab2",
+      "C:\\Tab4",
+      "C:\\Tab1",
+      "C:\\Tab3",
+      "C:\\Tab5",
+    ]);
+    storeA.togglePinTab(t2.id);
+    // Restore original [Tab1..Tab5] order before continuing batch-close assertions
+    storeA.reorderTab(t1.id, 0);
+    storeA.reorderTab(t2.id, 2);
+    storeA.reorderTab(t3.id, 3);
+    storeA.reorderTab(t4.id, 4);
+    expect(storeA.tabs().map((t) => t.left.path)).toEqual([
+      "C:\\Tab1",
+      "C:\\Tab2",
+      "C:\\Tab3",
+      "C:\\Tab4",
+      "C:\\Tab5",
+    ]);
+
     // Pin Tab1 so batch close operations never close it
     storeA.togglePinTab(t1.id);
 

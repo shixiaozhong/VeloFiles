@@ -13,7 +13,6 @@ export interface TabDoubleClickDetector {
     clickCount: number;
     hasModifier: boolean;
     pinned: boolean;
-    canClose: boolean;
     now?: number;
   }) => "select" | "close";
   reset: () => void;
@@ -21,8 +20,8 @@ export interface TabDoubleClickDetector {
 
 /**
  * Tracks consecutive primary pointer clicks on the same tab so a double-click closes unpinned
- * tabs (when more than one tab exists) while keyboard activation (`clickCount === 0`),
- * modifier-clicks, pinned tabs, and single-tab windows always stay safe.
+ * tabs (including the last tab, which closes the window) while keyboard activation
+ * (`clickCount === 0`), modifier-clicks, and pinned tabs stay protected.
  */
 export function createTabDoubleClickDetector(
   windowMs: number = TAB_DOUBLE_CLICK_MS,
@@ -31,7 +30,7 @@ export function createTabDoubleClickDetector(
   let lastAt = -Infinity;
 
   return {
-    recordPress({ tabId, clickCount, hasModifier, pinned, canClose, now = Date.now() }) {
+    recordPress({ tabId, clickCount, hasModifier, pinned, now = Date.now() }) {
       if (clickCount === 0 || hasModifier) {
         lastTabId = "";
         lastAt = -Infinity;
@@ -42,7 +41,7 @@ export function createTabDoubleClickDetector(
       if (isDouble) {
         lastTabId = "";
         lastAt = -Infinity;
-        return !pinned && canClose ? "close" : "select";
+        return !pinned ? "close" : "select";
       }
       lastTabId = tabId;
       lastAt = now;
@@ -55,13 +54,12 @@ export function createTabDoubleClickDetector(
   };
 }
 
-/** Returns true when a middle-button release on a tab should close it. */
+/** Returns true when a middle-button release on an unpinned tab should close it. */
 export function shouldMiddleClickCloseTab(
   button: MouseButton | null,
   pinned: boolean,
-  canClose: boolean,
 ): boolean {
-  return button === "middle" && !pinned && canClose;
+  return button === "middle" && !pinned;
 }
 
 export interface TabWheelStepper {

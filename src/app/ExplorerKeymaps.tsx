@@ -192,6 +192,7 @@ export function bindExplorerWindowKeymaps(options: {
   windowId: string;
   getPathInput: () => InputRef | undefined;
   getSearchInput: () => InputRef | undefined;
+  onCloseWindow: () => void;
 }) {
   keymap.bind({
     "alt+left": () => goBack(),
@@ -203,10 +204,14 @@ export function bindExplorerWindowKeymaps(options: {
     "mod+t": () => openNewTab(),
     "mod+shift+t": () => reopenClosedTab(),
     "mod+w": () => {
-      if (tabs().length > 1) {
-        closeTab(activeTabId());
-      } else if (openWindowCount() > 1) {
-        removeExplorerWindow(options.windowId);
+      const list = tabs();
+      const curId = activeTabId();
+      const curTab = list.find((item) => item.id === curId);
+      if (curTab?.pinned) return;
+      if (list.length > 1) {
+        closeTab(curId);
+      } else {
+        options.onCloseWindow();
       }
     },
     "mod+k": () => {

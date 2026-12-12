@@ -1149,7 +1149,10 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
       right: makePane(rightPath),
     };
     const currentList = _tabs();
-    const insertAt = Math.max(0, Math.min(entry.index, currentList.length));
+    const pinnedCount = currentList.filter((t) => t.pinned).length;
+    const minInsert = restoredTab.pinned ? 0 : pinnedCount;
+    const maxInsert = restoredTab.pinned ? pinnedCount : currentList.length;
+    const insertAt = Math.max(minInsert, Math.min(entry.index, maxInsert));
     const nextList = [
       ...currentList.slice(0, insertAt),
       restoredTab,
@@ -1174,17 +1177,32 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   }
 
   function togglePinTab(id: string) {
-    _tabs.update((list) => list.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)));
+    _tabs.update((list) => {
+      const idx = list.findIndex((t) => t.id === id);
+      if (idx === -1) return list;
+      const target = list[idx];
+      const updated: ExplorerTab = { ...target, pinned: !target.pinned };
+      const without = list.filter((t) => t.id !== id);
+      // Keep pinned tabs grouped on the left: newly pinned tabs append to the end of the
+      // pinned group, and unpinned tabs move right after the pinned group.
+      const pinned = without.filter((t) => t.pinned);
+      const unpinned = without.filter((t) => !t.pinned);
+      return [...pinned, updated, ...unpinned];
+    });
     schedulePersistTabSession();
   }
 
-  /** Moves tab `id` to insertion slot `insertIndex` (0..tabs.length) within this window. */
+  /** Moves tab `id` to insertion slot `insertIndex` (0..tabs.length) within its pinned/unpinned zone. */
   function reorderTab(id: string, insertIndex: number) {
     const list = _tabs();
     const fromIdx = list.findIndex((t) => t.id === id);
     if (fromIdx === -1) return;
+    const pinnedCount = list.filter((t) => t.pinned).length;
     const clampedSlot = Math.max(0, Math.min(list.length, insertIndex));
-    const destIdx = clampedSlot > fromIdx ? clampedSlot - 1 : clampedSlot;
+    const rawDestIdx = clampedSlot > fromIdx ? clampedSlot - 1 : clampedSlot;
+    const destIdx = list[fromIdx].pinned
+      ? Math.max(0, Math.min(Math.max(0, pinnedCount - 1), rawDestIdx))
+      : Math.max(pinnedCount, Math.min(list.length - 1, rawDestIdx));
     if (destIdx === fromIdx) return;
     const next = [...list];
     const [moved] = next.splice(fromIdx, 1);

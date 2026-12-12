@@ -95,7 +95,7 @@ import {
 } from "./src/store";
 import { Icon, Text } from "./src/ui";
 
-function App(props: { windowId: string }) {
+function App(props: { windowId: string; onCloseWindow: () => void }) {
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
 
@@ -103,6 +103,7 @@ function App(props: { windowId: string }) {
     windowId: props.windowId,
     getPathInput: () => pathInput,
     getSearchInput: () => searchInput,
+    onCloseWindow: props.onCloseWindow,
   });
 
   let lastRenameRoute = "";
@@ -130,7 +131,7 @@ function App(props: { windowId: string }) {
         <QuickLookSpaceKey />
       </If>
       {/* Row 1: Custom TitleBar with Sidebar toggle + Horizontal Tabs + circular New Tab */}
-      <TopTabTitleBar />
+      <TopTabTitleBar onCloseLastTab={props.onCloseWindow} />
 
       {/* Row 2: Back/Forward/Up/Refresh + Full-width Pill Breadcrumb/Search Bar + Pane Toggles */}
       <AddressBar
@@ -312,6 +313,23 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
 
   const isSoleWindow = () => openWindowCount() <= 1;
 
+  const handleCloseWindow = () => {
+    if (!isSoleWindow()) {
+      removeExplorerWindow(spec.id);
+      return;
+    }
+    if (minimizeToTray()) {
+      Window.get(spec.id)?.hide();
+      return;
+    }
+    if (activeTaskCount() <= 0) {
+      cancelUpdateDownload();
+      Window.get(spec.id)?.close();
+      return;
+    }
+    props.onQuitRequested();
+  };
+
   return (
     <Window
       id={spec.id}
@@ -337,28 +355,13 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
           removeExplorerWindow(spec.id);
         }
       }}
-      onClosePress={() => {
-        if (!isSoleWindow()) {
-          removeExplorerWindow(spec.id);
-          return;
-        }
-        if (minimizeToTray()) {
-          Window.get(spec.id)?.hide();
-          return;
-        }
-        if (activeTaskCount() <= 0) {
-          cancelUpdateDownload();
-          Window.get(spec.id)?.close();
-          return;
-        }
-        props.onQuitRequested();
-      }}
+      onClosePress={handleCloseWindow}
     >
       <WindowIdProvider value={spec.id}>
         <TabsStoreProvider value={tabsStore}>
           <WindowActionUiProvider value={actionUi}>
             <AppErrorBoundary scope="window">
-              <App windowId={spec.id} />
+              <App windowId={spec.id} onCloseWindow={handleCloseWindow} />
             </AppErrorBoundary>
           </WindowActionUiProvider>
         </TabsStoreProvider>

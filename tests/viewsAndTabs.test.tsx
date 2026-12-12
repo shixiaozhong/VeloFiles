@@ -1090,33 +1090,29 @@ test("supports double-click close, middle-click close, and wheel tab switching i
   // 1. Unit checks for double-click close, middle-click close, and wheel tab stepping
   const dbl = createTabDoubleClickDetector(380);
   expect(
-    dbl.recordPress({ tabId: "t1", clickCount: 1, hasModifier: false, pinned: false, canClose: true, now: 1000 }),
+    dbl.recordPress({ tabId: "t1", clickCount: 1, hasModifier: false, pinned: false, now: 1000 }),
   ).toBe("select");
   expect(
-    dbl.recordPress({ tabId: "t1", clickCount: 2, hasModifier: false, pinned: false, canClose: true, now: 1120 }),
+    dbl.recordPress({ tabId: "t1", clickCount: 2, hasModifier: false, pinned: false, now: 1120 }),
   ).toBe("close");
   // Fast consecutive clicks on different tabs must not close
   expect(
-    dbl.recordPress({ tabId: "t1", clickCount: 1, hasModifier: false, pinned: false, canClose: true, now: 2000 }),
+    dbl.recordPress({ tabId: "t1", clickCount: 1, hasModifier: false, pinned: false, now: 2000 }),
   ).toBe("select");
   expect(
-    dbl.recordPress({ tabId: "t2", clickCount: 1, hasModifier: false, pinned: false, canClose: true, now: 2080 }),
+    dbl.recordPress({ tabId: "t2", clickCount: 1, hasModifier: false, pinned: false, now: 2080 }),
   ).toBe("select");
-  // Keyboard activation (clickCount === 0), pinned tabs, and single-tab windows never close
+  // Keyboard activation (clickCount === 0) and pinned tabs never close
   expect(
-    dbl.recordPress({ tabId: "t2", clickCount: 0, hasModifier: false, pinned: false, canClose: true, now: 2100 }),
-  ).toBe("select");
-  expect(
-    dbl.recordPress({ tabId: "t2", clickCount: 2, hasModifier: false, pinned: true, canClose: true, now: 2200 }),
+    dbl.recordPress({ tabId: "t2", clickCount: 0, hasModifier: false, pinned: false, now: 2100 }),
   ).toBe("select");
   expect(
-    dbl.recordPress({ tabId: "t2", clickCount: 2, hasModifier: false, pinned: false, canClose: false, now: 2300 }),
+    dbl.recordPress({ tabId: "t2", clickCount: 2, hasModifier: false, pinned: true, now: 2200 }),
   ).toBe("select");
 
-  expect(shouldMiddleClickCloseTab("middle", false, true)).toBe(true);
-  expect(shouldMiddleClickCloseTab("middle", true, true)).toBe(false);
-  expect(shouldMiddleClickCloseTab("middle", false, false)).toBe(false);
-  expect(shouldMiddleClickCloseTab("left", false, true)).toBe(false);
+  expect(shouldMiddleClickCloseTab("middle", false)).toBe(true);
+  expect(shouldMiddleClickCloseTab("middle", true)).toBe(false);
+  expect(shouldMiddleClickCloseTab("left", false)).toBe(false);
 
   const wheel = createTabWheelStepper({ pointsThreshold: 28, resetIdleMs: 250, lineDebounceMs: 25 });
   expect(wheel.step({ delta: { x: 0, y: 3 }, deltaMode: "lines" }, 1000)).toBe(1);
@@ -1148,10 +1144,26 @@ test("supports double-click close, middle-click close, and wheel tab switching i
     await enterFolder(app, d2);
     await app.waitFor("role:tab[CloseByDbl]");
 
-    // Pin KeepTab and double-click it -> remains open
+    // Pin CloseByDbl -> moves to the far left before KeepTab, then unpin -> returns right of pinned zone
+    await app.rightClick("role:tab[CloseByDbl]");
+    await app.press("label:Pin tab");
+    await app.waitFor("label:Unpin CloseByDbl tab");
+    await app.waitUntil(() => {
+      const bClose = app.layout("role:tab[CloseByDbl]");
+      const bKeep = app.layout("role:tab[KeepTab]");
+      return Boolean(bClose && bKeep && bClose.x < bKeep.x);
+    });
+    await app.press("label:Unpin CloseByDbl tab");
+
+    // Pin KeepTab and double-click it -> moves to left and remains open
     await app.rightClick("role:tab[KeepTab]");
     await app.press("label:Pin tab");
     await app.waitFor("label:Unpin KeepTab tab");
+    await app.waitUntil(() => {
+      const bKeep = app.layout("role:tab[KeepTab]");
+      const bClose = app.layout("role:tab[CloseByDbl]");
+      return Boolean(bKeep && bClose && bKeep.x < bClose.x);
+    });
     await app.press("role:tab[KeepTab]");
     await app.press("role:tab[KeepTab]");
     expect(app.shows("role:tab[KeepTab]")).toBe(true);
@@ -1162,15 +1174,19 @@ test("supports double-click close, middle-click close, and wheel tab switching i
     await app.waitFor("role:tab[CloseByDbl]", { state: "gone" });
     expect(app.shows("role:tab[KeepTab]")).toBe(true);
 
-    // Unpin sole remaining tab and double-click -> stays open (cannot close last tab)
-    await app.press("label:Unpin KeepTab tab");
-    await app.press("role:tab[KeepTab]");
-    await app.press("role:tab[KeepTab]");
-    expect(app.shows("role:tab[KeepTab]")).toBe(true);
-
-    // Ctrl+Shift+T restores the double-click-closed tab
+    // Ctrl+Shift+T restores the double-click-closed tab while pinned KeepTab stays protected
     await app.keyboard.press("mod+shift+t");
     await app.waitFor("role:tab[CloseByDbl]");
+    await app.press("label:Close CloseByDbl tab");
+    await app.waitFor("role:tab[CloseByDbl]", { state: "gone" });
+
+    // Unpin sole remaining tab -> shows close button and double-clicking closes the window / quits
+    await app.press("label:Unpin KeepTab tab");
+    await app.waitFor("label:Close KeepTab tab");
+    await app.press("role:tab[KeepTab]");
+    await app.press("role:tab[KeepTab]");
+    await app.waitUntil(() => app.quit() === true);
+    expect(app.quit()).toBe(true);
   } finally {
     FileSystem.deleteEntries([root]);
   }

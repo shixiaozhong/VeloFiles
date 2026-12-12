@@ -82,7 +82,7 @@ const DROP_INDICATOR_RESERVE = 116;
 const SCROLL_BTNS_RESERVE = 56;
 
 /** Row 1: Custom TitleBar with Sidebar toggle + Responsive/Scrollable Tabs + pinned New Tab button. */
-export function TopTabTitleBar() {
+export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
   const extDropTabBar = signal(false);
   const tabBarWidth = signal(0);
   const scrollX = signal(0);
@@ -90,6 +90,15 @@ export function TopTabTitleBar() {
   let tabScrollRef: ScrollRef | null = null;
   const doubleClickDetector = createTabDoubleClickDetector();
   const wheelStepper = createTabWheelStepper();
+
+  const handleCloseTab = (tabId: string) => {
+    doubleClickDetector.reset();
+    if (tabs().length > 1) {
+      closeTab(tabId);
+    } else {
+      props.onCloseLastTab?.();
+    }
+  };
 
   const handleTabBarWheel = (e: WheelEvent) => {
     const step = wheelStepper.step(e);
@@ -115,10 +124,9 @@ export function TopTabTitleBar() {
       clickCount: e.clickCount,
       hasModifier,
       pinned,
-      canClose: tabs().length > 1,
     });
     if (action === "close") {
-      closeTab(tabId);
+      handleCloseTab(tabId);
     } else {
       selectTab(tabId);
     }
@@ -312,7 +320,6 @@ export function TopTabTitleBar() {
             <Each of={tabs()} key={(t) => t.id}>
               {(tab) => {
                 const isActive = () => tab().id === activeTabId();
-                const canClose = () => tabs().length > 1;
                 const title = () => tabTitle(tab());
                 const activePath = () =>
                   tab().dualPane ? tab()[tab().activePane].path : tab().left.path;
@@ -400,9 +407,8 @@ export function TopTabTitleBar() {
                             });
                           }}
                           onMouseUp={(e) => {
-                            if (shouldMiddleClickCloseTab(e.button, Boolean(tab().pinned), canClose())) {
-                              doubleClickDetector.reset();
-                              closeTab(tab().id);
+                            if (shouldMiddleClickCloseTab(e.button, Boolean(tab().pinned))) {
+                              handleCloseTab(tab().id);
                             }
                           }}
                           style={{ width: tabLayout().tabWidth }}
@@ -472,13 +478,13 @@ export function TopTabTitleBar() {
                               class="size-5 shrink-0"
                             />
                           </If>
-                          <If when={!tab().pinned && canClose()}>
+                          <If when={!tab().pinned}>
                             <IconButton
                               icon="x"
                               size="xs"
                               accessibilityLabel={t("tabs.closeNamedTab", { title: title() })}
                               tooltip={t("tabs.closeTab")}
-                              onPress={() => closeTab(tab().id)}
+                              onPress={() => handleCloseTab(tab().id)}
                               class="size-5 shrink-0"
                             />
                           </If>
@@ -528,8 +534,7 @@ export function TopTabTitleBar() {
                         label={t("tabs.closeTab")}
                         icon="x"
                         shortcut="Ctrl+W"
-                        disabled={!canClose()}
-                        onSelect={() => closeTab(tab().id)}
+                        onSelect={() => handleCloseTab(tab().id)}
                       />
                       <MenuItem
                         label={t("tabs.closeOtherTabs")}
