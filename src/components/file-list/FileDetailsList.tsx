@@ -333,7 +333,6 @@ export function FileDetailsList(props: {
                                     text={displayEntryName(entry(), showFileExtensions())}
                                     tooltipText={entry().name}
                                     knownWidth={Math.max(40, props.cols.name - 32)}
-                                    noWrapSingleLine
                                     class="min-w-0 flex-1 overflow-hidden truncate text-[13px] text-foreground"
                                   />
                                 }
@@ -350,7 +349,6 @@ export function FileDetailsList(props: {
                                 <TruncatedText
                                   text={FileSystem.parentDir(entry().path) ?? ""}
                                   knownWidth={Math.max(40, props.cols.location - 16)}
-                                  noWrapSingleLine
                                   class="min-w-0 flex-1 overflow-hidden truncate text-xs text-muted-foreground"
                                 />
                               </View>

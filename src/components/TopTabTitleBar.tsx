@@ -62,7 +62,7 @@ import {
   MenuSeparator,
   MOTION_CLASSES,
   Text,
-  TruncatedText,
+  TooltipBubble,
 } from "../ui";
 import {
   adjacentTabId,
@@ -322,6 +322,18 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                 const title = () => tabTitle(tab());
                 const activePath = () =>
                   tab().dualPane ? tab()[tab().activePane].path : tab().left.path;
+                const tabTooltip = () => {
+                  if (tab().dualPane) {
+                    const l = tab().left.path;
+                    const r = tab().right.path;
+                    if (!isNonDirectoryPath(l) && !isNonDirectoryPath(r)) {
+                      return `${l}  |  ${r}`;
+                    }
+                    return title();
+                  }
+                  const p = activePath();
+                  return !isNonDirectoryPath(p) && p ? p : title();
+                };
                 const onHome = () => isHomeView(activePath());
                 const onSettings = () => isSettingsView(activePath());
                 const onTrash = () => isTrashView(activePath());
@@ -422,6 +434,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                             role="tab"
                             accessibilityLabel={title()}
                             accessibilityState={{ selected: isActive() }}
+                            tooltip={<TooltipBubble label={tabTooltip()} />}
                             onPress={(e) => handleTabPress(tab().id, Boolean(tab().pinned), e)}
                             class="flex-1 min-w-0 flex-row items-center gap-1.5 py-1 focus-visible:outline-2 focus-visible:outline-ring"
                           >
@@ -454,14 +467,15 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                                   : "muted"
                               }
                             />
-                            <TruncatedText
-                              text={title()}
+                            <Text
                               class={`flex-1 truncate text-xs ${
                                 isActive()
                                   ? "font-medium text-foreground"
                                   : "text-muted-foreground"
                               }`}
-                            />
+                            >
+                              {title()}
+                            </Text>
                           </View>
                           <If when={tab().pinned}>
                             <IconButton

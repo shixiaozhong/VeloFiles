@@ -20,7 +20,6 @@ export {
   EmptyState,
   ProgressBar,
   Separator,
-  toSingleLineNoBreak,
   TruncatedText,
 } from "./Primitives";
 export { Text } from "./Text";

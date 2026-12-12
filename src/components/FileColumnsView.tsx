@@ -129,7 +129,6 @@ function AncestorColumn(props: {
                 <TruncatedText
                   text={displayEntryName(entry(), showFileExtensions())}
                   tooltipText={entry().name}
-                  noWrapSingleLine
                   class={`min-w-0 flex-1 overflow-hidden truncate text-xs ${
                     isHighlighted(entry().path)
                       ? "font-medium text-foreground"
@@ -269,7 +268,6 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
                     <TruncatedText
                       text={displayEntryName(entry(), showFileExtensions())}
                       tooltipText={entry().name}
-                      noWrapSingleLine
                       class="min-w-0 flex-1 overflow-hidden truncate text-xs text-foreground"
                     />
                   }

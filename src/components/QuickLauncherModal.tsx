@@ -36,7 +36,6 @@ import {
   Input,
   MOTION_CLASSES,
   Text,
-  toSingleLineNoBreak,
   type IconTone,
 } from "../ui";
 
@@ -367,7 +366,6 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
               (item().kind === "app" &&
                 Boolean(item().path?.includes("\\") || item().path?.includes("/")));
 
-            const isPathItem = () => Boolean(item().path);
             return (
               <View
                 class={`h-[46px] flex-row items-center gap-2.5 rounded-lg border px-2.5 ${
@@ -394,10 +392,10 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                           : "font-medium text-foreground"
                       }`}
                     >
-                      {isPathItem() ? toSingleLineNoBreak(item().title) : item().title}
+                      {item().title}
                     </Text>
                     <Text class="min-w-0 overflow-hidden truncate text-xs text-muted-foreground">
-                      {isPathItem() ? toSingleLineNoBreak(item().subtitle) : item().subtitle}
+                      {item().subtitle}
                     </Text>
                   </View>
                 </BaseButton>

@@ -8,7 +8,8 @@ import {
   uiFontSizeDelta,
 } from "./typography";
 
-const NORMAL_FONT_STYLE: TextStyle = { fontStyle: "normal" };
+const DEFAULT_TEXT_STYLE: TextStyle = { fontStyle: "normal", writingDirection: "ltr" };
+const DEFAULT_ITALIC_STYLE: TextStyle = { writingDirection: "ltr" };
 
 export function Text(props: TextProps) {
   const mergedStyle = (): StyleProp<TextStyle> => {
@@ -16,17 +17,17 @@ export function Text(props: TextProps) {
     const customStack = resolveCustomFontFallback(uiFontFamily());
     const wantsItalic = /\bitalic\b/.test(props.class ?? "");
     const scaled = delta !== 0 ? resolveScaledTextStyle(props.class, delta) : undefined;
+    const baseDefaults = wantsItalic ? DEFAULT_ITALIC_STYLE : DEFAULT_TEXT_STYLE;
 
     if (!scaled && !customStack) {
-      if (wantsItalic) return props.style;
-      if (!props.style) return NORMAL_FONT_STYLE;
+      if (!props.style) return baseDefaults;
       return Array.isArray(props.style)
-        ? [NORMAL_FONT_STYLE, ...props.style]
-        : [NORMAL_FONT_STYLE, props.style];
+        ? [baseDefaults, ...props.style]
+        : [baseDefaults, props.style];
     }
 
     const baseOverride: TextStyle = {
-      ...(wantsItalic ? {} : NORMAL_FONT_STYLE),
+      ...baseDefaults,
       ...(scaled ?? {}),
       ...(customStack ? { fontFamily: customStack } : {}),
     };

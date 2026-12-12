@@ -30,7 +30,6 @@ import {
   togglePinnedShellVerb,
   viewModeForPath,
 } from "../src/store";
-import { toSingleLineNoBreak } from "../src/ui";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
 test("toggles Dual Pane mode on and off", async () => {
@@ -804,9 +803,13 @@ test("long hyphenated and underscored filenames stay bounded and single-line in 
   const fLong = "win-x64_250_1203_165b886_20261203071423_portable.zip";
   const fFeat = "win-x64_feat-u1c-entry-conversion_81fd2d9_20261127211559_portable.zip";
   const fUnder = "Snapmaker_Orca_Windows_V2.3.3_portable.zip";
+  const fPersian = "جهانی که من می‌شناسم.pdf";
+  const dPersian = FileSystem.createDir(root, "جهانی که من می‌شناسم");
   FileSystem.writeTextFile(`${root}\\${fLong}`, "a");
   FileSystem.writeTextFile(`${root}\\${fFeat}`, "b");
   FileSystem.writeTextFile(`${root}\\${fUnder}`, "c");
+  FileSystem.writeTextFile(`${root}\\${fPersian}`, "d");
+  FileSystem.writeTextFile(`${dPersian}\\notes.txt`, "e");
 
   try {
     const app = await open(APP_ENTRY, DESKTOP);
@@ -815,12 +818,20 @@ test("long hyphenated and underscored filenames stay bounded and single-line in 
     await enterFolder(app, root);
     await app.waitFor(`label:${fLong}`);
 
+    // Persian/Arabic RTL filename renders unmodified (no U+2060 / NBSP breaking cursive shaping)
+    const renderedTexts = app.texts();
+    expect(renderedTexts).toContain(fPersian);
+    expect(renderedTexts.some((t) => t.includes("\u2060"))).toBe(false);
+    const persianBox = app.layout(`text:${fPersian}`);
+    expect(persianBox).not.toBeNull();
+    expect(persianBox!.height).toBeLessThanOrEqual(24);
+
     // Narrow the Name column and verify filename text stays strictly within column bounds
     await app.drag("id:col-resize-name", { x: -100, y: 0 });
     const nameHeader = app.layout("label:Sort by Name");
     const modHeader = app.layout("label:Sort by Date modified");
-    const longTextBox = app.layout(`text:${toSingleLineNoBreak(fLong)}`);
-    const featTextBox = app.layout(`text:${toSingleLineNoBreak(fFeat)}`);
+    const longTextBox = app.layout(`text:${fLong}`);
+    const featTextBox = app.layout(`text:${fFeat}`);
     const underBox = app.layout(`text:${fUnder}`);
 
     expect(nameHeader).not.toBeNull();
@@ -835,9 +846,24 @@ test("long hyphenated and underscored filenames stay bounded and single-line in 
     expect(featTextBox!.height).toBeLessThanOrEqual(24);
 
     // Hovering a long hyphenated filename shows the clean unmodified name in tooltip
-    await app.hover(`text:${toSingleLineNoBreak(fLong)}`);
+    await app.hover(`text:${fLong}`);
     await app.wait(700);
     expect(app.texts()).toContain(fLong);
+
+    // Persian RTL filename stays unmodified and single-line in Columns view too
+    await app.press("label:Columns view >> nth=0");
+    await app.waitFor("id:columns-view");
+    await app.waitFor(`text:${fPersian}`);
+    expect(app.texts().some((t) => t.includes("\u2060"))).toBe(false);
+    await app.press("label:Details view >> nth=0");
+    await app.waitFor("id:pane-left-list");
+
+    // Navigating into the Persian folder shows its full path in the top tab hover tooltip
+    await enterFolder(app, dPersian);
+    await app.waitFor("role:tab[جهانی که من می‌شناسم]");
+    await app.hover("role:tab[جهانی که من می‌شناسم]");
+    await app.wait(700);
+    expect(app.texts()).toContain(dPersian);
   } finally {
     FileSystem.deleteEntries([root]);
   }
