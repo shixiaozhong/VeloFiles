@@ -6,6 +6,7 @@ import { invalidateFolderSizesForDir } from "./folderSizes";
 import { invalidateGitStatusForDir } from "./gitStatus";
 import {
   diskTreeEnabled,
+  fallbackViewModeForPath,
   gridSizeForPath,
   groupByForPath,
   quickSearchEnabled,
@@ -368,8 +369,15 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   const _leftRawEntries = computed<FileEntry[]>(() => _leftListing()?.entries ?? []);
   const _rightRawEntries = computed<FileEntry[]>(() => _rightListing()?.entries ?? []);
 
-  const paneViewMode = (pane: PaneId): ViewMode =>
-    paneIsGlobalSearch(pane) ? "details" : viewModeForPath(paneState(pane).path);
+  const paneViewMode = (pane: PaneId): ViewMode => {
+    if (paneIsGlobalSearch(pane)) return "details";
+    const path = paneState(pane).path;
+    const mode = viewModeForPath(path);
+    if (mode === "columns" && dualPaneEnabled()) {
+      return fallbackViewModeForPath(path);
+    }
+    return mode;
+  };
   const paneGridSize = (pane: PaneId): GridIconSize => gridSizeForPath(paneState(pane).path);
   const paneSortKey = (pane: PaneId): SortKey => sortKeyForPath(paneState(pane).path);
   const paneSortDir = (pane: PaneId): SortDir => sortDirForPath(paneState(pane).path);

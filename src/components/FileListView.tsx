@@ -658,18 +658,47 @@ export function FileListView(props: { pane?: PaneId }) {
             when={(paneListingLoading(pane()) && entries().length === 0) || slowSwitchingDir()}
             else={
               <If
-                when={entries().length === 0}
+                when={
+                  paneViewMode(pane()) === "columns" &&
+                  !dualPaneEnabled() &&
+                  (entries().length > 0 || state().searchQuery.trim().length === 0)
+                }
                 else={
-                <If
-                  when={paneViewMode(pane()) === "columns" && !dualPaneEnabled()}
-                  else={
-                    <If
-                      when={paneViewMode(pane()) !== "grid"}
-                      else={
-                        /* Grid View (responsive virtualized rows with icon size presets & grouping) */
-                      <FileGridList
+                  <If
+                    when={entries().length === 0}
+                    else={
+                      <If
+                        when={paneViewMode(pane()) !== "grid"}
+                        else={
+                          /* Grid View (responsive virtualized rows with icon size presets & grouping) */
+                        <FileGridList
+                          pane={pane()}
+                          rows={gridRows()}
+                          isSelected={isSelected}
+                          isFocusCursor={isFocusCursor}
+                          isCut={isCut}
+                          canDragEntries={canDragEntries}
+                          entryDropDest={entryDropDest}
+                          entryMenuPaths={entryMenuPaths}
+                          ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
+                          beginEntryDrag={beginEntryDrag}
+                          onListRef={(r) => gridListRef.set(r)}
+                          onViewportWidth={(w) => gridViewportWidth.set(w)}
+                          onScrollMetrics={(top, h) => {
+                            gridScrollTop = top;
+                            if (h > 0) gridViewportH = h;
+                          }}
+                          onToggleGroup={toggleGroupCollapsed}
+                          onCollapseAllGroups={collapseAllGroups}
+                          onExpandAllGroups={expandAllGroups}
+                        />
+                      }
+                    >
+                      {/* Details View: Resizable Left-Packed Columns + Right-Side Folder Empty Gutter */}
+                      <FileDetailsList
                         pane={pane()}
-                        rows={gridRows()}
+                        rows={detailsRows()}
+                        cols={detailsCols()}
                         isSelected={isSelected}
                         isFocusCursor={isFocusCursor}
                         isCut={isCut}
@@ -678,126 +707,101 @@ export function FileListView(props: { pane?: PaneId }) {
                         entryMenuPaths={entryMenuPaths}
                         ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
                         beginEntryDrag={beginEntryDrag}
-                        onListRef={(r) => gridListRef.set(r)}
-                        onViewportWidth={(w) => gridViewportWidth.set(w)}
+                        onListRef={(r) => detailsListRef.set(r)}
+                        onViewportWidth={(w) => {
+                          if (Math.abs(w - detailsViewportWidth()) >= 2) {
+                            detailsViewportWidth.set(w);
+                          }
+                        }}
                         onScrollMetrics={(top, h) => {
-                          gridScrollTop = top;
-                          if (h > 0) gridViewportH = h;
+                          detailsScrollTop = top;
+                          if (h > 0) detailsViewportH = h;
                         }}
                         onToggleGroup={toggleGroupCollapsed}
                         onCollapseAllGroups={collapseAllGroups}
                         onExpandAllGroups={expandAllGroups}
                       />
+                    </If>
                     }
                   >
-                    {/* Details View: Resizable Left-Packed Columns + Right-Side Folder Empty Gutter */}
-                    <FileDetailsList
-                      pane={pane()}
-                      rows={detailsRows()}
-                      cols={detailsCols()}
-                      isSelected={isSelected}
-                      isFocusCursor={isFocusCursor}
-                      isCut={isCut}
-                      canDragEntries={canDragEntries}
-                      entryDropDest={entryDropDest}
-                      entryMenuPaths={entryMenuPaths}
-                      ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                      beginEntryDrag={beginEntryDrag}
-                      onListRef={(r) => detailsListRef.set(r)}
-                      onViewportWidth={(w) => {
-                        if (Math.abs(w - detailsViewportWidth()) >= 2) {
-                          detailsViewportWidth.set(w);
-                        }
-                      }}
-                      onScrollMetrics={(top, h) => {
-                        detailsScrollTop = top;
-                        if (h > 0) detailsViewportH = h;
-                      }}
-                      onToggleGroup={toggleGroupCollapsed}
-                      onCollapseAllGroups={collapseAllGroups}
-                      onExpandAllGroups={expandAllGroups}
-                    />
-                  </If>
-                  }
-                >
-                  <FileColumnsView pane={pane()} />
-                </If>
-                }
-              >
-                <If
-                  when={state().searchQuery.trim().length > 0}
-                  else={
                     <If
-                      when={isTagView(state().path)}
+                      when={state().searchQuery.trim().length > 0}
                       else={
                         <If
-                          when={isArchiveView(state().path)}
+                          when={isTagView(state().path)}
                           else={
                             <If
-                              when={isLinuxView(state().path)}
+                              when={isArchiveView(state().path)}
                               else={
-                                <EmptyState
-                                  icon="folder"
-                                  title={t("fileList.emptyFolder")}
-                                  description={t("fileList.emptyFolderDesc")}
-                                  action={
-                                    <Button
-                                      label={t("fileList.newFolderEllipsis")}
-                                      icon="folder-plus"
-                                      variant="outline"
-                                      size="sm"
-                                      onPress={() => {
-                                        setActivePane(pane());
-                                        openNewFolderDialog();
-                                      }}
+                                <If
+                                  when={isLinuxView(state().path)}
+                                  else={
+                                    <EmptyState
+                                      icon="folder"
+                                      title={t("fileList.emptyFolder")}
+                                      description={t("fileList.emptyFolderDesc")}
+                                      action={
+                                        <Button
+                                          label={t("fileList.newFolderEllipsis")}
+                                          icon="folder-plus"
+                                          variant="outline"
+                                          size="sm"
+                                          onPress={() => {
+                                            setActivePane(pane());
+                                            openNewFolderDialog();
+                                          }}
+                                        />
+                                      }
                                     />
                                   }
-                                />
+                                >
+                                  <EmptyState
+                                    icon="linux"
+                                    title={t("sidebar.wslEmpty")}
+                                    description={t("sidebar.wslEmptyDesc")}
+                                  />
+                                </If>
                               }
                             >
                               <EmptyState
-                                icon="linux"
-                                title={t("sidebar.wslEmpty")}
-                                description={t("sidebar.wslEmptyDesc")}
+                                icon="file-archive"
+                                title={t("fileList.emptyArchiveFolder")}
+                                description={t("fileList.emptyArchiveFolderDesc")}
                               />
                             </If>
                           }
                         >
                           <EmptyState
-                            icon="file-archive"
-                            title={t("fileList.emptyArchiveFolder")}
-                            description={t("fileList.emptyArchiveFolderDesc")}
+                            icon="tag"
+                            title={t("tags.noTaggedItems", {
+                              label: localizedTagLabel(tagDef(tagColorFromPath(state().path) ?? "red").id),
+                            })}
+                            description={t("tags.noTaggedItemsDesc")}
                           />
                         </If>
                       }
                     >
                       <EmptyState
-                        icon="tag"
-                        title={t("tags.noTaggedItems", {
-                          label: localizedTagLabel(tagDef(tagColorFromPath(state().path) ?? "red").id),
-                        })}
-                        description={t("tags.noTaggedItemsDesc")}
+                        icon="search"
+                        title={t("fileList.noMatchingItems", { query: state().searchQuery.trim() })}
+                        description={t("fileList.noMatchingItemsDesc")}
+                        action={
+                          <Button
+                            label={t("common.clearFilter")}
+                            variant="outline"
+                            size="sm"
+                            onPress={() => {
+                              setActivePane(pane());
+                              setSearchQuery("");
+                            }}
+                          />
+                        }
                       />
                     </If>
-                  }
-                >
-                  <EmptyState
-                    icon="search"
-                    title={t("fileList.noMatchingItems", { query: state().searchQuery.trim() })}
-                    description={t("fileList.noMatchingItemsDesc")}
-                    action={
-                      <Button
-                        label={t("common.clearFilter")}
-                        variant="outline"
-                        size="sm"
-                        onPress={() => {
-                          setActivePane(pane());
-                          setSearchQuery("");
-                        }}
-                      />
-                    }
-                  />
-                </If>
+                  </If>
+                }
+              >
+                <FileColumnsView pane={pane()} />
               </If>
             }
           >

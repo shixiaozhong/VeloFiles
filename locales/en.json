@@ -908,6 +908,10 @@
       "title": "Auto-calculate folder sizes",
       "desc": "Automatically compute and cache recursive folder sizes when browsing directories in Details view."
     },
+    "rememberFolderView": {
+      "title": "Remember view per folder",
+      "desc": "Save Details and icon grid sizes separately per folder. Turn off to apply one view across all folders."
+    },
     "quickAccess": {
       "title": "Windows Quick Access sync",
       "desc": "Import pinned folders from Windows File Explorer into your local Favorites.",

@@ -5,6 +5,7 @@ import { OsShell } from "os-shell";
 import { archiveExtractFolderName } from "../archivePath";
 import { localizedTagLabel, t } from "../i18n";
 import {
+  activePane,
   addSelectedToShelf,
   calculateCurrentFolderSizes,
   canRedo,
@@ -17,6 +18,7 @@ import {
   cutSelected,
   detailsOpen,
   diskTreeEnabled,
+  dualPaneEnabled,
   extractSelectedArchiveItems,
   fileTagsEnabled,
   gridSize,
@@ -35,6 +37,7 @@ import {
   openNewFileDialog,
   openNewFolderDialog,
   openRenameDialog,
+  paneIsGlobalSearch,
   parseArchiveViewPath,
   pasteHere,
   redoLabel,
@@ -50,6 +53,7 @@ import {
   showHidden,
   sortDir,
   sortKey,
+  supportsColumnsViewForPath,
   TAG_COLORS,
   toggleCompactView,
   toggleDetailsPane,
@@ -401,13 +405,18 @@ export function CommandBar() {
             checked={viewMode() === "grid" && gridSize() === "sm"}
             onSelect={() => setGridSize("sm")}
           />
-          <MenuSeparator />
           <MenuItem
             label={t("commandBar.details")}
             checked={viewMode() === "details"}
             onSelect={() => setViewMode("details")}
           />
-          <If when={!inArchive()}>
+          <If
+            when={
+              supportsColumnsViewForPath(currentPath()) &&
+              !dualPaneEnabled() &&
+              !paneIsGlobalSearch(activePane())
+            }
+          >
             <MenuItem
               label={t("commandBar.columns")}
               checked={viewMode() === "columns"}

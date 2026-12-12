@@ -50,6 +50,7 @@ export const SETTINGS_KEYWORDS = {
   backdrop: "window material backdrop mica translucent solid 窗口 材质 云母 纯色",
   typography: "font family size typography noto sans sc system fonts 字体 字号 思源黑体 大小 微软雅黑",
   icons: "file icons lucide windows system native 图标 系统",
+  folderView: "remember view per folder global layout details grid columns icon size 按文件夹 记忆 视图 全局 分栏 图标 布局",
   hidden: "show hidden items dotfiles system folders 隐藏 文件 文件夹",
   fileTags: "file tags colored labels finder sidebar red blue 彩色 标签",
   folderSizes: "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小",

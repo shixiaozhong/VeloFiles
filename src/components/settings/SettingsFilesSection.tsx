@@ -10,9 +10,11 @@ import {
   pinnedShellVerbs,
   quickAccessSyncing,
   quickAccessSyncStatus,
+  rememberFolderView,
   reorderPinnedShellVerb,
   setAutoCalculateFolderSizes,
   setFileTagsEnabled,
+  setRememberFolderView,
   showHidden,
   syncWindowsQuickAccessNow,
   togglePinnedShellVerb,
@@ -29,6 +31,22 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
 
   return (
     <>
+      <If when={props.showCard("files", SETTINGS_KEYWORDS.folderView)}>
+        <SettingCard
+          title={t("settings.rememberFolderView.title")}
+          description={t("settings.rememberFolderView.desc")}
+          right={
+            <Switch
+              checked={rememberFolderView()}
+              onChange={({ checked }) => setRememberFolderView(checked)}
+              accessibilityLabel={t("settings.rememberFolderView.title")}
+              trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+              thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+            />
+          }
+        />
+      </If>
+
       <If when={props.showCard("files", SETTINGS_KEYWORDS.hidden)}>
         <SettingCard
           title={t("settings.hidden.title")}

@@ -117,6 +117,9 @@ const MAX_FOLDER_LAYOUTS = 500;
 
 interface SavedPrefs {
   viewMode?: ViewMode;
+  globalViewMode?: ViewMode;
+  globalGridSize?: GridIconSize;
+  rememberFolderView?: boolean;
   sortKey?: SortKey;
   sortDir?: SortDir;
   showHidden?: boolean;
@@ -174,12 +177,15 @@ function defaultQuickGrid(): FavoriteFolder[] {
     .map((i) => ({ id: i.id, label: i.label, path: i.path }));
 }
 
-const DEFAULT_VIEW_MODE: ViewMode = "details";
+const DEFAULT_VIEW_MODE: "details" = "details";
 const DEFAULT_GRID_SIZE: GridIconSize = "md";
 const DEFAULT_SORT_KEY: SortKey = "name";
 const DEFAULT_SORT_DIR: SortDir = "asc";
 const DEFAULT_GROUP_BY: GroupByKey = "none";
 const _folderLayouts = signal<Record<string, FolderLayoutPref>>({});
+const _rememberFolderView = signal(true);
+const _globalViewMode = signal<ViewMode>(DEFAULT_VIEW_MODE);
+const _globalGridSize = signal<GridIconSize>(DEFAULT_GRID_SIZE);
 const _showHidden = signal(false);
 const _showFileExtensions = signal(true);
 const _compactView = signal(false);
@@ -262,6 +268,29 @@ export function folderLayoutKey(path: string): string {
     return `${clean.toLowerCase()}\\`;
   }
   return clean ? clean.toLowerCase() : trimmed.toLowerCase();
+}
+
+function isPerFolderViewMode(v: unknown): v is "details" | "grid" {
+  return v === "details" || v === "grid";
+}
+
+/** Returns true when `path` represents a hierarchical filesystem directory supporting Columns view. */
+export function supportsColumnsViewForPath(path: string): boolean {
+  const trimmed = path.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === "home://" ||
+    lower === "settings://" ||
+    lower === "trash://" ||
+    lower === "linux://" ||
+    lower.startsWith("disktree://") ||
+    lower.startsWith("tag://") ||
+    lower.startsWith("archive://")
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isValidViewMode(v: unknown): v is ViewMode {
@@ -382,6 +411,9 @@ export function applyCurrentAppearance() {
 
 function persistPrefs() {
   const payload: SavedPrefs = {
+    globalViewMode: _globalViewMode(),
+    globalGridSize: _globalGridSize(),
+    rememberFolderView: _rememberFolderView(),
     showHidden: _showHidden(),
     showFileExtensions: _showFileExtensions(),
     compactView: _compactView(),
@@ -440,6 +472,15 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
     if (!raw) return;
     const saved = JSON.parse(raw) as SavedPrefs;
     batch(() => {
+      if (typeof saved.rememberFolderView === "boolean") {
+        _rememberFolderView.set(saved.rememberFolderView);
+      }
+      if (isValidViewMode(saved.globalViewMode)) {
+        _globalViewMode.set(saved.globalViewMode);
+      }
+      if (isValidGridSize(saved.globalGridSize)) {
+        _globalGridSize.set(saved.globalGridSize);
+      }
       if (typeof saved.showHidden === "boolean") _showHidden.set(saved.showHidden);
       if (typeof saved.showFileExtensions === "boolean") {
         _showFileExtensions.set(saved.showFileExtensions);
@@ -661,7 +702,7 @@ void Storage.getItem(FOLDER_LAYOUTS_KEY)
       const key = folderLayoutKey(rawKey);
       if (!key || !pref || typeof pref !== "object") continue;
       const entry: FolderLayoutPref = {};
-      if (isValidViewMode(pref.viewMode)) entry.viewMode = pref.viewMode;
+      if (isPerFolderViewMode(pref.viewMode)) entry.viewMode = pref.viewMode;
       if (isValidGridSize(pref.gridSize)) entry.gridSize = pref.gridSize;
       if (isValidSortKey(pref.sortKey)) entry.sortKey = pref.sortKey;
       if (isValidSortDir(pref.sortDir)) entry.sortDir = pref.sortDir;
@@ -718,15 +759,39 @@ function defaultGroupByForKey(key: string): GroupByKey {
   return isDownloadsLayoutKey(key) ? "modified" : DEFAULT_GROUP_BY;
 }
 
-export function viewModeForPath(path: string): ViewMode {
+/** Resolves the non-columns fallback view (`details` or `grid`) for a folder path. */
+export function fallbackViewModeForPath(path: string): "details" | "grid" {
+  if (!_rememberFolderView()) {
+    return _globalViewMode() === "grid" ? "grid" : DEFAULT_VIEW_MODE;
+  }
   const key = folderLayoutKey(path);
-  return (key ? _folderLayouts()[key]?.viewMode : undefined) ?? DEFAULT_VIEW_MODE;
+  const saved = key ? _folderLayouts()[key]?.viewMode : undefined;
+  return isPerFolderViewMode(saved) ? saved : DEFAULT_VIEW_MODE;
+}
+
+export function viewModeForPath(path: string): ViewMode {
+  const allowColumns = supportsColumnsViewForPath(path);
+  if (!_rememberFolderView()) {
+    const mode = _globalViewMode();
+    return mode === "columns" && !allowColumns ? DEFAULT_VIEW_MODE : mode;
+  }
+  if (_globalViewMode() === "columns" && allowColumns) {
+    return "columns";
+  }
+  return fallbackViewModeForPath(path);
 }
 
 export function gridSizeForPath(path: string): GridIconSize {
+  if (!_rememberFolderView()) {
+    return _globalGridSize();
+  }
   const key = folderLayoutKey(path);
   return (key ? _folderLayouts()[key]?.gridSize : undefined) ?? DEFAULT_GRID_SIZE;
 }
+
+export const rememberFolderView = () => _rememberFolderView();
+export const globalViewMode = () => _globalViewMode();
+export const globalGridSize = () => _globalGridSize();
 
 export function sortKeyForPath(path: string): SortKey {
   const key = folderLayoutKey(path);
@@ -905,12 +970,74 @@ export function removeFavorite(path: string) {
   persistPrefs();
 }
 
+export function setRememberFolderView(enabled: boolean, syncFromPath?: string) {
+  if (_rememberFolderView() === enabled) return;
+  const syncKey = syncFromPath ? folderLayoutKey(syncFromPath) : "";
+  batch(() => {
+    if (!enabled) {
+      if (_globalViewMode() !== "columns" && syncKey) {
+        _globalViewMode.set(fallbackViewModeForPath(syncFromPath!));
+        _globalGridSize.set(_folderLayouts()[syncKey]?.gridSize ?? DEFAULT_GRID_SIZE);
+      }
+      _rememberFolderView.set(false);
+    } else {
+      const curMode = _globalViewMode();
+      const curSize = _globalGridSize();
+      _rememberFolderView.set(true);
+      if (syncKey && curMode !== "columns") {
+        updateFolderLayoutEntry(syncFromPath!, (prev) => ({
+          ...prev,
+          viewMode: curMode,
+          ...(curMode === "grid" ? { gridSize: curSize } : {}),
+        }));
+      }
+    }
+  });
+  persistPrefs();
+}
+
+export function toggleRememberFolderView(syncFromPath?: string) {
+  setRememberFolderView(!_rememberFolderView(), syncFromPath);
+}
+
 export function setFolderViewMode(path: string, mode: ViewMode) {
+  if (mode === "columns") {
+    if (!supportsColumnsViewForPath(path)) return;
+    if (_globalViewMode() !== "columns") {
+      _globalViewMode.set("columns");
+      persistPrefs();
+    }
+    return;
+  }
+  if (!_rememberFolderView()) {
+    if (_globalViewMode() !== mode) {
+      _globalViewMode.set(mode);
+      persistPrefs();
+    }
+    return;
+  }
+  if (_globalViewMode() === "columns") {
+    _globalViewMode.set("details");
+    persistPrefs();
+  }
   if (!folderLayoutKey(path)) return;
   updateFolderLayoutEntry(path, (prev) => ({ ...prev, viewMode: mode }));
 }
 
 export function setFolderGridSize(path: string, size: GridIconSize) {
+  if (!_rememberFolderView()) {
+    const changed = _globalViewMode() !== "grid" || _globalGridSize() !== size;
+    batch(() => {
+      _globalViewMode.set("grid");
+      _globalGridSize.set(size);
+    });
+    if (changed) persistPrefs();
+    return;
+  }
+  if (_globalViewMode() === "columns") {
+    _globalViewMode.set("details");
+    persistPrefs();
+  }
   if (!folderLayoutKey(path)) return;
   updateFolderLayoutEntry(path, (prev) => ({ ...prev, viewMode: "grid", gridSize: size }));
 }

@@ -66,6 +66,7 @@ import {
   setSort,
   setSortDirection,
   setViewMode,
+  supportsColumnsViewForPath,
   TAG_COLORS,
   tagsForPath,
   toggleCompactView,
@@ -453,13 +454,18 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
           checked={viewMode() === "grid" && gridSize() === "sm"}
           onSelect={() => setGridSize("sm", props.pane)}
         />
-        <MenuSeparator />
         <MenuItem
           label={t("commandBar.details")}
           checked={viewMode() === "details"}
           onSelect={() => setViewMode("details", props.pane)}
         />
-        <If when={!dualPaneEnabled()}>
+        <If
+          when={
+            supportsColumnsViewForPath(folderPath()) &&
+            !dualPaneEnabled() &&
+            !paneIsGlobalSearch(props.pane)
+          }
+        >
           <MenuItem
             label={t("commandBar.columns")}
             checked={viewMode() === "columns"}

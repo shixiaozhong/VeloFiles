@@ -23,6 +23,7 @@ import {
   SHELF_DROP_SENTINEL,
   shelfCount,
   shelfOpen,
+  supportsColumnsViewForPath,
   toggleDetailsPane,
   toggleDualPane,
   toggleShelf,
@@ -218,6 +219,11 @@ export function StatusBar() {
           size="xs"
           accessibilityLabel={t("statusBar.columnsView")}
           selected={viewMode() === "columns"}
+          disabled={
+            !supportsColumnsViewForPath(currentPath()) ||
+            dualPaneEnabled() ||
+            paneIsGlobalSearch(activePane())
+          }
           onPress={() => setViewMode("columns")}
         />
         <IconButton

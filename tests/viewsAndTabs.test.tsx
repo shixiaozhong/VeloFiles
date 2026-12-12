@@ -18,10 +18,17 @@ import { folderTitleFromPath, formatBytes } from "../src/format";
 import {
   clearPinnedShellVerbs,
   drives,
+  gridSizeForPath,
   movePinnedShellVerb,
   pinnedShellVerbs,
+  rememberFolderView,
   reorderPinnedShellVerb,
+  setFolderGridSize,
+  setFolderViewMode,
+  setRememberFolderView,
+  supportsColumnsViewForPath,
   togglePinnedShellVerb,
+  viewModeForPath,
 } from "../src/store";
 import { toSingleLineNoBreak } from "../src/ui";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
@@ -1187,6 +1194,127 @@ test("supports double-click close, middle-click close, and wheel tab switching i
     await app.press("role:tab[KeepTab]");
     await app.waitUntil(() => app.quit() === true);
     expect(app.quit()).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("Columns view applies globally across folders and Remember view per folder toggles unified view scope", async () => {
+  // 1. Store-level unit checks for global Columns & Remember view per folder toggle
+  const unitA = "C:\\__test_view_scope__\\gallery";
+  const unitB = "C:\\__test_view_scope__\\docs";
+  const unitC = "C:\\__test_view_scope__\\fresh";
+  try {
+    expect(supportsColumnsViewForPath(unitA)).toBe(true);
+    expect(supportsColumnsViewForPath("home://")).toBe(false);
+    expect(supportsColumnsViewForPath("linux://")).toBe(false);
+    expect(supportsColumnsViewForPath("tag://red")).toBe(false);
+    expect(supportsColumnsViewForPath("archive://C:\\pack.zip")).toBe(false);
+
+    setRememberFolderView(true);
+    setFolderGridSize(unitA, "lg");
+    expect(viewModeForPath(unitA)).toBe("grid");
+    expect(gridSizeForPath(unitA)).toBe("lg");
+    expect(viewModeForPath(unitB)).toBe("details");
+
+    // Enabling Columns applies globally to every real folder without erasing per-folder Grid memory
+    setFolderViewMode(unitA, "columns");
+    expect(viewModeForPath(unitA)).toBe("columns");
+    expect(viewModeForPath(unitB)).toBe("columns");
+    expect(viewModeForPath(unitC)).toBe("columns");
+    expect(viewModeForPath("archive://C:\\pack.zip")).toBe("details");
+    expect(viewModeForPath("tag://red")).toBe("details");
+
+    // Exiting Columns on unitB restores unitA's saved Grid view while keeping unitB in Details
+    setFolderViewMode(unitB, "details");
+    expect(viewModeForPath(unitB)).toBe("details");
+    expect(viewModeForPath(unitA)).toBe("grid");
+    expect(gridSizeForPath(unitA)).toBe("lg");
+
+    // Turning OFF Remember view per folder syncs from active folder (unitA: grid + lg) to all folders
+    setRememberFolderView(false, unitA);
+    expect(rememberFolderView()).toBe(false);
+    expect(viewModeForPath(unitA)).toBe("grid");
+    expect(viewModeForPath(unitB)).toBe("grid");
+    expect(gridSizeForPath(unitB)).toBe("lg");
+
+    // Switching to Details in unified mode affects every folder
+    setFolderViewMode(unitB, "details");
+    expect(viewModeForPath(unitA)).toBe("details");
+    expect(viewModeForPath(unitC)).toBe("details");
+  } finally {
+    setRememberFolderView(true);
+    setFolderViewMode(unitB, "details");
+  }
+
+  // 2. E2E checks: Columns persists across subfolders, empty folders, and unrelated folders
+  const curDir = FileSystem.currentDir();
+  const stamp = Date.now();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `columns-global-e2e-${stamp}`);
+  try {
+    const dirA = FileSystem.createDir(root, "alpha");
+    const subA = FileSystem.createDir(dirA, "nested");
+    const emptySub = FileSystem.createDir(dirA, "empty_sub");
+    const dirB = FileSystem.createDir(root, "beta");
+    FileSystem.createFile(dirA, "top.txt");
+    FileSystem.createFile(subA, "deep.txt");
+    FileSystem.createFile(dirB, "beta_doc.txt");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+
+    // Save dirA as Grid view first
+    await enterFolder(app, dirA);
+    await app.waitFor("id:pane-left-list");
+    await app.press("label:Grid view >> nth=0");
+    await app.waitFor("id:pane-left-grid");
+
+    // Switch to Columns view -> enters Columns view
+    await app.press("label:Columns view >> nth=0");
+    await app.waitFor("id:columns-view");
+    await app.waitFor("label:nested");
+
+    // Click subfolder inside Columns view -> stays in Columns view and shows deep.txt
+    await app.press("label:nested >> nth=0");
+    await app.waitFor("id:columns-view");
+    await app.waitFor("label:deep.txt");
+
+    // Navigate to an empty subfolder -> stays in Columns view instead of collapsing to EmptyState
+    await enterFolder(app, emptySub);
+    await app.waitFor("id:columns-view");
+
+    // Navigate to an unrelated folder dirB -> still in Columns view
+    await enterFolder(app, dirB);
+    await app.waitFor("id:columns-view");
+    await app.waitFor("label:beta_doc.txt");
+
+    // Switch back to Details on dirB -> exits global Columns; returning to dirA restores saved Grid view
+    await app.press("label:Details view >> nth=0");
+    await app.waitFor("id:pane-left-list");
+    await enterFolder(app, dirA);
+    await app.waitFor("id:pane-left-grid");
+
+    // Turn off "Remember view per folder" in Settings -> switching view now applies across all folders
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.type("id:settings-search-input", "remember view");
+    await app.waitFor("Remember view per folder");
+    await app.press("label:Remember view per folder");
+    await app.press("label:Close Settings tab");
+    await app.waitFor("id:settings-view", { state: "gone" });
+
+    // Switching dirA to Grid view now applies to dirB as well
+    await app.press("label:Grid view >> nth=0");
+    await app.waitFor("id:pane-left-grid");
+    await enterFolder(app, dirB);
+    await app.waitFor("id:pane-left-grid");
+    await app.waitFor("label:beta_doc.txt");
+
+    // Switching to Details while unified -> dirA also becomes Details
+    await app.press("label:Details view >> nth=0");
+    await app.waitFor("id:pane-left-list");
+    await enterFolder(app, dirA);
+    await app.waitFor("id:pane-left-list");
   } finally {
     FileSystem.deleteEntries([root]);
   }
