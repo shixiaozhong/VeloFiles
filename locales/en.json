@@ -1021,6 +1021,10 @@
       "system": "Windows System (Default)",
       "lucide": "Lucide"
     },
+    "smoothScrolling": {
+      "title": "Smooth wheel scrolling",
+      "desc": "Ease mouse wheel scrolling smoothly across lists and panes (automatically respects system Reduce Motion)."
+    },
     "hidden": {
       "title": "Show hidden items",
       "desc": "Display dotfiles and hidden Windows system files and folders."

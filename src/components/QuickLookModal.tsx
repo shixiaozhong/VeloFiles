@@ -19,6 +19,7 @@ import {
   quickLookEntry,
   setPreviewCodeWrap,
   setPreviewMarkdownMode,
+  smoothScrolling,
   stepQuickLook,
   unlockArchiveAndRefresh,
   visibleEntries,
@@ -535,7 +536,7 @@ export function QuickLookModal() {
                                                     </View>
                                                   }
                                                 >
-                                                  <Scroll class="flex-1" contentClass="p-5">
+                                                  <Scroll smoothWheel={smoothScrolling()} class="flex-1" contentClass="p-5">
                                                     <TextView
                                                       markdown={activeData()?.content ?? ""}
                                                       selectable

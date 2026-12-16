@@ -16,6 +16,7 @@ import {
   propertiesEntry,
   quickLookEntry,
   settingsOpen,
+  smoothScrolling,
   TRASH_VIEW_PATH,
   windowBackdrop,
 } from "../store";
@@ -74,7 +75,7 @@ export function Sidebar() {
         />
       </If>
 
-      <Scroll class="flex-1" contentClass="p-2 gap-2.5">
+      <Scroll smoothWheel={smoothScrolling()} class="flex-1" contentClass="p-2 gap-2.5">
         {/* Arke-style Home pill button */}
         <View
           onAuxClick={(e) => {

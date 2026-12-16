@@ -18,6 +18,7 @@ import {
   registerDropTarget,
   setActivePane,
   showFileExtensions,
+  smoothScrolling,
   unregisterDropTarget,
   updateFileDrag,
   type PaneId,
@@ -421,6 +422,7 @@ function GroupedCompactList(props: FileCompactListProps) {
         each={props.groupedRows}
         keyExtractor={(row: GridListRow) => row.id}
         estimatedItemSize={estimatedRowH()}
+        smoothWheel={smoothScrolling()}
         onPress={() => {
           if (wasMarqueeJustEnded(pane())) return;
           setActivePane(pane());

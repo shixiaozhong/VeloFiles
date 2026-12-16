@@ -24,6 +24,7 @@ import {
   selectOnly,
   setActivePane,
   showFileExtensions,
+  smoothScrolling,
   unregisterDropTarget,
   updateFileDrag,
   type PaneId,
@@ -206,6 +207,7 @@ export function FileDetailsList(props: {
         each={props.rows}
         keyExtractor={(row) => row.id}
         estimatedItemSize={compactView() ? 24 : 28}
+        smoothWheel={smoothScrolling()}
         onPress={() => {
           if (wasMarqueeJustEnded(pane())) return;
           setActivePane(pane());

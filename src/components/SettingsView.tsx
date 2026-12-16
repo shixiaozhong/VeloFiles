@@ -4,7 +4,7 @@ import { cleanup, effect, linkedSignal, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
-import { activeTabId, currentWindowId } from "../store";
+import { activeTabId, currentWindowId, smoothScrolling } from "../store";
 import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
@@ -179,6 +179,7 @@ export function SettingsView() {
 
         {/* Right Scrollable Settings Canvas */}
         <Scroll
+          smoothWheel={smoothScrolling()}
           ref={(r) => {
             scrollRef = r;
             const targetY = scrollY;

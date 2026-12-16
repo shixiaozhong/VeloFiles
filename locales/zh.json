@@ -1021,6 +1021,10 @@
       "system": "Windows 系统图标（默认）",
       "lucide": "Lucide 矢量图标"
     },
+    "smoothScrolling": {
+      "title": "平滑滚轮滚动",
+      "desc": "在文件列表与各面板中为鼠标滚轮启用柔和缓动动画（自动遵循系统的“减弱动态效果”设置）。"
+    },
     "hidden": {
       "title": "显示隐藏的项目",
       "desc": "显示以点开头的文件以及 Windows 系统隐藏文件和文件夹。"

@@ -24,6 +24,7 @@ import {
   registerDropTarget,
   setActivePane,
   showFileExtensions,
+  smoothScrolling,
   unregisterDropTarget,
   updateFileDrag,
   type PaneId,
@@ -291,6 +292,7 @@ export function FileGridList(props: {
       each={props.rows}
       keyExtractor={(row) => row.id}
       estimatedItemSize={estimatedRowH()}
+      smoothWheel={smoothScrolling()}
       onPress={() => {
         if (wasMarqueeJustEnded(pane())) return;
         setActivePane(pane());

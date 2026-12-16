@@ -57,6 +57,12 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.press("label:Mica window material");
   await app.press("label:Light theme");
   await app.press("label:Blue accent");
+  await app.press("id:smooth-scrolling-switch");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).smoothScrolling === true;
+  });
+  await app.press("id:smooth-scrolling-switch");
 
   // Open dedicated About section and verify software metadata & copy action
   await app.press("id:settings-nav-about");

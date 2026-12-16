@@ -31,6 +31,7 @@ import {
   primarySelectedEntry,
   rawEntries,
   selectedEntries,
+  smoothScrolling,
 } from "../store";
 import { Badge, Button, Icon, Separator, Text } from "../ui";
 
@@ -199,7 +200,7 @@ export function DetailsPane() {
     rawEntries().reduce((acc, e) => acc + (e.isDir ? 0 : e.size), 0);
 
   return (
-    <Scroll class="flex-1 bg-card" contentClass="p-4 gap-4">
+    <Scroll smoothWheel={smoothScrolling()} class="flex-1 bg-card" contentClass="p-4 gap-4">
       <If
         when={primarySelectedEntry()}
         else={

@@ -8,7 +8,7 @@ import {
   signal,
   View,
 } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Button as BaseButton, Switch } from "nsh/base";
 import { localizedAccentLabel, t, type LanguagePreference } from "../../i18n";
 import {
   accentColor,
@@ -28,8 +28,10 @@ import {
   setFontSizePreference,
   setIconStyle,
   setLanguagePreference,
+  setSmoothScrolling,
   setThemePreference,
   setWindowBackdrop,
+  smoothScrolling,
   systemFonts,
   systemFontsLoading,
   themePref,
@@ -537,6 +539,23 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
             />
           </View>
         </SettingCard>
+      </If>
+
+      <If when={props.showCard("appearance", SETTINGS_KEYWORDS.smoothScrolling)}>
+        <SettingCard
+          title={t("settings.smoothScrolling.title")}
+          description={t("settings.smoothScrolling.desc")}
+          right={
+            <Switch
+              testID="smooth-scrolling-switch"
+              checked={smoothScrolling()}
+              onChange={({ checked }) => setSmoothScrolling(checked)}
+              accessibilityLabel={t("settings.smoothScrolling.title")}
+              trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
+              thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
+            />
+          }
+        />
       </If>
     </>
   );

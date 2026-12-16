@@ -201,6 +201,7 @@ interface SavedPrefs {
   fontFamily?: FontFamilyPreference;
   fontSize?: FontSizePreference;
   windowBackdrop?: WindowBackdropPreference;
+  smoothScrolling?: boolean;
   quickGrid?: FavoriteFolder[];
   quickGridCustomized?: boolean;
   knownFoldersMigrated?: boolean;
@@ -360,6 +361,7 @@ const _systemFonts = signal<string[]>([]);
 const _systemFontsLoading = signal(false);
 const _systemFontsLoaded = signal(false);
 const _windowBackdrop = signal<WindowBackdropPreference>("window");
+const _smoothScrolling = signal(false);
 const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
 const _quickGridCustomized = signal(false);
 const _knownFoldersMigrated = signal(true);
@@ -597,6 +599,7 @@ function persistPrefs() {
     fontFamily: _fontFamilyPref(),
     fontSize: _fontSizePref(),
     windowBackdrop: _windowBackdrop(),
+    smoothScrolling: _smoothScrolling(),
     quickGrid: _quickGridItems(),
     quickGridCustomized: _quickGridCustomized(),
     knownFoldersMigrated: _knownFoldersMigrated(),
@@ -700,6 +703,9 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
         saved.windowBackdrop === "sidebar"
       ) {
         _windowBackdrop.set(saved.windowBackdrop);
+      }
+      if (typeof saved.smoothScrolling === "boolean") {
+        _smoothScrolling.set(saved.smoothScrolling);
       }
       let hydratedGrid: FavoriteFolder[] | null = null;
       let hydratedFavorites: FavoriteFolder[] | null = null;
@@ -1076,6 +1082,7 @@ export const systemFonts = () => _systemFonts();
 export const systemFontsLoading = () => _systemFontsLoading();
 export const systemFontsLoaded = () => _systemFontsLoaded();
 export const windowBackdrop = () => _windowBackdrop();
+export const smoothScrolling = () => _smoothScrolling();
 export const quickGridItems = () => _quickGridItems();
 export const customFavorites = () => _customFavorites();
 export const quickAccessSyncStatus = () => _quickAccessSyncStatus();
@@ -1451,6 +1458,12 @@ export function toggleCompactView() {
 
 export function setIconStyle(style: IconStyle) {
   _iconStyle.set(style);
+  persistPrefs();
+}
+
+export function setSmoothScrolling(enabled: boolean) {
+  if (_smoothScrolling() === enabled) return;
+  _smoothScrolling.set(enabled);
   persistPrefs();
 }
 
