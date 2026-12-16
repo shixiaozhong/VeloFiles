@@ -1,4 +1,5 @@
 import { handleItemAuxClick, type ExternalDrop } from "./file-list/fileListInteractions";
+import { collectEntriesInRange, prefetchListEntryIcons } from "./file-list/listPrefetch";
 import type { ListRef, ScrollRef } from "nsh";
 import { cleanup, computed, effect, List, resource, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -110,6 +111,10 @@ function AncestorColumn(props: {
             each={sortedSource()}
             keyExtractor={(e) => e.path}
             estimatedItemSize={compactView() ? 26 : 32}
+            onPrefetch={({ first, last }) => {
+              const upcoming = collectEntriesInRange(sortedSource(), first, last, (entry) => entry);
+              prefetchListEntryIcons(upcoming, 16);
+            }}
             class="flex-1"
             contentClass={compactView() ? "p-1 gap-0" : "p-1.5 gap-0.5"}
           >
@@ -255,6 +260,10 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
           keyExtractor={(e) => e.path}
           estimatedItemSize={compactView() ? 26 : 32}
           onPress={() => clearSelection(props.pane)}
+          onPrefetch={({ first, last }) => {
+            const upcoming = collectEntriesInRange(entriesSource(), first, last, (entry) => entry);
+            prefetchListEntryIcons(upcoming, 16);
+          }}
           class="flex-1"
           contentClass={compactView() ? "p-1 gap-0" : "p-1.5 gap-0.5"}
         >

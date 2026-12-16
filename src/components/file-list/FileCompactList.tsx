@@ -41,6 +41,7 @@ import type {
   IndexedCompactListColumnSource,
   IndexedGridListSource,
 } from "./listSources";
+import { collectEntriesInRange, prefetchListEntryIcons } from "./listPrefetch";
 import {
   createMarqueeController,
   estimateGridContentHeight,
@@ -325,6 +326,10 @@ function FlatCompactList(props: FileCompactListProps) {
           props.onScrollMetrics(scrollLeft, e.size.width);
           marquee.onScroll(scrollLeft, e.size.width, e.contentSize.width);
         }}
+        onPrefetch={({ first, last }) => {
+          const upcoming = collectEntriesInRange(props.columns, first, last, (col) => col.items);
+          prefetchListEntryIcons(upcoming, 16);
+        }}
         class="flex-1"
         contentClass="px-2 py-1 gap-1"
       >
@@ -424,6 +429,12 @@ function GroupedCompactList(props: FileCompactListProps) {
         onScroll={(e) => {
           props.onScrollMetrics(e.offset.y, e.size.height);
           marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);
+        }}
+        onPrefetch={({ first, last }) => {
+          const upcoming = collectEntriesInRange(props.groupedRows, first, last, (row) =>
+            row.kind === "items" ? row.items : null,
+          );
+          prefetchListEntryIcons(upcoming, 16);
         }}
         class="flex-1"
         contentClass={compactView() ? "px-2 py-2 gap-1.5" : "px-3 py-3 gap-2"}

@@ -50,6 +50,7 @@ import {
   MarqueeOverlay,
   wasMarqueeJustEnded,
 } from "./marqueeSelection";
+import { collectEntriesInRange, prefetchListEntryIcons } from "./listPrefetch";
 
 export function FileDetailsList(props: {
   pane: PaneId;
@@ -213,6 +214,12 @@ export function FileDetailsList(props: {
         onScroll={(e) => {
           marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);
           props.onScrollMetrics(e.offset.y, e.size.height);
+        }}
+        onPrefetch={({ first, last }) => {
+          const upcoming = collectEntriesInRange(props.rows, first, last, (row) =>
+            row.kind === "entry" ? row.entry : null,
+          );
+          prefetchListEntryIcons(upcoming, 16);
         }}
         class="flex-1"
         contentClass="px-2 py-0.5 gap-0"

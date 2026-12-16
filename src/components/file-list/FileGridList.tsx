@@ -68,6 +68,7 @@ import {
   MarqueeOverlay,
   wasMarqueeJustEnded,
 } from "./marqueeSelection";
+import { collectEntriesInRange, prefetchGridEntries } from "./listPrefetch";
 
 function SvgGridThumbnail(props: {
   entry: FileEntry;
@@ -298,6 +299,12 @@ export function FileGridList(props: {
       onScroll={(e) => {
         marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);
         props.onScrollMetrics(e.offset.y, e.size.height);
+      }}
+      onPrefetch={({ first, last }) => {
+        const upcoming = collectEntriesInRange(props.rows, first, last, (row) =>
+          row.kind === "items" ? row.items : null,
+        );
+        prefetchGridEntries(upcoming, gridMetrics().iconSize);
       }}
       class="flex-1"
       contentClass={compactView() ? "p-2 gap-1.5" : "p-3 gap-2"}
