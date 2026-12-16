@@ -980,6 +980,9 @@
       "increaseSize": "增大字号",
       "sizePresetA11y": "将字号设为 %{size}px",
       "sizeDefaultBadge": "默认",
+      "sizeSystem": "跟随系统",
+      "sizeSystemA11y": "跟随系统文字大小",
+      "sizeSystemBadge": "跟随系统",
       "previewHeading": "浅色 · 蓝色 · VeloFiles 0123456789",
       "previewSample": "流畅清晰的现代文件管理器 — 常规 / 中等 / 半粗字重预览"
     },

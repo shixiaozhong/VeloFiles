@@ -32,17 +32,18 @@ export {
   clampFontSize,
   DEFAULT_FONT_SIZE,
   FONT_SIZE_PRESETS,
+  fontScaleForPreference,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
+  normalizeFontSizePreference,
   quoteFontFamily,
   resolveCustomFontFallback,
-  resolveScaledTextStyle,
   resolveThemeFontStack,
   uiFontFamily,
+  uiFontScale,
   uiFontSize,
-  uiFontSizeDelta,
 } from "./typography";
-export type { FontFamilyPreference } from "./typography";
+export type { FontFamilyPreference, FontSizePreference } from "./typography";
 export { ToggleGroup, ToggleIcon } from "./Toggle";
 export {
   ACCENT_PRESETS,

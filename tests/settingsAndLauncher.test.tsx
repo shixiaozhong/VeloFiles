@@ -223,17 +223,35 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   // Bundled Noto Sans SC remains as CJK fallback behind the selected system font
   expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
 
-  // Switch font size via preset pill and fine + stepper and verify live global scaling (+2 -> 15px, +3 -> 16px)
+  // Switch font size via preset pill and fine + stepper and verify live native setFontScale() scaling
   await app.press("id:font-size-option-16");
-  expect(app.spanStyle("text:Home").fontSize).toBe(15);
+  expect(Math.abs(app.spanStyle("text:Home").fontSize - (13 * 16) / 14)).toBeLessThan(0.05);
 
   await app.press("id:font-size-inc");
-  expect(app.spanStyle("text:Home").fontSize).toBe(16);
+  expect(Math.abs(app.spanStyle("text:Home").fontSize - (13 * 17) / 14)).toBeLessThan(0.05);
+
+  // Switch to Follow system font scale and verify persistence
+  await app.press("id:font-size-option-system");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).fontSize === "system";
+  });
 
   // Reset restores bundled Noto Sans SC + 13px default sidebar nav size
   await app.press("id:typography-reset-btn");
   expect(app.spanStyle("text:Home").fontFamily ?? "").toContain("Noto Sans SC");
   expect(app.spanStyle("text:Home").fontSize).toBe(13);
+
+  // Verify Follow system font scale respects OS fontScale (1.25x -> 13 * 1.25 = 16.25px)
+  const scaledApp = await open(APP_ENTRY, {
+    ...DESKTOP,
+    fontScale: 1.25,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({ fontSize: "system" }),
+    },
+  });
+  await scaledApp.waitFor("App.tsx");
+  expect(Math.abs(scaledApp.spanStyle("text:Home").fontSize - 13 * 1.25)).toBeLessThan(0.05);
 });
 
 test("Settings About exposes auto-download toggle, manual update check, Sidebar update button, and Release Notes modal", async () => {

@@ -1,14 +1,14 @@
 import type { JSX, StyleProp, TextLayoutLine, TextStyle } from "nsh";
-import { computed, signal, View } from "nsh";
+import { computed, fontScale, signal, View } from "nsh";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { Text } from "./Text";
-import { parseBaseTextMetrics, uiFontSizeDelta } from "./typography";
+import { parseBaseTextMetrics } from "./typography";
 
 function fontMetricsFromClass(className?: string): { fontSize: number; weightScale: number } {
   const cls = className ?? "";
   const base = parseBaseTextMetrics(cls).fontSize;
-  const fontSize = Math.max(10, base + uiFontSizeDelta());
+  const fontSize = Math.max(8, base * fontScale());
   const weightScale = /\bfont-(medium|semibold|bold)\b/.test(cls) ? 1.04 : 1.0;
   return { fontSize, weightScale };
 }
@@ -131,7 +131,7 @@ export function TruncatedText(props: {
   const boxWidth = signal(0);
   const lastLines = signal<TextLayoutLine[]>([]);
   const truncated = computed(() => {
-    uiFontSizeDelta();
+    fontScale();
     return isTextLayoutTruncated(
       props.text,
       lastLines(),

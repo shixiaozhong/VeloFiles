@@ -31,8 +31,10 @@ import {
   isThemePreference,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
+  normalizeFontSizePreference,
   type AccentColor,
   type FontFamilyPreference,
+  type FontSizePreference,
   type ThemePreference,
 } from "../ui";
 
@@ -197,7 +199,7 @@ interface SavedPrefs {
   accentColor?: AccentColor;
   language?: LanguagePreference;
   fontFamily?: FontFamilyPreference;
-  fontSize?: number;
+  fontSize?: FontSizePreference;
   windowBackdrop?: WindowBackdropPreference;
   quickGrid?: FavoriteFolder[];
   quickGridCustomized?: boolean;
@@ -353,7 +355,7 @@ const _themePref = signal<ThemePreference>("system");
 const _accentColor = signal<AccentColor>("blue");
 const _languagePref = signal<LanguagePreference>("system");
 const _fontFamilyPref = signal<FontFamilyPreference>("bundled");
-const _fontSizePref = signal<number>(DEFAULT_FONT_SIZE);
+const _fontSizePref = signal<FontSizePreference>(DEFAULT_FONT_SIZE);
 const _systemFonts = signal<string[]>([]);
 const _systemFontsLoading = signal(false);
 const _systemFontsLoaded = signal(false);
@@ -687,10 +689,10 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       if (typeof saved.fontFamily === "string" && saved.fontFamily.trim().length > 0) {
         _fontFamilyPref.set(saved.fontFamily.trim());
       }
-      if (typeof saved.fontSize === "number" && Number.isFinite(saved.fontSize)) {
-        const clamped = clampFontSize(saved.fontSize);
-        _fontSizePref.set(clamped);
-        applyUiFontSize(clamped);
+      if (saved.fontSize === "system" || (typeof saved.fontSize === "number" && Number.isFinite(saved.fontSize))) {
+        const normalized = normalizeFontSizePreference(saved.fontSize);
+        _fontSizePref.set(normalized);
+        applyUiFontSize(normalized);
       }
       if (
         saved.windowBackdrop === "none" ||
@@ -1489,12 +1491,12 @@ export function setFontFamilyPreference(pref: FontFamilyPreference) {
   persistPrefs();
 }
 
-export function setFontSizePreference(size: number) {
-  const clamped = clampFontSize(size);
-  if (_fontSizePref() === clamped) return;
+export function setFontSizePreference(pref: FontSizePreference) {
+  const normalized = normalizeFontSizePreference(pref);
+  if (_fontSizePref() === normalized) return;
   batch(() => {
-    _fontSizePref.set(clamped);
-    applyUiFontSize(clamped);
+    _fontSizePref.set(normalized);
+    applyUiFontSize(normalized);
   });
   persistPrefs();
 }

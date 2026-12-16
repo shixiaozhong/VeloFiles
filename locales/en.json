@@ -980,6 +980,9 @@
       "increaseSize": "Increase font size",
       "sizePresetA11y": "Set font size to %{size}px",
       "sizeDefaultBadge": "Default",
+      "sizeSystem": "System",
+      "sizeSystemA11y": "Follow system text size",
+      "sizeSystemBadge": "System",
       "previewHeading": "Light · Blue · VeloFiles 0123456789",
       "previewSample": "Fast native file explorer — Regular / Medium / Semibold"
     },

@@ -3,6 +3,7 @@ import {
   accentColor as systemAccentColor,
   colorScheme,
   computed,
+  fontScale,
   List,
   signal,
   View,
@@ -41,6 +42,7 @@ import {
   ACCENT_PRESETS,
   Badge,
   Button,
+  clampFontSize,
   deriveAccentPaletteFromHex,
   Icon,
   IconButton,
@@ -125,6 +127,21 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
     if (next) {
       void loadSystemFonts();
     }
+  };
+  const effectiveNumericFontSize = () => {
+    const pref = fontSizePref();
+    return typeof pref === "number"
+      ? pref
+      : clampFontSize(Math.round(DEFAULT_FONT_SIZE * fontScale()));
+  };
+  const fontSizeBadgeLabel = () => {
+    const pref = fontSizePref();
+    if (pref === "system") {
+      return `${Math.round(fontScale() * 100)}% · ${t("settings.typography.sizeSystemBadge")}`;
+    }
+    return pref === DEFAULT_FONT_SIZE
+      ? `${pref}px · ${t("settings.typography.sizeDefaultBadge")}`
+      : `${pref}px`;
   };
   const pickIcons = (style: IconStyle) => setIconStyle(style);
 
@@ -449,28 +466,29 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                     testID="font-size-dec"
                     tooltip={t("settings.typography.decreaseSize")}
                     accessibilityLabel={t("settings.typography.decreaseSize")}
-                    disabled={fontSizePref() <= MIN_FONT_SIZE}
-                    onPress={() => setFontSizePreference(fontSizePref() - 1)}
+                    disabled={effectiveNumericFontSize() <= MIN_FONT_SIZE}
+                    onPress={() => setFontSizePreference(effectiveNumericFontSize() - 1)}
                   />
-                  <Badge
-                    label={
-                      fontSizePref() === DEFAULT_FONT_SIZE
-                        ? `${fontSizePref()}px · ${t("settings.typography.sizeDefaultBadge")}`
-                        : `${fontSizePref()}px`
-                    }
-                  />
+                  <Badge label={fontSizeBadgeLabel()} />
                   <IconButton
                     icon="plus"
                     size="xs"
                     testID="font-size-inc"
                     tooltip={t("settings.typography.increaseSize")}
                     accessibilityLabel={t("settings.typography.increaseSize")}
-                    disabled={fontSizePref() >= MAX_FONT_SIZE}
-                    onPress={() => setFontSizePreference(fontSizePref() + 1)}
+                    disabled={effectiveNumericFontSize() >= MAX_FONT_SIZE}
+                    onPress={() => setFontSizePreference(effectiveNumericFontSize() + 1)}
                   />
                 </View>
               </View>
-              <View testID="font-size-selector" class="flex-row gap-1.5">
+              <View testID="font-size-selector" class="flex-row flex-wrap gap-1.5">
+                <OptionChip
+                  label={t("settings.typography.sizeSystem")}
+                  a11y={t("settings.typography.sizeSystemA11y")}
+                  testID="font-size-option-system"
+                  selected={fontSizePref() === "system"}
+                  onPress={() => setFontSizePreference("system")}
+                />
                 <Each of={FONT_SIZE_PRESETS} key={(s) => String(s)}>
                   {(size) => (
                     <OptionChip

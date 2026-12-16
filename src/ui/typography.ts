@@ -1,24 +1,24 @@
 // Global UI typography helpers: bundled Noto Sans SC Variable font, font-family stack
-// resolution, and live reactive font-size scaling shared across Text, Input, and TruncatedText.
-import type { TextStyle } from "nsh";
-import { signal } from "nsh";
+// resolution, and native NSH `setFontScale()` global text scaling across all components.
+import { fontScale, setFontScale, signal } from "nsh";
 import bundledNotoSansSc from "../../assets/fonts/NotoSansSC-Variable.ttf";
 
 /** Family name registered before the first frame by NSH from the bundled Noto Sans SC Variable TTF. */
 export const BUNDLED_FONT_FAMILY: string = bundledNotoSansSc;
 
 export type FontFamilyPreference = "bundled" | "system" | (string & {});
+export type FontSizePreference = "system" | number;
 
 export const DEFAULT_FONT_SIZE = 14;
 export const MIN_FONT_SIZE = 12;
 export const MAX_FONT_SIZE = 18;
 export const FONT_SIZE_PRESETS = [12, 13, 14, 15, 16, 18] as const;
 
-const _uiFontSize = signal<number>(DEFAULT_FONT_SIZE);
+const _uiFontSize = signal<FontSizePreference>(DEFAULT_FONT_SIZE);
 const _uiFontFamily = signal<FontFamilyPreference>("bundled");
 
 export const uiFontSize = () => _uiFontSize();
-export const uiFontSizeDelta = () => _uiFontSize() - DEFAULT_FONT_SIZE;
+export const uiFontScale = () => fontScale();
 export const uiFontFamily = () => _uiFontFamily();
 
 export function clampFontSize(size: number): number {
@@ -26,8 +26,23 @@ export function clampFontSize(size: number): number {
   return Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(size)));
 }
 
-export function applyUiFontSize(size: number) {
-  _uiFontSize.set(clampFontSize(size));
+export function normalizeFontSizePreference(value: unknown): FontSizePreference {
+  if (value === "system") return "system";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return clampFontSize(value);
+  }
+  return DEFAULT_FONT_SIZE;
+}
+
+export function fontScaleForPreference(pref: FontSizePreference): number | "system" {
+  if (pref === "system") return "system";
+  return clampFontSize(pref) / DEFAULT_FONT_SIZE;
+}
+
+export function applyUiFontSize(pref: FontSizePreference) {
+  const normalized = normalizeFontSizePreference(pref);
+  _uiFontSize.set(normalized);
+  setFontScale(fontScaleForPreference(normalized));
 }
 
 export function applyUiFontFamily(pref: FontFamilyPreference) {
@@ -90,16 +105,4 @@ export function parseBaseTextMetrics(className?: string): { fontSize: number; li
   if (/\btext-xs\b/.test(cls)) return { fontSize: 12, lineHeight: 16 };
   if (/\btext-sm\b/.test(cls)) return { fontSize: 14, lineHeight: 20 };
   return { fontSize: 14, lineHeight: 20 };
-}
-
-/** Computes scaled fontSize/lineHeight when the user selects a non-default UI font size. */
-export function resolveScaledTextStyle(
-  className: string | undefined,
-  delta: number,
-): TextStyle | undefined {
-  if (delta === 0) return undefined;
-  const base = parseBaseTextMetrics(className);
-  const fontSize = Math.max(10, base.fontSize + delta);
-  const lineHeight = Math.max(fontSize + 3, base.lineHeight + Math.round(delta * 1.35));
-  return { fontSize, lineHeight };
 }
