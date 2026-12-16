@@ -83,6 +83,7 @@ export function DiskTreeControlsBar(props: {
             <Scroll
               horizontal
               scrollbar={false}
+              fadingEdgeLength={20}
               class="flex-1 min-w-0"
               contentClass="flex-row items-center gap-0.5"
             >

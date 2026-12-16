@@ -221,7 +221,7 @@ export function ShelfPanel() {
             </View>
           }
         >
-          <Scroll horizontal class="w-full">
+          <Scroll horizontal fadingEdgeLength={16} class="w-full">
             <View class="flex-row items-center gap-1.5 pb-0.5">
               <Each of={shelfItems()} key={(item) => item.entry.path.toLowerCase()}>
                 {(item) => {

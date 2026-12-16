@@ -305,6 +305,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             horizontal
             scrollbar={false}
             scrollable={tabLayout().overflows}
+            fadingEdgeLength={tabLayout().overflows ? 24 : 0}
             ref={(r) => {
               tabScrollRef = r;
             }}
