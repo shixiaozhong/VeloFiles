@@ -696,3 +696,82 @@ test("renders SVG files in Details pane, Quick Look (with source & canvas toggle
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("renders STL 3D models via native nsh-gpu viewport with interactive camera presets, wheel zoom, and toggles", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `model3d-gpu-e2e-${Date.now()}`);
+  try {
+    const stlPath = FileSystem.createFile(root, "pyramid.stl");
+    FileSystem.writeTextFile(
+      stlPath,
+      [
+        "solid pyramid",
+        "facet normal 0 0 1",
+        "outer loop",
+        "vertex 0 0 0",
+        "vertex 20 0 0",
+        "vertex 10 20 15",
+        "endloop",
+        "endfacet",
+        "facet normal 0 1 0",
+        "outer loop",
+        "vertex 0 0 0",
+        "vertex 10 20 15",
+        "vertex 0 20 0",
+        "endloop",
+        "endfacet",
+        "endsolid pyramid",
+      ].join("\n"),
+    );
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        "explorer.prefs.v1": JSON.stringify({ previewDetailsPane3d: true }),
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:pyramid.stl");
+
+    // 1. Open Details Pane and verify inline native GPU 3D preview renders
+    await app.press("label:pyramid.stl");
+    await app.press("label:Show details pane");
+    await app.waitFor("id:details-3d-preview");
+    await app.waitFor("id:details-3d-preview >> id:model3d-gpu-canvas");
+
+    // 2. Open Quick Look modal (Details Pane 3D view does not need to pause with native GPU compositing)
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("id:quick-look-modal >> id:model3d-gpu-canvas");
+    expect(app.texts().some((txt) => txt.includes("20.00 × 20.00 × 15.00 mm"))).toBe(true);
+    const canvasRect = app.layout("id:quick-look-modal >> id:model3d-gpu-canvas");
+    expect(canvasRect).not.toBeNull();
+    expect(canvasRect!.width).toBeGreaterThan(200);
+    expect(canvasRect!.height).toBeGreaterThan(150);
+
+    // 3. Test camera presets, zoom buttons, wireframe/grid toggles, orbit drag, and wheel zoom
+    await app.press("label:Front");
+    await app.press("label:Top");
+    await app.press("label:Right");
+    await app.press("label:Iso");
+    await app.press("label:Zoom in");
+    await app.press("label:Zoom out");
+
+    expect(app.accessibility("label:Wireframe")?.selected).toBe(false);
+    await app.press("label:Wireframe");
+    expect(app.accessibility("label:Wireframe")?.selected).toBe(true);
+
+    expect(app.accessibility("label:Grid")?.selected).toBe(true);
+    await app.press("label:Grid");
+    expect(app.accessibility("label:Grid")?.selected).toBe(false);
+
+    await app.drag("id:quick-look-modal >> id:model3d-gpu-canvas", { x: 40, y: -20 });
+    await app.wheel("id:quick-look-modal >> id:model3d-gpu-canvas", { x: 0, y: 120 });
+
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

@@ -17,13 +17,11 @@ import { FileEntryIcon } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
 import { DETAILS_THUMBNAIL_EDGE } from "./file-list/shellThumbnailCache";
 import {
-  activeDialog,
   archivePasswordsVersion,
   currentPath,
   getArchivePassword,
   isArchiveView,
   isBrowsableArchivePath,
-  launcherOpen,
   openArchiveInExplorer,
   openEntry,
   openQuickLook,
@@ -31,11 +29,8 @@ import {
   previewDetailsPane3d,
   previewDetailsPaneText,
   primarySelectedEntry,
-  propertiesEntry,
-  quickLookEntry,
   rawEntries,
   selectedEntries,
-  settingsOpen,
 } from "../store";
 import { Badge, Button, Icon, Separator, Text } from "../ui";
 
@@ -165,16 +160,6 @@ export function DetailsPane() {
     async (path) => FilePreview.inspect(path, 1024),
   );
 
-  // Hide embedded WebView while a modal overlay is open to prevent Win32 WebView2 HWND airspace overlap.
-  const anyModalOpen = () =>
-    Boolean(
-      quickLookEntry() ||
-        settingsOpen() ||
-        propertiesEntry() ||
-        activeDialog() ||
-        launcherOpen(),
-    );
-
   const previewImageSrc = (entry: FileEntry) => {
     if (isArchiveView(entry.path)) {
       return isPreviewableImage(entry) ? (archiveImageRes()?.fileUrl ?? "") : "";
@@ -291,15 +276,13 @@ export function DetailsPane() {
                     class="h-52 w-full overflow-hidden rounded-lg border border-border bg-background"
                   >
                     <If
-                      when={model3dRes()?.model3d && !anyModalOpen()}
+                      when={model3dRes()?.model3d}
                       else={
                         <View class="flex-1 items-center justify-center p-4">
                           <Text class="text-xs text-muted-foreground">
-                            {anyModalOpen()
-                              ? t("detailsPane.preview3dPaused")
-                              : model3dRes.state() === "pending"
-                                ? t("detailsPane.preview3dLoading")
-                                : t("detailsPane.preview3dUnavailable")}
+                            {model3dRes.state() === "pending"
+                              ? t("detailsPane.preview3dLoading")
+                              : t("detailsPane.preview3dUnavailable")}
                           </Text>
                         </View>
                       }

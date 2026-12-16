@@ -19,6 +19,7 @@ mod types;
 use std::path::Path;
 
 use nsh_core::prelude::*;
+use nsh_gpu::GpuRegistry;
 
 pub use model3d::Model3dPreview;
 pub use pdf::PdfPageResult;
@@ -31,6 +32,7 @@ pub use types::{
 #[native_module("file-preview")]
 fn native(registry: &mut Registry) {
     registry.module::<FilePreview>();
+    registry.gpu_renderer("file-preview/model3d", model3d::Model3dGpuRenderer::new);
 }
 
 /// File preview & inspection operations.
@@ -315,7 +317,10 @@ mod tests {
         assert!((m_stl.size_x - 10.0).abs() < 1e-3);
         assert!((m_stl.size_y - 20.0).abs() < 1e-3);
         assert!((m_stl.size_z - 5.0).abs() < 1e-3);
-        assert!(!m_stl.mesh_base64.is_empty());
+        assert!(m_stl.mesh_id >= 1.0);
+        let cached_stl = model3d::get_cached_mesh(m_stl.mesh_id as u64).unwrap();
+        assert_eq!(cached_stl.vertex_count, 3);
+        assert_eq!(cached_stl.vertex_bytes.len(), 36);
 
         // 2. Wavefront OBJ
         let obj = root.join("quad.obj");

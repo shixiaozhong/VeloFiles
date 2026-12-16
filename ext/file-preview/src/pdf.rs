@@ -63,12 +63,12 @@ fn render_pdf_page_windows(
     let hpath = HSTRING::from(&clean_path);
     let file = StorageFile::GetFileFromPathAsync(&hpath)
         .map_err(|e| format!("Cannot open PDF file: {e}"))?
-        .get()
+        .join()
         .map_err(|e| format!("Cannot access PDF file: {e}"))?;
 
     let doc = PdfDocument::LoadFromFileAsync(&file)
         .map_err(|e| format!("Cannot load PDF document: {e}"))?
-        .get()
+        .join()
         .map_err(|e| format!("Invalid or password-protected PDF: {e}"))?;
 
     let page_count = doc
@@ -125,7 +125,7 @@ fn render_pdf_page_windows(
             .map_err(|e| format!("Cannot allocate PDF render stream: {e}"))?;
         page.RenderWithOptionsToStreamAsync(&stream, &options)
             .map_err(|e| format!("PDF render failed: {e}"))?
-            .get()
+            .join()
             .map_err(|e| format!("PDF render failed: {e}"))?;
 
         let byte_len = stream
@@ -139,7 +139,7 @@ fn render_pdf_page_windows(
         reader
             .LoadAsync(byte_len)
             .map_err(|e| format!("Cannot load PDF bytes: {e}"))?
-            .get()
+            .join()
             .map_err(|e| format!("Cannot load PDF bytes: {e}"))?;
 
         let mut buf = vec![0u8; byte_len as usize];
