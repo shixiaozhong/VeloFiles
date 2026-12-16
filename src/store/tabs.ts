@@ -37,14 +37,20 @@ let fallbackStore: TabsStore | null = null;
 
 export function registerTabsStore(windowId: string, store: TabsStore) {
   _tabsStores.set(windowId, store);
-  _tabsStoresVersion.update((n) => n + 1);
   const queued = _pendingStoreCallbacks.get(windowId);
   if (queued) {
     _pendingStoreCallbacks.delete(windowId);
-    for (const fn of queued) {
-      fn(store);
-    }
   }
+  queueMicrotask(() => {
+    if (_tabsStores.get(windowId) === store) {
+      _tabsStoresVersion.update((n) => n + 1);
+    }
+    if (queued) {
+      for (const fn of queued) {
+        fn(store);
+      }
+    }
+  });
 }
 
 export function unregisterTabsStore(windowId: string, store?: TabsStore) {
@@ -140,6 +146,10 @@ export const gridColumnCount = () => currentTabsStore().gridColumnCount();
 export const setPaneGridColumnCount = (pane: PaneId, cols: number) =>
   currentTabsStore().setPaneGridColumnCount(pane, cols);
 export const setGridColumnCount = (cols: number) => currentTabsStore().setGridColumnCount(cols);
+export const setPaneGridViewportWidth = (pane: PaneId, width: number) =>
+  currentTabsStore().setPaneGridViewportWidth(pane, width);
+export const setPaneListViewportSize = (pane: PaneId, width: number, height: number) =>
+  currentTabsStore().setPaneListViewportSize(pane, width, height);
 export const paneListRowCount = (pane: PaneId) => currentTabsStore().paneListRowCount(pane);
 export const listRowCount = () => currentTabsStore().listRowCount();
 export const setPaneListRowCount = (pane: PaneId, rows: number) =>

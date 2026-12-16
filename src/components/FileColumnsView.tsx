@@ -246,7 +246,9 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
         }
       >
         <List
-          ref={(r) => listRef.set(r)}
+          ref={(r) => {
+            queueMicrotask(() => listRef.set(r));
+          }}
           each={entriesSource()}
           keyExtractor={(e) => e.path}
           estimatedItemSize={compactView() ? 26 : 32}

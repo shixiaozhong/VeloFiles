@@ -239,20 +239,27 @@ void Storage.getItem(MRU_STORAGE_KEY)
   })
   .catch(() => {});
 
+let lifecycleSyncGen = 0;
+
 /** Synchronizes background index & optional global hotkey with current user preferences. */
 export function syncQuickSearchLifecycle() {
   const enabled = quickSearchEnabled();
   const hkEnabled = globalHotkeyEnabled();
   const hkCombo = globalHotkeyCombo();
+  const syncGen = ++lifecycleSyncGen;
 
   if (!enabled) {
     stopStatusPoller();
     hotkeySyncEpoch += 1;
     unregisterActiveGlobalShortcut();
-    _launcherOpen.set(false);
-    _globalHotkeyError.set(null);
     QuickSearch.stopIndex();
-    _indexStatus.set(QuickSearch.status());
+    const stoppedStatus = QuickSearch.status();
+    queueMicrotask(() => {
+      if (syncGen !== lifecycleSyncGen) return;
+      _launcherOpen.set(false);
+      _globalHotkeyError.set(null);
+      _indexStatus.set(stoppedStatus);
+    });
     return;
   }
 
@@ -262,7 +269,10 @@ export function syncQuickSearchLifecycle() {
     QuickSearch.startIndex([]);
     pollIndexUntilReady();
   } else {
-    _indexStatus.set(current);
+    queueMicrotask(() => {
+      if (syncGen !== lifecycleSyncGen) return;
+      _indexStatus.set(current);
+    });
   }
 
   // Sync optional desktop global shortcut via native `nsh/desktop` GlobalShortcut.
@@ -270,7 +280,9 @@ export function syncQuickSearchLifecycle() {
     if (activeGlobalShortcut === hkCombo) return;
     const epoch = ++hotkeySyncEpoch;
     unregisterActiveGlobalShortcut();
-    _globalHotkeyError.set(null);
+    queueMicrotask(() => {
+      if (epoch === hotkeySyncEpoch) _globalHotkeyError.set(null);
+    });
     if (!desktopAvailable) return;
 
     void GlobalShortcut.register(hkCombo, handleGlobalShortcutPress)
@@ -305,7 +317,10 @@ export function syncQuickSearchLifecycle() {
   } else {
     hotkeySyncEpoch += 1;
     unregisterActiveGlobalShortcut();
-    _globalHotkeyError.set(null);
+    const epoch = hotkeySyncEpoch;
+    queueMicrotask(() => {
+      if (epoch === hotkeySyncEpoch) _globalHotkeyError.set(null);
+    });
   }
 }
 

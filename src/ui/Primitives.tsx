@@ -1,5 +1,5 @@
 import type { JSX, StyleProp, TextLayoutLine, TextStyle } from "nsh";
-import { effect, signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { Text } from "./Text";
@@ -128,25 +128,17 @@ export function TruncatedText(props: {
     );
   }
 
-  const truncated = signal(false);
-  let boxWidth = 0;
-  let lastLines: TextLayoutLine[] = [];
-
-  const recompute = () => {
-    truncated.set(
-      isTextLayoutTruncated(
-        props.text,
-        lastLines,
-        boxWidth,
-        props.maxLines ?? 1,
-        props.class,
-      ),
-    );
-  };
-
-  effect(() => {
+  const boxWidth = signal(0);
+  const lastLines = signal<TextLayoutLine[]>([]);
+  const truncated = computed(() => {
     uiFontSizeDelta();
-    recompute();
+    return isTextLayoutTruncated(
+      props.text,
+      lastLines(),
+      boxWidth(),
+      props.maxLines ?? 1,
+      props.class,
+    );
   });
 
   return (
@@ -159,12 +151,10 @@ export function TruncatedText(props: {
         ) : undefined
       }
       onLayout={(e) => {
-        boxWidth = e.bounds.size.width;
-        recompute();
+        boxWidth.set(e.bounds.size.width);
       }}
       onTextLayout={(e) => {
-        lastLines = e.lines;
-        recompute();
+        lastLines.set(e.lines);
       }}
     >
       {props.text}

@@ -125,7 +125,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   effect(() => {
     const route = `${activeTabId()}|${currentPath()}`;
     if (lastRenameRoute && route !== lastRenameRoute) {
-      cancelInlineRename();
+      queueMicrotask(() => cancelInlineRename());
     }
     lastRenameRoute = route;
   });
@@ -449,7 +449,6 @@ function Root() {
     enterSilentBackgroundStartup();
   }
 
-  applyCurrentAppearance();
   prewarmCommonSystemIcons();
   scheduleStartupUpdateCheck();
 
@@ -520,4 +519,5 @@ function Root() {
   );
 }
 
+applyCurrentAppearance();
 mount(() => <Root />);

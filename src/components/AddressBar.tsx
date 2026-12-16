@@ -1,5 +1,5 @@
 import type { InputRef, ViewRef } from "nsh";
-import { cleanup, computed, effect, keymap, Overlay, signal, View } from "nsh";
+import { cleanup, computed, effect, keymap, linkedSignal, Overlay, signal, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
@@ -196,7 +196,11 @@ export function AddressBar(props: {
   onPathInputRef?: (ref: InputRef) => void;
   onSearchInputRef?: (ref: InputRef) => void;
 }) {
-  const pathDraft = signal(currentPath());
+  const pathDraft = linkedSignal(() => {
+    const p = currentPath();
+    void editingPath();
+    return isVirtualView(p) || isLinuxView(p) ? "" : (parseArchiveViewPath(p)?.archivePath ?? p);
+  });
   const searchFocused = signal(false);
   const breadcrumbWidth = signal(0);
   const breadcrumbLayout = computed(() =>
@@ -226,9 +230,6 @@ export function AddressBar(props: {
     setKeyboardZone("files");
     requestPaneFocus();
   };
-  const suggestions = signal<PathSuggestion[]>([]);
-  const selectedIdx = signal(-1);
-  const popupAnchor = signal<{ x: number; y: number; width: number } | null>(null);
   let pathInput: InputRef | undefined;
   let omnibarRef: ViewRef | undefined;
   let cachedDirKey = "";
@@ -238,6 +239,32 @@ export function AddressBar(props: {
   let selectTimers: ReturnType<typeof setTimeout>[] = [];
   let didSelectInitial = false;
   let userEdited = false;
+
+  const suggestions = linkedSignal<PathSuggestion[]>(() => {
+    if (!editingPath()) return [];
+    const draft = pathDraft();
+    const mountDrives = drives();
+    const recents = recentPaths();
+    const hidden = showHidden();
+    const parsed = parsePathDraft(draft);
+    if (parsed.kind === "drives") {
+      return filterDriveAndRecentSuggestions(mountDrives, recents, parsed.prefix);
+    }
+    const dirKey = `${parsed.dir.toLowerCase()}::${hidden ? "1" : "0"}`;
+    if (dirKey === cachedDirKey) {
+      return filterDirSuggestions(cachedEntries, parsed.prefix);
+    }
+    return [];
+  });
+  const selectedIdx = linkedSignal(() => {
+    void editingPath();
+    void suggestions();
+    return -1;
+  });
+  const popupAnchor = linkedSignal<{ x: number; y: number; width: number } | null>(() => {
+    void editingPath();
+    return null;
+  });
 
   const clearBlurTimer = () => {
     if (blurTimer !== null) {
@@ -279,15 +306,6 @@ export function AddressBar(props: {
   });
 
   effect(() => {
-    const p = currentPath();
-    if (!editingPath()) {
-      pathDraft.set(
-        isVirtualView(p) || isLinuxView(p) ? "" : (parseArchiveViewPath(p)?.archivePath ?? p),
-      );
-    }
-  });
-
-  effect(() => {
     const isEditing = editingPath();
     clearBlurTimer();
     clearSelectionTimers();
@@ -297,9 +315,6 @@ export function AddressBar(props: {
       fetchSeq += 1;
       cachedDirKey = "";
       cachedEntries = [];
-      suggestions.set([]);
-      selectedIdx.set(-1);
-      popupAnchor.set(null);
       return;
     }
     if (omnibarRef) {
@@ -320,23 +335,16 @@ export function AddressBar(props: {
   effect(() => {
     if (!editingPath()) return;
     const draft = pathDraft();
-    const mountDrives = drives();
-    const recents = recentPaths();
     const hidden = showHidden();
-
     const parsed = parsePathDraft(draft);
     if (parsed.kind === "drives") {
       fetchSeq += 1;
-      suggestions.set(filterDriveAndRecentSuggestions(mountDrives, recents, parsed.prefix));
-      selectedIdx.set(-1);
       return;
     }
 
     const dirKey = `${parsed.dir.toLowerCase()}::${hidden ? "1" : "0"}`;
     if (dirKey === cachedDirKey) {
       fetchSeq += 1;
-      suggestions.set(filterDirSuggestions(cachedEntries, parsed.prefix));
-      selectedIdx.set(-1);
       return;
     }
 
@@ -347,12 +355,10 @@ export function AddressBar(props: {
         cachedDirKey = dirKey;
         cachedEntries = listing.entries;
         suggestions.set(filterDirSuggestions(listing.entries, parsed.prefix));
-        selectedIdx.set(-1);
       })
       .catch(() => {
         if (seq !== fetchSeq) return;
         suggestions.set([]);
-        selectedIdx.set(-1);
       });
   });
 

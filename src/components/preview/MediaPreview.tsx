@@ -1,5 +1,5 @@
 import type { VideoRef } from "nsh";
-import { AudioPlayer, cleanup, effect, signal, Video, View } from "nsh";
+import { AudioPlayer, cleanup, effect, linkedSignal, signal, Video, View } from "nsh";
 import { Slider } from "nsh/base";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
@@ -29,18 +29,51 @@ export function VideoPreviewBody(props: {
   onOpenExternal: () => void;
 }) {
   let videoRef: VideoRef | undefined;
-  const paused = signal(!previewMediaAutoPlay());
-  const muted = signal(previewMediaMuted());
-  const loop = signal(previewMediaLoop());
+  const paused = linkedSignal(() => {
+    void props.fileUrl;
+    return !previewMediaAutoPlay();
+  });
+  const muted = linkedSignal(() => {
+    void props.fileUrl;
+    return previewMediaMuted();
+  });
+  const loop = linkedSignal(() => {
+    void props.fileUrl;
+    return previewMediaLoop();
+  });
   const rateIdx = signal(1); // 1x
-  const duration = signal(0);
-  const currentTime = signal(0);
-  const scrubbing = signal(false);
-  const scrubTime = signal(0);
-  const buffering = signal(false);
-  const videoReady = signal(false);
-  const videoSize = signal<{ width: number; height: number } | null>(null);
-  const errorMsg = signal<string | null>(null);
+  const duration = linkedSignal(() => {
+    void props.fileUrl;
+    return 0;
+  });
+  const currentTime = linkedSignal(() => {
+    void props.fileUrl;
+    return 0;
+  });
+  const scrubbing = linkedSignal(() => {
+    void props.fileUrl;
+    return false;
+  });
+  const scrubTime = linkedSignal(() => {
+    void props.fileUrl;
+    return 0;
+  });
+  const buffering = linkedSignal(() => {
+    void props.fileUrl;
+    return false;
+  });
+  const videoReady = linkedSignal(() => {
+    void props.fileUrl;
+    return false;
+  });
+  const videoSize = linkedSignal<{ width: number; height: number } | null>(() => {
+    void props.fileUrl;
+    return null;
+  });
+  const errorMsg = linkedSignal<string | null>(() => {
+    void props.fileUrl;
+    return null;
+  });
 
   let anchorMediaTime = 0;
   let anchorWallMs = performance.now();
@@ -80,17 +113,6 @@ export function VideoPreviewBody(props: {
     stopRaf();
     clearReadyTimer();
     hasLoadedCurrentSrc = false;
-    paused.set(!previewMediaAutoPlay());
-    muted.set(previewMediaMuted());
-    loop.set(previewMediaLoop());
-    duration.set(0);
-    currentTime.set(0);
-    scrubbing.set(false);
-    scrubTime.set(0);
-    buffering.set(false);
-    videoReady.set(false);
-    videoSize.set(null);
-    errorMsg.set(null);
     resetAnchor(0, false);
   });
 
@@ -367,14 +389,32 @@ export function AudioPreviewBody(props: {
   onOpenExternal: () => void;
 }) {
   let player: AudioPlayer | null = null;
-  const playing = signal(false);
-  const duration = signal(0);
-  const currentTime = signal(0);
+  const playing = linkedSignal(() => {
+    const url = props.fileUrl;
+    return Boolean(url && previewMediaAutoPlay());
+  });
+  const duration = linkedSignal(() => {
+    void props.fileUrl;
+    return 0;
+  });
+  const currentTime = linkedSignal(() => {
+    void props.fileUrl;
+    return 0;
+  });
   const volume = signal(0.85);
-  const muted = signal(previewMediaMuted());
-  const loop = signal(previewMediaLoop());
+  const muted = linkedSignal(() => {
+    void props.fileUrl;
+    return previewMediaMuted();
+  });
+  const loop = linkedSignal(() => {
+    void props.fileUrl;
+    return previewMediaLoop();
+  });
   const rateIdx = signal(1); // 1x
-  const errorMsg = signal<string | null>(null);
+  const errorMsg = linkedSignal<string | null>(() => {
+    void props.fileUrl;
+    return null;
+  });
 
   const disposePlayer = () => {
     if (!player) return;
@@ -396,12 +436,6 @@ export function AudioPreviewBody(props: {
     const initMuted = previewMediaMuted();
     const initLoop = previewMediaLoop();
     disposePlayer();
-    playing.set(false);
-    muted.set(initMuted);
-    loop.set(initLoop);
-    duration.set(0);
-    currentTime.set(0);
-    errorMsg.set(null);
     if (!url) return;
 
     try {
@@ -433,7 +467,6 @@ export function AudioPreviewBody(props: {
 
       next.preload();
       if (autoPlay) {
-        playing.set(true);
         void next.play().catch((err) => {
           if (player !== next) return;
           playing.set(false);
@@ -441,7 +474,11 @@ export function AudioPreviewBody(props: {
         });
       }
     } catch (err) {
-      errorMsg.set(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      queueMicrotask(() => {
+        playing.set(false);
+        errorMsg.set(msg);
+      });
     }
   });
 

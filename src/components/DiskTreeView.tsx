@@ -498,6 +498,10 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     liveWorkers = resolveDiskTreeWorkers(diskTreeWorkerPreset(), cpuCount);
   });
 
+  let diskTreeDisposed = false;
+  let inspectEffectSeq = 0;
+  let attachEffectSeq = 0;
+
   effect(() => {
     const metric = diskTreeMetric();
     const sort = diskTreeSort();
@@ -505,9 +509,13 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     liveMetric = metric;
     liveSort = sort;
     liveDepth = depth;
-    if (activeScanId !== null && scanDone && lastInspectedPath !== null) {
-      inspectCurrent(activeScanId, lastInspectedPath, metric, sort, depth);
-    }
+    const seq = ++inspectEffectSeq;
+    queueMicrotask(() => {
+      if (diskTreeDisposed || seq !== inspectEffectSeq) return;
+      if (activeScanId !== null && scanDone && lastInspectedPath !== null) {
+        inspectCurrent(activeScanId, lastInspectedPath, metric, sort, depth);
+      }
+    });
   });
 
   effect(() => {
@@ -515,27 +523,26 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     const root = props.rootPath;
     const includeHidden = diskTreeShowHidden();
     const apparentSize = diskTreeApparentSize();
-    if (tabId && root) {
+    if (!tabId || !root) return;
+    const seq = ++attachEffectSeq;
+    queueMicrotask(() => {
+      if (diskTreeDisposed || seq !== attachEffectSeq) return;
       attachOrStartScan(tabId, root, includeHidden, apparentSize, liveWorkers);
-    }
+    });
   });
 
   cleanup(() => {
+    diskTreeDisposed = true;
     stopPolling();
     // Keep the Rust subtree watcher bound to `scanId` alive across tab switches so edits made
     // while in another tab are surfaced immediately when returning; `releaseScan` stops it on close.
     stopWatchPolling();
     watchedScanId = null;
     clearFilterTimer();
-    dedupeBusy.set(false);
     activeScanId = null;
     activeTabKey = null;
     liveFilterQuery = "";
     liveCategory = null;
-    nodeView.set(null);
-    progress.set(null);
-    searchResult.set(null);
-    contextRow.set(null);
   });
 
   const drillTo = (targetPath: string) => {

@@ -1,5 +1,5 @@
 import type { ListRef, ViewRef, WheelEvent } from "nsh";
-import { cleanup, computed, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { folderTitleFromPath, groupEntries, type EntryGroup } from "../format";
 import { localizedTagLabel, t } from "../i18n";
@@ -73,8 +73,8 @@ import {
   selectOnly,
   setActivePane,
   setGridSize,
-  setPaneGridColumnCount,
-  setPaneListRowCount,
+  setPaneGridViewportWidth,
+  setPaneListViewportSize,
   setSearchQuery,
   setSearchScope,
   setViewMode,
@@ -151,36 +151,6 @@ export function FileListView(props: {
   const entries = () => paneVisibleEntries(pane());
   const isActive = () => activePane() === pane();
   const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
-  const gridViewportWidth = signal(880);
-  const listViewportWidth = signal(880);
-  const listViewportHeight = signal(520);
-
-  effect(() => {
-    const mode = paneViewMode(pane());
-    if (mode === "grid") {
-      const w = gridViewportWidth();
-      const metrics = gridMetrics();
-      if (w > 0) {
-        setPaneGridColumnCount(pane(), Math.floor((w - 24) / metrics.cellWidth));
-      }
-      return;
-    }
-    if (mode === "list") {
-      const w = listViewportWidth();
-      const h = listViewportHeight();
-      const rowH = compactView() ? 24 : 28;
-      if (h > 0) {
-        // Reserve ~18px for vertical padding & horizontal scrollbar so the bottom item is never clipped.
-        setPaneListRowCount(pane(), Math.max(1, Math.floor((h - 18) / rowH)));
-      }
-      if (w > 0) {
-        setPaneGridColumnCount(
-          pane(),
-          Math.max(1, Math.floor((w - 24) / (COMPACT_LIST_COL_WIDTH + COMPACT_LIST_COL_GAP))),
-        );
-      }
-    }
-  });
 
   const normalizeDirKey = (p: string) =>
     p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -340,9 +310,44 @@ export function FileListView(props: {
     };
   });
   let paneFocusRef: ViewRef | undefined;
-  const detailsListRef = signal<ListRef | undefined>(undefined);
-  const gridListRef = signal<ListRef | undefined>(undefined);
-  const compactListRef = signal<ListRef | undefined>(undefined);
+  let detailsListRefCur: ListRef | undefined;
+  let gridListRefCur: ListRef | undefined;
+  let compactListRefCur: ListRef | undefined;
+  const listRefVersion = signal(0);
+  let listRefBumpScheduled = false;
+  const bumpListRefVersion = () => {
+    if (listRefBumpScheduled) return;
+    listRefBumpScheduled = true;
+    queueMicrotask(() => {
+      listRefBumpScheduled = false;
+      listRefVersion.update((n) => n + 1);
+    });
+  };
+  const setModeListRef = (mode: "details" | "grid" | "list", ref: ListRef | undefined) => {
+    if (mode === "details") {
+      if (detailsListRefCur === ref) return;
+      detailsListRefCur = ref;
+    } else if (mode === "grid") {
+      if (gridListRefCur === ref) return;
+      gridListRefCur = ref;
+    } else {
+      if (compactListRefCur === ref) return;
+      compactListRefCur = ref;
+    }
+    bumpListRefVersion();
+  };
+  const detailsListRef = () => {
+    void listRefVersion();
+    return detailsListRefCur;
+  };
+  const gridListRef = () => {
+    void listRefVersion();
+    return gridListRefCur;
+  };
+  const compactListRef = () => {
+    void listRefVersion();
+    return compactListRefCur;
+  };
   let detailsScrollTop = 0;
   let detailsViewportH = 520;
   let gridScrollTop = 0;
@@ -359,7 +364,12 @@ export function FileListView(props: {
   let restoreScrollTimer2: ReturnType<typeof setTimeout> | undefined;
   let lastRestoredScrollKey = "";
   let scrollRestoreLockUntil = 0;
-  const slowSwitchingDir = signal(false);
+  const slowSwitchingDir = linkedSignal(() => {
+    void state().path;
+    void paneListingPath(pane());
+    void paneListingLoading(pane());
+    return false;
+  });
 
   const cancelRestoreScrollTimers = () => {
     if (restoreScrollTimer !== undefined) {
@@ -401,8 +411,6 @@ export function FileListView(props: {
           slowSwitchingDir.set(true);
         }
       }, 180);
-    } else {
-      slowSwitchingDir.set(false);
     }
   });
 
@@ -623,9 +631,14 @@ export function FileListView(props: {
           grp.items.some((item) => pathsEqual(item.path, focusPath)),
       );
       if (targetGrp) {
-        const next = { ...collapsedGroups() };
-        delete next[`${groupCollapsePrefix()}${targetGrp.id}`];
-        collapsedGroups.set(next);
+        const keyToDelete = `${groupCollapsePrefix()}${targetGrp.id}`;
+        queueMicrotask(() => {
+          const prev = collapsedGroups();
+          if (!prev[keyToDelete]) return;
+          const next = { ...prev };
+          delete next[keyToDelete];
+          collapsedGroups.set(next);
+        });
       }
     }
 
@@ -970,7 +983,7 @@ export function FileListView(props: {
                                 entryMenuPaths={entryMenuPaths}
                                 ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
                                 beginEntryDrag={beginEntryDrag}
-                                onListRef={(r) => detailsListRef.set(r)}
+                                onListRef={(r) => setModeListRef("details", r)}
                                 onViewportWidth={(w) => {
                                   if (Math.abs(w - detailsViewportWidth()) >= 2) {
                                     detailsViewportWidth.set(w);
@@ -1001,14 +1014,9 @@ export function FileListView(props: {
                               entryMenuPaths={entryMenuPaths}
                               ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
                               beginEntryDrag={beginEntryDrag}
-                              onListRef={(r) => compactListRef.set(r)}
+                              onListRef={(r) => setModeListRef("list", r)}
                               onViewportSize={(w, h) => {
-                                if (w > 0 && Math.abs(w - listViewportWidth()) >= 2) {
-                                  listViewportWidth.set(w);
-                                }
-                                if (h > 0 && Math.abs(h - listViewportHeight()) >= 2) {
-                                  listViewportHeight.set(h);
-                                }
+                                setPaneListViewportSize(pane(), w, h);
                               }}
                               onScrollMetrics={(offset, extent) => {
                                 recordScrollOffset("list", offset);
@@ -1035,8 +1043,8 @@ export function FileListView(props: {
                           entryMenuPaths={entryMenuPaths}
                           ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
                           beginEntryDrag={beginEntryDrag}
-                          onListRef={(r) => gridListRef.set(r)}
-                          onViewportWidth={(w) => gridViewportWidth.set(w)}
+                          onListRef={(r) => setModeListRef("grid", r)}
+                          onViewportWidth={(w) => setPaneGridViewportWidth(pane(), w)}
                           onScrollMetrics={(top, h) => {
                             recordScrollOffset("grid", top);
                             if (h > 0) gridViewportH = h;

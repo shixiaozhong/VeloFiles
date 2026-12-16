@@ -18,16 +18,20 @@ export type SettingsSectionId =
   | "git"
   | "about";
 
-const _requestedSettingsSection = signal<SettingsSectionId | null>(null);
+let _requestedSettingsSeq = 0;
+const _requestedSettingsEntry = signal<{ section: SettingsSectionId; seq: number } | null>(null);
 
-export const requestedSettingsSection = () => _requestedSettingsSection();
+export const requestedSettingsEntry = () => _requestedSettingsEntry();
+export const requestedSettingsSection = (): SettingsSectionId | null =>
+  _requestedSettingsEntry()?.section ?? null;
 
 export function requestSettingsSection(section: SettingsSectionId) {
-  _requestedSettingsSection.set(section);
+  _requestedSettingsSeq += 1;
+  _requestedSettingsEntry.set({ section, seq: _requestedSettingsSeq });
 }
 
 export function clearRequestedSettingsSection() {
-  _requestedSettingsSection.set(null);
+  _requestedSettingsEntry.set(null);
 }
 
 export interface SettingsTabUiState {

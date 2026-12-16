@@ -54,30 +54,46 @@ export function DiskTreeHealthPanel(props: {
   const minAgeDays = signal(30);
   const selectedCategory = signal<string>("all");
   const idleOnly = signal(false);
-  const report = signal<HealthReport | null>(null);
-  const checkedPaths = signal<Record<string, true>>({});
+  const rawCheckedPaths = signal<Record<string, true>>({});
   const busyDelete = signal(false);
 
-  effect(() => {
+  const healthResult = computed<{ report: HealthReport | null; error: string | null }>(() => {
     const scanId = props.scanId;
     const path = props.focusedPath;
     const age = minAgeDays();
     void props.arenaVersion;
     try {
-      const res = DiskTree.analyzeHealth(scanId, path, age, DEFAULT_HEALTH_MIN_SIZE);
-      report.set(res);
-      // Prune checked paths no longer present in the refreshed report
-      const valid = new Set(res.items.map((i) => i.path));
-      checkedPaths.update((prev) => {
-        const next: Record<string, true> = {};
-        for (const p of Object.keys(prev)) {
-          if (valid.has(p)) next[p] = true;
-        }
-        return next;
-      });
+      return {
+        report: DiskTree.analyzeHealth(scanId, path, age, DEFAULT_HEALTH_MIN_SIZE),
+        error: null,
+      };
     } catch (err) {
-      props.onStatusMsg(err instanceof Error ? err.message : String(err));
+      return {
+        report: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
+  });
+
+  const report = () => healthResult().report;
+
+  effect(() => {
+    const err = healthResult().error;
+    if (err) {
+      queueMicrotask(() => props.onStatusMsg(err));
+    }
+  });
+
+  const checkedPaths = computed<Record<string, true>>(() => {
+    const raw = rawCheckedPaths();
+    const items = report()?.items;
+    if (!items || items.length === 0) return {};
+    const valid = new Set(items.map((i) => i.path));
+    const next: Record<string, true> = {};
+    for (const p of Object.keys(raw)) {
+      if (valid.has(p)) next[p] = true;
+    }
+    return next;
   });
 
   const filteredItems = computed<HealthFindingItem[]>(() => {
@@ -110,7 +126,7 @@ export function DiskTreeHealthPanel(props: {
   });
 
   const toggleItem = (path: string) => {
-    checkedPaths.update((prev) => {
+    rawCheckedPaths.update((prev) => {
       const next = { ...prev };
       if (next[path]) {
         delete next[path];
@@ -128,11 +144,11 @@ export function DiskTreeHealthPanel(props: {
         next[item.path] = true;
       }
     }
-    checkedPaths.set(next);
+    rawCheckedPaths.set(next);
   };
 
   const clearSelection = () => {
-    checkedPaths.set({});
+    rawCheckedPaths.set({});
   };
 
   const safeSelectState = computed<"none" | "partial" | "all">(() => {

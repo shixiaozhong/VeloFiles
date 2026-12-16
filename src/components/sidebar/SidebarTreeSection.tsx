@@ -1,5 +1,5 @@
 // This PC (user home + drives) expandable folder tree section in the Sidebar.
-import { batch, cleanup, computed, effect, signal, View } from "nsh";
+import { batch, cleanup, computed, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
@@ -43,17 +43,9 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
   const drivesOpen = signal(true);
   const subdirsByPath = signal<Record<string, { name: string; path: string }[]>>({});
   const expandedIds = signal<string[]>([]);
-  const treeSelectedId = signal<string>(currentPath());
+  const treeSelectedId = linkedSignal<string>(() => currentPath());
   const extDropFolder = signal<string | null>(null);
   const loadingPaths = new Set<string>();
-
-  // Keep This PC tree selection aligned with currentPath when navigating from outside the tree.
-  effect(() => {
-    const path = currentPath();
-    if (keyboardZone() !== "sidebar-tree") {
-      treeSelectedId.set(path);
-    }
-  });
 
   const driveByPath = computed<Record<string, DriveInfo>>(() => {
     const map: Record<string, DriveInfo> = {};

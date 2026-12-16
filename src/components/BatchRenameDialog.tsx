@@ -1,6 +1,5 @@
-import { computed, effect, Scroll, signal, View } from "nsh";
+import { computed, linkedSignal, Scroll, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
-import type { FileEntry } from "explorer-fs";
 import {
   computeBatchRenamePlan,
   type BatchRenameMode,
@@ -69,49 +68,71 @@ function MiniChip(props: {
 
 /** Multi-select batch rename dialog with Find/Replace, Prefix/Suffix, Numbering, Case/Extension, and live preview. */
 export function BatchRenameDialog() {
-  const mode = signal<BatchRenameMode>("replace");
-  const find = signal("");
-  const replace = signal("");
-  const caseSensitive = signal(false);
-  const includeExtension = signal(false);
-  const prefix = signal("");
-  const suffix = signal("");
-  const baseName = signal("");
-  const startNumberText = signal("1");
-  const padDigits = signal(2);
-  const numberPosition = signal<"suffix" | "prefix">("suffix");
-  const separator = signal("_");
-  const caseTransform = signal<CaseTransform>("lower");
-  const newExtension = signal("");
-  const submitError = signal<string | null>(null);
-
   const batchDialog = () => {
     const dlg = activeDialog();
     return dlg?.kind === "batchRename" ? dlg : null;
   };
+  const sessionEntries = () => batchDialog()?.entries ?? null;
 
-  let prevEntries: FileEntry[] | null = null;
-  effect(() => {
-    const dlg = batchDialog();
-    const curEntries = dlg?.entries ?? null;
-    if (curEntries === prevEntries) return;
-    prevEntries = curEntries;
-    submitError.set(null);
-    if (!curEntries) return;
-    mode.set("replace");
-    find.set("");
-    replace.set("");
-    caseSensitive.set(false);
-    includeExtension.set(false);
-    prefix.set("");
-    suffix.set("");
-    baseName.set("");
-    startNumberText.set("1");
-    padDigits.set(2);
-    numberPosition.set("suffix");
-    separator.set("_");
-    caseTransform.set("lower");
-    newExtension.set("");
+  const mode = linkedSignal<BatchRenameMode>(() => {
+    void sessionEntries();
+    return "replace";
+  });
+  const find = linkedSignal(() => {
+    void sessionEntries();
+    return "";
+  });
+  const replace = linkedSignal(() => {
+    void sessionEntries();
+    return "";
+  });
+  const caseSensitive = linkedSignal(() => {
+    void sessionEntries();
+    return false;
+  });
+  const includeExtension = linkedSignal(() => {
+    void sessionEntries();
+    return false;
+  });
+  const prefix = linkedSignal(() => {
+    void sessionEntries();
+    return "";
+  });
+  const suffix = linkedSignal(() => {
+    void sessionEntries();
+    return "";
+  });
+  const baseName = linkedSignal(() => {
+    void sessionEntries();
+    return "";
+  });
+  const startNumberText = linkedSignal(() => {
+    void sessionEntries();
+    return "1";
+  });
+  const padDigits = linkedSignal(() => {
+    void sessionEntries();
+    return 2;
+  });
+  const numberPosition = linkedSignal<"suffix" | "prefix">(() => {
+    void sessionEntries();
+    return "suffix";
+  });
+  const separator = linkedSignal(() => {
+    void sessionEntries();
+    return "_";
+  });
+  const caseTransform = linkedSignal<CaseTransform>(() => {
+    void sessionEntries();
+    return "lower";
+  });
+  const newExtension = linkedSignal(() => {
+    void sessionEntries();
+    return "";
+  });
+  const submitError = linkedSignal<string | null>(() => {
+    void sessionEntries();
+    return null;
   });
 
   const plan = computed(() => {

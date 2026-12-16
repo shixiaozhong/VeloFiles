@@ -1,4 +1,4 @@
-import { effect, signal, View } from "nsh";
+import { linkedSignal, View } from "nsh";
 import { Switch } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { fileIconForEntry, folderTitleFromPath, formatBytes, formatDate } from "../format";
@@ -51,11 +51,9 @@ function EntryComparisonCard(props: {
 
 /** Modal conflict resolution dialog shown when copying or moving collides with an existing entry. */
 export function TransferConflictDialog() {
-  const applyAll = signal(false);
-
-  effect(() => {
-    conflictPrompt();
-    applyAll.set(false);
+  const applyAll = linkedSignal(() => {
+    void conflictPrompt();
+    return false;
   });
 
   const dialogTitle = () => {

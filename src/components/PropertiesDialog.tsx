@@ -1,4 +1,4 @@
-import { Clipboard, effect, resource, signal, View } from "nsh";
+import { Clipboard, linkedSignal, resource, View } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
@@ -24,17 +24,22 @@ function PropRow(props: { label: string; value: string; mono?: boolean }) {
 }
 
 export function PropertiesDialog() {
-  const sha256 = signal<string>("");
-  const shaLoading = signal(false);
-  const shaError = signal<string>("");
-  const copiedLabel = signal<string>("");
-
-  effect(() => {
-    propertiesEntry()?.path;
-    sha256.set("");
-    shaLoading.set(false);
-    shaError.set("");
-    copiedLabel.set("");
+  const entryPath = () => propertiesEntry()?.path;
+  const sha256 = linkedSignal<string>(() => {
+    void entryPath();
+    return "";
+  });
+  const shaLoading = linkedSignal(() => {
+    void entryPath();
+    return false;
+  });
+  const shaError = linkedSignal<string>(() => {
+    void entryPath();
+    return "";
+  });
+  const copiedLabel = linkedSignal<string>(() => {
+    void entryPath();
+    return "";
   });
 
   const propsRes = resource(

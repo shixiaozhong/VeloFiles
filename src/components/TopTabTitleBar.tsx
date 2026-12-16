@@ -211,7 +211,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
     if (!layout.overflows) {
       if (currentScrollX !== 0) {
         currentScrollX = 0;
-        scrollX.set(0);
+        queueMicrotask(() => scrollX.set(0));
         tabScrollRef.scrollTo({ x: 0, animated: false });
       }
       return;
@@ -232,7 +232,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
     const clamped = Math.max(0, Math.min(layout.maxScrollX, nextX));
     if (clamped !== currentScrollX) {
       currentScrollX = clamped;
-      scrollX.set(clamped);
+      queueMicrotask(() => scrollX.set(clamped));
       tabScrollRef.scrollTo({ x: clamped, animated: !reduceMotion() });
     }
   });

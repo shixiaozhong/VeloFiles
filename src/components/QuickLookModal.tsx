@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, Image, platform, resource, Scroll, signal, View } from "nsh";
+import { cleanup, computed, effect, Image, linkedSignal, platform, resource, Scroll, signal, View } from "nsh";
 import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview, type FilePreviewResult } from "file-preview";
@@ -38,11 +38,7 @@ interface QuickLookSnapshot {
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
-  const svgViewMode = signal<"rendered" | "source">("rendered");
   const svgCanvasTone = signal<"light" | "dark">("light");
-  const committed = signal<QuickLookSnapshot | null>(null);
-  const loadedImageUrl = signal("");
-  const showSlowLoading = signal(false);
 
   const previewRes = resource(
     () => {
@@ -69,6 +65,38 @@ export function QuickLookModal() {
   );
 
   // Atomically commit new entry + preview payload together so header metadata and body swap in one frame.
+  const committed = computed<QuickLookSnapshot | null>((prev: QuickLookSnapshot | null | undefined) => {
+    const target = quickLookEntry();
+    if (!target) return null;
+    const snap = previewRes();
+    if (snap && snap.entry.path === target.path) {
+      return snap;
+    }
+    return prev ?? null;
+  });
+
+  const svgViewMode = linkedSignal<"rendered" | "source">(() => {
+    void committed()?.entry.path;
+    return "rendered";
+  });
+
+  const isVisualPreview = computed(() => {
+    const mode = committed()?.data.mode;
+    return mode === "image" || mode === "svg";
+  });
+
+  const loadedImageUrl = linkedSignal(() => {
+    void isVisualPreview();
+    return "";
+  });
+
+  const showSlowLoading = linkedSignal(() => {
+    void quickLookEntry()?.path;
+    void previewRes.state();
+    void committed()?.entry.path;
+    return false;
+  });
+
   let slowTimer: ReturnType<typeof setTimeout> | undefined;
   const clearSlowTimer = () => {
     if (slowTimer !== undefined) {
@@ -80,38 +108,10 @@ export function QuickLookModal() {
 
   effect(() => {
     const target = quickLookEntry();
-    if (!target) {
-      clearSlowTimer();
-      batch(() => {
-        committed.set(null);
-        loadedImageUrl.set("");
-        svgViewMode.set("rendered");
-        showSlowLoading.set(false);
-      });
-      return;
-    }
-
-    const snap = previewRes();
-    const state = previewRes.state();
-    if (snap && snap.entry.path === target.path) {
-      clearSlowTimer();
-      const prev = committed();
-      const switchedFile = !prev || prev.entry.path !== snap.entry.path;
-      batch(() => {
-        if (switchedFile) {
-          svgViewMode.set("rendered");
-        }
-        if (snap.data.mode !== "image" && snap.data.mode !== "svg") {
-          loadedImageUrl.set("");
-        }
-        committed.set(snap);
-        showSlowLoading.set(false);
-      });
-      return;
-    }
-
-    if (state === "pending") {
-      clearSlowTimer();
+    clearSlowTimer();
+    if (!target) return;
+    if (committed()?.entry.path === target.path) return;
+    if (previewRes.state() === "pending") {
       // Delay the loading placeholder briefly even on initial open so fast local previews
       // (videos, images, text) never flash "Loading…" for a single frame before mounting.
       slowTimer = setTimeout(() => {
@@ -119,9 +119,6 @@ export function QuickLookModal() {
           showSlowLoading.set(true);
         }
       }, 150);
-    } else if (state === "errored") {
-      clearSlowTimer();
-      showSlowLoading.set(false);
     }
   });
 

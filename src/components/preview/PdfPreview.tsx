@@ -1,4 +1,4 @@
-import { effect, Image, resource, signal, View } from "nsh";
+import { Image, linkedSignal, resource, View } from "nsh";
 import { FilePreview } from "file-preview";
 import { t } from "../../i18n";
 import { Button, Text } from "../../ui";
@@ -8,11 +8,9 @@ export function PdfPreviewBody(props: {
   initialUrl: string;
   pageCount: number;
 }) {
-  const pageIndex = signal(0);
-
-  effect(() => {
-    props.path;
-    pageIndex.set(0);
+  const pageIndex = linkedSignal(() => {
+    void props.path;
+    return 0;
   });
 
   const pageRes = resource(

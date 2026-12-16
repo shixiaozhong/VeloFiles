@@ -211,6 +211,9 @@ export function DiskTreeDuplicatesPanel(props: {
     }
   };
 
+  let dedupeDisposed = false;
+  let scopeRunSeq = 0;
+
   effect(() => {
     const scanId = props.scanId;
     const scopePath = props.focusedPath;
@@ -218,34 +221,39 @@ export function DiskTreeDuplicatesPanel(props: {
     const key = `${scanId}|${scopePath.toLowerCase()}|${minBytes}`;
     if (key === lastScopeKey) return;
     lastScopeKey = key;
+    const seq = ++scopeRunSeq;
 
-    // Re-attach existing session job when returning from another tab with matching scope & threshold
-    if (
-      activeJobId === null &&
-      props.initialJobId != null &&
-      props.initialScopePath &&
-      props.initialScopePath.toLowerCase() === scopePath.toLowerCase() &&
-      (props.initialMinSizeBytes || DEFAULT_DEDUPE_MIN_SIZE) === minBytes
-    ) {
-      const snap = DiskTree.pollDedupeStatus(props.initialJobId);
-      if (!(snap.stage === "error" && snap.error?.includes("not found"))) {
-        activeJobId = props.initialJobId;
-        progress.set(snap);
-        if (snap.stage === "done") {
-          loadGroups(props.initialJobId);
-        } else if (snap.stage !== "cancelled" && snap.stage !== "error") {
-          pollTimer = setInterval(() => {
-            if (activeJobId !== null) pollOnce(activeJobId);
-          }, POLL_INTERVAL_MS);
+    queueMicrotask(() => {
+      if (dedupeDisposed || seq !== scopeRunSeq) return;
+      // Re-attach existing session job when returning from another tab with matching scope & threshold
+      if (
+        activeJobId === null &&
+        props.initialJobId != null &&
+        props.initialScopePath &&
+        props.initialScopePath.toLowerCase() === scopePath.toLowerCase() &&
+        (props.initialMinSizeBytes || DEFAULT_DEDUPE_MIN_SIZE) === minBytes
+      ) {
+        const snap = DiskTree.pollDedupeStatus(props.initialJobId);
+        if (!(snap.stage === "error" && snap.error?.includes("not found"))) {
+          activeJobId = props.initialJobId;
+          progress.set(snap);
+          if (snap.stage === "done") {
+            loadGroups(props.initialJobId);
+          } else if (snap.stage !== "cancelled" && snap.stage !== "error") {
+            pollTimer = setInterval(() => {
+              if (activeJobId !== null) pollOnce(activeJobId);
+            }, POLL_INTERVAL_MS);
+          }
+          return;
         }
-        return;
       }
-    }
 
-    startFreshDedupe(scanId, scopePath, minBytes);
+      startFreshDedupe(scanId, scopePath, minBytes);
+    });
   });
 
   cleanup(() => {
+    dedupeDisposed = true;
     stopPolling();
     activeJobId = null;
     props.onBusyChange?.(false);
@@ -574,7 +582,10 @@ export function DiskTreeDuplicatesPanel(props: {
   };
 
   effect(() => {
-    props.onBusyChange?.(isScanning() || busyAction() !== null);
+    const busy = isScanning() || busyAction() !== null;
+    queueMicrotask(() => {
+      if (!dedupeDisposed) props.onBusyChange?.(busy);
+    });
   });
 
   const stageDescription = () => {

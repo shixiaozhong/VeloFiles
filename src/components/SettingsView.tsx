@@ -1,6 +1,6 @@
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
 import type { ScrollRef } from "nsh";
-import { cleanup, effect, Scroll, signal, View } from "nsh";
+import { cleanup, effect, linkedSignal, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
@@ -8,13 +8,12 @@ import { activeTabId, currentWindowId } from "../store";
 import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
-  clearRequestedSettingsSection,
   DISK_TREE_KEYWORDS,
   getSettingsTabState,
   GIT_KEYWORDS,
   matchesFilter,
   PREVIEW_KEYWORDS,
-  requestedSettingsSection,
+  requestedSettingsEntry,
   saveSettingsTabState,
   SECTIONS,
   SETTINGS_KEYWORDS,
@@ -34,8 +33,12 @@ import { SettingsToolsSection } from "./settings/SettingsToolsSection";
 export function SettingsView() {
   const initialKey = `${currentWindowId()}:${activeTabId()}`;
   const initialSaved = getSettingsTabState(initialKey);
-  const activeSection = signal<SettingsSectionId>(initialSaved?.section ?? "general");
-  const filterQuery = signal(initialSaved?.query ?? "");
+  const activeSection = linkedSignal<SettingsSectionId>(
+    () => requestedSettingsEntry()?.section ?? initialSaved?.section ?? "general",
+  );
+  const filterQuery = linkedSignal(() =>
+    requestedSettingsEntry() ? "" : (initialSaved?.query ?? ""),
+  );
   const cpuCount = DiskTree.cpuCount();
   let scrollRef: ScrollRef | undefined;
   let scrollY = initialSaved?.scrollY ?? 0;
@@ -61,13 +64,10 @@ export function SettingsView() {
   });
 
   effect(() => {
-    const requested = requestedSettingsSection();
-    if (requested) {
-      filterQuery.set("");
-      activeSection.set(requested);
+    const req = requestedSettingsEntry();
+    if (req) {
       scrollY = 0;
       scrollRef?.scrollTo({ y: 0, animated: false });
-      clearRequestedSettingsSection();
     }
   });
   const isSearching = () => filterQuery().trim().length > 0;

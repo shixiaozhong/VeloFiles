@@ -374,8 +374,8 @@ export function requestGitStatusForDir(
     }
   };
 
-  // Immediate first poll catches cache hits without waiting for the timer tick.
-  pollOnce();
+  // Schedule initial poll on a microtask so cache hits settle immediately without writing signals inside an effect.
+  queueMicrotask(pollOnce);
   if (activeChannels.get(channel)?.jobId === jobId) {
     record.timer = setInterval(pollOnce, GIT_POLL_MS);
   }

@@ -1,5 +1,5 @@
 import type { InputRef } from "nsh";
-import { effect, signal, View } from "nsh";
+import { effect, linkedSignal, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import type { ArchiveFormat } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -24,12 +24,6 @@ const ARCHIVE_FORMATS: { id: ArchiveFormat; label: string; ext: string }[] = [
 ];
 
 export function ExplorerDialogs() {
-  const name = signal("");
-  const password = signal("");
-  const format = signal<ArchiveFormat>("zip");
-  const showExtractedFiles = signal(true);
-  const browsingFolder = signal(false);
-  const error = signal<string | null>(null);
   let nameInput: InputRef | undefined;
   let passwordInput: InputRef | undefined;
 
@@ -38,36 +32,43 @@ export function ExplorerDialogs() {
     return dlg && dlg.kind !== "batchRename" ? dlg : null;
   };
 
+  const name = linkedSignal(() => {
+    const dlg = singleDialog();
+    if (!dlg || dlg.kind === "archivePassword") return "";
+    if (dlg.kind === "extract") return dlg.defaultDestDir;
+    if (dlg.kind === "compress") return dlg.defaultName;
+    if (dlg.kind === "newFolder") return t("dialogs.newFolderDefault");
+    return "untitled.txt";
+  });
+  const password = linkedSignal(() => {
+    void singleDialog();
+    return "";
+  });
+  const format = linkedSignal<ArchiveFormat>(() => {
+    void singleDialog();
+    return "zip";
+  });
+  const showExtractedFiles = linkedSignal(() => {
+    void singleDialog();
+    return true;
+  });
+  const browsingFolder = linkedSignal(() => {
+    void singleDialog();
+    return false;
+  });
+  const error = linkedSignal<string | null>(() => {
+    const dlg = singleDialog();
+    return dlg?.kind === "archivePassword" && dlg.invalidAttempt
+      ? t("dialogs.wrongPassword")
+      : null;
+  });
+
   effect(() => {
     const dlg = singleDialog();
-    error.set(null);
-    password.set("");
-    browsingFolder.set(false);
-    if (!dlg) {
-      name.set("");
-      return;
-    }
+    if (!dlg) return;
     if (dlg.kind === "archivePassword") {
-      name.set("");
-      if (dlg.invalidAttempt) {
-        error.set(t("dialogs.wrongPassword"));
-      }
       setTimeout(() => passwordInput?.focus(), 0);
       return;
-    }
-    if (dlg.kind === "extract") {
-      name.set(dlg.defaultDestDir);
-      showExtractedFiles.set(true);
-      setTimeout(() => nameInput?.focus(), 0);
-      return;
-    }
-    if (dlg.kind === "compress") {
-      name.set(dlg.defaultName);
-      format.set("zip");
-    } else if (dlg.kind === "newFolder") {
-      name.set(t("dialogs.newFolderDefault"));
-    } else {
-      name.set("untitled.txt");
     }
     setTimeout(() => nameInput?.focus(), 0);
   });

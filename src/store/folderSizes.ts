@@ -54,6 +54,20 @@ function setCacheEntry(key: string, entry: CachedFolderSize) {
   }
 }
 
+let calculatingFlushScheduled = false;
+function scheduleCalculatingPathsFlush() {
+  if (calculatingFlushScheduled) return;
+  calculatingFlushScheduled = true;
+  queueMicrotask(() => {
+    calculatingFlushScheduled = false;
+    const next: Record<string, boolean> = {};
+    for (const [k, count] of calculatingKeyCounts) {
+      if (count > 0) next[k] = true;
+    }
+    _calculatingPaths.set(next);
+  });
+}
+
 function updateCalculatingKeys(keys: string[], active: boolean) {
   if (keys.length === 0) return;
   let signalChanged = false;
@@ -72,23 +86,7 @@ function updateCalculatingKeys(keys: string[], active: boolean) {
     }
   }
   if (!signalChanged) return;
-  _calculatingPaths.update((prev) => {
-    const next = { ...prev };
-    let changed = false;
-    for (const k of keys) {
-      const nowActive = (calculatingKeyCounts.get(k) ?? 0) > 0;
-      if (nowActive) {
-        if (!next[k]) {
-          next[k] = true;
-          changed = true;
-        }
-      } else if (next[k]) {
-        delete next[k];
-        changed = true;
-      }
-    }
-    return changed ? next : prev;
-  });
+  scheduleCalculatingPathsFlush();
 }
 
 function stopChannel(channel: string) {
