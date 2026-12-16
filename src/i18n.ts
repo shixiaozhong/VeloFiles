@@ -73,6 +73,8 @@ export function localizedTagLabel(id: string): string {
 /** Localizes an accent color preset label by its stable ID. */
 export function localizedAccentLabel(id: AccentColor): string {
   switch (id) {
+    case "system":
+      return t("accents.system");
     case "blue":
       return t("accents.blue");
     case "purple":

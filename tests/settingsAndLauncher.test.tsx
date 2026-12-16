@@ -16,6 +16,13 @@ import {
   shortcutKey,
   shortcutLabel,
 } from "../src/store";
+import {
+  ACCENT_PRESETS,
+  buildExplorerTheme,
+  deriveAccentPaletteFromHex,
+  isAccentColor,
+  normalizeHexColor,
+} from "../src/ui";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
@@ -37,8 +44,13 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.press("label:Lucide");
   await app.press("label:Windows System (Default)");
 
-  // Switch appearance preset, accent color, & window material
+  // Switch appearance preset, accent color (including Follow system), & window material
   await app.press("label:Dark Gray theme");
+  await app.press("id:accent-option-system");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).accentColor === "system";
+  });
   await app.press("label:Purple accent");
   await app.press("label:Solid window material");
   await app.press("label:Mica Alt window material");
@@ -886,4 +898,37 @@ test("automatically opens main window on --autostart when autostartOpenWindow is
   await app.waitFor("id:explorer-window-main");
   expect(app.windowIds()).toEqual(["main"]);
   expect(quitModes[quitModes.length - 1]).toBe("platform");
+});
+
+test("derives WCAG-adapted light and dark accent tokens for Follow system accent color", () => {
+  expect(isAccentColor("system")).toBe(true);
+  expect(isAccentColor("blue")).toBe(true);
+  expect(isAccentColor("invalid")).toBe(false);
+
+  expect(normalizeHexColor("#0078D4")).toBe("#0078d4");
+  expect(normalizeHexColor(" #abc ")).toBe("#aabbcc");
+  expect(normalizeHexColor("not-a-color")).toBeNull();
+  expect(normalizeHexColor(null)).toBeNull();
+
+  // Bright yellow should darken for light surfaces and stay high-contrast on dark surfaces
+  const yellow = deriveAccentPaletteFromHex("#ffb900");
+  expect(yellow.swatchLight).not.toBe("#ffb900");
+  expect(yellow.light["primary-foreground"]).toBe("#ffffff");
+  expect(yellow.dark["primary-foreground"]).toBe("#000000");
+
+  // Deep Windows purple should keep deep tone in light mode and lighten cleanly in dark mode
+  const purple = deriveAccentPaletteFromHex("#881798");
+  expect(purple.swatchLight).toBe("#881798");
+  expect(purple.swatchDark).not.toBe("#881798");
+  expect(purple.light["primary-foreground"]).toBe("#ffffff");
+  expect(purple.dark["primary-foreground"]).toBe("#000000");
+
+  // buildExplorerTheme applies derived system color when available, and falls back to Blue when null
+  const customTheme = buildExplorerTheme("system", "system", "bundled", "#107c10");
+  expect(customTheme.cssVars?.light?.primary).toBe("#107c10");
+  expect(customTheme.cssVars?.dark?.primary).not.toBe(ACCENT_PRESETS[0].dark.primary);
+
+  const fallbackTheme = buildExplorerTheme("system", "system", "bundled", null);
+  expect(fallbackTheme.cssVars?.light?.primary).toBe(ACCENT_PRESETS[0].light.primary);
+  expect(fallbackTheme.cssVars?.dark?.primary).toBe(ACCENT_PRESETS[0].dark.primary);
 });

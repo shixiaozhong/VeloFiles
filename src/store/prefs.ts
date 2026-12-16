@@ -1,5 +1,13 @@
 // Persistent user preferences & UI layout toggles backed by NSH Storage.
-import { batch, platform, setColorScheme, setTheme, signal, Storage } from "nsh";
+import {
+  accentColor as systemAccentColor,
+  batch,
+  platform,
+  setColorScheme,
+  setTheme,
+  signal,
+  Storage,
+} from "nsh";
 import { Application, isAvailable as desktopAvailable } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -558,7 +566,7 @@ function applyAppearance(
 ) {
   batch(() => {
     applyUiFontFamily(fontFamily);
-    setTheme(buildExplorerTheme(pref, accent, fontFamily));
+    setTheme(buildExplorerTheme(pref, accent, fontFamily, systemAccentColor()));
     setColorScheme(pref === "dark-gray" ? "dark" : pref);
   });
 }

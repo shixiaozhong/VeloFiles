@@ -84,6 +84,7 @@
     "noTaggedItemsDesc": "右键点击任意文件或文件夹并选择“标签”即可添加标记。"
   },
   "accents": {
+    "system": "跟随系统",
     "blue": "蓝色",
     "purple": "紫色",
     "green": "绿色",
@@ -997,7 +998,8 @@
     "accent": {
       "title": "强调色",
       "desc": "用于高亮活动标签页、选中项及焦点边框。",
-      "optionA11y": "%{label}强调色"
+      "optionA11y": "%{label}强调色",
+      "systemFallback": "系统默认"
     },
     "backdrop": {
       "title": "窗口材质",

@@ -1,5 +1,5 @@
 // App-level desktop runtime setup: lifecycle watchers, idle memory trim, system tray, and CLI/relaunch handling.
-import { cleanup, effect, lifecycle } from "nsh";
+import { accentColor as systemAccentColor, cleanup, effect, lifecycle } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
@@ -10,6 +10,8 @@ import { trimSystemIconCache } from "../components/FileEntryIcon";
 import { trimShellThumbnailCache } from "../components/file-list/shellThumbnailCache";
 import { requestSettingsSection } from "../components/settings/settingsShared";
 import {
+  accentColor,
+  applyCurrentAppearance,
   applyUpdateNow,
   autostartOpenWindow,
   availableUpdate,
@@ -68,6 +70,26 @@ export function setupAppRuntime(options: {
 }) {
   const { showActiveWindow, requestAppQuit, updateBadgeIcon, silentStartupCandidate } = options;
   let disposed = false;
+
+  // Re-apply theme whenever the OS accent color changes while "Follow system" is active.
+  // Deferred via queueMicrotask to avoid writing theme signals synchronously inside an effect.
+  let lastSystemAccentKey: string | null = null;
+  effect(() => {
+    const pref = accentColor();
+    const sysHex = systemAccentColor();
+    if (pref !== "system") {
+      lastSystemAccentKey = null;
+      return;
+    }
+    const key = sysHex ?? "";
+    if (lastSystemAccentKey === key) return;
+    lastSystemAccentKey = key;
+    queueMicrotask(() => {
+      if (!disposed && accentColor() === "system") {
+        applyCurrentAppearance();
+      }
+    });
+  });
 
   // Refresh OS clipboard file state, drive capacities, and folder listings on return.
   let prevLifecycle = lifecycle();

@@ -47,6 +47,7 @@ export { ToggleGroup, ToggleIcon } from "./Toggle";
 export {
   ACCENT_PRESETS,
   buildExplorerTheme,
+  deriveAccentPaletteFromHex,
   DISK_TREE_AGE_KEYS,
   getDiskTreeVizPalette,
   getModel3dViewportTheme,
@@ -54,10 +55,12 @@ export {
   isThemePreference,
   MODEL3D_VIEWPORT_DARK,
   MODEL3D_VIEWPORT_LIGHT,
+  normalizeHexColor,
 } from "./themes";
 export type {
   AccentColor,
   AccentPreset,
+  DerivedAccentPalette,
   DiskTreeAgeKey,
   DiskTreeVizPalette,
   Model3dViewportTheme,

@@ -3,11 +3,18 @@ import type { Theme } from "nsh";
 import { resolveThemeFontStack, type FontFamilyPreference } from "./typography";
 
 export type ThemePreference = "system" | "light" | "dark" | "dark-gray";
-export type AccentColor = "blue" | "purple" | "green" | "orange" | "rose" | "slate";
+export type AccentColor = "system" | "blue" | "purple" | "green" | "orange" | "rose" | "slate";
 
 export interface AccentPreset {
-  id: AccentColor;
+  id: Exclude<AccentColor, "system">;
   label: string;
+  swatchLight: string;
+  swatchDark: string;
+  light: Record<string, string>;
+  dark: Record<string, string>;
+}
+
+export interface DerivedAccentPalette {
   swatchLight: string;
   swatchDark: string;
   light: Record<string, string>;
@@ -271,7 +278,179 @@ export const ACCENT_PRESETS: readonly AccentPreset[] = [
 ];
 
 export function isAccentColor(value: unknown): value is AccentColor {
-  return ACCENT_PRESETS.some((p) => p.id === value);
+  return value === "system" || ACCENT_PRESETS.some((p) => p.id === value);
+}
+
+/** Validates and normalizes `#RGB` / `#RRGGBB` strings to lowercase `#rrggbb`, or `null`. */
+export function normalizeHexColor(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const short = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (short) {
+    const [r, g, b] = short[1].toLowerCase().split("");
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  const full = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  return full ? `#${full[1].toLowerCase()}` : null;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return (
+    "#" +
+    [clamp(r), clamp(g), clamp(b)].map((c) => c.toString(16).padStart(2, "0")).join("")
+  );
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  switch (max) {
+    case rn:
+      h = (gn - bn) / d + (gn < bn ? 6 : 0);
+      break;
+    case gn:
+      h = (bn - rn) / d + 2;
+      break;
+    default:
+      h = (rn - gn) / d + 4;
+      break;
+  }
+  return [h / 6, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return [v, v, v];
+  }
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    Math.round(hue2rgb(p, q, h) * 255),
+    Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+  ];
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrastRatio(lumA: number, lumB: number): number {
+  const hi = Math.max(lumA, lumB);
+  const lo = Math.min(lumA, lumB);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function pickContrastingForeground(hex: string, darkText: string, lightText: string): string {
+  const [r, g, b] = hexToRgb(hex);
+  const lum = relativeLuminance(r, g, b);
+  const darkLum = relativeLuminance(...hexToRgb(darkText));
+  const lightLum = relativeLuminance(...hexToRgb(lightText));
+  return contrastRatio(lum, lightLum) >= contrastRatio(lum, darkLum) ? lightText : darkText;
+}
+
+function mixHex(baseHex: string, tintHex: string, ratio: number): string {
+  const [br, bg, bb] = hexToRgb(baseHex);
+  const [tr, tg, tb] = hexToRgb(tintHex);
+  return rgbToHex(
+    br + (tr - br) * ratio,
+    bg + (tg - bg) * ratio,
+    bb + (tb - bb) * ratio,
+  );
+}
+
+/**
+ * Derives WCAG-friendly light and dark accent tokens from a system `#RRGGBB` accent color.
+ * Darkens overly bright colors for light surfaces and lightens deep colors for dark surfaces.
+ */
+export function deriveAccentPaletteFromHex(
+  rawHex: string,
+  darkSurfaceBase = "#232323",
+): DerivedAccentPalette {
+  const normalized = normalizeHexColor(rawHex) ?? ACCENT_PRESETS[0].swatchLight;
+  const [r, g, b] = hexToRgb(normalized);
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const baseLum = relativeLuminance(r, g, b);
+
+  // Light surface primary: keep medium-dark system colors intact, darken bright/yellow/cyan colors.
+  let lightPrimary = normalized;
+  if (baseLum > 0.24 || l > 0.46) {
+    let targetL = Math.min(l, 0.42);
+    for (let step = 0; step < 8; step++) {
+      const [cr, cg, cb] = hslToRgb(h, s, targetL);
+      lightPrimary = rgbToHex(cr, cg, cb);
+      if (contrastRatio(relativeLuminance(cr, cg, cb), 1) >= 4.5 || targetL <= 0.24) break;
+      targetL -= 0.03;
+    }
+  }
+  const lightPrimaryFg = pickContrastingForeground(lightPrimary, "#111111", "#ffffff");
+  const lightAccent = mixHex("#ffffff", normalized, 0.14);
+
+  // Dark surface primary: lighten deep colors so icons, links, and focus rings pop cleanly.
+  let darkPrimary = normalized;
+  if (baseLum < 0.28 || l < 0.62) {
+    let targetL = Math.max(l, 0.66);
+    const targetS = s > 0.85 ? 0.85 : s;
+    for (let step = 0; step < 8; step++) {
+      const [cr, cg, cb] = hslToRgb(h, targetS, targetL);
+      darkPrimary = rgbToHex(cr, cg, cb);
+      if (contrastRatio(relativeLuminance(cr, cg, cb), 0.015) >= 6.0 || targetL >= 0.82) break;
+      targetL += 0.025;
+    }
+  }
+  const darkPrimaryFg = pickContrastingForeground(darkPrimary, "#000000", "#ffffff");
+  const darkAccent = mixHex(darkSurfaceBase, normalized, 0.24);
+
+  return {
+    swatchLight: lightPrimary,
+    swatchDark: darkPrimary,
+    light: {
+      primary: lightPrimary,
+      "primary-foreground": lightPrimaryFg,
+      accent: lightAccent,
+      ring: lightPrimary,
+      "sidebar-primary": lightPrimary,
+      "sidebar-primary-foreground": lightPrimaryFg,
+      "sidebar-ring": lightPrimary,
+    },
+    dark: {
+      primary: darkPrimary,
+      "primary-foreground": darkPrimaryFg,
+      accent: darkAccent,
+      ring: darkPrimary,
+      "sidebar-primary": darkPrimary,
+      "sidebar-primary-foreground": darkPrimaryFg,
+      "sidebar-ring": darkPrimary,
+    },
+  };
 }
 
 export function isThemePreference(value: unknown): value is ThemePreference {
@@ -413,8 +592,14 @@ export function buildExplorerTheme(
   pref: ThemePreference,
   accent: AccentColor,
   fontFamily: FontFamilyPreference = "bundled",
+  systemAccentHex?: string | null,
 ): Theme {
-  const preset = ACCENT_PRESETS.find((p) => p.id === accent) ?? ACCENT_PRESETS[0];
+  const darkSurface = pref === "dark-gray" ? "#2f3237" : "#232323";
+  const normalizedSystem = accent === "system" ? normalizeHexColor(systemAccentHex) : null;
+  const palette: DerivedAccentPalette =
+    accent === "system" && normalizedSystem
+      ? deriveAccentPaletteFromHex(normalizedSystem, darkSurface)
+      : (ACCENT_PRESETS.find((p) => p.id === accent) ?? ACCENT_PRESETS[0]);
   const darkBase = pref === "dark-gray" ? { ...BASE_DARK, ...DARK_GRAY_SURFACE } : BASE_DARK;
   const fontSans = resolveThemeFontStack(fontFamily);
 
@@ -423,11 +608,11 @@ export function buildExplorerTheme(
       theme: fontSans ? { ...BASE_THEME_VARS, "font-sans": fontSans } : BASE_THEME_VARS,
       light: {
         ...BASE_LIGHT,
-        ...preset.light,
+        ...palette.light,
       },
       dark: {
         ...darkBase,
-        ...preset.dark,
+        ...palette.dark,
       },
     },
   };

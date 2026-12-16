@@ -75,7 +75,7 @@ export const ABOUT_KEYWORDS =
 export const SETTINGS_KEYWORDS = {
   language: "language locale english chinese 简体中文 语言 跟随系统",
   theme: "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观",
-  accent: "accent color swatch blue purple green orange rose slate 强调色 颜色",
+  accent: "accent color swatch system windows follow blue purple green orange rose slate 强调色 颜色 跟随系统 系统",
   backdrop: "window material backdrop mica translucent solid 窗口 材质 云母 纯色",
   typography: "font family size typography noto sans sc system fonts 字体 字号 思源黑体 大小 微软雅黑",
   icons: "file icons lucide windows system native 图标 系统",

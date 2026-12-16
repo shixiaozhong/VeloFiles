@@ -84,6 +84,7 @@
     "noTaggedItemsDesc": "Right-click any file or folder and choose Tags to label it."
   },
   "accents": {
+    "system": "Follow system",
     "blue": "Blue",
     "purple": "Purple",
     "green": "Green",
@@ -997,7 +998,8 @@
     "accent": {
       "title": "Accent color",
       "desc": "Highlight active tabs, selections, and focus rings.",
-      "optionA11y": "%{label} accent"
+      "optionA11y": "%{label} accent",
+      "systemFallback": "Windows default"
     },
     "backdrop": {
       "title": "Window material",

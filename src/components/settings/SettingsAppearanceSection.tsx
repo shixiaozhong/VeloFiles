@@ -1,5 +1,12 @@
 // Appearance settings section (language, theme, accent color, window backdrop, typography, file icons).
-import { colorScheme, computed, List, signal, View } from "nsh";
+import {
+  accentColor as systemAccentColor,
+  colorScheme,
+  computed,
+  List,
+  signal,
+  View,
+} from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { localizedAccentLabel, t, type LanguagePreference } from "../../i18n";
 import {
@@ -34,10 +41,12 @@ import {
   ACCENT_PRESETS,
   Badge,
   Button,
+  deriveAccentPaletteFromHex,
   Icon,
   IconButton,
   Input,
   MOTION_CLASSES,
+  normalizeHexColor,
   quoteFontFamily,
   Separator,
   Text,
@@ -91,6 +100,15 @@ const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: () => string; a11
 
 export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
   const isDark = () => colorScheme() === "dark";
+  const systemAccentHex = () => normalizeHexColor(systemAccentColor());
+  const systemAccentSwatch = () => {
+    const hex = systemAccentHex();
+    if (!hex) {
+      return isDark() ? ACCENT_PRESETS[0].swatchDark : ACCENT_PRESETS[0].swatchLight;
+    }
+    const palette = deriveAccentPaletteFromHex(hex);
+    return isDark() ? palette.swatchDark : palette.swatchLight;
+  };
   const fontPickerOpen = signal(false);
   const fontSearchQuery = signal("");
   const isCustomSystemFont = () =>
@@ -159,44 +177,81 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
           title={t("settings.accent.title")}
           description={t("settings.accent.desc")}
         >
-          <View class="flex-row flex-wrap gap-2">
-            <Each of={ACCENT_PRESETS} key={(p) => p.id}>
-              {(preset) => {
-                const selected = () => accentColor() === preset().id;
-                const label = () => localizedAccentLabel(preset().id);
-                return (
-                  <BaseButton
-                    selected={selected()}
-                    accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
-                    onPress={() => setAccentColor(preset().id)}
-                    class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                      selected()
-                        ? "border-primary bg-accent"
-                        : "border-border bg-card hover:bg-muted"
-                    } ${MOTION_CLASSES.hoverWash}`}
-                  >
-                    <View
-                      class="size-3.5 shrink-0 rounded-full border border-border/60"
-                      style={{
-                        backgroundColor: isDark()
-                          ? preset().swatchDark
-                          : preset().swatchLight,
-                      }}
-                    />
-                    <Text
-                      class={`flex-1 truncate text-xs ${
-                        selected() ? "font-semibold text-foreground" : "text-muted-foreground"
-                      }`}
+          <View class="gap-2">
+            <BaseButton
+              testID="accent-option-system"
+              selected={accentColor() === "system"}
+              accessibilityLabel={t("settings.accent.optionA11y", {
+                label: localizedAccentLabel("system"),
+              })}
+              onPress={() => setAccentColor("system")}
+              class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
+                accentColor() === "system"
+                  ? "border-primary bg-accent"
+                  : "border-border bg-card hover:bg-muted"
+              } ${MOTION_CLASSES.hoverWash}`}
+            >
+              <View
+                class="size-3.5 shrink-0 rounded-full border border-border/60"
+                style={{ backgroundColor: systemAccentSwatch() }}
+              />
+              <Text
+                class={`flex-1 truncate text-xs ${
+                  accentColor() === "system"
+                    ? "font-semibold text-foreground"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {localizedAccentLabel("system")}
+              </Text>
+              <Text class="text-[11px] text-muted-foreground tabular-nums">
+                {systemAccentHex()
+                  ? systemAccentHex()!.toUpperCase()
+                  : t("settings.accent.systemFallback")}
+              </Text>
+              <If when={accentColor() === "system"}>
+                <Icon name="check" size={12} tone="primary" />
+              </If>
+            </BaseButton>
+            <View class="flex-row flex-wrap gap-2">
+              <Each of={ACCENT_PRESETS} key={(p) => p.id}>
+                {(preset) => {
+                  const selected = () => accentColor() === preset().id;
+                  const label = () => localizedAccentLabel(preset().id);
+                  return (
+                    <BaseButton
+                      selected={selected()}
+                      accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
+                      onPress={() => setAccentColor(preset().id)}
+                      class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
+                        selected()
+                          ? "border-primary bg-accent"
+                          : "border-border bg-card hover:bg-muted"
+                      } ${MOTION_CLASSES.hoverWash}`}
                     >
-                      {label()}
-                    </Text>
-                    <If when={selected()}>
-                      <Icon name="check" size={12} tone="primary" />
-                    </If>
-                  </BaseButton>
-                );
-              }}
-            </Each>
+                      <View
+                        class="size-3.5 shrink-0 rounded-full border border-border/60"
+                        style={{
+                          backgroundColor: isDark()
+                            ? preset().swatchDark
+                            : preset().swatchLight,
+                        }}
+                      />
+                      <Text
+                        class={`flex-1 truncate text-xs ${
+                          selected() ? "font-semibold text-foreground" : "text-muted-foreground"
+                        }`}
+                      >
+                        {label()}
+                      </Text>
+                      <If when={selected()}>
+                        <Icon name="check" size={12} tone="primary" />
+                      </If>
+                    </BaseButton>
+                  );
+                }}
+              </Each>
+            </View>
           </View>
         </SettingCard>
       </If>
