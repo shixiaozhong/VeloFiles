@@ -28,6 +28,7 @@ import {
   Text,
 } from "../ui";
 import { FolderShortcutIcon } from "./FileEntryIcon";
+import { isMiddleAuxClick } from "./explorerMouseInteractions";
 
 function favoriteTone(id: string): IconTone {
   switch (id) {
@@ -77,25 +78,33 @@ export function HomeView(props: { pane: PaneId }) {
             {(item) => {
               const itemLabel = () => localizedQuickAccessLabel(item().id, item().label);
               return (
-                <BaseButton
-                  accessibilityLabel={t("home.openItem", { label: itemLabel() })}
-                  onPress={() => {
-                    setActivePane(props.pane);
-                    navigate(resolveShortcutNavigationPath(item()), props.pane);
+                <View
+                  onAuxClick={(e) => {
+                    if (isMiddleAuxClick(e)) {
+                      openNewTab(resolveShortcutNavigationPath(item()));
+                    }
                   }}
-                  class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                 >
-                  <FolderShortcutIcon
-                    path={item().path}
-                    size={24}
-                    systemSize={32}
-                    fallbackIcon={quickAccessIcon(item().id ?? "folder")}
-                    fallbackTone={favoriteTone(item().id ?? "folder")}
-                  />
-                  <Text class="truncate text-[13px] font-medium text-foreground">
-                    {itemLabel()}
-                  </Text>
-                </BaseButton>
+                  <BaseButton
+                    accessibilityLabel={t("home.openItem", { label: itemLabel() })}
+                    onPress={() => {
+                      setActivePane(props.pane);
+                      navigate(resolveShortcutNavigationPath(item()), props.pane);
+                    }}
+                    class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                  >
+                    <FolderShortcutIcon
+                      path={item().path}
+                      size={24}
+                      systemSize={32}
+                      fallbackIcon={quickAccessIcon(item().id ?? "folder")}
+                      fallbackTone={favoriteTone(item().id ?? "folder")}
+                    />
+                    <Text class="truncate text-[13px] font-medium text-foreground">
+                      {itemLabel()}
+                    </Text>
+                  </BaseButton>
+                </View>
               );
             }}
           </Each>
@@ -106,25 +115,33 @@ export function HomeView(props: { pane: PaneId }) {
               return (
                 <ContextMenu
                   trigger={
-                    <BaseButton
-                      accessibilityLabel={t("home.openFavorite", { label: favLabel() })}
-                      onPress={() => {
-                        setActivePane(props.pane);
-                        navigate(resolveShortcutNavigationPath(fav()), props.pane);
+                    <View
+                      onAuxClick={(e) => {
+                        if (isMiddleAuxClick(e)) {
+                          openNewTab(resolveShortcutNavigationPath(fav()));
+                        }
                       }}
-                      class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                     >
-                      <FolderShortcutIcon
-                        path={fav().path}
-                        size={24}
-                        systemSize={32}
-                        fallbackIcon={quickAccessIcon(fav().id ?? "folder")}
-                        fallbackTone={favoriteTone(fav().id ?? "folder")}
-                      />
-                      <Text class="truncate text-[13px] font-medium text-foreground">
-                        {favLabel()}
-                      </Text>
-                    </BaseButton>
+                      <BaseButton
+                        accessibilityLabel={t("home.openFavorite", { label: favLabel() })}
+                        onPress={() => {
+                          setActivePane(props.pane);
+                          navigate(resolveShortcutNavigationPath(fav()), props.pane);
+                        }}
+                        class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                      >
+                        <FolderShortcutIcon
+                          path={fav().path}
+                          size={24}
+                          systemSize={32}
+                          fallbackIcon={quickAccessIcon(fav().id ?? "folder")}
+                          fallbackTone={favoriteTone(fav().id ?? "folder")}
+                        />
+                        <Text class="truncate text-[13px] font-medium text-foreground">
+                          {favLabel()}
+                        </Text>
+                      </BaseButton>
+                    </View>
                   }
                 >
                   <MenuItem
@@ -170,33 +187,41 @@ export function HomeView(props: { pane: PaneId }) {
               return (
                 <ContextMenu
                   trigger={
-                    <BaseButton
-                      accessibilityLabel={t("home.openItem", { label: driveLabel() })}
-                      onPress={() => {
-                        setActivePane(props.pane);
-                        navigate(drive().path, props.pane);
+                    <View
+                      onAuxClick={(e) => {
+                        if (isMiddleAuxClick(e)) {
+                          openNewTab(drive().path);
+                        }
                       }}
-                      class={`w-64 flex-row items-center gap-3 rounded-lg border border-border bg-background/70 px-3.5 py-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                     >
-                      <Icon name="hard-drive" size={22} tone="primary" />
-                      <View class="flex-1 min-w-0 gap-1.5">
-                        <Text class="truncate text-[13px] font-medium text-foreground">
-                          {driveLabel()}
-                        </Text>
-                        <If when={drive().totalBytes > 0}>
-                          <ProgressBar
-                            value={usedRatio()}
-                            tone={isLowSpace() ? "destructive" : "primary"}
-                          />
-                          <Text class="text-xs text-muted-foreground tabular-nums">
-                            {t("home.freeOf", {
-                              free: formatBytes(drive().freeBytes),
-                              total: formatBytes(drive().totalBytes),
-                            })}
+                      <BaseButton
+                        accessibilityLabel={t("home.openItem", { label: driveLabel() })}
+                        onPress={() => {
+                          setActivePane(props.pane);
+                          navigate(drive().path, props.pane);
+                        }}
+                        class={`w-64 flex-row items-center gap-3 rounded-lg border border-border bg-background/70 px-3.5 py-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                      >
+                        <Icon name="hard-drive" size={22} tone="primary" />
+                        <View class="flex-1 min-w-0 gap-1.5">
+                          <Text class="truncate text-[13px] font-medium text-foreground">
+                            {driveLabel()}
                           </Text>
-                        </If>
-                      </View>
-                    </BaseButton>
+                          <If when={drive().totalBytes > 0}>
+                            <ProgressBar
+                              value={usedRatio()}
+                              tone={isLowSpace() ? "destructive" : "primary"}
+                            />
+                            <Text class="text-xs text-muted-foreground tabular-nums">
+                              {t("home.freeOf", {
+                                free: formatBytes(drive().freeBytes),
+                                total: formatBytes(drive().totalBytes),
+                              })}
+                            </Text>
+                          </If>
+                        </View>
+                      </BaseButton>
+                    </View>
                   }
                 >
                   <MenuItem
@@ -239,24 +264,32 @@ export function HomeView(props: { pane: PaneId }) {
           <View class="gap-1">
             <Each of={recentPaths()} key={(p) => p}>
               {(path) => (
-                <BaseButton
-                  accessibilityLabel={t("home.openRecentFolder", {
-                    label: folderTitleFromPath(path()),
-                  })}
-                  onPress={() => {
-                    setActivePane(props.pane);
-                    navigate(path(), props.pane);
+                <View
+                  onAuxClick={(e) => {
+                    if (isMiddleAuxClick(e)) {
+                      openNewTab(path());
+                    }
                   }}
-                  class={`h-8 flex-row items-center gap-2.5 rounded-(--radius) px-2.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                 >
-                  <Icon name="folder" size={15} tone="folder" />
-                  <Text class="text-[13px] font-medium text-foreground">
-                    {folderTitleFromPath(path())}
-                  </Text>
-                  <Text class="flex-1 truncate text-xs text-muted-foreground">
-                    {path()}
-                  </Text>
-                </BaseButton>
+                  <BaseButton
+                    accessibilityLabel={t("home.openRecentFolder", {
+                      label: folderTitleFromPath(path()),
+                    })}
+                    onPress={() => {
+                      setActivePane(props.pane);
+                      navigate(path(), props.pane);
+                    }}
+                    class={`h-8 flex-row items-center gap-2.5 rounded-(--radius) px-2.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Icon name="folder" size={15} tone="folder" />
+                    <Text class="text-[13px] font-medium text-foreground">
+                      {folderTitleFromPath(path())}
+                    </Text>
+                    <Text class="flex-1 truncate text-xs text-muted-foreground">
+                      {path()}
+                    </Text>
+                  </BaseButton>
+                </View>
               )}
             </Each>
           </View>

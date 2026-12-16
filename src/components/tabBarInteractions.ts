@@ -54,9 +54,9 @@ export function createTabDoubleClickDetector(
   };
 }
 
-/** Returns true when a middle-button release on an unpinned tab should close it. */
+/** Returns true when a middle-button click on an unpinned tab should close it. */
 export function shouldMiddleClickCloseTab(
-  button: MouseButton | null,
+  button: MouseButton | "other" | null,
   pinned: boolean,
 ): boolean {
   return button === "middle" && !pinned;

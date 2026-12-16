@@ -18,6 +18,7 @@ import {
 } from "../../store";
 import { ContextMenu, MenuItem, MenuSeparator, MOTION_CLASSES, Text } from "../../ui";
 import { FolderShortcutIcon } from "../FileEntryIcon";
+import { isMiddleAuxClick } from "../explorerMouseInteractions";
 import {
   normalizeSidebarPath,
   quickTone,
@@ -106,6 +107,11 @@ export function SidebarQuickGrid(props: {
                         onFileDrop={(e) => {
                           extDropFolder.set(null);
                           importDroppedFiles(e.uris, cell().item.path);
+                        }}
+                        onAuxClick={(e) => {
+                          if (isMiddleAuxClick(e)) {
+                            openNewTab(resolveShortcutNavigationPath(cell().item));
+                          }
                         }}
                         class={`flex-1 min-w-0 rounded-(--radius) ${
                           dragging() ? "opacity-40" : ""

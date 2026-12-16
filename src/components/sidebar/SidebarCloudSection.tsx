@@ -27,6 +27,7 @@ import {
   TruncatedText,
 } from "../../ui";
 import { cloudTone, normalizeSidebarPath, SectionHeader } from "./sidebarShared";
+import { isMiddleAuxClick } from "../explorerMouseInteractions";
 
 export function SidebarCloudSection() {
   const cloudOpen = signal(true);
@@ -53,44 +54,50 @@ export function SidebarCloudSection() {
                 return (
                   <ContextMenu
                     trigger={
-                      <BaseButton
-                        ref={(r) =>
-                          registerDropTarget({
-                            id: dropId,
-                            kind: "sidebar",
-                            priority: 20,
-                            ref: r,
-                            getDestPath: () => item().path,
-                            getLabel: () => item().label,
-                          })
-                        }
-                        selected={active()}
-                        accessibilityLabel={item().label}
-                        testID={`sidebar-cloud-${item().provider}`}
-                        onPress={() => navigate(item().path)}
-                        class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                          dropHovered()
-                            ? "bg-primary/20 outline-1 outline-primary"
-                            : active()
-                              ? "bg-accent"
-                              : "hover:bg-sidebar-accent active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                      <View
+                        onAuxClick={(e) => {
+                          if (isMiddleAuxClick(e)) openNewTab(item().path);
+                        }}
                       >
-                        <Icon
-                          name="cloud"
-                          size={14}
-                          tone={active() ? "primary" : cloudTone(item().provider)}
-                        />
-                        <TruncatedText
-                          text={item().label}
-                          class={`flex-1 truncate text-[13px] ${
-                            active()
-                              ? "font-semibold text-foreground"
-                              : "text-sidebar-foreground"
-                          }`}
-                        />
-                        <TooltipBubble label={item().path} />
-                      </BaseButton>
+                        <BaseButton
+                          ref={(r) =>
+                            registerDropTarget({
+                              id: dropId,
+                              kind: "sidebar",
+                              priority: 20,
+                              ref: r,
+                              getDestPath: () => item().path,
+                              getLabel: () => item().label,
+                            })
+                          }
+                          selected={active()}
+                          accessibilityLabel={item().label}
+                          testID={`sidebar-cloud-${item().provider}`}
+                          onPress={() => navigate(item().path)}
+                          class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
+                            dropHovered()
+                              ? "bg-primary/20 outline-1 outline-primary"
+                              : active()
+                                ? "bg-accent"
+                                : "hover:bg-sidebar-accent active:bg-accent"
+                          } ${MOTION_CLASSES.hoverWash}`}
+                        >
+                          <Icon
+                            name="cloud"
+                            size={14}
+                            tone={active() ? "primary" : cloudTone(item().provider)}
+                          />
+                          <TruncatedText
+                            text={item().label}
+                            class={`flex-1 truncate text-[13px] ${
+                              active()
+                                ? "font-semibold text-foreground"
+                                : "text-sidebar-foreground"
+                            }`}
+                          />
+                          <TooltipBubble label={item().path} />
+                        </BaseButton>
+                      </View>
                     }
                   >
                     <MenuItem

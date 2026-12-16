@@ -32,6 +32,7 @@ import {
   allocateDropSlotId,
   type ExternalDrop,
   FileEntryTooltip,
+  handleItemAuxClick,
   handleItemPress,
   TagDots,
 } from "./fileListInteractions";
@@ -135,6 +136,9 @@ function CompactListItem(props: CompactListItemProps) {
             }}
             onPress={(e) => {
               if (!renaming()) handleItemPress(pane(), entry(), e);
+            }}
+            onAuxClick={(e) => {
+              if (!renaming()) handleItemAuxClick(entry(), e);
             }}
             onMoveShouldSetResponder={(_e, g) =>
               !renaming() && props.canDragEntries() && Math.hypot(g.dx, g.dy) > 6

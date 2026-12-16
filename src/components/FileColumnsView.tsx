@@ -1,4 +1,4 @@
-import type { ExternalDrop } from "./file-list/fileListInteractions";
+import { handleItemAuxClick, type ExternalDrop } from "./file-list/fileListInteractions";
 import type { ListRef, ScrollRef } from "nsh";
 import { cleanup, computed, effect, List, resource, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -114,39 +114,41 @@ function AncestorColumn(props: {
             contentClass={compactView() ? "p-1 gap-0" : "p-1.5 gap-0.5"}
           >
             {(entry) => (
-              <BaseButton
-                selected={isHighlighted(entry().path)}
-                onFileDragEnter={() => props.externalDrop.enter(entry())}
-                onFileDragLeave={props.externalDrop.leave}
-                onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
-                accessibilityLabel={entry().name}
-                onPress={() => {
-                  const item = entry();
-                  if (item.isDir) {
-                    navigate(item.path, props.pane);
-                  } else {
-                    navigate(props.dirPath, props.pane);
-                    selectOnly(item.path, props.pane);
-                  }
-                }}
-                class={`${
-                  compactView() ? "h-6" : "h-7"
-                } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-              >
-                <FileEntryIcon entry={entry()} size={16} />
-                <TruncatedText
-                  text={displayEntryName(entry(), showFileExtensions())}
-                  tooltipText={entry().name}
-                  class={`min-w-0 flex-1 overflow-hidden truncate text-xs ${
-                    isHighlighted(entry().path)
-                      ? "font-medium text-foreground"
-                      : "text-foreground"
-                  }`}
-                />
-                <If when={entry().isDir}>
-                  <Icon name="chevron-right" size={12} tone="muted" />
-                </If>
-              </BaseButton>
+              <View onAuxClick={(e) => handleItemAuxClick(entry(), e)}>
+                <BaseButton
+                  selected={isHighlighted(entry().path)}
+                  onFileDragEnter={() => props.externalDrop.enter(entry())}
+                  onFileDragLeave={props.externalDrop.leave}
+                  onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
+                  accessibilityLabel={entry().name}
+                  onPress={() => {
+                    const item = entry();
+                    if (item.isDir) {
+                      navigate(item.path, props.pane);
+                    } else {
+                      navigate(props.dirPath, props.pane);
+                      selectOnly(item.path, props.pane);
+                    }
+                  }}
+                  class={`${
+                    compactView() ? "h-6" : "h-7"
+                  } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                >
+                  <FileEntryIcon entry={entry()} size={16} />
+                  <TruncatedText
+                    text={displayEntryName(entry(), showFileExtensions())}
+                    tooltipText={entry().name}
+                    class={`min-w-0 flex-1 overflow-hidden truncate text-xs ${
+                      isHighlighted(entry().path)
+                        ? "font-medium text-foreground"
+                        : "text-foreground"
+                    }`}
+                  />
+                  <If when={entry().isDir}>
+                    <Icon name="chevron-right" size={12} tone="muted" />
+                  </If>
+                </BaseButton>
+              </View>
             )}
           </List>
         }
@@ -259,38 +261,44 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
           {(entry) => {
             const renaming = () => isInlineRenaming(props.pane, entry().path);
             return (
-              <BaseButton
-                selected={isSelected(entry().path)}
-                onFileDragEnter={() => props.externalDrop.enter(entry())}
-                onFileDragLeave={props.externalDrop.leave}
-                onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
-                accessibilityLabel={entry().name}
-                onPress={() => {
-                  if (!renaming()) handlePress(entry());
+              <View
+                onAuxClick={(e) => {
+                  if (!renaming()) handleItemAuxClick(entry(), e);
                 }}
-                class={`${
-                  compactView() ? "h-6" : "h-7"
-                } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${
-                  isCut(entry().path) ? "opacity-50" : ""
-                } ${MOTION_CLASSES.hoverWash}`}
               >
-                <FileEntryIcon entry={entry()} size={16} />
-                <If
-                  when={renaming()}
-                  else={
-                    <TruncatedText
-                      text={displayEntryName(entry(), showFileExtensions())}
-                      tooltipText={entry().name}
-                      class="min-w-0 flex-1 overflow-hidden truncate text-xs text-foreground"
-                    />
-                  }
+                <BaseButton
+                  selected={isSelected(entry().path)}
+                  onFileDragEnter={() => props.externalDrop.enter(entry())}
+                  onFileDragLeave={props.externalDrop.leave}
+                  onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
+                  accessibilityLabel={entry().name}
+                  onPress={() => {
+                    if (!renaming()) handlePress(entry());
+                  }}
+                  class={`${
+                    compactView() ? "h-6" : "h-7"
+                  } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${
+                    isCut(entry().path) ? "opacity-50" : ""
+                  } ${MOTION_CLASSES.hoverWash}`}
                 >
-                  <InlineRenameInput entry={entry()} variant="columns" />
-                </If>
-                <If when={entry().isDir}>
-                  <Icon name="chevron-right" size={12} tone="muted" />
-                </If>
-              </BaseButton>
+                  <FileEntryIcon entry={entry()} size={16} />
+                  <If
+                    when={renaming()}
+                    else={
+                      <TruncatedText
+                        text={displayEntryName(entry(), showFileExtensions())}
+                        tooltipText={entry().name}
+                        class="min-w-0 flex-1 overflow-hidden truncate text-xs text-foreground"
+                      />
+                    }
+                  >
+                    <InlineRenameInput entry={entry()} variant="columns" />
+                  </If>
+                  <If when={entry().isDir}>
+                    <Icon name="chevron-right" size={12} tone="muted" />
+                  </If>
+                </BaseButton>
+              </View>
             );
           }}
         </List>

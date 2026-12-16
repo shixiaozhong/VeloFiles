@@ -1,16 +1,19 @@
 // Shared row interaction helpers, tag dot badges, hover infotips, and thumbnail failure cache.
-import type { PressEvent } from "nsh";
+import type { AuxClickEvent, PressEvent } from "nsh";
 import { signal, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
 import {
+  archiveViewPath,
   fileTagsEnabled,
   importDroppedFiles,
   isArchiveView,
+  isBrowsableArchivePath,
   isNonDirectoryPath,
   openEntry,
+  openNewTab,
   requestPaneFocus,
   selectOnly,
   selectRange,
@@ -19,6 +22,7 @@ import {
   toggleSelect,
   type PaneId,
 } from "../../store";
+import { isMiddleAuxClick } from "../explorerMouseInteractions";
 import { Text } from "../../ui";
 import {
   fileInfoTipCacheKey,
@@ -175,5 +179,15 @@ export function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) 
     lastPress = { pane, path: entry.path, at: now };
     selectOnly(entry.path, pane);
     requestPaneFocus();
+  }
+}
+
+/** Middle-clicking a folder or browsable archive opens it directly in a new tab. */
+export function handleItemAuxClick(entry: FileEntry, e: AuxClickEvent) {
+  if (!isMiddleAuxClick(e)) return;
+  if (entry.isDir) {
+    openNewTab(entry.path);
+  } else if (!isArchiveView(entry.path) && isBrowsableArchivePath(entry.path)) {
+    openNewTab(archiveViewPath(entry.path));
   }
 }

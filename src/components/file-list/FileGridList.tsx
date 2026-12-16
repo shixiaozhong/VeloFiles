@@ -41,6 +41,7 @@ import {
   type ExternalDrop,
   failedThumbnails,
   FileEntryTooltip,
+  handleItemAuxClick,
   handleItemPress,
   markThumbnailFailed,
   TagDots,
@@ -384,6 +385,9 @@ export function FileGridList(props: {
                                 }}
                                 onPress={(e) => {
                                   if (!renaming()) handleItemPress(pane(), entry(), e);
+                                }}
+                                onAuxClick={(e) => {
+                                  if (!renaming()) handleItemAuxClick(entry(), e);
                                 }}
                                 onMoveShouldSetResponder={(_e, g) =>
                                   !renaming() &&

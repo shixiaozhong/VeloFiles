@@ -1,4 +1,4 @@
-import type { InputRef, MouseEvent } from "nsh";
+import type { AuxClickEvent, InputRef } from "nsh";
 import { cleanup, effect, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Window } from "nsh/desktop";
@@ -133,7 +133,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   const hasBackdrop = () => windowBackdrop() !== "none";
   cleanup(() => registerWorkspaceDropRef(null));
 
-  const handleWindowMouseUp = (e: MouseEvent) => {
+  const handleWindowAuxClick = (e: AuxClickEvent) => {
     const allowed =
       shortcutRecording() === null &&
       activeDialog() === null &&
@@ -159,7 +159,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         notePrimaryPointerPress();
       }}
       onContextMenu={() => dismissOpenContextMenus()}
-      onMouseUp={handleWindowMouseUp}
+      onAuxClick={handleWindowAuxClick}
       class={hasBackdrop() ? "relative flex-1 bg-background/65" : "relative flex-1 bg-background"}
     >
       <If when={canNavigateFileList()}>

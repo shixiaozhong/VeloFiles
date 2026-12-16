@@ -1490,3 +1490,49 @@ test("right-clicking another target while a context menu is open immediately reo
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("middle-click opens folders, breadcrumbs, and sidebar items in new tabs, closes tabs, and mouse side buttons navigate history", async () => {
+  const root = FileSystem.createDir(
+    FileSystem.currentDir() + "\\.nsh",
+    "auxclick-test-" + Date.now(),
+  );
+  try {
+    const subA = FileSystem.createDir(root, "alpha-dir");
+    const subB = FileSystem.createDir(subA, "beta-dir");
+    FileSystem.createFile(subB, "hello.txt");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:alpha-dir");
+
+    // 1. Middle-clicking a folder in Details view opens it in a new tab
+    expect(app.shows("id:top-tab-bar >> label:alpha-dir")).toBe(false);
+    await app.press("label:alpha-dir", { button: "middle" });
+    await app.waitFor("id:top-tab-bar >> label:alpha-dir");
+    await app.waitFor("label:beta-dir");
+
+    // 2. Navigate deeper into beta-dir, then use mouse side buttons (back / forward)
+    await enterFolder(app, subB);
+    await app.waitFor("label:hello.txt");
+    await app.press("label:hello.txt", { button: "back" });
+    await app.waitFor("label:beta-dir");
+    await app.press("label:beta-dir", { button: "forward" });
+    await app.waitFor("label:hello.txt");
+
+    // 3. Middle-clicking an ancestor breadcrumb opens that ancestor in a new tab
+    await app.press("label:Navigate to alpha-dir", { button: "middle" });
+    await app.waitFor("id:top-tab-bar >> label:alpha-dir");
+    await app.waitFor("label:beta-dir");
+
+    // 4. Middle-clicking Recycle Bin in the sidebar opens Recycle Bin in a new tab
+    await app.press("label:Recycle Bin", { button: "middle" });
+    await app.waitFor("id:top-tab-bar >> label:Recycle Bin");
+
+    // 5. Middle-clicking the Recycle Bin tab closes it via onAuxClick
+    await app.press("id:top-tab-bar >> label:Recycle Bin", { button: "middle" });
+    await app.waitFor("id:top-tab-bar >> label:Recycle Bin", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

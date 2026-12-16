@@ -3,6 +3,7 @@ import { cleanup, computed, effect, keymap, linkedSignal, Overlay, signal, View 
 import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
+import { isMiddleAuxClick } from "./explorerMouseInteractions";
 import {
   archiveViewPath,
   canGoBack,
@@ -28,6 +29,7 @@ import {
   isVirtualView,
   moveSelection,
   navigate,
+  openNewTab,
   parseArchiveViewPath,
   pathSegments,
   primarySelectedEntry,
@@ -528,23 +530,32 @@ export function AddressBar(props: {
                             <View class="px-0.5 shrink-0">
                               <Icon name="chevron-right" size={12} tone="muted" />
                             </View>
-                            <BaseButton
-                              accessibilityLabel={t("addressBar.navigateTo", {
-                                label: item().segment.label,
-                              })}
-                              onPress={() => navigate(item().segment.path)}
-                              style={{ maxWidth: item().maxTextWidth + 18 }}
-                              class={`h-6 min-w-0 flex-row items-center overflow-hidden rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                            <View
+                              onAuxClick={(e) => {
+                                if (isMiddleAuxClick(e)) {
+                                  openNewTab(item().segment.path);
+                                }
+                              }}
+                              class="min-w-0"
                             >
-                              <TruncatedText
-                                text={item().segment.label}
-                                knownWidth={item().maxTextWidth}
-                                style={{ maxWidth: item().maxTextWidth }}
-                                class={`min-w-0 truncate text-xs font-medium ${
-                                  item().isCurrent ? "text-foreground" : "text-foreground"
-                                }`}
-                              />
-                            </BaseButton>
+                              <BaseButton
+                                accessibilityLabel={t("addressBar.navigateTo", {
+                                  label: item().segment.label,
+                                })}
+                                onPress={() => navigate(item().segment.path)}
+                                style={{ maxWidth: item().maxTextWidth + 18 }}
+                                class={`h-6 min-w-0 flex-row items-center overflow-hidden rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                              >
+                                <TruncatedText
+                                  text={item().segment.label}
+                                  knownWidth={item().maxTextWidth}
+                                  style={{ maxWidth: item().maxTextWidth }}
+                                  class={`min-w-0 truncate text-xs font-medium ${
+                                    item().isCurrent ? "text-foreground" : "text-foreground"
+                                  }`}
+                                />
+                              </BaseButton>
+                            </View>
                           </View>
                         )}
                       </Each>

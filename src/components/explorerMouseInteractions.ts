@@ -1,15 +1,15 @@
 // Pure interaction helpers for mouse side-button navigation (#6) and Ctrl+Wheel view zoom (#4).
-import type { MouseEvent, WheelEvent } from "nsh";
+import type { AuxClickEvent, MouseEvent, WheelEvent } from "nsh";
 import type { GridIconSize, ViewMode } from "../store";
 
 export type MouseNavigationAction = "back" | "forward";
 
 /**
- * Resolves a mouse button release into a browser-style history navigation action.
+ * Resolves a non-primary mouse click/release into a browser-style history navigation action.
  * Ignores modified clicks (e.g. Ctrl/Alt/Shift + side button) and overlay states.
  */
 export function resolveMouseNavigationAction(
-  event: Pick<MouseEvent, "button" | "modifiers">,
+  event: Pick<MouseEvent, "button" | "modifiers"> | Pick<AuxClickEvent, "button" | "modifiers">,
   allowed: boolean = true,
 ): MouseNavigationAction | null {
   if (!allowed) return null;
@@ -20,6 +20,21 @@ export function resolveMouseNavigationAction(
   if (button === "back") return "back";
   if (button === "forward") return "forward";
   return null;
+}
+
+/** Returns true for an unmodified middle-button click (`onAuxClick`). */
+export function isMiddleAuxClick(
+  event: Pick<MouseEvent, "button" | "modifiers"> | Pick<AuxClickEvent, "button" | "modifiers">,
+): boolean {
+  if (event.button !== "middle") return false;
+  const { modifiers } = event;
+  return !(
+    modifiers.control ||
+    modifiers.alt ||
+    modifiers.shift ||
+    modifiers.platform ||
+    modifiers.altGraph
+  );
 }
 
 export type ViewZoomPreset =

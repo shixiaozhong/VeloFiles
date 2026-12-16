@@ -31,6 +31,7 @@ import {
 import { createSidebarShortcutDragController } from "./sidebar/sidebarShortcutDrag";
 import { SidebarTreeSection } from "./sidebar/SidebarTreeSection";
 import { SidebarWslSection } from "./sidebar/SidebarWslSection";
+import { isMiddleAuxClick } from "./explorerMouseInteractions";
 
 export function Sidebar() {
   const favoritesOpen = signal(true);
@@ -75,27 +76,33 @@ export function Sidebar() {
 
       <Scroll class="flex-1" contentClass="p-2 gap-2.5">
         {/* Arke-style Home pill button */}
-        <BaseButton
-          selected={isHomeView(currentPath())}
-          accessibilityLabel={t("common.home")}
-          onPress={() => navigate(HOME_VIEW_PATH)}
-          class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+        <View
+          onAuxClick={(e) => {
+            if (isMiddleAuxClick(e)) openNewTab(HOME_VIEW_PATH);
+          }}
         >
-          <Icon
-            name="home"
-            size={15}
-            tone={isHomeView(currentPath()) ? "primary" : "folder"}
-          />
-          <Text
-            class={`text-[13px] ${
-              isHomeView(currentPath())
-                ? "font-semibold text-foreground"
-                : "text-sidebar-foreground"
-            }`}
+          <BaseButton
+            selected={isHomeView(currentPath())}
+            accessibilityLabel={t("common.home")}
+            onPress={() => navigate(HOME_VIEW_PATH)}
+            class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
           >
-            {t("common.home")}
-          </Text>
-        </BaseButton>
+            <Icon
+              name="home"
+              size={15}
+              tone={isHomeView(currentPath()) ? "primary" : "folder"}
+            />
+            <Text
+              class={`text-[13px] ${
+                isHomeView(currentPath())
+                  ? "font-semibold text-foreground"
+                  : "text-sidebar-foreground"
+              }`}
+            >
+              {t("common.home")}
+            </Text>
+          </BaseButton>
+        </View>
 
         {/* Draggable Quick Access Icon Grid (3 per row, interoperable with Favorites below) */}
         <SidebarQuickGrid
@@ -126,7 +133,12 @@ export function Sidebar() {
           <SidebarWslSection />
 
           {/* Recycle Bin inside scrollable navigation below system roots */}
-          <View class="pt-1">
+          <View
+            onAuxClick={(e) => {
+              if (isMiddleAuxClick(e)) openNewTab(TRASH_VIEW_PATH);
+            }}
+            class="pt-1"
+          >
             <ContextMenu
               trigger={
                 <BaseButton

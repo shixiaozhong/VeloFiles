@@ -32,6 +32,7 @@ import {
   TruncatedText,
 } from "../../ui";
 import { LOADING_SUFFIX, normalizeSidebarPath } from "./sidebarShared";
+import { isMiddleAuxClick } from "../explorerMouseInteractions";
 
 interface WslTreeRow {
   id: string;
@@ -151,27 +152,34 @@ export function SidebarWslSection() {
                   </View>
                 </BaseButton>
               </View>
-              <BaseButton
-                testID="sidebar-linux-root"
-                selected={rootActive()}
-                accessibilityLabel={t("sidebar.wsl")}
-                onPress={() => navigate(LINUX_VIEW_PATH)}
-                class="flex-1 min-w-0 min-h-7 flex-row items-center gap-1.5 ps-0.5 pe-2 focus-visible:outline-none"
+              <View
+                onAuxClick={(e) => {
+                  if (isMiddleAuxClick(e)) openNewTab(LINUX_VIEW_PATH);
+                }}
+                class="flex-1 min-w-0"
               >
-                <Icon
-                  name="linux"
-                  size={14}
-                  tone={rootActive() ? "primary" : "default"}
-                />
-                <TruncatedText
-                  text={t("sidebar.wsl")}
-                  class={`flex-1 truncate text-[13px] ${
-                    rootActive()
-                      ? "font-semibold text-foreground"
-                      : "text-sidebar-foreground"
-                  }`}
-                />
-              </BaseButton>
+                <BaseButton
+                  testID="sidebar-linux-root"
+                  selected={rootActive()}
+                  accessibilityLabel={t("sidebar.wsl")}
+                  onPress={() => navigate(LINUX_VIEW_PATH)}
+                  class="flex-1 min-w-0 min-h-7 flex-row items-center gap-1.5 ps-0.5 pe-2 focus-visible:outline-none"
+                >
+                  <Icon
+                    name="linux"
+                    size={14}
+                    tone={rootActive() ? "primary" : "default"}
+                  />
+                  <TruncatedText
+                    text={t("sidebar.wsl")}
+                    class={`flex-1 truncate text-[13px] ${
+                      rootActive()
+                        ? "font-semibold text-foreground"
+                        : "text-sidebar-foreground"
+                    }`}
+                  />
+                </BaseButton>
+              </View>
             </View>
           }
         >
@@ -287,39 +295,46 @@ export function SidebarWslSection() {
                               </BaseButton>
                             </If>
                           </View>
-                          <BaseButton
-                            testID={row().distro ? `sidebar-wsl-${row().distro!.name}` : undefined}
-                            selected={active()}
-                            accessibilityLabel={row().label}
-                            tooltip={
-                              distroTooltip() ? (
-                                <TooltipBubble label={distroTooltip()!} />
-                              ) : undefined
-                            }
-                            onPress={() => navigate(row().id)}
-                            class="flex-1 min-w-0 min-h-7 flex-row items-center gap-1.5 ps-0.5 pe-2 focus-visible:outline-none"
+                          <View
+                            onAuxClick={(e) => {
+                              if (isMiddleAuxClick(e)) openNewTab(row().id);
+                            }}
+                            class="flex-1 min-w-0"
                           >
-                            <Icon
-                              name={row().distro ? "terminal" : "folder"}
-                              size={14}
-                              tone={
-                                active()
-                                  ? "primary"
-                                  : row().distro
-                                    ? "code"
-                                    : "folder"
+                            <BaseButton
+                              testID={row().distro ? `sidebar-wsl-${row().distro!.name}` : undefined}
+                              selected={active()}
+                              accessibilityLabel={row().label}
+                              tooltip={
+                                distroTooltip() ? (
+                                  <TooltipBubble label={distroTooltip()!} />
+                                ) : undefined
                               }
-                            />
-                            <TruncatedText
-                              text={row().label}
-                              disabled={Boolean(distroTooltip())}
-                              class={`flex-1 truncate text-[13px] ${
-                                active()
-                                  ? "font-semibold text-foreground"
-                                  : "text-sidebar-foreground"
-                              }`}
-                            />
-                          </BaseButton>
+                              onPress={() => navigate(row().id)}
+                              class="flex-1 min-w-0 min-h-7 flex-row items-center gap-1.5 ps-0.5 pe-2 focus-visible:outline-none"
+                            >
+                              <Icon
+                                name={row().distro ? "terminal" : "folder"}
+                                size={14}
+                                tone={
+                                  active()
+                                    ? "primary"
+                                    : row().distro
+                                      ? "code"
+                                      : "folder"
+                                }
+                              />
+                              <TruncatedText
+                                text={row().label}
+                                disabled={Boolean(distroTooltip())}
+                                class={`flex-1 truncate text-[13px] ${
+                                  active()
+                                    ? "font-semibold text-foreground"
+                                    : "text-sidebar-foreground"
+                                }`}
+                              />
+                            </BaseButton>
+                          </View>
                         </View>
                       }
                     >

@@ -415,7 +415,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                               getLabel: () => title(),
                             });
                           }}
-                          onMouseUp={(e) => {
+                          onAuxClick={(e) => {
                             if (shouldMiddleClickCloseTab(e.button, Boolean(tab().pinned))) {
                               handleCloseTab(tab().id);
                             }

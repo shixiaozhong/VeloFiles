@@ -40,6 +40,7 @@ import {
   TruncatedText,
 } from "../../ui";
 import { FolderShortcutIcon } from "../FileEntryIcon";
+import { isMiddleAuxClick } from "../explorerMouseInteractions";
 import {
   normalizeSidebarPath,
   quickTone,
@@ -378,6 +379,11 @@ export function SidebarFavoritesSection(props: {
                             extDropFolder.set(null);
                             importDroppedFiles(e.uris, entry().item.path);
                           }}
+                          onAuxClick={(e) => {
+                            if (isMiddleAuxClick(e)) {
+                              openNewTab(resolveShortcutNavigationPath(entry().item));
+                            }
+                          }}
                           class={`rounded-(--radius) ${
                             dragging() ? "opacity-40" : ""
                           } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
@@ -510,6 +516,9 @@ export function SidebarFavoritesSection(props: {
                       onFileDrop={(e) => {
                         extDropTag.set(null);
                         tagDroppedUrisWithColor(e.uris, tag().id);
+                      }}
+                      onAuxClick={(e) => {
+                        if (isMiddleAuxClick(e)) openNewTab(viewPath());
                       }}
                       class={`rounded-(--radius) ${
                         tagHovered() ? "border border-primary bg-primary/15" : ""

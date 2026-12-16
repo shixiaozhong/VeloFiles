@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import type { Modifiers } from "nsh";
 import {
   createViewZoomWheelStepper,
+  isMiddleAuxClick,
   resolveMouseNavigationAction,
   stepViewZoomPreset,
   type ViewZoomPreset,
@@ -29,7 +30,20 @@ test("resolveMouseNavigationAction maps unmodified back/forward side buttons", (
   expect(resolveMouseNavigationAction({ button: "left", modifiers: NO_MODS })).toBeNull();
   expect(resolveMouseNavigationAction({ button: "right", modifiers: NO_MODS })).toBeNull();
   expect(resolveMouseNavigationAction({ button: "middle", modifiers: NO_MODS })).toBeNull();
+  expect(resolveMouseNavigationAction({ button: "other", modifiers: NO_MODS })).toBeNull();
   expect(resolveMouseNavigationAction({ button: null, modifiers: NO_MODS })).toBeNull();
+});
+
+test("isMiddleAuxClick matches unmodified middle button only", () => {
+  expect(isMiddleAuxClick({ button: "middle", modifiers: NO_MODS })).toBe(true);
+  expect(isMiddleAuxClick({ button: "middle", modifiers: CTRL_ONLY })).toBe(false);
+  expect(
+    isMiddleAuxClick({ button: "middle", modifiers: { ...NO_MODS, shift: true } }),
+  ).toBe(false);
+  expect(isMiddleAuxClick({ button: "right", modifiers: NO_MODS })).toBe(false);
+  expect(isMiddleAuxClick({ button: "back", modifiers: NO_MODS })).toBe(false);
+  expect(isMiddleAuxClick({ button: "other", modifiers: NO_MODS })).toBe(false);
+  expect(isMiddleAuxClick({ button: null, modifiers: NO_MODS })).toBe(false);
 });
 
 test("resolveMouseNavigationAction ignores modified clicks and blocked overlay states", () => {

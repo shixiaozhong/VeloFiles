@@ -38,6 +38,7 @@ import {
   SidebarTreeKeymap,
   type VisibleTreeRow,
 } from "./sidebarShared";
+import { isMiddleAuxClick } from "../explorerMouseInteractions";
 
 export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
   const drivesOpen = signal(true);
@@ -253,49 +254,56 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                             <View onPress={selectRow} class="flex-1" />
                           </If>
                         </View>
-                        <BaseButton
-                          selected={active()}
-                          accessibilityLabel={row().label}
-                          tooltip={
-                            drive() && (drive()?.totalBytes ?? 0) > 0 ? (
-                              <TooltipBubble
-                                label={t("home.freeOf", {
-                                  free: formatBytes(drive()!.freeBytes),
-                                  total: formatBytes(drive()!.totalBytes),
-                                })}
-                              />
-                            ) : undefined
-                          }
-                          onPress={selectRow}
-                          class="flex-1 min-w-0 min-h-7 justify-center gap-1 ps-0.5 pe-1.5 py-1 focus-visible:outline-none"
+                        <View
+                          onAuxClick={(e) => {
+                            if (isMiddleAuxClick(e)) openNewTab(row().id);
+                          }}
+                          class="flex-1 min-w-0"
                         >
-                          <View class="flex-row items-center gap-1.5">
-                            <Icon
-                              name={drive() ? "hard-drive" : "folder"}
-                              size={14}
-                              tone={drive() ? "primary" : "folder"}
-                            />
-                            <TruncatedText
-                              text={row().label}
-                              disabled={Boolean(drive() && (drive()?.totalBytes ?? 0) > 0)}
-                              class="flex-1 truncate text-[13px] text-sidebar-foreground"
-                            />
-                            <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
-                              <Text class="text-xs text-muted-foreground tabular-nums">
-                                {formatBytes(drive()!.freeBytes)}
-                              </Text>
-                            </If>
-                          </View>
-                          <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
-                            <View class="pe-0.5">
-                              <ProgressBar
-                                value={usedRatio()}
-                                tone={usedRatio() >= 0.9 ? "destructive" : "primary"}
-                                class="h-1"
+                          <BaseButton
+                            selected={active()}
+                            accessibilityLabel={row().label}
+                            tooltip={
+                              drive() && (drive()?.totalBytes ?? 0) > 0 ? (
+                                <TooltipBubble
+                                  label={t("home.freeOf", {
+                                    free: formatBytes(drive()!.freeBytes),
+                                    total: formatBytes(drive()!.totalBytes),
+                                  })}
+                                />
+                              ) : undefined
+                            }
+                            onPress={selectRow}
+                            class="flex-1 min-w-0 min-h-7 justify-center gap-1 ps-0.5 pe-1.5 py-1 focus-visible:outline-none"
+                          >
+                            <View class="flex-row items-center gap-1.5">
+                              <Icon
+                                name={drive() ? "hard-drive" : "folder"}
+                                size={14}
+                                tone={drive() ? "primary" : "folder"}
                               />
+                              <TruncatedText
+                                text={row().label}
+                                disabled={Boolean(drive() && (drive()?.totalBytes ?? 0) > 0)}
+                                class="flex-1 truncate text-[13px] text-sidebar-foreground"
+                              />
+                              <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
+                                <Text class="text-xs text-muted-foreground tabular-nums">
+                                  {formatBytes(drive()!.freeBytes)}
+                                </Text>
+                              </If>
                             </View>
-                          </If>
-                        </BaseButton>
+                            <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
+                              <View class="pe-0.5">
+                                <ProgressBar
+                                  value={usedRatio()}
+                                  tone={usedRatio() >= 0.9 ? "destructive" : "primary"}
+                                  class="h-1"
+                                />
+                              </View>
+                            </If>
+                          </BaseButton>
+                        </View>
                       </View>
                     }
                   >

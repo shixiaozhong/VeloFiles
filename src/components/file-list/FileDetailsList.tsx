@@ -38,6 +38,7 @@ import { ArchiveEntryContextMenuItems, EntryContextMenuItems } from "./FileListC
 import {
   allocateDropSlotId,
   type ExternalDrop,
+  handleItemAuxClick,
   handleItemPress,
   TagDots,
   type DetailsColumnLayout,
@@ -296,6 +297,9 @@ export function FileDetailsList(props: {
                             }}
                             onPress={(e) => {
                               if (!renaming()) handleItemPress(pane(), entry(), e);
+                            }}
+                            onAuxClick={(e) => {
+                              if (!renaming()) handleItemAuxClick(entry(), e);
                             }}
                             onMoveShouldSetResponder={(_e, g) =>
                               !renaming() && props.canDragEntries() && Math.hypot(g.dx, g.dy) > 6
