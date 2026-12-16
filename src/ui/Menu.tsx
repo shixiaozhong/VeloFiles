@@ -40,7 +40,11 @@ export function Menu(props: {
   );
 }
 
-const openContextMenuClosers = new Set<() => void>();
+interface OpenContextMenuEntry {
+  isOpen: () => boolean;
+  close: () => void;
+}
+const openContextMenuEntries = new Set<OpenContextMenuEntry>();
 let sawPrimaryPress = false;
 let primaryPressResetTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -58,10 +62,18 @@ export function notePrimaryPointerPress() {
   }, 50);
 }
 
+/** Returns true when any tracked `ContextMenu` popup is currently open. */
+export function hasOpenContextMenu(): boolean {
+  for (const entry of openContextMenuEntries) {
+    if (entry.isOpen()) return true;
+  }
+  return false;
+}
+
 /** Closes any open `ContextMenu` (e.g. when right-clicking a surface with no context menu). */
 export function dismissOpenContextMenus() {
-  for (const close of Array.from(openContextMenuClosers)) {
-    close();
+  for (const entry of Array.from(openContextMenuEntries)) {
+    entry.close();
   }
 }
 
@@ -83,14 +95,17 @@ export function ContextMenu(props: {
     }
     props.onOpenChange?.(next);
   };
-  const closeIfOpen = () => {
-    if (effectiveOpen()) {
-      setOpen(false);
-    }
+  const entry: OpenContextMenuEntry = {
+    isOpen: effectiveOpen,
+    close: () => {
+      if (effectiveOpen()) {
+        setOpen(false);
+      }
+    },
   };
-  openContextMenuClosers.add(closeIfOpen);
+  openContextMenuEntries.add(entry);
   cleanup(() => {
-    openContextMenuClosers.delete(closeIfOpen);
+    openContextMenuEntries.delete(entry);
   });
 
   return (

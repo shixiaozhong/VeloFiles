@@ -7,6 +7,7 @@ export { Field, Input } from "./Input";
 export {
   ContextMenu,
   dismissOpenContextMenus,
+  hasOpenContextMenu,
   Menu,
   MenuItem,
   MenuPinnableRow,

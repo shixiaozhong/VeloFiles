@@ -1,4 +1,9 @@
-import { handleItemAuxClick, type ExternalDrop } from "./file-list/fileListInteractions";
+import {
+  cancelPendingRename,
+  handleItemAuxClick,
+  scheduleRenameOnSelectedClick,
+  type ExternalDrop,
+} from "./file-list/fileListInteractions";
 import { collectEntriesInRange, prefetchListEntryIcons } from "./file-list/listPrefetch";
 import type { ListRef, ScrollRef } from "nsh";
 import { cleanup, computed, effect, List, resource, Scroll, signal, View } from "nsh";
@@ -129,6 +134,7 @@ function AncestorColumn(props: {
                   onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                   accessibilityLabel={entry().name}
                   onPress={() => {
+                    cancelPendingRename();
                     const item = entry();
                     if (item.isDir) {
                       navigate(item.path, props.pane);
@@ -223,15 +229,18 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
 
   const handlePress = (entry: FileEntry) => {
     if (entry.isDir) {
+      cancelPendingRename();
       navigate(entry.path, props.pane);
       return;
     }
     const now = Date.now();
     if (lastColPress.path === entry.path && now - lastColPress.at < 420) {
+      cancelPendingRename();
       lastColPress = { path: "", at: 0 };
       openEntry(entry, props.pane);
     } else {
       lastColPress = { path: entry.path, at: now };
+      scheduleRenameOnSelectedClick(props.pane, entry);
       selectOnly(entry.path, props.pane);
     }
   };
@@ -262,7 +271,10 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
           keyExtractor={(e) => e.path}
           estimatedItemSize={compactView() ? 26 : 32}
           smoothWheel={smoothScrolling()}
-          onPress={() => clearSelection(props.pane)}
+          onPress={() => {
+            cancelPendingRename();
+            clearSelection(props.pane);
+          }}
           onPrefetch={({ first, last }) => {
             const upcoming = collectEntriesInRange(entriesSource(), first, last, (entry) => entry);
             prefetchListEntryIcons(upcoming, 16);

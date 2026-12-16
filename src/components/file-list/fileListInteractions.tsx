@@ -6,24 +6,38 @@ import type { FileEntry } from "explorer-fs";
 import { formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
 import {
+  activeDialog,
+  activePane,
+  activePaneDrag,
   archiveViewPath,
+  conflictPrompt,
+  currentWindowId,
   fileTagsEnabled,
   importDroppedFiles,
+  inlineRename,
   isArchiveView,
   isBrowsableArchivePath,
   isNonDirectoryPath,
+  isVirtualView,
+  launcherOpen,
   openEntry,
   openNewTab,
+  paneState,
+  pathsEqual,
+  propertiesEntry,
+  quickLookEntry,
   requestPaneFocus,
   selectOnly,
   selectRange,
+  settingsOpen,
+  startInlineRename,
   tagDef,
   tagsForPath,
   toggleSelect,
   type PaneId,
 } from "../../store";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
-import { Text } from "../../ui";
+import { hasOpenContextMenu, Text } from "../../ui";
 import {
   fileInfoTipCacheKey,
   fileInfoTipCacheVersion,
@@ -148,7 +162,60 @@ export function allocateDropSlotId(pane: PaneId, mode: "grid" | "list"): string 
   return `folder:${pane}:${mode}:${nextDropSlot++}`;
 }
 
+// Pending "click an already-selected entry again" rename, delayed past the double-press
+// window so a double-click still opens (Explorer's slow-second-click behavior).
+export const CLICK_TO_RENAME_DELAY_MS = 450;
+let pendingRenameTimer: ReturnType<typeof setTimeout> | null = null;
+
+function hasBlockingRenameOverlay(): boolean {
+  return (
+    activeDialog() !== null ||
+    conflictPrompt() !== null ||
+    quickLookEntry() !== null ||
+    propertiesEntry() !== null ||
+    inlineRename() !== null ||
+    launcherOpen() ||
+    settingsOpen() ||
+    activePaneDrag() !== null ||
+    hasOpenContextMenu()
+  );
+}
+
+/** Cancels a pending click-to-rename; every new press supersedes it. */
+export function cancelPendingRename() {
+  if (pendingRenameTimer !== null) {
+    clearTimeout(pendingRenameTimer);
+    pendingRenameTimer = null;
+  }
+}
+
+/**
+ * Schedules an inline rename when `entry` is pressed while it is already the sole selection
+ * of the active pane: the rename starts after the double-press window, and only while `entry`
+ * is still the sole selection of the same folder in the same active pane and window with no
+ * blocking modal, preview, menu, or drag active.
+ */
+export function scheduleRenameOnSelectedClick(pane: PaneId, entry: FileEntry) {
+  cancelPendingRename();
+  if (activePane() !== pane || hasBlockingRenameOverlay()) return;
+  const before = paneState(pane);
+  if (isArchiveView(before.path) || isVirtualView(before.path) || isArchiveView(entry.path)) return;
+  if (before.selectedPaths.length !== 1 || !pathsEqual(before.selectedPaths[0], entry.path)) return;
+  const windowId = currentWindowId();
+  const pathAtPress = before.path;
+  pendingRenameTimer = setTimeout(() => {
+    pendingRenameTimer = null;
+    if (currentWindowId() !== windowId) return;
+    if (activePane() !== pane || hasBlockingRenameOverlay()) return;
+    const cur = paneState(pane);
+    if (!pathsEqual(cur.path, pathAtPress)) return;
+    if (cur.selectedPaths.length !== 1 || !pathsEqual(cur.selectedPaths[0], entry.path)) return;
+    startInlineRename(entry, pane);
+  }, CLICK_TO_RENAME_DELAY_MS);
+}
+
 export function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) {
+  cancelPendingRename();
   const mods = e?.modifiers;
   const isCtrl = Boolean(mods?.control || mods?.platform);
   const isShift = Boolean(mods?.shift);
@@ -177,6 +244,7 @@ export function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) 
     openEntry(entry, pane);
   } else {
     lastPress = { pane, path: entry.path, at: now };
+    scheduleRenameOnSelectedClick(pane, entry);
     selectOnly(entry.path, pane);
     requestPaneFocus();
   }
@@ -185,6 +253,7 @@ export function handleItemPress(pane: PaneId, entry: FileEntry, e?: PressEvent) 
 /** Middle-clicking a folder or browsable archive opens it directly in a new tab. */
 export function handleItemAuxClick(entry: FileEntry, e: AuxClickEvent) {
   if (!isMiddleAuxClick(e)) return;
+  cancelPendingRename();
   if (entry.isDir) {
     openNewTab(entry.path);
   } else if (!isArchiveView(entry.path) && isBrowsableArchivePath(entry.path)) {

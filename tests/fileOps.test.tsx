@@ -913,3 +913,64 @@ test("supports Ctrl+D as a default shortcut alias for moving selected items to R
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("supports slow-second-click inline rename while preserving double-click, multi-select, and overlay guards", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "click-rename-e2e-" + Date.now());
+  try {
+    FileSystem.createFile(root, "note.txt");
+    FileSystem.createFile(root, "other.txt");
+    const subDir = FileSystem.createDir(root, "sub-folder");
+    FileSystem.createFile(subDir, "inside.txt");
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:note.txt");
+    await app.waitFor("label:other.txt");
+    await app.waitFor("label:sub-folder");
+
+    // 1. First click selects note.txt without triggering inline rename
+    await app.press("label:note.txt");
+    await app.waitFor("1 selected");
+    await sleep(500);
+    expect(app.shows("id:inline-rename-input")).toBe(false);
+
+    // 2. Slow second click on the sole-selected item opens inline rename after the double-click window
+    await app.press("label:note.txt");
+    await app.waitFor("id:inline-rename-input");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:inline-rename-input", { state: "gone" });
+
+    // 3. Opening Quick Look (Space) during the 450ms window prevents inline rename from firing behind/over it
+    await sleep(460);
+    await app.press("label:note.txt");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await sleep(520);
+    expect(app.shows("id:inline-rename-input")).toBe(false);
+    expect(app.shows("id:quick-look-modal")).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    // 4. Multi-select then clicking one item collapses to single selection without renaming immediately
+    await app.keyboard.down("ctrl");
+    await app.press("label:other.txt");
+    await app.keyboard.up("ctrl");
+    await app.waitFor("2 selected");
+    await sleep(460);
+    await app.press("label:note.txt");
+    await app.waitFor("1 selected");
+    await sleep(520);
+    expect(app.shows("id:inline-rename-input")).toBe(false);
+
+    // 5. Fast double-click on a folder opens it rather than entering inline rename
+    await app.press("label:sub-folder");
+    await app.press("label:sub-folder");
+    await app.waitFor("label:inside.txt");
+    expect(app.shows("id:inline-rename-input")).toBe(false);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
