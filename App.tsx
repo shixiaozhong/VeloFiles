@@ -1,4 +1,4 @@
-import type { AuxClickEvent, InputRef } from "nsh";
+import type { InputRef, MouseEvent } from "nsh";
 import { cleanup, effect, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Window } from "nsh/desktop";
@@ -133,7 +133,10 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   const hasBackdrop = () => windowBackdrop() !== "none";
   cleanup(() => registerWorkspaceDropRef(null));
 
-  const handleWindowAuxClick = (e: AuxClickEvent) => {
+  // Use onMouseUp rather than onAuxClick for window-level Back/Forward side buttons:
+  // pressing thumb side buttons (XButton1/XButton2) frequently nudges the pointer past
+  // onAuxClick's press slop, and rapid consecutive presses send WM_XBUTTONDBLCLK on Windows.
+  const handleWindowMouseUp = (e: MouseEvent) => {
     const allowed =
       shortcutRecording() === null &&
       activeDialog() === null &&
@@ -143,6 +146,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       !launcherOpen();
     const action = resolveMouseNavigationAction(e, allowed);
     if (!action) return;
+    dismissOpenContextMenus();
     const targetPane = dualPaneEnabled() && hoveredPane ? hoveredPane : undefined;
     if (action === "back") {
       goBack(targetPane);
@@ -159,7 +163,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         notePrimaryPointerPress();
       }}
       onContextMenu={() => dismissOpenContextMenus()}
-      onAuxClick={handleWindowAuxClick}
+      onMouseUp={handleWindowMouseUp}
       class={hasBackdrop() ? "relative flex-1 bg-background/65" : "relative flex-1 bg-background"}
     >
       <If when={canNavigateFileList()}>
