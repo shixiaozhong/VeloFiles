@@ -1,5 +1,5 @@
 import type { JSX, StyleProp, ViewStyle } from "nsh";
-import { Image, signal, View } from "nsh";
+import { cleanup, Image, signal, View } from "nsh";
 import {
   Button as BaseButton,
   ContextMenu as BaseContextMenu,
@@ -40,6 +40,31 @@ export function Menu(props: {
   );
 }
 
+const openContextMenuClosers = new Set<() => void>();
+let sawPrimaryPress = false;
+let primaryPressResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Records a primary pointer press (left-click / touch) from the window root so open
+ * `ContextMenu` popups (`closeOnPressOutside={false}`) close on primary press-outside
+ * while letting secondary right-clicks reopen or reposition menus in one click.
+ */
+export function notePrimaryPointerPress() {
+  sawPrimaryPress = true;
+  if (primaryPressResetTimer !== null) clearTimeout(primaryPressResetTimer);
+  primaryPressResetTimer = setTimeout(() => {
+    primaryPressResetTimer = null;
+    sawPrimaryPress = false;
+  }, 50);
+}
+
+/** Closes any open `ContextMenu` (e.g. when right-clicking a surface with no context menu). */
+export function dismissOpenContextMenus() {
+  for (const close of Array.from(openContextMenuClosers)) {
+    close();
+  }
+}
+
 export function ContextMenu(props: {
   trigger: JSX.Element;
   open?: boolean;
@@ -49,11 +74,42 @@ export function ContextMenu(props: {
   style?: StyleProp<ViewStyle>;
   children?: JSX.Element;
 }) {
+  const internalOpen = signal(false);
+  const isControlled = () => props.open !== undefined;
+  const effectiveOpen = () => (isControlled() ? Boolean(props.open) : internalOpen());
+  const setOpen = (next: boolean) => {
+    if (!isControlled()) {
+      internalOpen.set(next);
+    }
+    props.onOpenChange?.(next);
+  };
+  const closeIfOpen = () => {
+    if (effectiveOpen()) {
+      setOpen(false);
+    }
+  };
+  openContextMenuClosers.add(closeIfOpen);
+  cleanup(() => {
+    openContextMenuClosers.delete(closeIfOpen);
+  });
+
   return (
     <BaseContextMenu
-      open={props.open}
+      open={effectiveOpen()}
       disabled={props.disabled}
-      onOpenChange={(e) => props.onOpenChange?.(e.open)}
+      closeOnPressOutside={false}
+      onOpenChange={(e) => setOpen(e.open)}
+      onCancel={() => {
+        if (!effectiveOpen()) return;
+        if (sawPrimaryPress) {
+          sawPrimaryPress = false;
+          if (primaryPressResetTimer !== null) {
+            clearTimeout(primaryPressResetTimer);
+            primaryPressResetTimer = null;
+          }
+          setOpen(false);
+        }
+      }}
       offset={4}
       class={props.class}
       style={props.style}

@@ -107,7 +107,7 @@ import {
   type ExplorerWindowSpec,
   type PaneId,
 } from "./src/store";
-import { Icon, Text } from "./src/ui";
+import { dismissOpenContextMenus, Icon, notePrimaryPointerPress, Text } from "./src/ui";
 
 function App(props: { windowId: string; onCloseWindow: () => void }) {
   let pathInput: InputRef | undefined;
@@ -154,7 +154,11 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   return (
     <View
       testID={`explorer-window-${props.windowId}`}
-      onTouchStartCapture={() => setFocusedWindowId(props.windowId)}
+      onTouchStartCapture={() => {
+        setFocusedWindowId(props.windowId);
+        notePrimaryPointerPress();
+      }}
+      onContextMenu={() => dismissOpenContextMenus()}
       onMouseUp={handleWindowMouseUp}
       class={hasBackdrop() ? "relative flex-1 bg-background/65" : "relative flex-1 bg-background"}
     >
@@ -395,6 +399,8 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
           setFocusedWindowId(spec.id);
           refreshKnownFolderShortcuts();
           bumpGitRefreshSeq();
+        } else {
+          dismissOpenContextMenus();
         }
       }}
       onOpenChange={(e) => {

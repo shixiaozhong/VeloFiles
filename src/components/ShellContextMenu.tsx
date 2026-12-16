@@ -323,6 +323,8 @@ export function ShellContextMenuHost(props: {
 
   const handleOpenChange = (open: boolean) => {
     if (open) {
+      cancelPrewarm();
+      cancelPendingRelease();
       if (Date.now() < suppressUntil) {
         if (isOpen()) activeShellMenuHostId.set(0);
         return;

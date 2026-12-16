@@ -1437,3 +1437,56 @@ test("restores a wide Name column and resets it to fit the pane", async () => {
   await app.drag("id:col-resize-name", { x: 0, y: 0 });
   await app.waitUntil(() => row().width < 650);
 });
+
+test("right-clicking another target while a context menu is open immediately reopens the new menu, and left-clicking outside closes it", async () => {
+  const root = FileSystem.createDir(
+    FileSystem.currentDir() + "\\.nsh",
+    "ctx-reopen-test-" + Date.now(),
+  );
+  try {
+    FileSystem.createFile(root, "wallpaper.png");
+    FileSystem.createFile(root, "script.bat");
+    FileSystem.createFile(root, "pack.zip");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:wallpaper.png");
+
+    // 1. Open file context menu on wallpaper.png
+    await app.rightClick("label:wallpaper.png");
+    await app.waitFor("label:Set as desktop background");
+
+    // 2. Directly right-click script.bat without closing first -> switches immediately in one click
+    await app.rightClick("label:script.bat");
+    await app.waitFor("label:Run as administrator");
+    await app.waitFor("label:Set as desktop background", { state: "gone" });
+
+    // 3. Directly right-click an uncontrolled Sidebar ContextMenu (Recycle Bin) -> switches immediately
+    await app.rightClick("label:Recycle Bin");
+    await app.waitFor("label:Open in new tab");
+    await app.waitFor("label:Run as administrator", { state: "gone" });
+
+    // 4. Directly right-click back onto a file (pack.zip) -> switches immediately
+    await app.rightClick("label:pack.zip");
+    await app.waitFor("label:Extract here");
+    await app.waitFor("label:Open in new tab", { state: "gone" });
+
+    // 5. Right-click empty folder gutter -> switches to folder background menu immediately
+    await app.rightClick("id:pane-left-row-gutter >> nth=0");
+    await app.waitFor("label:Copy folder path");
+    await app.waitFor("label:Extract here", { state: "gone" });
+    const firstMenuY = app.layout("label:Copy folder path")?.y ?? 0;
+
+    // 6. Right-click empty folder gutter at another row (same ContextMenu trigger) -> reopens at new pointer position
+    await app.rightClick("id:pane-left-row-gutter >> nth=2");
+    await app.waitFor("label:Copy folder path");
+    await app.waitUntil(() => (app.layout("label:Copy folder path")?.y ?? 0) > firstMenuY + 20);
+
+    // 7. Left-clicking outside closes the open context menu
+    await app.press("label:wallpaper.png");
+    await app.waitFor("label:Copy folder path", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

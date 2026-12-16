@@ -6,6 +6,7 @@ export type { IconName, IconTone } from "./Icon";
 export { Field, Input } from "./Input";
 export {
   ContextMenu,
+  dismissOpenContextMenus,
   Menu,
   MenuItem,
   MenuPinnableRow,
@@ -13,6 +14,7 @@ export {
   MenuQuickBar,
   MenuSeparator,
   MenuSub,
+  notePrimaryPointerPress,
 } from "./Menu";
 export { MOTION, MOTION_CLASSES } from "./motion";
 export {
