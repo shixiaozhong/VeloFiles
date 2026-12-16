@@ -528,12 +528,13 @@ export function AddressBar(props: {
                               })}
                               onPress={() => navigate(item().segment.path)}
                               style={{ maxWidth: item().maxTextWidth + 18 }}
-                              class={`h-6 min-w-0 items-center justify-center rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                              class={`h-6 min-w-0 flex-row items-center overflow-hidden rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
                             >
                               <TruncatedText
                                 text={item().segment.label}
                                 knownWidth={item().maxTextWidth}
-                                class={`truncate text-xs font-medium ${
+                                style={{ maxWidth: item().maxTextWidth }}
+                                class={`min-w-0 truncate text-xs font-medium ${
                                   item().isCurrent ? "text-foreground" : "text-foreground"
                                 }`}
                               />

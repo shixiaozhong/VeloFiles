@@ -640,6 +640,7 @@ test("shortcut registry normalizes keys, validates reserved/standalone keys, and
     code,
     modifiers: { ...baseModifiers, ...mods },
     repeat: false,
+    isComposing: false,
     defaultPrevented: false,
     timestamp: 0,
     cancelled: false,
