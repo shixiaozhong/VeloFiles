@@ -5,6 +5,12 @@
   "build": 7,
   "icon": "assets/icon.png",
   "singleInstance": true,
+  "windows": {
+    "removeOnUninstall": [
+      "updates",
+      "logs"
+    ]
+  },
   "updater": {
     "github": "shixiaozhong/VeloFiles"
   },
