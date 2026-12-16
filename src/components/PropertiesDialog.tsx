@@ -1,4 +1,4 @@
-import { Clipboard, linkedSignal, resource, View } from "nsh";
+import { Clipboard, computed, linkedSignal, View } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
@@ -42,10 +42,11 @@ export function PropertiesDialog() {
     return "";
   });
 
-  const propsRes = resource(
-    () => propertiesEntry()?.path,
-    async (path) => FileSystem.inspectProperties(path),
-  );
+  const propsRes = computed(async () => {
+    const path = propertiesEntry()?.path;
+    if (!path) return null;
+    return FileSystem.inspectProperties(path);
+  });
 
   const handleComputeSha = async () => {
     const entry = propertiesEntry();

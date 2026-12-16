@@ -1,4 +1,4 @@
-import { Image, linkedSignal, resource, View } from "nsh";
+import { computed, Image, linkedSignal, View } from "nsh";
 import { FilePreview } from "file-preview";
 import { t } from "../../i18n";
 import { Button, Text } from "../../ui";
@@ -13,18 +13,12 @@ export function PdfPreviewBody(props: {
     return 0;
   });
 
-  const pageRes = resource(
-    () => {
-      const idx = pageIndex();
-      return idx === 0 ? undefined : `${props.path}\0${idx}`;
-    },
-    async (key) => {
-      const sep = key.lastIndexOf("\0");
-      const path = key.slice(0, sep);
-      const idx = Number(key.slice(sep + 1));
-      return FilePreview.renderPdfPage(path, idx, 1200);
-    },
-  );
+  const pageRes = computed(async () => {
+    const idx = pageIndex();
+    const path = props.path;
+    if (idx === 0) return null;
+    return FilePreview.renderPdfPage(path, idx, 1200);
+  });
 
   const currentUrl = () => (pageIndex() === 0 ? props.initialUrl : pageRes()?.imageUrl ?? "");
   const totalPages = () => Math.max(1, props.pageCount);

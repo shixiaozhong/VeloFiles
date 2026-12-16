@@ -1,4 +1,4 @@
-import { Image, resource, View } from "nsh";
+import { computed, Image, View } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { FilePreview } from "file-preview";
 import { OsShell } from "os-shell";
@@ -20,10 +20,11 @@ export function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
   const innerPath = () => info()?.innerPath ?? "";
   const isThreeMf = () => is3mfPath(archivePath());
 
-  const threeMfRes = resource(
-    () => (isThreeMf() && archivePath() ? archivePath() : undefined),
-    async (p) => FilePreview.inspect3mfSummary(p),
-  );
+  const threeMfRes = computed(async () => {
+    const p = archivePath();
+    if (!isThreeMf() || !p) return null;
+    return FilePreview.inspect3mfSummary(p);
+  });
   const archiveTitle = () => folderTitleFromPath(archivePath());
   const archiveSubline = () =>
     innerPath()

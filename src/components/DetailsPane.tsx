@@ -1,4 +1,4 @@
-import { Image, resource, Scroll, signal, View } from "nsh";
+import { computed, Image, Scroll, signal, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview } from "file-preview";
 import { OsShell } from "os-shell";
@@ -64,102 +64,80 @@ export function DetailsPane() {
   const imageMeta = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
 
-  const textPreview = resource(
-    () => {
-      if (!previewDetailsPaneText()) return undefined;
-      const entry = primarySelectedEntry();
-      if (!entry || entry.isDir || entry.size === 0 || isArchiveView(entry.path)) return undefined;
-      const ext = entry.extension.toLowerCase();
-      if (
-        entry.kind === "image" ||
-        entry.kind === "audio" ||
-        entry.kind === "video" ||
-        entry.kind === "archive" ||
-        entry.kind === "executable" ||
-        ext === "3mf" ||
-        is3dModelEntry(entry) ||
-        ext === "pdf"
-      ) {
-        return undefined;
-      }
-      return entry.path;
-    },
-    async (path) => FilePreview.readText(path, 8192),
-  );
+  const textPreview = computed(async () => {
+    if (!previewDetailsPaneText()) return null;
+    const entry = primarySelectedEntry();
+    if (!entry || entry.isDir || entry.size === 0 || isArchiveView(entry.path)) return null;
+    const ext = entry.extension.toLowerCase();
+    if (
+      entry.kind === "image" ||
+      entry.kind === "audio" ||
+      entry.kind === "video" ||
+      entry.kind === "archive" ||
+      entry.kind === "executable" ||
+      ext === "3mf" ||
+      is3dModelEntry(entry) ||
+      ext === "pdf"
+    ) {
+      return null;
+    }
+    return FilePreview.readText(entry.path, 8192);
+  });
 
-  const embeddedThumb = resource(
-    () => {
-      const entry = primarySelectedEntry();
-      if (!entry || entry.isDir || isArchiveView(entry.path)) return undefined;
-      if (entry.extension.toLowerCase() === "3mf") return entry.path;
-      return undefined;
-    },
-    async (path) => FilePreview.thumbnailUrl(path),
-  );
+  const embeddedThumb = computed(async () => {
+    const entry = primarySelectedEntry();
+    if (!entry || entry.isDir || isArchiveView(entry.path)) return "";
+    if (entry.extension.toLowerCase() !== "3mf") return "";
+    return FilePreview.thumbnailUrl(entry.path);
+  });
 
-  const shellThumb = resource(
-    () => {
-      const entry = primarySelectedEntry();
-      if (!entry || isArchiveView(entry.path) || !canShowShellThumbnail(entry)) {
-        return undefined;
-      }
-      return `${entry.path}\0${entry.modifiedMs}\0${entry.size}`;
-    },
-    async (key) => {
-      const path = key.split("\0")[0] ?? "";
-      return (await OsShell.fileThumbnail(path, DETAILS_THUMBNAIL_EDGE)) ?? "";
-    },
-  );
+  const shellThumb = computed(async () => {
+    const entry = primarySelectedEntry();
+    if (!entry || isArchiveView(entry.path) || !canShowShellThumbnail(entry)) {
+      return "";
+    }
+    void entry.modifiedMs;
+    void entry.size;
+    return (await OsShell.fileThumbnail(entry.path, DETAILS_THUMBNAIL_EDGE)) ?? "";
+  });
 
-  const svgPreview = resource(
-    () => {
-      const entry = primarySelectedEntry();
-      if (!entry || entry.isDir || isArchiveView(entry.path) || !isSvgEntry(entry)) {
-        return undefined;
-      }
-      return `${entry.path}\0${entry.modifiedMs}\0${entry.size}`;
-    },
-    async (key) => {
-      const path = key.split("\0")[0] ?? "";
-      return FilePreview.renderSvg(path, 512);
-    },
-  );
+  const svgPreview = computed(async () => {
+    const entry = primarySelectedEntry();
+    if (!entry || entry.isDir || isArchiveView(entry.path) || !isSvgEntry(entry)) {
+      return null;
+    }
+    void entry.modifiedMs;
+    void entry.size;
+    return FilePreview.renderSvg(entry.path, 512);
+  });
 
-  const archiveImageRes = resource(
-    () => {
-      const entry = primarySelectedEntry();
-      if (!entry || entry.isDir || !isArchiveView(entry.path) || !isPreviewableImage(entry)) {
-        return undefined;
-      }
-      const parsed = parseArchiveViewPath(entry.path);
-      return parsed && parsed.innerPath
-        ? { ...parsed, pwVer: archivePasswordsVersion() }
-        : undefined;
-    },
-    async (req) => {
-      const res = await FilePreview.inspectArchiveEntry(
-        req.archivePath,
-        req.innerPath,
-        1024,
-        getArchivePassword(req.archivePath),
-      );
-      return {
-        fileUrl: res.fileUrl,
-        width: res.svgWidth,
-        height: res.svgHeight,
-      };
-    },
-  );
+  const archiveImageRes = computed(async () => {
+    const entry = primarySelectedEntry();
+    if (!entry || entry.isDir || !isArchiveView(entry.path) || !isPreviewableImage(entry)) {
+      return null;
+    }
+    const parsed = parseArchiveViewPath(entry.path);
+    if (!parsed || !parsed.innerPath) return null;
+    void archivePasswordsVersion();
+    const res = await FilePreview.inspectArchiveEntry(
+      parsed.archivePath,
+      parsed.innerPath,
+      1024,
+      getArchivePassword(parsed.archivePath),
+    );
+    return {
+      fileUrl: res.fileUrl,
+      width: res.svgWidth,
+      height: res.svgHeight,
+    };
+  });
 
-  const model3dRes = resource(
-    () => {
-      if (!previewDetailsPane3d()) return undefined;
-      const entry = primarySelectedEntry();
-      if (!entry || isArchiveView(entry.path) || !is3dModelEntry(entry)) return undefined;
-      return entry.path;
-    },
-    async (path) => FilePreview.inspect(path, 1024),
-  );
+  const model3dRes = computed(async () => {
+    if (!previewDetailsPane3d()) return null;
+    const entry = primarySelectedEntry();
+    if (!entry || isArchiveView(entry.path) || !is3dModelEntry(entry)) return null;
+    return FilePreview.inspect(entry.path, 1024);
+  });
 
   const previewImageSrc = (entry: FileEntry) => {
     if (isArchiveView(entry.path)) {

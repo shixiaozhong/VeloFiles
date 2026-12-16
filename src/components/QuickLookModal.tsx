@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Image, linkedSignal, platform, resource, Scroll, signal, View } from "nsh";
+import { cleanup, computed, effect, Image, linkedSignal, platform, Scroll, signal, View } from "nsh";
 import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview, type FilePreviewResult } from "file-preview";
@@ -41,29 +41,25 @@ export function QuickLookModal() {
   const imageFailed = signal<Record<string, boolean>>({});
   const svgCanvasTone = signal<"light" | "dark">("light");
 
-  const previewRes = resource(
-    () => {
-      const target = quickLookEntry();
-      if (!target) return undefined;
-      const inner = parseArchiveViewPath(target.path);
-      const pwVer = inner && inner.innerPath ? archivePasswordsVersion() : 0;
-      const limitBytes = previewTextMaxKb() * 1024;
-      return { entry: target, pwVer, limitBytes };
-    },
-    async ({ entry: target, limitBytes }): Promise<QuickLookSnapshot> => {
-      const inner = parseArchiveViewPath(target.path);
-      const data =
-        inner && inner.innerPath
-          ? await FilePreview.inspectArchiveEntry(
-              inner.archivePath,
-              inner.innerPath,
-              limitBytes,
-              getArchivePassword(inner.archivePath),
-            )
-          : await FilePreview.inspect(target.path, limitBytes);
-      return { entry: target, data };
-    },
-  );
+  const previewRes = computed(async (): Promise<QuickLookSnapshot | null> => {
+    const target = quickLookEntry();
+    if (!target) return null;
+    const inner = parseArchiveViewPath(target.path);
+    if (inner && inner.innerPath) {
+      void archivePasswordsVersion();
+    }
+    const limitBytes = previewTextMaxKb() * 1024;
+    const data =
+      inner && inner.innerPath
+        ? await FilePreview.inspectArchiveEntry(
+            inner.archivePath,
+            inner.innerPath,
+            limitBytes,
+            getArchivePassword(inner.archivePath),
+          )
+        : await FilePreview.inspect(target.path, limitBytes);
+    return { entry: target, data };
+  });
 
   // Atomically commit new entry + preview payload together so header metadata and body swap in one frame.
   const committed = computed<QuickLookSnapshot | null>((prev: QuickLookSnapshot | null | undefined) => {
