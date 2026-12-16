@@ -605,6 +605,7 @@
     "svgRendered": "渲染",
     "svgLightCanvas": "切换为浅色画布",
     "svgDarkCanvas": "切换为深色画布",
+    "pixelated": "像素模式",
     "closeQuickLook": "关闭快速预览",
     "modified": "修改于 %{date}",
     "truncatedNotice": "仅显示前 %{limit}（共 %{size}）",

@@ -80,6 +80,22 @@ export function QuickLookModal() {
     return "rendered";
   });
 
+  const pixelatedOverride = linkedSignal<boolean | null>(() => {
+    void committed()?.entry.path;
+    return null;
+  });
+
+  const isPixelatedImage = computed(() => {
+    if (committed()?.data.mode !== "image") return false;
+    const override = pixelatedOverride();
+    if (override !== null) return override;
+    const current = committed()?.entry;
+    if (!current) return false;
+    if (current.extension.toLowerCase() === "ico") return true;
+    const dims = imageDims()[current.path];
+    return Boolean(dims && Math.max(dims.width, dims.height) <= 128);
+  });
+
   const isVisualPreview = computed(() => {
     const mode = committed()?.data.mode;
     return mode === "image" || mode === "svg";
@@ -283,6 +299,16 @@ export function QuickLookModal() {
 
               <View class="shrink-0 flex-row items-center gap-1">
                 {/* File-type-specific actions stay to the left so prev/next buttons never shift horizontally */}
+                <If when={activeData()?.mode === "image"}>
+                  <Button
+                    testID="quick-look-pixelated-btn"
+                    label={t("quickLook.pixelated")}
+                    variant="outline"
+                    size="xs"
+                    selected={isPixelatedImage()}
+                    onPress={() => pixelatedOverride.set(!isPixelatedImage())}
+                  />
+                </If>
                 <If when={activeData()?.mode === "svg"}>
                   <If when={showSvgRendered()}>
                     <IconButton
@@ -596,6 +622,11 @@ export function QuickLookModal() {
                             <Image
                               src={activeData()?.fileUrl ?? ""}
                               fadeDuration={0}
+                              style={
+                                activeData()?.mode === "image"
+                                  ? { imageRendering: isPixelatedImage() ? "pixelated" : "auto" }
+                                  : undefined
+                              }
                               onLoad={({ size }) => {
                                 const url = activeData()?.fileUrl ?? "";
                                 if (url) loadedImageUrl.set(url);

@@ -605,6 +605,7 @@
     "svgRendered": "Preview",
     "svgLightCanvas": "Switch to light canvas",
     "svgDarkCanvas": "Switch to dark canvas",
+    "pixelated": "Pixelated",
     "closeQuickLook": "Close Quick Look",
     "modified": "Modified %{date}",
     "truncatedNotice": "Showing first %{limit} of %{size}",

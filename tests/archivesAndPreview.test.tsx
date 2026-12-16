@@ -775,3 +775,43 @@ test("renders STL 3D models via native nsh-gpu viewport with interactive camera 
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("Quick Look image preview auto-enables pixelated rendering for .ico and toggles cleanly", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `pixelated-e2e-${Date.now()}`);
+  try {
+    // Copy the app's bundled icon PNG as both .ico and .png test fixtures
+    const srcIcon = `${curDir}\\assets\\icon.png`;
+    await FileSystem.copyEntries([srcIcon], root);
+    const pngPath = `${root}\\icon.png`;
+    const icoPath = FileSystem.renameEntry(pngPath, "sprite.ico");
+    await FileSystem.copyEntries([srcIcon], root);
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:sprite.ico");
+
+    // 1. .ico defaults to Pixelated mode (selected=true) and toggles off cleanly
+    await app.press("label:sprite.ico");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("id:quick-look-pixelated-btn");
+    expect(app.accessibility("id:quick-look-pixelated-btn")?.selected).toBe(true);
+
+    await app.press("id:quick-look-pixelated-btn");
+    expect(app.accessibility("id:quick-look-pixelated-btn")?.selected).toBe(false);
+
+    // 2. Switching to large .png resets override and defaults to smooth (selected=false)
+    await app.press("id:quick-look-next-btn");
+    await app.waitUntil(() => app.accessibility("id:quick-look-pixelated-btn")?.selected === false);
+    await app.press("id:quick-look-pixelated-btn");
+    expect(app.accessibility("id:quick-look-pixelated-btn")?.selected).toBe(true);
+
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    expect(icoPath.endsWith("sprite.ico")).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
