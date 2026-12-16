@@ -23,11 +23,22 @@ import {
 import { Badge, Button, Icon, IconButton, Text } from "../../ui";
 import { SettingCard, SETTINGS_KEYWORDS, type ShowCardFn } from "./settingsShared";
 
-const PINNED_ROW_PITCH = 42; // h-9 (36px) + gap-1.5 (6px)
+interface PinnedVerbDragPayload {
+  kind: "pinned-verb";
+  key: string;
+}
+
+function isPinnedVerbDrag(value: unknown): value is PinnedVerbDragPayload {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as PinnedVerbDragPayload).kind === "pinned-verb" &&
+    typeof (value as PinnedVerbDragPayload).key === "string"
+  );
+}
 
 export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
-  const draggingVerbKey = signal<string | null>(null);
-  const draggingVerbOffsetY = signal(0);
+  const dropIndicator = signal<{ key: string; edge: "before" | "after" } | null>(null);
 
   return (
     <>
@@ -152,72 +163,75 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
             <View class="gap-1.5 border-t border-border pt-3">
               <Each of={pinnedShellVerbs()} key={(v) => v.key}>
                 {(verb) => {
-                  let dragStartPageY = 0;
-                  let dragOriginIdx = 0;
-                  const isDragging = () => draggingVerbKey() === verb().key;
+                  const canDrag = () => pinnedShellVerbs().length > 1;
+                  const indicatorEdge = () =>
+                    dropIndicator()?.key === verb().key ? dropIndicator()!.edge : null;
                   return (
                     <View
                       testID={`pinned-verb-row-${verb().key}`}
-                      style={{
-                        zIndex: isDragging() ? 10 : 0,
-                        transform: isDragging()
-                          ? [{ translateY: draggingVerbOffsetY() }]
-                          : undefined,
+                      canDrop={(v) => isPinnedVerbDrag(v) && v.key !== verb().key}
+                      onDragOver={({ y, height }) => {
+                        const edge = y < height / 2 ? "before" : "after";
+                        const cur = dropIndicator();
+                        if (!cur || cur.key !== verb().key || cur.edge !== edge) {
+                          dropIndicator.set({ key: verb().key, edge });
+                        }
                       }}
-                      class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-2 ${
-                        isDragging()
-                          ? "border-primary bg-accent shadow-md"
-                          : "border-border bg-card hover:bg-muted/60"
-                      }`}
+                      onDragLeave={() => {
+                        if (dropIndicator()?.key === verb().key) {
+                          dropIndicator.set(null);
+                        }
+                      }}
+                      onDrop={({ value, y, height }) => {
+                        dropIndicator.set(null);
+                        if (!isPinnedVerbDrag(value) || value.key === verb().key) return;
+                        const list = pinnedShellVerbs();
+                        const fromIdx = list.findIndex((item) => item.key === value.key);
+                        const targetIdx = list.findIndex((item) => item.key === verb().key);
+                        if (fromIdx === -1 || targetIdx === -1) return;
+                        const edge = y < height / 2 ? "before" : "after";
+                        const destIdx =
+                          edge === "before"
+                            ? fromIdx < targetIdx
+                              ? targetIdx - 1
+                              : targetIdx
+                            : fromIdx < targetIdx
+                              ? targetIdx
+                              : targetIdx + 1;
+                        reorderPinnedShellVerb(value.key, destIdx, true);
+                      }}
+                      class="relative h-9 flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted/60 data-drag-over:border-primary/60 data-drag-over:bg-accent/50"
                     >
+                      <If when={indicatorEdge() === "before"}>
+                        <View
+                          style={{ pointerEvents: "none" }}
+                          class="absolute -top-1 left-1 right-1 z-10 h-0.5 rounded-full bg-primary"
+                        />
+                      </If>
+                      <If when={indicatorEdge() === "after"}>
+                        <View
+                          style={{ pointerEvents: "none" }}
+                          class="absolute -bottom-1 left-1 right-1 z-10 h-0.5 rounded-full bg-primary"
+                        />
+                      </If>
                       <View
                         testID={`pinned-verb-drag-${verb().key}`}
                         focusable
                         accessibilityLabel={t("settings.pinnedMenu.dragA11y", { label: verb().label })}
-                        style={{ cursor: isDragging() ? "grabbing" : "grab" }}
-                        onStartShouldSetResponder={() => pinnedShellVerbs().length > 1}
-                        onMoveShouldSetResponder={() => pinnedShellVerbs().length > 1}
-                        onResponderTerminationRequest={() => false}
-                        onResponderGrant={(e) => {
-                          dragStartPageY = e.pageY;
-                          dragOriginIdx = pinnedShellVerbs().findIndex(
-                            (v) => v.key === verb().key,
-                          );
-                          draggingVerbKey.set(verb().key);
-                          draggingVerbOffsetY.set(0);
-                          return true;
-                        }}
-                        onResponderMove={(e) => {
-                          const list = pinnedShellVerbs();
-                          if (list.length <= 1) return;
-                          const dy = e.pageY - dragStartPageY;
-                          const targetIdx = Math.max(
-                            0,
-                            Math.min(
-                              list.length - 1,
-                              dragOriginIdx + Math.round(dy / PINNED_ROW_PITCH),
-                            ),
-                          );
-                          reorderPinnedShellVerb(verb().key, targetIdx, false);
-                          const residual = dy - (targetIdx - dragOriginIdx) * PINNED_ROW_PITCH;
-                          draggingVerbOffsetY.set(
-                            Math.max(-PINNED_ROW_PITCH * 0.6, Math.min(PINNED_ROW_PITCH * 0.6, residual)),
-                          );
-                        }}
-                        onResponderRelease={() => {
-                          const idx = pinnedShellVerbs().findIndex(
-                            (v) => v.key === verb().key,
-                          );
-                          draggingVerbKey.set(null);
-                          draggingVerbOffsetY.set(0);
-                          if (idx >= 0) {
-                            reorderPinnedShellVerb(verb().key, idx, true);
-                          }
-                        }}
-                        onResponderTerminate={() => {
-                          draggingVerbKey.set(null);
-                          draggingVerbOffsetY.set(0);
-                        }}
+                        dragValue={
+                          canDrag()
+                            ? ({ kind: "pinned-verb", key: verb().key } satisfies PinnedVerbDragPayload)
+                            : undefined
+                        }
+                        dragPreview={
+                          <View class="flex-row items-center gap-2 rounded-md border border-primary/50 bg-popover px-2.5 py-1.5 shadow-lg">
+                            <Icon name="grip-vertical" size={13} tone="primary" />
+                            <Text class="text-xs font-medium text-popover-foreground">
+                              {verb().label}
+                            </Text>
+                          </View>
+                        }
+                        style={{ cursor: canDrag() ? "grab" : "default" }}
                         onKeyDown={(e) => {
                           if (e.key === "ArrowUp") {
                             movePinnedShellVerb(verb().key, "up");
@@ -225,7 +239,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                             movePinnedShellVerb(verb().key, "down");
                           }
                         }}
-                        class="flex-1 min-w-0 h-full flex-row items-center gap-2 focus-visible:outline-none"
+                        class="flex-1 min-w-0 h-full flex-row items-center gap-2 data-dragging:opacity-45 focus-visible:outline-none"
                       >
                         <View class="w-4 items-center justify-center opacity-60">
                           <Icon name="grip-vertical" size={14} tone="muted" />

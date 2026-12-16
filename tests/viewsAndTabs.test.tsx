@@ -1536,3 +1536,38 @@ test("middle-click opens folders, breadcrumbs, and sidebar items in new tabs, cl
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("reorders pinned context menu verbs in Settings via native dragValue/onDrop", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({
+        pinnedShellVerbs: [
+          { key: "verb:alpha", label: "Alpha Action" },
+          { key: "verb:beta", label: "Beta Action" },
+        ],
+      }),
+    },
+  });
+  await app.waitFor("App.tsx");
+
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.type("id:settings-search-input", "pinned context");
+  await app.waitFor("id:pinned-verb-drag-verb:alpha");
+  await app.waitFor("id:pinned-verb-row-verb:beta");
+
+  const alphaRect = app.layout("id:pinned-verb-drag-verb:alpha")!;
+  const betaRect = app.layout("id:pinned-verb-row-verb:beta")!;
+  await app.drag("id:pinned-verb-drag-verb:alpha", {
+    x: 0,
+    y: Math.round(betaRect.y + betaRect.height - 6 - (alphaRect.y + alphaRect.height / 2)),
+  });
+
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    if (typeof raw !== "string") return false;
+    const keys = (JSON.parse(raw).pinnedShellVerbs as { key: string }[]).map((v) => v.key);
+    return keys.join(",") === "verb:beta,verb:alpha";
+  });
+});
