@@ -1,3 +1,4 @@
+import { locale, localeSettings, type LocaleSettings } from "nsh";
 import type { FileEntry, FileKind } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { t } from "./i18n";
@@ -41,15 +42,130 @@ export function formatBytes(bytes: number): string {
   return `${(Math.floor(val * 100 + 1e-9) / 100).toFixed(2)} ${units[idx]}`;
 }
 
-export function formatDate(ms: number): string {
+let cachedCollatorLocale: string | null = null;
+let cachedCollator: Intl.Collator | null = null;
+
+function getNaturalCollator(): Intl.Collator | null {
+  const loc = locale() || "en-US";
+  if (cachedCollator && cachedCollatorLocale === loc) return cachedCollator;
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.Collator === "function") {
+      cachedCollator = new Intl.Collator(loc, { numeric: true, sensitivity: "base" });
+      cachedCollatorLocale = loc;
+      return cachedCollator;
+    }
+  } catch {
+    // Fall back to localeCompare below if Intl.Collator rejects an unusual tag.
+  }
+  return null;
+}
+
+/** Locale-aware natural string comparison backed by a cached NSH 0.10.0 `Intl.Collator`. */
+export function compareNatural(a: string, b: string): number {
+  const collator = getNaturalCollator();
+  if (collator) return collator.compare(a, b);
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+/**
+ * Formats a `Date` using a Unicode TR 35 / ICU short date pattern (as reported by
+ * `localeSettings().shortDatePattern`, e.g. `"yyyy/M/d"`, `"M/d/yy"`, `"dd.MM.y"`, `"y-MM-dd"`).
+ */
+export function formatShortDatePattern(date: Date, pattern: string): string {
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const src = pattern.trim() || "y-MM-dd";
+  let out = "";
+  let i = 0;
+
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "'") {
+      // Escaped literal single quote '' or quoted literal text '...'
+      if (src[i + 1] === "'") {
+        out += "'";
+        i += 2;
+        continue;
+      }
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === "'") {
+          if (src[i + 1] === "'") {
+            out += "'";
+            i += 2;
+          } else {
+            i += 1;
+            break;
+          }
+        } else {
+          out += src[i++];
+        }
+      }
+      continue;
+    }
+
+    if (ch === "y" || ch === "u" || ch === "Y" || ch === "M" || ch === "L" || ch === "d") {
+      let j = i + 1;
+      while (j < src.length && src[j] === ch) j++;
+      const count = j - i;
+      if (ch === "y" || ch === "u" || ch === "Y") {
+        out += count === 2 ? pad2(Math.abs(year) % 100) : String(year).padStart(count >= 4 ? 4 : 1, "0");
+      } else if (ch === "M" || ch === "L") {
+        out += count >= 2 ? pad2(month) : String(month);
+      } else {
+        out += count >= 2 ? pad2(day) : String(day);
+      }
+      i = j;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+/** Formats hours and minutes according to `localeSettings().hourCycle` (`h23`, `h24`, `h12`, `h11`). */
+export function formatShortTime(
+  date: Date,
+  hourCycle: LocaleSettings["hourCycle"] = "h23",
+): string {
+  const h24 = date.getHours();
+  const mm = pad2(date.getMinutes());
+  if (hourCycle === "h12" || hourCycle === "h11") {
+    const period = h24 >= 12 ? "PM" : "AM";
+    const h12 = hourCycle === "h11" ? h24 % 12 : h24 % 12 || 12;
+    return `${h12}:${mm} ${period}`;
+  }
+  const hour = hourCycle === "h24" ? (h24 === 0 ? 24 : h24) : h24;
+  return `${pad2(hour)}:${mm}`;
+}
+
+/** Formats a timestamp using explicit short-date pattern and hour cycle (pure, testable helper). */
+export function formatDateWithSettings(
+  ms: number,
+  shortDatePattern: string,
+  hourCycle: LocaleSettings["hourCycle"] = "h23",
+): string {
   if (!ms || !Number.isFinite(ms)) return "—";
   const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${y}-${m}-${day} ${hh}:${mm}`;
+  return `${formatShortDatePattern(d, shortDatePattern)} ${formatShortTime(d, hourCycle)}`;
+}
+
+export function formatDate(ms: number): string {
+  if (!ms || !Number.isFinite(ms)) return "—";
+  const settings = localeSettings();
+  return formatDateWithSettings(
+    ms,
+    settings?.shortDatePattern || "y-MM-dd",
+    settings?.hourCycle || "h23",
+  );
 }
 
 export function kindLabel(entry: FileEntry): string {
@@ -300,12 +416,19 @@ export function sortEntries(
 ): FileEntry[] {
   if (entries.length <= 1) return [...entries];
   const factor = dir === "asc" ? 1 : -1;
-  // Single native call computes Windows Explorer logical + locale (pinyin) filename order.
-  const nameRanks = OsShell.nameSortRanks(entries.map((e) => e.name));
+  // Single native call computes Windows Explorer logical + locale (pinyin) filename order,
+  // falling back to NSH's cached `Intl.Collator` if native ranks are unavailable.
+  const nameRanks =
+    typeof OsShell.nameSortRanks === "function"
+      ? OsShell.nameSortRanks(entries.map((e) => e.name))
+      : [];
+  const hasNativeRanks = nameRanks.length === entries.length;
   const decorated = entries.map((entry, idx) => ({
     entry,
-    rank: nameRanks[idx] ?? idx,
+    rank: hasNativeRanks ? nameRanks[idx] : idx,
   }));
+  const compareNames = (a: { entry: FileEntry; rank: number }, b: { entry: FileEntry; rank: number }) =>
+    hasNativeRanks ? a.rank - b.rank : compareNatural(a.entry.name, b.entry.name);
   decorated.sort((a, b) => {
     // Match Windows File Explorer (IShellFolder::CompareIDs): folders precede files in
     // ascending order and follow files in descending order.
@@ -313,7 +436,7 @@ export function sortEntries(
     let cmp = 0;
     switch (key) {
       case "name":
-        cmp = a.rank - b.rank;
+        cmp = compareNames(a, b);
         break;
       case "modified":
         cmp = a.entry.modifiedMs - b.entry.modifiedMs;
@@ -325,11 +448,11 @@ export function sortEntries(
         break;
       }
       case "kind":
-        cmp = kindLabel(a.entry).localeCompare(kindLabel(b.entry));
+        cmp = compareNatural(kindLabel(a.entry), kindLabel(b.entry));
         break;
     }
     if (cmp !== 0) return cmp * factor;
-    return a.rank - b.rank;
+    return compareNames(a, b);
   });
   return decorated.map((d) => d.entry);
 }
@@ -505,7 +628,7 @@ export function groupEntries(
   const labels = Array.from(buckets.keys()).sort((a, b) => {
     if (a === folderLabel && b !== folderLabel) return -1 * factor;
     if (b === folderLabel && a !== folderLabel) return 1 * factor;
-    return a.localeCompare(b) * factor;
+    return compareNatural(a, b) * factor;
   });
   return labels.map((label) => ({
     id: `kind:${label}`,

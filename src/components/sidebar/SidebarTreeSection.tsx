@@ -3,7 +3,7 @@ import { batch, cleanup, computed, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
-import { formatBytes } from "../../format";
+import { compareNatural, formatBytes } from "../../format";
 import { localizedDriveLabel, t } from "../../i18n";
 import {
   currentPath,
@@ -64,9 +64,7 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
       const listing = await FileSystem.listDir(dirPath, showHidden());
       const dirs = listing.entries
         .filter((e) => e.isDir)
-        .sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
-        )
+        .sort((a, b) => compareNatural(a.name, b.name))
         .map((e) => ({ name: e.name, path: e.path }));
       subdirsByPath.update((map) => ({ ...map, [dirPath]: dirs }));
     } catch {

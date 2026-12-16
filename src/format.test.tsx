@@ -1,11 +1,15 @@
 import { expect, test } from "nsh/test";
+import { localeSettings } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import {
   canShowShellThumbnail,
+  compareNatural,
   displayEntryName,
   fileUrlsToPaths,
   fileUrlToPath,
+  formatDate,
+  formatDateWithSettings,
   groupEntries,
   sortEntries,
 } from "./format";
@@ -210,4 +214,34 @@ test("asks Windows Shell for posters on videos and unclassified file types", () 
   expect(canShowShellThumbnail(mk("j.mp3", "audio"))).toBe(false);
   expect(canShowShellThumbnail(mk("k.exe", "executable"))).toBe(false);
   expect(canShowShellThumbnail(mk("clips", "folder", true))).toBe(false);
+});
+
+test("compareNatural sorts numbers naturally and case-insensitively via Intl.Collator", () => {
+  const names = ["item10.txt", "Item2.txt", "item1.txt", "item20.txt"];
+  expect([...names].sort(compareNatural)).toEqual([
+    "item1.txt",
+    "Item2.txt",
+    "item10.txt",
+    "item20.txt",
+  ]);
+});
+
+test("formatDateWithSettings honors ICU shortDatePattern and hourCycle from localeSettings", () => {
+  const ts = new Date(2026, 2, 5, 14, 7, 0).getTime(); // 2026-03-05 14:07 local
+  expect(formatDateWithSettings(ts, "y-MM-dd", "h23")).toBe("2026-03-05 14:07");
+  expect(formatDateWithSettings(ts, "yyyy/M/d", "h23")).toBe("2026/3/5 14:07");
+  expect(formatDateWithSettings(ts, "M/d/yy", "h12")).toBe("3/5/26 2:07 PM");
+  expect(formatDateWithSettings(ts, "dd.MM.y", "h23")).toBe("05.03.2026 14:07");
+  expect(formatDateWithSettings(ts, "y'年'M'月'd'日'", "h23")).toBe("2026年3月5日 14:07");
+
+  const midnight = new Date(2026, 0, 1, 0, 5, 0).getTime();
+  expect(formatDateWithSettings(midnight, "y-MM-dd", "h12")).toBe("2026-01-01 12:05 AM");
+  expect(formatDateWithSettings(midnight, "y-MM-dd", "h11")).toBe("2026-01-01 0:05 AM");
+  expect(formatDateWithSettings(midnight, "y-MM-dd", "h24")).toBe("2026-01-01 24:05");
+  expect(formatDate(0)).toBe("—");
+
+  const settings = localeSettings();
+  expect(formatDate(ts)).toBe(
+    formatDateWithSettings(ts, settings.shortDatePattern, settings.hourCycle),
+  );
 });

@@ -2,7 +2,7 @@ import type { PressEvent } from "nsh";
 import { Clipboard, computed, effect, List, resource, signal, View } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { OsShell, type TrashItem } from "os-shell";
-import { formatBytes, formatDate } from "../format";
+import { compareNatural, formatBytes, formatDate } from "../format";
 import { t } from "../i18n";
 import {
   activeTabId,
@@ -97,15 +97,11 @@ export function TrashView() {
         case "deleted":
           return (a.deletedMs - b.deletedMs) * dir;
         case "name":
-          return a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) * dir;
+          return compareNatural(a.name, b.name) * dir;
         case "size":
           return (a.size - b.size) * dir;
         case "location":
-          return (
-            a.originalDir.localeCompare(b.originalDir, undefined, {
-              sensitivity: "base",
-            }) * dir
-          );
+          return compareNatural(a.originalDir, b.originalDir) * dir;
       }
     });
     return list;

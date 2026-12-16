@@ -1,6 +1,6 @@
 import type { FileEntry } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
-import { folderTitleFromPath } from "./format";
+import { compareNatural, folderTitleFromPath } from "./format";
 
 export type ParsedPathDraft =
   | { kind: "drives"; prefix: string }
@@ -45,8 +45,7 @@ export function filterDirSuggestions(
 ): PathSuggestion[] {
   const dirs = entries.filter((e) => e.isDir);
   const p = prefix.trim().toLowerCase();
-  const byName = (a: FileEntry, b: FileEntry) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  const byName = (a: FileEntry, b: FileEntry) => compareNatural(a.name, b.name);
 
   let ranked: FileEntry[];
   if (!p) {

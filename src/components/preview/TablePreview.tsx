@@ -1,6 +1,7 @@
 import { computed, linkedSignal, View } from "nsh";
 import { DataTable, type DataTableColumn, type DataTableSort } from "nsh/base";
 import type { TablePreview } from "file-preview";
+import { compareNatural } from "../../format";
 import { t } from "../../i18n";
 import { Text } from "../../ui";
 
@@ -34,7 +35,7 @@ export function TablePreviewBody(props: { table: TablePreview }) {
     return [...base].sort((a, b) => {
       const av = a[colIdx] ?? "";
       const bv = b[colIdx] ?? "";
-      return av.localeCompare(bv, undefined, { numeric: true, sensitivity: "base" }) * factor;
+      return compareNatural(av, bv) * factor;
     });
   });
 

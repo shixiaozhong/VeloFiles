@@ -3,6 +3,7 @@ import { cleanup, computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { WslDistroItem } from "os-shell";
+import { compareNatural } from "../../format";
 import { t } from "../../i18n";
 import {
   currentPath,
@@ -59,9 +60,7 @@ export function SidebarWslSection() {
       const listing = await FileSystem.listDir(dirPath, showHidden());
       const dirs = listing.entries
         .filter((e) => e.isDir)
-        .sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
-        )
+        .sort((a, b) => compareNatural(a.name, b.name))
         .map((e) => ({ name: e.name, path: e.path }));
       subdirsByPath.update((map) => ({ ...map, [dirPath]: dirs }));
     } catch {
