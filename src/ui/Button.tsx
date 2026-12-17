@@ -109,7 +109,17 @@ export function Button(props: {
       </If>
       {props.children}
       <If when={props.trailingIcon}>
-        {(name) => <Icon name={name()} size={SIZE_ICON[size()] - 2} tone="muted" />}
+        {(name) => (
+          <Icon
+            name={name()}
+            size={SIZE_ICON[size()] - 2}
+            tone={
+              variant() === "primary" || variant() === "danger"
+                ? "primary-foreground"
+                : "muted"
+            }
+          />
+        )}
       </If>
     </BaseButton>
   );

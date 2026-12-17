@@ -28,6 +28,7 @@ import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
 import { resolveMouseNavigationAction } from "./src/components/explorerMouseInteractions";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
+import { OnboardingModal } from "./src/components/OnboardingModal";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
 import { ReleaseNotesModal } from "./src/components/ReleaseNotesModal";
@@ -52,6 +53,7 @@ import {
   cleanupWindowDragRefs,
   cleanupWindowShelf,
   closeLauncher,
+  closeOnboardingModal,
   closeReleaseNotesModal,
   confirmQuitIfBusy,
   conflictPrompt,
@@ -72,12 +74,15 @@ import {
   isAutostartLaunchArgs,
   isSettingsView,
   isTrashView,
+  isUpdaterPackaged,
   isVirtualView,
   launcherOpen,
+  maybeOpenFirstRunOnboarding,
   minimizeToTray,
   navigate,
   notifyLauncherWindowBlurred,
   notifyLauncherWindowFocused,
+  onboardingModalOpen,
   openWindowCount,
   openWindows,
   parseLaunchTarget,
@@ -145,6 +150,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       conflictPrompt() === null &&
       propertiesEntry() === null &&
       quickLookEntry() === null &&
+      !onboardingModalOpen() &&
       !launcherOpen();
     const action = resolveMouseNavigationAction(e, allowed);
     if (!action) return;
@@ -340,6 +346,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         <QuickLauncherModal />
       </AppErrorBoundary>
       <ReleaseNotesModal />
+      <OnboardingModal />
       <ToastStack />
     </View>
   );
@@ -365,6 +372,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
     cleanupWindowDragRefs(spec.id);
     cleanupWindowShelf(spec.id);
     closeReleaseNotesModal(spec.id);
+    closeOnboardingModal(spec.id);
   });
 
   const isSoleWindow = () => openWindowCount() <= 1;
@@ -463,6 +471,19 @@ function Root() {
 
   prewarmCommonSystemIcons();
   scheduleStartupUpdateCheck();
+
+  const isPackagedApp = (() => {
+    try {
+      return isUpdaterPackaged() || Boolean(OsShell.shellIntegrationStatus().available);
+    } catch {
+      return isUpdaterPackaged();
+    }
+  })();
+  maybeOpenFirstRunOnboarding({
+    windowId: "main",
+    isPackaged: isPackagedApp,
+    skipAutoOpen: silentStartupCandidate || Boolean(coldLaunchTarget),
+  });
 
   const showActiveWindow = () => {
     focusExplorerWindow();

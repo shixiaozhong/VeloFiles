@@ -20,6 +20,7 @@ import {
   isNonDirectoryPath,
   isVirtualView,
   launcherOpen,
+  onboardingModalOpen,
   openEntry,
   openNewTab,
   paneState,
@@ -175,6 +176,7 @@ function hasBlockingRenameOverlay(): boolean {
     propertiesEntry() !== null ||
     inlineRename() !== null ||
     launcherOpen() ||
+    onboardingModalOpen() ||
     settingsOpen() ||
     activePaneDrag() !== null ||
     hasOpenContextMenu()

@@ -20,6 +20,7 @@ import {
   closeProperties,
   closeQuickLook,
   closeTab,
+  completeOnboarding,
   confirmDelete,
   conflictPrompt,
   copyPathsToClipboard,
@@ -43,6 +44,7 @@ import {
   launcherOpen,
   listRowCount,
   moveSelection,
+  onboardingModalOpen,
   openEntry,
   openExplorerWindow,
   openInTerminal,
@@ -202,6 +204,7 @@ export function canNavigateFileList(): boolean {
     !settingsOpen() &&
     !quickLookEntry() &&
     !propertiesEntry() &&
+    !onboardingModalOpen() &&
     !launcherOpen() &&
     (!isVirtualView(currentPath()) || paneIsGlobalSearch(activePane())) &&
     keyboardZone() === "files"
@@ -215,6 +218,7 @@ export function canToggleQuickLook(): boolean {
     inlineRename() ||
     conflictPrompt() ||
     settingsOpen() ||
+    onboardingModalOpen() ||
     launcherOpen()
   ) {
     return false;
@@ -346,6 +350,7 @@ export function bindExplorerWindowKeymaps(options: {
           conflictPrompt() ||
           settingsOpen() ||
           quickLookEntry() ||
+          onboardingModalOpen() ||
           launcherOpen()
         ) {
           return;
@@ -375,6 +380,8 @@ export function bindExplorerWindowKeymaps(options: {
       () => {
         if (launcherOpen()) {
           closeLauncher();
+        } else if (onboardingModalOpen()) {
+          completeOnboarding();
         } else if (inlineRename()) {
           cancelInlineRename();
         } else if (activeFileDrag()) {

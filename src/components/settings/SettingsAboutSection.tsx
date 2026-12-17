@@ -21,6 +21,7 @@ import {
   openAvailableReleaseNotes,
   openCurrentReleaseNotes,
   openNewTab,
+  openOnboardingModal,
   openUpdateDownloadPage,
   serviceUpdating,
   setAutoDownloadUpdates,
@@ -135,6 +136,14 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
               size="sm"
               testID="about-changelog-btn"
               onPress={openCurrentReleaseNotes}
+            />
+            <Button
+              label={t("settings.about.welcomeGuide")}
+              icon="star"
+              variant="outline"
+              size="sm"
+              testID="about-onboarding-btn"
+              onPress={() => openOnboardingModal()}
             />
             <Button
               label={t("settings.about.openLogs")}

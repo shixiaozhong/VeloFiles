@@ -37,6 +37,7 @@ import {
   type FontSizePreference,
   type ThemePreference,
 } from "../ui";
+import { currentWindowId } from "./windows";
 
 export type ViewMode = "details" | "list" | "grid" | "columns";
 export type GridIconSize = "xl" | "lg" | "md" | "sm";
@@ -248,6 +249,7 @@ interface SavedPrefs {
   pinnedShellVerbs?: PinnedShellVerb[];
   detailsColumns?: Partial<DetailsColumnWidths>;
   autoFitNameColumn?: boolean;
+  onboardingCompleted?: boolean;
 }
 
 const KNOWN_USER_FOLDER_IDS = new Set([
@@ -414,6 +416,10 @@ const _gitMaxConcurrency = signal(2);
 const _pinnedShellVerbs = signal<PinnedShellVerb[]>([]);
 const _autoFitNameColumn = signal(true);
 const _detailsColumnWidths = signal<DetailsColumnWidths>({ ...DEFAULT_DETAILS_COLUMN_WIDTHS });
+const _onboardingCompleted = signal(false);
+const _onboardingModalWindowId = signal<string | null>(null);
+let _onboardingFreshInstall = false;
+let _onboardingExplicitPending = false;
 
 function normalizeFavPath(path: string): string {
   return path.replace(/[\\/]+$/, "").toLowerCase();
@@ -646,6 +652,7 @@ function persistPrefs() {
     pinnedShellVerbs: _pinnedShellVerbs(),
     detailsColumns: _detailsColumnWidths(),
     autoFitNameColumn: _autoFitNameColumn(),
+    onboardingCompleted: _onboardingCompleted(),
   };
   void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch((err) => {
     logWarn("prefs", "Failed to persist preferences", err);
@@ -653,11 +660,32 @@ function persistPrefs() {
 }
 
 // Hydrate preferences once on startup.
-export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
-  .then((raw) => {
-    if (!raw) return;
+export const prefsHydrated: Promise<void> = Promise.all([
+  Storage.getItem(PREFS_KEY),
+  Storage.getItem("explorer.updater.lastSeenVersion.v1"),
+  Storage.getItem("explorer.updater.pendingReleaseNotes.v1"),
+])
+  .then(([raw, lastSeenVersion, pendingReleaseNotes]) => {
+    if (!raw) {
+      if (lastSeenVersion || pendingReleaseNotes) {
+        // Existing user upgrading from a release prior to onboarding (even if they never edited prefs).
+        _onboardingCompleted.set(true);
+      } else {
+        _onboardingFreshInstall = true;
+      }
+      return;
+    }
     const saved = JSON.parse(raw) as SavedPrefs;
     batch(() => {
+      if (typeof saved.onboardingCompleted === "boolean") {
+        _onboardingCompleted.set(saved.onboardingCompleted);
+        if (!saved.onboardingCompleted) {
+          _onboardingExplicitPending = true;
+        }
+      } else {
+        // Existing prefs created before the onboarding guide existed: do not interrupt upgraders.
+        _onboardingCompleted.set(true);
+      }
       if (typeof saved.rememberFolderView === "boolean") {
         _rememberFolderView.set(saved.rememberFolderView);
       }
@@ -1961,4 +1989,60 @@ export function setPreviewDetailsPaneText(enabled: boolean) {
   if (_previewDetailsPaneText() === enabled) return;
   _previewDetailsPaneText.set(enabled);
   persistPrefs();
+}
+
+export function setGlobalViewMode(mode: "details" | "list" | "grid") {
+  if (_globalViewMode() === mode) return;
+  _globalViewMode.set(mode);
+  persistPrefs();
+}
+
+export const onboardingCompleted = () => _onboardingCompleted();
+
+export function onboardingModalOpen(windowId?: string): boolean {
+  const cur = _onboardingModalWindowId();
+  if (!cur) return false;
+  return cur === (windowId ?? currentWindowId());
+}
+
+export function anyOnboardingModalOpen(): boolean {
+  return _onboardingModalWindowId() !== null;
+}
+
+export function openOnboardingModal(windowId?: string): void {
+  _onboardingModalWindowId.set(windowId ?? currentWindowId());
+}
+
+export function closeOnboardingModal(windowId?: string): void {
+  const cur = _onboardingModalWindowId();
+  if (!cur) return;
+  if (windowId && cur !== windowId) return;
+  _onboardingModalWindowId.set(null);
+}
+
+export function completeOnboarding(windowId?: string): void {
+  if (!_onboardingCompleted()) {
+    _onboardingCompleted.set(true);
+    persistPrefs();
+  }
+  closeOnboardingModal(windowId);
+}
+
+/**
+ * Opens the first-run welcome onboarding modal on a brand-new packaged install (or when
+ * `onboardingCompleted: false` is explicitly present in storage), skipping silent autostart
+ * and direct external folder launches.
+ */
+export function maybeOpenFirstRunOnboarding(options: {
+  windowId: string;
+  isPackaged: boolean;
+  skipAutoOpen: boolean;
+}): void {
+  void prefsHydrated.then(() => {
+    if (options.skipAutoOpen) return;
+    if (_onboardingCompleted()) return;
+    if (_onboardingExplicitPending || (_onboardingFreshInstall && options.isPackaged)) {
+      _onboardingModalWindowId.set(options.windowId);
+    }
+  });
 }

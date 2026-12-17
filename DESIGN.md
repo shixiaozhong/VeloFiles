@@ -45,6 +45,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Transfer pause / resume banner state | Semantic `warning` progress bar & icon swap with instant pause/resume button feedback | Instant |
 | Tab drag-to-detach ghost | Floating `FileDragGhost` badge & icon swap (`external-link`) when dragged away from the tab bar | Instant |
 | Release Notes ("What's New") modal | `Dialog` `animation="fade"` | Instant |
+| First-run Welcome Onboarding modal (`OnboardingModal`) | `Dialog` `animation="fade"`; step indicator & option chip wash via `MOTION_CLASSES.hoverWash` (`duration-120`) | Instant |
 | DiskTree mode switcher (`Analyzer` / `Duplicates` / `Health`) & filter pills | Surface/border color transition (`MOTION_CLASSES.hoverWash`, `duration-120`); view swaps cleanly without per-row list enter flicker | Instant |
 | DiskTree Duplicates & Space Health list rows & selection checkboxes | `MOTION_CLASSES.hoverWash` (`duration-120`) hover/selection wash; no per-row enter animation on virtualized `List` cells | Instant |
 | DiskTree NTFS Hardlink merge confirmation modal | `Dialog` `animation="fade"` | Instant |

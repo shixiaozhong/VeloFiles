@@ -959,3 +959,97 @@ test("derives WCAG-adapted light and dark accent tokens for Follow system accent
   expect(fallbackTheme.cssVars?.light?.primary).toBe(ACCENT_PRESETS[0].light.primary);
   expect(fallbackTheme.cssVars?.dark?.primary).toBe(ACCENT_PRESETS[0].dark.primary);
 });
+
+test("opens welcome onboarding guide on fresh packaged launch, steps through all 5 pages, persists completion, and reopens from About", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.shellIntegrationStatus": {
+          available: true,
+          exePath: "C:\\Program Files\\VeloFiles\\VeloFiles.exe",
+          defaultFolderHandler: false,
+          winEHandler: false,
+        },
+        "OsShell.syncWindowsLaunchAtLogin": "absent",
+      },
+    },
+  });
+
+  // Brand-new packaged install opens on the calm Welcome Intro page (Step 1)
+  await app.waitFor("id:onboarding-modal");
+  await app.waitFor("id:onboarding-step-welcome");
+  expect(app.shows("id:onboarding-back-btn")).toBe(false);
+
+  // Step 2: Personalize Appearance (pick Dark theme & Green accent live)
+  await app.press("id:onboarding-next-btn");
+  await app.waitFor("id:onboarding-step-appearance");
+  await app.press("id:onboarding-theme-dark");
+  expect(app.accessibility("id:onboarding-theme-dark")?.selected).toBe(true);
+  await app.press("id:onboarding-accent-green");
+  expect(app.accessibility("id:onboarding-accent-green")?.selected).toBe(true);
+
+  // Step 3: Browsing & Windows Integration
+  await app.press("id:onboarding-next-btn");
+  await app.waitFor("id:onboarding-step-browsing");
+  await app.press("id:onboarding-view-grid");
+  expect(app.accessibility("id:onboarding-view-grid")?.selected).toBe(true);
+  await app.press("id:onboarding-loc-downloads");
+  expect(app.accessibility("id:onboarding-loc-downloads")?.selected).toBe(true);
+
+  // Back button returns cleanly to Appearance, then step tab jumps to Tools (Step 4)
+  await app.press("id:onboarding-back-btn");
+  await app.waitFor("id:onboarding-step-appearance");
+  await app.press("id:onboarding-step-tab-tools");
+  await app.waitFor("id:onboarding-step-tools");
+
+  // Step 4: Toggle DiskTree on
+  expect(app.accessibility("id:onboarding-disktree-switch")?.checked).toBe("false");
+  await app.press("id:onboarding-disktree-switch");
+  expect(app.accessibility("id:onboarding-disktree-switch")?.checked).toBe("true");
+
+  // Step 5: Shortcuts overview & Finish
+  await app.press("id:onboarding-next-btn");
+  await app.waitFor("id:onboarding-step-shortcuts");
+  await app.waitFor("id:onboarding-finish-btn");
+  expect(app.shows("id:onboarding-skip-btn")).toBe(false);
+
+  await app.press("id:onboarding-finish-btn");
+  await app.waitFor("id:onboarding-modal", { state: "gone" });
+
+  // Reopen anytime from Settings -> About -> Welcome guide; resets to Step 1 (Welcome) and Skip closes
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-about");
+  await app.waitFor("id:about-onboarding-btn");
+  await app.press("id:about-onboarding-btn");
+  await app.waitFor("id:onboarding-modal");
+  await app.waitFor("id:onboarding-step-welcome");
+  await app.press("id:onboarding-skip-btn");
+  await app.waitFor("id:onboarding-modal", { state: "gone" });
+});
+
+test("does not auto-open onboarding for existing upgrading users on packaged launch", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({
+        theme: "dark",
+      }),
+    },
+    modules: {
+      "os-shell": {
+        "OsShell.shellIntegrationStatus": {
+          available: true,
+          exePath: "C:\\Program Files\\VeloFiles\\VeloFiles.exe",
+          defaultFolderHandler: false,
+          winEHandler: false,
+        },
+      },
+    },
+  });
+
+  await app.waitFor("App.tsx");
+  await app.wait(80);
+  expect(app.shows("id:onboarding-modal")).toBe(false);
+});
