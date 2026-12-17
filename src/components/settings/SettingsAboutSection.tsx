@@ -1,6 +1,6 @@
-// About section (application metadata, whole-app updater, and environment diagnostics).
-import { cleanup, Clipboard, Image, signal, View } from "nsh";
-import { Switch } from "nsh/base";
+// About section (application identity, Argus-style grouped update controls, and index service updates).
+import { cleanup, Clipboard, Image, Notifications, signal, View } from "nsh";
+import { Button as BaseButton, Switch } from "nsh/base";
 import { OsShell } from "os-shell";
 import appIcon from "../../../assets/icon.png";
 import nshManifest from "../../../nsh.json";
@@ -10,37 +10,88 @@ import { getLogDirPath } from "../../logger";
 import {
   applyUpdateNow,
   applyUpdateOnQuit,
+  autoCheckUpdates,
   autoDownloadUpdates,
   availableUpdate,
+  BUILTIN_UPDATE_PROXIES,
   cancelUpdateDownload,
   checkUpdatesManually,
   downloadAvailableUpdate,
   indexStatus,
   installIndexService,
   installQueuedOnQuit,
+  lastUpdateCheckAt,
+  lastUpdateCheckSource,
+  normalizeUpdateProxyBase,
+  notifyOnUpdate,
   openAvailableReleaseNotes,
   openCurrentReleaseNotes,
   openNewTab,
   openOnboardingModal,
   openUpdateDownloadPage,
   serviceUpdating,
+  setAutoCheckUpdates,
   setAutoDownloadUpdates,
+  setNotifyOnUpdate,
+  setShowReleaseNotesAfterUpdate,
+  setUpdateCustomProxyUrl,
+  setUpdateProxyPreset,
+  setUpdateRouteMode,
+  showReleaseNotesAfterUpdate,
+  syncAutoCheckUpdatesSchedule,
   updateCancelling,
+  updateCustomProxyUrl,
   updateError,
   updateProgress,
   updateProgressPercent,
+  updateProxyPreset,
+  updateRouteMode,
   updateStatus,
+  type UpdateProxyPreset,
+  type UpdateRouteMode,
 } from "../../store";
-import { Badge, Button, Icon, Text } from "../../ui";
+import {
+  Badge,
+  Button,
+  Icon,
+  Input,
+  Menu,
+  MenuItem,
+  MOTION_CLASSES,
+  Text,
+  type IconName,
+} from "../../ui";
 import {
   ABOUT_KEYWORDS,
   formatIndexSummary,
   formatPlatformName,
-  SettingCard,
+  SettingGroupRow,
   type ShowCardFn,
 } from "./settingsShared";
 
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
+
+const SWITCH_TRACK_CLASS =
+  "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
+const SWITCH_THUMB_CLASS =
+  "size-4 rounded-full bg-foreground/80 shadow-xs transition-transform checked:translate-x-5 checked:bg-primary-foreground";
+
+const UPDATE_ROUTE_OPTIONS: { id: UpdateRouteMode; label: () => string }[] = [
+  { id: "auto", label: () => t("settings.about.updateRouteAuto") },
+  { id: "github", label: () => t("settings.about.updateRouteGithub") },
+  { id: "proxy", label: () => t("settings.about.updateRouteProxy") },
+];
+
+const UPDATE_PROXY_OPTIONS: { id: UpdateProxyPreset; label: () => string }[] = [
+  ...BUILTIN_UPDATE_PROXIES.map((host) => ({ id: host as UpdateProxyPreset, label: () => host })),
+  { id: "custom", label: () => t("settings.about.updateProxyCustom") },
+];
+
+function formatLastCheckedTime(ms: number): string {
+  const d = new Date(ms);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: number }) {
   const copiedAboutInfo = signal(false);
@@ -78,6 +129,34 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
     return t("settings.about.updateCheckBtn");
   };
 
+  const statusHeadline = () => {
+    const st = updateStatus();
+    if (st === "checking") return t("settings.about.updateChecking");
+    if (st === "available") {
+      return t("settings.about.updateAvailable", { version: availableUpdate()?.version ?? "" });
+    }
+    if (st === "downloading") {
+      return t("settings.about.updateDownloadingVersion", {
+        version: availableUpdate()?.version ?? "",
+      });
+    }
+    if (st === "ready") {
+      return installQueuedOnQuit()
+        ? t("settings.about.updateQueuedOnQuit", { version: availableUpdate()?.version ?? "" })
+        : t("settings.about.updateReady", { version: availableUpdate()?.version ?? "" });
+    }
+    if (st === "error") return t("settings.about.updateErrorTitle");
+    return t("settings.about.updateUpToDateTitle");
+  };
+
+  const statusIcon = (): IconName => {
+    const st = updateStatus();
+    if (st === "checking") return "refresh-cw";
+    if (st === "error") return "alert-circle";
+    if (st === "ready" || st === "up-to-date") return "check";
+    return "download";
+  };
+
   const downloadProgressText = () => {
     const prog = updateProgress();
     if (!prog) return t("settings.about.updateDownloading");
@@ -88,9 +167,42 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
     return formatBytes(prog.received);
   };
 
+  const routeLabel = () =>
+    UPDATE_ROUTE_OPTIONS.find((opt) => opt.id === updateRouteMode())?.label() ??
+    t("settings.about.updateRouteAuto");
+
+  const proxyLabel = () => {
+    const preset = updateProxyPreset();
+    if (preset === "custom") {
+      const custom = updateCustomProxyUrl();
+      return custom ? custom.replace(/^https?:\/\//i, "").replace(/\/+$/, "") : t("settings.about.updateProxyCustom");
+    }
+    return preset;
+  };
+
+  const customProxyInvalid = () => {
+    const val = updateCustomProxyUrl();
+    return val.length > 0 && normalizeUpdateProxyBase(val) === null;
+  };
+
+  const toggleNotifyOnUpdate = (enabled: boolean) => {
+    setNotifyOnUpdate(enabled);
+    if (enabled) {
+      void Notifications.permission()
+        .then((perm) => {
+          if (perm === "default") {
+            return Notifications.requestPermission();
+          }
+          return perm;
+        })
+        .catch(() => {});
+    }
+  };
+
   return (
     <If when={props.showCard("about", ABOUT_KEYWORDS)}>
-      <View testID="settings-about-section" class="gap-4">
+      <View testID="settings-about-section" class="gap-5">
+        {/* Brand Hero Card */}
         <View
           testID="about-hero-card"
           class="gap-4 rounded-xl border border-border bg-background/50 p-5"
@@ -130,14 +242,6 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
               onPress={copyAboutInfo}
             />
             <Button
-              label={t("settings.about.changelog")}
-              icon="book-open"
-              variant="outline"
-              size="sm"
-              testID="about-changelog-btn"
-              onPress={openCurrentReleaseNotes}
-            />
-            <Button
               label={t("settings.about.welcomeGuide")}
               icon="star"
               variant="outline"
@@ -167,147 +271,131 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
           </View>
         </View>
 
-        <SettingCard
-          title={t("settings.about.updateTitle")}
-          description={t("settings.about.updateDesc")}
-          right={
-            <Button
-              label={checkButtonLabel()}
-              icon="refresh-cw"
-              variant="outline"
-              size="sm"
-              disabled={isBusyCheckingOrDownloading()}
-              testID="about-check-updates-btn"
-              onPress={() => void checkUpdatesManually()}
-            />
-          }
-        >
-          <View class="gap-3 border-t border-border pt-3">
-            <View class="flex-row items-center justify-between gap-4">
-              <View class="flex-1 min-w-0 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
-                  {t("settings.about.updateAutoDownloadTitle")}
-                </Text>
-                <Text class="text-xs text-muted-foreground">
-                  {t("settings.about.updateAutoDownloadDesc")}
-                </Text>
-              </View>
-              <Switch
-                checked={autoDownloadUpdates()}
-                onChange={(e) => {
-                  setAutoDownloadUpdates(e.checked);
-                  if (e.checked && updateStatus() === "available" && availableUpdate()?.canInstall) {
-                    void downloadAvailableUpdate({ autoQueueOnQuit: true });
-                  }
-                }}
-                testID="about-auto-download-switch"
-                accessibilityLabel={t("settings.about.updateAutoDownloadTitle")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
-              />
-            </View>
+        {/* Argus-Style Grouped Updates Section */}
+        <View class="gap-2.5">
+          <Text class="text-sm font-semibold text-foreground">
+            {t("settings.about.updateTitle")}
+          </Text>
 
-            <If when={updateStatus() !== "idle"}>
-              <View
-                testID="about-update-status"
-                class="gap-2.5 rounded-lg border border-border/80 bg-card px-3.5 py-3"
-              >
-                <If when={updateStatus() === "checking"}>
-                  <View class="flex-row items-center gap-2">
-                    <Icon name="refresh-cw" size={14} tone="primary" />
-                    <Text class="text-xs text-muted-foreground">
-                      {t("settings.about.updateChecking")}
-                    </Text>
+          <View
+            testID="about-updates-group"
+            class="overflow-hidden rounded-xl border border-border bg-background/50"
+          >
+            {/* Row 1: Update Status + Check / Download / Install Controls */}
+            <View class="gap-2.5 border-b border-border/60 px-4 py-3.5">
+              <View class="flex-row items-center justify-between gap-4">
+                <View class="flex-1 min-w-0 flex-row items-start gap-3">
+                  <View class="mt-0.5 w-5 shrink-0 items-center justify-center">
+                    <Icon
+                      name={statusIcon()}
+                      size={15}
+                      tone={
+                        updateStatus() === "error"
+                          ? "destructive"
+                          : updateStatus() === "available" || updateStatus() === "ready"
+                            ? "primary"
+                            : "muted"
+                      }
+                    />
                   </View>
-                </If>
+                  <View class="flex-1 min-w-0 gap-0.5">
+                    <Text class="text-[13px] font-medium text-foreground">
+                      {statusHeadline()}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground">
+                      {t("settings.about.updateCurrentVersion", { version: nshManifest.version })}
+                    </Text>
+                    <If when={lastUpdateCheckAt() !== null}>
+                      <Text
+                        testID="about-last-checked-text"
+                        class="text-xs text-muted-foreground tabular-nums"
+                      >
+                        {t("settings.about.updateLastChecked", {
+                          time: formatLastCheckedTime(lastUpdateCheckAt()!),
+                          source: lastUpdateCheckSource(),
+                        })}
+                      </Text>
+                    </If>
+                  </View>
+                </View>
 
-                <If when={updateStatus() === "up-to-date"}>
-                  <View class="flex-row items-center gap-2">
-                    <Icon name="check" size={14} tone="primary" />
-                    <Text class="text-xs font-medium text-foreground">
+                <View class="shrink-0">
+                  <Button
+                    label={checkButtonLabel()}
+                    icon="refresh-cw"
+                    variant="outline"
+                    size="sm"
+                    disabled={isBusyCheckingOrDownloading()}
+                    testID="about-check-updates-btn"
+                    onPress={() => void checkUpdatesManually()}
+                  />
+                </View>
+              </View>
+
+              <If when={updateStatus() !== "idle"}>
+                <View testID="about-update-status" class="gap-2 pl-8">
+                  <If when={updateStatus() === "up-to-date"}>
+                    <Text class="text-xs text-muted-foreground">
                       {t("settings.about.updateUpToDate", { version: nshManifest.version })}
                     </Text>
-                  </View>
-                </If>
+                  </If>
 
-                <If when={updateStatus() === "dev"}>
-                  <View class="flex-row items-center gap-2">
-                    <Icon name="info" size={14} tone="muted" />
-                    <Text class="flex-1 text-xs text-muted-foreground">
+                  <If when={updateStatus() === "dev"}>
+                    <Text class="text-xs text-muted-foreground">
                       {t("settings.about.updateDevNotice")}
                     </Text>
-                  </View>
-                </If>
+                  </If>
 
-                <If when={updateStatus() === "error"}>
-                  <View class="flex-row items-start gap-2">
-                    <Icon name="alert-circle" size={14} tone="destructive" />
-                    <Text class="flex-1 text-xs text-destructive">
+                  <If when={updateStatus() === "error"}>
+                    <Text class="text-xs text-destructive">
                       {t("settings.about.updateError", {
                         error: updateError() ?? t("common.unknownError"),
                       })}
                     </Text>
-                  </View>
-                </If>
+                  </If>
 
-                <If when={updateStatus() === "available" ? availableUpdate() : null}>
-                  {(upd) => (
-                    <View class="gap-2.5">
-                      <View class="flex-row flex-wrap items-center justify-between gap-2">
-                        <View class="flex-row items-center gap-2">
-                          <Icon name="download" size={14} tone="primary" />
-                          <Text class="text-xs font-semibold text-foreground">
-                            {t("settings.about.updateAvailable", { version: upd().version })}
-                          </Text>
-                        </View>
-                        <View class="flex-row flex-wrap items-center gap-2">
-                          <If when={Boolean(upd().notes && upd().notes!.trim().length > 0)}>
+                  <If when={updateStatus() === "available" ? availableUpdate() : null}>
+                    {(upd) => (
+                      <View class="flex-row flex-wrap items-center gap-2 pt-0.5">
+                        <If
+                          when={upd().canInstall}
+                          else={
                             <Button
-                              label={t("settings.about.viewReleaseNotes")}
-                              icon="book-open"
-                              variant="outline"
-                              size="sm"
-                              testID="about-view-release-notes-btn"
-                              onPress={openAvailableReleaseNotes}
-                            />
-                          </If>
-                          <If
-                            when={upd().canInstall}
-                            else={
-                              <Button
-                                label={t("settings.about.updateOpenDownload")}
-                                icon="external-link"
-                                variant="primary"
-                                size="sm"
-                                testID="about-open-download-btn"
-                                onPress={openUpdateDownloadPage}
-                              />
-                            }
-                          >
-                            <Button
-                              label={t("settings.about.updateDownloadBtn")}
-                              icon="download"
+                              label={t("settings.about.updateOpenDownload")}
+                              icon="external-link"
                               variant="primary"
                               size="sm"
-                              testID="about-download-update-btn"
-                              onPress={() => void downloadAvailableUpdate({ autoQueueOnQuit: true })}
+                              testID="about-open-download-btn"
+                              onPress={openUpdateDownloadPage}
                             />
-                          </If>
-                        </View>
+                          }
+                        >
+                          <Button
+                            label={t("settings.about.updateDownloadBtn")}
+                            icon="download"
+                            variant="primary"
+                            size="sm"
+                            testID="about-download-update-btn"
+                            onPress={() => void downloadAvailableUpdate({ autoQueueOnQuit: true })}
+                          />
+                        </If>
+                        <If when={Boolean(upd().notes && upd().notes!.trim().length > 0)}>
+                          <Button
+                            label={t("settings.about.viewReleaseNotes")}
+                            icon="book-open"
+                            variant="outline"
+                            size="sm"
+                            testID="about-view-release-notes-btn"
+                            onPress={openAvailableReleaseNotes}
+                          />
+                        </If>
                       </View>
-                    </View>
-                  )}
-                </If>
+                    )}
+                  </If>
 
-                <If when={updateStatus() === "downloading"}>
-                  <View class="gap-2">
-                    <View class="flex-row items-center justify-between gap-2">
-                      <Text class="text-xs font-medium text-foreground">
-                        {t("settings.about.updateDownloadingVersion", {
-                          version: availableUpdate()?.version ?? "",
-                        })}
-                      </Text>
-                      <View class="flex-row items-center gap-2">
+                  <If when={updateStatus() === "downloading"}>
+                    <View class="gap-2 pt-0.5">
+                      <View class="flex-row items-center justify-between gap-2">
                         <Text class="font-mono text-xs text-muted-foreground tabular-nums">
                           {downloadProgressText()}
                         </Text>
@@ -324,33 +412,19 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                           onPress={cancelUpdateDownload}
                         />
                       </View>
+                      <View class="h-1.5 overflow-hidden rounded-full bg-muted">
+                        <View
+                          class="h-full rounded-full bg-primary"
+                          style={{
+                            width: `${updateProgressPercent() ?? 20}%`,
+                          }}
+                        />
+                      </View>
                     </View>
-                    <View class="h-1.5 overflow-hidden rounded-full bg-muted">
-                      <View
-                        class="h-full rounded-full bg-primary"
-                        style={{
-                          width: `${updateProgressPercent() ?? 20}%`,
-                        }}
-                      />
-                    </View>
-                  </View>
-                </If>
+                  </If>
 
-                <If when={updateStatus() === "ready"}>
-                  <View class="gap-2.5">
-                    <View class="flex-row items-center gap-2">
-                      <Icon name="check" size={14} tone="primary" />
-                      <Text class="flex-1 text-xs font-medium text-foreground">
-                        {installQueuedOnQuit()
-                          ? t("settings.about.updateQueuedOnQuit", {
-                              version: availableUpdate()?.version ?? "",
-                            })
-                          : t("settings.about.updateReady", {
-                              version: availableUpdate()?.version ?? "",
-                            })}
-                      </Text>
-                    </View>
-                    <View class="flex-row flex-wrap gap-2">
+                  <If when={updateStatus() === "ready"}>
+                    <View class="flex-row flex-wrap items-center gap-2 pt-0.5">
                       <Button
                         label={t("settings.about.updateInstallNow")}
                         icon="refresh-cw"
@@ -377,95 +451,228 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                         onPress={openAvailableReleaseNotes}
                       />
                     </View>
+                  </If>
+                </View>
+              </If>
+            </View>
+
+            {/* Row 2: Automatic Update Checks */}
+            <SettingGroupRow
+              icon="timer"
+              title={t("settings.about.updateAutoCheckTitle")}
+              description={t("settings.about.updateAutoCheckDesc")}
+              right={
+                <Switch
+                  testID="about-auto-check-switch"
+                  checked={autoCheckUpdates()}
+                  onChange={(e) => {
+                    setAutoCheckUpdates(e.checked);
+                    syncAutoCheckUpdatesSchedule(e.checked);
+                  }}
+                  accessibilityLabel={t("settings.about.updateAutoCheckTitle")}
+                  trackClass={SWITCH_TRACK_CLASS}
+                  thumbClass={SWITCH_THUMB_CLASS}
+                />
+              }
+            />
+
+            {/* Row 3: Automatic Background Download */}
+            <SettingGroupRow
+              icon="cloud-download"
+              title={t("settings.about.updateAutoDownloadTitle")}
+              description={t("settings.about.updateAutoDownloadDesc")}
+              right={
+                <Switch
+                  testID="about-auto-download-switch"
+                  checked={autoDownloadUpdates()}
+                  onChange={(e) => {
+                    setAutoDownloadUpdates(e.checked);
+                    if (
+                      e.checked &&
+                      updateStatus() === "available" &&
+                      availableUpdate()?.canInstall
+                    ) {
+                      void downloadAvailableUpdate({ autoQueueOnQuit: true });
+                    }
+                  }}
+                  accessibilityLabel={t("settings.about.updateAutoDownloadTitle")}
+                  trackClass={SWITCH_TRACK_CLASS}
+                  thumbClass={SWITCH_THUMB_CLASS}
+                />
+              }
+            />
+
+            {/* Row 4: Notify When Updates Are Available */}
+            <SettingGroupRow
+              icon="bell"
+              title={t("settings.about.updateNotifyTitle")}
+              description={t("settings.about.updateNotifyDesc")}
+              right={
+                <Switch
+                  testID="about-notify-update-switch"
+                  checked={notifyOnUpdate()}
+                  onChange={(e) => toggleNotifyOnUpdate(e.checked)}
+                  accessibilityLabel={t("settings.about.updateNotifyTitle")}
+                  trackClass={SWITCH_TRACK_CLASS}
+                  thumbClass={SWITCH_THUMB_CLASS}
+                />
+              }
+            />
+
+            {/* Row 5: Show Release Notes After Updating + View Current Release Button */}
+            <SettingGroupRow
+              icon="scroll-text"
+              title={t("settings.about.updateShowNotesTitle")}
+              description={t("settings.about.updateShowNotesDesc")}
+              right={
+                <View class="flex-row items-center gap-3">
+                  <Button
+                    label={t("settings.about.updateViewCurrentNotes")}
+                    variant="outline"
+                    size="sm"
+                    testID="about-changelog-btn"
+                    onPress={openCurrentReleaseNotes}
+                  />
+                  <Switch
+                    testID="about-show-release-notes-switch"
+                    checked={showReleaseNotesAfterUpdate()}
+                    onChange={(e) => setShowReleaseNotesAfterUpdate(e.checked)}
+                    accessibilityLabel={t("settings.about.updateShowNotesTitle")}
+                    trackClass={SWITCH_TRACK_CLASS}
+                    thumbClass={SWITCH_THUMB_CLASS}
+                  />
+                </View>
+              }
+            />
+
+            {/* Row 6: Download Route */}
+            <SettingGroupRow
+              icon="globe"
+              title={t("settings.about.updateRouteTitle")}
+              description={t("settings.about.updateRouteDesc")}
+              last={updateRouteMode() === "github"}
+              right={
+                <Menu
+                  align="end"
+                  trigger={
+                    <BaseButton
+                      testID="about-update-route-trigger"
+                      accessibilityLabel={t("settings.about.updateRouteA11y")}
+                      class={`h-8 flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                    >
+                      <Text class="text-xs text-foreground">{routeLabel()}</Text>
+                      <Icon name="chevron-down" size={12} tone="muted" />
+                    </BaseButton>
+                  }
+                >
+                  <Each of={UPDATE_ROUTE_OPTIONS} key={(opt) => opt.id}>
+                    {(opt) => (
+                      <MenuItem
+                        label={opt().label()}
+                        icon={updateRouteMode() === opt().id ? "check" : undefined}
+                        onSelect={() => setUpdateRouteMode(opt().id)}
+                      />
+                    )}
+                  </Each>
+                </Menu>
+              }
+            />
+
+            {/* Row 7: Acceleration Proxy (shown when route is Auto or Proxy only) */}
+            <If when={updateRouteMode() !== "github"}>
+              <View class="gap-2.5 px-4 py-3.5">
+                <View class="flex-row items-center justify-between gap-4">
+                  <View class="flex-1 min-w-0 flex-row items-center gap-3">
+                    <View class="w-5 shrink-0 items-center justify-center">
+                      <Icon name="arrow-up-down" size={15} tone="muted" />
+                    </View>
+                    <View class="flex-1 min-w-0 gap-0.5">
+                      <Text class="text-[13px] font-medium text-foreground">
+                        {t("settings.about.updateProxyTitle")}
+                      </Text>
+                      <Text class="text-xs text-muted-foreground">
+                        {updateRouteMode() === "proxy"
+                          ? t("settings.about.updateProxyDescOnly")
+                          : t("settings.about.updateProxyDesc")}
+                      </Text>
+                    </View>
+                  </View>
+                  <View class="shrink-0">
+                    <Menu
+                      align="end"
+                      trigger={
+                        <BaseButton
+                          testID="about-update-proxy-trigger"
+                          accessibilityLabel={t("settings.about.updateProxyA11y")}
+                          class={`h-8 flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                        >
+                          <Text class="text-xs text-foreground">{proxyLabel()}</Text>
+                          <Icon name="chevron-down" size={12} tone="muted" />
+                        </BaseButton>
+                      }
+                    >
+                      <Each of={UPDATE_PROXY_OPTIONS} key={(opt) => opt.id}>
+                        {(opt) => (
+                          <MenuItem
+                            label={opt().label()}
+                            icon={updateProxyPreset() === opt().id ? "check" : undefined}
+                            onSelect={() => setUpdateProxyPreset(opt().id)}
+                          />
+                        )}
+                      </Each>
+                    </Menu>
+                  </View>
+                </View>
+
+                <If when={updateProxyPreset() === "custom"}>
+                  <View class="gap-1 pl-8">
+                    <Input
+                      testID="about-custom-proxy-input"
+                      value={updateCustomProxyUrl()}
+                      placeholder={t("settings.about.updateProxyCustomPlaceholder")}
+                      accessibilityLabel={t("settings.about.updateProxyCustomA11y")}
+                      onChange={(val) => setUpdateCustomProxyUrl(val)}
+                      class="h-8 text-xs"
+                    />
+                    <If when={customProxyInvalid()}>
+                      <Text class="text-xs text-destructive">
+                        {t("settings.about.updateProxyCustomInvalid")}
+                      </Text>
+                    </If>
                   </View>
                 </If>
               </View>
             </If>
-
-            <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-              <View
-                testID="about-service-update-notice"
-                class="flex-row flex-wrap items-center justify-between gap-2.5 rounded-lg border border-primary/30 bg-accent/60 px-3.5 py-2.5"
-              >
-                <View class="flex-1 min-w-[180px] flex-row items-center gap-2">
-                  <Icon name="shield" size={14} tone="primary" />
-                  <Text class="flex-1 text-xs text-foreground">
-                    {t("launcher.updateServiceHint")}
-                  </Text>
-                </View>
-                <Button
-                  label={
-                    serviceUpdating()
-                      ? t("launcher.updatingServiceBtn")
-                      : t("launcher.updateService")
-                  }
-                  icon="download"
-                  variant="primary"
-                  size="sm"
-                  disabled={serviceUpdating()}
-                  testID="about-update-service-btn"
-                  onPress={installIndexService}
-                />
-              </View>
-            </If>
           </View>
-        </SettingCard>
+        </View>
 
-        <SettingCard
-          title={t("settings.about.envTitle")}
-          description={t("settings.about.envDesc")}
-        >
-          <View class="gap-2 border-t border-border pt-3">
-            <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
-              <Text class="text-xs text-muted-foreground">
-                {t("settings.about.versionLabel")}
-              </Text>
-              <Text class="font-mono text-xs font-medium text-foreground">
-                {`v${nshManifest.version}`}
-              </Text>
-            </View>
-            <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
-              <Text class="text-xs text-muted-foreground">
-                {t("settings.about.appIdLabel")}
-              </Text>
-              <Text class="font-mono text-xs text-foreground">
-                {nshManifest.id}
+        {/* Optional Index Service Update Notice */}
+        <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
+          <View
+            testID="about-service-update-notice"
+            class="flex-row flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/30 bg-accent/60 px-4 py-3"
+          >
+            <View class="flex-1 min-w-[180px] flex-row items-center gap-2">
+              <Icon name="shield" size={14} tone="primary" />
+              <Text class="flex-1 text-xs text-foreground">
+                {t("launcher.updateServiceHint")}
               </Text>
             </View>
-            <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
-              <Text class="text-xs text-muted-foreground">
-                {t("settings.about.platformLabel")}
-              </Text>
-              <Text class="text-xs text-foreground">
-                {formatPlatformName()}
-              </Text>
-            </View>
-            <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
-              <Text class="text-xs text-muted-foreground">
-                {t("settings.about.cpuLabel")}
-              </Text>
-              <Text class="text-xs text-foreground">
-                {t("settings.about.cpuValue", { count: props.cpuCount })}
-              </Text>
-            </View>
-            <View class="flex-row items-center justify-between gap-4 border-b border-border/50 pb-2">
-              <Text class="text-xs text-muted-foreground">
-                {t("settings.about.searchEngineLabel")}
-              </Text>
-              <Text class="flex-1 text-right text-xs text-foreground">
-                {formatIndexSummary()}
-              </Text>
-            </View>
-            <View class="flex-row items-center justify-between gap-4">
-              <Text class="text-xs text-muted-foreground">
-                {t("settings.about.stackLabel")}
-              </Text>
-              <Text class="text-xs text-foreground">
-                {t("settings.about.stackValue")}
-              </Text>
-            </View>
+            <Button
+              label={
+                serviceUpdating()
+                  ? t("launcher.updatingServiceBtn")
+                  : t("launcher.updateService")
+              }
+              icon="download"
+              variant="primary"
+              size="sm"
+              disabled={serviceUpdating()}
+              testID="about-update-service-btn"
+              onPress={installIndexService}
+            />
           </View>
-        </SettingCard>
+        </If>
       </View>
     </If>
   );

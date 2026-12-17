@@ -12,7 +12,9 @@
     ]
   },
   "updater": {
-    "github": "shixiaozhong/VeloFiles"
+    "github": "shixiaozhong/VeloFiles",
+    "source": "runtime",
+    "publicKey": "E6gfGig/Pbzqwl4O3UJzuc14P1bsuMNmeTReZvhIvMg="
   },
   "theme": {
     "cssVars": {

@@ -51,6 +51,9 @@ export type DiskTreeSort = "metric" | "oldest" | "newest";
 export type DiskTreeWorkerPreset = "miser" | "balanced" | "aggressive" | "max";
 export type PreviewMarkdownMode = "rendered" | "source";
 export type PreviewTextLimitKb = 256 | 512 | 1024 | 2048;
+export type UpdateRouteMode = "auto" | "github" | "proxy";
+export type UpdateProxyPreset = "gh-proxy.com" | "gh-proxy.org" | "ghfast.top" | "custom";
+export const BUILTIN_UPDATE_PROXIES = ["gh-proxy.com", "gh-proxy.org", "ghfast.top"] as const;
 export const PREVIEW_TEXT_LIMIT_PRESETS: readonly PreviewTextLimitKb[] = [256, 512, 1024, 2048];
 export type { AccentColor, FontFamilyPreference, LanguagePreference, ThemePreference };
 export { BUNDLED_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_SIZE_PRESETS, MAX_FONT_SIZE, MIN_FONT_SIZE };
@@ -216,7 +219,13 @@ interface SavedPrefs {
   singleWindowMode?: boolean;
   defaultOpenLocation?: DefaultOpenLocation;
   restoreTabsOnStartup?: boolean;
+  autoCheckUpdates?: boolean;
   autoDownloadUpdates?: boolean;
+  notifyOnUpdate?: boolean;
+  showReleaseNotesAfterUpdate?: boolean;
+  updateRouteMode?: UpdateRouteMode;
+  updateProxyPreset?: UpdateProxyPreset;
+  updateCustomProxyUrl?: string;
   fileTagsEnabled?: boolean;
   autoCalculateFolderSizes?: boolean;
   previewSpaceQuickLook?: boolean;
@@ -383,7 +392,13 @@ const _launchAtLogin = signal<boolean | null>(null);
 const _launchAtLoginBusy = signal(false);
 let _launchAtLoginGen = 0;
 let _launchAtLoginRefreshPromise: Promise<boolean> | null = null;
+const _autoCheckUpdates = signal(true);
 const _autoDownloadUpdates = signal(true);
+const _notifyOnUpdate = signal(true);
+const _showReleaseNotesAfterUpdate = signal(true);
+const _updateRouteMode = signal<UpdateRouteMode>("auto");
+const _updateProxyPreset = signal<UpdateProxyPreset>("gh-proxy.com");
+const _updateCustomProxyUrl = signal("");
 const _fileTagsEnabled = signal(true);
 const _autoCalculateFolderSizes = signal(false);
 const _previewSpaceQuickLook = signal(true);
@@ -619,7 +634,13 @@ function persistPrefs() {
     singleWindowMode: _singleWindowMode(),
     defaultOpenLocation: _defaultOpenLocation(),
     restoreTabsOnStartup: _restoreTabsOnStartup(),
+    autoCheckUpdates: _autoCheckUpdates(),
     autoDownloadUpdates: _autoDownloadUpdates(),
+    notifyOnUpdate: _notifyOnUpdate(),
+    showReleaseNotesAfterUpdate: _showReleaseNotesAfterUpdate(),
+    updateRouteMode: _updateRouteMode(),
+    updateProxyPreset: _updateProxyPreset(),
+    updateCustomProxyUrl: _updateCustomProxyUrl(),
     fileTagsEnabled: _fileTagsEnabled(),
     autoCalculateFolderSizes: _autoCalculateFolderSizes(),
     previewSpaceQuickLook: _previewSpaceQuickLook(),
@@ -823,8 +844,35 @@ export const prefsHydrated: Promise<void> = Promise.all([
       if (typeof saved.restoreTabsOnStartup === "boolean") {
         _restoreTabsOnStartup.set(saved.restoreTabsOnStartup);
       }
+      if (typeof saved.autoCheckUpdates === "boolean") {
+        _autoCheckUpdates.set(saved.autoCheckUpdates);
+      }
       if (typeof saved.autoDownloadUpdates === "boolean") {
         _autoDownloadUpdates.set(saved.autoDownloadUpdates);
+      }
+      if (typeof saved.notifyOnUpdate === "boolean") {
+        _notifyOnUpdate.set(saved.notifyOnUpdate);
+      }
+      if (typeof saved.showReleaseNotesAfterUpdate === "boolean") {
+        _showReleaseNotesAfterUpdate.set(saved.showReleaseNotesAfterUpdate);
+      }
+      if (
+        saved.updateRouteMode === "auto" ||
+        saved.updateRouteMode === "github" ||
+        saved.updateRouteMode === "proxy"
+      ) {
+        _updateRouteMode.set(saved.updateRouteMode);
+      }
+      if (
+        saved.updateProxyPreset === "gh-proxy.com" ||
+        saved.updateProxyPreset === "gh-proxy.org" ||
+        saved.updateProxyPreset === "ghfast.top" ||
+        saved.updateProxyPreset === "custom"
+      ) {
+        _updateProxyPreset.set(saved.updateProxyPreset);
+      }
+      if (typeof saved.updateCustomProxyUrl === "string") {
+        _updateCustomProxyUrl.set(saved.updateCustomProxyUrl.trim());
       }
       if (typeof saved.fileTagsEnabled === "boolean") {
         _fileTagsEnabled.set(saved.fileTagsEnabled);
@@ -1224,7 +1272,13 @@ export async function setLaunchAtLogin(next: boolean): Promise<void> {
 if (desktopAvailable) {
   void refreshLaunchAtLogin();
 }
+export const autoCheckUpdates = () => _autoCheckUpdates();
 export const autoDownloadUpdates = () => _autoDownloadUpdates();
+export const notifyOnUpdate = () => _notifyOnUpdate();
+export const showReleaseNotesAfterUpdate = () => _showReleaseNotesAfterUpdate();
+export const updateRouteMode = () => _updateRouteMode();
+export const updateProxyPreset = () => _updateProxyPreset();
+export const updateCustomProxyUrl = () => _updateCustomProxyUrl();
 export const fileTagsEnabled = () => _fileTagsEnabled();
 export const autoCalculateFolderSizes = () => _autoCalculateFolderSizes();
 export const previewSpaceQuickLook = () => _previewSpaceQuickLook();
@@ -1640,8 +1694,42 @@ export function setRestoreTabsOnStartup(enabled: boolean) {
   persistPrefs();
 }
 
+export function setAutoCheckUpdates(enabled: boolean) {
+  _autoCheckUpdates.set(enabled);
+  persistPrefs();
+}
+
 export function setAutoDownloadUpdates(enabled: boolean) {
   _autoDownloadUpdates.set(enabled);
+  persistPrefs();
+}
+
+export function setNotifyOnUpdate(enabled: boolean) {
+  _notifyOnUpdate.set(enabled);
+  persistPrefs();
+}
+
+export function setShowReleaseNotesAfterUpdate(enabled: boolean) {
+  _showReleaseNotesAfterUpdate.set(enabled);
+  persistPrefs();
+}
+
+export function setUpdateRouteMode(mode: UpdateRouteMode) {
+  if (_updateRouteMode() === mode) return;
+  _updateRouteMode.set(mode);
+  persistPrefs();
+}
+
+export function setUpdateProxyPreset(preset: UpdateProxyPreset) {
+  if (_updateProxyPreset() === preset) return;
+  _updateProxyPreset.set(preset);
+  persistPrefs();
+}
+
+export function setUpdateCustomProxyUrl(url: string) {
+  const trimmed = url.trim();
+  if (_updateCustomProxyUrl() === trimmed) return;
+  _updateCustomProxyUrl.set(trimmed);
   persistPrefs();
 }
 

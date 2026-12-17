@@ -121,9 +121,30 @@ jobs:
           Write-Host "Prepared $($downloaded.Count) previous archive(s) for delta patch generation."
 
       - name: Package Windows installer, portable ZIP & update manifest
+        env:
+          NSH_UPDATE_SECRET_KEY: ${{ secrets.NSH_UPDATE_SECRET_KEY }}
         run: |
           $prevRaw = "${{ steps.prev_releases.outputs.archives }}"
-          & scripts/package-windows.ps1 -ReleaseTag "${{ steps.version.outputs.tag }}" -PreviousArchives $prevRaw
+          $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
+          $needsKey = $null -ne $manifest.updater -and -not [string]::IsNullOrWhiteSpace([string]$manifest.updater.publicKey)
+          $tempKeyFile = ""
+          try {
+            if (-not [string]::IsNullOrWhiteSpace($env:NSH_UPDATE_SECRET_KEY)) {
+              $tempKeyFile = Join-Path $env:RUNNER_TEMP "velofiles-update.secret"
+              $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+              [System.IO.File]::WriteAllText($tempKeyFile, $env:NSH_UPDATE_SECRET_KEY.Trim(), $utf8NoBom)
+            } elseif ($needsKey) {
+              throw "nsh.json configures updater.publicKey, but repository secret NSH_UPDATE_SECRET_KEY is not set. Add the contents of update.secret to GitHub Actions Secrets before publishing a release."
+            }
+            & scripts/package-windows.ps1 `
+              -ReleaseTag "${{ steps.version.outputs.tag }}" `
+              -UpdateKeyPath $tempKeyFile `
+              -PreviousArchives $prevRaw
+          } finally {
+            if ($tempKeyFile -and (Test-Path -LiteralPath $tempKeyFile)) {
+              Remove-Item -LiteralPath $tempKeyFile -Force -ErrorAction SilentlyContinue
+            }
+          }
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

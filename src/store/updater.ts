@@ -1,7 +1,7 @@
 // Whole-app update store backed by NSH's built-in `nsh/updater` module.
 // Performs quiet startup & periodic background checks, optional auto-download with install-on-quit
 // staging, Sidebar status controls, and post-upgrade What's New release notes.
-import { batch, signal, Storage } from "nsh";
+import { batch, lifecycle, Notifications, signal, Storage } from "nsh";
 import {
   checkForUpdate,
   downloadUpdate,
@@ -16,9 +16,22 @@ import nshManifest from "../../nsh.json";
 import { locale, t } from "../i18n";
 import { logError, logWarn } from "../logger";
 import { getBundledReleaseNotes, notesMatchLocale, type ReleaseNotesEntry } from "../releaseNotes";
-import { activeTaskCount, confirmQuitIfBusy } from "./actionsCore";
-import { autoDownloadUpdates, languagePref, prefsHydrated } from "./prefs";
-import { currentWindowId } from "./windows";
+import { activeTaskCount, confirmQuitIfBusy, showNotice } from "./actionsCore";
+import {
+  autoCheckUpdates,
+  autoDownloadUpdates,
+  BUILTIN_UPDATE_PROXIES,
+  languagePref,
+  notifyOnUpdate,
+  prefsHydrated,
+  showReleaseNotesAfterUpdate,
+  updateCustomProxyUrl,
+  updateProxyPreset,
+  updateRouteMode,
+  type UpdateProxyPreset,
+  type UpdateRouteMode,
+} from "./prefs";
+import { currentWindowId, openWindowCount, silentTrayActive } from "./windows";
 
 export type UpdateStatus =
   | "idle"
@@ -31,11 +44,83 @@ export type UpdateStatus =
   | "error";
 
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
+const GITHUB_LATEST_MANIFEST_URL = `${GITHUB_REPO_URL}/releases/latest/download/latest.json`;
 const LAST_SEEN_VERSION_KEY = "explorer.updater.lastSeenVersion.v1";
 const PENDING_RELEASE_NOTES_KEY = "explorer.updater.pendingReleaseNotes.v1";
+const LAST_CHECK_AT_KEY = "explorer.updater.lastCheckedAt.v1";
+const LAST_CHECK_SOURCE_KEY = "explorer.updater.lastCheckedSource.v1";
+export const UPDATE_NOTIFICATION_PREFIX = "velofiles-update:";
 const STARTUP_CHECK_DELAY_MS = 4000;
 const STARTUP_RETRY_DELAYS_MS: readonly number[] = [30_000, 120_000];
 const PERIODIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours for tray-resident sessions
+
+export interface UpdateRouteCandidate {
+  id: string;
+  label: string;
+  /** Undefined means use the default GitHub source declared in `nsh.json`. */
+  url?: string;
+}
+
+/**
+ * Normalizes a user-supplied or preset acceleration proxy host/base URL into an HTTPS prefix
+ * ending with `/` (e.g. `"gh-proxy.com"` -> `"https://gh-proxy.com/"`), or returns `null` if invalid.
+ */
+export function normalizeUpdateProxyBase(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  if (!/^https:\/\//i.test(withScheme)) return null;
+  const withoutScheme = withScheme.slice("https://".length);
+  const hostPart = withoutScheme.split(/[/?#]/)[0] ?? "";
+  if (!hostPart || hostPart.includes("@") || !hostPart.includes(".")) return null;
+  const cleaned = withScheme.replace(/[?#].*$/, "").replace(/\/+$/, "");
+  return `${cleaned}/`;
+}
+
+/** Extracts a concise display label (hostname) from a normalized proxy base URL. */
+function proxyLabelFromBase(baseUrl: string): string {
+  return baseUrl.replace(/^https:\/\//i, "").replace(/\/.*$/, "");
+}
+
+/** Builds the ordered list of manifest endpoints to attempt for an update check. */
+export function buildUpdateCheckCandidates(
+  route: UpdateRouteMode = updateRouteMode(),
+  preset: UpdateProxyPreset = updateProxyPreset(),
+  customProxyUrl: string = updateCustomProxyUrl(),
+): UpdateRouteCandidate[] {
+  const githubCandidate: UpdateRouteCandidate = { id: "github", label: "GitHub" };
+  if (route === "github") {
+    return [githubCandidate];
+  }
+
+  const orderedProxyBases: string[] = [];
+  const pushProxy = (raw: string) => {
+    const normalized = normalizeUpdateProxyBase(raw);
+    if (normalized && !orderedProxyBases.includes(normalized)) {
+      orderedProxyBases.push(normalized);
+    }
+  };
+
+  if (preset === "custom") {
+    pushProxy(customProxyUrl);
+  } else {
+    pushProxy(preset);
+  }
+  for (const builtin of BUILTIN_UPDATE_PROXIES) {
+    pushProxy(builtin);
+  }
+
+  const proxyCandidates: UpdateRouteCandidate[] = orderedProxyBases.map((base) => {
+    const label = proxyLabelFromBase(base);
+    return {
+      id: `proxy:${label}`,
+      label,
+      url: `${base}${GITHUB_LATEST_MANIFEST_URL}`,
+    };
+  });
+
+  return route === "proxy" ? proxyCandidates : [githubCandidate, ...proxyCandidates];
+}
 
 const _updateStatus = signal<UpdateStatus>("idle");
 const _availableUpdate = signal<AppUpdate | null>(null);
@@ -44,6 +129,8 @@ const _updateProgress = signal<UpdateProgress | null>(null);
 const _updateError = signal<string | null>(null);
 const _installQueuedOnQuit = signal(false);
 const _cancellingDownload = signal(false);
+const _lastUpdateCheckAt = signal<number | null>(null);
+const _lastUpdateCheckSource = signal<string>("GitHub");
 const _releaseNotesModal = signal<{ windowId: string; entry: ReleaseNotesEntry } | null>(null);
 
 let _startupCheckScheduled = false;
@@ -51,6 +138,85 @@ let _startupCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let _startupRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let _periodicCheckTimer: ReturnType<typeof setInterval> | null = null;
 let _postUpdateChecked = false;
+let _lastNotifiedKey: string | null = null;
+
+void Promise.all([
+  Storage.getItem(LAST_CHECK_AT_KEY),
+  Storage.getItem(LAST_CHECK_SOURCE_KEY),
+])
+  .then(([rawAt, rawSource]) => {
+    if (rawAt) {
+      const ms = Number(rawAt);
+      if (Number.isFinite(ms) && ms > 0) {
+        _lastUpdateCheckAt.set(ms);
+      }
+    }
+    if (rawSource && rawSource.trim().length > 0) {
+      _lastUpdateCheckSource.set(rawSource.trim());
+    }
+  })
+  .catch(() => {});
+
+function recordUpdateCheckSuccess(sourceLabel: string): void {
+  const now = Date.now();
+  batch(() => {
+    _lastUpdateCheckAt.set(now);
+    _lastUpdateCheckSource.set(sourceLabel);
+  });
+  void Storage.setItem(LAST_CHECK_AT_KEY, String(now)).catch(() => {});
+  void Storage.setItem(LAST_CHECK_SOURCE_KEY, sourceLabel).catch(() => {});
+}
+
+async function checkAcrossConfiguredRoutes(
+  reqLocale: string,
+): Promise<{ update: AppUpdate | null; sourceLabel: string }> {
+  const candidates = buildUpdateCheckCandidates();
+  let lastError: unknown = null;
+  for (const candidate of candidates) {
+    try {
+      const opts = candidate.url
+        ? { locale: reqLocale, url: candidate.url }
+        : { locale: reqLocale };
+      const found = await _checkImpl(opts);
+      return { update: found, sourceLabel: candidate.label };
+    } catch (err) {
+      lastError = err;
+      logWarn("updater", `Update check via ${candidate.label} failed`, err);
+    }
+  }
+  throw lastError ?? new Error("No update route succeeded.");
+}
+
+async function maybeSendBackgroundUpdateNotification(
+  version: string,
+  kind: "available" | "ready",
+): Promise<void> {
+  if (!notifyOnUpdate()) return;
+  const inBackground =
+    lifecycle() === "background" || silentTrayActive() || openWindowCount() === 0;
+  if (!inBackground) return;
+  const dedupeKey = `${kind}:${version}`;
+  if (_lastNotifiedKey === dedupeKey) return;
+  _lastNotifiedKey = dedupeKey;
+
+  try {
+    const perm = await Notifications.permission();
+    if (perm === "denied" || perm === "unavailable") return;
+    await Notifications.show({
+      id: `${UPDATE_NOTIFICATION_PREFIX}${version}`,
+      title:
+        kind === "ready"
+          ? t("settings.about.updateNotifyReadyTitle", { version })
+          : t("settings.about.updateNotifyNotifTitle", { version }),
+      body:
+        kind === "ready"
+          ? t("settings.about.updateNotifyReadyBody")
+          : t("settings.about.updateNotifyNotifBody"),
+    });
+  } catch (err) {
+    logWarn("updater", "Failed to show update notification", err);
+  }
+}
 let _downloadController: AbortController | null = null;
 let _downloadImpl: typeof downloadUpdate = downloadUpdate;
 let _checkImpl: typeof checkForUpdate = checkForUpdate;
@@ -114,6 +280,8 @@ export const updateProgress = () => _updateProgress();
 export const updateError = () => _updateError();
 export const installQueuedOnQuit = () => _installQueuedOnQuit();
 export const updateCancelling = () => _cancellingDownload();
+export const lastUpdateCheckAt = () => _lastUpdateCheckAt();
+export const lastUpdateCheckSource = () => _lastUpdateCheckSource();
 export const releaseNotesModal = (windowId?: string): ReleaseNotesEntry | null => {
   const cur = _releaseNotesModal();
   if (!cur) return null;
@@ -300,6 +468,11 @@ export async function checkPostUpdateReleaseNotes(): Promise<void> {
       logWarn("updater", "Failed to parse pending release notes", err);
     }
 
+    if (!showReleaseNotesAfterUpdate()) {
+      showNotice(t("settings.about.updatedToast", { version: currentVersion }));
+      return;
+    }
+
     const activeLocale = activeUpdateLocale();
     const bundled = getBundledReleaseNotes(currentVersion, activeLocale);
     const pendingNotes = pending?.notes?.trim() ?? "";
@@ -343,8 +516,9 @@ async function performSilentUpdateCheck(): Promise<{ update: AppUpdate | null; f
   run = (async (): Promise<AppUpdate | null> => {
     try {
       const reqLocale = activeUpdateLocale();
-      const found = await _checkImpl({ locale: reqLocale });
+      const { update: found, sourceLabel } = await checkAcrossConfiguredRoutes(reqLocale);
       clearStartupRetryTimer();
+      recordUpdateCheckSuccess(sourceLabel);
       const cur = _updateStatus();
       if (cur === "downloading" || cur === "ready") {
         return _availableUpdate();
@@ -359,6 +533,8 @@ async function performSilentUpdateCheck(): Promise<{ update: AppUpdate | null; f
       });
       if (found.canInstall && autoDownloadUpdates()) {
         void downloadAvailableUpdate({ autoQueueOnQuit: true, quiet: true });
+      } else {
+        void maybeSendBackgroundUpdateNotification(found.version, "available");
       }
       return found;
     } catch (err) {
@@ -416,8 +592,9 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
   run = (async (): Promise<AppUpdate | null> => {
     try {
       const reqLocale = activeUpdateLocale();
-      const found = await _checkImpl({ locale: reqLocale });
+      const { update: found, sourceLabel } = await checkAcrossConfiguredRoutes(reqLocale);
       clearStartupRetryTimer();
+      recordUpdateCheckSuccess(sourceLabel);
       batch(() => {
         _availableUpdate.set(found);
         _availableUpdateLocale.set(found ? reqLocale : null);
@@ -516,6 +693,9 @@ export async function downloadAvailableUpdate(options?: {
     }
     await persistPendingReleaseNotes(found);
     _updateStatus.set("ready");
+    if (options?.quiet) {
+      void maybeSendBackgroundUpdateNotification(found.version, "ready");
+    }
 
     // Stage for seamless install-on-quit in the background; clicking "Update" still applies immediately.
     if (options?.autoQueueOnQuit) {
@@ -639,18 +819,43 @@ export function scheduleStartupUpdateCheck(): void {
   void prefsHydrated.then(() => {
     if (gen !== _timerGen || !_startupCheckScheduled) return;
     void checkPostUpdateReleaseNotes();
-    if (!isUpdaterPackaged()) return;
+    if (!isUpdaterPackaged() || !autoCheckUpdates()) return;
 
     _startupCheckTimer = setTimeout(() => {
       _startupCheckTimer = null;
+      if (!autoCheckUpdates()) return;
       runStartupAttempt(0);
     }, _startupDelayMs);
 
     _periodicCheckTimer = setInterval(() => {
-      if (gen !== _timerGen) return;
+      if (gen !== _timerGen || !autoCheckUpdates()) return;
       void checkUpdatesSilently();
     }, _periodicIntervalMs);
   });
+}
+
+/** Syncs background update check timers when the user toggles "Check for updates automatically". */
+export function syncAutoCheckUpdatesSchedule(enabled: boolean): void {
+  if (!enabled) {
+    if (_startupCheckTimer !== null) {
+      clearTimeout(_startupCheckTimer);
+      _startupCheckTimer = null;
+    }
+    clearStartupRetryTimer();
+    if (_periodicCheckTimer !== null) {
+      clearInterval(_periodicCheckTimer);
+      _periodicCheckTimer = null;
+    }
+    return;
+  }
+  if (!isUpdaterPackaged()) return;
+  if (_periodicCheckTimer === null) {
+    const gen = _timerGen;
+    _periodicCheckTimer = setInterval(() => {
+      if (gen !== _timerGen || !autoCheckUpdates()) return;
+      void checkUpdatesSilently();
+    }, _periodicIntervalMs);
+  }
 }
 
 /** Stops background update check timers and aborts any active download cleanly on shutdown. */
@@ -733,6 +938,7 @@ export function resetUpdaterStateForTest(): void {
   _startupRetryDelaysMs = STARTUP_RETRY_DELAYS_MS;
   _periodicIntervalMs = PERIODIC_CHECK_INTERVAL_MS;
   _postUpdateChecked = false;
+  _lastNotifiedKey = null;
   batch(() => {
     _updateStatus.set("idle");
     _availableUpdate.set(null);
@@ -741,6 +947,8 @@ export function resetUpdaterStateForTest(): void {
     _updateError.set(null);
     _installQueuedOnQuit.set(false);
     _cancellingDownload.set(false);
+    _lastUpdateCheckAt.set(null);
+    _lastUpdateCheckSource.set("GitHub");
     _releaseNotesModal.set(null);
   });
 }

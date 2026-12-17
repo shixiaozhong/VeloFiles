@@ -1,5 +1,5 @@
 // App-level desktop runtime setup: lifecycle watchers, idle memory trim, system tray, and CLI/relaunch handling.
-import { accentColor as systemAccentColor, cleanup, effect, lifecycle } from "nsh";
+import { accentColor as systemAccentColor, cleanup, effect, lifecycle, Notifications } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
@@ -36,6 +36,7 @@ import {
   navigate,
   navigateAndSelect,
   shortcutKey,
+  openAvailableReleaseNotes,
   openExplorerWindow,
   openLauncher,
   openNewTab,
@@ -57,6 +58,7 @@ import {
   syncDirWatchers,
   syncGitWatchers,
   syncQuickSearchLifecycle,
+  UPDATE_NOTIFICATION_PREFIX,
   updateProgressPercent,
   updateStatus,
   type LaunchTarget,
@@ -93,6 +95,18 @@ export function setupAppRuntime(options: {
   });
 
   // Refresh OS clipboard file state, drive capacities, and folder listings on return.
+  try {
+    const stopNotifPress = Notifications.on("press", (ev) => {
+      if (ev.id.startsWith(UPDATE_NOTIFICATION_PREFIX)) {
+        options.showActiveWindow();
+        openAvailableReleaseNotes();
+      }
+    });
+    cleanup(stopNotifPress);
+  } catch {
+    // Notifications capability may be unavailable in headless/restricted runtimes.
+  }
+
   let prevLifecycle = lifecycle();
   effect(() => {
     const cur = lifecycle();

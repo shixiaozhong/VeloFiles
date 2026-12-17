@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
+  Bell,
   BookOpen,
   Calculator,
   ChartPie,
@@ -55,6 +56,7 @@ import {
   FolderPlus,
   FolderSymlink,
   GitBranch,
+  Globe,
   GripVertical,
   HardDrive,
   House,
@@ -86,6 +88,7 @@ import {
   RotateCcw,
   RotateCw,
   Scissors,
+  ScrollText,
   Search,
   Settings,
   Shield,
@@ -93,6 +96,7 @@ import {
   Sun,
   Tag,
   Terminal,
+  Timer,
   Trash2,
   Undo2,
   Volume2,
@@ -162,9 +166,13 @@ export type IconName =
   | "book-open"
   | "database"
   | "git-branch"
+  | "globe"
   | "grip-vertical"
   | "minus"
   | "terminal"
+  | "timer"
+  | "bell"
+  | "scroll-text"
   | "info"
   | "alert-circle"
   | "pin"
@@ -284,9 +292,13 @@ const ICONS: Record<IconName, string> = {
   "book-open": BookOpen,
   database: Database,
   "git-branch": GitBranch,
+  globe: Globe,
   "grip-vertical": GripVertical,
   minus: Minus,
   terminal: Terminal,
+  timer: Timer,
+  bell: Bell,
+  "scroll-text": ScrollText,
   info: Info,
   "alert-circle": CircleAlert,
   pin: Pin,

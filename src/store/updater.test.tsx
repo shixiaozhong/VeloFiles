@@ -2,9 +2,13 @@
 import { expect, test } from "nsh/test";
 import {
   availableUpdate,
+  buildUpdateCheckCandidates,
   cancelUpdateDownload,
+  checkUpdatesManually,
   cleanupUpdaterTimers,
   downloadAvailableUpdate,
+  lastUpdateCheckSource,
+  normalizeUpdateProxyBase,
   resetUpdaterStateForTest,
   scheduleStartupUpdateCheck,
   setCheckForUpdateImplForTest,
@@ -15,7 +19,12 @@ import {
   updateProgressPercent,
   updateStatus,
 } from "./updater";
-import { setAutoDownloadUpdates } from "./prefs";
+import {
+  setAutoDownloadUpdates,
+  setUpdateCustomProxyUrl,
+  setUpdateProxyPreset,
+  setUpdateRouteMode,
+} from "./prefs";
 
 test("cancels an in-flight download via live AbortSignal and recovers cleanly for retry", async () => {
   resetUpdaterStateForTest();
@@ -98,6 +107,7 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 1500): Promise<vo
 
 test("retries startup silent update check up to 2 times after transient failures and recovers", async () => {
   resetUpdaterStateForTest();
+  setUpdateRouteMode("github");
   setAutoDownloadUpdates(false);
   let attempts = 0;
 
@@ -140,6 +150,7 @@ test("retries startup silent update check up to 2 times after transient failures
 
 test("caps startup silent update check retries at configured limit and cancels pending retry on cleanup", async () => {
   resetUpdaterStateForTest();
+  setUpdateRouteMode("github");
   let attempts = 0;
 
   setCheckForUpdateImplForTest(
@@ -183,6 +194,66 @@ test("caps startup silent update check retries at configured limit and cancels p
     await new Promise((r) => setTimeout(r, 120));
     expect(cancelledAttempts).toBe(1);
   } finally {
+    setUpdateRouteMode("auto");
+    resetUpdaterStateForTest();
+  }
+});
+
+test("falls back across GitHub and configured acceleration proxies and records winning source", async () => {
+  resetUpdaterStateForTest();
+  setAutoDownloadUpdates(false);
+  setUpdateRouteMode("auto");
+  setUpdateProxyPreset("gh-proxy.org");
+
+  expect(normalizeUpdateProxyBase("gh-proxy.com")).toBe("https://gh-proxy.com/");
+  expect(normalizeUpdateProxyBase("https://mirror.example.com/prefix///")).toBe(
+    "https://mirror.example.com/prefix/",
+  );
+  expect(normalizeUpdateProxyBase("http://insecure.example.com")).toBeNull();
+  expect(normalizeUpdateProxyBase("not a url")).toBeNull();
+
+  const customCandidates = buildUpdateCheckCandidates("proxy", "custom", "https://my-proxy.dev");
+  expect(customCandidates.map((c) => c.label)).toEqual([
+    "my-proxy.dev",
+    "gh-proxy.com",
+    "gh-proxy.org",
+    "ghfast.top",
+  ]);
+  expect(customCandidates[0].url).toBe(
+    "https://my-proxy.dev/https://github.com/shixiaozhong/VeloFiles/releases/latest/download/latest.json",
+  );
+
+  const triedUrls: Array<string | null | undefined> = [];
+  setCheckForUpdateImplForTest(
+    async (opts) => {
+      triedUrls.push(opts?.url);
+      if (!opts?.url || opts.url.includes("gh-proxy.org")) {
+        throw new Error("connection reset");
+      }
+      return {
+        version: "0.5.0",
+        notes: "Proxy update notes",
+        url: "https://gh-proxy.com/https://github.com/shixiaozhong/VeloFiles/releases/latest/download/VeloFiles-0.5.0-windows-x86_64.zip",
+        canInstall: true,
+        shell: false,
+      };
+    },
+    { packaged: true },
+  );
+
+  try {
+    const found = await checkUpdatesManually();
+    expect(found?.version).toBe("0.5.0");
+    expect(lastUpdateCheckSource()).toBe("gh-proxy.com");
+    expect(triedUrls).toEqual([
+      undefined,
+      "https://gh-proxy.org/https://github.com/shixiaozhong/VeloFiles/releases/latest/download/latest.json",
+      "https://gh-proxy.com/https://github.com/shixiaozhong/VeloFiles/releases/latest/download/latest.json",
+    ]);
+  } finally {
+    setUpdateRouteMode("auto");
+    setUpdateProxyPreset("gh-proxy.com");
+    setUpdateCustomProxyUrl("");
     resetUpdaterStateForTest();
   }
 });

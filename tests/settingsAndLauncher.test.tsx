@@ -64,11 +64,11 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   });
   await app.press("id:smooth-scrolling-switch");
 
-  // Open dedicated About section and verify software metadata & copy action
+  // Open dedicated About section and verify hero card, grouped update controls & copy action
   await app.press("id:settings-nav-about");
   await app.waitFor("id:about-hero-card");
-  await app.waitFor("io.github.shixiaozhong.velofiles");
-  await app.waitFor("Application & environment");
+  await app.waitFor("id:about-updates-group");
+  expect(app.shows("Application & environment")).toBe(false);
   expect(app.shows("explorer-fs")).toBe(false);
   await app.press("id:about-copy-info-btn");
   await app.waitFor("Copied");
@@ -1052,4 +1052,64 @@ test("does not auto-open onboarding for existing upgrading users on packaged lau
   await app.waitFor("App.tsx");
   await app.wait(80);
   expect(app.shows("id:onboarding-modal")).toBe(false);
+});
+
+test("exposes grouped update preferences in About, records last checked time, and respects showReleaseNotesAfterUpdate=false", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "nsh/updater": {
+        shellInfo: { version: "0.4.3", build: 7, nshVersion: "0.10.0", packages: false },
+        checkForUpdate: null,
+        downloadUpdate: null,
+        installOnQuit: null,
+        installAndRestart: null,
+      },
+    },
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({
+        showReleaseNotesAfterUpdate: false,
+      }),
+      "explorer.updater.lastSeenVersion.v1": "0.4.2",
+      "explorer.updater.pendingReleaseNotes.v1": JSON.stringify({
+        version: "0.4.3",
+        date: "2026-12-13",
+        notes: "### Added\n- **Post-Update Notes**: Should stay suppressed when toggle is off.",
+        url: "https://github.com/shixiaozhong/VeloFiles/releases/tag/v0.4.3",
+        source: "post-update",
+      }),
+    },
+  });
+
+  await app.waitFor("App.tsx");
+  await app.wait(100);
+  // With showReleaseNotesAfterUpdate=false, upgrading shows a toast rather than popping the modal
+  expect(app.shows("id:release-notes-modal")).toBe(false);
+  await app.waitFor("Updated to VeloFiles v0.4.3");
+
+  // Open Settings -> About and verify the new Argus-style grouped update controls & removed env card
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-about");
+  await app.waitFor("id:about-updates-group");
+  await app.waitFor("id:about-auto-check-switch");
+  await app.waitFor("id:about-auto-download-switch");
+  await app.waitFor("id:about-notify-update-switch");
+  await app.waitFor("id:about-show-release-notes-switch");
+  expect(app.accessibility("id:about-show-release-notes-switch")?.checked).toBe("false");
+  expect(app.shows("text:Software & Environment")).toBe(false);
+
+  // Manual check updates status and records last checked timestamp
+  await app.press("id:about-check-updates-btn");
+  await app.waitFor("id:about-last-checked-text");
+
+  // Download route & acceleration proxy dropdowns are visible and interactive
+  await app.waitFor("id:about-update-route-trigger");
+  await app.waitFor("id:about-update-proxy-trigger");
+  await app.press("id:about-update-proxy-trigger");
+  await app.waitFor("gh-proxy.org");
+  await app.press("Custom…");
+  await app.waitFor("id:about-custom-proxy-input");
+  await app.type("id:about-custom-proxy-input", "http://bad.example");
+  await app.waitFor("Enter a valid HTTPS proxy URL (e.g. https://gh-proxy.com).");
 });

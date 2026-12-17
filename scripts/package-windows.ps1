@@ -529,7 +529,19 @@ try {
       ""
     }
 
-    $baseUrl = if ($null -ne $manifest.updater.github -and -not [string]::IsNullOrWhiteSpace([string]$manifest.updater.github)) {
+    $requiresSignature = $null -ne $manifest.updater.publicKey -and -not [string]::IsNullOrWhiteSpace([string]$manifest.updater.publicKey)
+    if ($requiresSignature -and [string]::IsNullOrWhiteSpace($effectiveKeyPath)) {
+      Write-Warning "nsh.json declares updater.publicKey, but neither -UpdateKeyPath nor NSH_UPDATE_KEY_PATH was set; latest.json will be unsigned and rejected by packaged apps."
+    }
+
+    # Omit --base-url when updater.source is "runtime" so latest.json stores relative asset/patch/notes
+    # URLs that resolve through whichever mirror or GitHub acceleration proxy served latest.json.
+    $usesRuntimeFeed = [string]$manifest.updater.source -eq "runtime"
+    $baseUrl = if (
+      -not $usesRuntimeFeed -and
+      $null -ne $manifest.updater.github -and
+      -not [string]::IsNullOrWhiteSpace([string]$manifest.updater.github)
+    ) {
       "https://github.com/$($manifest.updater.github)/releases/download/$effectiveTag"
     } else {
       ""

@@ -3,5 +3,6 @@ target/
 ext/*/target/
 dist/
 *.log
+*.secret
 .DS_Store
 Thumbs.db
