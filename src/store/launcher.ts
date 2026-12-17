@@ -26,7 +26,6 @@ import {
   navigateAndSelect,
 } from "./tabs";
 
-export type LauncherScope = "all" | "apps" | "files";
 export type LauncherItemKind = "calc" | "app" | "folder" | "file" | "favorite";
 
 export interface LauncherItem {
@@ -44,13 +43,12 @@ export interface LauncherItem {
 }
 
 const MRU_STORAGE_KEY = "explorer.quicksearch.mru.v1";
-const SCOPE_ORDER: LauncherScope[] = ["all", "apps", "files"];
 
 const _launcherOpen = signal(false);
 const _launcherQuery = signal("");
-const _launcherScope = signal<LauncherScope>("all");
 const _launcherSelectedIndex = signal(0);
 const _launcherNotice = signal<string | null>(null);
+const _mruVersion = signal(0);
 type GlobalHotkeyErrorState =
   | { kind: "in-use"; combo: string }
   | { kind: "raw"; message: string };
@@ -71,30 +69,48 @@ const _launcherFocusSeq = signal(0);
 const _fileSearchPending = signal(false);
 const _asyncFileSearch = signal<{
   query: string;
-  scope: LauncherScope;
   items: SearchHit[];
   elapsedMs: number;
   totalIndexed: number;
 } | null>(null);
 
 let mruCounts: Record<string, number> = {};
+let mruOriginalPaths: Record<string, string> = {};
 let statusPollTimer: ReturnType<typeof setInterval> | null = null;
 let activeGlobalShortcut: string | null = null;
 let hotkeySyncEpoch = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let queryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let fileSearchSeq = 0;
-let appIconsPrewarmed = false;
+let mruIconsPrewarmed = false;
 
-function prewarmTopLauncherAppIcons() {
-  if (appIconsPrewarmed) return;
+function stripShortcutExt(name: string, ext: string): string {
+  const lowerExt = ext.toLowerCase();
+  if (lowerExt === "lnk" || lowerExt === "url" || lowerExt === "appref-ms") {
+    const suffix = `.${lowerExt}`;
+    if (name.toLowerCase().endsWith(suffix) && name.length > suffix.length) {
+      return name.slice(0, -suffix.length);
+    }
+  }
+  return name;
+}
+
+function prewarmTopMruIcons() {
+  if (mruIconsPrewarmed) return;
   try {
-    const res = QuickSearch.search("", "apps", "", 24);
-    const paths = res.items
-      .filter((h) => h.kind === "app" && (h.path.includes("\\") || h.path.includes("/")))
-      .map((h) => ({ path: h.path, isDir: false, extension: h.extension }));
+    const paths = Object.entries(mruCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 16)
+      .map(([key]) => mruOriginalPaths[key] ?? key)
+      .filter((p) => p.includes("\\") || p.includes("/"))
+      .map((path) => {
+        const name = folderTitleFromPath(path);
+        const dot = name.lastIndexOf(".");
+        const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+        return { path, isDir: extension === "", extension };
+      });
     if (paths.length > 0) {
-      appIconsPrewarmed = true;
+      mruIconsPrewarmed = true;
       prewarmSystemIconPaths(paths, 24);
     }
   } catch {
@@ -135,9 +151,6 @@ function pollIndexUntilReady() {
   stopStatusPoller();
   const applyStatus = (snap: IndexStatus) => {
     _indexStatus.set(snap);
-    if (snap.indexedApps > 0) {
-      prewarmTopLauncherAppIcons();
-    }
     if (snap.state !== "indexing") {
       _indexVersion.update((v) => v + 1);
       stopStatusPoller();
@@ -151,9 +164,6 @@ function pollIndexUntilReady() {
         void QuickSearch.statusAsync()
           .then((next) => {
             _indexStatus.set(next);
-            if (next.indexedApps > 0) {
-              prewarmTopLauncherAppIcons();
-            }
             if (next.state !== "indexing") {
               _indexVersion.update((v) => v + 1);
               stopStatusPoller();
@@ -210,15 +220,18 @@ function persistMru() {
   const entries: MruEntry[] = Object.entries(mruCounts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 120)
-    .map(([path, count]) => ({ path, count }));
+    .map(([key, count]) => ({ path: mruOriginalPaths[key] ?? key, count }));
   void Storage.setItem(MRU_STORAGE_KEY, JSON.stringify(entries)).catch(() => {});
 }
 
 function trackUsage(key: string) {
-  const norm = key.trim().toLowerCase();
+  const trimmed = key.trim();
+  const norm = trimmed.toLowerCase();
   if (!norm) return;
   mruCounts[norm] = (mruCounts[norm] ?? 0) + 1;
-  QuickSearch.recordUsage(key);
+  mruOriginalPaths[norm] = trimmed;
+  QuickSearch.recordUsage(trimmed);
+  _mruVersion.update((v) => v + 1);
   persistMru();
 }
 
@@ -233,9 +246,14 @@ void Storage.getItem(MRU_STORAGE_KEY)
         typeof e?.path === "string" && e.path.length > 0 && typeof e?.count === "number" && e.count > 0,
     );
     for (const e of clean) {
-      mruCounts[e.path.toLowerCase()] = e.count;
+      const norm = e.path.trim().toLowerCase();
+      if (!norm) continue;
+      mruCounts[norm] = e.count;
+      mruOriginalPaths[norm] = e.path.trim();
     }
     QuickSearch.hydrateMru(clean);
+    prewarmTopMruIcons();
+    _mruVersion.update((v) => v + 1);
   })
   .catch(() => {});
 
@@ -378,21 +396,18 @@ interface LauncherSearchBundle {
   totalIndexed: number;
 }
 
-function needsAsyncFileSearch(raw: string, scope: LauncherScope): boolean {
+function needsAsyncFileSearch(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
   if (trimmed.startsWith("=")) return false;
   if (fileTagsEnabled() && trimmed.toLowerCase().startsWith("tag:")) return false;
-  if (scope === "apps") return false;
-  // Single ASCII letter in `all` scope shows instant Apps + Favorites without scanning 2.8M files.
-  if (scope === "all" && isSingleAsciiChar(trimmed)) return false;
   return true;
 }
 
-function dispatchAsyncFileSearch(raw: string, scope: LauncherScope, debounceMs: number) {
+function dispatchAsyncFileSearch(raw: string, debounceMs: number) {
   clearQueryDebounce();
   const reqSeq = ++fileSearchSeq;
-  if (!_launcherOpen() || !needsAsyncFileSearch(raw, scope)) {
+  if (!_launcherOpen() || !needsAsyncFileSearch(raw)) {
     batch(() => {
       _fileSearchPending.set(false);
       if (_asyncFileSearch() !== null) {
@@ -406,14 +421,13 @@ function dispatchAsyncFileSearch(raw: string, scope: LauncherScope, debounceMs: 
 
   const run = () => {
     const dir = currentPath();
-    void QuickSearch.searchAsync(raw, scope, dir, 48)
+    void QuickSearch.searchAsync(raw, "all", dir, 48)
       .then((res) => {
         if (reqSeq !== fileSearchSeq || !_launcherOpen()) return;
         batch(() => {
           _fileSearchPending.set(false);
           _asyncFileSearch.set({
             query: raw,
-            scope,
             items: res.items,
             elapsedMs: res.elapsedMs,
             totalIndexed: res.totalIndexed,
@@ -451,17 +465,17 @@ function narrowCachedFileHits(hits: SearchHit[], rawQuery: string): SearchHit[] 
   });
 }
 
-/** Pure computed search result bundle (instant local apps/calc/tags + async off-thread file hits). */
+/** Pure computed unified Listary-style search bundle (instant calc/MRU/system commands + off-thread full-disk index). */
 const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
-  // Depend on indexVersion so results refresh automatically when initial scan finishes.
+  // Depend on indexVersion and mruVersion so results refresh automatically.
   _indexVersion();
+  _mruVersion();
   if (!_launcherOpen()) {
     return { items: [], elapsedMs: 0, totalIndexed: _indexStatus().indexedFiles };
   }
 
   const raw = _launcherQuery();
   const trimmed = raw.trim();
-  const scope = _launcherScope();
   const items: LauncherItem[] = [];
 
   // 1. Tag query mode: `tag:` or `tag:red` (with optional extra filter text, e.g. `tag:red report`).
@@ -546,43 +560,37 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     return { items: tagHits.slice(0, 50), elapsedMs: 0, totalIndexed: records.length };
   }
 
-  // 2. Instant in-process tier (<0.5ms, ZERO Named Pipe IPC): calculator + installed applications.
+  // 2. Instant in-process tier (<0.5ms, ZERO Named Pipe IPC): calculator + virtual Windows system commands.
   let elapsedMs = 0;
   let totalIndexed = _indexStatus().indexedFiles;
-  const wantInstantAppsOrCalc = scope !== "files" || trimmed.startsWith("=");
   const combinedHits: SearchHit[] = [];
-  if (wantInstantAppsOrCalc) {
-    const appRes = QuickSearch.search(raw, "apps", "", 48);
-    elapsedMs = appRes.elapsedMs;
-    totalIndexed = appRes.totalIndexed || totalIndexed;
-    if (appRes.calcResult) {
-      const calcValue = appRes.calcResult;
-      items.push({
-        id: `calc:${calcValue}`,
-        kind: "calc",
-        title: `= ${calcValue}`,
-        subtitle: t("launcher.calcSubtitle"),
-        badge: t("launcher.badgeCalculator"),
-        icon: "calculator",
-        score: 100_000,
-        run: () => {
-          void Clipboard.writeText(calcValue);
-          showNotice(t("launcher.copiedCalc", { value: calcValue }));
-          closeLauncher();
-        },
-      });
-    }
-    if (scope !== "files") {
-      combinedHits.push(...appRes.items);
-    }
+  const appRes = QuickSearch.search(raw, "apps", "", 24);
+  elapsedMs = appRes.elapsedMs;
+  totalIndexed = appRes.totalIndexed || totalIndexed;
+  if (appRes.calcResult) {
+    const calcValue = appRes.calcResult;
+    items.push({
+      id: `calc:${calcValue}`,
+      kind: "calc",
+      title: `= ${calcValue}`,
+      subtitle: t("launcher.calcSubtitle"),
+      badge: t("launcher.badgeCalculator"),
+      icon: "calculator",
+      score: 100_000,
+      run: () => {
+        void Clipboard.writeText(calcValue);
+        showNotice(t("launcher.copiedCalc", { value: calcValue }));
+        closeLauncher();
+      },
+    });
   }
+  combinedHits.push(...appRes.items);
 
-  // Merge off-thread full-disk file/folder results. While a newer query is in-flight
-  // (e.g. typing `preset.` -> `preset.c` -> `preset.cp` -> `preset.cpp`), keep & progressively
-  // narrow the previous hits instead of flashing the empty state between keystrokes.
+  // Merge off-thread full-disk file/shortcut/executable/folder results. While a newer query is
+  // in-flight, progressively narrow previous hits instead of flashing the empty state.
   const asyncFiles = _asyncFileSearch();
   const pendingFiles = _fileSearchPending();
-  if (asyncFiles && asyncFiles.scope === scope) {
+  if (asyncFiles) {
     if (asyncFiles.query === raw) {
       elapsedMs = asyncFiles.elapsedMs;
       totalIndexed = asyncFiles.totalIndexed || totalIndexed;
@@ -591,7 +599,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
           combinedHits.push(h);
         }
       }
-    } else if (pendingFiles && needsAsyncFileSearch(raw, scope)) {
+    } else if (pendingFiles && needsAsyncFileSearch(raw)) {
       elapsedMs = asyncFiles.elapsedMs;
       totalIndexed = asyncFiles.totalIndexed || totalIndexed;
       const narrowed = narrowCachedFileHits(asyncFiles.items, raw);
@@ -601,13 +609,19 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     }
   }
 
+  const seenPaths = new Set<string>();
   for (const hit of combinedHits) {
+    const pathKey = hit.path.toLowerCase();
+    if (seenPaths.has(pathKey)) continue;
+    seenPaths.add(pathKey);
+
     const isApp = hit.kind === "app";
     const isFolder = hit.kind === "folder";
+    const displayTitle = isApp || isFolder ? hit.name : stripShortcutExt(hit.name, hit.extension);
     items.push({
       id: hit.id,
       kind: isApp ? "app" : isFolder ? "folder" : "file",
-      title: hit.name,
+      title: displayTitle,
       subtitle: hit.parentDir,
       path: hit.path,
       parentDir: hit.parentDir,
@@ -655,14 +669,79 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     });
   }
 
-  // 3. Include Favorites / Quick Folders in All scope when matching.
-  if (scope === "all" && !trimmed.includes("ext:")) {
+  // 3. Instant MRU local files/shortcuts (populates empty query & matches immediately on first keystroke).
+  if (!trimmed.startsWith("=") && !trimmed.includes("ext:") && !trimmed.includes("*.")) {
+    const mruEntries = Object.entries(mruCounts).sort((a, b) => b[1] - a[1]);
+    let addedMru = 0;
+    for (const [normKey, count] of mruEntries) {
+      if (addedMru >= 12) break;
+      if (seenPaths.has(normKey)) continue;
+      const origPath = mruOriginalPaths[normKey] ?? normKey;
+      if (!origPath.includes("\\") && !origPath.includes("/")) continue;
+      const rawName = folderTitleFromPath(origPath);
+      const parentDir = FileSystem.parentDir(origPath) ?? origPath;
+      const dotIdx = rawName.lastIndexOf(".");
+      const ext = dotIdx > 0 ? rawName.slice(dotIdx + 1).toLowerCase() : "";
+      const isFolder = ext === "";
+      const displayTitle = isFolder ? rawName : stripShortcutExt(rawName, ext);
+      const usageBoost = Math.min(count, 20) * 35 + 80;
+
+      let score: number;
+      if (trimmed.length === 0) {
+        score = 320 + usageBoost;
+      } else {
+        const sc = scoreSimpleText(`${displayTitle} ${rawName}`, trimmed);
+        if (sc < 0) continue;
+        score = sc + usageBoost + (ext === "lnk" || ext === "exe" ? 180 : 0);
+      }
+
+      seenPaths.add(normKey);
+      addedMru += 1;
+      items.push({
+        id: `mru:${origPath}`,
+        kind: isFolder ? "folder" : "file",
+        title: displayTitle,
+        subtitle: parentDir,
+        path: origPath,
+        parentDir,
+        extension: ext,
+        badge: isFolder
+          ? t("launcher.badgeFolder")
+          : ext
+            ? ext.toUpperCase()
+            : t("launcher.badgeFile"),
+        icon: fileIconForExtension(ext, isFolder),
+        score,
+        run: (reveal = false) => {
+          trackUsage(origPath);
+          closeLauncher();
+          if (isFolder) {
+            focusMainWindow();
+            navigate(origPath);
+          } else if (reveal) {
+            focusMainWindow();
+            navigateAndSelect(parentDir, origPath);
+          } else {
+            try {
+              OsShell.openExternal(origPath);
+            } catch (err) {
+              showNotice(err instanceof Error ? err.message : String(err));
+            }
+          }
+        },
+      });
+    }
+  }
+
+  // 4. Include Favorites / Quick Folders when matching.
+  if (!trimmed.startsWith("=") && !trimmed.includes("ext:") && !trimmed.includes("*.")) {
     const favs = [...quickGridItems(), ...customFavorites()];
-    const seen = new Set(items.map((i) => i.path?.toLowerCase()));
     for (const fav of favs) {
-      if (seen.has(fav.path.toLowerCase())) continue;
+      const favKey = fav.path.toLowerCase();
+      if (seenPaths.has(favKey)) continue;
       const favLabel = localizedQuickAccessLabel(fav.id, fav.label);
       if (trimmed.length === 0) {
+        seenPaths.add(favKey);
         items.push({
           id: `fav:${fav.path}`,
           kind: "favorite",
@@ -671,7 +750,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
           path: fav.path,
           badge: t("launcher.badgeFavorite"),
           icon: "star",
-          score: 180,
+          score: 260,
           run: () => {
             trackUsage(fav.path);
             closeLauncher();
@@ -682,6 +761,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
       } else {
         const sc = scoreSimpleText(`${favLabel} ${fav.label} ${fav.path}`, trimmed);
         if (sc >= 0) {
+          seenPaths.add(favKey);
           items.push({
             id: `fav:${fav.path}`,
             kind: "favorite",
@@ -719,7 +799,6 @@ export const launcherSearchMeta = () => ({
 
 export const launcherOpen = () => _launcherOpen();
 export const launcherQuery = () => _launcherQuery();
-export const launcherScope = () => _launcherScope();
 export const launcherSelectedIndex = () => _launcherSelectedIndex();
 export const launcherNotice = () => _launcherNotice();
 export const globalHotkeyError = (): string | null => {
@@ -748,7 +827,7 @@ export function notifyLauncherWindowFocused() {
   }
 }
 
-export function openLauncher(initialScope?: LauncherScope) {
+export function openLauncher() {
   if (!quickSearchEnabled()) return;
   clearQueryDebounce();
   fileSearchSeq += 1;
@@ -758,7 +837,6 @@ export function openLauncher(initialScope?: LauncherScope) {
 
   // Open the launcher window FIRST with zero synchronous IPC blocking.
   batch(() => {
-    if (initialScope) _launcherScope.set(initialScope);
     _launcherQuery.set("");
     _fileSearchPending.set(false);
     _asyncFileSearch.set(null);
@@ -803,32 +881,17 @@ export function toggleLauncher() {
   if (_launcherOpen()) {
     closeLauncher();
   } else {
-    openLauncher("all");
+    openLauncher();
   }
 }
 
 export function setLauncherQuery(q: string) {
-  const scope = _launcherScope();
   batch(() => {
     _launcherQuery.set(q);
     _launcherSelectedIndex.set(0);
   });
-  dispatchAsyncFileSearch(q, scope, 15);
-}
-
-export function setLauncherScope(scope: LauncherScope) {
-  const q = _launcherQuery();
-  batch(() => {
-    _launcherScope.set(scope);
-    _launcherSelectedIndex.set(0);
-  });
-  dispatchAsyncFileSearch(q, scope, 0);
-}
-
-export function cycleLauncherScope() {
-  const cur = _launcherScope();
-  const next = SCOPE_ORDER[(SCOPE_ORDER.indexOf(cur) + 1) % SCOPE_ORDER.length];
-  setLauncherScope(next);
+  const debounceMs = isSingleAsciiChar(q.trim()) ? 45 : 15;
+  dispatchAsyncFileSearch(q, debounceMs);
 }
 
 export function setLauncherSelectedIndex(idx: number) {

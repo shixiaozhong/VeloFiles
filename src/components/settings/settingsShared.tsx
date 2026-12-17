@@ -199,7 +199,6 @@ export function formatIndexSummary(): string {
       label,
       vols,
       files: st.indexedFiles.toLocaleString(),
-      apps: st.indexedApps,
     };
     return st.usnWatching
       ? t("settings.launcher.summaryReadyLive", params)
@@ -208,7 +207,6 @@ export function formatIndexSummary(): string {
   if (st.mode === "fallback") {
     return t("settings.launcher.summaryFallback", {
       files: st.indexedFiles.toLocaleString(),
-      apps: st.indexedApps,
     });
   }
   return t("common.disabled");

@@ -102,6 +102,8 @@ mod service_app {
         boot: Instant,
         last_activity_ms: Arc<AtomicU64>,
         last_search_ms: Arc<AtomicU64>,
+        last_usn_poll_ms: Arc<AtomicU64>,
+        usn_sync_lock: Arc<std::sync::Mutex<()>>,
         is_standby: Arc<AtomicBool>,
         ui_idle: Arc<AtomicBool>,
         usn_needs_catchup: Arc<AtomicBool>,
@@ -116,6 +118,8 @@ mod service_app {
                 boot: Instant::now(),
                 last_activity_ms: Arc::new(AtomicU64::new(0)),
                 last_search_ms: Arc::new(AtomicU64::new(0)),
+                last_usn_poll_ms: Arc::new(AtomicU64::new(0)),
+                usn_sync_lock: Arc::new(std::sync::Mutex::new(())),
                 is_standby: Arc::new(AtomicBool::new(true)),
                 ui_idle: Arc::new(AtomicBool::new(false)),
                 usn_needs_catchup: Arc::new(AtomicBool::new(false)),
@@ -186,16 +190,15 @@ mod service_app {
             trim_working_set();
         }
 
-        fn catch_up_usn_if_needed(&self) {
-            if !self.usn_needs_catchup.swap(false, Ordering::AcqRel) {
-                return;
-            }
-            let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
-            for vol in &mut guard.volumes {
-                if vol.journal_id != 0 {
-                    let _ = poll_usn_updates(vol);
-                }
-            }
+        fn sync_usn_if_stale(&self, min_interval_ms: u64) {
+            sync_usn_volumes_shared(
+                &self.corpus,
+                &self.usn_sync_lock,
+                &self.usn_needs_catchup,
+                &self.last_usn_poll_ms,
+                self.boot,
+                min_interval_ms,
+            );
         }
 
         fn trigger_scan(&self, include_drives: Vec<String>) {
@@ -215,6 +218,8 @@ mod service_app {
             let boot = self.boot;
             let last_activity_ms = Arc::clone(&self.last_activity_ms);
             let last_search_ms = Arc::clone(&self.last_search_ms);
+            let last_usn_poll_ms = Arc::clone(&self.last_usn_poll_ms);
+            let usn_sync_lock = Arc::clone(&self.usn_sync_lock);
             let ui_idle = Arc::clone(&self.ui_idle);
             let usn_needs_catchup = Arc::clone(&self.usn_needs_catchup);
             let trimmed_since_activity = Arc::clone(&self.trimmed_since_activity);
@@ -273,6 +278,7 @@ mod service_app {
                     }
                     let now = monotonic_ms(boot);
                     last_activity_ms.store(now, Ordering::Release);
+                    last_usn_poll_ms.store(now, Ordering::Release);
                     // Trim temporary scan buffers right after initial indexing completes.
                     trimmed_since_activity.store(true, Ordering::Release);
                     trim_working_set();
@@ -335,13 +341,14 @@ mod service_app {
                                 usn_needs_catchup.store(true, Ordering::Release);
                                 continue;
                             }
-                            usn_needs_catchup.store(false, Ordering::Release);
-                            let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
-                            for vol in &mut guard.volumes {
-                                if vol.journal_id != 0 {
-                                    let _ = poll_usn_updates(vol);
-                                }
-                            }
+                            sync_usn_volumes_shared(
+                                &corpus,
+                                &usn_sync_lock,
+                                &usn_needs_catchup,
+                                &last_usn_poll_ms,
+                                boot,
+                                0,
+                            );
                         }
                     }
                 });
@@ -365,25 +372,26 @@ mod service_app {
                     if idle {
                         self.usn_needs_catchup.store(true, Ordering::Release);
                         self.maybe_trim_for_light_sleep();
-                    } else if !self.is_standby.load(Ordering::Acquire)
-                        && self.usn_needs_catchup.load(Ordering::Acquire)
-                    {
+                    } else if !self.is_standby.load(Ordering::Acquire) {
                         // Pre-drain pending USN journal updates in the background as soon as the
-                        // user wakes VeloFiles / Alt+Space so the first search hits zero USN delay.
+                        // user wakes VeloFiles / Alt+Space; serialized via `usn_sync_lock` so an
+                        // immediate Search waits for catch-up instead of racing past it.
                         let corpus = Arc::clone(&self.corpus);
+                        let sync_lock = Arc::clone(&self.usn_sync_lock);
                         let catchup_flag = Arc::clone(&self.usn_needs_catchup);
+                        let last_poll = Arc::clone(&self.last_usn_poll_ms);
+                        let boot = self.boot;
                         let _ = std::thread::Builder::new()
                             .name("svc-usn-prewake".to_owned())
                             .spawn(move || {
-                                if !catchup_flag.swap(false, Ordering::AcqRel) {
-                                    return;
-                                }
-                                let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
-                                for vol in &mut guard.volumes {
-                                    if vol.journal_id != 0 {
-                                        let _ = poll_usn_updates(vol);
-                                    }
-                                }
+                                sync_usn_volumes_shared(
+                                    &corpus,
+                                    &sync_lock,
+                                    &catchup_flag,
+                                    &last_poll,
+                                    boot,
+                                    250,
+                                );
                             });
                     }
                     PipeResponse::Ack {
@@ -426,7 +434,7 @@ mod service_app {
                 } => {
                     self.touch_search_activity();
                     self.wake_if_standby();
-                    self.catch_up_usn_if_needed();
+                    self.sync_usn_if_stale(250);
                     let started = Instant::now();
                     let parsed = parse_query(&query, &scope);
                     let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
@@ -465,6 +473,42 @@ mod service_app {
                 }
             }
         }
+    }
+
+    fn sync_usn_volumes_shared(
+        corpus: &Arc<RwLock<ServiceCorpus>>,
+        sync_lock: &Arc<std::sync::Mutex<()>>,
+        usn_needs_catchup: &Arc<AtomicBool>,
+        last_usn_poll_ms: &Arc<AtomicU64>,
+        boot: Instant,
+        min_interval_ms: u64,
+    ) {
+        let now = monotonic_ms(boot);
+        if min_interval_ms > 0
+            && !usn_needs_catchup.load(Ordering::Acquire)
+            && now.saturating_sub(last_usn_poll_ms.load(Ordering::Acquire)) < min_interval_ms
+        {
+            return;
+        }
+        let _sync_guard = sync_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let now_after_lock = monotonic_ms(boot);
+        if min_interval_ms > 0
+            && !usn_needs_catchup.load(Ordering::Acquire)
+            && now_after_lock.saturating_sub(last_usn_poll_ms.load(Ordering::Acquire))
+                < min_interval_ms
+        {
+            return;
+        }
+        {
+            let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
+            for vol in &mut guard.volumes {
+                if vol.journal_id != 0 {
+                    let _ = poll_usn_updates(vol);
+                }
+            }
+        }
+        last_usn_poll_ms.store(monotonic_ms(boot), Ordering::Release);
+        usn_needs_catchup.store(false, Ordering::Release);
     }
 
     fn to_wide(s: &str) -> Vec<u16> {

@@ -50,11 +50,15 @@ fn resolve_fallback_roots() -> Vec<PathBuf> {
     {
         use windows::Win32::System::Com::CoTaskMemFree;
         use windows::Win32::UI::Shell::{
-            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
-            FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+            FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads,
+            FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Programs, FOLDERID_PublicDesktop,
+            FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
         };
         for guid in [
+            &FOLDERID_CommonPrograms,
+            &FOLDERID_Programs,
             &FOLDERID_Desktop,
+            &FOLDERID_PublicDesktop,
             &FOLDERID_Documents,
             &FOLDERID_Downloads,
             &FOLDERID_Pictures,
@@ -71,6 +75,15 @@ fn resolve_fallback_roots() -> Vec<PathBuf> {
         }
     }
 
+    if let Ok(program_data) = std::env::var("ProgramData") {
+        push_unique(PathBuf::from(program_data).join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    if let Ok(app_data) = std::env::var("APPDATA") {
+        push_unique(PathBuf::from(app_data).join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    if let Ok(public_dir) = std::env::var("PUBLIC") {
+        push_unique(PathBuf::from(public_dir).join("Desktop"));
+    }
     if let Ok(profile) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
         let home = PathBuf::from(profile);
         for sub in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] {

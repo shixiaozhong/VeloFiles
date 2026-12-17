@@ -8,7 +8,6 @@ import { t } from "../i18n";
 import {
   activateLauncherItem,
   closeLauncher,
-  cycleLauncherScope,
   floatingLauncher,
   iconStyle,
   indexStatus,
@@ -18,16 +17,13 @@ import {
   launcherOpen,
   launcherQuery,
   launcherResults,
-  launcherScope,
   launcherSearchMeta,
   launcherAwaitingFirstFileResult,
   launcherSelectedIndex,
   moveLauncherSelection,
   setLauncherQuery,
-  setLauncherScope,
   setLauncherSelectedIndex,
   type LauncherItem,
-  type LauncherScope,
 } from "../store";
 import {
   Badge,
@@ -38,12 +34,6 @@ import {
   Text,
   type IconTone,
 } from "../ui";
-
-const SCOPES: { id: LauncherScope; label: () => string }[] = [
-  { id: "all", label: () => t("launcher.scopeAll") },
-  { id: "apps", label: () => t("launcher.scopeApps") },
-  { id: "files", label: () => t("launcher.scopeFiles") },
-];
 
 function formatCompactCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -130,7 +120,6 @@ function LauncherKeys() {
   );
   keymap.bind(
     {
-      tab: () => cycleLauncherScope(),
       escape: () => closeLauncher(),
       "mod+enter": () => activateLauncherItem(true),
     },
@@ -266,48 +255,14 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
           </If>
         </View>
 
-        {/* Scope Chips & Engine Status Strip */}
+        {/* Engine Status Strip */}
         <View
           desktop={props.standalone ? { windowDrag: true } : undefined}
-          class="flex-row items-center justify-between gap-2 border-b border-border bg-card/60 px-3.5 py-2"
+          class="flex-row items-center justify-between gap-2 border-b border-border bg-card/60 px-3.5 py-1.5"
         >
-          <View
-            desktop={props.standalone ? { windowDrag: false } : undefined}
-            class="flex-row items-center gap-1"
-          >
-            <Each of={SCOPES} key={(s) => s.id}>
-              {(scope) => {
-                const active = () => launcherScope() === scope().id;
-                return (
-                  <BaseButton
-                    selected={active()}
-                    accessibilityLabel={t("launcher.scopeA11y", { label: scope().label() })}
-                    onPress={() => {
-                      setLauncherScope(scope().id);
-                      queryInput?.focus();
-                    }}
-                    class={`h-6 items-center justify-center rounded-full px-2.5 focus-visible:outline-2 focus-visible:outline-ring ${
-                      active()
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-transparent hover:bg-muted"
-                    } ${MOTION_CLASSES.hoverWash}`}
-                  >
-                    <Text
-                      class={`text-xs ${
-                        active() ? "font-semibold text-primary-foreground" : "text-muted-foreground"
-                      }`}
-                    >
-                      {scope().label()}
-                    </Text>
-                  </BaseButton>
-                );
-              }}
-            </Each>
-          </View>
-
-          <View class="flex-row items-center gap-2">
-            <Text class="text-xs text-muted-foreground">{statusLine()}</Text>
-            <If when={!indexStatus().serviceConnected && !indexStatus().isElevated}>
+          <Text class="truncate text-xs text-muted-foreground">{statusLine()}</Text>
+          <If when={!indexStatus().serviceConnected && !indexStatus().isElevated}>
+            <View desktop={props.standalone ? { windowDrag: false } : undefined}>
               <BaseButton
                 accessibilityLabel={t("launcher.installServiceA11y")}
                 onPress={installIndexService}
@@ -316,8 +271,8 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                 <Icon name="shield" size={11} tone="primary" />
                 <Text class="text-xs font-medium text-primary">{t("launcher.installService")}</Text>
               </BaseButton>
-            </If>
-          </View>
+            </View>
+          </If>
         </View>
 
         {/* Optional Status Notice Banner */}

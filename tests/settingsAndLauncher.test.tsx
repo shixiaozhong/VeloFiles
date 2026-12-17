@@ -93,10 +93,13 @@ test("opens Quick Launcher in a floating popup window, searches apps, evaluates 
   await app.waitFor("id:quick-launcher-modal");
   expect(app.windowIds()).toContain("launcher");
 
-  // Switch to Apps scope and search built-in Windows app
-  await app.press("label:Search scope Apps");
+  // Unified launcher searches system tools and local files directly without switching scopes
   await app.type("id:launcher-search-input", "calc");
   await app.waitFor("Calculator");
+
+  await app.press("label:Clear launcher query");
+  await app.type("id:launcher-search-input", "App.tsx");
+  await app.waitFor("App.tsx");
 
   // Inline calculator expression
   await app.press("label:Clear launcher query");

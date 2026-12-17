@@ -312,42 +312,54 @@ mod tests {
     }
 
     #[test]
-    fn filters_folder_and_document_lnk_shortcuts_from_apps() {
-        fn build_lnk(file_attrs: u32, local_path: Option<&str>) -> Vec<u8> {
-            let mut buf = vec![0u8; 76];
-            buf[0..4].copy_from_slice(&0x4Cu32.to_le_bytes());
-            buf[4..20].copy_from_slice(&[
-                0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x46,
-            ]);
-            let flags: u32 = if local_path.is_some() { 1 << 1 } else { 0 };
-            buf[20..24].copy_from_slice(&flags.to_le_bytes());
-            buf[24..28].copy_from_slice(&file_attrs.to_le_bytes());
-            if let Some(p) = local_path {
-                let mut info = vec![0u8; 28];
-                let path_off = 28u32;
-                info.extend_from_slice(p.as_bytes());
-                info.push(0);
-                let total_len = info.len() as u32;
-                info[0..4].copy_from_slice(&total_len.to_le_bytes());
-                info[4..8].copy_from_slice(&28u32.to_le_bytes());
-                info[8..12].copy_from_slice(&1u32.to_le_bytes()); // VolumeIDAndLocalBasePath
-                info[16..20].copy_from_slice(&path_off.to_le_bytes());
-                buf.extend_from_slice(&info);
-            }
-            buf
-        }
+    fn ranks_start_menu_shortcuts_and_portable_exes_above_noise() {
+        let start_menu_app = VolumeIndex::path_rank_adjustment(
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Visual Studio Code\Visual Studio Code.lnk",
+        );
+        let start_menu_uninstall = VolumeIndex::path_rank_adjustment(
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\SomeApp\Uninstall SomeApp.lnk",
+        );
+        let desktop_shortcut = VolumeIndex::path_rank_adjustment(
+            r"C:\Users\admin\Desktop\WeChat.lnk",
+        );
+        let portable_exe = VolumeIndex::path_rank_adjustment(
+            r"D:\Tools\GeekUninstaller\geek.exe",
+        );
+        let program_files_exe = VolumeIndex::path_rank_adjustment(
+            r"C:\Program Files\OrcaSlicer\orca-slicer.exe",
+        );
+        let program_files_dll = VolumeIndex::path_rank_adjustment(
+            r"C:\Program Files\OrcaSlicer\orca-core.dll",
+        );
+        let user_programs_exe = VolumeIndex::path_rank_adjustment(
+            r"C:\Users\admin\AppData\Local\Programs\Nex\Nex.exe",
+        );
+        let appdata_folder = VolumeIndex::path_rank_adjustment(
+            r"C:\Users\admin\AppData\Local\nex",
+        );
+        let prefetch_pf = VolumeIndex::path_rank_adjustment(
+            r"C:\Windows\Prefetch\NEX.EXE-4140F596.pf",
+        );
+        let plain_folder = VolumeIndex::path_rank_adjustment(r"D:\Tools\GeekUninstaller");
+        let temp_exe = VolumeIndex::path_rank_adjustment(
+            r"C:\Users\admin\AppData\Local\Temp\installer.exe",
+        );
 
-        // Folder shortcut (FILE_ATTRIBUTE_DIRECTORY = 0x10) must be excluded.
-        assert!(!apps::is_app_lnk_bytes(&build_lnk(0x10, Some(r"E:\3mf"))));
-        // Folder path even without attribute flag must be excluded.
-        assert!(!apps::is_app_lnk_bytes(&build_lnk(0x00, Some(r"E:\3mf\"))));
-        // Document shortcut (.pdf / .3mf) must be excluded.
-        assert!(!apps::is_app_lnk_bytes(&build_lnk(0x20, Some(r"D:\docs\manual.pdf"))));
-        // Executable shortcut must be kept.
-        assert!(apps::is_app_lnk_bytes(&build_lnk(0x20, Some(r"C:\Program Files\Orca\orca-slicer.exe"))));
-        // UWP / MSIX AppUserModelID shortcut (no LinkInfo, non-dir) must be kept.
-        assert!(apps::is_app_lnk_bytes(&build_lnk(0x00, None)));
+        assert!(start_menu_app > desktop_shortcut);
+        assert!(desktop_shortcut > portable_exe);
+        assert!(portable_exe > plain_folder);
+        assert!(portable_exe > program_files_exe);
+        assert!(user_programs_exe > appdata_folder);
+        assert!(plain_folder > appdata_folder);
+        assert!(appdata_folder > prefetch_pf);
+        assert!(program_files_exe > program_files_dll);
+        assert!(start_menu_app > start_menu_uninstall);
+        assert!(portable_exe > temp_exe);
+        assert!(VolumeIndex::phase1_entry_adjustment("Visual Studio Code.lnk", "lnk", false) > 0);
+        assert!(VolumeIndex::phase1_entry_adjustment("geek.exe", "exe", false) > 0);
+        assert!(VolumeIndex::phase1_entry_adjustment("unins000.exe", "exe", false) < 0);
+        assert!(VolumeIndex::phase1_entry_adjustment("core.dll", "dll", false) < 0);
+        assert!(VolumeIndex::phase1_entry_adjustment("NEX.EXE-4140F596.pf", "pf", false) < 0);
     }
 
     #[test]

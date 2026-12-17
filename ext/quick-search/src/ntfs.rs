@@ -560,7 +560,9 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
         let buf_byte_len = (buf_u64.len() * size_of::<u64>()) as u32;
         let mut applied = 0usize;
 
-        for _ in 0..8 {
+        // Drain up to 64 MiB of USN records per catch-up so large software installs or archive
+        // extractions after idle never get truncated mid-journal; exits early as soon as caught up.
+        for _ in 0..2048 {
             let read_data = READ_USN_JOURNAL_DATA_V0 {
                 StartUsn: vol.next_usn,
                 ReasonMask: USN_REASON_FILE_CREATE

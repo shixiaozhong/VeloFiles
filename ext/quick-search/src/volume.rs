@@ -496,52 +496,181 @@ impl VolumeIndex {
         Some((full, parent))
     }
 
-    /// Computes a path & artifact quality adjustment so user files rank above deep OS cache,
-    /// build artifacts (`.obj`, `.idx`, `.pdb`), and runtime `.dll` noise.
+    /// Lightweight Phase-1 score hint applied before full path reconstruction so shortcuts and
+    /// executables survive top-K chunk pruning while build/runtime artifacts are demoted early.
+    #[inline]
+    pub fn phase1_entry_adjustment(name: &str, ext: &str, is_dir: bool) -> i32 {
+        if is_dir {
+            return 20;
+        }
+        if ext.eq_ignore_ascii_case("lnk")
+            || ext.eq_ignore_ascii_case("url")
+            || ext.eq_ignore_ascii_case("appref-ms")
+        {
+            return if is_noise_launch_name(name) { -80 } else { 55 };
+        }
+        if ext.eq_ignore_ascii_case("exe") {
+            return if is_noise_exe_name(name) { -80 } else { 45 };
+        }
+        if is_artifact_ext(ext) {
+            return -120;
+        }
+        0
+    }
+
+    /// Computes a unified Listary-style path & file-type ranking adjustment:
+    /// - Start Menu shortcuts (`.lnk`, `.url`, `.appref-ms`, `.exe`) rank at the top.
+    /// - Desktop shortcuts/executables and portable `.exe` executables rank above ordinary files
+    ///   and folders, while uninstallers/help shortcuts, deep OS caches, build artifacts, and
+    ///   runtime `.dll`/`.pdb` files are demoted.
     pub fn path_rank_adjustment(full_path: &str) -> i32 {
         let lower = full_path.to_lowercase();
+        let file_name = lower.rsplit(['\\', '/']).next().unwrap_or(&lower);
+        let ext = file_name
+            .rfind('.')
+            .filter(|&dot| dot > 0 && dot + 1 < file_name.len())
+            .map(|dot| &file_name[dot + 1..])
+            .unwrap_or("");
+        let is_shortcut = matches!(ext, "lnk" | "url" | "appref-ms");
+        let is_exe = ext == "exe";
+
         let mut adj = 0i32;
 
         if lower.contains("\\windows\\winsxs\\")
             || lower.contains("\\windows\\servicing\\")
             || lower.contains("\\windows\\assembly\\")
             || lower.contains("\\windows\\systemapps\\")
+            || lower.contains("\\windows\\prefetch\\")
         {
             adj -= 320;
+        } else if lower.contains("\\start menu\\programs\\") && (is_shortcut || is_exe) {
+            if is_noise_launch_name(file_name) {
+                adj -= 200;
+            } else if is_obscure_start_menu_path(&lower) {
+                adj += 80;
+            } else {
+                adj += 420;
+            }
         } else if lower.contains("\\node_modules\\")
             || lower.contains("\\.git\\")
             || lower.contains("\\.cache\\")
+            || lower.contains("\\.tmp\\")
             || lower.contains("\\appdata\\local\\temp\\")
             || lower.contains("\\appdata\\local\\packages\\")
             || lower.contains("\\target\\debug\\")
             || lower.contains("\\target\\release\\")
             || lower.contains("\\build-ninja\\")
             || lower.contains("\\cmakefiles\\")
-            || lower.contains("\\program files\\")
-            || lower.contains("\\program files (x86)\\")
             || lower.contains("\\perl\\lib\\")
         {
             adj -= 140;
-        } else if lower.contains("\\desktop\\")
-            || lower.contains("\\documents\\")
-            || lower.contains("\\downloads\\")
-        {
-            adj += 45;
+        } else if lower.contains("\\appdata\\local\\programs\\") {
+            if is_exe {
+                if is_noise_exe_name(file_name) {
+                    adj -= 160;
+                } else {
+                    adj += 120;
+                }
+            } else {
+                adj -= 120;
+            }
+        } else if lower.contains("\\appdata\\local\\") || lower.contains("\\appdata\\roaming\\") {
+            adj -= 120;
+        } else if lower.contains("\\program files\\") || lower.contains("\\program files (x86)\\") {
+            if is_exe {
+                if is_noise_exe_name(file_name) {
+                    adj -= 160;
+                } else {
+                    adj += 60;
+                }
+            } else {
+                adj -= 140;
+            }
+        } else if lower.contains("\\desktop\\") {
+            if is_shortcut || is_exe {
+                if is_noise_launch_name(file_name) || (is_exe && is_noise_exe_name(file_name)) {
+                    adj -= 160;
+                } else {
+                    adj += 260;
+                }
+            } else {
+                adj += 45;
+            }
+        } else {
+            if lower.contains("\\documents\\") || lower.contains("\\downloads\\") {
+                adj += 45;
+            }
+            if is_exe {
+                if is_noise_exe_name(file_name) {
+                    adj -= 120;
+                } else {
+                    adj += 160;
+                }
+            }
         }
 
         // Demote runtime binaries and compiler/indexer artifacts so source files & apps rank higher.
-        if let Some(dot) = lower.rfind('.') {
-            let ext = &lower[dot + 1..];
-            if matches!(
-                ext,
-                "dll" | "sys" | "mui" | "cat" | "winmd" | "tlb" | "rll" | "obj" | "o" | "idx" | "pdb" | "ilk" | "pyc" | "lib" | "exp"
-            ) {
-                adj -= 160;
-            }
+        if is_artifact_ext(ext) {
+            adj -= 160;
         }
 
         // Slightly prefer shallower paths.
         let depth = full_path.bytes().filter(|&b| b == b'\\').count() as i32;
         adj - (depth.min(16) * 4)
     }
+}
+
+#[inline]
+fn is_artifact_ext(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("dll")
+        || ext.eq_ignore_ascii_case("sys")
+        || ext.eq_ignore_ascii_case("mui")
+        || ext.eq_ignore_ascii_case("cat")
+        || ext.eq_ignore_ascii_case("winmd")
+        || ext.eq_ignore_ascii_case("tlb")
+        || ext.eq_ignore_ascii_case("rll")
+        || ext.eq_ignore_ascii_case("obj")
+        || ext.eq_ignore_ascii_case("o")
+        || ext.eq_ignore_ascii_case("idx")
+        || ext.eq_ignore_ascii_case("pdb")
+        || ext.eq_ignore_ascii_case("ilk")
+        || ext.eq_ignore_ascii_case("pyc")
+        || ext.eq_ignore_ascii_case("pf")
+        || ext.eq_ignore_ascii_case("lib")
+        || ext.eq_ignore_ascii_case("exp")
+}
+
+fn is_noise_launch_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.starts_with("uninstall")
+        || lower.contains("uninstall ")
+        || lower.starts_with("卸载")
+        || lower.contains("readme")
+        || lower.contains("license")
+        || lower.contains("release notes")
+        || lower.contains("help")
+        || lower.contains("documentation")
+        || lower.contains("website")
+        || lower.contains("manual")
+}
+
+fn is_noise_exe_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.starts_with("unins")
+        || lower.starts_with("uninstall")
+        || lower.starts_with("卸载")
+        || lower.contains("crashpad_handler")
+        || lower == "update.exe"
+        || lower == "updater.exe"
+        || lower.starts_with("elevate")
+}
+
+fn is_obscure_start_menu_path(lower_path: &str) -> bool {
+    lower_path.contains("\\accessibility\\")
+        || lower_path.contains("\\administrative tools\\")
+        || lower_path.contains("\\maintenance\\")
+        || lower_path.contains("\\windows ease of access\\")
+        || lower_path.contains("\\system tools\\")
+        || lower_path.contains("\\windows accessories\\")
+        || lower_path.contains("\\vc\\")
 }

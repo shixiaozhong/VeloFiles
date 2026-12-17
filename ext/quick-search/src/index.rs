@@ -56,6 +56,9 @@ impl Default for EngineState {
 struct SearchEngine {
     inner: Arc<RwLock<EngineState>>,
     generation: Arc<AtomicU64>,
+    boot: Instant,
+    last_usn_poll_ms: Arc<AtomicU64>,
+    usn_sync_lock: Arc<std::sync::Mutex<()>>,
 }
 
 static ENGINE: OnceLock<SearchEngine> = OnceLock::new();
@@ -65,6 +68,9 @@ fn engine() -> &'static SearchEngine {
     ENGINE.get_or_init(|| SearchEngine {
         inner: Arc::new(RwLock::new(EngineState::default())),
         generation: Arc::new(AtomicU64::new(0)),
+        boot: Instant::now(),
+        last_usn_poll_ms: Arc::new(AtomicU64::new(0)),
+        usn_sync_lock: Arc::new(std::sync::Mutex::new(())),
     })
 }
 
@@ -216,13 +222,16 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
 
     let inner = Arc::clone(&eng.inner);
     let generation = Arc::clone(&eng.generation);
+    let boot = eng.boot;
+    let last_usn_poll_ms = Arc::clone(&eng.last_usn_poll_ms);
+    let usn_sync_lock = Arc::clone(&eng.usn_sync_lock);
 
     let _ = std::thread::Builder::new()
         .name("nsh-quick-search-indexer".to_owned())
         .spawn(move || {
             let started = Instant::now();
 
-            // 1. Scan installed apps first (~20-50ms) so the Launcher is immediately populated.
+            // 1. Populate tiny static virtual Windows system tools (~16 entries, zero disk I/O).
             let apps = apps::scan_applications();
             if generation.load(Ordering::Acquire) != epoch {
                 return;
@@ -353,7 +362,8 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
 
             // 3. Start lightweight USN Journal incremental sync loop if NTFS MFT is active.
             if watch_usn {
-                run_usn_watcher_loop(inner, generation, epoch);
+                last_usn_poll_ms.store(boot.elapsed().as_millis() as u64, Ordering::Release);
+                run_usn_watcher_loop(inner, generation, epoch, boot, last_usn_poll_ms, usn_sync_lock);
             }
         });
 
@@ -418,6 +428,9 @@ fn run_usn_watcher_loop(
     inner: Arc<RwLock<EngineState>>,
     generation: Arc<AtomicU64>,
     my_gen: u64,
+    boot: Instant,
+    last_usn_poll_ms: Arc<AtomicU64>,
+    usn_sync_lock: Arc<std::sync::Mutex<()>>,
 ) {
     loop {
         std::thread::sleep(Duration::from_millis(1500));
@@ -427,6 +440,7 @@ fn run_usn_watcher_loop(
         if UI_IDLE.load(Ordering::Acquire) {
             continue;
         }
+        let _sync_guard = usn_sync_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
         if generation.load(Ordering::Acquire) != my_gen {
             break;
@@ -436,6 +450,29 @@ fn run_usn_watcher_loop(
                 let _ = ntfs::poll_usn_updates(vol);
             }
         }
+        last_usn_poll_ms.store(boot.elapsed().as_millis() as u64, Ordering::Release);
+    }
+}
+
+fn sync_local_usn_if_stale(eng: &SearchEngine, min_interval_ms: u64) {
+    let now = eng.boot.elapsed().as_millis() as u64;
+    if now.saturating_sub(eng.last_usn_poll_ms.load(Ordering::Acquire)) < min_interval_ms {
+        return;
+    }
+    let _sync_guard = eng.usn_sync_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let now_after = eng.boot.elapsed().as_millis() as u64;
+    if now_after.saturating_sub(eng.last_usn_poll_ms.load(Ordering::Acquire)) < min_interval_ms {
+        return;
+    }
+    let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
+    if guard.mode == "ntfs-mft" && guard.usn_watching {
+        for vol in &mut guard.volumes {
+            if vol.journal_id != 0 {
+                let _ = ntfs::poll_usn_updates(vol);
+            }
+        }
+        eng.last_usn_poll_ms
+            .store(eng.boot.elapsed().as_millis() as u64, Ordering::Release);
     }
 }
 
@@ -517,6 +554,7 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
                 }
             }
         } else {
+            sync_local_usn_if_stale(eng, 250);
             let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
             let local_hits =
                 search_volumes_raw(&guard.volumes, &guard.mru, &parsed, current_dir, limit);
@@ -587,17 +625,9 @@ fn search_apps(
             ) else {
                 continue;
             };
-            // Installed launcher apps occupy the top Launcher tier above internal Program Files
-            // folders (like `Program Files\...\VS`) and runtime DLLs; obscure Windows applets sit
-            // slightly below user-installed apps, and uninstall/help shortcuts stay low.
-            let app_tier = if app.priority >= 30 {
-                650
-            } else if app.priority > 0 {
-                420
-            } else {
-                40
-            };
-            s + app.priority + app_tier
+            // Built-in virtual system utilities (ms-settings:, wt.exe, calc.exe) sit cleanly
+            // alongside real Start Menu shortcuts and portable executables.
+            s + app.priority + 380
         };
 
         let score = base_score + mru_boost(mru, &app.path);
@@ -767,7 +797,7 @@ fn scan_volume_slice(
             let Some(s) = score_candidate(name, "", pinyin, None, &parsed.tokens) else {
                 continue;
             };
-            s + if is_dir { 25 } else { 0 }
+            s + VolumeIndex::phase1_entry_adjustment(name, ext, is_dir)
         };
 
         if heap.len() < candidate_cap {
