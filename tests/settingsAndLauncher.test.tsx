@@ -1113,3 +1113,59 @@ test("exposes grouped update preferences in About, records last checked time, an
   await app.type("id:about-custom-proxy-input", "http://bad.example");
   await app.waitFor("Enter a valid HTTPS proxy URL (e.g. https://gh-proxy.com).");
 });
+
+test("centers Settings content column on wide windows and keeps search docked in the left rail", async () => {
+  const findNodeByTestId = (
+    nodes: ReturnType<Awaited<ReturnType<typeof open>>["layoutTree"]>,
+    id: string,
+  ): ReturnType<Awaited<ReturnType<typeof open>>["layoutTree"]>[number] | null => {
+    for (const node of nodes) {
+      if (node.testID === id) return node;
+      const found = findNodeByTestId(node.children, id);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  const app = await open(APP_ENTRY, { ...DESKTOP, width: 1680, height: 900 });
+  await app.waitFor("App.tsx");
+
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("id:settings-content-column");
+
+  const wideTree = app.layoutTree();
+  const rail = findNodeByTestId(wideTree, "settings-nav-rail");
+  const search = findNodeByTestId(wideTree, "settings-search-input");
+  const canvas = findNodeByTestId(wideTree, "settings-scroll-canvas");
+  const column = findNodeByTestId(wideTree, "settings-content-column");
+
+  expect(rail).not.toBeNull();
+  expect(search).not.toBeNull();
+  expect(canvas).not.toBeNull();
+  expect(column).not.toBeNull();
+
+  // Search box lives inside the left settings rail rather than stranded at the far-right window edge
+  expect(search!.frame.x).toBeGreaterThanOrEqual(rail!.frame.x);
+  expect(search!.frame.x + search!.frame.width).toBeLessThanOrEqual(rail!.frame.x + rail!.frame.width + 1);
+
+  // Content column is capped for comfortable reading and horizontally centered inside the wide canvas
+  expect(column!.frame.width).toBeLessThanOrEqual(761);
+  expect(column!.frame.width).toBeGreaterThanOrEqual(700);
+  const leftMargin = column!.frame.x - canvas!.frame.x;
+  const rightMargin = canvas!.frame.x + canvas!.frame.width - (column!.frame.x + column!.frame.width);
+  expect(leftMargin).toBeGreaterThan(80);
+  expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(2);
+
+  // Narrow viewport: column shrinks cleanly inside the canvas without overflowing horizontally
+  await app.setViewport(900, 620);
+  const narrowTree = app.layoutTree();
+  const narrowCanvas = findNodeByTestId(narrowTree, "settings-scroll-canvas");
+  const narrowColumn = findNodeByTestId(narrowTree, "settings-content-column");
+  expect(narrowCanvas).not.toBeNull();
+  expect(narrowColumn).not.toBeNull();
+  expect(narrowColumn!.frame.x).toBeGreaterThanOrEqual(narrowCanvas!.frame.x);
+  expect(narrowColumn!.frame.x + narrowColumn!.frame.width).toBeLessThanOrEqual(
+    narrowCanvas!.frame.x + narrowCanvas!.frame.width + 1,
+  );
+});

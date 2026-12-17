@@ -101,41 +101,46 @@ export function SettingsView() {
     showCard("about", ABOUT_KEYWORDS);
 
   return (
-    <View testID="settings-view" class="flex-1 min-h-0 bg-card">
-      {/* Top Settings Header with Arke-style "Find a setting" search */}
-      <View class="h-12 shrink-0 flex-row items-center justify-between gap-4 border-b border-border bg-card px-5">
-        <View class="flex-row items-center gap-2">
-          <Icon name="settings" size={16} tone="primary" />
-          <Text class="text-sm font-semibold text-foreground">{t("common.settings")}</Text>
-        </View>
+    <View testID="settings-view" class="flex-1 min-h-0 flex-row bg-card">
+      {/* Left Settings Rail: Title + Live Search + Category Navigation */}
+      <View
+        testID="settings-nav-rail"
+        class="w-56 shrink-0 border-r border-border bg-background/50"
+      >
+        <View class="shrink-0 gap-3 px-3 pt-5 pb-3">
+          <View class="flex-row items-center gap-2 px-1">
+            <Icon name="settings" size={16} tone="primary" />
+            <Text class="text-sm font-semibold text-foreground">{t("common.settings")}</Text>
+          </View>
 
-        <View class="h-8 w-64 flex-row items-center gap-1.5 rounded-full border border-input bg-background px-3">
-          <Icon name="search" size={13} tone="muted" />
-          <Input
-            value={filterQuery()}
-            onChange={filterQuery.set}
-            placeholder={t("settings.findSetting")}
-            accessibilityLabel={t("settings.findSetting")}
-            returnKeyType="search"
-            testID="settings-search-input"
-            class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
-          />
-          <If when={filterQuery().length > 0}>
-            <IconButton
-              icon="x"
-              size="xs"
-              accessibilityLabel={t("settings.clearSearch")}
-              onPress={() => filterQuery.set("")}
-              class="size-4 rounded-full"
+          <View class="h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring">
+            <Icon name="search" size={13} tone="muted" />
+            <Input
+              value={filterQuery()}
+              onChange={filterQuery.set}
+              placeholder={t("settings.findSetting")}
+              accessibilityLabel={t("settings.findSetting")}
+              returnKeyType="search"
+              testID="settings-search-input"
+              class="h-6 flex-1 min-w-0 border-0 bg-transparent px-0 text-xs"
             />
-          </If>
+            <If when={filterQuery().length > 0}>
+              <IconButton
+                icon="x"
+                size="xs"
+                accessibilityLabel={t("settings.clearSearch")}
+                onPress={() => filterQuery.set("")}
+                class="size-4 rounded-full"
+              />
+            </If>
+          </View>
         </View>
-      </View>
 
-      {/* Arke Two-Column Split: Left Category Nav | Right Settings Content */}
-      <View class="flex-1 min-h-0 flex-row">
-        {/* Left Category Navigation */}
-        <View class="w-52 shrink-0 gap-1 border-r border-border bg-background/50 p-2.5">
+        <Scroll
+          smoothWheel={smoothScrolling()}
+          class="flex-1 min-h-0"
+          contentClass="gap-1 px-2.5 pb-3"
+        >
           <Each of={SECTIONS} key={(s) => s.id}>
             {(sec) => {
               const selected = () => !isSearching() && activeSection() === sec().id;
@@ -175,71 +180,73 @@ export function SettingsView() {
               );
             }}
           </Each>
-        </View>
-
-        {/* Right Scrollable Settings Canvas */}
-        <Scroll
-          smoothWheel={smoothScrolling()}
-          ref={(r) => {
-            scrollRef = r;
-            const targetY = scrollY;
-            if (targetY > 0) {
-              scrollRestoreLockUntil = Date.now() + 140;
-              r.scrollTo({ y: targetY, animated: false });
-              if (scrollTimer1 !== undefined) clearTimeout(scrollTimer1);
-              if (scrollTimer2 !== undefined) clearTimeout(scrollTimer2);
-              scrollTimer1 = setTimeout(() => {
-                scrollTimer1 = undefined;
-                scrollRef?.scrollTo({ y: targetY, animated: false });
-              }, 0);
-              scrollTimer2 = setTimeout(() => {
-                scrollTimer2 = undefined;
-                scrollRef?.scrollTo({ y: targetY, animated: false });
-              }, 50);
-            }
-          }}
-          onScroll={(e) => {
-            if (Date.now() < scrollRestoreLockUntil) return;
-            scrollY = Math.max(0, Math.round(e.offset.y));
-            persistCurrentState();
-          }}
-          class="flex-1 min-w-0"
-        >
-          <View class="w-full max-w-[740px] gap-5 px-8 py-6">
-            {/* Page Heading */}
-            <View class="gap-1">
-              <Text role="header" class="text-lg font-semibold text-foreground">
-                {isSearching() ? t("settings.searchResults") : currentSectionMeta().label()}
-              </Text>
-              <Text class="text-xs text-muted-foreground">
-                {isSearching()
-                  ? t("settings.showingMatching", { query: filterQuery().trim() })
-                  : currentSectionMeta().description()}
-              </Text>
-            </View>
-
-            <SettingsGeneralSection showCard={showCard} />
-            <SettingsAppearanceSection showCard={showCard} />
-            <SettingsFilesSection showCard={showCard} />
-            <SettingsPreviewSection showCard={showCard} />
-            <SettingsShortcutsSection showCard={showCard} />
-            <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
-            <SettingsGitSection showCard={showCard} />
-            <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />
-
-            {/* Empty Search State */}
-            <If when={!anyVisibleCard()}>
-              <View class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 py-12 px-4">
-                <Icon name="search" size={20} tone="muted" />
-                <Text class="text-sm font-medium text-foreground">{t("settings.noMatchingTitle")}</Text>
-                <Text class="text-xs text-muted-foreground">
-                  {t("settings.noMatchingDesc")}
-                </Text>
-              </View>
-            </If>
-          </View>
         </Scroll>
       </View>
+
+      {/* Right Scrollable Settings Canvas (centered comfortable reading column) */}
+      <Scroll
+        testID="settings-scroll-canvas"
+        smoothWheel={smoothScrolling()}
+        ref={(r) => {
+          scrollRef = r;
+          const targetY = scrollY;
+          if (targetY > 0) {
+            scrollRestoreLockUntil = Date.now() + 140;
+            r.scrollTo({ y: targetY, animated: false });
+            if (scrollTimer1 !== undefined) clearTimeout(scrollTimer1);
+            if (scrollTimer2 !== undefined) clearTimeout(scrollTimer2);
+            scrollTimer1 = setTimeout(() => {
+              scrollTimer1 = undefined;
+              scrollRef?.scrollTo({ y: targetY, animated: false });
+            }, 0);
+            scrollTimer2 = setTimeout(() => {
+              scrollTimer2 = undefined;
+              scrollRef?.scrollTo({ y: targetY, animated: false });
+            }, 50);
+          }
+        }}
+        onScroll={(e) => {
+          if (Date.now() < scrollRestoreLockUntil) return;
+          scrollY = Math.max(0, Math.round(e.offset.y));
+          persistCurrentState();
+        }}
+        class="flex-1 min-w-0"
+        contentClass="w-full items-center px-8 py-6"
+      >
+        <View testID="settings-content-column" class="w-full max-w-[760px] gap-5">
+          {/* Page Heading */}
+          <View class="gap-1">
+            <Text role="header" class="text-lg font-semibold text-foreground">
+              {isSearching() ? t("settings.searchResults") : currentSectionMeta().label()}
+            </Text>
+            <Text class="text-xs text-muted-foreground">
+              {isSearching()
+                ? t("settings.showingMatching", { query: filterQuery().trim() })
+                : currentSectionMeta().description()}
+            </Text>
+          </View>
+
+          <SettingsGeneralSection showCard={showCard} />
+          <SettingsAppearanceSection showCard={showCard} />
+          <SettingsFilesSection showCard={showCard} />
+          <SettingsPreviewSection showCard={showCard} />
+          <SettingsShortcutsSection showCard={showCard} />
+          <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
+          <SettingsGitSection showCard={showCard} />
+          <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />
+
+          {/* Empty Search State */}
+          <If when={!anyVisibleCard()}>
+            <View class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 py-12 px-4">
+              <Icon name="search" size={20} tone="muted" />
+              <Text class="text-sm font-medium text-foreground">{t("settings.noMatchingTitle")}</Text>
+              <Text class="text-xs text-muted-foreground">
+                {t("settings.noMatchingDesc")}
+              </Text>
+            </View>
+          </If>
+        </View>
+      </Scroll>
     </View>
   );
 }
