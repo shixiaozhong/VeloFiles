@@ -62,6 +62,7 @@ import {
   detailsWidth,
   diskTreeTargetFromPath,
   dualPaneEnabled,
+  ensureLauncherWindowForeground,
   enterSilentBackgroundStartup,
   floatingLauncher,
   focusExplorerWindow,
@@ -75,6 +76,7 @@ import {
   launcherOpen,
   minimizeToTray,
   navigate,
+  notifyLauncherWindowBlurred,
   notifyLauncherWindowFocused,
   openWindowCount,
   openWindows,
@@ -491,6 +493,29 @@ function Root() {
     silentStartupCandidate,
   });
 
+  // Keep controlled `launcherOpen` in sync if native `closeOnBlur` / OS closes or hides the
+  // floating popup window without emitting `onOpenChange`.
+  let sawVisibleLauncherWin = false;
+  effect(() => {
+    const wantOpen = desktopAvailable && quickSearchEnabled() && floatingLauncher() && launcherOpen();
+    if (!wantOpen) {
+      sawVisibleLauncherWin = false;
+      return;
+    }
+    const win = Window.get("launcher");
+    const visible = Boolean(win?.state()?.visible);
+    if (visible) {
+      sawVisibleLauncherWin = true;
+    } else if (sawVisibleLauncherWin) {
+      sawVisibleLauncherWin = false;
+      queueMicrotask(() => {
+        if (launcherOpen() && !Window.get("launcher")?.state()?.visible) {
+          closeLauncher();
+        }
+      });
+    }
+  });
+
   return (
     <>
       <Each of={openWindows()} key={(w) => w.id}>
@@ -504,6 +529,8 @@ function Root() {
         kind="popup"
         frame="none"
         level="floating"
+        focusable
+        activate
         movable
         maximizable={false}
         resizable={false}
@@ -516,11 +543,24 @@ function Root() {
         defaultSize={{ width: 712, height: 562 }}
         defaultPosition="center"
         restoreBounds
+        ref={(win) => {
+          win.on("close", () => {
+            if (launcherOpen()) closeLauncher();
+          });
+          if (launcherOpen()) {
+            win.focus();
+            ensureLauncherWindowForeground(t("app.quickLauncherTitle"));
+          }
+        }}
         onOpenChange={(e) => {
           if (!e.open) closeLauncher();
         }}
         onFocusChange={(e) => {
-          if (e.focused) notifyLauncherWindowFocused();
+          if (e.focused) {
+            notifyLauncherWindowFocused();
+          } else {
+            notifyLauncherWindowBlurred();
+          }
         }}
       >
         <QuickLauncherPanel standalone />

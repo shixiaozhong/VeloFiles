@@ -8,7 +8,9 @@ import { t } from "../i18n";
 import {
   activateLauncherItem,
   closeLauncher,
+  ensureLauncherWindowForeground,
   floatingLauncher,
+  hasLauncherWindowActivated,
   iconStyle,
   indexStatus,
   installIndexService,
@@ -144,8 +146,11 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
     focusTimers = [];
   };
 
-  const focusInputNow = () => {
+  const focusInputNow = (allowWindowActivate: boolean) => {
     if (!launcherOpen()) return;
+    if (props.standalone && allowWindowActivate && !hasLauncherWindowActivated()) {
+      ensureLauncherWindowForeground(t("app.quickLauncherTitle"));
+    }
     queryInput?.focus();
   };
 
@@ -158,10 +163,13 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
     if (!open) return;
 
     scrollTop = 0;
-    // Focus immediately plus two short retries to survive Windows Alt+Space popup activation timing.
-    focusInputNow();
-    for (const delay of [0, 24, 75]) {
-      const id = setTimeout(focusInputNow, delay);
+    const needsOsActivation = Boolean(props.standalone && !hasLauncherWindowActivated());
+    // Focus immediately plus short retries to survive Windows Alt+Space popup activation timing.
+    // Once the OS window has activated, only focus the text input without force-stealing foreground.
+    focusInputNow(needsOsActivation);
+    const delays = needsOsActivation ? [0, 24, 75, 160] : [0, 24];
+    for (const delay of delays) {
+      const id = setTimeout(() => focusInputNow(needsOsActivation), delay);
       focusTimers.push(id);
     }
   });

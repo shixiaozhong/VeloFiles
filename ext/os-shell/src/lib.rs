@@ -22,6 +22,7 @@ mod sort;
 mod sta;
 mod thumbnails;
 mod trash;
+mod window_focus;
 
 use nsh_core::prelude::*;
 
@@ -66,6 +67,12 @@ impl OsShell {
         return file_clipboard::sequence();
         #[cfg(not(windows))]
         return 0;
+    }
+
+    /// Activates a visible top-level window belonging to the current process by exact title so
+    /// global-hotkey popup windows reliably receive OS keyboard focus and blur events on Windows.
+    pub fn activate_window_by_title(title: String) -> bool {
+        window_focus::activate_window_by_title(&title)
     }
 
     /// Lists mounted drives / root volumes with capacity and free space.

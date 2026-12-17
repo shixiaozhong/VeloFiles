@@ -76,6 +76,8 @@ const _asyncFileSearch = signal<{
 
 let mruCounts: Record<string, number> = {};
 let mruOriginalPaths: Record<string, string> = {};
+let mruIsDir: Record<string, boolean> = {};
+const mruMissing = new Set<string>();
 let statusPollTimer: ReturnType<typeof setInterval> | null = null;
 let activeGlobalShortcut: string | null = null;
 let hotkeySyncEpoch = 0;
@@ -83,6 +85,8 @@ let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let queryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let fileSearchSeq = 0;
 let mruIconsPrewarmed = false;
+let launcherWindowActivated = false;
+let launcherOpenedAt = 0;
 
 function stripShortcutExt(name: string, ext: string): string {
   const lowerExt = ext.toLowerCase();
@@ -95,19 +99,32 @@ function stripShortcutExt(name: string, ext: string): string {
   return name;
 }
 
+interface PersistedMruEntry extends MruEntry {
+  isDir?: boolean;
+}
+
+function inferMruFolderAndExt(normKey: string, rawName: string): { isFolder: boolean; ext: string } {
+  const dotIdx = rawName.lastIndexOf(".");
+  const rawExt = dotIdx > 0 ? rawName.slice(dotIdx + 1).toLowerCase() : "";
+  const knownDir = mruIsDir[normKey];
+  // Versioned folder names like `bookmark-butler-0.2.0` end in digits; don't treat numeric suffixes as extensions.
+  const isFolder = knownDir !== undefined ? knownDir : rawExt === "" || /^\d+$/.test(rawExt);
+  return { isFolder, ext: isFolder ? "" : rawExt };
+}
+
 function prewarmTopMruIcons() {
   if (mruIconsPrewarmed) return;
   try {
     const paths = Object.entries(mruCounts)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 16)
-      .map(([key]) => mruOriginalPaths[key] ?? key)
-      .filter((p) => p.includes("\\") || p.includes("/"))
-      .map((path) => {
+      .filter(([key]) => !mruMissing.has(key))
+      .map(([key]) => ({ key, path: mruOriginalPaths[key] ?? key }))
+      .filter(({ path }) => path.includes("\\") || path.includes("/"))
+      .map(({ key, path }) => {
         const name = folderTitleFromPath(path);
-        const dot = name.lastIndexOf(".");
-        const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-        return { path, isDir: extension === "", extension };
+        const { isFolder, ext } = inferMruFolderAndExt(key, name);
+        return { path, isDir: isFolder, extension: ext };
       });
     if (paths.length > 0) {
       mruIconsPrewarmed = true;
@@ -200,11 +217,7 @@ function focusMainWindow() {
 
 function handleGlobalShortcutPress() {
   if (desktopAvailable && floatingLauncher()) {
-    if (_launcherOpen()) {
-      closeLauncher();
-    } else {
-      openLauncher();
-    }
+    toggleLauncher();
     return;
   }
   const activeWin = Window.get(currentWindowId());
@@ -217,32 +230,69 @@ function handleGlobalShortcutPress() {
 }
 
 function persistMru() {
-  const entries: MruEntry[] = Object.entries(mruCounts)
+  const entries: PersistedMruEntry[] = Object.entries(mruCounts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 120)
-    .map(([key, count]) => ({ path: mruOriginalPaths[key] ?? key, count }));
+    .map(([key, count]) => {
+      const entry: PersistedMruEntry = { path: mruOriginalPaths[key] ?? key, count };
+      if (mruIsDir[key] !== undefined) entry.isDir = mruIsDir[key];
+      return entry;
+    });
   void Storage.setItem(MRU_STORAGE_KEY, JSON.stringify(entries)).catch(() => {});
 }
 
-function trackUsage(key: string) {
+function trackUsage(key: string, isDir?: boolean) {
   const trimmed = key.trim();
   const norm = trimmed.toLowerCase();
   if (!norm) return;
   mruCounts[norm] = (mruCounts[norm] ?? 0) + 1;
   mruOriginalPaths[norm] = trimmed;
+  if (typeof isDir === "boolean") {
+    mruIsDir[norm] = isDir;
+  }
+  mruMissing.delete(norm);
   QuickSearch.recordUsage(trimmed);
   _mruVersion.update((v) => v + 1);
   persistMru();
+}
+
+function probeLegacyMruMetadata() {
+  const candidates = Object.entries(mruCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 20)
+    .filter(([key]) => mruIsDir[key] === undefined)
+    .map(([key]) => ({ key, path: mruOriginalPaths[key] ?? key }))
+    .filter(({ path }) => path.includes("\\") || path.includes("/"));
+  if (candidates.length === 0) return;
+
+  void Promise.all(
+    candidates.map(async ({ key, path }) => {
+      try {
+        const info = await FileSystem.inspectProperties(path);
+        mruIsDir[key] = info.isDir;
+        mruMissing.delete(key);
+        return true;
+      } catch {
+        mruMissing.add(key);
+        return true;
+      }
+    }),
+  ).then((results) => {
+    if (results.some(Boolean)) {
+      _mruVersion.update((v) => v + 1);
+      persistMru();
+    }
+  });
 }
 
 // Hydrate MRU frequencies on startup.
 void Storage.getItem(MRU_STORAGE_KEY)
   .then((raw) => {
     if (!raw) return;
-    const parsed = JSON.parse(raw) as MruEntry[];
+    const parsed = JSON.parse(raw) as PersistedMruEntry[];
     if (!Array.isArray(parsed)) return;
     const clean = parsed.filter(
-      (e): e is MruEntry =>
+      (e): e is PersistedMruEntry =>
         typeof e?.path === "string" && e.path.length > 0 && typeof e?.count === "number" && e.count > 0,
     );
     for (const e of clean) {
@@ -250,9 +300,13 @@ void Storage.getItem(MRU_STORAGE_KEY)
       if (!norm) continue;
       mruCounts[norm] = e.count;
       mruOriginalPaths[norm] = e.path.trim();
+      if (typeof e.isDir === "boolean") {
+        mruIsDir[norm] = e.isDir;
+      }
     }
-    QuickSearch.hydrateMru(clean);
+    QuickSearch.hydrateMru(clean.map(({ path, count }) => ({ path, count })));
     prewarmTopMruIcons();
+    probeLegacyMruMetadata();
     _mruVersion.update((v) => v + 1);
   })
   .catch(() => {});
@@ -636,7 +690,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
       icon: isApp ? "app-window" : fileIconForExtension(hit.extension, isFolder),
       score: hit.score,
       run: (reveal = false) => {
-        trackUsage(hit.path);
+        trackUsage(hit.path, isApp ? undefined : isFolder);
         closeLauncher();
         if (isApp) {
           if (reveal && (hit.path.includes("\\") || hit.path.includes("/"))) {
@@ -675,14 +729,12 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
     let addedMru = 0;
     for (const [normKey, count] of mruEntries) {
       if (addedMru >= 12) break;
-      if (seenPaths.has(normKey)) continue;
+      if (seenPaths.has(normKey) || mruMissing.has(normKey)) continue;
       const origPath = mruOriginalPaths[normKey] ?? normKey;
       if (!origPath.includes("\\") && !origPath.includes("/")) continue;
       const rawName = folderTitleFromPath(origPath);
       const parentDir = FileSystem.parentDir(origPath) ?? origPath;
-      const dotIdx = rawName.lastIndexOf(".");
-      const ext = dotIdx > 0 ? rawName.slice(dotIdx + 1).toLowerCase() : "";
-      const isFolder = ext === "";
+      const { isFolder, ext } = inferMruFolderAndExt(normKey, rawName);
       const displayTitle = isFolder ? rawName : stripShortcutExt(rawName, ext);
       const usageBoost = Math.min(count, 20) * 35 + 80;
 
@@ -713,7 +765,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
         icon: fileIconForExtension(ext, isFolder),
         score,
         run: (reveal = false) => {
-          trackUsage(origPath);
+          trackUsage(origPath, isFolder);
           closeLauncher();
           if (isFolder) {
             focusMainWindow();
@@ -752,7 +804,7 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
           icon: "star",
           score: 260,
           run: () => {
-            trackUsage(fav.path);
+            trackUsage(fav.path, true);
             closeLauncher();
             focusMainWindow();
             navigate(fav.path);
@@ -820,17 +872,66 @@ export const launcherFocusSeq = () => _launcherFocusSeq();
 export const launcherAwaitingFirstFileResult = () =>
   _fileSearchPending() && _asyncFileSearch() === null;
 
+/** True once the floating Quick Launcher OS window has gained foreground focus for this opening. */
+export function hasLauncherWindowActivated(): boolean {
+  return launcherWindowActivated;
+}
+
+/**
+ * Ensures the floating Quick Launcher window actually becomes the OS foreground window on Windows
+ * when summoned via a global shortcut while another application is focused. Only runs until the
+ * window has gained focus once for the current opening so it never steals focus back on blur.
+ */
+export function ensureLauncherWindowForeground(windowTitle: string): boolean {
+  if (!_launcherOpen() || !desktopAvailable || !floatingLauncher()) return false;
+  if (launcherWindowActivated) return true;
+  try {
+    const win = Window.get("launcher");
+    if (win?.state()?.focused) {
+      launcherWindowActivated = true;
+      return true;
+    }
+    win?.focus();
+    if (win?.state()?.focused) {
+      launcherWindowActivated = true;
+      return true;
+    }
+  } catch {
+    // ignore if window handle is still mounting
+  }
+  try {
+    if (OsShell.activateWindowByTitle(windowTitle)) {
+      launcherWindowActivated = true;
+      return true;
+    }
+  } catch {
+    // ignore on platforms or headless environments without native HWNDs
+  }
+  return false;
+}
+
 /** Called when the standalone Quick Launcher native window activates so the search input takes focus immediately. */
 export function notifyLauncherWindowFocused() {
   if (_launcherOpen()) {
+    launcherWindowActivated = true;
     _launcherFocusSeq.update((n) => n + 1);
   }
+}
+
+/** Called when the standalone Quick Launcher native window loses OS focus; auto-closes the popup. */
+export function notifyLauncherWindowBlurred() {
+  if (!_launcherOpen() || !floatingLauncher()) return;
+  if (!launcherWindowActivated) return;
+  if (Date.now() - launcherOpenedAt < 100) return;
+  closeLauncher();
 }
 
 export function openLauncher() {
   if (!quickSearchEnabled()) return;
   clearQueryDebounce();
   fileSearchSeq += 1;
+  launcherWindowActivated = false;
+  launcherOpenedAt = Date.now();
 
   // Wake VeloFilesIndexService immediately in background (pre-drains USN journal before first query).
   setQuickSearchIdle(false);
@@ -849,7 +950,7 @@ export function openLauncher() {
     try {
       Window.get("launcher")?.focus();
     } catch {
-      // ignore if window handle is still mounting; onFocusChange will focus the input once shown
+      // ignore if window handle is still mounting; ref & QuickLauncherPanel will activate it once shown
     }
   }
 
@@ -870,6 +971,7 @@ export function openLauncher() {
 export function closeLauncher() {
   clearQueryDebounce();
   fileSearchSeq += 1;
+  launcherWindowActivated = false;
   batch(() => {
     _launcherOpen.set(false);
     _fileSearchPending.set(false);
@@ -878,6 +980,21 @@ export function closeLauncher() {
 }
 
 export function toggleLauncher() {
+  if (desktopAvailable && floatingLauncher()) {
+    const win = Window.get("launcher");
+    const isShowing = _launcherOpen() && Boolean(win?.state()?.visible);
+    if (isShowing) {
+      closeLauncher();
+    } else if (_launcherOpen()) {
+      // Native closeOnBlur closed/hidden the popup without resetting _launcherOpen:
+      // flip controlled `open` to false first, then reopen on the next tick.
+      closeLauncher();
+      setTimeout(() => openLauncher(), 0);
+    } else {
+      openLauncher();
+    }
+    return;
+  }
   if (_launcherOpen()) {
     closeLauncher();
   } else {
