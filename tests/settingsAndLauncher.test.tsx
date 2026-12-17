@@ -9,12 +9,16 @@ import {
   describeTrayUpdateState,
   isAutostartLaunchArgs,
   isReservedKeystroke,
+  nativeWindowBackdrop,
   normalizeKeystroke,
   parseKeyEventToShortcut,
   resetAllShortcuts,
   setShortcutKey,
+  setWindowBackdrop,
   shortcutKey,
   shortcutLabel,
+  surfaceBackdropTranslucent,
+  windowBackdrop,
 } from "../src/store";
 import {
   ACCENT_PRESETS,
@@ -1168,4 +1172,49 @@ test("centers Settings content column on wide windows and keeps search docked in
   expect(narrowColumn!.frame.x + narrowColumn!.frame.width).toBeLessThanOrEqual(
     narrowCanvas!.frame.x + narrowCanvas!.frame.width + 1,
   );
+});
+
+test("stages window backdrop transitions so surface turns opaque before DWM disables Mica", async () => {
+  const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  // Ensure steady translucent Mica Alt starting state
+  setWindowBackdrop("sidebar");
+  await waitMs(120);
+  expect(windowBackdrop()).toBe("sidebar");
+  expect(nativeWindowBackdrop()).toBe("sidebar");
+  expect(surfaceBackdropTranslucent()).toBe(true);
+
+  // Switching to Solid ("none"): UI immediately marks Solid & opaque while DWM backdrop stays on
+  setWindowBackdrop("none");
+  expect(windowBackdrop()).toBe("none");
+  expect(surfaceBackdropTranslucent()).toBe(false);
+  expect(nativeWindowBackdrop()).toBe("sidebar");
+
+  // After staging settles, native DWM backdrop disables cleanly
+  await waitMs(120);
+  expect(nativeWindowBackdrop()).toBe("none");
+  expect(surfaceBackdropTranslucent()).toBe(false);
+
+  // Switching back to Mica ("window"): DWM enables first behind the opaque surface
+  setWindowBackdrop("window");
+  expect(windowBackdrop()).toBe("window");
+  expect(nativeWindowBackdrop()).toBe("window");
+  expect(surfaceBackdropTranslucent()).toBe(false);
+
+  // After staging settles, translucent shell surfaces reveal Mica
+  await waitMs(120);
+  expect(nativeWindowBackdrop()).toBe("window");
+  expect(surfaceBackdropTranslucent()).toBe(true);
+
+  // Rapid toggle Mica -> Solid -> Mica Alt cancels the pending DWM disable immediately
+  setWindowBackdrop("none");
+  expect(surfaceBackdropTranslucent()).toBe(false);
+  expect(nativeWindowBackdrop()).toBe("window");
+  setWindowBackdrop("sidebar");
+  expect(windowBackdrop()).toBe("sidebar");
+  expect(nativeWindowBackdrop()).toBe("sidebar");
+  expect(surfaceBackdropTranslucent()).toBe(true);
+
+  // Restore default "window"
+  setWindowBackdrop("window");
 });

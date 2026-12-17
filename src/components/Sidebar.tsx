@@ -17,8 +17,8 @@ import {
   quickLookEntry,
   settingsOpen,
   smoothScrolling,
+  surfaceBackdropTranslucent,
   TRASH_VIEW_PATH,
-  windowBackdrop,
 } from "../store";
 import { ContextMenu, Icon, MenuItem, MOTION_CLASSES, Separator, Text } from "../ui";
 import { SidebarCloudSection } from "./sidebar/SidebarCloudSection";
@@ -66,7 +66,7 @@ export function Sidebar() {
       onFileDragEnter={() => extDragOverSidebar.set(true)}
       onFileDragLeave={() => extDragOverSidebar.set(false)}
       onFileDrop={() => extDragOverSidebar.set(false)}
-      class={windowBackdrop() !== "none" ? "flex-1 bg-sidebar/45" : "flex-1 bg-sidebar"}
+      class={surfaceBackdropTranslucent() ? "flex-1 bg-sidebar/45" : "flex-1 bg-sidebar"}
     >
       <If when={sidebarShortcutKeysActive()}>
         <SidebarShortcutsKeymap

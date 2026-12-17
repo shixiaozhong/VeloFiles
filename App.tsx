@@ -79,6 +79,7 @@ import {
   launcherOpen,
   maybeOpenFirstRunOnboarding,
   minimizeToTray,
+  nativeWindowBackdrop,
   navigate,
   notifyLauncherWindowBlurred,
   notifyLauncherWindowFocused,
@@ -102,12 +103,12 @@ import {
   shortcutRecording,
   sidebarOpen,
   sidebarWidth,
+  surfaceBackdropTranslucent,
   TabsStoreProvider,
   unregisterTabsStore,
   unregisterWindowActionUi,
   updateStatus,
   WindowActionUiProvider,
-  windowBackdrop,
   WindowIdProvider,
   workspaceSplitDropSide,
   workspaceSwapDropSide,
@@ -137,7 +138,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
     lastRenameRoute = route;
   });
 
-  const hasBackdrop = () => windowBackdrop() !== "none";
+  const hasBackdrop = () => surfaceBackdropTranslucent();
   cleanup(() => registerWorkspaceDropRef(null));
 
   // Use onMouseUp rather than onAuxClick for window-level Back/Forward side buttons:
@@ -403,7 +404,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
       minSize={{ width: 820, height: 520 }}
       defaultPosition={spec.defaultPosition}
       restoreBounds={Boolean(spec.isPrimary)}
-      backdrop={windowBackdrop()}
+      backdrop={nativeWindowBackdrop()}
       closeOnPress={
         !isSoleWindow() ||
         (!minimizeToTray() && activeTaskCount() === 0 && updateStatus() !== "downloading")

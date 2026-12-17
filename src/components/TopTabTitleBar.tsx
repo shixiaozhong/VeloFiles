@@ -44,6 +44,7 @@ import {
   sidebarOpen,
   splitPaneToNewTab,
   startTabDrag,
+  surfaceBackdropTranslucent,
   TAB_BAR_DROP_SENTINEL,
   tabReorderIndicator,
   tabs,
@@ -53,7 +54,6 @@ import {
   unregisterDropTarget,
   unregisterTabElement,
   updateTabDrag,
-  windowBackdrop,
 } from "../store";
 import {
   ContextMenu,
@@ -244,7 +244,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
   });
 
   return (
-    <TitleBar class={windowBackdrop() !== "none" ? "h-10 bg-transparent" : "h-10 bg-background"}>
+    <TitleBar class={surfaceBackdropTranslucent() ? "h-10 bg-transparent" : "h-10 bg-background"}>
       {/* Inner container keeps min-w-0 so TitleBar's native window-control inset stays intact */}
       <View class="flex-1 min-w-0 flex-row items-end gap-1.5 px-2 pt-1.5">
         <View class="shrink-0 pb-1">

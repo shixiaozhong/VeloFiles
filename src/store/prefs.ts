@@ -372,6 +372,102 @@ const _systemFonts = signal<string[]>([]);
 const _systemFontsLoading = signal(false);
 const _systemFontsLoaded = signal(false);
 const _windowBackdrop = signal<WindowBackdropPreference>("window");
+const _nativeWindowBackdrop = signal<WindowBackdropPreference>("window");
+const _surfaceBackdropTranslucent = signal(true);
+let _backdropStageRaf1: number | null = null;
+let _backdropStageRaf2: number | null = null;
+let _backdropStageFallback: ReturnType<typeof setTimeout> | null = null;
+
+function cancelBackdropStaging() {
+  if (_backdropStageRaf1 !== null) {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_backdropStageRaf1);
+    _backdropStageRaf1 = null;
+  }
+  if (_backdropStageRaf2 !== null) {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_backdropStageRaf2);
+    _backdropStageRaf2 = null;
+  }
+  if (_backdropStageFallback !== null) {
+    clearTimeout(_backdropStageFallback);
+    _backdropStageFallback = null;
+  }
+}
+
+function scheduleAfterTwoFrames(cb: () => void) {
+  if (typeof requestAnimationFrame !== "function") {
+    cb();
+    return;
+  }
+  let fired = false;
+  const runOnce = () => {
+    if (fired) return;
+    fired = true;
+    cancelBackdropStaging();
+    cb();
+  };
+  // Safety fallback when rAF is paused (e.g. hidden/minimized window or headless tests).
+  _backdropStageFallback = setTimeout(runOnce, 80);
+  _backdropStageRaf1 = requestAnimationFrame(() => {
+    _backdropStageRaf1 = null;
+    _backdropStageRaf2 = requestAnimationFrame(() => {
+      _backdropStageRaf2 = null;
+      runOnce();
+    });
+  });
+}
+
+function applyWindowBackdropTransition(next: WindowBackdropPreference) {
+  cancelBackdropStaging();
+  const currentNative = _nativeWindowBackdrop();
+  const currentTranslucent = _surfaceBackdropTranslucent();
+
+  if (next === "none") {
+    // Switching to Solid ("none"):
+    // 1. Paint the UI shell 100% opaque immediately while DWM Mica is still active.
+    // 2. Wait two DWM frames so the opaque swap-chain frame is presented & composed before
+    //    turning off DWMWA_SYSTEMBACKDROP_TYPE, eliminating the 1-frame transparent flash.
+    batch(() => {
+      _windowBackdrop.set("none");
+      _surfaceBackdropTranslucent.set(false);
+    });
+    if (currentNative !== "none") {
+      if (currentTranslucent) {
+        scheduleAfterTwoFrames(() => {
+          if (_windowBackdrop() === "none") {
+            _nativeWindowBackdrop.set("none");
+          }
+        });
+      } else {
+        _nativeWindowBackdrop.set("none");
+      }
+    }
+    return;
+  }
+
+  // Switching to Mica ("window") or Mica Alt ("sidebar"):
+  if (currentNative === "none") {
+    // 1. Turn on DWM backdrop first behind our still-opaque UI shell.
+    // 2. Reveal translucent surfaces after two DWM frames once Mica is active.
+    batch(() => {
+      _windowBackdrop.set(next);
+      _nativeWindowBackdrop.set(next);
+      _surfaceBackdropTranslucent.set(false);
+    });
+    scheduleAfterTwoFrames(() => {
+      if (_windowBackdrop() !== "none") {
+        _surfaceBackdropTranslucent.set(true);
+      }
+    });
+    return;
+  }
+
+  // Both previous and target backdrops are translucent (or rapid toggle back before DWM disabled).
+  batch(() => {
+    _windowBackdrop.set(next);
+    _nativeWindowBackdrop.set(next);
+    _surfaceBackdropTranslucent.set(true);
+  });
+}
 const _smoothScrolling = signal(false);
 const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
 const _quickGridCustomized = signal(false);
@@ -751,7 +847,7 @@ export const prefsHydrated: Promise<void> = Promise.all([
         saved.windowBackdrop === "window" ||
         saved.windowBackdrop === "sidebar"
       ) {
-        _windowBackdrop.set(saved.windowBackdrop);
+        applyWindowBackdropTransition(saved.windowBackdrop);
       }
       if (typeof saved.smoothScrolling === "boolean") {
         _smoothScrolling.set(saved.smoothScrolling);
@@ -1158,6 +1254,8 @@ export const systemFonts = () => _systemFonts();
 export const systemFontsLoading = () => _systemFontsLoading();
 export const systemFontsLoaded = () => _systemFontsLoaded();
 export const windowBackdrop = () => _windowBackdrop();
+export const nativeWindowBackdrop = () => _nativeWindowBackdrop();
+export const surfaceBackdropTranslucent = () => _surfaceBackdropTranslucent();
 export const smoothScrolling = () => _smoothScrolling();
 export const quickGridItems = () => _quickGridItems();
 export const customFavorites = () => _customFavorites();
@@ -1626,7 +1724,7 @@ export async function loadSystemFonts(force = false): Promise<string[]> {
 }
 
 export function setWindowBackdrop(backdrop: WindowBackdropPreference) {
-  _windowBackdrop.set(backdrop);
+  applyWindowBackdropTransition(backdrop);
   persistPrefs();
 }
 
