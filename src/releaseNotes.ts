@@ -206,6 +206,37 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.5.0": {
+    date: "2026-12-17",
+    en: `### Added
+- **Native \`wgpu\` 3D Model Preview**: Replaced WebView2 with a native \`nsh-gpu\` (\`wgpu\`) 3D renderer for \`.stl\`, \`.obj\`, \`.glb\`, and \`.gltf\` files.
+- **First-Run Welcome & Setup Guide**: Added a 5-step onboarding modal covering language, theme, Windows integration, Quick Launcher, and startup defaults.
+- **Signed Auto-Updater & Proxy Routes**: Added Ed25519-signed runtime update manifests, selectable GitHub / acceleration proxy routes, background update notifications, and grouped controls in **Settings → About**.
+- **Video Poster Thumbnails & Click-to-Rename (#17, #19)**: Added Windows Shell poster frames for videos in Grid & Details views, native Shell hover infotips, and click-on-selected-entry inline rename.
+- **System Accent, Native Font Scale, Smooth Scrolling & Pixelated Preview**: Added Windows system accent sync, native \`setFontScale\` typography scaling, smooth wheel scrolling, Quick Look pixelated mode, silent-in-tray autostart, middle-click open in new tab, and interactive Windows uninstaller cleanup.
+
+### Changed
+- **NSH 0.10.0 & Unified Real-Time Quick Launcher**: Upgraded to NSH 0.10.0 with \`List\` \`onPrefetch\`, native drag-and-drop pinned menu reordering, and unified app + file real-time search with MRU folder badges.
+- **Centered Wide-Window Settings & What's New Polish**: Centered the Settings content column with search docked in the left rail and aligned the What's New dialog hierarchy.
+
+### Fixed
+- **DWM Backdrop Flicker & Smooth 60fps Video Scrubber**: Staged Mica / Solid transitions across DWM frames to avoid flicker, unified Quick Look video controls without startup flash, and improved secondary right-click and mouse side-button responsiveness.
+- **Windows Shell, Clipboard, Drag-and-Drop & Details View (#11–#16)**: Synced copied/cut files to the Windows clipboard, launched external files in their parent directory, enabled resizing the Details Name column with synced horizontal scrolling, and fixed subfolder drops and Quick Launcher focus sync.`,
+    zh: `### Added
+- **原生 \`wgpu\` 3D 模型预览**：改用基于 \`nsh-gpu\`（\`wgpu\`）的原生硬件加速渲染器预览 \`.stl\`、\`.obj\`、\`.glb\`、\`.gltf\` 模型。
+- **首次启动 5 步欢迎向导**：新增语言、外观、系统集成、快速启动器与启动行为引导弹窗，可随时在「设置 → 关于」重新打开。
+- **签名自动更新与加速代理线路**：启用 Ed25519 签名更新清单，支持选择 GitHub 直连或加速代理线路、后台更新通知与分组式更新控制。
+- **视频封面缩略图与点击重命名（#17、#19）**：网格与详情窗格支持显示视频首帧封面与系统悬浮提示，并支持点击已选项进入行内重命名。
+- **系统强调色、原生字号缩放、平滑滚动与像素风预览**：支持跟随 Windows 强调色与字号缩放、平滑滚轮开关、Quick Look 像素化预览、开机静默进托盘、中键新标签打开与交互式卸载清理。
+
+### Changed
+- **升级至 NSH 0.10.0 与统一实时快速启动器**：接入列表 \`onPrefetch\` 预取与原生拖拽排序，统一应用与文件实时搜索索引并新增最近使用目录徽标。
+- **设置页宽屏居中排版与更新弹窗优化**：宽屏居中显示设置内容列并将搜索框整合进左侧栏，统一更新说明弹窗视觉层级。
+
+### Fixed
+- **DWM 材质切换防闪烁与 60fps 视频进度条**：跨帧分阶段切换 Mica / 纯色材质消除闪烁，统一 Quick Look 视频控制条并优化右键菜单与鼠标侧键响应。
+- **系统剪贴板、拖拽、工作目录与详情列宽（#11–#16）**：同步复制/剪切至 Windows 剪贴板、修正外部打开工作目录、支持拖宽名称列并同步横向滚动，以及修复子文件夹拖入与启动器焦点同步。`,
+  },
   "0.4.3": {
     date: "2026-12-13",
     en: `### Added

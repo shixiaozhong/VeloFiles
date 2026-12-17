@@ -14,7 +14,7 @@ const SHOT_IMAGES = {
 };
 
 const REPO = "shixiaozhong/VeloFiles";
-const FALLBACK_VERSION = "0.4.3";
+const FALLBACK_VERSION = "0.5.0";
 
 const I18N = {
   en: {

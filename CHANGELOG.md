@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
 ### Added
-- **Video Poster Thumbnails in Grid & Details Views**: Grid view and the Details pane now show the same poster frame Windows Explorer does for video files (and for any other format an installed codec or thumbnail pack provides), extracted through the shell thumbnail provider with a bounded in-memory cache; files without a provider keep their file icon.
-- **Click-to-Rename**: Clicking an already-selected file or folder enters inline rename; a double-click still opens it.
+- **Native `wgpu` 3D Model Preview (`ext/file-preview`)**: Replaced the WebView2 3D viewer with a native `nsh-gpu` (`wgpu`) hardware-accelerated renderer for `.stl`, `.obj`, `.glb`, and `.gltf` models.
+- **First-Run Welcome & Setup Guide Modal**: Added a 5-step onboarding guide covering language, appearance, Windows integration, Quick Launcher hotkey, and startup behavior (re-openable anytime from **Settings → About**).
+- **Signed Auto-Updater, Proxy Acceleration Routes & Background Notifications**: Upgraded to Ed25519-signed runtime update manifests with selectable GitHub / acceleration proxy routes (including custom HTTPS proxies), background update notifications, and grouped update controls in **Settings → About**.
+- **Video Poster Thumbnails, Click-to-Rename & Shell Infotips (#17, #19)**: Added Windows Shell poster thumbnails for video and codec-backed files in Grid view and the Details pane, polished video thumbnail cards with native Windows Shell hover infotips, and added click-on-selected-entry inline rename.
+- **System Accent Color, Native Font Scaling, Smooth Scrolling & Pixelated Preview**: Added **Follow Windows system accent color**, native `setFontScale` global typography scaling with a Follow System option, smooth wheel scrolling preference (`smoothWheel`), pixelated image rendering mode in Quick Look, silent-in-tray Windows login autostart, middle-click open folder in new tab, `Ctrl+D` Recycle Bin alias, and interactive Windows uninstaller data/registry cleanup options.
+
+### Changed
+- **NSH 0.10.0 Upgrade & Unified Real-Time Quick Launcher**: Upgraded to NSH 0.10.0 (`linkedSignal`, `computed`, async `computed` loaders, `List` `onPrefetch` thumbnail/icon prefetching, native drag-and-drop pinned context menu reordering, and fading horizontal scroll edges), and unified app and file search in the Quick Launcher real-time index with MRU folder badges.
+- **Centered Wide-Window Settings & Refined What's New Layout**: Centered the Settings content column on wide windows with live search docked in the left rail, aligned the What's New modal hierarchy, and adopted cached `Intl.Collator` natural sorting plus system short date formatting.
+
+### Fixed
+- **DWM Backdrop Transitions, Video Scrubber & Context Menu Responsiveness**: Staged Mica / Mica Alt / Solid transitions across DWM frames to prevent flicker, unified Quick Look video controls with a smooth 60fps scrubber and no startup flash, enabled immediate secondary right-click context menu reopening, and moved window mouse side-button navigation to `onMouseUp`.
+- **Windows Shell, Clipboard, Drag-and-Drop & Details View Fixes (#11–#16)**: Published copied/cut files to the Windows clipboard (#13), launched external files and apps in their parent working directory (#11), restored window focus after shell selection (#12), pre-selected the default folder name in the New Folder dialog (#14), enabled resizing the Details Name column with synced horizontal scrolling (#15), fixed external drag-and-drop onto subfolders (#16), isolated shell thumbnail negative caching, and restored Quick Launcher global hotkey focus and blur-close sync.
 
 ## [0.4.3] - 2026-12-13
 
