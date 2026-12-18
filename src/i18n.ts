@@ -123,7 +123,7 @@ export function localizeNativeError(raw: string): string {
   if (restore) {
     const reason = restore[1] ? localizeNativeError(restore[1]) + " " : "";
     return reason + t("nativeErrors.restoreBackupFailed", {
-      dest: restore[2], backup: restore[3], error: restore[4],
+      dest: restore[2], backup: restore[3], error: localizeNativeError(restore[4]),
     });
   }
   if (msg.startsWith("RECYCLE_TOO_LARGE:")) return t("nativeErrors.recycleTooLarge");
@@ -176,7 +176,7 @@ export function localizeNativeError(raw: string): string {
   if ((m = /^Cannot copy symbolic link or junction “(.+)”\./.exec(msg))) {
     return t("nativeErrors.copyLink", { path: m[1] });
   }
-  if ((m = /^Cannot copy special file “(.+)”\.$/.exec(msg))) {
+  if ((m = /^Cannot copy special file “(.+)”\.?$/.exec(msg))) {
     return t("nativeErrors.copySpecial", { path: m[1] });
   }
   if ((m = /^“(.+)” is a reserved device name\.$/.exec(msg))) {

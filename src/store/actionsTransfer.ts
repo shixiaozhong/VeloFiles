@@ -28,11 +28,12 @@ import {
   refreshSystemClipboard,
   removeActiveTransfer,
   finishCut,
+  showCleanupWarnings,
   showNotice,
   upsertActiveTransfer,
   type ActionOrigin,
 } from "./actionsCore";
-import { historyRecord, pushUndo } from "./actionsHistory";
+import { historyRecord, pushUndo, reversiblePairs } from "./actionsHistory";
 import { extractSelectedArchiveItems } from "./actionsArchive";
 import { isRecentExternalDragPath } from "./dragDrop";
 
@@ -224,9 +225,6 @@ export async function transferEntries(
   );
   const warnings = completed.filter((pair) => pair.cleanup);
   const partialMoves = warnings.filter((pair) => pair.cleanup?.stage === "source");
-  const undoablePairs = completed.filter(
-    (pair) => !pair.cleanup && !overwrittenSet.has(pair.to.toLowerCase()),
-  );
   const overwrittenCount = finalSnap.overwrittenDestinations.length;
   const skippedCount = finalSnap.skippedCount;
   const processedCount = finalSnap.processedItems;
@@ -234,6 +232,11 @@ export async function transferEntries(
   const error = finalSnap.error ? localizeNativeError(finalSnap.error) : null;
 
   if (completed.length > 0) {
+    const undoablePairs = reversiblePairs(
+      kind,
+      completed.filter((pair) => !overwrittenSet.has(pair.to.toLowerCase())),
+      origin.ui,
+    );
     const affectedPaths =
       kind === "move"
         ? completed.flatMap((pair) => [pair.from, pair.to])
@@ -247,32 +250,16 @@ export async function transferEntries(
           completed.filter((pair) => pair.cleanup?.stage !== "source").map((pair) => pair.from),
         );
       }
-      if (undoablePairs.length > 0) {
-        pushUndo(historyRecord(kind, undoablePairs));
-      }
+      pushUndo(undoablePairs.length ? historyRecord(kind, undoablePairs) : null);
       bumpRefreshTickAllWindows();
     });
   }
 
   if (warnings.length) {
-    const messages = warnings.map((pair) => {
-      const cleanup = pair.cleanup!;
-      const backup = cleanup.backupPath ?? "";
-      if (cleanup.stage === "backup") {
-        return t("actions.backupCleanupFailed", { dest: pair.to, backup, error: cleanup.detail });
-      }
-      const text = t("actions.sourceCleanupFailed", {
-        source: pair.from,
-        dest: pair.to,
-        error: cleanup.detail,
-      });
-      return backup ? text + " " + t("actions.backupRetained", { backup }) : text;
-    });
-    if (error) messages.push(error);
-    if (cancelled) messages.push(t("actions.transferCancelled"));
-    const summary = t("actions.destinationsCommitted", { done: completed.length, total: paths.length });
-    // Keep all recovery paths together in one copyable error, even for a mixed batch.
-    showNotice([summary, ...messages].join("\n"), true, origin.ui, { durationMs: 15000 });
+    const extra = [];
+    if (error) extra.push(error);
+    if (cancelled) extra.push(t("actions.transferCancelled"));
+    showCleanupWarnings(warnings, completed.length, paths.length, origin.ui, extra);
   } else if (error) {
     if (completed.length === 0) bumpRefreshTickAllWindows();
     showNotice(

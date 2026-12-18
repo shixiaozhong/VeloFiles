@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::copy_snapshot::CopySnapshot;
 use crate::ops::{
-    copy_metadata, resolve_transfer_target, same_existing_path, transfer_target,
+    copy_metadata, entry_exists, resolve_transfer_target, same_existing_path, transfer_target,
     unique_destination, walk_copy_tree,
 };
 use crate::types::{
@@ -154,47 +154,6 @@ fn is_same_volume(src: &Path, dst: &Path) -> bool {
         let _ = (src, dst);
         false
     }
-}
-
-fn unique_destination_reserved(
-    dest_dir: &Path,
-    name: &str,
-    reserved: &HashSet<String>,
-) -> PathBuf {
-    let is_taken = |p: &Path| {
-        p.exists() || reserved.contains(&p.to_string_lossy().to_ascii_lowercase())
-    };
-    let initial = dest_dir.join(name);
-    if !is_taken(&initial) {
-        return initial;
-    }
-    let path = Path::new(name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
-    let ext = path.extension().and_then(|e| e.to_str());
-
-    for n in 1u64.. {
-        let candidate_name = match ext {
-            Some(e) if !e.is_empty() => {
-                if n == 1 {
-                    format!("{stem} - Copy.{e}")
-                } else {
-                    format!("{stem} - Copy ({n}).{e}")
-                }
-            }
-            _ => {
-                if n == 1 {
-                    format!("{name} - Copy")
-                } else {
-                    format!("{name} - Copy ({n})")
-                }
-            }
-        };
-        let candidate = dest_dir.join(candidate_name);
-        if !is_taken(&candidate) {
-            return candidate;
-        }
-    }
-    unique_destination(dest_dir, name)
 }
 
 fn measure_path_bytes(
@@ -552,7 +511,10 @@ fn plan_parallel_top_tasks(
 
         let exact_dst = dest_dir.join(name_os);
         let exact_key = exact_dst.to_string_lossy().to_ascii_lowercase();
-        let exists_on_disk = exact_dst.exists();
+        let exists_on_disk = match entry_exists(&exact_dst) {
+            Ok(exists) => exists,
+            Err(e) => return TopPlanOutcome::Stopped(TransferStop::Error(e)),
+        };
         let already_reserved = reserved_paths.contains(&exact_key);
         let item_bytes = item_sizes.get(idx).copied().unwrap_or(0);
 
@@ -565,8 +527,10 @@ fn plan_parallel_top_tasks(
                     continue;
                 }
                 ConflictPolicy::KeepBoth => {
-                    let unique = unique_destination_reserved(dest_dir, &display_name, &reserved_paths);
-                    (unique, false)
+                    match unique_destination(dest_dir, &display_name, Some(&reserved_paths)) {
+                        Ok(unique) => (unique, false),
+                        Err(e) => return TopPlanOutcome::Stopped(TransferStop::Error(e)),
+                    }
                 }
                 ConflictPolicy::Overwrite => {
                     if already_reserved {
@@ -615,9 +579,8 @@ fn estimate_copy_bytes(
         return Ok(None);
     }
     if matches!(item.policy, ConflictPolicy::Skip)
-        && src
-            .file_name()
-            .is_some_and(|name| dest_dir.join(name).exists())
+        && let Some(name) = src.file_name()
+        && entry_exists(&dest_dir.join(name))?
     {
         return Ok(None);
     }

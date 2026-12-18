@@ -181,7 +181,8 @@ pub fn stat_entries(paths: &[String]) -> Vec<FileEntry> {
     let mut entries = Vec::with_capacity(paths.len());
     for raw in paths {
         let p = Path::new(raw);
-        let Ok(meta) = fs::metadata(p) else {
+        // Keep dangling links visible to the conflict prompt even without target metadata.
+        let Ok(meta) = fs::metadata(p).or_else(|_| fs::symlink_metadata(p)) else {
             continue;
         };
         let Some(name_os) = p.file_name() else {
@@ -269,11 +270,25 @@ pub fn split_path_segments(path: &str) -> Vec<PathSegment> {
     segments
 }
 
+/// An entry occupies its name even if it points to a missing target. Propagate
+/// inspection failures so an inaccessible entry never looks like a free name.
+pub(crate) fn entry_metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Could not inspect “{}”: {e}", path.display())),
+    }
+}
+
+pub(crate) fn entry_exists(path: &Path) -> Result<bool, String> {
+    Ok(entry_metadata(path)?.is_some())
+}
+
 pub fn create_dir(parent: &str, name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     validate_entry_name(trimmed)?;
     let target = Path::new(parent).join(trimmed);
-    if target.exists() {
+    if entry_exists(&target)? {
         return Err(format!("“{trimmed}” already exists."));
     }
     fs::create_dir(&target).map_err(|e| format!("Could not create folder: {e}"))?;
@@ -284,10 +299,10 @@ pub fn create_file(parent: &str, name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     validate_entry_name(trimmed)?;
     let target = Path::new(parent).join(trimmed);
-    if target.exists() {
+    if entry_exists(&target)? {
         return Err(format!("“{trimmed}” already exists."));
     }
-    fs::File::create(&target).map_err(|e| format!("Could not create file: {e}"))?;
+    fs::File::create_new(&target).map_err(|e| format!("Could not create file: {e}"))?;
     Ok(target.to_string_lossy().into_owned())
 }
 
@@ -306,7 +321,7 @@ pub fn rename_entry(path: &str, new_name: &str) -> Result<String, String> {
     if dst == src {
         return Ok(path.to_owned());
     }
-    if dst.exists() {
+    if entry_exists(&dst)? {
         return Err(format!("“{trimmed}” already exists."));
     }
     fs::rename(src, &dst).map_err(|e| format!("Could not rename: {e}"))?;
@@ -370,11 +385,13 @@ fn legacy_transfer(
     if !dest.is_dir() {
         return Err(format!("Destination “{dest_dir}” is not a directory."));
     }
-    sources
-        .iter()
-        .filter(|p| Path::new(p).exists())
-        .map(|source| transfer_one(source, dest, kind))
-        .collect()
+    let mut completed = Vec::new();
+    for source in sources {
+        if entry_exists(Path::new(source))? {
+            completed.push(transfer_one(source, dest, kind)?);
+        }
+    }
+    Ok(completed)
 }
 
 pub fn transfer_entries(sources: &[String], dest_dir: &str, kind: TransferKind) -> TransferResult {
@@ -410,7 +427,7 @@ fn transfer_one(source: &str, dest: &Path, kind: TransferKind) -> Result<Transfe
 
 static TEMP_REPLACE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) fn unique_temp_backup(dest_dir: &Path) -> PathBuf {
+fn unique_temp_backup(dest_dir: &Path) -> Result<PathBuf, String> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -418,14 +435,23 @@ pub(crate) fn unique_temp_backup(dest_dir: &Path) -> PathBuf {
     loop {
         let seq = TEMP_REPLACE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let candidate = dest_dir.join(format!(".velofiles_replace_tmp_{stamp}_{seq}"));
-        if !candidate.exists() {
-            return candidate;
+        if !entry_exists(&candidate)? {
+            return Ok(candidate);
         }
     }
 }
 
 fn remove_path_impl(path: &Path) -> std::io::Result<()> {
-    if path.is_dir() {
+    let meta = fs::symlink_metadata(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        // Directory links need RemoveDirectoryW even after their targets disappear.
+        if meta.file_type().is_symlink_dir() || (meta.is_dir() && redirects_path(path, &meta)?) {
+            return fs::remove_dir(path);
+        }
+    }
+    if meta.is_dir() {
         fs::remove_dir_all(path)
     } else {
         fs::remove_file(path)
@@ -492,12 +518,15 @@ pub(crate) fn resolve_transfer_target(
         }
     }
     let exact_dst = dest.join(name);
-    let (dst, overwrite) = if !exact_dst.exists() {
+    let (dst, overwrite) = if !entry_exists(&exact_dst)? {
         (exact_dst, false)
     } else {
         match policy {
             ConflictPolicy::Skip => return Ok(None),
-            ConflictPolicy::KeepBoth => (unique_destination(dest, &name.to_string_lossy()), false),
+            ConflictPolicy::KeepBoth => (
+                unique_destination(dest, &name.to_string_lossy(), None)?,
+                false,
+            ),
             ConflictPolicy::Overwrite => {
                 if same_existing_path(src, &exact_dst) {
                     return Err("Cannot overwrite an item with itself.".to_owned());
@@ -517,17 +546,24 @@ fn source_cleanup_error(src: &str, dst: &str, warning: &TransferCleanup) -> Stri
 }
 
 /// Moves `from` to the exact destination path `to` (failing if `to` already exists).
-/// Used by Undo/Redo to restore exact original names and locations safely.
 pub fn move_exact(from: &str, to: &str) -> Result<(), String> {
+    if let Some(warning) = move_exact_detailed(from, to)? {
+        return Err(source_cleanup_error(from, to, &warning));
+    }
+    Ok(())
+}
+
+/// Undo/redo must consume a committed move even when some source entries remain.
+pub(crate) fn move_exact_detailed(from: &str, to: &str) -> Result<Option<TransferCleanup>, String> {
     let src = Path::new(from);
-    if !src.exists() {
+    if !entry_exists(src)? {
         return Err(format!("“{from}” no longer exists."));
     }
     let dst = Path::new(to);
     if src == dst {
-        return Ok(());
+        return Ok(None);
     }
-    if dst.exists() {
+    if entry_exists(dst)? {
         return Err(format!("Destination “{to}” already exists."));
     }
     if let Some(parent) = dst.parent()
@@ -535,13 +571,9 @@ pub fn move_exact(from: &str, to: &str) -> Result<(), String> {
     {
         return Err(format!("Destination folder “{}” does not exist.", parent.display()));
     }
-    let cleanup = transfer_target(src, dst, TransferKind::Move, false, || {
+    transfer_target(src, dst, TransferKind::Move, false, || {
         copy_recursive(src, dst, None)
-    })?;
-    if let Some(warning) = cleanup {
-        return Err(source_cleanup_error(from, to, &warning));
-    }
-    Ok(())
+    })
 }
 
 pub(crate) enum Placement {
@@ -560,7 +592,7 @@ pub(crate) fn transfer_target<E: From<String> + std::fmt::Display>(
 ) -> Result<Option<TransferCleanup>, E> {
     let backup = if overwrite {
         let parent = dst.parent().ok_or_else(|| "Missing destination parent".to_owned())?;
-        let path = unique_temp_backup(parent);
+        let path = unique_temp_backup(parent)?;
         fs::rename(dst, &path)
             .map_err(|e| format!("Could not prepare overwrite for “{}”: {e}", dst.display()))?;
         Some(path)
@@ -594,16 +626,20 @@ pub(crate) fn finish_transfer<E: From<String> + std::fmt::Display>(
             // Copy routines clean up their own incomplete output. Never remove a
             // destination that may have been created by another operation.
             if let Some(old) = backup {
-                let restore = match dst.try_exists() {
-                    Ok(false) => fs::rename(old, dst),
-                    Ok(true) => Err(std::io::ErrorKind::AlreadyExists.into()),
+                let restore = match entry_exists(dst) {
+                    Ok(false) => fs::rename(old, dst).map_err(|e| e.to_string()),
+                    Ok(true) => Err(format!("Destination “{}” already exists.", dst.display())),
                     Err(e) => Err(e),
                 };
                 if let Err(e) = restore {
+                    let reason = err.to_string();
                     return Err(format!(
-                        "{err}. Could not restore “{}” from backup “{}”: {e}",
-                        dst.display(), old.display()
-                    ).into());
+                        "{}. Could not restore “{}” from backup “{}”: {e}",
+                        reason.trim_end_matches('.'),
+                        dst.display(),
+                        old.display()
+                    )
+                    .into());
                 }
             }
             return Err(err);
@@ -660,10 +696,17 @@ pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
     }
 }
 
-pub(crate) fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn unique_destination(
+    dest_dir: &Path,
+    name: &str,
+    reserved: Option<&std::collections::HashSet<String>>,
+) -> Result<PathBuf, String> {
+    let is_reserved = |path: &Path| {
+        reserved.is_some_and(|names| names.contains(&path.to_string_lossy().to_ascii_lowercase()))
+    };
     let initial = dest_dir.join(name);
-    if !initial.exists() {
-        return initial;
+    if !is_reserved(&initial) && !entry_exists(&initial)? {
+        return Ok(initial);
     }
     let path = Path::new(name);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
@@ -687,25 +730,27 @@ pub(crate) fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
             }
         };
         let candidate = dest_dir.join(candidate_name);
-        if !candidate.exists() {
-            return candidate;
+        if !is_reserved(&candidate) && !entry_exists(&candidate)? {
+            return Ok(candidate);
         }
     }
     unreachable!("exhausted available copy names")
 }
 
-/// Windows junctions can look like ordinary directories. Check the name-surrogate
-/// bit on the reparse tag, not just the reparse attribute shared by cloud files.
+#[cfg(windows)]
+pub(crate) fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+}
+
 #[cfg(windows)]
 fn redirects_path(path: &Path, meta: &fs::Metadata) -> std::io::Result<bool> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
+    use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FileAttributeTagInfo, GetFileInformationByHandleEx,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     };
-    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+    if !is_reparse_point(meta) {
         return Ok(false);
     }
     let file = fs::OpenOptions::new()
@@ -713,6 +758,17 @@ fn redirects_path(path: &Path, meta: &fs::Metadata) -> std::io::Result<bool> {
         .access_mode(0)
         .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS).0)
         .open(path)?;
+    handle_redirects_path(&file)
+}
+
+/// Call with the reparse point itself open. Cloud and WOF tags do not redirect names.
+#[cfg(windows)]
+pub(crate) fn handle_redirects_path(file: &fs::File) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TAG_INFO, FileAttributeTagInfo, GetFileInformationByHandleEx,
+    };
     let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
     // The handle references the link itself and the output buffer lives through the call.
     unsafe {

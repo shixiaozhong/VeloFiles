@@ -26,6 +26,7 @@ import {
   upsertActiveTransfer,
   type ActiveTransferProgress,
 } from "./actionsCore";
+import { reversiblePairs } from "./actionsHistory";
 import { openExplorerWindow, openWindows, removeExplorerWindow } from "./windows";
 import {
   createTabsStore,
@@ -375,6 +376,23 @@ test("no-op clearSelection and selection changes never re-trigger folder listing
   }
 });
 
+test("copy history excludes unverifiable items and distinguishes them from committed moves", () => {
+  const ui = createWindowActionUi();
+  const plain = { from: "a", to: "b" };
+  const verified = { from: "c", to: "d", copySnapshot: "digest" };
+  const partial = { from: "e", to: "f", cleanup: { stage: "source" as const, detail: "locked" } };
+  try {
+    expect(reversiblePairs("move", [plain, partial], ui)).toEqual([plain]);
+    expect(ui.toasts().length).toBe(0);
+    expect(reversiblePairs("copy", [plain, verified], ui)).toEqual([verified]);
+    expect(ui.toasts()[0].tone).toBe("warning");
+    expect(ui.toasts()[0].message).toContain("1");
+    expect(reversiblePairs("copy", [plain], ui)).toEqual([]);
+  } finally {
+    for (const toast of ui.toasts()) dismissToast(toast.id, ui);
+  }
+});
+
 test("a partial move keeps tags on surviving source entries and the committed copy", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "partial-tags-" + Date.now());
   const from = FileSystem.createDir(root, "source");
@@ -408,6 +426,12 @@ test("localizes nested recovery and undo errors without dropping recovery paths"
     expect(message).toContain("备份“saved”");
     expect(message).toContain("“dest”");
     expect(message).toContain("denied");
+    const rollback = localizeNativeError(
+      "Cannot copy special file “pipe”. Could not restore “dest” from backup “saved”: Destination “dest” already exists.",
+    );
+    expect(rollback).toContain("无法复制特殊文件“pipe”。");
+    expect(rollback).toContain("备份“saved”");
+    expect(rollback).toContain("目标“dest”已存在。");
     expect(localizeNativeError("Could not verify “copy”: File changed during verification"))
       .toContain("验证期间文件发生了变化");
     expect(localizeNativeError("RECYCLE_TOO_LARGE:123")).toContain("回收站容量");

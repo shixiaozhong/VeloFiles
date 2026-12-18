@@ -542,6 +542,32 @@ export function resumeToastTimer(id: string, targetUi?: WindowActionUi) {
   scheduleToastDismiss(ui, id, graceMs);
 }
 
+export function showCleanupWarnings(
+  warnings: TransferPair[],
+  done: number,
+  total: number,
+  ui: WindowActionUi,
+  extra: string[],
+) {
+  const messages = warnings.map((pair) => {
+    const cleanup = pair.cleanup!;
+    const backup = cleanup.backupPath ?? "";
+    if (cleanup.stage === "backup") {
+      return t("actions.backupCleanupFailed", { dest: pair.to, backup, error: cleanup.detail });
+    }
+    const text = t("actions.sourceCleanupFailed", {
+      source: pair.from,
+      dest: pair.to,
+      error: cleanup.detail,
+    });
+    return backup ? text + " " + t("actions.backupRetained", { backup }) : text;
+  });
+  messages.push(...extra);
+  const summary = t("actions.destinationsCommitted", { done, total });
+  // Keep all recovery paths together in one copyable error, even for a mixed batch.
+  showNotice([summary, ...messages].join("\n"), true, ui, { durationMs: 15000 });
+}
+
 export function showNotice(
   message: string,
   isError = false,

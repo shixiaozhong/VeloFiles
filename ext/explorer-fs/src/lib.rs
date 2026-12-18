@@ -280,16 +280,20 @@ impl FileSystem {
     }
 
     /// Asynchronously moves `from` to the exact target path `to` off the UI thread.
-    pub async fn move_exact_async(from: String, to: String) -> Result<(), String> {
+    /// Returns a cleanup warning for an already committed move, or null on clean success.
+    pub async fn move_exact_async(
+        from: String,
+        to: String,
+    ) -> Result<Option<TransferCleanup>, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || ops::move_exact(&from, &to))
+            blocking(move || ops::move_exact_detailed(&from, &to))
                 .await
                 .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            ops::move_exact(&from, &to)
+            ops::move_exact_detailed(&from, &to)
         }
     }
 
@@ -781,6 +785,83 @@ mod tests {
     }
 
     #[cfg(any(windows, unix))]
+    fn directory_link(src: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(src, link).unwrap();
+        // A real junction needs no Windows developer mode or symlink privilege.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let status = std::process::Command::new("powershell.exe")
+                .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                .env("VELO_TEST_LINK", link)
+                .env("VELO_TEST_SOURCE", src)
+                .args(["-NoProfile", "-NonInteractive", "-Command",
+                    "New-Item -ItemType Junction -Path $env:VELO_TEST_LINK -Target $env:VELO_TEST_SOURCE -ErrorAction Stop | Out-Null"])
+                .status().unwrap();
+            assert!(status.success());
+        }
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn dangling_links_occupy_names_and_survive_rollback_until_explicitly_replaced() {
+        let root = make_temp_dir("dangling");
+        let target = root.join("target");
+        let dest = root.join("dest");
+        let src = root.join("incoming");
+        let old = root.join("backup");
+        let link = dest.join("incoming");
+        fs::create_dir(&target).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(&src, b"new").unwrap();
+        fs::write(&old, b"old").unwrap();
+        directory_link(&target, &link);
+        assert!(copy_snapshot::matches(&link, "unused").is_err());
+        fs::remove_dir(&target).unwrap();
+        assert!(ops::entry_exists(&link).unwrap());
+        assert!(ops::move_exact(&src.to_string_lossy(), &link.to_string_lossy()).is_err());
+        assert!(
+            ops::resolve_transfer_target(&src, &dest, ConflictPolicy::Skip)
+                .unwrap()
+                .is_none()
+        );
+        let reserved = std::collections::HashSet::from([dest
+            .join("incoming - Copy")
+            .to_string_lossy()
+            .to_ascii_lowercase()]);
+        assert_eq!(
+            ops::unique_destination(&dest, "incoming", Some(&reserved)).unwrap(),
+            dest.join("incoming - Copy (2)")
+        );
+
+        let err = ops::finish_transfer::<String>(
+            &src,
+            &link,
+            Some(&old),
+            Err("Cannot copy special file “pipe”.".to_owned()),
+        )
+        .unwrap_err();
+        assert!(err.contains("“pipe”. Could not restore"));
+        assert!(err.contains("already exists"));
+        assert!(ops::entry_exists(&link).unwrap());
+        assert_eq!(fs::read(&old).unwrap(), b"old");
+
+        let pair = ops::transfer_entry_with_policy(
+            &src.to_string_lossy(),
+            &dest.to_string_lossy(),
+            TransferKind::Copy,
+            ConflictPolicy::Overwrite,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(pair.cleanup.is_none());
+        assert_eq!(fs::read(&link).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(any(windows, unix))]
     #[test]
     fn copies_reject_directory_link_cycles_and_restore_overwrite() {
         let root = make_temp_dir("link_cycle");
@@ -792,22 +873,7 @@ mod tests {
         fs::write(old.join("keep"), b"original").unwrap();
         fs::write(src.join("data"), b"source").unwrap();
         let link = src.join("cycle");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&src, &link).unwrap();
-        // A real junction needs no Windows developer mode or symlink privilege.
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let status = std::process::Command::new("powershell.exe")
-                .creation_flags(0x08000000) // CREATE_NO_WINDOW
-                .env("VELO_TEST_LINK", &link)
-                .env("VELO_TEST_SOURCE", &src)
-                .args(["-NoProfile", "-NonInteractive", "-Command",
-                    "New-Item -ItemType Junction -Path $env:VELO_TEST_LINK -Target $env:VELO_TEST_SOURCE -ErrorAction Stop | Out-Null"])
-                .status().unwrap();
-            assert!(status.success());
-        }
-
+        directory_link(&src, &link);
         assert!(ops::copy_metadata(&link).is_err());
         let source = src.to_string_lossy().into_owned();
         let target = dest.to_string_lossy().into_owned();

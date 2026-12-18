@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Same-volume moves skip folder size scans and report progress by item count. Moves across mount points fall back to copying with byte progress.
 
 ### Fixed
+- Copy and redo now warn when a verification snapshot is unavailable and keep earlier undo actions accessible. Cloud files are no longer rejected solely for having a Windows reparse point.
+- Undo and redo of cross-volume moves refresh both paths and preserve tags on remaining files when cleanup fails. Committed moves are not replayed.
+- Dangling links reserve their names during transfers and rollback. Cleaning up replaced directory links leaves their targets intact.
 - Cross-volume moves preserve the committed copy and previous destination backup if source cleanup fails. The transfer report distinguishes incomplete source cleanup from backup cleanup errors and includes recovery paths.
 - Undo now verifies the copied item's identity, contents and directory entries before recycling it. Verification supports pre-1970 timestamps and new copies created through conflict policies. If verification fails, undo stops without deleting the copy.
 - Copying and cross-volume moves stop at symbolic links, junctions and special files to avoid following links or opening named pipes. Same-volume renames can still preserve links.

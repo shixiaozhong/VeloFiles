@@ -75,13 +75,12 @@ fn open_entry(path: &Path, _: bool) -> io::Result<fs::File> {
 
 #[cfg(windows)]
 fn identity(file: &fs::File, meta: &fs::Metadata) -> io::Result<(u64, u64)> {
-    use std::os::windows::fs::MetadataExt;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
-    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+    if crate::ops::is_reparse_point(meta) && crate::ops::handle_redirects_path(file)? {
         return Err(io::Error::other("Cannot verify a reparse point"));
     }
     let mut info = BY_HANDLE_FILE_INFORMATION::default();

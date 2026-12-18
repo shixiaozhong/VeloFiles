@@ -1404,6 +1404,7 @@
     "sourceCleanupFailed": "副本已保留在“%{dest}”。源路径“%{source}”可能仍有文件，请检查后再清理。%{error}",
     "backupCleanupFailed": "目标“%{dest}”已写入，旧备份“%{backup}”未能完全清理。%{error}",
     "backupRetained": "旧目标备份保留在“%{backup}”。",
+    "copyUndoUnavailable": "有 %{count} 个副本缺少验证快照，无法撤销。",
     "copyUndoChanged": "无法确认副本未被修改或替换，已停止撤销。请检查“%{path}”。",
     "undoFailed": "无法撤销%{action}：已完成 %{done}/%{total}。%{error}",
     "redoFailed": "无法重做%{action}：已完成 %{done}/%{total}。%{error}",

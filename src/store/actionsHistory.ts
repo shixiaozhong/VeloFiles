@@ -6,7 +6,7 @@ import { folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { isArchiveView } from "../archivePath";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
-import { migrateMovedTags } from "./tags";
+import { migrateMovedTags, retainedSourceTags } from "./tags";
 import {
   activePane,
   bumpRefreshTick,
@@ -29,8 +29,10 @@ import {
   inlineRenameDraft,
   setDialogState,
   setInlineRenameState,
+  showCleanupWarnings,
   showNotice,
   type UndoRecord,
+  type WindowActionUi,
 } from "./actionsCore";
 
 const MAX_UNDO_STACK = 50;
@@ -49,11 +51,27 @@ export const redoLabel = () => {
   return s.length > 0 ? s[s.length - 1].label : "";
 };
 
-export function pushUndo(record: UndoRecord) {
+// A committed transfer starts a new history branch even when none of it can be undone.
+export function pushUndo(record: UndoRecord | null) {
   batch(() => {
-    _undoStack.update((stack) => [...stack.slice(-(MAX_UNDO_STACK - 1)), record]);
+    if (record) _undoStack.update((stack) => [...stack.slice(-(MAX_UNDO_STACK - 1)), record]);
     _redoStack.set([]);
   });
+}
+
+export function reversiblePairs(
+  kind: UndoRecord["kind"],
+  pairs: TransferPair[],
+  ui: WindowActionUi,
+): TransferPair[] {
+  const clean = pairs.filter((pair) => !pair.cleanup);
+  if (kind !== "copy") return clean;
+  const withSnapshot = clean.filter((pair) => !!pair.copySnapshot);
+  const count = clean.length - withSnapshot.length;
+  if (count) {
+    showNotice(t("actions.copyUndoUnavailable", { count }), false, ui, { tone: "warning" });
+  }
+  return withSnapshot;
 }
 
 export function historyRecord(kind: UndoRecord["kind"], pairs: TransferPair[]): UndoRecord {
@@ -175,8 +193,8 @@ async function replayPair(
   }
   const from = undo ? pair.to : pair.from;
   const to = undo ? pair.from : pair.to;
-  await FileSystem.moveExactAsync(from, to);
-  return pair;
+  const cleanup = await FileSystem.moveExactAsync(from, to);
+  return cleanup ? { ...pair, cleanup } : pair;
 }
 
 let isReplayingHistory = false;
@@ -200,6 +218,9 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
   let completed: TransferPair[] = [];
   let remaining: TransferPair[] = [];
   let failure: string | null = null;
+  let moves: TransferPair[] = [];
+  let warnings: TransferPair[] = [];
+  let retained: Set<string> | undefined;
 
   try {
     if (action.kind === "rename") {
@@ -228,31 +249,42 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
         remaining = pending.slice(completed.length);
       }
     }
-  } finally {
-    if (isAsyncIo) endBackgroundTask(failure !== null);
-    isReplayingHistory = false;
-  }
-
-  if (completed.length > 0) {
     if (undo) {
       completed.reverse();
       remaining.reverse();
     }
+    if (action.kind !== "copy") {
+      // History always stores the forward direction. Tags and diagnostics need the actual move.
+      moves = undo ? completed.map((pair) => ({ ...pair, from: pair.to, to: pair.from })) : completed;
+      warnings = moves.filter((pair) => pair.cleanup);
+      const partial = warnings.filter((pair) => pair.cleanup?.stage === "source");
+      if (partial.length) retained = await retainedSourceTags(partial);
+    }
+  } finally {
+    if (isAsyncIo) endBackgroundTask(failure !== null || warnings.length > 0);
+    isReplayingHistory = false;
+  }
+
+  if (completed.length > 0) {
+    const reversible = reversiblePairs(action.kind, completed, origin.ui);
     invalidateFolderSizesForPaths(completed.flatMap((pair) => [pair.from, pair.to]));
     batch(() => {
       const next = stack.slice(0, -1);
       if (remaining.length) next.push(historyRecord(action.kind, remaining));
       source.set(next);
-      target.update((items) => [
-        ...items.slice(-(MAX_UNDO_STACK - 1)),
-        historyRecord(action.kind, completed),
-      ]);
-      if (action.kind !== "copy") {
-        const moves = undo ? completed.map(({ from, to }) => ({ from: to, to: from })) : completed;
-        migrateMovedTags(moves);
+      if (reversible.length) {
+        target.update((items) => [
+          ...items.slice(-(MAX_UNDO_STACK - 1)),
+          historyRecord(action.kind, reversible),
+        ]);
       }
-      if (action.kind !== "copy" || undo) {
-        origin.tabs.removePathsFromSelection(completed.map((pair) => (undo ? pair.to : pair.from)));
+      if (action.kind !== "copy") {
+        migrateMovedTags(moves, retained);
+        origin.tabs.removePathsFromSelection(
+          moves.filter((pair) => pair.cleanup?.stage !== "source").map((pair) => pair.from),
+        );
+      } else if (undo) {
+        origin.tabs.removePathsFromSelection(completed.map((pair) => pair.to));
       }
       if (action.kind === "rename") {
         const nextPaths = completed.map((pair) => (undo ? pair.from : pair.to));
@@ -267,7 +299,10 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
     });
   }
 
-  if (failure !== null) {
+  if (warnings.length) {
+    const extra = failure !== null ? [localizeNativeError(failure)] : [];
+    showCleanupWarnings(warnings, completed.length, pending.length, origin.ui, extra);
+  } else if (failure !== null) {
     showNotice(
       undo
         ? t("actions.undoFailed", {

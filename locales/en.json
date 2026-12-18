@@ -1404,6 +1404,7 @@
     "sourceCleanupFailed": "Copy kept at “%{dest}”. Check “%{source}” for remaining files before cleaning up. %{error}",
     "backupCleanupFailed": "Saved “%{dest}”. Could not fully remove the old backup at “%{backup}”. %{error}",
     "backupRetained": "The previous destination is backed up at “%{backup}”.",
+    "copyUndoUnavailable": "Copies without a verification snapshot cannot be undone (%{count} affected).",
     "copyUndoChanged": "Could not verify that the copy is unchanged. Undo stopped. Check “%{path}”.",
     "undoFailed": "Could not undo %{action}: %{done}/%{total} completed. %{error}",
     "redoFailed": "Could not redo %{action}: %{done}/%{total} completed. %{error}",

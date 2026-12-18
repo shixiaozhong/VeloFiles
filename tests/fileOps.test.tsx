@@ -138,6 +138,53 @@ test("supports Ctrl+Z / Ctrl+Y undo and redo for rename and copy", async () => {
   }
 });
 
+test("redo without a copy snapshot leaves the preceding undo available", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "redo-snapshot-" + Date.now());
+  try {
+    const original = FileSystem.createFile(root, "item.txt");
+    let recycled = 0;
+    const app = await open(APP_ENTRY, {
+      ...clipboardDesktop,
+      modules: {
+        ...clipboardDesktop.modules,
+        "os-shell": {
+          ...clipboardDesktop.modules["os-shell"],
+          "OsShell.trashEntriesAsync": (...args: unknown[]) => {
+            const [path] = args[0] as string[];
+            FileSystem.renameEntry(path, "recycled-" + ++recycled + ".txt");
+            return 1;
+          },
+        },
+        "explorer-fs": {
+          "FileSystem.transferEntriesAsync": () => {
+            const [copy] = FileSystem.copyEntriesDetailed([original], root);
+            return { completed: [{ from: original, to: copy.to }] };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:item.txt");
+    await app.press("label:item.txt");
+    await app.keyboard.press("mod+c");
+    await app.keyboard.press("mod+v");
+    await app.waitFor("label:item - Copy.txt");
+    await app.keyboard.press("mod+v");
+    await app.waitFor("label:item - Copy (2).txt");
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:recycled-1.txt");
+    await app.keyboard.press("mod+y");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("without a verification snapshot")));
+    await app.waitFor("label:item - Copy (2).txt");
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:item - Copy.txt", { state: "gone" });
+    expect(app.shows("label:item - Copy (2).txt")).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("assigns colored file tags, filters via Sidebar Tags view, and searches tag:red in Launcher", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
   await app.waitFor("App.tsx");
@@ -307,6 +354,57 @@ test("a committed copy with cleanup errors leaves only unprocessed paths on the 
     await app.waitUntil(() => app.texts().some((text) =>
       text.includes("Copy kept") && text.includes(backup) && text.includes("denied"),
     ));
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("move undo consumes a committed restore with a cleanup warning and keeps both tags", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "undo-cleanup-" + Date.now());
+  try {
+    const source = FileSystem.createDir(root, "source");
+    const dest = FileSystem.createDir(root, "destination");
+    const original = FileSystem.createFile(source, "item.txt");
+    const moved = dest + "\\item.txt";
+    let attempts = 0;
+    const app = await open(APP_ENTRY, {
+      ...clipboardDesktop,
+      modules: {
+        ...clipboardDesktop.modules,
+        "explorer-fs": {
+          "FileSystem.moveExactAsync": () => {
+            attempts++;
+            FileSystem.copyEntries([moved], source);
+            return { stage: "source", detail: "file locked" };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, source);
+    await app.waitFor("label:item.txt");
+    await app.press("label:item.txt");
+    await app.press("label:Assign tags");
+    await app.press("label:Red");
+    const tags = () => Object.keys(JSON.parse(app.storage()["explorer.tags.v1"] ?? "{}"));
+    await app.waitUntil(() => tags().includes(original.toLowerCase()));
+    await app.keyboard.press("mod+x");
+    await enterFolder(app, dest);
+    await app.waitFor("This folder is empty");
+    await app.keyboard.press("mod+v");
+    await app.waitUntil(() => tags().includes(moved.toLowerCase()));
+    await enterFolder(app, source);
+    await app.waitFor("This folder is empty");
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:item.txt");
+    await app.waitUntil(() => app.texts().some((text) =>
+      text.includes("Copy kept at “" + original + "”") && text.includes(moved) && text.includes("file locked"),
+    ));
+    expect(tags()).toContain(original.toLowerCase());
+    expect(tags()).toContain(moved.toLowerCase());
+    await app.keyboard.press("mod+y");
+    await app.keyboard.press("mod+z");
+    expect(attempts).toBe(1);
   } finally {
     FileSystem.deleteEntries([root]);
   }
