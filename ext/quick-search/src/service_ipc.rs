@@ -72,6 +72,8 @@ pub enum PipeResponse {
     },
     Search {
         items: Vec<PipeHit>,
+        #[serde(default)]
+        queue_ms: f64,
         elapsed_ms: f64,
         total_indexed: u32,
     },
@@ -90,14 +92,21 @@ static SERVICE_SEEN_ONLINE: std::sync::atomic::AtomicBool =
 /// Sends a single JSON-line request to the running `VeloFilesIndexService` Named Pipe and reads one JSON-line response
 /// using overlapped I/O with strict per-request timeouts so a wedged service can never block worker threads forever.
 pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
+    send_cancellable(req, &|| false)
+}
+
+pub fn send_cancellable(
+    req: &PipeRequest,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PipeResponse, String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
         use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};
         use windows::Win32::Foundation::{
-            CloseHandle, ERROR_IO_PENDING, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
-            WAIT_OBJECT_0,
+            CloseHandle, ERROR_IO_PENDING, ERROR_SEM_TIMEOUT, GetLastError, HANDLE,
+            INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
         };
         use windows::Win32::Storage::FileSystem::{
             CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ,
@@ -127,15 +136,36 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
             .chain(std::iter::once(0))
             .collect();
 
+        let is_search = matches!(req, PipeRequest::Search { .. });
+        const POLL_MS: u32 = 8;
         let seen_online = SERVICE_SEEN_ONLINE.load(Ordering::Acquire);
         let max_attempts: usize = if seen_online { 12 } else { 3 };
         let mut last_err = String::new();
         let mut opened: Option<HandleGuard> = None;
 
         for attempt in 0..max_attempts {
+            if cancelled() {
+                return Err("Search cancelled".to_owned());
+            }
             // Wait briefly if all pipe instances are momentarily busy, and retry across
             // single-instance CreateNamedPipeW rotation windows under concurrent UI/IPC load.
-            let _ = unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), 120) };
+            let mut wait_left = 120u32;
+            while wait_left > 0 {
+                let ms = if is_search {
+                    wait_left.min(POLL_MS)
+                } else {
+                    wait_left
+                };
+                let ready = unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), ms).as_bool() };
+                let timed_out = !ready && unsafe { GetLastError() } == ERROR_SEM_TIMEOUT;
+                if cancelled() {
+                    return Err("Search cancelled".to_owned());
+                }
+                if !timed_out {
+                    break;
+                }
+                wait_left -= ms;
+            }
             let handle_res = unsafe {
                 CreateFileW(
                     PCWSTR(wide.as_ptr()),
@@ -190,31 +220,38 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
         };
         let deadline = Instant::now() + timeout;
 
-        let remaining_ms = |dl: Instant| -> Result<u32, String> {
-            let now = Instant::now();
-            if now >= dl {
-                Err("Timed out waiting for index service IPC response".to_owned())
-            } else {
-                let rem = dl.duration_since(now).as_millis();
-                Ok(rem.clamp(1, u32::MAX as u128) as u32)
-            }
-        };
-
-        let wait_overlapped = |ov: &mut OVERLAPPED, dl: Instant| -> Result<u32, String> {
-            let wait_ms = remaining_ms(dl)?;
-            let wait = unsafe { WaitForSingleObject(io_event.0, wait_ms) };
-            let mut transferred: u32 = 0;
-            if wait == WAIT_OBJECT_0 {
-                unsafe { GetOverlappedResult(pipe.0, ov, &mut transferred, false) }
-                    .map_err(|e| format!("IPC I/O failed: {e}"))?;
-                Ok(transferred)
-            } else {
-                unsafe {
-                    let _ = CancelIoEx(pipe.0, Some(ov as *const OVERLAPPED));
-                    let _ = GetOverlappedResult(pipe.0, ov, &mut transferred, true);
+        let wait_overlapped = |ov: &mut OVERLAPPED| -> Result<u32, String> {
+            let mut transferred = 0;
+            let reason = loop {
+                if cancelled() {
+                    break "Search cancelled";
                 }
-                Err("Timed out waiting for index service IPC response".to_owned())
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break "Timed out waiting for index service IPC response";
+                }
+                let wait_ms = remaining.as_millis().max(1) as u32;
+                let wait_ms = if is_search {
+                    wait_ms.min(POLL_MS)
+                } else {
+                    wait_ms
+                };
+                let wait = unsafe { WaitForSingleObject(io_event.0, wait_ms) };
+                if wait == WAIT_OBJECT_0 {
+                    unsafe { GetOverlappedResult(pipe.0, ov, &mut transferred, false) }
+                        .map_err(|e| format!("IPC I/O failed: {e}"))?;
+                    return Ok(transferred);
+                }
+                if wait != WAIT_TIMEOUT {
+                    break "Failed to wait for index service IPC";
+                }
+            };
+            // Drain the operation before dropping its stack buffer and closing the pipe.
+            unsafe {
+                let _ = CancelIoEx(pipe.0, Some(ov as *const OVERLAPPED));
+                let _ = GetOverlappedResult(pipe.0, ov, &mut transferred, true);
             }
+            Err(reason.to_owned())
         };
 
         let mut payload =
@@ -224,6 +261,9 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
         let mut written_total = 0usize;
         let payload_bytes = payload.as_bytes();
         while written_total < payload_bytes.len() {
+            if cancelled() {
+                return Err("Search cancelled".to_owned());
+            }
             let _ = unsafe { ResetEvent(io_event.0) };
             let mut ov = OVERLAPPED {
                 hEvent: io_event.0,
@@ -241,7 +281,7 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
             let step = match write_res {
                 Ok(()) => n,
                 Err(_) if unsafe { GetLastError() } == ERROR_IO_PENDING => {
-                    wait_overlapped(&mut ov, deadline)?
+                    wait_overlapped(&mut ov)?
                 }
                 Err(e) => return Err(format!("Failed to write IPC request: {e}")),
             };
@@ -254,6 +294,9 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
         let mut response_bytes = Vec::with_capacity(4096);
         let mut chunk = [0u8; 8192];
         loop {
+            if cancelled() {
+                return Err("Search cancelled".to_owned());
+            }
             let _ = unsafe { ResetEvent(io_event.0) };
             let mut ov = OVERLAPPED {
                 hEvent: io_event.0,
@@ -271,7 +314,7 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
             let got = match read_res {
                 Ok(()) => n as usize,
                 Err(_) if unsafe { GetLastError() } == ERROR_IO_PENDING => {
-                    wait_overlapped(&mut ov, deadline)? as usize
+                    wait_overlapped(&mut ov)? as usize
                 }
                 Err(_) => break,
             };
@@ -299,7 +342,7 @@ pub fn send_request(req: &PipeRequest) -> Result<PipeResponse, String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = req;
+        let _ = (req, cancelled);
         Err("Windows index service is only supported on Windows.".to_owned())
     }
 }

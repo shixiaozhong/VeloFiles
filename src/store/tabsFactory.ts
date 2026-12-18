@@ -349,6 +349,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     tick.update((n) => n + 1);
   }
 
+  const searchLifetime = new AbortController();
   let leftGlobalRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let rightGlobalRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -356,23 +357,25 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     pane: PaneId,
     rawQuery: string,
     dirHint: string,
+    loadSignal: AbortSignal,
   ): Promise<GlobalSearchResultPayload> {
+    const signal = AbortSignal.any([loadSignal, searchLifetime.signal]);
     return executeGlobalSearchQuery({
       rawQuery,
       dirHint,
-      isDisposed: () => disposed,
+      signal,
       onScheduleRetry: () => {
         if (pane === "left") {
           if (leftGlobalRetryTimer) clearTimeout(leftGlobalRetryTimer);
           leftGlobalRetryTimer = setTimeout(() => {
             leftGlobalRetryTimer = null;
-            if (!disposed) bumpGlobalSearchTick("left");
+            if (!signal.aborted) bumpGlobalSearchTick("left");
           }, 450);
         } else {
           if (rightGlobalRetryTimer) clearTimeout(rightGlobalRetryTimer);
           rightGlobalRetryTimer = setTimeout(() => {
             rightGlobalRetryTimer = null;
-            if (!disposed) bumpGlobalSearchTick("right");
+            if (!signal.aborted) bumpGlobalSearchTick("right");
           }, 450);
         }
       },
@@ -388,9 +391,9 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
 
   const _leftGlobalSearch = resource(
     () => _leftGlobalSearchKey(),
-    async (key) => {
+    async (key, { signal }) => {
       const [query, dir] = key.split("\0");
-      return runPaneGlobalSearch("left", query, dir);
+      return runPaneGlobalSearch("left", query, dir, signal);
     },
   );
 
@@ -406,9 +409,9 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
 
   const _rightGlobalSearch = resource(
     () => _rightGlobalSearchKey(),
-    async (key) => {
+    async (key, { signal }) => {
       const [query, dir] = key.split("\0");
-      return runPaneGlobalSearch("right", query, dir);
+      return runPaneGlobalSearch("right", query, dir, signal);
     },
   );
 
@@ -1572,6 +1575,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
 
   function dispose() {
     disposed = true;
+    searchLifetime.abort();
     stopTabSessionTimer();
     if (leftGlobalRetryTimer !== null) {
       clearTimeout(leftGlobalRetryTimer);

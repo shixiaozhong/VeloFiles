@@ -18,7 +18,7 @@ mod service_app {
     use std::io::{BufRead, BufReader, Write};
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::FromRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -43,6 +43,7 @@ mod service_app {
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        PeekNamedPipe,
     };
     use windows::Win32::System::Services::{
         RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
@@ -354,7 +355,7 @@ mod service_app {
                 });
         }
 
-        fn handle_request(&self, req: PipeRequest) -> PipeResponse {
+        fn handle_request(&self, req: PipeRequest, client: &File) -> PipeResponse {
             match req {
                 PipeRequest::Heartbeat { idle } => {
                     let prev_idle = self.ui_idle.swap(idle, Ordering::AcqRel);
@@ -432,6 +433,35 @@ mod service_app {
                     current_dir,
                     limit,
                 } => {
+                    // One pipe per query. The UI drops its end on cancellation. The
+                    // borrowed server handle stays open until all pool work joins.
+                    let disconnected = AtomicBool::new(false);
+                    let last_probe = std::sync::Mutex::new(None::<Instant>);
+                    let cancelled = || {
+                        if STOP_FLAG.load(Ordering::Acquire) || disconnected.load(Ordering::Relaxed)
+                        {
+                            return true;
+                        }
+                        // Share a single periodic pipe check across all scan workers.
+                        let Ok(mut last) = last_probe.try_lock() else {
+                            return false;
+                        };
+                        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(4)) {
+                            return false;
+                        }
+                        *last = Some(Instant::now());
+                        let gone = unsafe {
+                            PeekNamedPipe(HANDLE(client.as_raw_handle()), None, 0, None, None, None)
+                                .is_err()
+                        };
+                        disconnected.store(gone, Ordering::Relaxed);
+                        gone
+                    };
+                    if cancelled() {
+                        return PipeResponse::Error {
+                            message: "Search cancelled".into(),
+                        };
+                    }
                     self.touch_search_activity();
                     self.wake_if_standby();
                     self.sync_usn_if_stale(250);
@@ -444,12 +474,13 @@ mod service_app {
                         .map(|v| v.live_count)
                         .sum();
                     let empty_mru: HashMap<String, u32> = HashMap::new();
-                    let hits = search_volumes_raw(
+                    let (hits, queue_ms) = search_volumes_raw(
                         &guard.volumes,
                         &empty_mru,
                         &parsed,
                         &current_dir,
                         (limit as usize).clamp(1, 200),
+                        &cancelled,
                     );
                     let pipe_hits = hits
                         .into_iter()
@@ -467,6 +498,7 @@ mod service_app {
                         (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
                     PipeResponse::Search {
                         items: pipe_hits,
+                        queue_ms,
                         elapsed_ms,
                         total_indexed,
                     }
@@ -768,7 +800,7 @@ mod service_app {
         }
 
         let response = match serde_json::from_str::<PipeRequest>(line.trim()) {
-            Ok(req) => svc.handle_request(req),
+            Ok(req) => svc.handle_request(req, &file),
             Err(e) => PipeResponse::Error {
                 message: format!("Malformed IPC request: {e}"),
             },

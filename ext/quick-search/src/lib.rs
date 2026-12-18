@@ -103,29 +103,43 @@ impl QuickSearch {
         index::search(&query, &scope, &current_dir, limit)
     }
 
-    /// Runs `search` on a background worker thread so full-disk Named Pipe IPC and 2M+ file scans
-    /// never stall keyboard input or UI animations.
+    /// Reserve an independent cancellation ticket before queuing a query.
+    pub fn begin_search() -> u32 {
+        index::begin_search()
+    }
+
+    /// Release the ticket and stop any work still associated with it.
+    pub fn cancel_search(request_id: u32) {
+        index::cancel_search(request_id);
+    }
+
+    /// Runs a search on a blocking worker. Unticketed callers remain independent.
     pub async fn search_async(
         query: String,
         scope: String,
         current_dir: String,
         limit: u32,
+        request_id: Option<u32>,
     ) -> SearchResponse {
+        let submitted = std::time::Instant::now();
+        let flag = request_id.map(index::request_flag);
+        let run = move || {
+            index::search_cancellable(&query, &scope, &current_dir, limit, submitted, &|| {
+                flag.as_ref()
+                    .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+            })
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            blocking(move || index::search(&query, &scope, &current_dir, limit))
-                .await
-                .unwrap_or(SearchResponse {
-                    items: Vec::new(),
-                    elapsed_ms: 0.0,
-                    total_indexed: 0,
-                    calc_result: None,
-                })
-        }
+        let mut response = blocking(run).await.unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
-        {
-            index::search(&query, &scope, &current_dir, limit)
+        let mut response = run();
+        if let Some(id) = request_id {
+            index::cancel_search(id);
         }
+        let elapsed = submitted.elapsed().as_secs_f64() * 1000.0;
+        response.return_ms += elapsed - response.elapsed_ms;
+        response.elapsed_ms = (elapsed * 100.0).round() / 100.0;
+        response
     }
 
     /// Launches an application, `.lnk` shortcut, `.url`, or shell URI (`ms-settings:`).
@@ -380,6 +394,12 @@ mod tests {
             }
             _ => panic!("unexpected variant"),
         }
+
+        let legacy: PipeResponse = serde_json::from_str(
+            r#"{"kind":"search","items":[],"elapsed_ms":1.5,"total_indexed":2}"#,
+        )
+        .expect("search response from a service without queue timings");
+        assert!(matches!(legacy, PipeResponse::Search { queue_ms, .. } if queue_ms == 0.0));
 
         let hb: PipeRequest =
             serde_json::from_str(r#"{"cmd":"heartbeat","idle":true}"#).expect("heartbeat idle");

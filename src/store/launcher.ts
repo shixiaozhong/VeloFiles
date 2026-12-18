@@ -8,6 +8,7 @@ import { prewarmSystemIconPaths } from "../components/FileEntryIcon";
 import { folderTitleFromPath } from "../format";
 import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import { logWarn } from "../logger";
+import { searchWithSignal } from "./searchRequest";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
 import {
@@ -84,6 +85,7 @@ let hotkeySyncEpoch = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let queryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let fileSearchSeq = 0;
+let fileSearchController: AbortController | null = null;
 let mruIconsPrewarmed = false;
 let launcherWindowActivated = false;
 let launcherOpenedAt = 0;
@@ -135,7 +137,10 @@ function prewarmTopMruIcons() {
   }
 }
 
-function clearQueryDebounce() {
+function cancelFileSearch() {
+  fileSearchSeq += 1;
+  fileSearchController?.abort();
+  fileSearchController = null;
   if (queryDebounceTimer !== null) {
     clearTimeout(queryDebounceTimer);
     queryDebounceTimer = null;
@@ -324,11 +329,14 @@ export function syncQuickSearchLifecycle() {
     stopStatusPoller();
     hotkeySyncEpoch += 1;
     unregisterActiveGlobalShortcut();
+    cancelFileSearch();
     QuickSearch.stopIndex();
     const stoppedStatus = QuickSearch.status();
     queueMicrotask(() => {
       if (syncGen !== lifecycleSyncGen) return;
       _launcherOpen.set(false);
+      _fileSearchPending.set(false);
+      _asyncFileSearch.set(null);
       _globalHotkeyError.set(null);
       _indexStatus.set(stoppedStatus);
     });
@@ -401,7 +409,7 @@ export function cleanupQuickSearchTimers() {
   stopStatusPoller();
   hotkeySyncEpoch += 1;
   unregisterActiveGlobalShortcut();
-  clearQueryDebounce();
+  cancelFileSearch();
 }
 
 /** Notifies the background index service whether the UI is idle in the system tray (light sleep). */
@@ -459,8 +467,8 @@ function needsAsyncFileSearch(raw: string): boolean {
 }
 
 function dispatchAsyncFileSearch(raw: string, debounceMs: number) {
-  clearQueryDebounce();
-  const reqSeq = ++fileSearchSeq;
+  cancelFileSearch();
+  const reqSeq = fileSearchSeq;
   if (!_launcherOpen() || !needsAsyncFileSearch(raw)) {
     batch(() => {
       _fileSearchPending.set(false);
@@ -475,7 +483,9 @@ function dispatchAsyncFileSearch(raw: string, debounceMs: number) {
 
   const run = () => {
     const dir = currentPath();
-    void QuickSearch.searchAsync(raw, "all", dir, 48)
+    const controller = new AbortController();
+    fileSearchController = controller;
+    void searchWithSignal(controller.signal, raw, "all", dir, 48)
       .then((res) => {
         if (reqSeq !== fileSearchSeq || !_launcherOpen()) return;
         batch(() => {
@@ -492,6 +502,9 @@ function dispatchAsyncFileSearch(raw: string, debounceMs: number) {
         if (reqSeq === fileSearchSeq) {
           _fileSearchPending.set(false);
         }
+      })
+      .finally(() => {
+        if (fileSearchController === controller) fileSearchController = null;
       });
   };
 
@@ -928,8 +941,7 @@ export function notifyLauncherWindowBlurred() {
 
 export function openLauncher() {
   if (!quickSearchEnabled()) return;
-  clearQueryDebounce();
-  fileSearchSeq += 1;
+  cancelFileSearch();
   launcherWindowActivated = false;
   launcherOpenedAt = Date.now();
 
@@ -969,8 +981,7 @@ export function openLauncher() {
 }
 
 export function closeLauncher() {
-  clearQueryDebounce();
-  fileSearchSeq += 1;
+  cancelFileSearch();
   launcherWindowActivated = false;
   batch(() => {
     _launcherOpen.set(false);

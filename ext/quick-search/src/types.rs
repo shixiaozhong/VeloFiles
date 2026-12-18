@@ -49,12 +49,18 @@ pub struct SearchHit {
 }
 
 /// Search response returned by [`crate::QuickSearch::search`].
-#[derive(Debug, Clone, PartialEq, JsObject)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct SearchResponse {
     /// Ranked matching items up to the requested limit.
     pub items: Vec<SearchHit>,
-    /// Query execution time in milliseconds.
+    /// Total native latency, including worker dispatch and final result handling.
     pub elapsed_ms: f64,
+    /// Time waiting for the blocking executor and shared search pool.
+    pub queue_ms: f64,
+    /// Search work, including index synchronization and service round trips.
+    pub execution_ms: f64,
+    /// Final merge, ranking and handoff back from the blocking worker.
+    pub return_ms: f64,
     /// Total indexed files currently in the search corpus.
     pub total_indexed: u32,
     /// Optional inline calculator result when the query is a math expression.

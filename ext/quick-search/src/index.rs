@@ -476,18 +476,69 @@ fn sync_local_usn_if_stale(eng: &SearchEngine, min_interval_ms: u64) {
     }
 }
 
-/// Executes an instant parallel search over indexed apps and files.
+/// Each UI request has a separate ticket. Reserving it synchronously makes cancellation
+/// effective even when the blocking executor has not started the query yet.
+fn requests() -> &'static std::sync::Mutex<HashMap<u32, Arc<AtomicBool>>> {
+    static REQUESTS: OnceLock<std::sync::Mutex<HashMap<u32, Arc<AtomicBool>>>> = OnceLock::new();
+    REQUESTS.get_or_init(Default::default)
+}
+
+pub fn begin_search() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let mut active = requests().lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        if id != 0 && !active.contains_key(&id) {
+            active.insert(id, Arc::new(AtomicBool::new(false)));
+            return id;
+        }
+    }
+}
+
+pub fn cancel_search(id: u32) {
+    if let Some(flag) = requests()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id)
+    {
+        flag.store(true, Ordering::Release);
+    }
+}
+
+pub fn request_flag(id: u32) -> Arc<AtomicBool> {
+    requests()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| Arc::new(AtomicBool::new(true)))
+}
+
 pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> SearchResponse {
-    let started = Instant::now();
+    let mut response =
+        search_cancellable(query, ui_scope, current_dir, limit, Instant::now(), &|| {
+            false
+        });
+    response.elapsed_ms = (response.elapsed_ms * 100.0).round() / 100.0;
+    response
+}
+
+pub fn search_cancellable(
+    query: &str,
+    ui_scope: &str,
+    current_dir: &str,
+    limit: u32,
+    submitted: Instant,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> SearchResponse {
+    if cancelled() {
+        return SearchResponse::default();
+    }
+    let mut queue_ms = submitted.elapsed().as_secs_f64() * 1000.0;
     let limit = (limit as usize).clamp(1, 200);
     let parsed = parse_query(query, ui_scope);
 
     let eng = engine();
-    let (use_service, mru_snapshot) = {
-        let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
-        (guard.mode == "service", guard.mru.clone())
-    };
-
     let mut hits: Vec<SearchHit> = Vec::with_capacity(limit * 2);
 
     // 1. Search Applications locally when scope allows Apps and no file-extension filter is active.
@@ -495,7 +546,14 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
         && parsed.ext_filters.is_empty();
     if include_apps {
         let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
-        search_apps(&guard.apps, &guard.mru, &parsed, limit, &mut hits);
+        search_apps(
+            &guard.apps,
+            &guard.mru,
+            &parsed,
+            limit,
+            &mut hits,
+            cancelled,
+        );
     }
 
     // 2. Search Indexed Files & Folders (either via VeloFilesIndexService Named Pipe or in-process volumes).
@@ -508,31 +566,37 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
             || !parsed.ext_filters.is_empty()
             || matches!(parsed.scope, QueryScope::CurrentFolder));
 
-    let mut total_indexed: u32 = {
+    let (use_service, mut total_indexed) = {
         let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
         if guard.mode == "service" {
-            guard.service_indexed_files
+            (true, guard.service_indexed_files)
         } else {
-            guard.volumes.iter().map(|v| v.live_count).sum()
+            (false, guard.volumes.iter().map(|v| v.live_count).sum())
         }
     };
 
-    if want_files_now {
+    if want_files_now && !cancelled() {
         if use_service {
-            match service_ipc::send_request(&PipeRequest::Search {
-                query: query.to_owned(),
-                scope: ui_scope.to_owned(),
-                current_dir: current_dir.to_owned(),
-                limit: limit as u32,
-            }) {
+            match service_ipc::send_cancellable(
+                &PipeRequest::Search {
+                    query: query.to_owned(),
+                    scope: ui_scope.to_owned(),
+                    current_dir: current_dir.to_owned(),
+                    limit: limit as u32,
+                },
+                cancelled,
+            ) {
                 Ok(PipeResponse::Search {
                     items,
                     total_indexed: svc_total,
+                    queue_ms: waited,
                     ..
                 }) => {
+                    queue_ms += waited;
                     total_indexed = svc_total;
+                    let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
                     for h in items {
-                        let usage = mru_boost(&mru_snapshot, &h.path);
+                        let usage = mru_boost(&guard.mru, &h.path);
                         hits.push(SearchHit {
                             id: h.id,
                             kind: h.kind,
@@ -544,54 +608,73 @@ pub fn search(query: &str, ui_scope: &str, current_dir: &str, limit: u32) -> Sea
                         });
                     }
                 }
+                _ if cancelled() => return SearchResponse::default(),
                 _ => {
                     // Service disconnected mid-session; fall back gracefully and report local count accurately.
                     let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
                     total_indexed = guard.volumes.iter().map(|v| v.live_count).sum();
-                    let local_hits =
-                        search_volumes_raw(&guard.volumes, &guard.mru, &parsed, current_dir, limit);
+                    let (local_hits, waited) = search_volumes_raw(
+                        &guard.volumes,
+                        &guard.mru,
+                        &parsed,
+                        current_dir,
+                        limit,
+                        cancelled,
+                    );
+                    queue_ms += waited;
                     hits.extend(local_hits);
                 }
             }
         } else {
             sync_local_usn_if_stale(eng, 250);
             let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
-            let local_hits =
-                search_volumes_raw(&guard.volumes, &guard.mru, &parsed, current_dir, limit);
+            let (local_hits, waited) = search_volumes_raw(
+                &guard.volumes,
+                &guard.mru,
+                &parsed,
+                current_dir,
+                limit,
+                cancelled,
+            );
+            queue_ms += waited;
             hits.extend(local_hits);
         }
     }
 
+    if cancelled() {
+        return SearchResponse::default();
+    }
+    let execution_ms = (submitted.elapsed().as_secs_f64() * 1000.0 - queue_ms).max(0.0);
     hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.len().cmp(&b.name.len())));
     hits.truncate(limit);
-
-    let elapsed_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+    let elapsed_ms = submitted.elapsed().as_secs_f64() * 1000.0;
     SearchResponse {
         items: hits,
         elapsed_ms,
+        queue_ms,
+        execution_ms,
+        return_ms: (elapsed_ms - queue_ms - execution_ms).max(0.0),
         total_indexed,
         calc_result: parsed.calc_result,
     }
 }
 
-/// Shared parallel top-K volume search used both in-process and by `VeloFilesIndexService.exe`.
-pub fn search_volumes_raw(
-    volumes: &[VolumeIndex],
-    mru: &HashMap<String, u32>,
-    parsed: &ParsedQuery,
-    current_dir: &str,
-    limit: usize,
-) -> Vec<SearchHit> {
-    let dir_filter = if matches!(parsed.scope, QueryScope::CurrentFolder) {
-        normalize_dir_prefix(current_dir)
-    } else {
-        None
-    };
-    let mut out = Vec::with_capacity(limit * 2);
-    search_volumes(volumes, mru, parsed, dir_filter.as_deref(), limit, &mut out);
-    out.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.len().cmp(&b.name.len())));
-    out.truncate(limit);
-    out
+// The service and the local backend each own one process-wide pool. Borrow
+// the locked index for the duration of install(), without cloning volume arenas.
+#[cfg(not(target_arch = "wasm32"))]
+fn search_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().min(16))
+            .unwrap_or(4);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .thread_name(|i| format!("quick-search-{i}"))
+            .build()
+            .ok() // Use the serial scanner if the OS cannot create workers.
+    })
+    .as_ref()
 }
 
 fn mru_boost(mru: &HashMap<String, u32>, path: &str) -> i32 {
@@ -614,10 +697,14 @@ fn search_apps(
     parsed: &ParsedQuery,
     limit: usize,
     out: &mut Vec<SearchHit>,
+    cancelled: &dyn Fn() -> bool,
 ) {
     let mut matched: Vec<SearchHit> = Vec::with_capacity(limit);
 
-    for app in apps {
+    for (i, app) in apps.iter().enumerate() {
+        if i % 128 == 0 && cancelled() {
+            return;
+        }
         let base_score = if parsed.tokens.is_empty() {
             // Empty query: show top MRU + high-priority apps.
             200 + app.priority
@@ -668,20 +755,24 @@ fn normalize_dir_prefix(dir: &str) -> Option<String> {
     Some(lower)
 }
 
-fn search_volumes(
+/// Returns the matching entries and time spent waiting for a search worker.
+pub fn search_volumes_raw(
     volumes: &[VolumeIndex],
     mru: &HashMap<String, u32>,
     parsed: &ParsedQuery,
-    dir_filter_lower: Option<&str>,
+    current_dir: &str,
     limit: usize,
-    out: &mut Vec<SearchHit>,
-) {
-    if volumes.is_empty() {
-        return;
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> (Vec<SearchHit>, f64) {
+    if limit == 0 || cancelled() {
+        return (Vec::new(), 0.0);
     }
-
-    // Fan out large volumes (e.g. 1.5M+ NTFS entries on C:) into balanced ~128k-entry chunks
-    // across all CPU cores so 2M+ files finish in ~20-35ms instead of bottlenecking on 1 core.
+    let dir_filter = if matches!(parsed.scope, QueryScope::CurrentFolder) {
+        normalize_dir_prefix(current_dir)
+    } else {
+        None
+    };
+    let dir_filter_lower = dir_filter.as_deref();
     const CHUNK_SIZE: usize = 131_072;
     let per_chunk_cap = (limit * 2).max(48);
 
@@ -706,54 +797,46 @@ fn search_volumes(
         }
     }
 
-    if tasks.is_empty() {
-        return;
+    if tasks.is_empty() || cancelled() {
+        return (Vec::new(), 0.0);
     }
+    let scan = |&(vol, start, end): &(&VolumeIndex, usize, usize)| {
+        scan_volume_slice(
+            vol,
+            start,
+            end,
+            mru,
+            parsed,
+            dir_filter_lower,
+            per_chunk_cap,
+            cancelled,
+        )
+    };
+    let serial = || (tasks.iter().map(scan).collect::<Vec<_>>(), 0.0);
+    #[cfg(not(target_arch = "wasm32"))]
+    let (batches, queue_ms) = if let Some(pool) = search_pool() {
+        use rayon::prelude::*;
+        let queued = Instant::now();
+        pool.install(|| {
+            let waited = queued.elapsed().as_secs_f64() * 1000.0;
+            if cancelled() {
+                return (Vec::new(), waited);
+            }
+            (tasks.par_iter().map(scan).collect::<Vec<_>>(), waited)
+        })
+    } else {
+        serial()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let (batches, queue_ms) = serial();
 
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 16))
-        .unwrap_or(4)
-        .min(tasks.len());
-
-    let queue = std::sync::Mutex::new(tasks);
-    let worker_hits: Vec<Vec<SearchHit>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                let q = &queue;
-                scope.spawn(move || {
-                    let mut local = Vec::with_capacity(per_chunk_cap);
-                    loop {
-                        let next = {
-                            let mut guard = q.lock().unwrap_or_else(|e| e.into_inner());
-                            guard.pop()
-                        };
-                        let Some((vol, start, end)) = next else {
-                            break;
-                        };
-                        let hits = scan_volume_slice(
-                            vol,
-                            start,
-                            end,
-                            mru,
-                            parsed,
-                            dir_filter_lower,
-                            per_chunk_cap,
-                        );
-                        local.extend(hits);
-                    }
-                    local
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .filter_map(|h| h.join().ok())
-            .collect()
-    });
-
-    for batch in worker_hits {
-        out.extend(batch);
+    if cancelled() {
+        return (Vec::new(), queue_ms);
     }
+    let mut hits: Vec<_> = batches.into_iter().flatten().collect();
+    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.len().cmp(&b.name.len())));
+    hits.truncate(limit);
+    (hits, queue_ms)
 }
 
 fn scan_volume_slice(
@@ -764,6 +847,7 @@ fn scan_volume_slice(
     parsed: &ParsedQuery,
     dir_filter_lower: Option<&str>,
     cap: usize,
+    cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Vec<SearchHit> {
     let only_files = matches!(parsed.scope, QueryScope::Files);
 
@@ -785,6 +869,10 @@ fn scan_volume_slice(
         .unwrap_or("");
 
     for (offset, rec) in vol.entries[start..end].iter().enumerate() {
+        // Check at every shard boundary and during long-running chunks.
+        if offset % 8192 == 0 && cancelled() {
+            return Vec::new();
+        }
         let idx = start + offset;
         let is_dir = rec.is_dir();
         if rec.is_deleted() || (only_files && is_dir) {
@@ -861,6 +949,9 @@ fn scan_volume_slice(
         }
     }
 
+    if cancelled() {
+        return Vec::new();
+    }
     let mut hits = Vec::with_capacity(cap.min(heap.len()));
     for Reverse((score, _, Reverse(idx))) in heap.into_sorted_vec() {
         let rec = &vol.entries[idx];
@@ -893,6 +984,7 @@ fn scan_volume_slice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::volume::NTFS_ROOT_FRN;
 
     #[test]
     fn path_and_folder_filters_precede_candidate_truncation() {
@@ -914,7 +1006,9 @@ mod tests {
                 &parse_query(query, scope),
                 dir,
                 limit,
+                &|| false,
             )
+            .0
         };
         let target = r"D:\Project999\src\index.ts";
         for query in ["project999/SRC/index.ts", target] {
@@ -927,5 +1021,39 @@ mod tests {
         assert_eq!(hits[0].path, target);
         assert_eq!(hits[1].path, r"D:\Project999\src\sub\index.ts");
         assert!(search("index.ts", "folder", r"E:\Project999", 10).is_empty());
+    }
+
+    #[test]
+    fn cancelling_a_queued_or_running_request_leaves_other_windows_alone() {
+        let first = begin_search();
+        let other = begin_search();
+        let running = request_flag(first);
+        cancel_search(first);
+        assert!(running.load(Ordering::Acquire));
+        assert!(request_flag(first).load(Ordering::Acquire));
+        assert!(!request_flag(other).load(Ordering::Acquire));
+        cancel_search(other);
+    }
+
+    #[test]
+    fn cancelled_scan_drops_partial_hits_within_a_shard() {
+        let mut vol = VolumeIndex::new(r"D:\".into());
+        for i in 0..20_000 {
+            vol.push_bulk(i + 10, NTFS_ROOT_FRN, "index.ts", false);
+        }
+        vol.finalize_scan();
+        let polls = std::sync::atomic::AtomicUsize::new(0);
+        let hits = scan_volume_slice(
+            &vol,
+            0,
+            vol.entries.len(),
+            &HashMap::new(),
+            &parse_query("index", "files"),
+            None,
+            48,
+            &|| polls.fetch_add(1, Ordering::Relaxed) == 1,
+        );
+        assert!(hits.is_empty());
+        assert_eq!(polls.load(Ordering::Relaxed), 2);
     }
 }
