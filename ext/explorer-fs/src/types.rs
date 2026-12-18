@@ -147,9 +147,9 @@ pub struct TransferJobProgress {
     pub job_id: u32,
     /// Current lifecycle state of the job.
     pub state: TransferJobState,
-    /// Total planned bytes across all non-skipped items.
+    /// Estimated copy bytes, excluding same-volume renames. May grow on cross-volume fallback.
     pub total_bytes: f64,
-    /// Bytes copied or moved so far.
+    /// Bytes copied so far. Rename-only jobs report progress via processed_items.
     pub transferred_bytes: f64,
     /// Total number of plan items queued in this job.
     pub total_items: u32,

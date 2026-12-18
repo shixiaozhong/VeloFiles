@@ -40,6 +40,7 @@ struct TransferJob {
     snapshot: Mutex<JobSnapshot>,
 }
 
+#[derive(Debug)]
 enum TransferStop {
     Cancelled,
     Error(String),
@@ -120,22 +121,24 @@ fn choose_transfer_workers(task_count: usize, total_bytes: u64) -> usize {
     avail.min(PARALLEL_MAX_WORKERS).min(task_count).max(1)
 }
 
-/// Returns `true` when `src` and `dst` clearly reside on the same filesystem volume/drive,
-/// so `fs::rename` is expected to complete in O(1) without copying bytes.
+/// Scheduling hint only. A drive can contain mounted volumes, so the actual
+/// rename result still decides whether a move needs to copy data.
 fn is_same_volume(src: &Path, dst: &Path) -> bool {
     #[cfg(windows)]
     {
-        let prefix_key = |p: &Path| -> Option<String> {
-            match p.components().next()? {
-                Component::Prefix(pre) => {
-                    Some(pre.as_os_str().to_string_lossy().to_ascii_lowercase())
-                }
-                _ => None,
-            }
+        use std::path::Prefix::{Disk, UNC, VerbatimDisk, VerbatimUNC};
+        let (Some(Component::Prefix(a)), Some(Component::Prefix(b))) =
+            (src.components().next(), dst.components().next())
+        else {
+            return false;
         };
-        match (prefix_key(src), prefix_key(dst)) {
-            (Some(a), Some(b)) => a == b,
-            _ => false,
+        match (a.kind(), b.kind()) {
+            (Disk(x) | VerbatimDisk(x), Disk(y) | VerbatimDisk(y)) => x.eq_ignore_ascii_case(&y),
+            (
+                UNC(host, share) | VerbatimUNC(host, share),
+                UNC(other_host, other_share) | VerbatimUNC(other_host, other_share),
+            ) => host.eq_ignore_ascii_case(other_host) && share.eq_ignore_ascii_case(other_share),
+            _ => a.as_os_str().eq_ignore_ascii_case(b.as_os_str()),
         }
     }
     #[cfg(unix)]
@@ -282,15 +285,21 @@ fn copy_recursive_chunked(
     src: &Path,
     dst: &Path,
     buf: &mut [u8],
-    transferred: &AtomicU64,
-    pause: &(Mutex<bool>, Condvar),
-    cancel: &AtomicBool,
+    job: &TransferJob,
+    item_bytes: u64,
     abort: Option<&AtomicBool>,
     allow_parallel: bool,
     snapshot: Option<&CopySnapshot>,
 ) -> Result<(), TransferStop> {
+    let transferred = job.transferred_bytes.as_ref();
+    let pause = job.pause.as_ref();
+    let cancel = job.cancel.as_ref();
     wait_if_paused(pause, cancel, abort)?;
-    if !copy_metadata(src)?.is_dir() {
+    let meta = copy_metadata(src)?;
+    if !meta.is_dir() {
+        if item_bytes == 0 {
+            job.total_bytes.fetch_add(meta.len(), Ordering::Relaxed);
+        }
         return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort, snapshot);
     }
 
@@ -312,6 +321,12 @@ fn copy_recursive_chunked(
             Ok(())
         },
     )?;
+
+    // A predicted rename can cross a mount point. Reuse the copy plan's
+    // size before dispatching workers instead of scanning the tree again.
+    if item_bytes == 0 {
+        job.total_bytes.fetch_add(total_bytes, Ordering::Relaxed);
+    }
 
     fs::create_dir(dst)
         .map_err(|e| TransferStop::Error(format!("Could not create directory: {e}")))?;
@@ -425,23 +440,29 @@ fn execute_planned_target(
     overwrite: bool,
     item_bytes: u64,
     buf: &mut [u8],
-    transferred: &AtomicU64,
-    pause: &(Mutex<bool>, Condvar),
-    cancel: &AtomicBool,
+    job: &TransferJob,
     abort: Option<&AtomicBool>,
     allow_parallel: bool,
 ) -> Result<Option<String>, TransferStop> {
-    wait_if_paused(pause, cancel, abort)?;
+    wait_if_paused(&job.pause, &job.cancel, abort)?;
     let snapshot = (matches!(kind, TransferKind::Copy) && !overwrite).then(CopySnapshot::new);
     let mut copied = false;
     transfer_target(src, dst, kind, overwrite, || {
         copied = true;
         copy_recursive_chunked(
-            src, dst, buf, transferred, pause, cancel, abort, allow_parallel, snapshot.as_ref(),
+            src,
+            dst,
+            buf,
+            job,
+            item_bytes,
+            abort,
+            allow_parallel,
+            snapshot.as_ref(),
         )
     })?;
-    if !copied {
-        transferred.fetch_add(item_bytes, Ordering::Relaxed);
+    if !copied && item_bytes > 0 {
+        // Different prefixes can also refer to the same volume.
+        job.total_bytes.fetch_sub(item_bytes, Ordering::Relaxed);
     }
     Ok(snapshot.and_then(CopySnapshot::finish))
 }
@@ -453,11 +474,9 @@ fn transfer_one_chunked(
     policy: ConflictPolicy,
     item_bytes: u64,
     buf: &mut [u8],
-    transferred: &AtomicU64,
-    pause: &(Mutex<bool>, Condvar),
-    cancel: &AtomicBool,
+    job: &TransferJob,
 ) -> Result<Option<(TransferPair, bool)>, TransferStop> {
-    wait_if_paused(pause, cancel, None)?;
+    wait_if_paused(&job.pause, &job.cancel, None)?;
     let src = Path::new(src_str);
     let metadata = fs::symlink_metadata(src).map_err(|e| TransferStop::Error(e.to_string()))?;
     let name = src
@@ -480,17 +499,7 @@ fn transfer_one_chunked(
     let exact_dst = dest.join(name);
     if !exact_dst.exists() {
         let copy_snapshot = execute_planned_target(
-            src,
-            &exact_dst,
-            kind,
-            false,
-            item_bytes,
-            buf,
-            transferred,
-            pause,
-            cancel,
-            None,
-            true,
+            src, &exact_dst, kind, false, item_bytes, buf, job, None, true,
         )?;
         return Ok(Some((
             TransferPair {
@@ -506,19 +515,8 @@ fn transfer_one_chunked(
         ConflictPolicy::Skip => Ok(None),
         ConflictPolicy::KeepBoth => {
             let dst = unique_destination(dest, &name.to_string_lossy());
-            let copy_snapshot = execute_planned_target(
-                src,
-                &dst,
-                kind,
-                false,
-                item_bytes,
-                buf,
-                transferred,
-                pause,
-                cancel,
-                None,
-                true,
-            )?;
+            let copy_snapshot =
+                execute_planned_target(src, &dst, kind, false, item_bytes, buf, job, None, true)?;
             Ok(Some((
                 TransferPair {
                     copy_snapshot,
@@ -535,17 +533,7 @@ fn transfer_one_chunked(
                 ));
             }
             let copy_snapshot = execute_planned_target(
-                src,
-                &exact_dst,
-                kind,
-                true,
-                item_bytes,
-                buf,
-                transferred,
-                pause,
-                cancel,
-                None,
-                true,
+                src, &exact_dst, kind, true, item_bytes, buf, job, None, true,
             )?;
             Ok(Some((
                 TransferPair {
@@ -668,20 +656,27 @@ fn plan_parallel_top_tasks(
     }
 }
 
-fn should_parallelize_top_batch(
-    items: &[TransferPlanItem],
+/// None means no data copy is anticipated. Keep zero-byte copies distinct
+/// so a batch of empty files can still use the parallel planner.
+fn estimate_copy_bytes(
+    item: &TransferPlanItem,
     dest_dir: &Path,
     kind: TransferKind,
-) -> bool {
-    if items.len() < PARALLEL_MIN_TASKS {
-        return false;
+    job: &TransferJob,
+) -> Result<Option<u64>, TransferStop> {
+    wait_if_paused(&job.pause, &job.cancel, None)?;
+    let src = Path::new(&item.source);
+    if matches!(kind, TransferKind::Move) && is_same_volume(src, dest_dir) {
+        return Ok(None);
     }
-    match kind {
-        TransferKind::Copy => true,
-        TransferKind::Move => items
-            .iter()
-            .any(|item| !is_same_volume(Path::new(&item.source), dest_dir)),
+    if matches!(item.policy, ConflictPolicy::Skip)
+        && src
+            .file_name()
+            .is_some_and(|name| dest_dir.join(name).exists())
+    {
+        return Ok(None);
     }
+    measure_path_bytes(src, &job.pause, &job.cancel).map(Some)
 }
 
 fn run_transfer_job(
@@ -690,48 +685,33 @@ fn run_transfer_job(
     dest_dir: PathBuf,
     kind: TransferKind,
 ) {
-    // Pass 1: estimate total bytes across all non-skipped entries.
     let mut item_sizes = Vec::with_capacity(items.len());
     let mut grand_total = 0u64;
+    let mut has_copy_work = false;
     for item in &items {
-        if wait_if_paused(&job.pause, &job.cancel, None).is_err() {
-            if let Ok(mut snap) = job.snapshot.lock() {
-                snap.state = TransferJobState::Cancelled;
+        let bytes = match estimate_copy_bytes(item, &dest_dir, kind, &job) {
+            Ok(None) => {
+                item_sizes.push(0);
+                continue;
             }
-            return;
-        }
-        let src = Path::new(&item.source);
-        let skip_existing = matches!(item.policy, ConflictPolicy::Skip)
-            && src
-                .file_name()
-                .map(|n| dest_dir.join(n).exists())
-                .unwrap_or(false);
-        if skip_existing {
-            item_sizes.push(0);
-            continue;
-        }
-        match measure_path_bytes(src, &job.pause, &job.cancel) {
-            Ok(bytes) => {
-                item_sizes.push(bytes);
-                grand_total = grand_total.saturating_add(bytes);
-            }
+            Ok(Some(bytes)) => bytes,
             Err(TransferStop::Cancelled) => {
                 if let Ok(mut snap) = job.snapshot.lock() {
                     snap.state = TransferJobState::Cancelled;
                 }
                 return;
             }
-            // Estimates are optional: a same-volume rename can preserve a link
-            // without copying it. Actual copies always validate the whole tree.
-            Err(TransferStop::Error(_)) => {
-                item_sizes.push(0);
-            }
-        }
+            // An estimate failure must not replace the per-item transfer error.
+            Err(TransferStop::Error(_)) => 0,
+        };
+        has_copy_work = true;
+        item_sizes.push(bytes);
+        grand_total = grand_total.saturating_add(bytes);
     }
     job.total_bytes.store(grand_total, Ordering::Relaxed);
 
     // Pass 2: multi-threaded work-stealing pool for bulk copies and cross-drive moves.
-    if should_parallelize_top_batch(&items, &dest_dir, kind) {
+    if has_copy_work && items.len() >= PARALLEL_MIN_TASKS {
         match plan_parallel_top_tasks(&items, &item_sizes, &dest_dir, &job.pause, &job.cancel) {
             TopPlanOutcome::Stopped(TransferStop::Cancelled) => {
                 if let Ok(mut snap) = job.snapshot.lock() {
@@ -801,9 +781,7 @@ fn run_transfer_job(
                                     task.overwrite,
                                     task.item_bytes,
                                     &mut buf,
-                                    &job_ref.transferred_bytes,
-                                    &job_ref.pause,
-                                    &job_ref.cancel,
+                                    job_ref,
                                     Some(&abort),
                                     false,
                                 );
@@ -880,7 +858,6 @@ fn run_transfer_job(
                         return;
                     }
 
-                    job.transferred_bytes.store(grand_total, Ordering::Relaxed);
                     if let Ok(mut snap) = job.snapshot.lock() {
                         snap.state = TransferJobState::Done;
                     }
@@ -911,9 +888,7 @@ fn run_transfer_job(
             item.policy,
             item_bytes,
             &mut buf,
-            &job.transferred_bytes,
-            &job.pause,
-            &job.cancel,
+            &job,
         ) {
             Ok(Some((pair, was_overwritten))) => {
                 if let Ok(mut snap) = job.snapshot.lock() {
@@ -946,29 +921,19 @@ fn run_transfer_job(
         }
     }
 
-    job.transferred_bytes.store(grand_total, Ordering::Relaxed);
     if let Ok(mut snap) = job.snapshot.lock() {
         snap.state = TransferJobState::Done;
     }
 }
 
-pub fn start_transfer_job(
-    items: Vec<TransferPlanItem>,
-    dest_dir: String,
-    kind: TransferKind,
-) -> Result<u32, String> {
-    let dest = PathBuf::from(&dest_dir);
-    if !dest.is_dir() {
-        return Err(format!("Destination “{dest_dir}” is not a directory."));
-    }
-    let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+fn new_transfer_job(job_id: u32, items: &[TransferPlanItem]) -> Arc<TransferJob> {
     let first_name = items
         .first()
         .and_then(|item| Path::new(&item.source).file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    let job = Arc::new(TransferJob {
+    Arc::new(TransferJob {
         id: job_id,
         total_items: items.len() as u32,
         cancel: Arc::new(AtomicBool::new(false)),
@@ -984,7 +949,20 @@ pub fn start_transfer_job(
             skipped_count: 0,
             error: None,
         }),
-    });
+    })
+}
+
+pub fn start_transfer_job(
+    items: Vec<TransferPlanItem>,
+    dest_dir: String,
+    kind: TransferKind,
+) -> Result<u32, String> {
+    let dest = PathBuf::from(&dest_dir);
+    if !dest.is_dir() {
+        return Err(format!("Destination “{dest_dir}” is not a directory."));
+    }
+    let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    let job = new_transfer_job(job_id, &items);
 
     if let Ok(mut guard) = jobs_map().lock() {
         guard.insert(job_id, Arc::clone(&job));
@@ -1070,5 +1048,104 @@ pub fn cancel_all_transfer_jobs() {
         for (_, job) in guard.drain() {
             signal_cancel(&job);
         }
+    }
+}
+
+#[cfg(all(test, any(windows, unix)))]
+mod tests {
+    use super::*;
+    use crate::tests::make_temp_dir;
+
+    #[cfg(windows)]
+    #[test]
+    fn volume_hint_handles_extended_paths_and_distinguishes_shares() {
+        assert!(is_same_volume(
+            Path::new(r"\\?\C:\src"),
+            Path::new(r"c:\dest")
+        ));
+        assert!(!is_same_volume(Path::new(r"C:\src"), Path::new(r"D:\dest")));
+        assert!(is_same_volume(
+            Path::new(r"\\?\UNC\Server\Share\src"),
+            Path::new(r"\\server\share\dest"),
+        ));
+        assert!(!is_same_volume(
+            Path::new(r"\\server\share\src"),
+            Path::new(r"\\server\other\dest"),
+        ));
+    }
+
+    #[test]
+    fn same_volume_move_skips_sizing_and_preserves_conflict_policies() {
+        let root = make_temp_dir("move_no_scan");
+        let dest = root.join("dest");
+        fs::create_dir(&dest).unwrap();
+        let mut items = Vec::new();
+        for (name, policy) in [
+            ("project", ConflictPolicy::KeepBoth),
+            ("skip", ConflictPolicy::Skip),
+            ("replace", ConflictPolicy::Overwrite),
+            ("both", ConflictPolicy::KeepBoth),
+        ] {
+            let src = root.join(name);
+            fs::create_dir_all(src.join("nested")).unwrap();
+            fs::write(src.join("nested/data"), b"new").unwrap();
+            if name != "project" {
+                fs::create_dir(dest.join(name)).unwrap();
+                fs::write(dest.join(name).join("old"), b"old").unwrap();
+            }
+            items.push(TransferPlanItem {
+                source: src.to_string_lossy().into_owned(),
+                policy,
+            });
+        }
+        let job = new_transfer_job(0, &items);
+        for item in &items {
+            assert_eq!(
+                estimate_copy_bytes(item, &dest, TransferKind::Move, &job).unwrap(),
+                None
+            );
+        }
+        assert_eq!(
+            estimate_copy_bytes(&items[0], &dest, TransferKind::Copy, &job).unwrap(),
+            Some(3)
+        );
+        run_transfer_job(Arc::clone(&job), items, dest.clone(), TransferKind::Move);
+        let snap = job.snapshot.lock().unwrap();
+        assert_eq!(snap.state, TransferJobState::Done);
+        assert_eq!((snap.processed_items, snap.skipped_count), (4, 1));
+        assert_eq!(snap.completed.len(), 3);
+        assert_eq!(snap.overwritten_destinations.len(), 1);
+        assert_eq!(job.total_bytes.load(Ordering::Relaxed), 0);
+        assert_eq!(job.transferred_bytes.load(Ordering::Relaxed), 0);
+        assert!(!root.join("project").exists());
+        assert_eq!(fs::read(root.join("skip/nested/data")).unwrap(), b"new");
+        for name in ["project", "replace", "both - Copy"] {
+            assert_eq!(
+                fs::read(dest.join(name).join("nested/data")).unwrap(),
+                b"new"
+            );
+        }
+        assert_eq!(fs::read(dest.join("both/old")).unwrap(), b"old");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unmeasured_copy_fallback_adds_bytes_to_a_mixed_batch() {
+        let root = make_temp_dir("move_fallback");
+        let src = root.join("source");
+        fs::create_dir_all(src.join("nested")).unwrap();
+        fs::write(src.join("nested/file"), b"test").unwrap();
+        let job = new_transfer_job(0, &[]);
+        job.total_bytes.store(7, Ordering::Relaxed);
+        let mut buf = vec![0; CHUNK_SIZE];
+        // Exercise the copy branch after a failed rename without needing a second volume.
+        for (path, name) in [(src.clone(), "tree"), (src.join("nested/file"), "file")] {
+            copy_recursive_chunked(&path, &root.join(name), &mut buf, &job, 0, None, true, None)
+                .unwrap();
+        }
+        assert_eq!(job.total_bytes.load(Ordering::Relaxed), 15);
+        assert_eq!(job.transferred_bytes.load(Ordering::Relaxed), 8);
+        assert_eq!(fs::read(root.join("tree/nested/file")).unwrap(), b"test");
+        fs::remove_dir_all(root).unwrap();
     }
 }
