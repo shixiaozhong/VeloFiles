@@ -3,7 +3,6 @@
 import { cleanup, Clipboard, signal, View } from "nsh";
 import { t } from "../i18n";
 import {
-  activeTransfers,
   dismissToast,
   indexStatus,
   pauseToastTimer,
@@ -114,12 +113,10 @@ function ToastCard(props: { item: ToastItem }) {
 }
 
 /** Floating bottom-right toast stack mounted once inside each Explorer window. */
-export function ToastStack() {
+export function ToastStack(props: { transferHeight: number }) {
   // Keep toasts cleanly above StatusBar, TransferProgressBanner(s), ServiceUpdateBanner, and ShelfPanel when visible.
   const bottomOffset = () => {
-    let offset = 42;
-    const txCount = activeTransfers().length;
-    if (txCount > 0) offset += txCount * 54;
+    let offset = 42 + props.transferHeight;
     if (
       quickSearchEnabled() &&
       indexStatus().serviceInstalled &&

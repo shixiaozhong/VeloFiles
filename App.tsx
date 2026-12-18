@@ -1,5 +1,5 @@
 import type { InputRef, MouseEvent } from "nsh";
-import { cleanup, effect, mount, View } from "nsh";
+import { cleanup, effect, mount, signal, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
@@ -118,6 +118,7 @@ import {
 import { dismissOpenContextMenus, Icon, notePrimaryPointerPress, Text } from "./src/ui";
 
 function App(props: { windowId: string; onCloseWindow: () => void }) {
+  const transferHeight = signal(0);
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
   let hoveredPane: PaneId | null = null;
@@ -310,15 +311,12 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
 
                             <ShelfPanel />
                             <ServiceUpdateBanner />
-                            <TransferProgressBanner />
-                            <StatusBar />
                           </View>
                         }
                       >
                         {(root) => (
                           <View class="flex-1 min-h-0">
                             <DiskTreeView tabId={activeTabId()} rootPath={root()} />
-                            <TransferProgressBanner />
                           </View>
                         )}
                       </If>
@@ -329,6 +327,16 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                 }
               >
                 <SettingsView />
+              </If>
+              <TransferProgressBanner onHeightChange={(height) => transferHeight.set(height)} />
+              <If
+                when={
+                  !isSettingsView(currentPath()) &&
+                  !isTrashView(currentPath()) &&
+                  !diskTreeTargetFromPath(currentPath())
+                }
+              >
+                <StatusBar />
               </If>
             </AppErrorBoundary>
           </View>
@@ -348,7 +356,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       </AppErrorBoundary>
       <ReleaseNotesModal />
       <OnboardingModal />
-      <ToastStack />
+      <ToastStack transferHeight={transferHeight()} />
     </View>
   );
 }

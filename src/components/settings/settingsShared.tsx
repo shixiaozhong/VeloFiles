@@ -83,7 +83,10 @@ export const SETTINGS_KEYWORDS = {
   folderView: "remember view per folder global layout details grid columns icon size 按文件夹 记忆 视图 全局 分栏 图标 布局",
   hidden: "show hidden items dotfiles system folders 隐藏 文件 文件夹",
   fileTags: "file tags colored labels finder sidebar red blue 彩色 标签",
-  folderSizes: "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小",
+  taskLimit:
+    "concurrent tasks concurrency limit queue transfer copy background 后台任务 并发上限 任务排队 文件传输 复制",
+  folderSizes:
+    "auto-calculate folder size calculate auto details column recursive 自动计算 文件夹 大小",
   quickAccess: "windows quick access sync pinned favorites 快速访问 同步 收藏夹",
   pinnedMenu: "context menu pinned shell extensions order sort reorder drag more options 右键 菜单 固定 扩展 排序 拖拽",
   shortcuts: "keyboard shortcuts keybindings hotkey custom rebind reset conflict navigation tabs files workspace quick look 快捷键 按键 键位 自定义 修改 冲突 恢复默认 导航 标签页 文件",

@@ -90,6 +90,7 @@ export function SettingsView() {
     showCard("files", SETTINGS_KEYWORDS.folderView) ||
     showCard("files", SETTINGS_KEYWORDS.hidden) ||
     showCard("files", SETTINGS_KEYWORDS.fileTags) ||
+    showCard("files", SETTINGS_KEYWORDS.taskLimit) ||
     showCard("files", SETTINGS_KEYWORDS.folderSizes) ||
     showCard("files", SETTINGS_KEYWORDS.quickAccess) ||
     showCard("files", SETTINGS_KEYWORDS.pinnedMenu) ||

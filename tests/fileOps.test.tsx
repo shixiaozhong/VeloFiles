@@ -907,6 +907,14 @@ test("shows live non-blocking delete progress banner and supports cancelling mid
     await app.waitFor("id:transfer-progress-banner", { state: "gone" });
     await app.waitFor("Deletion cancelled");
     expect(jobCancelled).toBe(true);
+
+    // The result stays inline after the live controls disappear.
+    await app.waitFor("id:transfer-results");
+    await app.waitFor("Cancelled");
+    expect(app.shows("id:task-center-toggle")).toBe(false);
+    await app.press("id:tasks-clear-finished");
+    await app.waitFor("id:transfer-results", { state: "gone" });
+    expect(app.storage()["explorer.tasks.v1"]).toBe(undefined);
   } finally {
     FileSystem.deleteEntries([root]);
   }

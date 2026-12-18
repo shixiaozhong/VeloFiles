@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- View and cancel queued file operations in the bottom bar, and expand or clear finished results. Adjust concurrency in Settings → Files & folders. File operations get priority in the queue and Windows scan threads request background mode.
+
 ### Changed
 - Split preferences, per-window tabs, and file transfers into smaller modules while retaining their existing entry points.
 - Background jobs share lifecycle tracking and cleanup. Replacing a folder-size or Git scan invalidates pending polls from the previous request.

@@ -87,6 +87,26 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   await app.waitFor("id:settings-view", { state: "gone" });
 });
 
+test("moves the task limit to file settings and discards previous task records", async () => {
+  const key = "explorer.tasks.v1";
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: { [key]: JSON.stringify({ limit: 4, records: [{ label: "old.txt" }] }) },
+  });
+  await app.waitFor("App.tsx");
+  await app.waitUntil(() => app.storage()[key] === JSON.stringify({ limit: 4 }));
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-files");
+  await app.waitFor("id:tasks-increase");
+  await app.press("id:tasks-increase");
+  await app.waitUntil(() => app.storage()[key] === JSON.stringify({ limit: 5 }));
+  await app.press("id:settings-nav-appearance");
+  await app.type("id:settings-search-input", "concurrency");
+  await app.waitFor("id:tasks-decrease");
+  await app.press("id:tasks-decrease");
+  await app.waitUntil(() => app.storage()[key] === JSON.stringify({ limit: 4 }));
+});
+
 test("opens Quick Launcher in a floating popup window, searches apps, evaluates math, and closes", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
   await app.waitFor("App.tsx");

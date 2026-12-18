@@ -20,6 +20,9 @@ import {
   togglePinnedShellVerb,
   toggleShowHidden,
 } from "../../store";
+import { setTaskLimit } from "../../store/backgroundTasks";
+import { MAX_TASKS, MIN_TASKS } from "../../store/taskScheduler";
+import { taskLimit } from "../../store/taskSettings";
 import { Badge, Button, Icon, IconButton, Text } from "../../ui";
 import { SettingCard, SETTINGS_KEYWORDS, type ShowCardFn } from "./settingsShared";
 
@@ -86,6 +89,34 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
               trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
               thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
             />
+          }
+        />
+      </If>
+
+      <If when={props.showCard("files", SETTINGS_KEYWORDS.taskLimit)}>
+        <SettingCard
+          title={t("tasks.limit")}
+          description={t("tasks.hint")}
+          right={
+            <View class="flex-row items-center gap-3">
+              <IconButton
+                icon="minus"
+                variant="outline"
+                disabled={taskLimit() <= MIN_TASKS}
+                testID="tasks-decrease"
+                accessibilityLabel={t("tasks.decrease")}
+                onPress={() => setTaskLimit(taskLimit() - 1)}
+              />
+              <Text class="text-sm font-semibold">{taskLimit()}</Text>
+              <IconButton
+                icon="plus"
+                variant="outline"
+                disabled={taskLimit() >= MAX_TASKS}
+                testID="tasks-increase"
+                accessibilityLabel={t("tasks.increase")}
+                onPress={() => setTaskLimit(taskLimit() + 1)}
+              />
+            </View>
           }
         />
       </If>

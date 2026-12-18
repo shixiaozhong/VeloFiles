@@ -1,14 +1,23 @@
-import { View } from "nsh";
+import { computed, Scroll, signal, View } from "nsh";
 import { folderTitleFromPath, formatBytes } from "../format";
 import { t } from "../i18n";
 import {
   activeTransfers,
   cancelActiveTransfer,
+  showToast,
   togglePauseActiveTransfer,
   type ActiveTransferKind,
   type ActiveTransferProgress,
 } from "../store";
-import { Button, Icon, ProgressBar, Text, type IconName } from "../ui";
+import { logWarn } from "../logger";
+import {
+  clearFinishedTasks,
+  finishedTasks,
+  inlineTasks,
+  type BackgroundTask,
+  type FinishedTask,
+} from "../store/backgroundTasks";
+import { Button, Icon, IconButton, ProgressBar, Text, type IconName } from "../ui";
 
 function iconForKind(kind: ActiveTransferKind): IconName {
   if (kind === "move") return "scissors";
@@ -154,15 +163,128 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
   );
 }
 
-/** Live non-blocking banner(s) displayed above StatusBar while background file or archive jobs run. */
-export function TransferProgressBanner() {
+function PendingRow(props: { task: BackgroundTask }) {
+  const queued = () => props.task.status === "queued";
+  const cancelling = () => props.task.status === "cancelling";
+  const cancel = () => {
+    try {
+      props.task.cancel?.();
+    } catch (err) {
+      logWarn("tasks", "Could not cancel operation", err);
+      showToast(t("tasks.controlFailed"), "error");
+    }
+  };
   return (
-    <If when={activeTransfers().length > 0}>
-      <View class="w-full">
-        <Each of={activeTransfers()} key={(tx) => tx.taskKey}>
-          {(tx, idx) => <TransferProgressRow tx={tx()} isPrimary={idx() === 0} />}
-        </Each>
-      </View>
+    <View
+      testID={queued() ? "transfer-queued" : "operation-progress"}
+      class="shrink-0 flex-row items-center gap-3 border-t border-border bg-card px-3 py-1.5"
+    >
+      <Icon name="timer" size={14} tone={queued() ? "muted" : "primary"} />
+      <Text class="min-w-0 flex-1 truncate text-xs font-medium">
+        {t(`tasks.kind.${props.task.kind}`)}
+        {props.task.label ? ` · ${props.task.label}` : ""}
+      </Text>
+      <If when={props.task.progress !== undefined && !queued()}>
+        <ProgressBar class="w-24" value={props.task.progress ?? 0} />
+      </If>
+      <Text class="text-xs text-muted-foreground">{t(`tasks.${props.task.status}`)}</Text>
+      <If when={Boolean(props.task.cancel)}>
+        <Button
+          testID={queued() ? "transfer-queued-cancel" : "operation-cancel"}
+          label={t("common.cancel")}
+          variant="outline"
+          size="xs"
+          disabled={cancelling()}
+          onPress={cancel}
+        />
+      </If>
+    </View>
+  );
+}
+
+function ResultLabel(props: { task: FinishedTask }) {
+  const failed = () => props.task.status === "failed";
+  const completed = () => props.task.status === "completed";
+  return (
+    <View class="min-w-0 flex-1 flex-row items-center gap-2">
+      <Icon
+        name={completed() ? "check" : failed() ? "alert-circle" : "x"}
+        tone={completed() ? "success" : failed() ? "destructive" : "muted"}
+        size={14}
+      />
+      <Text class={failed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+        {t(`tasks.${props.task.status}`)}
+      </Text>
+      <Text class="min-w-0 flex-1 truncate text-xs">
+        {t(`tasks.kind.${props.task.kind}`)}
+        {props.task.label ? ` · ${props.task.label}` : ""}
+      </Text>
+    </View>
+  );
+}
+
+function FinishedRows() {
+  const results = computed(finishedTasks);
+  const expanded = signal(false);
+  return (
+    <If when={results()[0]}>
+      {(latest) => (
+        <View testID="transfer-results" class="shrink-0 border-t border-border bg-card">
+          <View class="flex-row items-center gap-2 px-3 py-1">
+            <ResultLabel task={latest()} />
+            <If when={results().length > 1}>
+              <Button
+                size="xs"
+                testID="transfer-results-toggle"
+                icon={expanded() ? "chevron-up" : "chevron-down"}
+                label={t("tasks.finishedCount", { count: results().length })}
+                onPress={() => expanded.set(!expanded())}
+              />
+            </If>
+            <IconButton
+              icon="x"
+              size="xs"
+              testID="tasks-clear-finished"
+              accessibilityLabel={t("tasks.clearFinished")}
+              onPress={() => {
+                expanded.set(false);
+                clearFinishedTasks();
+              }}
+            />
+          </View>
+          <If when={expanded() && results().length > 1}>
+            <Scroll class="max-h-[112px] w-full">
+              <Each of={results().slice(1)}>
+                {(task) => (
+                  <View class="flex-row items-center px-3 py-1.5">
+                    <ResultLabel task={task()} />
+                  </View>
+                )}
+              </Each>
+            </Scroll>
+          </If>
+        </View>
+      )}
     </If>
+  );
+}
+
+/** One bounded area for transfers, waiting operations and session results. */
+export function TransferProgressBanner(props: { onHeightChange: (height: number) => void }) {
+  const pending = computed(() => inlineTasks().map((task) => ({ ...task })));
+  return (
+    <View class="w-full shrink-0" onLayout={(e) => props.onHeightChange(e.bounds.size.height)}>
+      <If when={activeTransfers().length > 0 || pending().length > 0}>
+        <Scroll class="max-h-[168px] w-full">
+          <Each of={activeTransfers()} key={(tx) => tx.taskKey}>
+            {(tx, idx) => <TransferProgressRow tx={tx()} isPrimary={idx() === 0} />}
+          </Each>
+          <Each of={pending()} key={(task) => task.id}>
+            {(task) => <PendingRow task={task()} />}
+          </Each>
+        </Scroll>
+      </If>
+      <FinishedRows />
+    </View>
   );
 }
