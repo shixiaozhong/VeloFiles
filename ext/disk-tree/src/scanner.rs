@@ -616,7 +616,8 @@ pub fn start_scan(
     }
 
     thread::spawn(move || {
-        lower_scan_priority();
+        // Only I/O worker threads lower priority; this coordinator locks shared arenas
+        // and compacts the process heap, so running it in background mode risks priority inversion.
         run_scan_worker(job, root_buf, include_hidden, apparent_size, workers);
     });
 

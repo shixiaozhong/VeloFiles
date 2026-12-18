@@ -1097,7 +1097,8 @@ pub fn start_dedupe_scan(
     }
 
     thread::spawn(move || {
-        crate::scanner::lower_scan_priority();
+        // Only I/O hashing workers lower priority; this coordinator locks scan_job.arena
+        // and job.groups, which the UI thread queries synchronously.
         run_dedupe_worker(job, node_path, min_bytes, workers, cloud_roots);
     });
 

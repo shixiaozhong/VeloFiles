@@ -137,7 +137,9 @@ impl QuickSearch {
             index::cancel_search(id);
         }
         let elapsed = submitted.elapsed().as_secs_f64() * 1000.0;
-        response.return_ms += elapsed - response.elapsed_ms;
+        if response.elapsed_ms > 0.0 {
+            response.return_ms += (elapsed - response.elapsed_ms).max(0.0);
+        }
         response.elapsed_ms = (elapsed * 100.0).round() / 100.0;
         response
     }

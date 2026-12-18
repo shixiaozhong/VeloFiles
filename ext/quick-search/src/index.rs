@@ -915,7 +915,13 @@ fn scan_volume_slice(
             };
             lower.clear();
             lower.push_str(parent);
-            lower.push_str(&name.to_lowercase());
+            if name.is_ascii() {
+                for b in name.bytes() {
+                    lower.push(b.to_ascii_lowercase() as char);
+                }
+            } else {
+                lower.push_str(&name.to_lowercase());
+            }
             if parsed.path_mode {
                 if !path_tokens
                     .iter()
@@ -930,7 +936,7 @@ fn scan_volume_slice(
                         score += 5000;
                     } else if lower
                         .strip_suffix(token.as_str())
-                        .is_some_and(|p| p.ends_with('\\'))
+                        .is_some_and(|p| token.starts_with('\\') || p.ends_with('\\'))
                     {
                         score += 2500;
                     }
