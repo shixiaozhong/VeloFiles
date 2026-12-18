@@ -33,6 +33,7 @@ struct MeshUniforms {
     mvp: mat4x4<f32>,
     eye_and_scale: vec4<f32>, // xyz = eye position, w = quant_scale
     params: vec4<f32>,        // x = half_y, y = wireframe (0/1), z = dark (0/1), w = unused
+    tint: vec4<f32>,          // xyz = default uncolored model RGB, w = 1.0
 };
 
 @group(0) @binding(0)
@@ -46,7 +47,7 @@ struct VertexIn {
 struct VertexOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
-    @location(1) col: vec3<f32>,
+    @location(1) col: vec4<f32>,
 };
 
 @vertex
@@ -55,7 +56,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.clip_pos = u.mvp * vec4<f32>(world, 1.0);
     out.world_pos = world;
-    out.col = in.col.rgb;
+    out.col = in.col;
     return out;
 }
 
@@ -89,7 +90,8 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
 
     let hemi = n.y * 0.5 + 0.5;
     let amb = mix(vec3<f32>(0.24, 0.25, 0.28), vec3<f32>(0.42, 0.44, 0.48), hemi);
-    let lit = in.col * (amb + diff1 * 0.68 + diff2 * 0.26 + diff3 * 0.14) + vec3<f32>(spec);
+    let base_col = select(u.tint.rgb, in.col.rgb, in.col.a > 0.5 || u.tint.w < 0.5);
+    let lit = base_col * (amb + diff1 * 0.68 + diff2 * 0.26 + diff3 * 0.14) + vec3<f32>(spec);
     return vec4<f32>(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 "#;
@@ -176,6 +178,8 @@ pub struct Model3dGpuRenderer {
     wireframe: bool,
     show_grid: bool,
     dark: bool,
+    ortho: bool,
+    default_color: [f32; 3],
 
     // GPU resources (created lazily on render thread)
     pipelines: Option<Pipelines>,
@@ -195,6 +199,8 @@ impl Model3dGpuRenderer {
             wireframe: false,
             show_grid: true,
             dark: false,
+            ortho: false,
+            default_color: default_color_rgb("blue"),
             pipelines: None,
             attachments: None,
             uploaded_mesh: None,
@@ -237,7 +243,7 @@ impl Model3dGpuRenderer {
 
         let mesh_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("model3d-mesh-uniforms"),
-            size: 96,
+            size: 112,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -663,6 +669,13 @@ impl GpuRenderer for Model3dGpuRenderer {
             "dark" => {
                 self.dark = value.and_then(|j| j.as_bool()).unwrap_or(false);
             }
+            "ortho" => {
+                self.ortho = value.and_then(|j| j.as_bool()).unwrap_or(false);
+            }
+            "color" => {
+                let preset = value.and_then(|j| j.as_str()).unwrap_or("blue");
+                self.default_color = default_color_rgb(preset);
+            }
             _ => {}
         }
     }
@@ -686,9 +699,18 @@ impl GpuRenderer for Model3dGpuRenderer {
         self.ensure_grid(frame.device(), frame.queue(), radius);
 
         let aspect = (width as f32) / (height as f32).max(1.0);
-        let near = (radius * 0.005).max(0.005);
-        let far = (radius * 40.0).max(2000.0);
-        let proj = perspective_rh_zo(42.0_f32.to_radians(), aspect, near, far);
+        let fovy = 42.0_f32.to_radians();
+        let proj = if self.ortho {
+            let half_h = (self.dist * (fovy * 0.5).tan()).max(1e-3);
+            let half_w = half_h * aspect;
+            let ortho_near = -(radius * 20.0 + self.dist).max(500.0);
+            let ortho_far = (radius * 40.0 + self.dist).max(2000.0);
+            orthographic_rh_zo(-half_w, half_w, -half_h, half_h, ortho_near, ortho_far)
+        } else {
+            let near = (radius * 0.005).max(0.005);
+            let far = (radius * 40.0).max(2000.0);
+            perspective_rh_zo(fovy, aspect, near, far)
+        };
 
         let cp = self.pitch.cos();
         let eye = [
@@ -712,7 +734,7 @@ impl GpuRenderer for Model3dGpuRenderer {
             .queue()
             .write_buffer(&pipelines.line_uniform_buf, 0, &line_bytes);
 
-        // Write mesh uniforms (96 bytes: mvp + eye_and_scale + params)
+        // Write mesh uniforms (112 bytes: mvp + eye_and_scale + params + tint)
         if let Some(mesh) = self.uploaded_mesh.as_ref() {
             let mesh_bytes = pack_mesh_uniforms(
                 &mvp,
@@ -721,6 +743,7 @@ impl GpuRenderer for Model3dGpuRenderer {
                 mesh.height_yup * 0.5,
                 self.wireframe,
                 self.dark,
+                self.default_color,
             );
             frame
                 .queue()
@@ -791,6 +814,17 @@ fn align_up_4(n: usize) -> usize {
     (n + 3) & !3
 }
 
+/// Maps a user-facing 3D default material color preset to linear-ish studio RGB.
+pub(crate) fn default_color_rgb(preset: &str) -> [f32; 3] {
+    match preset {
+        "clay" => [0.76, 0.74, 0.71],
+        "amber" => [0.91, 0.55, 0.24],
+        "teal" => [0.24, 0.72, 0.56],
+        "silver" => [0.55, 0.60, 0.68],
+        _ => [0.29, 0.56, 0.89], // "blue"
+    }
+}
+
 /// Right-handed perspective projection for wgpu `[0, 1]` NDC depth (column-major).
 pub(crate) fn perspective_rh_zo(fovy: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
     let f = 1.0 / (fovy * 0.5).tan();
@@ -812,6 +846,38 @@ pub(crate) fn perspective_rh_zo(fovy: f32, aspect: f32, near: f32, far: f32) -> 
         0.0,
         far * near * nf,
         0.0,
+    ]
+}
+
+/// Right-handed orthographic projection for wgpu `[0, 1]` NDC depth (column-major).
+pub(crate) fn orthographic_rh_zo(
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> [f32; 16] {
+    let rl = 1.0 / (right - left);
+    let tb = 1.0 / (top - bottom);
+    let nf = 1.0 / (near - far);
+    [
+        2.0 * rl,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0 * tb,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        nf,
+        0.0,
+        -(right + left) * rl,
+        -(top + bottom) * tb,
+        near * nf,
+        1.0,
     ]
 }
 
@@ -886,8 +952,9 @@ fn pack_mesh_uniforms(
     half_y: f32,
     wireframe: bool,
     dark: bool,
-) -> [u8; 96] {
-    let mut out = [0u8; 96];
+    default_color: [f32; 3],
+) -> [u8; 112] {
+    let mut out = [0u8; 112];
     out[0..64].copy_from_slice(&pack_mat4(mvp));
     let tail = [
         eye[0],
@@ -898,6 +965,10 @@ fn pack_mesh_uniforms(
         if wireframe { 1.0 } else { 0.0 },
         if dark { 1.0 } else { 0.0 },
         0.0,
+        default_color[0],
+        default_color[1],
+        default_color[2],
+        1.0,
     ];
     for (i, v) in tail.iter().enumerate() {
         let off = 64 + i * 4;

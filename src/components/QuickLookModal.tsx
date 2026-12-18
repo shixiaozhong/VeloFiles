@@ -10,11 +10,13 @@ import {
   classifyArchivePasswordError,
   closeQuickLook,
   getArchivePassword,
+  model3dMaxTrisForDetail,
   openArchiveInExplorer,
   openEntry,
   parseArchiveViewPath,
   previewCodeWrap,
   previewMarkdownMode,
+  previewModel3dDetail,
   previewTextMaxKb,
   quickLookEntry,
   setPreviewCodeWrap,
@@ -36,6 +38,12 @@ interface QuickLookSnapshot {
   data: FilePreviewResult;
 }
 
+function is3dModelEntry(entry: FileEntry): boolean {
+  if (entry.isDir) return false;
+  const ext = entry.extension.toLowerCase();
+  return ext === "stl" || ext === "obj" || ext === "glb" || ext === "gltf";
+}
+
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
@@ -49,6 +57,8 @@ export function QuickLookModal() {
       void archivePasswordsVersion();
     }
     const limitBytes = previewTextMaxKb() * 1024;
+    const model3dMaxTris =
+      !inner && is3dModelEntry(target) ? model3dMaxTrisForDetail(previewModel3dDetail()) : undefined;
     const data =
       inner && inner.innerPath
         ? await FilePreview.inspectArchiveEntry(
@@ -57,7 +67,7 @@ export function QuickLookModal() {
             limitBytes,
             getArchivePassword(inner.archivePath),
           )
-        : await FilePreview.inspect(target.path, limitBytes);
+        : await FilePreview.inspect(target.path, limitBytes, model3dMaxTris);
     return { entry: target, data };
   });
 

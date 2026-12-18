@@ -74,6 +74,7 @@ fn parse_binary_stl(data: &[u8], tri_count: usize) -> Result<ParsedModel, String
             b,
             c,
             color: default_col,
+            has_explicit_color: false,
         });
     }
 
@@ -113,6 +114,7 @@ fn parse_ascii_stl(data: &[u8]) -> Result<ParsedModel, String> {
                         b: verts[1],
                         c: verts[2],
                         color: default_col,
+                        has_explicit_color: false,
                     });
                     v_idx = 0;
                 }

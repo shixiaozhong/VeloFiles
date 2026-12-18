@@ -758,6 +758,10 @@ test("renders STL 3D models via native nsh-gpu viewport with interactive camera 
     await app.press("label:Zoom in");
     await app.press("label:Zoom out");
 
+    expect(app.accessibility("label:Ortho")?.selected).toBe(false);
+    await app.press("label:Ortho");
+    expect(app.accessibility("label:Ortho")?.selected).toBe(true);
+
     expect(app.accessibility("label:Wireframe")?.selected).toBe(false);
     await app.press("label:Wireframe");
     expect(app.accessibility("label:Wireframe")?.selected).toBe(true);
@@ -766,8 +770,70 @@ test("renders STL 3D models via native nsh-gpu viewport with interactive camera 
     await app.press("label:Grid");
     expect(app.accessibility("label:Grid")?.selected).toBe(false);
 
+    expect(app.accessibility("label:Rotate")?.selected).toBe(false);
+    await app.press("label:Rotate");
+    expect(app.accessibility("label:Rotate")?.selected).toBe(true);
+    await app.press("label:Rotate");
+    expect(app.accessibility("label:Rotate")?.selected).toBe(false);
+
     await app.drag("id:quick-look-modal >> id:model3d-gpu-canvas", { x: 40, y: -20 });
     await app.wheel("id:quick-look-modal >> id:model3d-gpu-canvas", { x: 0, y: 120 });
+
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("3D model preview applies persisted File Preview 3D defaults on open", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `model3d-prefs-e2e-${Date.now()}`);
+  try {
+    const stlPath = FileSystem.createFile(root, "wedge.stl");
+    FileSystem.writeTextFile(
+      stlPath,
+      [
+        "solid wedge",
+        "facet normal 0 0 1",
+        "outer loop",
+        "vertex 0 0 0",
+        "vertex 10 0 0",
+        "vertex 5 10 8",
+        "endloop",
+        "endfacet",
+        "endsolid wedge",
+      ].join("\n"),
+    );
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        "explorer.prefs.v1": JSON.stringify({
+          previewModel3dCamera: "top",
+          previewModel3dProjection: "orthographic",
+          previewModel3dBackground: "dark",
+          previewModel3dColor: "clay",
+          previewModel3dDetail: "original",
+          previewModel3dGrid: false,
+          previewModel3dWireframe: true,
+          previewModel3dAutoRotate: true,
+        }),
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:wedge.stl");
+
+    await app.press("label:wedge.stl");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("id:quick-look-modal >> id:model3d-gpu-canvas");
+
+    expect(app.accessibility("label:Ortho")?.selected).toBe(true);
+    expect(app.accessibility("label:Wireframe")?.selected).toBe(true);
+    expect(app.accessibility("label:Grid")?.selected).toBe(false);
+    expect(app.accessibility("label:Rotate")?.selected).toBe(true);
 
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });

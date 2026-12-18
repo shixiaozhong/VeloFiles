@@ -149,6 +149,7 @@ fn cluster_pass(
             b: cb.rep_pos,
             c: cc.rep_pos,
             color: tri.color,
+            has_explicit_color: tri.has_explicit_color,
         });
     }
 

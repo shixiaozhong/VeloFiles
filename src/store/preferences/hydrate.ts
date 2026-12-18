@@ -280,6 +280,53 @@ export const prefsHydrated: Promise<void> = Promise.all([
       if (typeof saved.previewDetailsPaneText === "boolean") {
         state._previewDetailsPaneText.set(saved.previewDetailsPaneText);
       }
+      if (
+        saved.previewModel3dCamera === "iso" ||
+        saved.previewModel3dCamera === "front" ||
+        saved.previewModel3dCamera === "top" ||
+        saved.previewModel3dCamera === "right"
+      ) {
+        state._previewModel3dCamera.set(saved.previewModel3dCamera);
+      }
+      if (
+        saved.previewModel3dBackground === "theme" ||
+        saved.previewModel3dBackground === "light" ||
+        saved.previewModel3dBackground === "dark"
+      ) {
+        state._previewModel3dBackground.set(saved.previewModel3dBackground);
+      }
+      if (
+        saved.previewModel3dColor === "blue" ||
+        saved.previewModel3dColor === "clay" ||
+        saved.previewModel3dColor === "amber" ||
+        saved.previewModel3dColor === "teal" ||
+        saved.previewModel3dColor === "silver"
+      ) {
+        state._previewModel3dColor.set(saved.previewModel3dColor);
+      }
+      if (
+        saved.previewModel3dProjection === "perspective" ||
+        saved.previewModel3dProjection === "orthographic"
+      ) {
+        state._previewModel3dProjection.set(saved.previewModel3dProjection);
+      }
+      if (
+        saved.previewModel3dDetail === "fast" ||
+        saved.previewModel3dDetail === "balanced" ||
+        saved.previewModel3dDetail === "high" ||
+        saved.previewModel3dDetail === "original"
+      ) {
+        state._previewModel3dDetail.set(saved.previewModel3dDetail);
+      }
+      if (typeof saved.previewModel3dGrid === "boolean") {
+        state._previewModel3dGrid.set(saved.previewModel3dGrid);
+      }
+      if (typeof saved.previewModel3dWireframe === "boolean") {
+        state._previewModel3dWireframe.set(saved.previewModel3dWireframe);
+      }
+      if (typeof saved.previewModel3dAutoRotate === "boolean") {
+        state._previewModel3dAutoRotate.set(saved.previewModel3dAutoRotate);
+      }
       if (typeof saved.diskTreeEnabled === "boolean") {
         state._diskTreeEnabled.set(saved.diskTreeEnabled);
       }

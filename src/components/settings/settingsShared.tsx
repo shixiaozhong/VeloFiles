@@ -61,7 +61,7 @@ export const STARTUP_GROUP_KEYWORDS =
   "startup background tray system tray minimize notification area close restore tabs session open folder default handler explorer win+e single window multi window launch login autostart silent hidden auto open window new tab default location home desktop downloads documents user 启动 后台 托盘 系统托盘 通知区域 关闭 恢复 标签页 默认 文件夹 资源管理器 单一窗口 多窗口 开机 自启动 静默 自动打开 主窗口 打开位置 主页 桌面 下载 文档 用户目录";
 
 export const PREVIEW_KEYWORDS =
-  "file preview quick look space spacebar video audio autoplay mute muted silent loop repeat code wrap soft wrap markdown rendered source text limit size details pane 3d model webgl 文件 预览 快速预览 空格 空格键 视频 音频 自动播放 静音 循环 代码 自动换行 源码 体积 上限 详细信息 窗格 模型";
+  "file preview quick look space spacebar video audio autoplay mute muted silent loop repeat code wrap soft wrap markdown rendered source text limit size details pane 3d model stl obj glb gltf camera iso front top right projection perspective orthographic color material clay amber teal silver detail simplify decimate triangles high poly grid build plate wireframe auto rotate turntable background light dark webgl gpu 文件 预览 快速预览 空格 空格键 视频 音频 自动播放 静音 循环 代码 自动换行 源码 体积 上限 详细信息 窗格 模型 相机 视角 等轴测 前视图 顶视图 右视图 投影 透视 正交 配色 颜色 材质 灰模 陶瓷灰 细节 简化 面数 高模 流畅 均衡 精细 原模 网格 底板 参考底板 线框 自动旋转 旋转 背景 浅色 深色";
 
 export const DISK_TREE_KEYWORDS =
   "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";

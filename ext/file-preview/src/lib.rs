@@ -42,16 +42,23 @@ pub struct FilePreview;
 #[module]
 impl FilePreview {
     /// Inspects `path` and returns a unified preview payload.
-    pub async fn inspect(path: String, max_bytes: u32) -> Result<FilePreviewResult, String> {
+    ///
+    /// Optional `model3d_max_tris` overrides the triangle target for high-poly 3D mesh
+    /// simplification (`0` disables simplification; omitted uses the balanced default).
+    pub async fn inspect(
+        path: String,
+        max_bytes: u32,
+        model3d_max_tris: Option<u32>,
+    ) -> Result<FilePreviewResult, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || inspect::inspect(&path, max_bytes))
+            blocking(move || inspect::inspect(&path, max_bytes, model3d_max_tris))
                 .await
                 .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            inspect::inspect(&path, max_bytes)
+            inspect::inspect(&path, max_bytes, model3d_max_tris)
         }
     }
 
@@ -228,7 +235,7 @@ mod tests {
             "# Title\n![logo](resources/icon.png)\n![remote](https://example.com/a.png)\n",
         )
         .unwrap();
-        let md_res = inspect::inspect(&md.to_string_lossy(), 8192).unwrap();
+        let md_res = inspect::inspect(&md.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(md_res.mode, PreviewMode::Markdown);
         assert!(md_res.content.contains("file:///"));
         assert!(md_res.content.contains("https://example.com/a.png"));
@@ -236,7 +243,7 @@ mod tests {
         // 2. CSV table
         let csv = root.join("data.csv");
         fs::write(&csv, "Name,Role,Score\nAlice,\"Lead, Eng\",98\nBob,Designer,95\n").unwrap();
-        let csv_res = inspect::inspect(&csv.to_string_lossy(), 8192).unwrap();
+        let csv_res = inspect::inspect(&csv.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(csv_res.mode, PreviewMode::Table);
         let tbl = csv_res.table.unwrap();
         assert_eq!(tbl.headers, vec!["Name", "Role", "Score"]);
@@ -246,7 +253,7 @@ mod tests {
         // 3. Binary -> Binary summary (no hex dump)
         let bin = root.join("blob.dat");
         fs::write(&bin, [0x4D, 0x5A, 0x00, 0x01, 0x41, 0x42]).unwrap();
-        let bin_res = inspect::inspect(&bin.to_string_lossy(), 8192).unwrap();
+        let bin_res = inspect::inspect(&bin.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(bin_res.mode, PreviewMode::Binary);
         assert!(bin_res.content.is_empty());
 
@@ -260,7 +267,7 @@ mod tests {
             zw.write_all(b"hi zip").unwrap();
             zw.finish().unwrap();
         }
-        let zip_res = inspect::inspect(&zip_path.to_string_lossy(), 8192).unwrap();
+        let zip_res = inspect::inspect(&zip_path.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(zip_res.mode, PreviewMode::Binary);
         let zip_inner =
             archive::inspect_archive_entry(&zip_path, "hello.txt", 8192, None).unwrap();
@@ -268,19 +275,19 @@ mod tests {
         assert_eq!(zip_inner.content, "hi zip");
 
         // 5. Directory summary
-        let dir_res = inspect::inspect(&root.to_string_lossy(), 8192).unwrap();
+        let dir_res = inspect::inspect(&root.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(dir_res.mode, PreviewMode::Directory);
 
         // 6. Audio & Video classification
         let audio = root.join("track.mp3");
         fs::write(&audio, [0x49, 0x44, 0x33]).unwrap();
-        let audio_res = inspect::inspect(&audio.to_string_lossy(), 8192).unwrap();
+        let audio_res = inspect::inspect(&audio.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(audio_res.mode, PreviewMode::Audio);
         assert!(audio_res.file_url.starts_with("file:///"));
 
         let video = root.join("clip.mp4");
         fs::write(&video, [0x00, 0x00, 0x00, 0x18]).unwrap();
-        let video_res = inspect::inspect(&video.to_string_lossy(), 8192).unwrap();
+        let video_res = inspect::inspect(&video.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(video_res.mode, PreviewMode::Video);
         assert!(video_res.file_url.starts_with("file:///"));
         assert!(dir_res.child_count >= 5);
@@ -309,7 +316,7 @@ mod tests {
             "solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 20 5\nendloop\nendfacet\nendsolid test\n",
         )
         .unwrap();
-        let stl_res = inspect::inspect(&stl.to_string_lossy(), 8192).unwrap();
+        let stl_res = inspect::inspect(&stl.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(stl_res.mode, PreviewMode::Model3d);
         let m_stl = stl_res.model3d.unwrap();
         assert_eq!(m_stl.format, "STL");
@@ -321,19 +328,70 @@ mod tests {
         let cached_stl = model3d::get_cached_mesh(m_stl.mesh_id as u64).unwrap();
         assert_eq!(cached_stl.vertex_count, 3);
         assert_eq!(cached_stl.vertex_bytes.len(), 36);
+        // Uncolored STL vertices pack alpha = 0 so the GPU viewport default tint applies.
+        assert_eq!(cached_stl.vertex_bytes[11], 0);
 
-        // 2. Wavefront OBJ
+        // 2. Wavefront OBJ (uncolored vs explicit .mtl diffuse)
         let obj = root.join("quad.obj");
         fs::write(
             &obj,
             "v 0 0 0\nv 4 0 0\nv 4 6 0\nv 0 6 0\nf 1 2 3 4\n",
         )
         .unwrap();
-        let obj_res = inspect::inspect(&obj.to_string_lossy(), 8192).unwrap();
+        let obj_res = inspect::inspect(&obj.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(obj_res.mode, PreviewMode::Model3d);
         let m_obj = obj_res.model3d.unwrap();
         assert_eq!(m_obj.format, "OBJ");
         assert_eq!(m_obj.triangle_count, 2);
+        let cached_obj = model3d::get_cached_mesh(m_obj.mesh_id as u64).unwrap();
+        assert_eq!(cached_obj.vertex_bytes[11], 0);
+
+        let mtl = root.join("colored.mtl");
+        fs::write(&mtl, "newmtl red\nKd 0.9 0.1 0.1\n").unwrap();
+        let colored_obj = root.join("colored.obj");
+        fs::write(
+            &colored_obj,
+            "mtllib colored.mtl\nusemtl red\nv 0 0 0\nv 4 0 0\nv 0 4 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        let colored_res = inspect::inspect(&colored_obj.to_string_lossy(), 8192, None).unwrap();
+        let m_colored = colored_res.model3d.unwrap();
+        let cached_colored = model3d::get_cached_mesh(m_colored.mesh_id as u64).unwrap();
+        // Explicit .mtl diffuse packs alpha = 255 to preserve material color.
+        assert_eq!(cached_colored.vertex_bytes[11], 255);
+
+        // 2b. Custom detail budget (`Some(0)` disables decimation, small `Some(target)` decimates)
+        let dense_stl = root.join("dense.stl");
+        {
+            let mut bin = Vec::with_capacity(84 + 50 * 400);
+            bin.extend_from_slice(&[0u8; 80]);
+            bin.extend_from_slice(&400u32.to_le_bytes());
+            for i in 0..400u32 {
+                let x = (i % 20) as f32;
+                let y = (i / 20) as f32;
+                bin.extend_from_slice(&[0u8; 12]); // normal
+                for p in [[x, y, 0.0], [x + 1.0, y, 0.0], [x, y + 1.0, 0.5]] {
+                    for c in p {
+                        bin.extend_from_slice(&c.to_le_bytes());
+                    }
+                }
+                bin.extend_from_slice(&0u16.to_le_bytes());
+            }
+            fs::write(&dense_stl, &bin).unwrap();
+        }
+        let orig_res = inspect::inspect(&dense_stl.to_string_lossy(), 8192, Some(0))
+            .unwrap()
+            .model3d
+            .unwrap();
+        assert!(!orig_res.decimated);
+        assert_eq!(orig_res.rendered_triangles, 400);
+
+        let dec_res = inspect::inspect(&dense_stl.to_string_lossy(), 8192, Some(150))
+            .unwrap()
+            .model3d
+            .unwrap();
+        assert!(dec_res.decimated);
+        assert_eq!(dec_res.triangle_count, 400);
 
         // 3. 3MF -> Archive mode (file list + inline XML inspection + embedded thumbnail)
         let threemf = root.join("part.3mf");
@@ -349,7 +407,7 @@ mod tests {
                 .unwrap();
             zw.finish().unwrap();
         }
-        let m3_res = inspect::inspect(&threemf.to_string_lossy(), 8192).unwrap();
+        let m3_res = inspect::inspect(&threemf.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(m3_res.mode, PreviewMode::Binary);
         assert!(archive::extract_3mf_thumbnail(&threemf)
             .unwrap()
@@ -409,8 +467,20 @@ mod tests {
                     (y + 1) as f32,
                     (((x + 1) as f32) * 0.1).sin() * 5.0,
                 ];
-                tris.push(model3d::RawTriangle { a: p00, b: p10, c: p11, color: col });
-                tris.push(model3d::RawTriangle { a: p00, b: p11, c: p01, color: col });
+                tris.push(model3d::RawTriangle {
+                    a: p00,
+                    b: p10,
+                    c: p11,
+                    color: col,
+                    has_explicit_color: false,
+                });
+                tris.push(model3d::RawTriangle {
+                    a: p00,
+                    b: p11,
+                    c: p01,
+                    color: col,
+                    has_explicit_color: false,
+                });
             }
         }
         let simplified = model3d::simplify_mesh(&tris, [0.0, 0.0, -5.0], [100.0, 100.0, 5.0], 2_000);

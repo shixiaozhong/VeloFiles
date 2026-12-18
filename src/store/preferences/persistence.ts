@@ -21,6 +21,11 @@ import type {
   DiskTreeWorkerPreset,
   PreviewMarkdownMode,
   PreviewTextLimitKb,
+  PreviewModel3dCamera,
+  PreviewModel3dBackground,
+  PreviewModel3dColor,
+  PreviewModel3dProjection,
+  PreviewModel3dDetail,
   UpdateRouteMode,
   UpdateProxyPreset,
   FavoriteFolder,
@@ -84,6 +89,14 @@ export interface SavedPrefs {
   previewTextMaxKb?: PreviewTextLimitKb;
   previewDetailsPane3d?: boolean;
   previewDetailsPaneText?: boolean;
+  previewModel3dCamera?: PreviewModel3dCamera;
+  previewModel3dBackground?: PreviewModel3dBackground;
+  previewModel3dColor?: PreviewModel3dColor;
+  previewModel3dProjection?: PreviewModel3dProjection;
+  previewModel3dDetail?: PreviewModel3dDetail;
+  previewModel3dGrid?: boolean;
+  previewModel3dWireframe?: boolean;
+  previewModel3dAutoRotate?: boolean;
   diskTreeEnabled?: boolean;
   diskTreeMetric?: DiskTreeMetric | "age";
   diskTreeSort?: DiskTreeSort;
@@ -162,6 +175,14 @@ export function persistPrefs() {
     previewTextMaxKb: state._previewTextMaxKb(),
     previewDetailsPane3d: state._previewDetailsPane3d(),
     previewDetailsPaneText: state._previewDetailsPaneText(),
+    previewModel3dCamera: state._previewModel3dCamera(),
+    previewModel3dBackground: state._previewModel3dBackground(),
+    previewModel3dColor: state._previewModel3dColor(),
+    previewModel3dProjection: state._previewModel3dProjection(),
+    previewModel3dDetail: state._previewModel3dDetail(),
+    previewModel3dGrid: state._previewModel3dGrid(),
+    previewModel3dWireframe: state._previewModel3dWireframe(),
+    previewModel3dAutoRotate: state._previewModel3dAutoRotate(),
     diskTreeEnabled: state._diskTreeEnabled(),
     diskTreeMetric: state._diskTreeMetric(),
     diskTreeSort: state._diskTreeSort(),

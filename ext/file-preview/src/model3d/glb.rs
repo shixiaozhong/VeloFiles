@@ -116,12 +116,13 @@ fn visit_node(
             *raw_vertices = raw_vertices.saturating_add(positions.len() as u32);
 
             let pbr = prim.material().pbr_metallic_roughness().base_color_factor();
-            // If material is pure white default, apply a clean studio tint per primitive
-            let color = if (pbr[0] - 1.0).abs() < 1e-3
+            // If material is pure white default with no assigned material, inherit the viewport default tint
+            let is_default_uncolored = (pbr[0] - 1.0).abs() < 1e-3
                 && (pbr[1] - 1.0).abs() < 1e-3
                 && (pbr[2] - 1.0).abs() < 1e-3
-                && prim.material().index().is_none()
-            {
+                && prim.material().index().is_none();
+            let has_explicit_color = !is_default_uncolored;
+            let color = if is_default_uncolored {
                 palette_color((*mesh_instances as usize).saturating_add(prim_idx))
             } else {
                 [pbr[0], pbr[1], pbr[2]]
@@ -142,6 +143,7 @@ fn visit_node(
                         b: transform_point(&world, b),
                         c: transform_point(&world, c),
                         color,
+                        has_explicit_color,
                     });
                 }
             } else {
@@ -151,6 +153,7 @@ fn visit_node(
                         b: transform_point(&world, tri[1]),
                         c: transform_point(&world, tri[2]),
                         color,
+                        has_explicit_color,
                     });
                 }
             }

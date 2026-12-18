@@ -23,6 +23,24 @@ export type DiskTreeSort = "metric" | "oldest" | "newest";
 export type DiskTreeWorkerPreset = "miser" | "balanced" | "aggressive" | "max";
 export type PreviewMarkdownMode = "rendered" | "source";
 export type PreviewTextLimitKb = 256 | 512 | 1024 | 2048;
+export type PreviewModel3dCamera = "iso" | "front" | "top" | "right";
+export type PreviewModel3dBackground = "theme" | "light" | "dark";
+export type PreviewModel3dColor = "blue" | "clay" | "amber" | "teal" | "silver";
+export type PreviewModel3dProjection = "perspective" | "orthographic";
+export type PreviewModel3dDetail = "fast" | "balanced" | "high" | "original";
+
+export function model3dMaxTrisForDetail(detail: PreviewModel3dDetail): number {
+  switch (detail) {
+    case "fast":
+      return 150_000;
+    case "high":
+      return 600_000;
+    case "original":
+      return 0;
+    default:
+      return 280_000;
+  }
+}
 export type UpdateRouteMode = "auto" | "github" | "proxy";
 export type UpdateProxyPreset = "gh-proxy.com" | "gh-proxy.org" | "ghfast.top" | "custom";
 export const BUILTIN_UPDATE_PROXIES = ["gh-proxy.com", "gh-proxy.org", "ghfast.top"] as const;

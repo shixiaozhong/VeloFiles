@@ -1,7 +1,28 @@
 // Native GPU (nsh-gpu / wgpu 30) interactive 3D model viewport for STL, OBJ, GLB, and glTF previews.
-import { colorScheme, gpuView, Image, linkedSignal, signal, View } from "nsh";
+import {
+  cleanup,
+  colorScheme,
+  effect,
+  gpuView,
+  Image,
+  linkedSignal,
+  reduceMotion,
+  signal,
+  View,
+} from "nsh";
 import type { Model3dPreview } from "file-preview";
 import { t } from "../i18n";
+import {
+  previewModel3dAutoRotate,
+  previewModel3dBackground,
+  previewModel3dCamera,
+  previewModel3dColor,
+  previewModel3dGrid,
+  previewModel3dProjection,
+  previewModel3dWireframe,
+  type PreviewModel3dCamera,
+  type PreviewModel3dColor,
+} from "../store";
 import { Badge, Button, getModel3dViewportTheme, Text } from "../ui";
 
 interface Model3dGpuProps {
@@ -15,6 +36,8 @@ interface Model3dGpuProps {
   wireframe: boolean;
   grid: boolean;
   dark: boolean;
+  ortho: boolean;
+  color: PreviewModel3dColor;
 }
 
 const Model3dGpuCanvas = gpuView<Model3dGpuProps>("file-preview/model3d", {
@@ -29,6 +52,8 @@ const Model3dGpuCanvas = gpuView<Model3dGpuProps>("file-preview/model3d", {
     "wireframe",
     "grid",
     "dark",
+    "ortho",
+    "color",
   ],
 });
 
@@ -41,7 +66,7 @@ interface CameraState {
   targetZ: number;
 }
 
-type CameraPreset = "iso" | "front" | "top" | "right";
+type CameraPreset = PreviewModel3dCamera;
 
 function cameraForPreset(radius: number, heightYup: number, preset: CameraPreset): CameraState {
   const safeRadius = Math.max(radius || 50, 0.01);
@@ -66,18 +91,54 @@ function fmtDim(v: number): string {
 }
 
 export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean }) {
-  const wireframe = signal(false);
-  const showGrid = signal(true);
+  const wireframe = linkedSignal(() => previewModel3dWireframe());
+  const showGrid = linkedSignal(() => previewModel3dGrid());
+  const autoRotate = linkedSignal(() => previewModel3dAutoRotate());
+  const ortho = linkedSignal(() => previewModel3dProjection() === "orthographic");
   const showThumb = signal(false);
+  const dragging = signal(false);
 
-  const isDark = () => colorScheme() === "dark";
+  const isDark = () => {
+    const bg = previewModel3dBackground();
+    if (bg === "light") return false;
+    if (bg === "dark") return true;
+    return colorScheme() === "dark";
+  };
   const viewportTheme = () => getModel3dViewportTheme(isDark());
   const safeRadius = () => Math.max(props.model.radius || 50, 0.01);
 
-  // Automatically re-frames to isometric view whenever the inspected 3D model changes.
+  // Automatically re-frames to the configured default camera angle whenever the model or preset changes.
   const camera = linkedSignal<CameraState>(() =>
-    cameraForPreset(props.model.radius, props.model.heightYup, "iso"),
+    cameraForPreset(props.model.radius, props.model.heightYup, previewModel3dCamera()),
   );
+
+  let rafId: number | undefined;
+  let lastRotateMs = 0;
+  const stopAutoRotateRaf = () => {
+    if (rafId !== undefined) {
+      cancelAnimationFrame(rafId);
+      rafId = undefined;
+    }
+  };
+  cleanup(stopAutoRotateRaf);
+
+  effect(() => {
+    const running = autoRotate() && !showThumb() && !dragging() && !reduceMotion();
+    stopAutoRotateRaf();
+    if (!running) return;
+    lastRotateMs = performance.now();
+    const step = (now: number) => {
+      rafId = undefined;
+      if (!autoRotate() || showThumb() || dragging() || reduceMotion()) return;
+      const dt = Math.min(0.1, Math.max(0, (now - lastRotateMs) / 1000));
+      lastRotateMs = now;
+      if (dt > 0) {
+        camera.update((c) => ({ ...c, yaw: c.yaw + dt * 0.45 }));
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+  });
 
   const setView = (preset: CameraPreset) => {
     camera.set(cameraForPreset(props.model.radius, props.model.heightYup, preset));
@@ -171,6 +232,13 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
 
           <View class="flex-row items-center gap-1">
             <Button
+              label={t("quickLook.ortho")}
+              variant="outline"
+              size="xs"
+              selected={ortho()}
+              onPress={() => ortho.update((v) => !v)}
+            />
+            <Button
               label={t("quickLook.wireframe")}
               variant="outline"
               size="xs"
@@ -183,6 +251,13 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
               size="xs"
               selected={showGrid()}
               onPress={() => showGrid.update((v) => !v)}
+            />
+            <Button
+              label={t("quickLook.autoRotate")}
+              variant="outline"
+              size="xs"
+              selected={autoRotate()}
+              onPress={() => autoRotate.update((v) => !v)}
             />
             <If when={props.model.thumbnailUrl.length > 0}>
               <Button
@@ -225,6 +300,8 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
             wireframe={wireframe()}
             grid={showGrid()}
             dark={isDark()}
+            ortho={ortho()}
+            color={previewModel3dColor()}
             onStartShouldSetResponder={() => true}
             onMoveShouldSetResponder={() => true}
             onResponderTerminationRequest={() => false}
@@ -233,6 +310,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
               lastPrimaryX = e.pageX;
               lastPrimaryY = e.pageY;
               movedDuringPrimaryPress = false;
+              dragging.set(true);
               return true;
             }}
             onResponderMove={(e) => {
@@ -256,15 +334,17 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
                 const now = Date.now();
                 if (now - lastTapAt < 350) {
                   lastTapAt = 0;
-                  setView("iso");
+                  setView(previewModel3dCamera());
                 } else {
                   lastTapAt = now;
                 }
               }
               primaryDragMode = null;
+              dragging.set(false);
             }}
             onResponderTerminate={() => {
               primaryDragMode = null;
+              dragging.set(false);
             }}
             onMouseMove={(e) => {
               if (e.pressedButton === "right" || e.pressedButton === "middle") {

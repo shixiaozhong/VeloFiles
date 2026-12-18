@@ -624,15 +624,39 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
   await app.waitFor("id:preview-general-group");
   await app.waitFor("id:preview-media-group");
   await app.waitFor("id:preview-code-group");
+  await app.waitFor("id:preview-3d-group");
 
-  // Toggle media defaults, code wrap, Markdown source mode, text limit, and disable Space Quick Look
+  // Toggle media defaults, code wrap, Markdown source mode, text limit, 3D model defaults, and disable Space Quick Look
   await app.press("label:Auto-play media");
   await app.press("label:Mute by default");
   await app.press("label:Loop playback");
   await app.press("label:Soft wrap lines");
   await app.press("label:Source");
   await app.press("label:1 MB");
+  await app.press("id:preview-3d-camera-front");
+  await app.press("id:preview-3d-proj-orthographic");
+  await app.press("id:preview-3d-bg-dark");
+  await app.press("id:preview-3d-color-clay");
+  await app.press("id:preview-3d-detail-high");
+  await app.press("label:Show build-plate grid");
+  await app.press("label:Wireframe mode by default");
+  await app.press("label:Auto-rotate model");
   await app.press("label:Spacebar Quick Look");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    if (!raw) return false;
+    const saved = JSON.parse(raw);
+    return (
+      saved.previewModel3dCamera === "front" &&
+      saved.previewModel3dProjection === "orthographic" &&
+      saved.previewModel3dBackground === "dark" &&
+      saved.previewModel3dColor === "clay" &&
+      saved.previewModel3dDetail === "high" &&
+      saved.previewModel3dGrid === false &&
+      saved.previewModel3dWireframe === true &&
+      saved.previewModel3dAutoRotate === true
+    );
+  });
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
 

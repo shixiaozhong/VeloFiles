@@ -22,12 +22,14 @@ import {
   getArchivePassword,
   isArchiveView,
   isBrowsableArchivePath,
+  model3dMaxTrisForDetail,
   openArchiveInExplorer,
   openEntry,
   openQuickLook,
   parseArchiveViewPath,
   previewDetailsPane3d,
   previewDetailsPaneText,
+  previewModel3dDetail,
   primarySelectedEntry,
   rawEntries,
   selectedEntries,
@@ -136,7 +138,7 @@ export function DetailsPane() {
     if (!previewDetailsPane3d()) return null;
     const entry = primarySelectedEntry();
     if (!entry || isArchiveView(entry.path) || !is3dModelEntry(entry)) return null;
-    return FilePreview.inspect(entry.path, 1024);
+    return FilePreview.inspect(entry.path, 1024, model3dMaxTrisForDetail(previewModel3dDetail()));
   });
 
   const previewImageSrc = (entry: FileEntry) => {

@@ -182,7 +182,11 @@ pub fn read_text(path: &str, max_bytes: u32) -> Result<TextPreview, String> {
 }
 
 /// Inspects `path` and returns the appropriate preview payload for Quick Look / preview panes.
-pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> {
+pub fn inspect(
+    path: &str,
+    max_bytes: u32,
+    model3d_max_tris: Option<u32>,
+) -> Result<FilePreviewResult, String> {
     let target = Path::new(path);
     let meta = fs::metadata(target).map_err(|e| format!("Cannot inspect \"{path}\": {e}"))?;
 
@@ -252,9 +256,9 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
-    // 1c. 3D models (.stl, .obj, .3mf, .glb, .gltf)
+    // 1c. 3D models (.stl, .obj, .glb, .gltf)
     if model3d::is_supported_3d_ext(&ext) {
-        if let Ok(model) = model3d::inspect_3d(target, &ext) {
+        if let Ok(model) = model3d::inspect_3d(target, &ext, model3d_max_tris) {
             let mut res = empty_result(PreviewMode::Model3d, total_bytes);
             res.file_url = model.thumbnail_url.clone();
             res.model3d = Some(model);

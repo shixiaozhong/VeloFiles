@@ -20,11 +20,12 @@ pub fn parse_obj(path: &Path) -> Result<ParsedModel, String> {
         let mesh = &model.mesh;
         raw_vertices = raw_vertices.saturating_add((mesh.positions.len() / 3) as u32);
 
-        let color = mesh
+        let explicit_color = mesh
             .material_id
             .and_then(|id| materials.get(id))
-            .and_then(|m| m.diffuse)
-            .unwrap_or_else(|| palette_color(obj_idx));
+            .and_then(|m| m.diffuse);
+        let has_explicit_color = explicit_color.is_some();
+        let color = explicit_color.unwrap_or_else(|| palette_color(obj_idx));
 
         for tri in mesh.indices.chunks_exact(3) {
             let i0 = tri[0] as usize * 3;
@@ -53,6 +54,7 @@ pub fn parse_obj(path: &Path) -> Result<ParsedModel, String> {
                     mesh.positions[i2 + 2],
                 ],
                 color,
+                has_explicit_color,
             });
         }
     }

@@ -110,6 +110,10 @@ pub struct RawTriangle {
     pub b: [f32; 3],
     pub c: [f32; 3],
     pub color: [f32; 3],
+    /// `true` when `color` comes from an explicit material (e.g. `.mtl` diffuse or glTF PBR
+    /// baseColorFactor); `false` for uncolored geometry that should inherit the viewport's
+    /// user-selected default model color.
+    pub has_explicit_color: bool,
 }
 
 /// Intermediate output from each format parser.
@@ -143,15 +147,20 @@ pub fn is_supported_3d_ext(ext: &str) -> bool {
     matches!(ext, "stl" | "obj" | "glb" | "gltf")
 }
 
-/// Parses a 3D model file and returns normalized geometry + metadata for WebGL2 preview.
-pub fn inspect_3d(path: &Path, ext: &str) -> Result<Model3dPreview, String> {
+/// Parses a 3D model file and returns normalized geometry + metadata for native 3D preview.
+///
+/// `max_tris` controls high-poly mesh simplification:
+/// - `None` uses the default balanced threshold (`SIMPLIFY_THRESHOLD` -> `TARGET_TRIANGLES`).
+/// - `Some(0)` disables simplification and preserves the original full-resolution mesh.
+/// - `Some(target)` simplifies models exceeding ~1.33x `target` down to `target` triangles.
+pub fn inspect_3d(path: &Path, ext: &str, max_tris: Option<u32>) -> Result<Model3dPreview, String> {
     let parsed = match ext {
         "stl" => stl::parse_stl(path)?,
         "obj" => obj::parse_obj(path)?,
         "glb" | "gltf" => glb::parse_gltf(path)?,
         _ => return Err(format!("Unsupported 3D format: .{ext}")),
     };
-    finalize_model(parsed)
+    finalize_model(parsed, max_tris)
 }
 
 fn quantize_i16(v: f32, inv_scale: f32) -> i16 {
@@ -163,7 +172,7 @@ fn to_u8_color(c: f32) -> u8 {
     (c.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn finalize_model(parsed: ParsedModel) -> Result<Model3dPreview, String> {
+fn finalize_model(parsed: ParsedModel, max_tris: Option<u32>) -> Result<Model3dPreview, String> {
     if parsed.triangles.is_empty() {
         return Err("3D model contains no geometry.".to_owned());
     }
@@ -220,11 +229,23 @@ fn finalize_model(parsed: ParsedModel) -> Result<Model3dPreview, String> {
     let quant_scale = (dx.max(dy).max(dz) * 0.5).max(1e-4);
     let inv_scale = 1.0 / quant_scale;
 
-    // 3. Apply watertight vertex-clustering simplification for ultra-high-poly meshes (> 400k tris)
-    let decimated = total_tris > SIMPLIFY_THRESHOLD;
+    // 3. Apply watertight vertex-clustering simplification according to detail budget
+    let (decimated, target_tris) = match max_tris {
+        Some(0) => (false, 0usize),
+        Some(t) => {
+            let target = (t as usize).max(100);
+            let threshold = if target == TARGET_TRIANGLES {
+                SIMPLIFY_THRESHOLD
+            } else {
+                target.saturating_add(target / 3)
+            };
+            (total_tris > threshold, target)
+        }
+        None => (total_tris > SIMPLIFY_THRESHOLD, TARGET_TRIANGLES),
+    };
     let simplified_holder;
     let render_tris: &[RawTriangle] = if decimated {
-        simplified_holder = simplify_mesh(&parsed.triangles, raw_min, raw_max, TARGET_TRIANGLES);
+        simplified_holder = simplify_mesh(&parsed.triangles, raw_min, raw_max, target_tris);
         &simplified_holder
     } else {
         &parsed.triangles
@@ -245,7 +266,7 @@ fn finalize_model(parsed: ParsedModel) -> Result<Model3dPreview, String> {
             to_u8_color(tri.color[0]),
             to_u8_color(tri.color[1]),
             to_u8_color(tri.color[2]),
-            255u8,
+            if tri.has_explicit_color { 255u8 } else { 0u8 },
         ];
 
         for v in [a, b, c] {
@@ -295,7 +316,10 @@ fn finalize_model(parsed: ParsedModel) -> Result<Model3dPreview, String> {
 
 #[cfg(test)]
 mod gpu_tests {
-    use super::gpu::{build_grid_vertices, look_at_rh, mul_mat4, perspective_rh_zo};
+    use super::gpu::{
+        build_grid_vertices, default_color_rgb, look_at_rh, mul_mat4, orthographic_rh_zo,
+        perspective_rh_zo,
+    };
     use super::{Model3dGpuRenderer, get_cached_mesh, store_cached_mesh};
     use nsh_core::JsonValue;
     use nsh_gpu::GpuRenderer;
@@ -312,6 +336,36 @@ mod gpu_tests {
         };
         assert!((project_z(-near) - 0.0).abs() < 1e-5);
         assert!((project_z(-far) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn orthographic_maps_near_to_zero_and_far_to_one() {
+        let near = -200.0_f32;
+        let far = 800.0_f32;
+        let p = orthographic_rh_zo(-50.0, 50.0, -50.0, 50.0, near, far);
+        let project_z = |z: f32| -> f32 {
+            let zc = p[10] * z + p[14];
+            let wc = p[11] * z + p[15];
+            zc / wc
+        };
+        assert!((project_z(-near) - 0.0).abs() < 1e-5);
+        assert!((project_z(-far) - 1.0).abs() < 1e-5);
+        let mid = project_z(-100.0);
+        assert!(mid > 0.0 && mid < 1.0, "expected 0 < mid < 1, got {mid}");
+    }
+
+    #[test]
+    fn default_color_presets_map_distinct_rgb() {
+        let blue = default_color_rgb("blue");
+        let clay = default_color_rgb("clay");
+        let amber = default_color_rgb("amber");
+        let teal = default_color_rgb("teal");
+        let silver = default_color_rgb("silver");
+        assert_eq!(default_color_rgb("unknown"), blue);
+        assert_ne!(blue, clay);
+        assert_ne!(clay, amber);
+        assert_ne!(amber, teal);
+        assert_ne!(teal, silver);
     }
 
     #[test]
@@ -347,5 +401,7 @@ mod gpu_tests {
         r.set_prop("wireframe", Some(&JsonValue::from(true)));
         r.set_prop("grid", Some(&JsonValue::from(false)));
         r.set_prop("dark", Some(&JsonValue::from(true)));
+        r.set_prop("ortho", Some(&JsonValue::from(true)));
+        r.set_prop("color", Some(&JsonValue::from("clay")));
     }
 }
