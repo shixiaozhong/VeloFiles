@@ -177,12 +177,22 @@ impl MoveManifest {
         // a source tree: new arrivals must survive even after the initial check.
         for entry in entries.into_iter().rev() {
             entry.verify()?;
-            if entry.before.link.is_some() {
-                crate::copy_link::remove(&entry.src)?;
-            } else if entry.before.file.is_some() {
-                fs::remove_file(entry.src)?;
-            } else {
-                fs::remove_dir(entry.src)?;
+            let remove_once = || {
+                if entry.before.link.is_some() {
+                    crate::copy_link::remove(&entry.src)
+                } else if entry.before.file.is_some() {
+                    fs::remove_file(&entry.src)
+                } else {
+                    fs::remove_dir(&entry.src)
+                }
+            };
+            match remove_once() {
+                Ok(()) => {}
+                Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
+                    crate::ops::clear_readonly_attribute(&entry.src);
+                    remove_once()?;
+                }
+                Err(e) => return Err(e),
             }
         }
         Ok(())

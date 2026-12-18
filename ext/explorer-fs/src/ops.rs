@@ -441,6 +441,66 @@ fn unique_temp_backup(dest_dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn clear_readonly_attribute(path: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_READONLY, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
+    };
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // GetFileAttributesW/SetFileAttributesW operate on the entry itself without following links.
+    let attrs = unsafe { GetFileAttributesW(PCWSTR(wide.as_ptr())) };
+    if attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY.0) != 0 {
+        let _ = unsafe { SetFileAttributesW(PCWSTR(wide.as_ptr()), windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(attrs & !FILE_ATTRIBUTE_READONLY.0)) };
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn clear_readonly_attribute(_path: &Path) {}
+
+fn remove_dir_all_safe(path: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
+            // Clear read-only attributes bottom-up without traversing links.
+            let mut stack = vec![path.to_path_buf()];
+            let mut dirs = Vec::new();
+            while let Some(dir) = stack.pop() {
+                clear_readonly_attribute(&dir);
+                dirs.push(dir.clone());
+                if let Ok(entries) = fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let child = entry.path();
+                        clear_readonly_attribute(&child);
+                        let Ok(meta) = fs::symlink_metadata(&child) else {
+                            continue;
+                        };
+                        #[cfg(windows)]
+                        let is_link = {
+                            use std::os::windows::fs::FileTypeExt;
+                            meta.file_type().is_symlink_dir()
+                                || meta.file_type().is_symlink_file()
+                                || (is_reparse_point(&meta)
+                                    && redirects_path(&child, &meta).unwrap_or(true))
+                        };
+                        #[cfg(not(windows))]
+                        let is_link = meta.file_type().is_symlink();
+                        if !is_link && meta.is_dir() {
+                            stack.push(child);
+                        }
+                    }
+                }
+            }
+            for dir in dirs.into_iter().rev() {
+                clear_readonly_attribute(&dir);
+            }
+            fs::remove_dir_all(path)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn remove_path_impl(path: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(windows)]
@@ -448,20 +508,57 @@ fn remove_path_impl(path: &Path) -> std::io::Result<()> {
         use std::os::windows::fs::FileTypeExt;
         // Directory links need RemoveDirectoryW even after their targets disappear.
         if meta.file_type().is_symlink_dir() || (meta.is_dir() && redirects_path(path, &meta)?) {
-            return fs::remove_dir(path);
+            return match fs::remove_dir(path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    clear_readonly_attribute(path);
+                    fs::remove_dir(path)
+                }
+                Err(e) => Err(e),
+            };
         }
     }
     if meta.is_dir() {
-        fs::remove_dir_all(path)
+        remove_dir_all_safe(path)
     } else {
-        fs::remove_file(path)
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                clear_readonly_attribute(path);
+                fs::remove_file(path)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
 pub(crate) fn same_existing_path(a: &Path, b: &Path) -> bool {
+    // Compare canonical parents + entry names so symlinks are not dereferenced
+    // onto their targets and dangling links still compare case-insensitively on Windows.
+    if let (Some(ap), Some(an), Some(bp), Some(bn)) =
+        (a.parent(), a.file_name(), b.parent(), b.file_name())
+        && let (Ok(cap), Ok(cbp)) = (ap.canonicalize(), bp.canonicalize())
+    {
+        if cap != cbp {
+            return false;
+        }
+        #[cfg(windows)]
+        return an.to_string_lossy().eq_ignore_ascii_case(&bn.to_string_lossy());
+        #[cfg(not(windows))]
+        return an == bn;
+    }
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(ca), Ok(cb)) => ca == cb,
-        _ => a == b,
+        _ => {
+            #[cfg(windows)]
+            {
+                a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+            }
+            #[cfg(not(windows))]
+            {
+                a == b
+            }
+        }
     }
 }
 

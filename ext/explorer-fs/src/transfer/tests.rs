@@ -337,3 +337,70 @@ fn windows_file_and_directory_symlinks_keep_their_type_and_relative_target() {
     assert_eq!(fs::read_link(folder).unwrap(), Path::new("missing"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn move_cleanup_and_overwrite_backup_remove_readonly_files() {
+    let root = make_temp_dir("readonly_cleanup");
+    let source = root.join("source");
+    let dest = root.join("dest");
+    let existing = root.join("existing");
+    fs::create_dir_all(source.join("nested")).unwrap();
+    let ro_src = source.join("nested/packed.idx");
+    fs::write(&ro_src, b"readonly-source").unwrap();
+    let mut perms = fs::metadata(&ro_src).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&ro_src, perms).unwrap();
+
+    // Cross-volume move manifest removes read-only source files cleanly after verification.
+    let manifest = crate::copy_snapshot::MoveManifest::new();
+    let job = new_transfer_job(0, &[]);
+    let mut buf = vec![0; CHUNK_SIZE];
+    copy_recursive_chunked(
+        &source,
+        &dest,
+        &mut buf,
+        &job,
+        0,
+        None,
+        true,
+        &CopyLog::Move(&manifest),
+    )
+    .unwrap();
+    manifest.remove_sources(&source, &dest).unwrap();
+    assert!(!source.exists());
+    assert_eq!(fs::read(dest.join("nested/packed.idx")).unwrap(), b"readonly-source");
+
+    // Overwriting an existing folder containing a read-only file removes its temp backup cleanly.
+    fs::create_dir(&existing).unwrap();
+    let ro_old = existing.join("old.idx");
+    fs::write(&ro_old, b"old-readonly").unwrap();
+    let mut old_perms = fs::metadata(&ro_old).unwrap().permissions();
+    old_perms.set_readonly(true);
+    fs::set_permissions(&ro_old, old_perms).unwrap();
+    let (cleanup, _) = crate::ops::transfer_target(&dest, &existing, TransferKind::Copy, true, |log| {
+        copy_recursive_chunked(&dest, &existing, &mut buf, &job, 0, None, true, log)
+    })
+    .unwrap();
+    assert!(cleanup.is_none(), "unexpected backup cleanup warning: {cleanup:?}");
+    assert_eq!(fs::read(existing.join("nested/packed.idx")).unwrap(), b"readonly-source");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn same_existing_path_handles_symlinks_and_dangling_case_insensitively() {
+    let root = make_temp_dir("same_existing_path");
+    let target = root.join("TargetDir");
+    let link = root.join("LinkDir");
+    fs::create_dir(&target).unwrap();
+    crate::tests::directory_link(&target, &link);
+    // A junction and its target are distinct directory entries.
+    assert!(!crate::ops::same_existing_path(&link, &target));
+    // Removing the target turns the junction dangling; case variants still match itself.
+    fs::remove_dir(&target).unwrap();
+    let upper_link = root.join("LINKDIR");
+    assert!(crate::ops::same_existing_path(&link, &upper_link));
+    fs::remove_dir(&link).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
