@@ -15,9 +15,19 @@ permissions:
   contents: write
 
 jobs:
-  release-windows:
-    name: Build & Publish Windows Release
-    runs-on: windows-latest
+  build-windows:
+    name: Build Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            updater_arch: x86_64
+            runner: windows-latest
+          - arch: arm64
+            updater_arch: aarch64
+            runner: windows-11-arm
     defaults:
       run:
         shell: pwsh
@@ -42,11 +52,9 @@ jobs:
           if ($tagName -ne $expectedTag) {
             throw "Tag '$tagName' does not match nsh.json version '$appVersion' (expected '$expectedTag')."
           }
-          $isPrerelease = if ($tagName.Contains("-")) { "true" } else { "false" }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tagName"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$appVersion"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=$isPrerelease"
-          Write-Host "Verified release tag $tagName (version $appVersion, prerelease=$isPrerelease)"
+          Write-Host "Verified release tag $tagName (version $appVersion, arch=${{ matrix.arch }})"
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -54,6 +62,7 @@ jobs:
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ matrix.arch }}
           workspaces: |
             ext/disk-tree
             ext/explorer-fs
@@ -71,11 +80,18 @@ jobs:
         run: |
           $isccPaths = @(
             "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-            "C:\Program Files\Inno Setup 6\ISCC.exe"
+            "C:\Program Files\Inno Setup 6\ISCC.exe",
+            (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
           )
           $found = $isccPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
           if (-not $found) {
-            choco install innosetup -y --no-progress
+            if (Get-Command "choco" -ErrorAction SilentlyContinue) {
+              choco install innosetup -y --no-progress
+            } elseif (Get-Command "winget" -ErrorAction SilentlyContinue) {
+              winget install --id JRSoftware.InnoSetup --silent --accept-package-agreements --accept-source-agreements
+            } else {
+              throw "Neither choco nor winget is available to install Inno Setup 6."
+            }
           } else {
             Write-Host "Using Inno Setup at $found"
           }
@@ -85,13 +101,71 @@ jobs:
           nsh --version
           nsh check
 
+      - name: Package Windows installer & portable ZIP (${{ matrix.arch }})
+        run: |
+          & scripts/package-windows.ps1 `
+            -ReleaseTag "${{ steps.version.outputs.tag }}" `
+            -Arch "${{ matrix.arch }}" `
+            -SkipUpdateManifest `
+            -SkipChecksums
+
+      - name: Upload Windows (${{ matrix.arch }}) release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: .nsh/out/release/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Generate Manifest & Publish GitHub Release
+    needs: build-windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version & tag
+        id: version
+        run: |
+          $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
+          $appVersion = [string]$manifest.version
+          $tagName = if ("${{ github.ref_type }}" -eq "tag") {
+            "${{ github.ref_name }}"
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.tag }}")) {
+            "${{ inputs.tag }}"
+          } else {
+            "v$appVersion"
+          }
+          $expectedTag = "v$appVersion"
+          if ($tagName -ne $expectedTag) {
+            throw "Tag '$tagName' does not match nsh.json version '$appVersion' (expected '$expectedTag')."
+          }
+          $isPrerelease = if ($tagName.Contains("-")) { "true" } else { "false" }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tagName"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$appVersion"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=$isPrerelease"
+
+      - name: Setup NSH CLI
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: 0.10.1
+
+      - name: Download x64 & ARM64 build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-windows-*
+          path: .nsh/out/release
+          merge-multiple: true
+
       - name: Fetch previous release archives for delta patches
         id: prev_releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Keep downloads outside `.nsh\out` so `nsh package -o .nsh\out` starts from the same
-          # clean output directory as the last successful release (v0.3.0).
           $prevDir = Join-Path $env:RUNNER_TEMP "prev-releases"
           New-Item -ItemType Directory -Path $prevDir -Force | Out-Null
           $downloaded = New-Object System.Collections.Generic.List[string]
@@ -100,17 +174,22 @@ jobs:
             $raw = gh api "repos/${{ github.repository }}/releases?per_page=8"
             if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($raw)) {
               $releases = $raw | ConvertFrom-Json
-              foreach ($rel in $releases) {
-                if ($rel.draft -or $rel.tag_name -eq $currentTag) { continue }
-                $asset = $rel.assets | Where-Object { $_.name -match '^VeloFiles-.+-windows-x86_64\.zip$' } | Select-Object -First 1
-                if ($null -eq $asset) { continue }
-                $destFile = Join-Path $prevDir $asset.name
-                Write-Host "Downloading previous release archive for delta patch: $($rel.tag_name) / $($asset.name)"
-                gh release download $rel.tag_name --repo "${{ github.repository }}" --pattern $asset.name --dir $prevDir --clobber
-                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $destFile -PathType Leaf)) {
-                  $downloaded.Add($destFile)
+              foreach ($updaterArch in @("x86_64", "aarch64")) {
+                $archCount = 0
+                $pattern = "^VeloFiles-.+-windows-${updaterArch}\.zip$"
+                foreach ($rel in $releases) {
+                  if ($rel.draft -or $rel.tag_name -eq $currentTag) { continue }
+                  $asset = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+                  if ($null -eq $asset) { continue }
+                  $destFile = Join-Path $prevDir $asset.name
+                  Write-Host "Downloading previous $updaterArch release archive for delta patch: $($rel.tag_name) / $($asset.name)"
+                  gh release download $rel.tag_name --repo "${{ github.repository }}" --pattern $asset.name --dir $prevDir --clobber
+                  if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $destFile -PathType Leaf)) {
+                    $downloaded.Add($destFile)
+                    $archCount += 1
+                  }
+                  if ($archCount -ge 2) { break }
                 }
-                if ($downloaded.Count -ge 2) { break }
               }
             }
           } catch {
@@ -120,7 +199,7 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "archives=$joined"
           Write-Host "Prepared $($downloaded.Count) previous archive(s) for delta patch generation."
 
-      - name: Package Windows installer, portable ZIP & update manifest
+      - name: Generate unified signed update manifest & SHA256SUMS
         env:
           NSH_UPDATE_SECRET_KEY: ${{ secrets.NSH_UPDATE_SECRET_KEY }}
         run: |
@@ -136,7 +215,8 @@ jobs:
             } elseif ($needsKey) {
               throw "nsh.json configures updater.publicKey, but repository secret NSH_UPDATE_SECRET_KEY is not set. Add the contents of update.secret to GitHub Actions Secrets before publishing a release."
             }
-            & scripts/package-windows.ps1 `
+            & scripts/finalize-release.ps1 `
+              -ReleaseDir ".nsh\out\release" `
               -ReleaseTag "${{ steps.version.outputs.tag }}" `
               -UpdateKeyPath $tempKeyFile `
               -PreviousArchives $prevRaw
@@ -155,10 +235,18 @@ jobs:
           generate_release_notes: true
           files: .nsh/out/release/*
           body: |
-            ## Downloads (Windows x64)
+            ## Downloads
+
+            ### Windows x64 (Intel / AMD)
             - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-x64-setup.exe`
             - **Portable / Auto-Update Archive**: `VeloFiles-${{ steps.version.outputs.version }}-windows-x86_64.zip` (includes `VeloFilesIndexService.exe`)
-            - **Updater Manifest & Delta Patches**: `latest.json` + `*.patch` (used automatically when upgrading from recent releases)
+
+            ### Windows ARM64 (Snapdragon / Copilot+ PC)
+            - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-arm64-setup.exe`
+            - **Portable / Auto-Update Archive**: `VeloFiles-${{ steps.version.outputs.version }}-windows-aarch64.zip` (includes `VeloFilesIndexService.exe`)
+
+            ### Auto-Update & Verification
+            - **Updater Manifest & Delta Patches**: `latest.json` + `latest.json.sig` + `*.patch` (covers both `windows-x86_64` and `windows-aarch64`)
             - **Checksums**: `SHA256SUMS.txt`
 
             See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) ([中文更新日志](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.zh-CN.md)) for detailed highlights.

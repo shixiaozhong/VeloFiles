@@ -29,7 +29,7 @@ const I18N = {
     "nav.releases": "Releases",
     "theme.toDark": "Switch to dark theme",
     "theme.toLight": "Switch to light theme",
-    "hero.badge": "Windows 10 / 11 (x64) · Native Rust + NSH · MIT",
+    "hero.badge": "Windows 10 / 11 (x64 & ARM64) · Native Rust + NSH · MIT",
     "hero.what": "A fast, lightweight native Windows file explorer.",
     "hero.sub":
       'Built with <a href="https://nsh.dev" target="_blank" rel="noopener">Native Shell (NSH)</a> and <a href="https://www.rust-lang.org" target="_blank" rel="noopener">Rust</a> — dual pane, Git overlays, native wgpu 3D Quick Look, DiskTree, and zero-UAC full-disk search.',
@@ -37,7 +37,7 @@ const I18N = {
     "install.tabPortable": "Portable (.zip)",
     "install.tabSource": "Build from Source",
     "install.installerHint":
-      "Standard Windows 10 / 11 (x64) setup with Start Menu shortcut & clean uninstaller.",
+      "Standard Windows 10 / 11 (x64 & ARM64) setup with Start Menu shortcut & clean uninstaller.",
     "install.downloadExe": "Download Installer",
     "install.verifyNote": "Click copy to get the PowerShell SHA-256 checksum command.",
     "install.allAssets": "All release assets & SHA256SUMS",
@@ -48,7 +48,7 @@ const I18N = {
       "Zero registry clutter. Optional index service is never installed automatically.",
     "install.changelog": "Changelog",
     "install.sourceNote":
-      "Requires Windows 10/11 (x64), Rust MSVC toolchain, and NSH CLI 0.10.1+.",
+      "Requires Windows 10/11 (x64 or ARM64), Rust MSVC toolchain, and NSH CLI 0.10.1+.",
     "install.devGuide": "Build guide",
     "shots.workspace": "Workspace & Dual Pane",
     "shots.preview": "Quick Look & 3D",
@@ -167,7 +167,7 @@ const I18N = {
     "nav.releases": "发行版",
     "theme.toDark": "切换到深色模式",
     "theme.toLight": "切换到浅色模式",
-    "hero.badge": "Windows 10 / 11 (x64) · Rust + NSH 原生构建 · MIT 开源",
+    "hero.badge": "Windows 10 / 11 (x64 / ARM64) · Rust + NSH 原生构建 · MIT 开源",
     "hero.what": "基于 Native Shell (NSH) 与 Rust 构建的轻量级原生 Windows 文件管理器。",
     "hero.sub":
       '采用 <a href="https://nsh.dev" target="_blank" rel="noopener">Native Shell (NSH)</a> 与 <a href="https://www.rust-lang.org" target="_blank" rel="noopener">Rust</a> 原生编译 — 集双栏与文件暂存架、Git 状态角标、原生 wgpu 3D 预览、DiskTree 与零 UAC 全盘秒搜于一身。',
@@ -175,7 +175,7 @@ const I18N = {
     "install.tabPortable": "便携版 (.zip)",
     "install.tabSource": "源码构建",
     "install.installerHint":
-      "标准 Windows 10 / 11 (x64) 安装程序，自动创建开始菜单快捷方式与干净卸载程序。",
+      "标准 Windows 10 / 11（x64 与 ARM64）安装程序，自动创建开始菜单快捷方式与干净卸载程序。",
     "install.downloadExe": "下载安装包",
     "install.verifyNote": "点击右上角复制按钮即可获取 PowerShell SHA-256 校验命令。",
     "install.allAssets": "查看全部安装包与 SHA256SUMS",
@@ -183,7 +183,7 @@ const I18N = {
     "install.downloadZip": "下载便携版 ZIP",
     "install.portableNote": "不写入多余注册表；可选全盘索引服务默认不会自动安装。",
     "install.changelog": "更新日志",
-    "install.sourceNote": "需要 Windows 10/11 (x64)、Rust MSVC 工具链以及 NSH CLI 0.10.1+。",
+    "install.sourceNote": "需要 Windows 10/11（x64 或 ARM64）、Rust MSVC 工具链以及 NSH CLI 0.10.1+。",
     "install.devGuide": "开发与构建文档",
     "shots.workspace": "工作区与双栏",
     "shots.preview": "3D & 空格预览",
@@ -658,11 +658,28 @@ const releaseState = {
   portableUrl: `https://github.com/${REPO}/releases/latest`,
 };
 
+async function detectArm64Visitor() {
+  try {
+    if (navigator.userAgentData?.getHighEntropyValues) {
+      const info = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+      if (typeof info?.architecture === "string" && info.architecture.toLowerCase() === "arm") {
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to x64
+  }
+  return false;
+}
+
 async function hydrateLatestRelease() {
   try {
-    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-      headers: { Accept: "application/vnd.github+json" },
-    });
+    const [res, isArm64] = await Promise.all([
+      fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+        headers: { Accept: "application/vnd.github+json" },
+      }),
+      detectArm64Visitor(),
+    ]);
     if (!res.ok) return;
     const data = await res.json();
     if (!data?.tag_name) return;
@@ -672,8 +689,17 @@ async function hydrateLatestRelease() {
     if (versionBadge) versionBadge.textContent = data.tag_name;
 
     const assets = Array.isArray(data.assets) ? data.assets : [];
-    const exeAsset = assets.find((a) => /setup\.exe$/i.test(a.name));
-    const zipAsset = assets.find((a) => /windows-x86_64\.zip$/i.test(a.name));
+    const exeAsset =
+      (isArm64
+        ? assets.find((a) => /windows-arm64-setup\.exe$/i.test(a.name))
+        : assets.find((a) => /windows-x64-setup\.exe$/i.test(a.name))) ||
+      assets.find((a) => /windows-x64-setup\.exe$/i.test(a.name)) ||
+      assets.find((a) => /setup\.exe$/i.test(a.name));
+    const zipAsset =
+      (isArm64
+        ? assets.find((a) => /windows-aarch64\.zip$/i.test(a.name))
+        : assets.find((a) => /windows-x86_64\.zip$/i.test(a.name))) ||
+      assets.find((a) => /windows-x86_64\.zip$/i.test(a.name));
 
     if (exeAsset) {
       releaseState.installerName = exeAsset.name;

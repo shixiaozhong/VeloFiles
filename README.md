@@ -13,7 +13,7 @@ English · [简体中文](README.zh-CN.md)
 [![CI](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml/badge.svg)](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/shixiaozhong/VeloFiles?display_name=tag)](https://github.com/shixiaozhong/VeloFiles/releases)
 [![Downloads](https://img.shields.io/github/downloads/shixiaozhong/VeloFiles/total?color=8B5CF6)](https://github.com/shixiaozhong/VeloFiles/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#download--installation)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-0078D6)](#download--installation)
 [![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#development)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
@@ -64,12 +64,13 @@ English · [简体中文](README.zh-CN.md)
 
 ## Download & Installation
 
-Download the latest release for **Windows 10 / 11 (x64)** from [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases):
+Download the latest release for **Windows 10 / 11 (x64 & ARM64)** from [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases):
 
 | Package | File Pattern | Best For |
 | :--- | :--- | :--- |
-| **Windows Installer** | `VeloFiles-v*-windows-x64-setup.exe` | Standard installation with Start Menu shortcut & uninstaller |
-| **Portable / Auto-Update ZIP** | `VeloFiles-*-windows-x86_64.zip` | Unzip and run anywhere (also powers built-in whole-app updates via `latest.json`) |
+| **Windows x64 Installer** | `VeloFiles-v*-windows-x64-setup.exe` | Standard installation on Intel / AMD PCs |
+| **Windows ARM64 Installer** | `VeloFiles-v*-windows-arm64-setup.exe` | Native installation on Snapdragon / Copilot+ ARM64 PCs |
+| **Portable / Auto-Update ZIP** | `VeloFiles-*-windows-x86_64.zip` / `VeloFiles-*-windows-aarch64.zip` | Unzip and run anywhere (also powers built-in whole-app updates via `latest.json`) |
 | **Checksums** | `SHA256SUMS.txt` | Verifying download integrity |
 
 Verify file integrity in PowerShell:
@@ -112,7 +113,7 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 ## Development
 
 ### Prerequisites
-- **Windows 10 / 11 (x64)**
+- **Windows 10 / 11 (x64 or ARM64)**
 - **Rust toolchain** (`rustup` / `cargo`, MSVC target)
 - **NSH CLI** (`nsh 0.10.1+`):
   ```powershell

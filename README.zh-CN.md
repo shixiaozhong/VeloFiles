@@ -13,7 +13,7 @@
 [![CI](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml/badge.svg)](https://github.com/shixiaozhong/VeloFiles/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/shixiaozhong/VeloFiles?display_name=tag)](https://github.com/shixiaozhong/VeloFiles/releases)
 [![Downloads](https://img.shields.io/github/downloads/shixiaozhong/VeloFiles/total?color=8B5CF6)](https://github.com/shixiaozhong/VeloFiles/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#下载与安装)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-0078D6)](#下载与安装)
 [![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#开发与构建)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
@@ -64,12 +64,13 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases) 下载最新 **Windows 10 / 11 (x64)** 版本：
+前往 [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases) 下载最新 **Windows 10 / 11（x64 与 ARM64）** 版本：
 
 | 安装包类型 | 文件命名格式 | 适用场景 |
 | :--- | :--- | :--- |
-| **Windows 安装包** | `VeloFiles-v*-windows-x64-setup.exe` | 标准安装，自动创建开始菜单快捷方式与卸载程序 |
-| **绿色便携 / 自动更新 ZIP** | `VeloFiles-*-windows-x86_64.zip` | 解压即用，同时供内置整包自动更新（`latest.json`）拉取 |
+| **Windows x64 安装包** | `VeloFiles-v*-windows-x64-setup.exe` | 适用于 Intel / AMD 设备的标准安装（自动创建快捷方式与卸载程序） |
+| **Windows ARM64 安装包** | `VeloFiles-v*-windows-arm64-setup.exe` | 适用于骁龙 / Copilot+ PC 等 Windows ARM64 设备的原生安装 |
+| **绿色便携 / 自动更新 ZIP** | `VeloFiles-*-windows-x86_64.zip` / `VeloFiles-*-windows-aarch64.zip` | 解压即用，同时供内置整包自动更新（`latest.json`）拉取 |
 | **校验和文件** | `SHA256SUMS.txt` | 用于校验下载文件完整性 |
 
 在 PowerShell 中校验 SHA-256：
@@ -112,7 +113,7 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 ## 开发与构建
 
 ### 环境要求
-- **Windows 10 / 11 (x64)**
+- **Windows 10 / 11（x64 或 ARM64）**
 - **Rust 工具链**（`rustup` / `cargo`，MSVC 目标）
 - **NSH CLI**（`nsh 0.10.1+`）：
   ```powershell

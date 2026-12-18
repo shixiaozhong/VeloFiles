@@ -11,9 +11,11 @@ and generates the NSH whole-app update manifest (`latest.json`) for GitHub Relea
 [CmdletBinding(PositionalBinding = $false)]
 param(
   [string]$OutDir = ".nsh\out",
+  [string]$Arch = "",
   [switch]$SkipServiceBuild,
   [switch]$SkipInstaller,
   [switch]$SkipUpdateManifest,
+  [switch]$SkipChecksums,
   [string]$IsccPath = "",
   [string]$ReleaseTag = "",
   [string]$UpdateKeyPath = "",
@@ -21,6 +23,28 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Resolve-TargetArch([string]$ExplicitArch) {
+  $raw = if (-not [string]::IsNullOrWhiteSpace($ExplicitArch)) {
+    $ExplicitArch.Trim()
+  } elseif (-not [string]::IsNullOrWhiteSpace($env:PROCESSOR_ARCHITEW6432)) {
+    $env:PROCESSOR_ARCHITEW6432
+  } else {
+    $env:PROCESSOR_ARCHITECTURE
+  }
+  switch ($raw.ToLowerInvariant()) {
+    "amd64"   { return @{ Installer = "x64"; Updater = "x86_64" } }
+    "x64"     { return @{ Installer = "x64"; Updater = "x86_64" } }
+    "x86_64"  { return @{ Installer = "x64"; Updater = "x86_64" } }
+    "arm64"   { return @{ Installer = "arm64"; Updater = "aarch64" } }
+    "aarch64" { return @{ Installer = "arm64"; Updater = "aarch64" } }
+    default   { throw "Unsupported Windows architecture '$raw'. Expected x64/x86_64 or arm64/aarch64." }
+  }
+}
+
+$archInfo = Resolve-TargetArch $Arch
+$installerArch = $archInfo.Installer
+$updaterArch = $archInfo.Updater
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $resolvedOutDir = if ([System.IO.Path]::IsPathRooted($OutDir)) {
@@ -483,133 +507,19 @@ try {
   New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
   $releaseAssets = New-Object System.Collections.Generic.List[string]
-  # Canonical `<name>-<version>-<os>-<arch>.zip` name required by `nsh update-manifest`.
-  $versionedZip = Join-Path $releaseDir "VeloFiles-${appVersion}-windows-x86_64.zip"
+  # Canonical `<name>-<version>-<os>-<arch>.zip` name required by `nsh update-manifest`
+  # (`windows-x86_64` on x64, `windows-aarch64` on ARM64).
+  $versionedZip = Join-Path $releaseDir "VeloFiles-${appVersion}-windows-${updaterArch}.zip"
   Copy-Item -LiteralPath $zipPath -Destination $versionedZip -Force
   $releaseAssets.Add($versionedZip)
 
   if (Test-Path -LiteralPath $setupPath -PathType Leaf) {
-    $versionedSetup = Join-Path $releaseDir "VeloFiles-v${appVersion}-windows-x64-setup.exe"
+    $versionedSetup = Join-Path $releaseDir "VeloFiles-v${appVersion}-windows-${installerArch}-setup.exe"
     Copy-Item -LiteralPath $setupPath -Destination $versionedSetup -Force
     $releaseAssets.Add($versionedSetup)
   }
 
-  if (-not $SkipUpdateManifest -and $null -ne $manifest.updater) {
-    $escapedVer = [regex]::Escape($appVersion)
-    $sectionPattern = "(?ms)^##\s+\[${escapedVer}\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
-
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    $notesPath = $null
-    $changelogPath = Join-Path $repoRoot "CHANGELOG.md"
-    if (Test-Path -LiteralPath $changelogPath -PathType Leaf) {
-      $changelogText = Get-Content -LiteralPath $changelogPath -Raw -Encoding utf8
-      $sectionMatch = [regex]::Match($changelogText, $sectionPattern)
-      if ($sectionMatch.Success -and -not [string]::IsNullOrWhiteSpace($sectionMatch.Groups[1].Value)) {
-        $notesPath = Join-Path $resolvedOutDir "release-notes.md"
-        [System.IO.File]::WriteAllText($notesPath, $sectionMatch.Groups[1].Value.Trim(), $utf8NoBom)
-      }
-    }
-
-    $zhNotesPath = $null
-    $zhChangelogPath = Join-Path $repoRoot "CHANGELOG.zh-CN.md"
-    if (Test-Path -LiteralPath $zhChangelogPath -PathType Leaf) {
-      $zhChangelogText = Get-Content -LiteralPath $zhChangelogPath -Raw -Encoding utf8
-      $zhSectionMatch = [regex]::Match($zhChangelogText, $sectionPattern)
-      if ($zhSectionMatch.Success -and -not [string]::IsNullOrWhiteSpace($zhSectionMatch.Groups[1].Value)) {
-        $zhNotesPath = Join-Path $resolvedOutDir "release-notes.zh.md"
-        [System.IO.File]::WriteAllText($zhNotesPath, $zhSectionMatch.Groups[1].Value.Trim(), $utf8NoBom)
-      }
-    }
-
-    $effectiveKeyPath = if (-not [string]::IsNullOrWhiteSpace($UpdateKeyPath)) {
-      $UpdateKeyPath
-    } elseif (-not [string]::IsNullOrWhiteSpace($env:NSH_UPDATE_KEY_PATH)) {
-      $env:NSH_UPDATE_KEY_PATH
-    } else {
-      ""
-    }
-
-    $requiresSignature = $null -ne $manifest.updater.publicKey -and -not [string]::IsNullOrWhiteSpace([string]$manifest.updater.publicKey)
-    if ($requiresSignature -and [string]::IsNullOrWhiteSpace($effectiveKeyPath)) {
-      Write-Warning "nsh.json declares updater.publicKey, but neither -UpdateKeyPath nor NSH_UPDATE_KEY_PATH was set; latest.json will be unsigned and rejected by packaged apps."
-    }
-
-    # Omit --base-url when updater.source is "runtime" so latest.json stores relative asset/patch/notes
-    # URLs that resolve through whichever mirror or GitHub acceleration proxy served latest.json.
-    $usesRuntimeFeed = [string]$manifest.updater.source -eq "runtime"
-    $baseUrl = if (
-      -not $usesRuntimeFeed -and
-      $null -ne $manifest.updater.github -and
-      -not [string]::IsNullOrWhiteSpace([string]$manifest.updater.github)
-    ) {
-      "https://github.com/$($manifest.updater.github)/releases/download/$effectiveTag"
-    } else {
-      ""
-    }
-
-    Write-Host "[6/6] Generating NSH update manifest (latest.json)..."
-    $umArgs = New-Object System.Collections.Generic.List[string]
-    $umArgs.Add("update-manifest")
-    $umArgs.Add($versionedZip)
-    if (-not [string]::IsNullOrWhiteSpace($baseUrl)) {
-      $umArgs.Add("--base-url")
-      $umArgs.Add($baseUrl)
-    }
-    if ($null -ne $notesPath) {
-      $umArgs.Add("--notes")
-      $umArgs.Add($notesPath)
-      if ($null -ne $zhNotesPath) {
-        $umArgs.Add("--notes")
-        $umArgs.Add("zh=$zhNotesPath")
-      }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($effectiveKeyPath)) {
-      $umArgs.Add("--key")
-      $umArgs.Add($effectiveKeyPath)
-    }
-    foreach ($rawEntry in $PreviousArchives) {
-      if ([string]::IsNullOrWhiteSpace($rawEntry)) { continue }
-      foreach ($prevArchive in $rawEntry.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries)) {
-        $trimmedPrev = $prevArchive.Trim()
-        if (-not [string]::IsNullOrWhiteSpace($trimmedPrev) -and (Test-Path -LiteralPath $trimmedPrev -PathType Leaf)) {
-          $resolvedPrev = (Resolve-Path -LiteralPath $trimmedPrev).Path
-          Write-Host "  + delta base archive: $(Split-Path -Leaf $resolvedPrev)"
-          $umArgs.Add("--previous")
-          $umArgs.Add($resolvedPrev)
-        }
-      }
-    }
-    $umArgs.Add("-o")
-    $umArgs.Add($releaseDir)
-
-    & nsh @umArgs
-    if ($LASTEXITCODE -ne 0) {
-      throw "nsh update-manifest failed (exit code $LASTEXITCODE)."
-    }
-
-    foreach ($manifestFile in @("latest.json", "latest.json.sig")) {
-      $mfPath = Join-Path $releaseDir $manifestFile
-      if (Test-Path -LiteralPath $mfPath -PathType Leaf) {
-        $releaseAssets.Add($mfPath)
-      }
-    }
-    foreach ($patchFile in (Get-ChildItem -LiteralPath $releaseDir -Filter "*.patch" -File -ErrorAction SilentlyContinue)) {
-      $releaseAssets.Add($patchFile.FullName)
-    }
-    foreach ($localizedNotesFile in (Get-ChildItem -LiteralPath $releaseDir -Filter "notes.*.md" -File -ErrorAction SilentlyContinue)) {
-      $releaseAssets.Add($localizedNotesFile.FullName)
-    }
-  }
-
-  $checksumLines = foreach ($asset in $releaseAssets) {
-    $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  $(Split-Path -Leaf $asset)"
-  }
-  $checksumFile = Join-Path $releaseDir "SHA256SUMS.txt"
-  Set-Content -LiteralPath $checksumFile -Value $checksumLines -Encoding ascii
-  $releaseAssets.Add($checksumFile)
-
-  Write-Host "Packaged artifacts in ${resolvedOutDir}:"
+  Write-Host "Packaged artifacts ($installerArch / $updaterArch) in ${resolvedOutDir}:"
   foreach ($artifact in @(
     (Join-Path $stageDir "VeloFiles.exe"),
     $bundledService,
@@ -622,12 +532,18 @@ try {
       Write-Host ("  - {0} ({1} MB / {2} B)" -f $info.Name, $mb, $info.Length)
     }
   }
-  Write-Host ""
-  Write-Host "Versioned release assets in ${releaseDir}:"
-  foreach ($asset in $releaseAssets) {
-    $info = Get-Item -LiteralPath $asset
-    $mb = [math]::Round($info.Length / 1MB, 2)
-    Write-Host ("  - {0} ({1} MB / {2} B)" -f $info.Name, $mb, $info.Length)
+
+  $finalizeArgs = @{
+    ReleaseDir         = $releaseDir
+    ReleaseTag         = $effectiveTag
+    UpdateKeyPath      = $UpdateKeyPath
+    PreviousArchives   = $PreviousArchives
+    SkipUpdateManifest = [bool]$SkipUpdateManifest
+    SkipChecksums      = [bool]$SkipChecksums
+  }
+  & (Join-Path $PSScriptRoot "finalize-release.ps1") @finalizeArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw "finalize-release.ps1 failed (exit code $LASTEXITCODE)."
   }
 } finally {
   Pop-Location
