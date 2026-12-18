@@ -1400,6 +1400,7 @@
     "setWallpaperOk": "已将“%{name}”设为桌面背景",
     "copiedPath": "已复制路径“%{path}”",
     "copiedPathsMany": "已复制 %{count} 条路径到剪贴板",
+    "copyUndoChanged": "无法确认副本未被修改或替换，已停止撤销。请检查“%{path}”。",
     "undoFailed": "无法撤销%{action}：已完成 %{done}/%{total}。%{error}",
     "redoFailed": "无法重做%{action}：已完成 %{done}/%{total}。%{error}",
     "undid": "已撤销%{action}",

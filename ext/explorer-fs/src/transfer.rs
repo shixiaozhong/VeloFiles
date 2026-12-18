@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
+use crate::copy_snapshot::CopySnapshot;
 use crate::ops::{same_existing_path, transfer_target, unique_destination};
 use crate::types::{
     ConflictPolicy, TransferJobProgress, TransferJobState, TransferKind, TransferPair,
@@ -220,6 +221,7 @@ fn copy_file_chunked(
     pause: &(Mutex<bool>, Condvar),
     cancel: &AtomicBool,
     abort: Option<&AtomicBool>,
+    snapshot: Option<&CopySnapshot>,
 ) -> Result<(), TransferStop> {
     wait_if_paused(pause, cancel, abort)?;
     let mut reader = fs::File::open(src)
@@ -227,6 +229,7 @@ fn copy_file_chunked(
     let mut writer = fs::File::create_new(dst)
         .map_err(|e| TransferStop::Error(format!("Could not create file: {e}")))?;
 
+    let mut content = snapshot.map(|_| blake3::Hasher::new());
     let copy_result = (|| -> Result<(), TransferStop> {
         loop {
             wait_if_paused(pause, cancel, abort)?;
@@ -239,6 +242,9 @@ fn copy_file_chunked(
             writer
                 .write_all(&buf[..read_len])
                 .map_err(|e| TransferStop::Error(format!("Could not write file: {e}")))?;
+            if let Some(hash) = &mut content {
+                hash.update(&buf[..read_len]);
+            }
             transferred.fetch_add(read_len as u64, Ordering::Relaxed);
         }
         writer
@@ -253,6 +259,9 @@ fn copy_file_chunked(
     if let Err(stop) = copy_result {
         let _ = fs::remove_file(dst);
         return Err(stop);
+    }
+    if let (Some(snapshot), Some(hash)) = (snapshot, content) {
+        snapshot.record(dst, Some(hash.finalize()));
     }
     Ok(())
 }
@@ -315,10 +324,11 @@ fn copy_recursive_chunked(
     cancel: &AtomicBool,
     abort: Option<&AtomicBool>,
     allow_parallel: bool,
+    snapshot: Option<&CopySnapshot>,
 ) -> Result<(), TransferStop> {
     wait_if_paused(pause, cancel, abort)?;
     if !src.is_dir() {
-        return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort);
+        return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort, snapshot);
     }
 
     let mut dirs = Vec::new();
@@ -338,11 +348,17 @@ fn copy_recursive_chunked(
     fs::create_dir(dst)
         .map_err(|e| TransferStop::Error(format!("Could not create directory: {e}")))?;
 
+    if let Some(snapshot) = snapshot {
+        snapshot.record(dst, None);
+    }
     let copied = (|| -> Result<(), TransferStop> {
         for dir in &dirs {
             wait_if_paused(pause, cancel, abort)?;
             fs::create_dir(dir)
                 .map_err(|e| TransferStop::Error(format!("Could not create directory: {e}")))?;
+            if let Some(snapshot) = snapshot {
+                snapshot.record(dir, None);
+            }
         }
 
         let workers = if allow_parallel {
@@ -361,6 +377,7 @@ fn copy_recursive_chunked(
                     pause,
                     cancel,
                     abort,
+                    snapshot,
                 )?;
             }
             return Ok(());
@@ -394,6 +411,7 @@ fn copy_recursive_chunked(
                     pause,
                     cancel,
                     Some(&local_abort),
+                    snapshot,
                 ) {
                     local_abort.store(true, Ordering::Release);
                     if let Ok(mut guard) = first_err.lock()
@@ -444,19 +462,20 @@ fn execute_planned_target(
     cancel: &AtomicBool,
     abort: Option<&AtomicBool>,
     allow_parallel: bool,
-) -> Result<(), TransferStop> {
+) -> Result<Option<String>, TransferStop> {
     wait_if_paused(pause, cancel, abort)?;
+    let snapshot = (matches!(kind, TransferKind::Copy) && !overwrite).then(CopySnapshot::new);
     let mut copied = false;
     transfer_target(src, dst, kind, overwrite, || {
         copied = true;
         copy_recursive_chunked(
-            src, dst, buf, transferred, pause, cancel, abort, allow_parallel,
+            src, dst, buf, transferred, pause, cancel, abort, allow_parallel, snapshot.as_ref(),
         )
     })?;
     if !copied {
         transferred.fetch_add(item_bytes, Ordering::Relaxed);
     }
-    Ok(())
+    Ok(snapshot.and_then(CopySnapshot::finish))
 }
 
 fn transfer_one_chunked(
@@ -492,7 +511,7 @@ fn transfer_one_chunked(
 
     let exact_dst = dest.join(name);
     if !exact_dst.exists() {
-        execute_planned_target(
+        let copy_snapshot = execute_planned_target(
             src,
             &exact_dst,
             kind,
@@ -507,6 +526,7 @@ fn transfer_one_chunked(
         )?;
         return Ok(Some((
             TransferPair {
+                copy_snapshot,
                 from: src_str.to_owned(),
                 to: exact_dst.to_string_lossy().into_owned(),
             },
@@ -518,7 +538,7 @@ fn transfer_one_chunked(
         ConflictPolicy::Skip => Ok(None),
         ConflictPolicy::KeepBoth => {
             let dst = unique_destination(dest, &name.to_string_lossy());
-            execute_planned_target(
+            let copy_snapshot = execute_planned_target(
                 src,
                 &dst,
                 kind,
@@ -533,6 +553,7 @@ fn transfer_one_chunked(
             )?;
             Ok(Some((
                 TransferPair {
+                    copy_snapshot,
                     from: src_str.to_owned(),
                     to: dst.to_string_lossy().into_owned(),
                 },
@@ -545,7 +566,7 @@ fn transfer_one_chunked(
                     "Cannot overwrite an item with itself.".to_owned(),
                 ));
             }
-            execute_planned_target(
+            let copy_snapshot = execute_planned_target(
                 src,
                 &exact_dst,
                 kind,
@@ -560,6 +581,7 @@ fn transfer_one_chunked(
             )?;
             Ok(Some((
                 TransferPair {
+                    copy_snapshot,
                     from: src_str.to_owned(),
                     to: exact_dst.to_string_lossy().into_owned(),
                 },
@@ -817,8 +839,9 @@ fn run_transfer_job(
                                 );
 
                                 match res {
-                                    Ok(()) => {
+                                    Ok(copy_snapshot) => {
                                         let pair = TransferPair {
+                                            copy_snapshot,
                                             from: task.source.clone(),
                                             to: task.dst.to_string_lossy().into_owned(),
                                         };

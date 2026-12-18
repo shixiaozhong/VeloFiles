@@ -1,6 +1,7 @@
 // Undo/Redo history stack, two-phase transactional batch rename, and file/folder creation actions.
 import { batch, signal } from "nsh";
 import { FileSystem, type FileEntry, type TransferPair } from "explorer-fs";
+import { OsShell } from "os-shell";
 import { folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { isArchiveView } from "../archivePath";
@@ -157,7 +158,13 @@ async function replayPair(
 ): Promise<TransferPair> {
   if (kind === "copy") {
     if (undo) {
-      await FileSystem.deleteEntriesAsync([pair.to]);
+      if (!pair.copySnapshot || !(await FileSystem.matchesCopySnapshot(pair.to, pair.copySnapshot))) {
+        throw new Error(t("actions.copyUndoChanged", { path: pair.to }));
+      }
+      // Never fall back to permanent deletion if the volume cannot recycle this item.
+      if ((await OsShell.trashEntriesAsync([pair.to])) !== 1) {
+        throw new Error(t("actions.copyUndoChanged", { path: pair.to }));
+      }
       return pair;
     }
     const dest = FileSystem.parentDir(pair.to);

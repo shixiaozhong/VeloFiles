@@ -4,6 +4,7 @@
 //! and file/folder CRUD, copy, move, and permanent delete operations.
 
 mod archive;
+mod copy_snapshot;
 mod delete_job;
 mod folder_size;
 mod hardlink;
@@ -129,6 +130,22 @@ impl FileSystem {
         #[cfg(target_arch = "wasm32")]
         {
             ops::delete_entries(&paths)
+        }
+    }
+
+    /// Verifies identity, contents and directory membership before recycling a copy.
+    pub async fn matches_copy_snapshot(path: String, expected: String) -> Result<bool, String> {
+        let verify = move || {
+            copy_snapshot::matches(std::path::Path::new(&path), &expected)
+                .map_err(|e| format!("Could not verify “{path}”: {e}"))
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(verify).await.map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            verify()
         }
     }
 
@@ -656,6 +673,41 @@ mod tests {
     }
 
     #[test]
+    fn copy_undo_rejects_edits_replacements_and_added_children() {
+        let root = make_temp_dir("copy_snapshot");
+        let src = root.join("source");
+        let dst = root.join("destination");
+        fs::create_dir_all(src.join("nested")).unwrap();
+        fs::create_dir(&dst).unwrap();
+        fs::write(src.join("nested/item"), b"old").unwrap();
+        let copy = || {
+            let mut result = ops::transfer_entries(
+                &[src.to_string_lossy().into_owned()],
+                &dst.to_string_lossy(),
+                TransferKind::Copy,
+            );
+            assert!(result.error.is_none());
+            let pair = result.completed.pop().unwrap();
+            (PathBuf::from(pair.to), pair.copy_snapshot.unwrap())
+        };
+        let (first, hash) = copy();
+        assert!(copy_snapshot::matches(&first, &hash).unwrap());
+        fs::write(first.join("nested/item"), b"new").unwrap();
+        assert!(!copy_snapshot::matches(&first, &hash).unwrap());
+
+        let (second, hash) = copy();
+        fs::create_dir(second.join("another")).unwrap();
+        assert!(!copy_snapshot::matches(&second, &hash).unwrap());
+
+        let (third, hash) = copy();
+        let item = third.join("nested/item");
+        fs::rename(&item, root.join("previous")).unwrap();
+        fs::write(&item, b"old").unwrap();
+        assert!(!copy_snapshot::matches(&third, &hash).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn crud_and_copy_move_work() {
         let root = make_temp_dir("crud");
         let root_str = root.to_string_lossy().into_owned();
@@ -1035,6 +1087,14 @@ mod tests {
         assert_eq!(final_snap.processed_items, 4);
         assert_eq!(final_snap.skipped_count, 1);
         assert_eq!(final_snap.completed.len(), 3);
+        for pair in &final_snap.completed {
+            if final_snap.overwritten_destinations.contains(&pair.to) {
+                assert!(pair.copy_snapshot.is_none());
+            } else {
+                let expected = pair.copy_snapshot.as_ref().unwrap();
+                assert!(copy_snapshot::matches(Path::new(&pair.to), expected).unwrap());
+            }
+        }
         assert_eq!(final_snap.overwritten_destinations.len(), 1);
         assert!(final_snap.transferred_bytes >= big_data.len() as f64);
 

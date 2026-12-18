@@ -121,6 +121,14 @@ test("supports Ctrl+Z / Ctrl+Y undo and redo for rename and copy", async () => {
 
     await app.keyboard.press("mod+y");
     await app.waitFor("beta - Copy.txt");
+
+    // Replace the redo output with a different file at the same path.
+    const copy = undoDir + "\\beta - Copy.txt";
+    FileSystem.renameEntry(copy, "saved.txt");
+    FileSystem.createFile(undoDir, "beta - Copy.txt");
+    await app.keyboard.press("mod+z");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("Undo stopped")));
+    expect((await FileSystem.statEntries([copy])).length).toBe(1);
   } finally {
     try {
       FileSystem.deleteEntries([undoDir]);

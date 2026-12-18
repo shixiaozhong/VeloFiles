@@ -3,6 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::copy_snapshot::CopySnapshot;
 use crate::types::{
     ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind,
     TransferPair, TransferResult,
@@ -409,11 +410,13 @@ fn transfer_one(source: &str, dest: &Path, kind: TransferKind) -> Result<Transfe
         }
     }
     let dst = unique_destination(dest, &name.to_string_lossy());
+    let snapshot = matches!(kind, TransferKind::Copy).then(CopySnapshot::new);
     match kind {
-        TransferKind::Copy => copy_recursive(src, &dst)?,
+        TransferKind::Copy => copy_recursive(src, &dst, snapshot.as_ref())?,
         TransferKind::Move => move_path_impl(src, &dst)?,
     }
     Ok(TransferPair {
+        copy_snapshot: snapshot.and_then(CopySnapshot::finish),
         from: source.to_owned(),
         to: dst.to_string_lossy().into_owned(),
     })
@@ -475,10 +478,11 @@ pub fn transfer_entry_with_policy(
     let exact_dst = dest.join(name);
     if !exact_dst.exists() {
         match kind {
-            TransferKind::Copy => copy_recursive(src, &exact_dst)?,
+            TransferKind::Copy => copy_recursive(src, &exact_dst, None)?,
             TransferKind::Move => move_path_impl(src, &exact_dst)?,
         }
         return Ok(Some(TransferPair {
+            copy_snapshot: None,
             from: source.to_owned(),
             to: exact_dst.to_string_lossy().into_owned(),
         }));
@@ -489,10 +493,11 @@ pub fn transfer_entry_with_policy(
         ConflictPolicy::KeepBoth => {
             let dst = unique_destination(dest, &name.to_string_lossy());
             match kind {
-                TransferKind::Copy => copy_recursive(src, &dst)?,
+                TransferKind::Copy => copy_recursive(src, &dst, None)?,
                 TransferKind::Move => move_path_impl(src, &dst)?,
             }
             Ok(Some(TransferPair {
+                copy_snapshot: None,
                 from: source.to_owned(),
                 to: dst.to_string_lossy().into_owned(),
             }))
@@ -501,8 +506,9 @@ pub fn transfer_entry_with_policy(
             if same_existing_path(src, &exact_dst) {
                 return Err("Cannot overwrite an item with itself.".to_owned());
             }
-            transfer_target(src, &exact_dst, kind, true, || copy_recursive(src, &exact_dst))?;
+            transfer_target(src, &exact_dst, kind, true, || copy_recursive(src, &exact_dst, None))?;
             Ok(Some(TransferPair {
+                copy_snapshot: None,
                 from: source.to_owned(),
                 to: exact_dst.to_string_lossy().into_owned(),
             }))
@@ -533,7 +539,7 @@ pub fn move_exact(from: &str, to: &str) -> Result<(), String> {
 }
 
 fn move_path_impl(src: &Path, dst: &Path) -> Result<(), String> {
-    transfer_target(src, dst, TransferKind::Move, false, || copy_recursive(src, dst))
+    transfer_target(src, dst, TransferKind::Move, false, || copy_recursive(src, dst, None))
 }
 
 pub(crate) enum Placement {
@@ -682,15 +688,18 @@ pub(crate) fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
     unreachable!("exhausted available copy names")
 }
 
-fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_recursive(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Result<(), String> {
     // Reserve a new destination before writing so cleanup only touches our own output.
     if src.is_dir() {
         fs::create_dir(dst).map_err(|e| format!("Could not create directory: {e}"))?;
+        if let Some(snapshot) = snapshot {
+            snapshot.record(dst, None);
+        }
         let copied = (|| {
             let entries = fs::read_dir(src).map_err(|e| e.to_string())?;
             for entry in entries {
                 let child = entry.map_err(|e| e.to_string())?;
-                copy_recursive(&child.path(), &dst.join(child.file_name()))?;
+                copy_recursive(&child.path(), &dst.join(child.file_name()), snapshot)?;
             }
             Ok(())
         })();
@@ -715,6 +724,9 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
                 ));
             }
             return Err(base);
+        }
+        if let Some(snapshot) = snapshot {
+            snapshot.record(dst, None);
         }
         Ok(())
     }

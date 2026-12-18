@@ -83,6 +83,8 @@ pub struct TransferPair {
     pub from: String,
     /// Resulting destination path after the operation.
     pub to: String,
+    /// Opaque destination fingerprint. Missing means copy undo must be refused.
+    pub copy_snapshot: Option<String>,
 }
 
 /// Operation to apply to the selected entries.

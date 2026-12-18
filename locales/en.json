@@ -1400,6 +1400,7 @@
     "setWallpaperOk": "Set “%{name}” as desktop background",
     "copiedPath": "Copied path “%{path}”",
     "copiedPathsMany": "Copied %{count} paths to clipboard",
+    "copyUndoChanged": "Could not verify that the copy is unchanged. Undo stopped. Check “%{path}”.",
     "undoFailed": "Could not undo %{action}: %{done}/%{total} completed. %{error}",
     "redoFailed": "Could not redo %{action}: %{done}/%{total} completed. %{error}",
     "undid": "Undid %{action}",
