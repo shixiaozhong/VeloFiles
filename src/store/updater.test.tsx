@@ -68,9 +68,18 @@ test("cancels an in-flight download via live AbortSignal and recovers cleanly fo
   try {
     expect(updateStatus()).toBe("available");
 
+    // Cancellation before admission must leave the native download untouched.
+    const early = downloadAvailableUpdate({ autoQueueOnQuit: false });
+    cancelUpdateDownload();
+    expect(await early).toBe(false);
+    expect(calls).toBe(0);
+    expect(updateStatus()).toBe("available");
+    expect(updateCancelling()).toBe(false);
+
     // 1. Start download -> enters downloading state with live AbortSignal and 25% progress
     const firstRun = downloadAvailableUpdate({ autoQueueOnQuit: false });
     expect(updateStatus()).toBe("downloading");
+    await waitUntil(() => updateProgressPercent() === 25);
     expect(updateProgressPercent()).toBe(25);
     expect(capturedSignal).not.toBeNull();
     expect(capturedSignal!.aborted).toBe(false);

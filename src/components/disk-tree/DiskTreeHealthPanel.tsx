@@ -5,11 +5,10 @@ import { DiskTree, type HealthFindingItem, type HealthReport } from "disk-tree";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
 import {
-  beginBackgroundTask,
+  beginOperation,
   bumpTrashVersion,
   clearTagsUnderPaths,
   copyPathsToClipboard,
-  endBackgroundTask,
   invalidateFolderSizesForPaths,
   openInTerminal,
   parseRecycleFallbackError,
@@ -182,7 +181,8 @@ export function DiskTreeHealthPanel(props: {
     busyDelete.set(true);
     void (async () => {
       let failed = false;
-      beginBackgroundTask();
+      let cancelled = false;
+      const operation = beginOperation(permanent ? "delete" : "trash", { hidden: true });
       try {
         if (permanent) {
           const { action } = await AlertDialog.show({
@@ -196,12 +196,14 @@ export function DiskTreeHealthPanel(props: {
               { id: "delete", label: t("common.deletePermanently"), role: "destructive" },
             ],
           });
-          if (action !== "delete") return;
+          if (action !== "delete") {
+            cancelled = true;
+            return;
+          }
         }
 
         const label = targets.length === 1 ? targets[0].split(/[\\/]/).pop() : undefined;
         let deletedPermanently = permanent;
-        let cancelled = false;
         let removedPaths = targets;
 
         let deleteErr: string | null = null;
@@ -225,7 +227,10 @@ export function DiskTreeHealthPanel(props: {
                 label,
                 targets.length,
               );
-              if (!allowPerm) return;
+              if (!allowPerm) {
+                cancelled = true;
+                return;
+              }
               const permRes = await runPermanentDeleteJob(targets, label);
               cancelled = permRes.cancelled;
               removedPaths = permRes.removedTopLevel;
@@ -274,7 +279,7 @@ export function DiskTreeHealthPanel(props: {
         failed = true;
         props.onStatusMsg(err instanceof Error ? err.message : String(err));
       } finally {
-        endBackgroundTask(failed);
+        operation.finish(failed ? "failed" : cancelled ? "cancelled" : "completed");
         busyDelete.set(false);
       }
     })();

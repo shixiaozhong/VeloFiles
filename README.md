@@ -140,6 +140,8 @@ nsh run
 
 - `src/store/prefs.ts` and `src/store/tabsFactory.ts` keep the public APIs. Preference storage and settings live in `preferences/`. Each window composes its own navigation, selection, listing, and search state from `tabs/`.
 - `ext/explorer-fs/src/transfer.rs` manages job handles and progress. Its `transfer/` modules plan destinations, copy data, and run the work.
+- Use `beginOperation` for operations that should prompt before quitting and `registerTask` for discardable work. Call `finish` when a result arrives and `dispose` when abandoning the task. A cancellation request can still produce partial results. Use `runFileJob` for file operations and `createJobChannels` for replaceable scan requests.
+- To schedule a job, specify its `priority` and await `task.ready` before opening the native job. Stop if it resolves to `false` or the handle has been disposed. The limit counts jobs and excludes internal worker threads and the shared search index service. Windows disk scanning, deduplication scans and folder-size workers also request background thread mode.
 
 ### Testing
 

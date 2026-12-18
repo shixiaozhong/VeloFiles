@@ -1,4 +1,5 @@
 // Asynchronous cached folder-size calculation store for Details view and StatusBar.
+import { createJobChannels } from "./jobChannels";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { signal } from "nsh";
 
@@ -17,15 +18,7 @@ const _calculatingPaths = signal<Record<string, boolean>>({});
 // Non-reactive ref-counted mirror so effects calling `calculateFolderSizes` never subscribe
 // to `_calculatingPaths` (which would otherwise form a reactive read/write feedback loop).
 const calculatingKeyCounts = new Map<string, number>();
-
-interface ActiveChannelJob {
-  jobId: number;
-  timer: ReturnType<typeof setInterval> | null;
-  pendingKeys: string[];
-  modifiedByKey: Map<string, number>;
-}
-
-const activeChannels = new Map<string, ActiveChannelJob>();
+const channels = createJobChannels("folderSize", FOLDER_SIZE_POLL_MS);
 
 function normalizeKey(path: string): string {
   return path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -89,21 +82,6 @@ function updateCalculatingKeys(keys: string[], active: boolean) {
   scheduleCalculatingPathsFlush();
 }
 
-function stopChannel(channel: string) {
-  const existing = activeChannels.get(channel);
-  if (!existing) return;
-  activeChannels.delete(channel);
-  if (existing.timer !== null) {
-    clearInterval(existing.timer);
-  }
-  FileSystem.releaseFolderSizeJob(existing.jobId);
-  if (existing.pendingKeys.length > 0) {
-    const remaining = existing.pendingKeys;
-    existing.pendingKeys = [];
-    updateCalculatingKeys(remaining, false);
-  }
-}
-
 /** Reactive signal incremented whenever cached folder sizes update or clear. */
 export const folderSizesVersion = () => _folderSizesVersion();
 
@@ -125,7 +103,7 @@ export function isFolderSizeCalculating(path: string): boolean {
 
 /** Cancels any active folder-size calculation running on `channel`. */
 export function cancelFolderSizeChannel(channel: string) {
-  stopChannel(channel);
+  channels.stop(channel);
 }
 
 /** Invalidates cached folder sizes for `dirPath` and nested child directories under it. */
@@ -193,9 +171,7 @@ export function clearFolderSizeCache() {
 
 /** Stops all active folder-size timers/workers cleanly on shutdown or reset. */
 export function cleanupFolderSizeJobs() {
-  for (const ch of Array.from(activeChannels.keys())) {
-    stopChannel(ch);
-  }
+  channels.stopAll();
   calculatingKeyCounts.clear();
   _calculatingPaths.set({});
   FileSystem.cancelAllFolderSizeJobs();
@@ -204,13 +180,13 @@ export function cleanupFolderSizeJobs() {
 /** Starts or refreshes recursive size calculation for folder entries on a named channel. */
 export function calculateFolderSizes(
   entries: FileEntry[],
-  options?: { force?: boolean; channel?: string },
+  options?: { force?: boolean; channel?: string; automatic?: boolean },
 ) {
   const force = options?.force ?? false;
   const channel = options?.channel ?? "manual";
   const dirs = entries.filter((e) => e.isDir);
   if (dirs.length === 0) {
-    if (force) stopChannel(channel);
+    if (force) channels.stop(channel);
     return;
   }
 
@@ -242,7 +218,7 @@ export function calculateFolderSizes(
 
   // Stop any previous job on this channel first, then re-filter against other channels' active keys
   // so restarting this channel never drops its own still-pending folders or collides with another pane.
-  stopChannel(channel);
+  channels.stop(channel);
 
   const queuedDirs: FileEntry[] = [];
   const modifiedByKey = new Map<string, number>();
@@ -258,53 +234,43 @@ export function calculateFolderSizes(
   if (queuedDirs.length === 0) {
     return;
   }
-
-  const pendingKeys = queuedDirs.map((e) => normalizeKey(e.path));
+  const paths = queuedDirs.map((e) => e.path);
+  let pendingKeys = queuedDirs.map((e) => normalizeKey(e.path));
   updateCalculatingKeys(pendingKeys, true);
-
-  const jobId = FileSystem.startFolderSizeJob(queuedDirs.map((e) => e.path));
-  const record: ActiveChannelJob = {
-    jobId,
-    timer: null,
-    pendingKeys,
-    modifiedByKey,
-  };
-
-  const pollOnce = () => {
-    const current = activeChannels.get(channel);
-    if (!current || current.jobId !== jobId) return;
-
-    const snap = FileSystem.pollFolderSizeJob(jobId);
-    if (!snap) {
-      stopChannel(channel);
-      return;
-    }
-
-    if (snap.newlyCompleted.length > 0) {
-      const doneKeys: string[] = [];
-      for (const item of snap.newlyCompleted) {
-        const key = normalizeKey(item.path);
-        const modMs = record.modifiedByKey.get(key) ?? 0;
-        setCacheEntry(key, {
-          bytes: item.bytes,
-          fileCount: item.fileCount,
-          modifiedMs: modMs,
-        });
-        doneKeys.push(key);
+  channels.start(channel, {
+    label: paths[0],
+    hidden: options?.automatic,
+    open: () => FileSystem.startFolderSizeJob(paths),
+    poll(task, jobId) {
+      const snap = FileSystem.pollFolderSizeJob(jobId);
+      if (!snap) return "failed";
+      if (snap.newlyCompleted.length > 0) {
+        const doneKeys: string[] = [];
+        for (const item of snap.newlyCompleted) {
+          const key = normalizeKey(item.path);
+          const modMs = modifiedByKey.get(key) ?? 0;
+          setCacheEntry(key, {
+            bytes: item.bytes,
+            fileCount: item.fileCount,
+            modifiedMs: modMs,
+          });
+          doneKeys.push(key);
+        }
+        if (doneKeys.length > 0) {
+          const doneSet = new Set(doneKeys);
+          pendingKeys = pendingKeys.filter((k) => !doneSet.has(k));
+          updateCalculatingKeys(doneKeys, false);
+        }
+        _folderSizesVersion.update((n) => n + 1);
       }
-      if (doneKeys.length > 0) {
-        const doneSet = new Set(doneKeys);
-        record.pendingKeys = record.pendingKeys.filter((k) => !doneSet.has(k));
-        updateCalculatingKeys(doneKeys, false);
-      }
-      _folderSizesVersion.update((n) => n + 1);
-    }
 
-    if (snap.done) {
-      stopChannel(channel);
-    }
-  };
-
-  activeChannels.set(channel, record);
-  record.timer = setInterval(pollOnce, FOLDER_SIZE_POLL_MS);
+      task.report(queuedDirs.length - pendingKeys.length, queuedDirs.length);
+      if (snap.cancelled) return "cancelled";
+      return snap.done ? "completed" : null;
+    },
+    release(jobId) {
+      if (pendingKeys.length) updateCalculatingKeys(pendingKeys, false);
+      if (jobId !== undefined) FileSystem.releaseFolderSizeJob(jobId);
+    },
+  });
 }

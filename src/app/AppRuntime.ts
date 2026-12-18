@@ -417,7 +417,6 @@ export function setupAppRuntime(options: {
     cleanupQuickSearchTimers();
     cleanupActionResources();
     cleanupDiskTreeScans();
-    cleanupGitStatusJobs();
     cleanupUpdaterTimers();
     try {
       OsShell.releaseAllShellMenus?.();

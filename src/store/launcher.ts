@@ -1,4 +1,5 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search store.
+import { registerTask, type BackgroundTask } from "./backgroundTasks";
 import { batch, Clipboard, computed, signal, Storage } from "nsh";
 import { GlobalShortcut, isAvailable as desktopAvailable, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
@@ -162,7 +163,10 @@ function showNotice(msg: string) {
   }, 3000);
 }
 
+let indexMonitor: BackgroundTask | null = null;
+
 function stopStatusPoller() {
+  indexMonitor?.dispose();
   if (statusPollTimer !== null) {
     clearInterval(statusPollTimer);
     statusPollTimer = null;
@@ -171,37 +175,44 @@ function stopStatusPoller() {
 
 function pollIndexUntilReady() {
   stopStatusPoller();
-  const applyStatus = (snap: IndexStatus) => {
-    _indexStatus.set(snap);
-    if (snap.state !== "indexing") {
-      _indexVersion.update((v) => v + 1);
-      stopStatusPoller();
-      return;
+  // The service may be shared. Replacing a monitor only stops this UI's polling.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const task = registerTask("searchIndex", {
+    release() {
+      if (timer !== undefined) clearTimeout(timer);
+      indexMonitor = null;
+    },
+  });
+  indexMonitor = task;
+  let receivedStatus = false;
+  let warned = false;
+  async function poll() {
+    if (task.disposed) return;
+    try {
+      const snap = await QuickSearch.statusAsync();
+      if (task.disposed) return;
+      receivedStatus = true;
+      warned = false;
+      _indexStatus.set(snap);
+      if (snap.state !== "indexing") {
+        _indexVersion.update((v) => v + 1);
+        task.finish(snap.state === "error" ? "failed" : "completed");
+        return;
+      }
+    } catch (err) {
+      if (task.disposed) return;
+      if (!warned) {
+        logWarn("launcher", "Failed to read search index status", err);
+        warned = true;
+      }
+      if (!receivedStatus) {
+        task.finish("failed");
+        return;
+      }
     }
-    if (statusPollTimer === null) {
-      let pollInFlight = false;
-      statusPollTimer = setInterval(() => {
-        if (pollInFlight) return;
-        pollInFlight = true;
-        void QuickSearch.statusAsync()
-          .then((next) => {
-            _indexStatus.set(next);
-            if (next.state !== "indexing") {
-              _indexVersion.update((v) => v + 1);
-              stopStatusPoller();
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            pollInFlight = false;
-          });
-      }, 300);
-    }
-  };
-
-  void QuickSearch.statusAsync()
-    .then(applyStatus)
-    .catch(() => {});
+    if (!task.disposed) timer = setTimeout(poll, 300);
+  }
+  void poll();
 }
 
 function unregisterActiveGlobalShortcut() {

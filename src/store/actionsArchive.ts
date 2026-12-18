@@ -1,4 +1,5 @@
 // Archive compression, extraction, virtual archive opening, and encrypted archive unlock workflows.
+import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
 import {
   FileSystem,
@@ -37,17 +38,12 @@ import {
 import {
   askArchivePassword,
   askConflictResolution,
-  beginBackgroundTask,
+  beginOperation,
   captureActionOrigin,
   currentUi,
-  endBackgroundTask,
-  removeActiveTransfer,
   setDialogState,
   showNotice,
-  upsertActiveTransfer,
 } from "./actionsCore";
-
-const ARCHIVE_POLL_MS = 40;
 
 export function openCompressDialog(overridePaths?: string[], pane?: PaneId) {
   const p = pane ?? activePane();
@@ -184,54 +180,28 @@ export async function compressEntries(
           ? "TAR.XZ"
           : format.toUpperCase();
 
-  let jobId = 0;
+  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob>;
   try {
-    const cleanPw = password && password.length > 0 ? password : null;
-    jobId = FileSystem.startCompressJob(targets, destDir, format, archiveName ?? null, cleanPw);
+    finalSnap = await runFileJob({
+      kind: "compress",
+      start: () =>
+        FileSystem.startCompressJob(
+          targets,
+          destDir,
+          format,
+          archiveName ?? null,
+          password || null,
+        ),
+      windowId: origin.windowId,
+      destDir,
+      targetLabel: label,
+      label: archiveName || targets[0],
+      poll: (id) => FileSystem.pollArchiveJob(id),
+      bytes: (snap) => snap.processedBytes,
+    });
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
     return;
-  }
-
-  const taskKey = `archive:${jobId}`;
-  beginBackgroundTask();
-  const startedAt = Date.now();
-  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
-
-  try {
-    while (true) {
-      await new Promise<void>((resolve) => setTimeout(resolve, ARCHIVE_POLL_MS));
-      const snap = FileSystem.pollArchiveJob(jobId);
-      if (!snap) {
-        finalSnap = null;
-        break;
-      }
-      finalSnap = snap;
-      if (snap.state !== "running") {
-        break;
-      }
-      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
-      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
-      upsertActiveTransfer({
-        taskKey,
-        windowId: origin.windowId,
-        jobId,
-        kind: "compress",
-        destDir,
-        targetLabel: label,
-        totalBytes: snap.totalBytes,
-        transferredBytes: snap.processedBytes,
-        totalItems: snap.totalItems,
-        processedItems: snap.processedItems,
-        currentName: snap.currentName,
-        bytesPerSec,
-        cancelling: false,
-      });
-    }
-  } finally {
-    FileSystem.releaseArchiveJob(jobId);
-    removeActiveTransfer(taskKey);
-    endBackgroundTask(finalSnap?.state === "error");
   }
 
   if (!finalSnap || finalSnap.state === "cancelled") {
@@ -368,18 +338,27 @@ export async function extractArchiveEntry(
 
   let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
   while (true) {
-    let jobId = 0;
     try {
-      jobId = intoSubfolder
-        ? FileSystem.startExtractJob(entry.path, destDir, true, password)
-        : FileSystem.startExtractJobWithConflicts(
-            entry.path,
-            destDir,
-            false,
-            conflictRules,
-            defaultPolicy,
-            password,
-          );
+      finalSnap = await runFileJob({
+        kind: "extract",
+        start: () =>
+          intoSubfolder
+            ? FileSystem.startExtractJob(entry.path, destDir, true, password)
+            : FileSystem.startExtractJobWithConflicts(
+                entry.path,
+                destDir,
+                false,
+                conflictRules,
+                defaultPolicy,
+                password,
+              ),
+        windowId: origin.windowId,
+        destDir,
+        targetLabel: entry.name,
+        poll: (id) => FileSystem.pollArchiveJob(id),
+        bytes: (snap) => snap.processedBytes,
+        retrying: (snap) => snap.state === "error" && !!classifyArchivePasswordError(snap.error),
+      });
     } catch (err) {
       const pwKind = classifyArchivePasswordError(err);
       if (pwKind) {
@@ -400,47 +379,6 @@ export async function extractArchiveEntry(
       }
       showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
       return;
-    }
-
-    const taskKey = `archive:${jobId}`;
-    beginBackgroundTask();
-    const startedAt = Date.now();
-    finalSnap = null;
-
-    try {
-      while (true) {
-        await new Promise<void>((resolve) => setTimeout(resolve, ARCHIVE_POLL_MS));
-        const snap = FileSystem.pollArchiveJob(jobId);
-        if (!snap) {
-          finalSnap = null;
-          break;
-        }
-        finalSnap = snap;
-        if (snap.state !== "running") {
-          break;
-        }
-        const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
-        const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
-        upsertActiveTransfer({
-          taskKey,
-          windowId: origin.windowId,
-          jobId,
-          kind: "extract",
-          destDir,
-          targetLabel: entry.name,
-          totalBytes: snap.totalBytes,
-          transferredBytes: snap.processedBytes,
-          totalItems: snap.totalItems,
-          processedItems: snap.processedItems,
-          currentName: snap.currentName,
-          bytesPerSec,
-          cancelling: false,
-        });
-      }
-    } finally {
-      FileSystem.releaseArchiveJob(jobId);
-      removeActiveTransfer(taskKey);
-      endBackgroundTask(finalSnap?.state === "error" && !classifyArchivePasswordError(finalSnap.error));
     }
 
     if (finalSnap?.state === "error") {
@@ -541,10 +479,15 @@ export async function extractSelectedArchiveItems(
   const archiveName = folderTitleFromPath(archivePath);
   let password = getArchivePassword(archivePath);
   while (true) {
-    beginBackgroundTask();
+    const operation = beginOperation("extract", {
+      priority: "foreground",
+      windowId: origin.windowId,
+      label: archiveName,
+    });
     let failed = false;
     let pwRetryKind: "required" | "invalid" | null = null;
     try {
+      if (!(await operation.ready) || operation.disposed) return;
       const extracted = await FileSystem.extractArchiveEntries(
         archivePath,
         innerTargets,
@@ -576,7 +519,7 @@ export async function extractSelectedArchiveItems(
         return;
       }
     } finally {
-      endBackgroundTask(failed);
+      operation.finish(failed ? "failed" : "completed", pwRetryKind !== null);
     }
 
     if (pwRetryKind === "invalid") clearArchivePassword(archivePath);

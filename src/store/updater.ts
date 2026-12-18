@@ -1,6 +1,7 @@
 // Whole-app update store backed by NSH's built-in `nsh/updater` module.
 // Performs quiet startup & periodic background checks, optional auto-download with install-on-quit
 // staging, Sidebar status controls, and post-upgrade What's New release notes.
+import { registerTask, type BackgroundTask, type TaskResult } from "./backgroundTasks";
 import { batch, lifecycle, Notifications, signal, Storage } from "nsh";
 import {
   checkForUpdate,
@@ -217,7 +218,7 @@ async function maybeSendBackgroundUpdateNotification(
     logWarn("updater", "Failed to show update notification", err);
   }
 }
-let _downloadController: AbortController | null = null;
+let downloadTask: BackgroundTask | null = null;
 let _downloadImpl: typeof downloadUpdate = downloadUpdate;
 let _checkImpl: typeof checkForUpdate = checkForUpdate;
 let _packagedOverrideForTest: boolean | null = null;
@@ -513,10 +514,16 @@ async function performSilentUpdateCheck(): Promise<{ update: AppUpdate | null; f
 
   let failed = false;
   let run: Promise<AppUpdate | null> | null = null;
+  const task = registerTask("updateCheck", { priority: "maintenance" });
   run = (async (): Promise<AppUpdate | null> => {
     try {
+      if (!(await task.ready) || task.disposed) {
+        if (_updateStatus() === "checking") _updateStatus.set(st);
+        return null;
+      }
       const reqLocale = activeUpdateLocale();
       const { update: found, sourceLabel } = await checkAcrossConfiguredRoutes(reqLocale);
+      if (task.disposed) return null;
       clearStartupRetryTimer();
       recordUpdateCheckSuccess(sourceLabel);
       const cur = _updateStatus();
@@ -538,11 +545,13 @@ async function performSilentUpdateCheck(): Promise<{ update: AppUpdate | null; f
       }
       return found;
     } catch (err) {
+      if (task.disposed) return null;
       failed = true;
       // Quiet background checks never surface error banners.
       logWarn("updater", "Silent update check failed", err);
       return null;
     } finally {
+      task.finish(failed ? "failed" : "completed");
       if (_checkInFlight === run) {
         _checkInFlight = null;
       }
@@ -582,6 +591,7 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
     return null;
   }
 
+  let failed = false;
   batch(() => {
     _updateStatus.set("checking");
     _updateError.set(null);
@@ -589,10 +599,16 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
   });
 
   let run: Promise<AppUpdate | null> | null = null;
+  const task = registerTask("updateCheck", { priority: "foreground" });
   run = (async (): Promise<AppUpdate | null> => {
     try {
+      if (!(await task.ready) || task.disposed) {
+        if (_updateStatus() === "checking") _updateStatus.set(st);
+        return null;
+      }
       const reqLocale = activeUpdateLocale();
       const { update: found, sourceLabel } = await checkAcrossConfiguredRoutes(reqLocale);
+      if (task.disposed) return null;
       clearStartupRetryTimer();
       recordUpdateCheckSuccess(sourceLabel);
       batch(() => {
@@ -607,6 +623,8 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
       return found;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (task.disposed) return null;
+      failed = true;
       logError("updater", "Manual update check failed", err);
       batch(() => {
         _updateError.set(msg);
@@ -614,6 +632,7 @@ export async function checkUpdatesManually(): Promise<AppUpdate | null> {
       });
       return null;
     } finally {
+      task.finish(failed ? "failed" : "completed");
       if (_checkInFlight === run) {
         _checkInFlight = null;
       }
@@ -632,9 +651,7 @@ function isAbortError(err: unknown): boolean {
 
 /** Cancels an in-flight update download via `AbortSignal`, returning cleanly to the `available` state. */
 export function cancelUpdateDownload(): void {
-  if (_updateStatus() !== "downloading" || !_downloadController) return;
-  _cancellingDownload.set(true);
-  _downloadController.abort();
+  if (_updateStatus() === "downloading") downloadTask?.cancel?.();
 }
 
 /** Downloads the last discovered update archive with live progress updates and `AbortSignal` cancellation. */
@@ -648,7 +665,16 @@ export async function downloadAvailableUpdate(options?: {
   if (st === "downloading" || st === "ready") return st === "ready";
 
   const controller = new AbortController();
-  _downloadController = controller;
+  const task = registerTask("updateDownload", {
+    priority: options?.quiet ? "maintenance" : "foreground",
+    label: found.version,
+    cancel: () => {
+      _cancellingDownload.set(true);
+      controller.abort();
+    },
+  });
+  downloadTask = task;
+  let outcome: TaskResult = "failed";
 
   batch(() => {
     _updateStatus.set("downloading");
@@ -658,6 +684,12 @@ export async function downloadAvailableUpdate(options?: {
   });
 
   try {
+    if (!(await task.ready) || task.disposed || controller.signal.aborted) {
+      _updateProgress.set(null);
+      _updateStatus.set("available");
+      outcome = "cancelled";
+      return false;
+    }
     const abortPromise = new Promise<never>((_, reject) => {
       controller.signal.addEventListener(
         "abort",
@@ -674,6 +706,7 @@ export async function downloadAvailableUpdate(options?: {
       _downloadImpl(
         (progress) => {
           if (!controller.signal.aborted) {
+            task.report(progress.received, progress.total ?? 0);
             _updateProgress.set(progress);
           }
         },
@@ -707,9 +740,11 @@ export async function downloadAvailableUpdate(options?: {
         logWarn("updater", "Failed to stage update for install-on-quit", err);
       }
     }
+    outcome = "completed";
     return true;
   } catch (err) {
     if (controller.signal.aborted || isAbortError(err)) {
+      outcome = "cancelled";
       batch(() => {
         _updateProgress.set(null);
         _updateError.set(null);
@@ -735,8 +770,9 @@ export async function downloadAvailableUpdate(options?: {
     });
     return false;
   } finally {
-    if (_downloadController === controller) {
-      _downloadController = null;
+    task.finish(controller.signal.aborted ? "cancelled" : outcome);
+    if (downloadTask === task) {
+      downloadTask = null;
       _cancellingDownload.set(false);
     }
   }
@@ -871,10 +907,8 @@ export function cleanupUpdaterTimers(): void {
     _periodicCheckTimer = null;
   }
   _startupCheckScheduled = false;
-  if (_downloadController) {
-    _downloadController.abort();
-    _downloadController = null;
-  }
+  downloadTask?.dispose();
+  downloadTask = null;
   _cancellingDownload.set(false);
 }
 

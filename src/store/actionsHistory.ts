@@ -21,10 +21,9 @@ import {
   type PaneId,
 } from "./tabs";
 import {
-  beginBackgroundTask,
+  beginOperation,
   captureActionOrigin,
   currentUi,
-  endBackgroundTask,
   inlineRename,
   inlineRenameDraft,
   setDialogState,
@@ -212,7 +211,13 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
 
   isReplayingHistory = true;
   const isAsyncIo = action.kind !== "rename";
-  if (isAsyncIo) beginBackgroundTask();
+  const operation = isAsyncIo
+    ? beginOperation("history", {
+        priority: "foreground",
+        windowId: origin.windowId,
+        label: action.pairs[0]?.to,
+      })
+    : null;
 
   const pending = undo ? action.pairs.slice().reverse() : action.pairs;
   let completed: TransferPair[] = [];
@@ -223,6 +228,12 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
   let retained: Set<string> | undefined;
 
   try {
+    if (operation && (!(await operation.ready) || operation.disposed)) return;
+    // Another window may have changed the history while this command waited.
+    if (source()[source().length - 1] !== action) {
+      operation?.finish("cancelled");
+      return;
+    }
     if (action.kind === "rename") {
       try {
         const renameInputs = pending.map((pair) => ({
@@ -240,6 +251,7 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
       for (const pair of pending) {
         try {
           completed.push(await replayPair(action.kind, pair, undo));
+          operation?.report(completed.length, pending.length);
         } catch (err) {
           failure = err instanceof Error ? err.message : String(err);
           break;
@@ -261,7 +273,7 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
       if (partial.length) retained = await retainedSourceTags(partial);
     }
   } finally {
-    if (isAsyncIo) endBackgroundTask(failure !== null || warnings.length > 0);
+    operation?.finish(failure !== null || warnings.length > 0 ? "failed" : "completed");
     isReplayingHistory = false;
   }
 

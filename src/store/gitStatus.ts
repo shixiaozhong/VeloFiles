@@ -1,4 +1,5 @@
 // Reactive Git repository status & TortoiseGit-style folder overlay cache store.
+import { createJobChannels } from "./jobChannels";
 import { batch, signal } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import {
@@ -39,14 +40,7 @@ const _gitEnv = signal<GitEnvironment>({
   error: null,
 });
 let envInitialized = false;
-
-interface ActiveGitChannel {
-  jobId: number;
-  dirKey: string;
-  timer: ReturnType<typeof setInterval> | null;
-}
-
-const activeChannels = new Map<string, ActiveGitChannel>();
+const channels = createJobChannels("gitStatus", GIT_POLL_MS);
 
 function normalizeKey(path: string): string {
   const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
@@ -90,16 +84,6 @@ function recordDiscoveredChildRepo(dirKey: string, repoPath: string) {
     if (oldest === undefined) break;
     dirChildReposCache.delete(oldest);
   }
-}
-
-function stopChannel(channel: string) {
-  const existing = activeChannels.get(channel);
-  if (!existing) return;
-  activeChannels.delete(channel);
-  if (existing.timer !== null) {
-    clearInterval(existing.timer);
-  }
-  Git.releaseJob(existing.jobId);
 }
 
 let envProbed = false;
@@ -245,7 +229,7 @@ export function handleWatchedReposDirty(repoRoots: string[]) {
 
 /** Cancels any active Git status scan running on `channel`. */
 export function cancelGitStatusChannel(channel: string) {
-  stopChannel(channel);
+  channels.stop(channel);
 }
 
 /** A refreshed file list triggers its own Git scan. Avoid broadcasting a second scan to other panes. */
@@ -284,9 +268,7 @@ export function bumpGitRefreshSeq() {
 
 /** Stops all active Git status poll timers and cancels Rust background jobs cleanly. */
 export function cleanupGitStatusJobs() {
-  for (const ch of Array.from(activeChannels.keys())) {
-    stopChannel(ch);
-  }
+  channels.stopAll();
   Git.cancelAllJobs();
   Git.stopAllWatchers();
 }
@@ -298,7 +280,7 @@ export function requestGitStatusForDir(
   options: { channel: string; force?: boolean },
 ) {
   const { channel, force = false } = options;
-  stopChannel(channel);
+  channels.stop(channel);
 
   if (!gitStatusEnabled()) return;
   const env = ensureGitEnvironmentProbed();
@@ -310,7 +292,7 @@ export function requestGitStatusForDir(
   const childPaths = entries.map((e) => e.path);
   const childIsDirs = entries.map((e) => e.isDir);
 
-  const jobId = Git.startDirQuery(
+  const args = [
     trimmedDir,
     childPaths,
     childIsDirs,
@@ -321,61 +303,46 @@ export function requestGitStatusForDir(
     gitMaxChildRepos(),
     gitMaxConcurrency(),
     force,
-  );
+  ] as const;
+  channels.start(channel, {
+    label: trimmedDir,
+    open: () => Git.startDirQuery(...args),
+    immediate: true,
+    release: (id) => {
+      if (id !== undefined) Git.releaseJob(id);
+    },
+    poll(_task, jobId) {
+      const snap = Git.pollJob(jobId);
+      if (!snap) return "failed";
+      let changed = false;
+      if (snap.repoSummary !== undefined) {
+        const nextSummary = snap.repoSummary ?? null;
+        const prevSummary = dirSummaryCache.get(dirKey);
+        if (snap.done || nextSummary !== null) {
+          if (JSON.stringify(prevSummary) !== JSON.stringify(nextSummary)) {
+            setDirSummary(dirKey, nextSummary);
+            changed = true;
+          }
+        }
+      }
 
-  const record: ActiveGitChannel = {
-    jobId,
-    dirKey,
-    timer: null,
-  };
-  activeChannels.set(channel, record);
-
-  const pollOnce = () => {
-    const current = activeChannels.get(channel);
-    if (!current || current.jobId !== jobId) return;
-
-    const snap = Git.pollJob(jobId);
-    if (!snap) {
-      stopChannel(channel);
-      return;
-    }
-
-    let changed = false;
-    if (snap.repoSummary !== undefined) {
-      const nextSummary = snap.repoSummary ?? null;
-      const prevSummary = dirSummaryCache.get(dirKey);
-      if (snap.done || nextSummary !== null) {
-        if (JSON.stringify(prevSummary) !== JSON.stringify(nextSummary)) {
-          setDirSummary(dirKey, nextSummary);
+      if (snap.updates.length > 0) {
+        for (const item of snap.updates) {
+          const key = normalizeKey(item.path);
+          if (!key) continue;
+          setEntryStatus(key, item);
+          if (item.isRepoRoot) {
+            recordDiscoveredChildRepo(dirKey, item.path);
+          }
           changed = true;
         }
       }
-    }
 
-    if (snap.updates.length > 0) {
-      for (const item of snap.updates) {
-        const key = normalizeKey(item.path);
-        if (!key) continue;
-        setEntryStatus(key, item);
-        if (item.isRepoRoot) {
-          recordDiscoveredChildRepo(dirKey, item.path);
-        }
-        changed = true;
+      if (changed) {
+        _gitStatusVersion.update((n) => n + 1);
       }
-    }
 
-    if (changed) {
-      _gitStatusVersion.update((n) => n + 1);
-    }
-
-    if (snap.done) {
-      stopChannel(channel);
-    }
-  };
-
-  // Schedule initial poll on a microtask so cache hits settle immediately without writing signals inside an effect.
-  queueMicrotask(pollOnce);
-  if (activeChannels.get(channel)?.jobId === jobId) {
-    record.timer = setInterval(pollOnce, GIT_POLL_MS);
-  }
+      return snap.done ? "completed" : null;
+    },
+  });
 }

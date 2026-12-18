@@ -1,4 +1,5 @@
 // Master-detail duplicate file funnel scanner & safe NTFS hardlink deduplication workspace.
+import { cancelScanTask, reportScanStatus, queueScan } from "../../store/tabsDiskTree";
 import { batch, cleanup, computed, effect, List, signal, View } from "nsh";
 import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import {
@@ -16,12 +17,11 @@ import {
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
 import {
-  beginBackgroundTask,
+  beginOperation,
   bumpTrashVersion,
   clearTagsUnderPaths,
   cloudDrives,
   copyPathsToClipboard,
-  endBackgroundTask,
   invalidateFolderSizesForPaths,
   openInTerminal,
   parseRecycleFallbackError,
@@ -120,6 +120,8 @@ export function DiskTreeDuplicatesPanel(props: {
   onStatusMsg: (msg: string | null) => void;
 }) {
   let activeJobId: number | null = null;
+  const admission = signal<"queued" | "cancelled" | "error" | null>(null);
+  let pending: ReturnType<typeof queueScan> | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let lastScopeKey = "";
 
@@ -164,6 +166,7 @@ export function DiskTreeDuplicatesPanel(props: {
   const pollOnce = (jobId: number): DedupeProgress | null => {
     if (activeJobId !== jobId) return null;
     const snap = DiskTree.pollDedupeStatus(jobId);
+    reportScanStatus("dedupeScan", jobId, snap.stage, snap.hashedFiles, snap.totalToHash);
     if (activeJobId !== jobId) return null;
     progress.set(snap);
     if (snap.stage === "done") {
@@ -177,6 +180,9 @@ export function DiskTreeDuplicatesPanel(props: {
 
   const startFreshDedupe = (scanId: number, scopePath: string, minBytes: number) => {
     stopPolling();
+    // Retire the previous scope before waiting for a slot. At a limit of one,
+    // the obsolete scan itself may be occupying the only available slot.
+    props.onSessionPatch({ dedupeJobId: null, dedupeScopePath: null });
     activeJobId = null;
     batch(() => {
       progress.set(null);
@@ -185,29 +191,37 @@ export function DiskTreeDuplicatesPanel(props: {
       masterByGroup.set({});
       checkedPaths.set({});
     });
-    try {
-      const jobId = DiskTree.startDedupeScan(
-        scanId,
-        scopePath,
-        minBytes,
-        props.workers,
-        getCloudRoots(),
-      );
-      activeJobId = jobId;
-      props.onSessionPatch({
-        dedupeJobId: jobId,
-        dedupeScopePath: scopePath,
-        dedupeMinSizeBytes: minBytes,
-      });
-      const snap = pollOnce(jobId);
-      if (snap && snap.stage !== "done" && snap.stage !== "cancelled" && snap.stage !== "error") {
-        pollTimer = setInterval(() => {
-          pollOnce(jobId);
-        }, POLL_INTERVAL_MS);
-      }
-    } catch (err) {
-      props.onStatusMsg(err instanceof Error ? err.message : String(err));
-    }
+    pending?.dispose();
+    admission.set("queued");
+    const workers = props.workers;
+    const request: ReturnType<typeof queueScan> = queueScan({
+      kind: "dedupeScan",
+      label: scopePath,
+      start: () => DiskTree.startDedupeScan(scanId, scopePath, minBytes, workers, getCloudRoots()),
+      started(jobId) {
+        pending = null;
+        admission.set(null);
+        activeJobId = jobId;
+        props.onSessionPatch({
+          dedupeJobId: jobId,
+          dedupeScopePath: scopePath,
+          dedupeMinSizeBytes: minBytes,
+        });
+        const snap = pollOnce(jobId);
+        if (snap && snap.stage !== "done" && snap.stage !== "cancelled" && snap.stage !== "error") {
+          pollTimer = setInterval(() => {
+            pollOnce(jobId);
+          }, POLL_INTERVAL_MS);
+        }
+      },
+      stopped(err) {
+        if (dedupeDisposed || pending !== request) return;
+        pending = null;
+        admission.set(err ? "error" : "cancelled");
+        if (err) props.onStatusMsg(err instanceof Error ? err.message : String(err));
+      },
+    });
+    pending = request;
   };
 
   let dedupeDisposed = false;
@@ -224,6 +238,9 @@ export function DiskTreeDuplicatesPanel(props: {
 
     queueMicrotask(() => {
       if (dedupeDisposed || seq !== scopeRunSeq) return;
+      pending?.dispose();
+      pending = null;
+      admission.set(null);
       // Re-attach existing session job when returning from another tab with matching scope & threshold
       if (
         activeJobId === null &&
@@ -233,6 +250,13 @@ export function DiskTreeDuplicatesPanel(props: {
         (props.initialMinSizeBytes || DEFAULT_DEDUPE_MIN_SIZE) === minBytes
       ) {
         const snap = DiskTree.pollDedupeStatus(props.initialJobId);
+        reportScanStatus(
+          "dedupeScan",
+          props.initialJobId,
+          snap.stage,
+          snap.hashedFiles,
+          snap.totalToHash,
+        );
         if (!(snap.stage === "error" && snap.error?.includes("not found"))) {
           activeJobId = props.initialJobId;
           progress.set(snap);
@@ -253,6 +277,8 @@ export function DiskTreeDuplicatesPanel(props: {
 
   cleanup(() => {
     dedupeDisposed = true;
+    pending?.dispose();
+    pending = null;
     stopPolling();
     activeJobId = null;
     props.onBusyChange?.(false);
@@ -414,9 +440,9 @@ export function DiskTreeDuplicatesPanel(props: {
     busyAction.set("trash");
     void (async () => {
       let failed = false;
-      beginBackgroundTask();
+      let cancelled = false;
+      const operation = beginOperation("trash", { hidden: true });
       try {
-        let cancelled = false;
         let deletedPermanently = false;
         let removedPaths = targets;
         const label = targets.length === 1 ? targets[0].split(/[\\/]/).pop() : undefined;
@@ -427,7 +453,10 @@ export function DiskTreeDuplicatesPanel(props: {
           const fallback = parseRecycleFallbackError(trashRes.error);
           if (!fallback) throw new Error(trashRes.error);
           const allowPerm = await promptPermanentDeleteFallback(fallback, label, targets.length);
-          if (!allowPerm) return;
+          if (!allowPerm) {
+            cancelled = true;
+            return;
+          }
           const permRes = await runPermanentDeleteJob(targets, label);
           cancelled = permRes.cancelled;
           removedPaths = permRes.removedTopLevel;
@@ -481,7 +510,7 @@ export function DiskTreeDuplicatesPanel(props: {
         failed = true;
         props.onStatusMsg(err instanceof Error ? err.message : String(err));
       } finally {
-        endBackgroundTask(failed);
+        operation.finish(failed ? "failed" : cancelled ? "cancelled" : "completed");
         busyAction.set(null);
       }
     })();
@@ -501,16 +530,37 @@ export function DiskTreeDuplicatesPanel(props: {
     busyAction.set("hardlink");
     void (async () => {
       let failed = false;
-      beginBackgroundTask();
+      let cancelled = false;
       let hlJobId: number | null = null;
+      const operation = beginOperation("hardlink", {
+        priority: "foreground",
+        label: props.focusedPath,
+        cancel: () => {
+          if (hlJobId !== null) FileSystem.cancelHardlinkDedupeJob(hlJobId);
+        },
+        release: () => {
+          if (hlJobId !== null) FileSystem.releaseHardlinkDedupeJob(hlJobId);
+        },
+      });
       try {
+        if (!(await operation.ready) || operation.disposed || operation.status === "cancelling") {
+          cancelled = true;
+          return;
+        }
         props.onSelfMutation?.();
         hlJobId = FileSystem.startHardlinkDedupeJob(tasks, getCloudRoots());
         let finalSnap: HardlinkJobProgress | null = null;
         while (true) {
           await new Promise<void>((r) => setTimeout(r, HARDLINK_POLL_MS));
+          if (operation.disposed) return;
           const snap = FileSystem.pollHardlinkDedupeJob(hlJobId);
-          if (!snap) break;
+          if (!snap) {
+            cancelled = true;
+            break;
+          }
+          cancelled = snap.state === "cancelled";
+          failed = snap.state === "error";
+          operation.report(snap.processedItems, snap.totalItems);
           hardlinkProgress.set(snap);
           finalSnap = snap;
           if (snap.state !== "running") break;
@@ -564,17 +614,15 @@ export function DiskTreeDuplicatesPanel(props: {
         failed = true;
         props.onStatusMsg(err instanceof Error ? err.message : String(err));
       } finally {
-        if (hlJobId !== null) {
-          FileSystem.releaseHardlinkDedupeJob(hlJobId);
-        }
         hardlinkProgress.set(null);
-        endBackgroundTask(failed);
+        operation.finish(failed ? "failed" : cancelled ? "cancelled" : "completed");
         busyAction.set(null);
       }
     })();
   };
 
   const isScanning = () => {
+    if (admission() === "queued") return true;
     const st = progress()?.stage;
     return st === "bucketing" || st === "metadata" || st === "partial_hash" || st === "full_hash";
   };
@@ -785,17 +833,17 @@ export function DiskTreeDuplicatesPanel(props: {
           <View class="flex-1 min-h-0 items-center justify-center gap-3 p-8 bg-background">
             <Icon name="copy" size={28} tone="primary" />
             <If
-              when={progress()?.stage === "cancelled"}
+              when={admission() === "cancelled" || progress()?.stage === "cancelled"}
               else={
                 <If
-                  when={progress()?.stage === "error"}
+                  when={admission() === "error" || progress()?.stage === "error"}
                   else={
                     <View class="w-96 max-w-full items-center gap-2.5">
                       <Text class="text-sm font-semibold text-foreground">
                         {t("diskTree.dedupe.scanningTitle", { path: props.focusedPath })}
                       </Text>
                       <Text class="text-xs text-muted-foreground tabular-nums">
-                        {stageDescription()}
+                        {admission() === "queued" ? t("tasks.queued") : stageDescription()}
                       </Text>
                       <ProgressBar
                         value={scanProgressFraction()}
@@ -806,8 +854,9 @@ export function DiskTreeDuplicatesPanel(props: {
                         variant="outline"
                         size="sm"
                         onPress={() => {
-                          if (activeJobId !== null) {
-                            DiskTree.cancelDedupeScan(activeJobId);
+                          if (pending) pending.cancel?.();
+                          else if (activeJobId !== null) {
+                            cancelScanTask("dedupeScan", activeJobId);
                             pollOnce(activeJobId);
                           }
                         }}

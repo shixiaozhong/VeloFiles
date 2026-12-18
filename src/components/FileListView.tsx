@@ -543,7 +543,7 @@ export function FileListView(props: {
     const path = state().path;
     const list = entries();
     if (enabled && !isVirtualView(path)) {
-      calculateFolderSizes(list, { force: false, channel: folderSizeChannel() });
+      calculateFolderSizes(list, { automatic: true, channel: folderSizeChannel() });
     }
   });
 

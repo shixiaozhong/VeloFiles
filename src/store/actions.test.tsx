@@ -26,6 +26,17 @@ import {
   upsertActiveTransfer,
   type ActiveTransferProgress,
 } from "./actionsCore";
+import {
+  blockingTaskCount,
+  clearFinishedTasks,
+  finishedTasks,
+  getBackgroundTask,
+  inlineTasks,
+  registerTask,
+  taskSettingsReady,
+} from "./backgroundTasks";
+import { createTaskScheduler, MAX_TASKS } from "./taskScheduler";
+import { createJobChannels } from "./jobChannels";
 import { reversiblePairs } from "./actionsHistory";
 import { openExplorerWindow, openWindows, removeExplorerWindow } from "./windows";
 import {
@@ -698,5 +709,269 @@ test("dynamically scales and deduplicates DiskTree worker presets across CPU cor
       expect(w).toBeLessThanOrEqual(cpus);
       prev = w;
     }
+  }
+});
+
+test("tracks task handles independently and releases each native job once", () => {
+  const before = blockingTaskCount();
+  const events: string[] = [];
+  const transfer = registerTask("move", {
+    hidden: true,
+    blocksQuit: true,
+    pause: () => events.push("pause"),
+    resume: () => events.push("resume"),
+    cancel: () => events.push("cancel"),
+    release: () => events.push("release"),
+  });
+  const scan = registerTask("gitStatus");
+  try {
+    expect(blockingTaskCount()).toBe(before + 1);
+    transfer.pause?.();
+    transfer.pause?.();
+    transfer.resume?.();
+    transfer.cancel?.();
+    transfer.report(2, 4, false);
+    expect(transfer.progress).toBe(0.5);
+    expect(transfer.status).toBe("cancelling");
+    expect(scan.status).toBe("running");
+    transfer.dispose();
+    transfer.finish("completed");
+    expect(transfer.status).toBe("cancelled");
+    expect(events).toEqual(["pause", "resume", "cancel", "release"]);
+    expect(blockingTaskCount()).toBe(before);
+  } finally {
+    transfer.dispose();
+    scan.dispose();
+  }
+});
+
+test("replacing a scan channel invalidates an already queued poll", async () => {
+  await taskSettingsReady;
+  const channels = createJobChannels("gitStatus", 1000);
+  const events: string[] = [];
+  try {
+    for (const id of ["old", "new"]) {
+      channels.start("left", {
+        open: () => {
+          events.push("start " + id);
+          return 1;
+        },
+        immediate: true,
+        poll: () => {
+          events.push("poll " + id);
+          return "completed";
+        },
+        release: () => events.push("release " + id),
+      });
+    }
+    await Promise.resolve();
+    expect(events).toEqual(["release old", "start new", "poll new", "release new"]);
+  } finally {
+    channels.stopAll();
+  }
+});
+
+test("only manual size calculations appear alongside user transfers during navigation", async () => {
+  await taskSettingsReady;
+  const before = inlineTasks().length;
+  const results = finishedTasks().length;
+  const git = createJobChannels("gitStatus", 1000);
+  const sizes = createJobChannels("folderSize", 1000);
+  const job = { open: () => 1, poll: () => null, release: () => {} };
+  const copy = registerTask("copy");
+  try {
+    for (const label of ["first", "second"]) {
+      git.start("left", { ...job, label });
+      sizes.start("left", { ...job, label, hidden: true });
+      expect(inlineTasks().length).toBe(before + 1);
+      expect(inlineTasks().some((task) => task.label === label)).toBe(false);
+      await Promise.resolve();
+      expect(inlineTasks().length).toBe(before + 1);
+      expect(inlineTasks().some((task) => task.label === label)).toBe(false);
+    }
+    git.stopAll();
+    sizes.stopAll();
+    expect(finishedTasks().length).toBe(results);
+    sizes.start("left", {
+      ...job,
+      label: "manual",
+      immediate: true,
+      poll: () => "completed",
+    });
+    expect(inlineTasks().length).toBe(before + 2);
+    expect(inlineTasks().some((task) => task.label === "manual")).toBe(true);
+    await Promise.resolve();
+    expect(inlineTasks().length).toBe(before + 1);
+    expect(finishedTasks()[0].kind).toBe("folderSize");
+    expect(finishedTasks()[0].status).toBe("completed");
+  } finally {
+    git.stopAll();
+    sizes.stopAll();
+    copy.dispose();
+    clearFinishedTasks();
+  }
+  expect(inlineTasks().length).toBe(before);
+});
+
+test("index monitoring and updates stay out of the bottom task bar", async () => {
+  await taskSettingsReady;
+  const before = inlineTasks().length;
+  const results = finishedTasks().length;
+  const visibleIds = () => inlineTasks().map((task) => task.id);
+  const original = visibleIds();
+  const jobs = [
+    registerTask("searchIndex"),
+    registerTask("updateCheck", { priority: "maintenance" }),
+    registerTask("updateCheck", { priority: "foreground" }),
+    registerTask("updateDownload", { priority: "foreground" }),
+    registerTask("updateDownload", { priority: "maintenance" }),
+  ];
+  try {
+    expect(visibleIds()).toEqual(original);
+    expect(inlineTasks().length).toBe(before);
+    for (const job of jobs) {
+      expect(await job.ready).toBe(true);
+      expect(getBackgroundTask(job.id)).toBe(job);
+      job.report(1, 2);
+      expect(job.progress).toBe(0.5);
+      expect(visibleIds()).toEqual(original);
+      job.finish("completed");
+    }
+    expect(finishedTasks().length).toBe(results);
+    expect(inlineTasks().length).toBe(before);
+  } finally {
+    for (const job of jobs) job.dispose();
+  }
+});
+
+test("reserves capacity for user operations and schedules queued jobs by priority then FIFO", () => {
+  const scheduler = createTaskScheduler();
+  scheduler.setLimit(2);
+  const started: string[] = [];
+  const scan = scheduler.enqueue("scan", () => started.push("scan"));
+  const background = scheduler.enqueue("maintenance", () => started.push("maintenance"));
+  const second = scheduler.enqueue("scan", () => started.push("second"));
+  const removed = scheduler.enqueue("foreground", () => started.push("first"));
+  const next = scheduler.enqueue("foreground", () => started.push("next"));
+  const last = scheduler.enqueue("foreground", () => started.push("last"));
+  expect(started).toEqual(["scan", "first"]);
+  removed();
+  removed();
+  expect(started).toEqual(["scan", "first", "next"]);
+  scan();
+  expect(started).toEqual(["scan", "first", "next", "last"]);
+  next();
+  last();
+  expect(started).toEqual(["scan", "first", "next", "last", "second"]);
+  second();
+  expect(started).toEqual(["scan", "first", "next", "last", "second", "maintenance"]);
+  background();
+});
+
+test("changing the task limit drains queued work without interrupting active jobs", () => {
+  const scheduler = createTaskScheduler();
+  const started: number[] = [];
+  scheduler.suspend();
+  scheduler.setLimit(1);
+  const jobs = [1, 2, 3, 4].map((id) => scheduler.enqueue("foreground", () => started.push(id)));
+  jobs[2]();
+  expect(started).toEqual([]);
+  scheduler.resume();
+  expect(started).toEqual([1]);
+  scheduler.setLimit(2);
+  expect(started).toEqual([1, 2]);
+  scheduler.setLimit(1);
+  jobs[0]();
+  expect(started).toEqual([1, 2]);
+  jobs[1]();
+  expect(started).toEqual([1, 2, 4]);
+  jobs[3]();
+});
+
+test("cancelling a queued task never calls the native cancellation handler", async () => {
+  await taskSettingsReady;
+  const held: ReturnType<typeof registerTask>[] = [];
+  const events: string[] = [];
+  try {
+    for (let i = 0; i < MAX_TASKS; i++) {
+      held.push(registerTask("gitStatus", { priority: "foreground" }));
+    }
+    const pending = registerTask("folderSize", {
+      priority: "maintenance",
+      cancel: () => events.push("cancel"),
+      release: () => events.push("release"),
+    });
+    held.push(pending);
+    expect(pending.status).toBe("queued");
+    pending.cancel?.();
+    expect(await pending.ready).toBe(false);
+    expect(pending.status).toBe("cancelled");
+    expect(events).toEqual(["release"]);
+  } finally {
+    for (const task of held) task.dispose();
+  }
+});
+
+test("a queued transfer leaves the waiting list when its live progress takes over", async () => {
+  await taskSettingsReady;
+  const held = Array.from({ length: MAX_TASKS }, () =>
+    registerTask("gitStatus", { priority: "foreground" }),
+  );
+  const transfer = registerTask("copy", {
+    priority: "foreground",
+    transferBanner: true,
+    label: "source/OrcaSlicer",
+    destination: "target/3mf-engine",
+  });
+  const waiting = () => inlineTasks().some((item) => item.id === transfer.id);
+  try {
+    expect(waiting()).toBe(true);
+    expect(transfer.label).toBe("OrcaSlicer → 3mf-engine");
+    for (const job of held) job.dispose();
+    expect(await transfer.ready).toBe(true);
+    expect(waiting()).toBe(false);
+    transfer.finish("completed");
+    expect(finishedTasks().filter((item) => item.id === transfer.id).length).toBe(1);
+  } finally {
+    transfer.dispose();
+    for (const job of held) job.dispose();
+    clearFinishedTasks();
+  }
+});
+
+test("finished tasks retain their results without retaining active handles", () => {
+  const before = inlineTasks().length;
+  const blocking = blockingTaskCount();
+  for (const result of ["completed", "cancelled", "failed"] as const) {
+    const task = registerTask("copy", { label: "folder/example.txt", blocksQuit: true });
+    task.finish(result);
+    task.finish("failed");
+    expect(getBackgroundTask(task.id)).toBe(undefined);
+    expect(inlineTasks().length).toBe(before);
+    expect(blockingTaskCount()).toBe(blocking);
+    expect(finishedTasks().filter((item) => item.id === task.id)).toEqual([
+      { id: task.id, windowId: task.windowId, kind: "copy", label: "example.txt", status: result },
+    ]);
+  }
+  const count = finishedTasks().length;
+  registerTask("gitStatus").finish("completed");
+  registerTask("extract").finish("completed", true);
+  expect(finishedTasks().length).toBe(count);
+  expect(
+    finishedTasks()
+      .slice(0, 3)
+      .map((item) => item.status),
+  ).toEqual(["failed", "cancelled", "completed"]);
+
+  const active = registerTask("move", { blocksQuit: true });
+  try {
+    clearFinishedTasks();
+    expect(finishedTasks()).toEqual([]);
+    expect(getBackgroundTask(active.id)).toBe(active);
+    expect(inlineTasks().length).toBe(before + 1);
+    expect(blockingTaskCount()).toBe(blocking + 1);
+  } finally {
+    active.dispose();
+    clearFinishedTasks();
   }
 });

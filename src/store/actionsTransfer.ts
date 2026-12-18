@@ -1,4 +1,5 @@
 // Async file copy/move transfers, paste, dual-pane transfer, and folder drag-drop actions.
+import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
 import {
   FileSystem,
@@ -21,23 +22,17 @@ import {
 import { migrateMovedTags, retainedSourceTags } from "./tags";
 import {
   askConflictResolution,
-  beginBackgroundTask,
   captureActionOrigin,
   clipboardForPaste,
-  endBackgroundTask,
   refreshSystemClipboard,
-  removeActiveTransfer,
   finishCut,
   showCleanupWarnings,
   showNotice,
-  upsertActiveTransfer,
   type ActionOrigin,
 } from "./actionsCore";
 import { historyRecord, pushUndo, reversiblePairs } from "./actionsHistory";
 import { extractSelectedArchiveItems } from "./actionsArchive";
 import { isRecentExternalDragPath } from "./dragDrop";
-
-const TRANSFER_POLL_MS = 40;
 
 export interface TransferBatchOutcome {
   completed: TransferPair[];
@@ -153,65 +148,22 @@ export async function transferEntries(
   }
 
   // Stage 2: Execute chunked copy/move in background thread and stream progress.
-  let jobId = 0;
+  let finalSnap: ReturnType<typeof FileSystem.pollTransferJob>;
   try {
-    jobId = await Promise.resolve(FileSystem.startTransferJob(plan, dest, kind));
+    finalSnap = await runFileJob({
+      kind,
+      start: () => FileSystem.startTransferJob(plan, dest, kind),
+      windowId: origin.windowId,
+      destDir: dest,
+      label: paths.length === 1 ? paths[0] : dest,
+      poll: (id) => FileSystem.pollTransferJob(id),
+      bytes: (snap) => snap.transferredBytes,
+      failed: (snap) => snap.completed.some((pair) => !!pair.cleanup),
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     showNotice(msg, true, origin.ui);
     return { completed: [], processedCount: 0, skippedSources: [], cancelled: false, error: msg };
-  }
-
-  const taskKey = `transfer:${jobId}`;
-  beginBackgroundTask();
-  let lastTickAt = Date.now();
-  let activeMs = 0;
-  let finalSnap: ReturnType<typeof FileSystem.pollTransferJob> = null;
-
-  try {
-    while (true) {
-      await new Promise<void>((resolve) => setTimeout(resolve, TRANSFER_POLL_MS));
-      const now = Date.now();
-      const dt = Math.max(0, now - lastTickAt);
-      lastTickAt = now;
-      const snap = await Promise.resolve(FileSystem.pollTransferJob(jobId));
-      if (!snap) {
-        finalSnap = null;
-        break;
-      }
-      finalSnap = snap;
-      if (snap.state !== "running" && snap.state !== "paused") {
-        break;
-      }
-      const isPaused = snap.state === "paused";
-      if (!isPaused) {
-        activeMs += dt;
-      }
-      const elapsedSec = Math.max(0.05, activeMs / 1000);
-      const bytesPerSec =
-        !isPaused && snap.transferredBytes > 0 ? snap.transferredBytes / elapsedSec : 0;
-      upsertActiveTransfer({
-        taskKey,
-        windowId: origin.windowId,
-        jobId,
-        kind,
-        destDir: dest,
-        totalBytes: snap.totalBytes,
-        transferredBytes: snap.transferredBytes,
-        totalItems: snap.totalItems,
-        processedItems: snap.processedItems,
-        currentName: snap.currentName,
-        bytesPerSec,
-        paused: isPaused,
-        cancelling: false,
-      });
-    }
-  } finally {
-    FileSystem.releaseTransferJob(jobId);
-    removeActiveTransfer(taskKey);
-    endBackgroundTask(
-      finalSnap?.state === "error" || !!finalSnap?.completed.some((pair) => pair.cleanup),
-    );
   }
 
   if (!finalSnap) {

@@ -1,4 +1,5 @@
 // Recycle Bin and permanent delete background job workflows.
+import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
@@ -10,17 +11,7 @@ import { t } from "../i18n";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { clearTagsUnderPaths } from "./tags";
 import { bumpTrashVersion, refreshChangedPaths } from "./tabs";
-import {
-  beginBackgroundTask,
-  captureActionOrigin,
-  endBackgroundTask,
-  removeActiveTransfer,
-  showNotice,
-  upsertActiveTransfer,
-  type ActionOrigin,
-} from "./actionsCore";
-
-const DELETE_POLL_MS = 40;
+import { beginOperation, captureActionOrigin, showNotice, type ActionOrigin } from "./actionsCore";
 
 export type RecycleFallbackReason =
   | { kind: "tooLarge"; limitBytes: number }
@@ -86,49 +77,23 @@ export async function runPermanentDeleteJob(
   targetLabel: string | undefined,
   origin: ActionOrigin = captureActionOrigin(),
 ): Promise<DeleteJobOutcome> {
-  try {
-    Git.unwatchUnder(paths);
-  } catch {
-    // ignore if git module unavailable
-  }
-  const jobId = await Promise.resolve(FileSystem.startDeleteJob(paths));
-  const taskKey = `delete:${jobId}`;
-  const startedAt = Date.now();
-  let finalSnap: ReturnType<typeof FileSystem.pollDeleteJob> = null;
-  try {
-    while (true) {
-      await new Promise<void>((resolve) => setTimeout(resolve, DELETE_POLL_MS));
-      const snap = await Promise.resolve(FileSystem.pollDeleteJob(jobId));
-      if (!snap) {
-        finalSnap = null;
-        break;
+  const finalSnap = await runFileJob({
+    kind: "delete",
+    label: targetLabel ?? paths[0],
+    start: () => {
+      try {
+        Git.unwatchUnder(paths);
+      } catch {
+        // The Git extension is optional.
       }
-      finalSnap = snap;
-      if (snap.state !== "running") {
-        break;
-      }
-      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
-      const bytesPerSec = snap.deletedBytes > 0 ? snap.deletedBytes / elapsedSec : 0;
-      upsertActiveTransfer({
-        taskKey,
-        windowId: origin.windowId,
-        jobId,
-        kind: "delete",
-        destDir: "",
-        targetLabel,
-        totalBytes: snap.totalBytes,
-        transferredBytes: snap.deletedBytes,
-        totalItems: snap.totalItems,
-        processedItems: snap.processedItems,
-        currentName: snap.currentName,
-        bytesPerSec,
-        cancelling: false,
-      });
-    }
-  } finally {
-    FileSystem.releaseDeleteJob(jobId);
-    removeActiveTransfer(taskKey);
-  }
+      return FileSystem.startDeleteJob(paths);
+    },
+    windowId: origin.windowId,
+    destDir: "",
+    targetLabel,
+    poll: (id) => FileSystem.pollDeleteJob(id),
+    bytes: (snap) => snap.deletedBytes,
+  });
   if (!finalSnap) {
     return { cancelled: true, removedTopLevel: [], error: null };
   }
@@ -149,49 +114,23 @@ export async function runTrashJob(
   targetLabel: string | undefined,
   origin: ActionOrigin = captureActionOrigin(),
 ): Promise<TrashJobOutcome> {
-  try {
-    Git.unwatchUnder(paths);
-  } catch {
-    // ignore if git module unavailable
-  }
-  const jobId = await Promise.resolve(OsShell.startTrashJob(paths));
-  const taskKey = `trash:${jobId}`;
-  const startedAt = Date.now();
-  let finalSnap: ReturnType<typeof OsShell.pollTrashJob> = null;
-  try {
-    while (true) {
-      await new Promise<void>((resolve) => setTimeout(resolve, DELETE_POLL_MS));
-      const snap = await Promise.resolve(OsShell.pollTrashJob(jobId));
-      if (!snap) {
-        finalSnap = null;
-        break;
+  const finalSnap = await runFileJob({
+    kind: "trash",
+    label: targetLabel ?? paths[0],
+    start: () => {
+      try {
+        Git.unwatchUnder(paths);
+      } catch {
+        // The Git extension is optional.
       }
-      finalSnap = snap;
-      if (snap.state !== "running") {
-        break;
-      }
-      const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
-      const bytesPerSec = snap.processedBytes > 0 ? snap.processedBytes / elapsedSec : 0;
-      upsertActiveTransfer({
-        taskKey,
-        windowId: origin.windowId,
-        jobId,
-        kind: "trash",
-        destDir: "",
-        targetLabel,
-        totalBytes: snap.totalBytes,
-        transferredBytes: snap.processedBytes,
-        totalItems: snap.totalItems,
-        processedItems: snap.processedItems,
-        currentName: snap.currentName,
-        bytesPerSec,
-        cancelling: false,
-      });
-    }
-  } finally {
-    OsShell.releaseTrashJob(jobId);
-    removeActiveTransfer(taskKey);
-  }
+      return OsShell.startTrashJob(paths);
+    },
+    windowId: origin.windowId,
+    destDir: "",
+    targetLabel,
+    poll: (id) => OsShell.pollTrashJob(id),
+    bytes: (snap) => snap.processedBytes,
+  });
   if (!finalSnap) {
     return { cancelled: true, error: null };
   }
@@ -207,6 +146,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   if (targets.length === 0) return;
   if (targets.some((e) => isArchiveView(e.path))) return;
 
+  const paths = targets.map((e) => e.path);
   const isSingle = targets.length === 1;
   const targetLabel = isSingle ? targets[0].name : undefined;
 
@@ -226,12 +166,11 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
     });
     if (action !== "delete") return;
   }
-  const paths = targets.map((e) => e.path);
   let failed = false;
   let deletedPermanently = permanent;
   let cancelled = false;
   let removedPaths: string[] = paths;
-  beginBackgroundTask();
+  const operation = beginOperation(permanent ? "delete" : "trash", { hidden: true });
   try {
     if (permanent) {
       const res = await runPermanentDeleteJob(paths, targetLabel, origin);
@@ -249,7 +188,10 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
           targetLabel,
           targets.length,
         );
-        if (!allowPerm) return;
+        if (!allowPerm) {
+          cancelled = true;
+          return;
+        }
         const permRes = await runPermanentDeleteJob(paths, targetLabel, origin);
         cancelled = permRes.cancelled;
         removedPaths = permRes.removedTopLevel;
@@ -291,6 +233,6 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
     failed = true;
     showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
   } finally {
-    endBackgroundTask(failed);
+    operation.finish(failed ? "failed" : cancelled ? "cancelled" : "completed");
   }
 }

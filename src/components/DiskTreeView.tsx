@@ -1,4 +1,5 @@
 // Full-tab DiskTree-style storage analyzer backed by the standalone `disk-tree` Rust nshm crate.
+import { cancelScanTask, reportScanStatus, queueScan } from "../store/tabsDiskTree";
 import {
   batch,
   cleanup,
@@ -29,7 +30,7 @@ import { formatBytes } from "../format";
 import { localizedDiskCategoryLabel, t } from "../i18n";
 import {
   activeDialog,
-  beginBackgroundTask,
+  beginOperation,
   bumpTrashVersion,
   clearTagsUnderPaths,
   copyPathsToClipboard,
@@ -39,7 +40,6 @@ import {
   diskTreeShowHidden,
   diskTreeSort,
   diskTreeWorkerPreset,
-  endBackgroundTask,
   getDiskTreeSession,
   invalidateFolderSizesForPaths,
   launcherOpen,
@@ -117,7 +117,14 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const externalChangeCount = signal(0);
   const externalBannerDismissed = signal(false);
 
-  const isBusy = () => progress()?.state === "scanning" || dedupeBusy() || busyTrash();
+  const admission = signal<"queued" | "cancelled" | "error" | null>(null);
+  let pending: ReturnType<typeof queueScan> | null = null;
+  function discardPending() {
+    pending?.dispose();
+    pending = null;
+  }
+  const isBusy = () =>
+    admission() === "queued" || progress()?.state === "scanning" || dedupeBusy() || busyTrash();
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let watchPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -336,6 +343,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       return null;
     }
     const snap = DiskTree.pollStatus(expectedScanId);
+    reportScanStatus("diskScan", expectedScanId, snap.state);
     if (activeScanId !== expectedScanId) {
       return null;
     }
@@ -388,31 +396,44 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       externalChangeCount.set(0);
       externalBannerDismissed.set(false);
     });
-    try {
-      const scanId = DiskTree.startScan(root, includeHidden, apparentSize, workers);
-      activeScanId = scanId;
-      setDiskTreeSession(tabId, {
-        scanId,
-        rootPath: root,
-        includeHidden,
-        apparentSize,
-        focusedPath: root,
-        listTab: initialListTab,
-        filterQuery: initialFilterQuery,
-        selectedCategory: initialCategory,
-        viewMode: viewMode(),
-        dedupeJobId: null,
-        dedupeScopePath: null,
-      });
-      const snap = pollOnce(scanId, root);
-      if (snap?.state === "scanning") {
-        pollTimer = setInterval(() => {
-          pollOnce(scanId, root);
-        }, 100);
-      }
-    } catch (err) {
-      statusMsg.set(err instanceof Error ? err.message : String(err));
-    }
+    discardPending();
+    admission.set("queued");
+    const request: ReturnType<typeof queueScan> = queueScan({
+      kind: "diskScan",
+      label: root,
+      start: () => DiskTree.startScan(root, includeHidden, apparentSize, workers),
+      started(scanId) {
+        pending = null;
+        admission.set(null);
+        activeScanId = scanId;
+        setDiskTreeSession(tabId, {
+          scanId,
+          rootPath: root,
+          includeHidden,
+          apparentSize,
+          focusedPath: root,
+          listTab: initialListTab,
+          filterQuery: initialFilterQuery,
+          selectedCategory: initialCategory,
+          viewMode: viewMode(),
+          dedupeJobId: null,
+          dedupeScopePath: null,
+        });
+        const snap = pollOnce(scanId, root);
+        if (snap?.state === "scanning") {
+          pollTimer = setInterval(() => {
+            pollOnce(scanId, root);
+          }, 100);
+        }
+      },
+      stopped(err) {
+        if (pending !== request || diskTreeDisposed || activeTabKey !== tabId) return;
+        pending = null;
+        admission.set(err ? "error" : "cancelled");
+        if (err) statusMsg.set(err instanceof Error ? err.message : String(err));
+      },
+    });
+    pending = request;
   };
 
   const attachOrStartScan = (
@@ -422,6 +443,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     apparentSize: boolean,
     workers: number,
   ) => {
+    discardPending();
+    admission.set(null);
     stopPolling();
     stopWatchPolling();
     clearFilterTimer();
@@ -437,6 +460,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       existing.apparentSize === apparentSize
     ) {
       const snap = DiskTree.pollStatus(existing.scanId);
+      reportScanStatus("diskScan", existing.scanId, snap.state);
       if (!(snap.state === "error" && !snap.rootPath)) {
         activeScanId = existing.scanId;
         liveFilterQuery = existing.filterQuery;
@@ -532,6 +556,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
 
   cleanup(() => {
     diskTreeDisposed = true;
+    discardPending();
     stopPolling();
     // Keep the Rust subtree watcher bound to `scanId` alive across tab switches so edits made
     // while in another tab are surfaced immediately when returning; `releaseScan` stops it on close.
@@ -557,9 +582,13 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   };
 
   const cancelCurrentScan = () => {
+    if (pending) {
+      pending.cancel?.();
+      return;
+    }
     if (activeScanId === null) return;
     const id = activeScanId;
-    DiskTree.cancelScan(id);
+    cancelScanTask("diskScan", id);
     pollOnce(id, props.rootPath);
   };
 
@@ -569,10 +598,10 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     busyTrash.set(true);
     void (async () => {
       let failed = false;
-      beginBackgroundTask();
+      let cancelled = false;
+      const operation = beginOperation("trash", { hidden: true });
       try {
         let deletedPermanently = false;
-        let cancelled = false;
         suppressSelfMutation();
         const trashRes = await runTrashJob([itemPath], itemName);
         cancelled = trashRes.cancelled;
@@ -580,7 +609,10 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           const fallback = parseRecycleFallbackError(trashRes.error);
           if (!fallback) throw new Error(trashRes.error);
           const allowPerm = await promptPermanentDeleteFallback(fallback, itemName, 1);
-          if (!allowPerm) return;
+          if (!allowPerm) {
+            cancelled = true;
+            return;
+          }
           const permRes = await runPermanentDeleteJob([itemPath], itemName);
           cancelled = permRes.cancelled;
           deletedPermanently = true;
@@ -618,7 +650,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         failed = true;
         statusMsg.set(err instanceof Error ? err.message : String(err));
       } finally {
-        endBackgroundTask(failed);
+        operation.finish(failed ? "failed" : cancelled ? "cancelled" : "completed");
         busyTrash.set(false);
       }
     })();
@@ -813,14 +845,16 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           <View class="flex-1 min-h-0 items-center justify-center gap-3 p-6 bg-background">
             <Icon name="chart-pie" size={32} tone="primary" />
             <If
-              when={progress()?.state === "error"}
+              when={admission() === "error" || progress()?.state === "error"}
               else={
                 <If
-                  when={progress()?.state === "cancelled"}
+                  when={admission() === "cancelled" || progress()?.state === "cancelled"}
                   else={
                     <>
                       <Text class="text-sm font-semibold text-foreground">
-                        {t("diskTree.scanning", { path: props.rootPath })}
+                        {admission() === "queued"
+                          ? t("tasks.queued")
+                          : t("diskTree.scanning", { path: props.rootPath })}
                       </Text>
                       <If when={progress()}>
                         {(p) => (

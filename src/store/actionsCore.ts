@@ -15,6 +15,15 @@ import { localizeNativeError, t } from "../i18n";
 import { logError } from "../logger";
 import { is3mfPath, isArchiveView, isBrowsableArchivePath } from "../archivePath";
 import { clearAllArchivePasswords } from "./archivePasswords";
+import {
+  blockingTaskCount,
+  disposeBackgroundTasks,
+  getBackgroundTask,
+  registerTask,
+  type BackgroundTask,
+  type TaskKind,
+  type TaskOptions,
+} from "./backgroundTasks";
 import { cleanupFolderSizeJobs } from "./folderSizes";
 import { cleanupGitStatusJobs } from "./gitStatus";
 import {
@@ -28,7 +37,7 @@ import {
   type PaneId,
   type TabsStore,
 } from "./tabs";
-import { currentWindowId, openWindows } from "./windows";
+import { currentWindowId, openWindows, tasksForWindow } from "./windows";
 
 export interface ClipboardState {
   mode: "copy" | "cut";
@@ -210,7 +219,6 @@ function setAllWindowsProgress(
 
 const _clipboard = signal<ClipboardState | null>(null);
 const _systemClipboardFiles = signal<string[]>([]);
-const _activeTaskCount = signal(0);
 const _activeTransfers = signal<ActiveTransferProgress[]>([]);
 
 let systemClipboardSignatureAtInternalCopy = "";
@@ -263,7 +271,7 @@ export function setInlineRenameState(
 function syncAggregateWindowsProgress() {
   const jobs = _activeTransfers();
   if (jobs.length === 0) {
-    if (_activeTaskCount() > 0) {
+    if (blockingTaskCount() > 0) {
       setAllWindowsProgress({ state: "indeterminate" });
     }
     return;
@@ -319,23 +327,16 @@ export function removeActiveTransfer(taskKey: string) {
 }
 
 export function activeTransfersForWindow(windowId = currentWindowId()): ActiveTransferProgress[] {
-  const all = _activeTransfers();
-  if (all.length === 0) return [];
-  const windows = openWindows();
-  const liveIds = new Set(windows.map((w) => w.id));
-  const fallbackWinId = windows[0]?.id ?? "main";
-  return all.filter((item) =>
-    liveIds.has(item.windowId) ? item.windowId === windowId : windowId === fallbackWinId,
-  );
+  return tasksForWindow(_activeTransfers(), windowId);
 }
 
 /** Prompts before quitting if a background archive/file operation is still active. */
 export async function confirmQuitIfBusy(): Promise<boolean> {
-  if (_activeTaskCount() <= 0) return true;
+  if (blockingTaskCount() <= 0) return true;
   if (confirmingQuit) return false;
   confirmingQuit = true;
   try {
-    const count = _activeTaskCount();
+    const count = blockingTaskCount();
     const { action } = await AlertDialog.show({
       title: t("actions.quitBusyTitle"),
       description:
@@ -386,6 +387,8 @@ export function cleanupActionResources() {
     resolve(null);
   }
   clearAllArchivePasswords();
+  disposeBackgroundTasks();
+  legacyTasks.length = 0;
   FileSystem.cancelAllTransferJobs();
   FileSystem.cancelAllArchiveJobs();
   FileSystem.cancelAllDeleteJobs();
@@ -455,19 +458,35 @@ export function cutSelected(overridePaths?: string[]) {
   );
 }
 
+// Retain the original paired API for callers without native task handles.
+const legacyTasks: BackgroundTask[] = [];
 export function beginBackgroundTask() {
+  legacyTasks.push(beginOperation("operation", { hidden: true }));
+}
+
+export function endBackgroundTask(failed: boolean) {
+  legacyTasks.pop()?.finish(failed ? "failed" : "completed");
+}
+
+export function beginOperation(
+  kind: TaskKind,
+  controls: Omit<TaskOptions, "blocksQuit" | "onFinish"> = {},
+) {
   if (progressErrorTimer) {
     clearTimeout(progressErrorTimer);
     progressErrorTimer = null;
   }
-  _activeTaskCount.update((c) => c + 1);
+  const task = registerTask(kind, {
+    ...controls,
+    blocksQuit: true,
+    onFinish: (result) => finishOperation(result === "failed"),
+  });
   syncAggregateWindowsProgress();
+  return task;
 }
 
-export function endBackgroundTask(failed: boolean) {
-  const remaining = Math.max(0, _activeTaskCount() - 1);
-  _activeTaskCount.set(remaining);
-  if (remaining > 0) {
+function finishOperation(failed: boolean) {
+  if (blockingTaskCount() > 0) {
     syncAggregateWindowsProgress();
     return;
   }
@@ -475,7 +494,7 @@ export function endBackgroundTask(failed: boolean) {
   if (failed) {
     setAllWindowsProgress({ value: 1, state: "error" });
     progressErrorTimer = setTimeout(() => {
-      if (_activeTaskCount() === 0) {
+      if (blockingTaskCount() === 0) {
         setAllWindowsProgress(null);
       }
       progressErrorTimer = null;
@@ -655,7 +674,7 @@ export const quickLookEntry = () => currentUi().quickLookEntry();
 export const propertiesEntry = () => currentUi().propertiesEntry();
 export const notice = () => currentUi().notice();
 export const toasts = () => currentUi().toasts();
-export const activeTaskCount = () => _activeTaskCount();
+export const activeTaskCount = () => blockingTaskCount();
 
 export function resolveConflictPrompt(
   choice: ConflictChoice,
@@ -688,13 +707,11 @@ export function togglePauseActiveTransfer(taskKey?: string) {
     ? _activeTransfers().find((item) => item.taskKey === taskKey)
     : activeTransfer();
   if (!target || target.cancelling) return;
-  if (target.kind !== "copy" && target.kind !== "move") return;
+  const task = getBackgroundTask(target.taskKey);
+  if (!task?.pause || !task.resume) return;
   const nextPaused = !target.paused;
-  if (nextPaused) {
-    FileSystem.pauseTransferJob(target.jobId);
-  } else {
-    FileSystem.resumeTransferJob(target.jobId);
-  }
+  if (nextPaused) task.pause();
+  else task.resume();
   upsertActiveTransfer({
     ...target,
     paused: nextPaused,
@@ -707,16 +724,10 @@ export function cancelActiveTransfer(taskKey?: string) {
     ? _activeTransfers().find((item) => item.taskKey === taskKey)
     : activeTransfer();
   if (!target || target.cancelling) return;
+  const task = getBackgroundTask(target.taskKey);
+  if (!task?.cancel) return;
+  task.cancel();
   upsertActiveTransfer({ ...target, cancelling: true });
-  if (target.kind === "compress" || target.kind === "extract") {
-    FileSystem.cancelArchiveJob(target.jobId);
-  } else if (target.kind === "delete") {
-    FileSystem.cancelDeleteJob(target.jobId);
-  } else if (target.kind === "trash") {
-    OsShell.cancelTrashJob(target.jobId);
-  } else {
-    FileSystem.cancelTransferJob(target.jobId);
-  }
 }
 
 export function openProperties(entry?: FileEntry) {
