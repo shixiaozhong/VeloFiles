@@ -200,7 +200,6 @@ export function DiskTreeDuplicatesPanel(props: {
       label: scopePath,
       start: () => DiskTree.startDedupeScan(scanId, scopePath, minBytes, workers, getCloudRoots()),
       started(jobId) {
-        pending = null;
         admission.set(null);
         activeJobId = jobId;
         props.onSessionPatch({
@@ -214,10 +213,15 @@ export function DiskTreeDuplicatesPanel(props: {
             pollOnce(jobId);
           }, POLL_INTERVAL_MS);
         }
+        pending = null;
       },
       stopped(err) {
         if (dedupeDisposed || pending !== request) return;
         pending = null;
+        if (err && activeJobId !== null) {
+          activeJobId = null;
+          props.onSessionPatch({ dedupeJobId: null, dedupeScopePath: null });
+        }
         admission.set(err ? "error" : "cancelled");
         if (err) props.onStatusMsg(err instanceof Error ? err.message : String(err));
       },
@@ -450,14 +454,23 @@ export function DiskTreeDuplicatesPanel(props: {
       const operation = beginOperation("trash", { hidden: true });
       try {
         let deletedPermanently = false;
-        let removedPaths = targets;
+        let removedPaths: string[] = [];
         const label = targets.length === 1 ? targets[0].split(/[\\/]/).pop() : undefined;
         props.onSelfMutation?.();
         const trashRes = await runTrashJob(targets, label);
         cancelled = trashRes.cancelled;
+        removedPaths = trashRes.removedTopLevel;
         if (trashRes.error) {
           const fallback = parseRecycleFallbackError(trashRes.error);
-          if (!fallback) throw new Error(trashRes.error);
+          if (!fallback) {
+            if (removedPaths.length > 0) {
+              for (const p of removedPaths) DiskTree.removePath(props.scanId, p);
+              invalidateFolderSizesForPaths(removedPaths);
+              refreshChangedPaths(removedPaths);
+              props.onPathsRemovedFromArena(removedPaths);
+            }
+            throw new Error(trashRes.error);
+          }
           const allowPerm = await promptPermanentDeleteFallback(fallback, label, targets.length);
           if (!allowPerm) {
             cancelled = true;

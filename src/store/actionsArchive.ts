@@ -1,5 +1,5 @@
 // Archive compression, extraction, virtual archive opening, and encrypted archive unlock workflows.
-import { childPath, pathConflict, reservePaths, withPaths } from "./pathConflicts";
+import { childPath, reservePaths, withPaths } from "./pathConflicts";
 import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
 import {
@@ -278,28 +278,119 @@ export async function extractArchiveEntry(
     return;
   }
 
-  // Direct extraction may write any child, including previously absent entries.
+  // Hold the reservation across conflict inspection, password prompts, and extraction
+  // so another window cannot write colliding files into destDir before startExtractJob runs.
   const folder = childPath(destDir, archiveStemName(entry.name));
   const access = intoSubfolder
     ? { read: [entry.path], numbered: [folder], write: [folder + "_extracted"] }
     : { read: [entry.path], write: [destDir] };
-  const conflict = pathConflict(access);
-  if (conflict) {
-    showNotice(conflict, true, origin.ui);
+  const release = reservePaths(access);
+  if (typeof release === "string") {
+    showNotice(release, true, origin.ui);
     return;
   }
-  let password = getArchivePassword(entry.path);
+  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
+  try {
+    let password = getArchivePassword(entry.path);
 
-  // Stage 1: When extracting directly into an existing folder, check for collisions first
-  // so existing files are never silently overwritten without confirmation.
-  const conflictRules: ExtractConflictRule[] = [];
-  let defaultPolicy: ConflictPolicy = "overwrite";
-  if (!intoSubfolder) {
-    let conflicts: Awaited<ReturnType<typeof FileSystem.inspectExtractConflicts>> = [];
+    // Stage 1: When extracting directly into an existing folder, check for collisions first
+    // so existing files are never silently overwritten without confirmation.
+    const conflictRules: ExtractConflictRule[] = [];
+    let defaultPolicy: ConflictPolicy = "overwrite";
+    if (!intoSubfolder) {
+      let conflicts: Awaited<ReturnType<typeof FileSystem.inspectExtractConflicts>> = [];
+      while (true) {
+        try {
+          conflicts = await FileSystem.inspectExtractConflicts(entry.path, destDir, password);
+          break;
+        } catch (err) {
+          const pwKind = classifyArchivePasswordError(err);
+          if (pwKind) {
+            if (pwKind === "invalid") clearArchivePassword(entry.path);
+            const entered = await askArchivePassword(
+              entry.path,
+              entry.name,
+              pwKind === "invalid",
+              origin.ui,
+            );
+            if (!entered) {
+              showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
+              return;
+            }
+            password = entered;
+            setArchivePassword(entry.path, entered);
+            continue;
+          }
+          showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+          return;
+        }
+      }
+
+      if (conflicts.length > 0) {
+        let applyAllPolicy: ConflictPolicy | null = null;
+        const destTitle = folderTitleFromPath(destDir);
+        for (let i = 0; i < conflicts.length; i++) {
+          const item = conflicts[i];
+          let policy: ConflictPolicy;
+          if (applyAllPolicy) {
+            policy = applyAllPolicy;
+          } else {
+            const slashIdx = item.relativePath.lastIndexOf("/");
+            const innerParent = slashIdx > 0 ? item.relativePath.slice(0, slashIdx) : "";
+            const sourceFolderLabel = innerParent ? `${entry.name}/${innerParent}` : entry.name;
+            const destFolderLabel = innerParent ? `${destTitle}/${innerParent}` : destTitle;
+            const res = await askConflictResolution(
+              {
+                kind: "extract",
+                destDir,
+                source: item.source,
+                existing: item.existing,
+                sourceFolderLabel,
+                destFolderLabel,
+                conflictIndex: i + 1,
+                totalConflicts: conflicts.length,
+              },
+              origin.ui,
+            );
+            if (res.choice === "cancel") {
+              showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
+              return;
+            }
+            policy = res.choice;
+            if (res.applyAll) {
+              applyAllPolicy = policy;
+            }
+          }
+          conflictRules.push({ relativePath: item.relativePath, policy });
+        }
+        if (applyAllPolicy) {
+          defaultPolicy = applyAllPolicy;
+        }
+      }
+    }
+
     while (true) {
       try {
-        conflicts = await FileSystem.inspectExtractConflicts(entry.path, destDir, password);
-        break;
+        finalSnap = await runFileJob({
+          kind: "extract",
+          start: () =>
+            intoSubfolder
+              ? FileSystem.startExtractJob(entry.path, destDir, true, password)
+              : FileSystem.startExtractJobWithConflicts(
+                  entry.path,
+                  destDir,
+                  false,
+                  conflictRules,
+                  defaultPolicy,
+                  password,
+                ),
+          windowId: origin.windowId,
+          destDir,
+          targetLabel: entry.name,
+          poll: (id) => FileSystem.pollArchiveJob(id),
+          bytes: (snap) => snap.processedBytes,
+          retrying: (snap) => snap.state === "error" && !!classifyArchivePasswordError(snap.error),
+        });
       } catch (err) {
         const pwKind = classifyArchivePasswordError(err);
         if (pwKind) {
@@ -321,118 +412,30 @@ export async function extractArchiveEntry(
         showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
         return;
       }
-    }
 
-    if (conflicts.length > 0) {
-      let applyAllPolicy: ConflictPolicy | null = null;
-      const destTitle = folderTitleFromPath(destDir);
-      for (let i = 0; i < conflicts.length; i++) {
-        const item = conflicts[i];
-        let policy: ConflictPolicy;
-        if (applyAllPolicy) {
-          policy = applyAllPolicy;
-        } else {
-          const slashIdx = item.relativePath.lastIndexOf("/");
-          const innerParent = slashIdx > 0 ? item.relativePath.slice(0, slashIdx) : "";
-          const sourceFolderLabel = innerParent ? `${entry.name}/${innerParent}` : entry.name;
-          const destFolderLabel = innerParent ? `${destTitle}/${innerParent}` : destTitle;
-          const res = await askConflictResolution(
-            {
-              kind: "extract",
-              destDir,
-              source: item.source,
-              existing: item.existing,
-              sourceFolderLabel,
-              destFolderLabel,
-              conflictIndex: i + 1,
-              totalConflicts: conflicts.length,
-            },
+      if (finalSnap?.state === "error") {
+        const pwKind = classifyArchivePasswordError(finalSnap.error);
+        if (pwKind) {
+          if (pwKind === "invalid") clearArchivePassword(entry.path);
+          const entered = await askArchivePassword(
+            entry.path,
+            entry.name,
+            pwKind === "invalid",
             origin.ui,
           );
-          if (res.choice === "cancel") {
+          if (!entered) {
             showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
             return;
           }
-          policy = res.choice;
-          if (res.applyAll) {
-            applyAllPolicy = policy;
-          }
+          password = entered;
+          setArchivePassword(entry.path, entered);
+          continue;
         }
-        conflictRules.push({ relativePath: item.relativePath, policy });
       }
-      if (applyAllPolicy) {
-        defaultPolicy = applyAllPolicy;
-      }
+      break;
     }
-  }
-
-  let finalSnap: ReturnType<typeof FileSystem.pollArchiveJob> = null;
-  while (true) {
-    try {
-      finalSnap = await withPaths(access, () =>
-        runFileJob({
-          kind: "extract",
-          start: () =>
-            intoSubfolder
-              ? FileSystem.startExtractJob(entry.path, destDir, true, password)
-              : FileSystem.startExtractJobWithConflicts(
-                  entry.path,
-                  destDir,
-                  false,
-                  conflictRules,
-                  defaultPolicy,
-                  password,
-                ),
-          windowId: origin.windowId,
-          destDir,
-          targetLabel: entry.name,
-          poll: (id) => FileSystem.pollArchiveJob(id),
-          bytes: (snap) => snap.processedBytes,
-          retrying: (snap) => snap.state === "error" && !!classifyArchivePasswordError(snap.error),
-        }),
-      );
-    } catch (err) {
-      const pwKind = classifyArchivePasswordError(err);
-      if (pwKind) {
-        if (pwKind === "invalid") clearArchivePassword(entry.path);
-        const entered = await askArchivePassword(
-          entry.path,
-          entry.name,
-          pwKind === "invalid",
-          origin.ui,
-        );
-        if (!entered) {
-          showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
-          return;
-        }
-        password = entered;
-        setArchivePassword(entry.path, entered);
-        continue;
-      }
-      showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
-      return;
-    }
-
-    if (finalSnap?.state === "error") {
-      const pwKind = classifyArchivePasswordError(finalSnap.error);
-      if (pwKind) {
-        if (pwKind === "invalid") clearArchivePassword(entry.path);
-        const entered = await askArchivePassword(
-          entry.path,
-          entry.name,
-          pwKind === "invalid",
-          origin.ui,
-        );
-        if (!entered) {
-          showNotice(t("actions.extractionCancelled"), false, origin.ui, { tone: "info" });
-          return;
-        }
-        password = entered;
-        setArchivePassword(entry.path, entered);
-        continue;
-      }
-    }
-    break;
+  } finally {
+    release();
   }
 
   if (!finalSnap || finalSnap.state === "cancelled") {

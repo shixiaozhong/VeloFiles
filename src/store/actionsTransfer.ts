@@ -35,7 +35,7 @@ import {
 } from "./actionsCore";
 import { historyRecord, pushUndo, reversiblePairs } from "./actionsHistory";
 import { extractSelectedArchiveItems } from "./actionsArchive";
-import { isRecentExternalDragPath } from "./dragDrop";
+import { isRecentExternalDragPath, waitForExternalDragIfActive } from "./dragDrop";
 
 export interface TransferBatchOutcome {
   completed: TransferPair[];
@@ -112,7 +112,12 @@ export async function transferEntries(
   }
 }
 
-async function resolveLinkIssue(jobId: number, issue: TransferLinkIssue, origin: ActionOrigin) {
+async function resolveLinkIssue(
+  jobId: number,
+  issue: TransferLinkIssue,
+  origin: ActionOrigin,
+  cancelTask: () => void,
+) {
   let skip = false;
   try {
     const { action } = await AlertDialog.show({
@@ -134,7 +139,7 @@ async function resolveLinkIssue(jobId: number, issue: TransferLinkIssue, origin:
   } finally {
     // Closing the dialog must also unblock the worker, including on window teardown.
     if (skip) FileSystem.skipTransferLink(jobId);
-    else FileSystem.cancelTransferJob(jobId);
+    else cancelTask();
   }
 }
 
@@ -220,8 +225,8 @@ async function executeTransfer(
       label: paths.length === 1 ? paths[0] : dest,
       poll: (id) => FileSystem.pollTransferJob(id),
       bytes: (snap) => snap.transferredBytes,
-      onProgress: (snap, id) =>
-        snap.linkIssue ? resolveLinkIssue(id, snap.linkIssue, origin) : undefined,
+      onProgress: (snap, id, cancel) =>
+        snap.linkIssue ? resolveLinkIssue(id, snap.linkIssue, origin, cancel) : undefined,
       failed: (snap) => snap.completed.some((pair) => !!pair.cleanup),
     });
   } catch (err) {
@@ -411,6 +416,7 @@ export function dropEntriesToFolder(
 /** Copies externally dragged local files (`onFileDrop` URIs) into `destDir`. */
 export function importDroppedFiles(uris: readonly string[], destDir: string) {
   if (!destDir || isNonDirectoryPath(destDir)) return;
+  const origin = captureActionOrigin();
   const destKey = normalizeDirKey(destDir);
   const paths = fileUrlsToPaths(uris).filter((p) => {
     if (isSameOrAncestor(p, destDir)) return false;
@@ -421,5 +427,11 @@ export function importDroppedFiles(uris: readonly string[], destDir: string) {
     }
     return true;
   });
-  void transferEntries("copy", paths, destDir);
+  if (!paths.length) return;
+  const pendingDrag = waitForExternalDragIfActive(paths);
+  if (pendingDrag) {
+    void pendingDrag.then(() => transferEntries("copy", paths, destDir, origin));
+    return;
+  }
+  void transferEntries("copy", paths, destDir, origin);
 }

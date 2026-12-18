@@ -316,10 +316,17 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
         : completed.flatMap((pair) => [pair.from, pair.to]);
     invalidateFolderSizesForPaths(affectedPaths);
     batch(() => {
-      const next = stack.slice(0, -1);
-      if (remaining.length) next.push(historyRecord(action.kind, remaining));
-      source.set(next);
-      if (reversible.length) {
+      let actionRemoved = false;
+      source.update((current) => {
+        const idx = current.lastIndexOf(action);
+        if (idx === -1) return current;
+        actionRemoved = true;
+        const next = current.slice();
+        if (remaining.length) next.splice(idx, 1, historyRecord(action.kind, remaining));
+        else next.splice(idx, 1);
+        return next;
+      });
+      if (reversible.length && actionRemoved) {
         target.update((items) => [
           ...items.slice(-(MAX_UNDO_STACK - 1)),
           historyRecord(action.kind, reversible),

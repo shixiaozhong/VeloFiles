@@ -118,6 +118,7 @@ function targetsForWindow(winId: string): Map<string, RegisteredDropTarget> {
 let activeFileDragWindowId: string | null = null;
 let fileDragWindowBounds: { width: number; height: number } | null = null;
 let externalDragInFlight = false;
+let activeExternalDragDone: Promise<void> | null = null;
 let recentExternalDrag: { paths: Set<string>; finishedAt: number | null } | null = null;
 let measuredTargets: MeasuredDropTarget[] = [];
 let measureGen = 0;
@@ -135,6 +136,21 @@ export function isRecentExternalDragPath(path: string): boolean {
     return false;
   }
   return recentExternalDrag.paths.has(normalizePathKey(path));
+}
+
+/**
+ * When a file dragged out of one VeloFiles window is dropped onto another window
+ * of the same instance, OLE DoDragDrop still holds the outbound write reservation
+ * until the Drop callback returns. Wait for that reservation to settle first.
+ */
+export function waitForExternalDragIfActive(paths: readonly string[]): Promise<void> | null {
+  if (!activeExternalDragDone || !recentExternalDrag || recentExternalDrag.finishedAt !== null) {
+    return null;
+  }
+  if (!paths.some((p) => recentExternalDrag!.paths.has(normalizePathKey(p)))) {
+    return null;
+  }
+  return activeExternalDragDone;
 }
 
 function clearRemeasureTimer() {
@@ -402,7 +418,7 @@ function handoffToExternalFileDrag(paths: string[]) {
   };
   cancelFileDrag();
 
-  void Promise.resolve()
+  const done = Promise.resolve()
     .then(() => OsShell.startExternalFileDrag(paths))
     .then((result) => {
       if (result && !result.cancelled) {
@@ -414,10 +430,12 @@ function handoffToExternalFileDrag(paths: string[]) {
     .finally(() => {
       release();
       externalDragInFlight = false;
+      if (activeExternalDragDone === done) activeExternalDragDone = null;
       if (recentExternalDrag) {
         recentExternalDrag.finishedAt = Date.now();
       }
     });
+  activeExternalDragDone = done;
 }
 
 export function updateFileDrag(pageX: number, pageY: number, copyMode: boolean) {

@@ -404,7 +404,6 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       label: root,
       start: () => DiskTree.startScan(root, includeHidden, apparentSize, workers),
       started(scanId) {
-        pending = null;
         admission.set(null);
         activeScanId = scanId;
         setDiskTreeSession(tabId, {
@@ -426,10 +425,15 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             pollOnce(scanId, root);
           }, 100);
         }
+        pending = null;
       },
       stopped(err) {
         if (pending !== request || diskTreeDisposed || activeTabKey !== tabId) return;
         pending = null;
+        if (err && activeScanId !== null) {
+          activeScanId = null;
+          releaseDiskTreeSession(tabId);
+        }
         admission.set(err ? "error" : "cancelled");
         if (err) statusMsg.set(err instanceof Error ? err.message : String(err));
       },

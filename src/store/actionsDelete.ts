@@ -109,7 +109,17 @@ export async function runPermanentDeleteJob(
 
 export interface TrashJobOutcome {
   cancelled: boolean;
+  removedTopLevel: string[];
   error: string | null;
+}
+
+async function confirmedTrashedPaths(paths: string[]): Promise<string[]> {
+  if (!paths.length || typeof FileSystem.confirmedMissingPaths !== "function") return [];
+  try {
+    return await FileSystem.confirmedMissingPaths(paths);
+  } catch {
+    return [];
+  }
 }
 
 export async function runTrashJob(
@@ -137,12 +147,13 @@ export async function runTrashJob(
     }),
   );
   if (!finalSnap) {
-    return { cancelled: true, error: null };
+    return { cancelled: true, removedTopLevel: [], error: null };
   }
-  return {
-    cancelled: finalSnap.state === "cancelled",
-    error: finalSnap.error ?? null,
-  };
+  const cancelled = finalSnap.state === "cancelled";
+  const error = finalSnap.error ?? null;
+  const removedTopLevel =
+    cancelled || error ? await confirmedTrashedPaths(paths) : paths;
+  return { cancelled, removedTopLevel, error };
 }
 
 export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
@@ -179,47 +190,55 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   let failed = false;
   let deletedPermanently = permanent;
   let cancelled = false;
-  let removedPaths: string[] = paths;
+  let removedPaths: string[] = [];
+  let deleteErr: string | null = null;
   const operation = beginOperation(permanent ? "delete" : "trash", { hidden: true });
   try {
     if (permanent) {
       const res = await runPermanentDeleteJob(paths, targetLabel, origin);
       cancelled = res.cancelled;
       removedPaths = res.removedTopLevel;
-      if (res.error) throw new Error(res.error);
+      deleteErr = res.error;
     } else {
       const trashRes = await runTrashJob(paths, targetLabel, origin);
       cancelled = trashRes.cancelled;
+      removedPaths = trashRes.removedTopLevel;
       if (trashRes.error) {
         const fallback = parseRecycleFallbackError(trashRes.error);
-        if (!fallback) throw new Error(trashRes.error);
-        const allowPerm = await promptPermanentDeleteFallback(
-          fallback,
-          targetLabel,
-          targets.length,
-        );
-        if (!allowPerm) {
-          cancelled = true;
-          return;
+        if (!fallback) {
+          deleteErr = trashRes.error;
+        } else {
+          const allowPerm = await promptPermanentDeleteFallback(
+            fallback,
+            targetLabel,
+            targets.length,
+          );
+          if (!allowPerm) {
+            cancelled = true;
+            return;
+          }
+          const permRes = await runPermanentDeleteJob(paths, targetLabel, origin);
+          cancelled = permRes.cancelled;
+          removedPaths = permRes.removedTopLevel;
+          deletedPermanently = true;
+          deleteErr = permRes.error;
         }
-        const permRes = await runPermanentDeleteJob(paths, targetLabel, origin);
-        cancelled = permRes.cancelled;
-        removedPaths = permRes.removedTopLevel;
-        deletedPermanently = true;
-        if (permRes.error) throw new Error(permRes.error);
       }
     }
-    invalidateFolderSizesForPaths(paths);
-    batch(() => {
-      if (removedPaths.length > 0) {
-        origin.tabs.removePathsFromSelection(removedPaths);
-        if (deletedPermanently) {
-          clearTagsUnderPaths(removedPaths);
+    if (removedPaths.length > 0 || cancelled || deleteErr) {
+      invalidateFolderSizesForPaths(removedPaths.length > 0 ? removedPaths : paths);
+      batch(() => {
+        if (removedPaths.length > 0) {
+          origin.tabs.removePathsFromSelection(removedPaths);
+          if (deletedPermanently) {
+            clearTagsUnderPaths(removedPaths);
+          }
         }
-      }
-      refreshChangedPaths(cancelled ? paths : removedPaths);
-      if (!deletedPermanently) bumpTrashVersion();
-    });
+        refreshChangedPaths(cancelled || deleteErr ? paths : removedPaths);
+        if (!deletedPermanently && removedPaths.length > 0) bumpTrashVersion();
+      });
+    }
+    if (deleteErr) throw new Error(deleteErr);
     if (cancelled) {
       showNotice(
         deletedPermanently ? t("actions.deleteCancelled") : t("actions.trashCancelled"),

@@ -139,6 +139,7 @@ export interface ActionOrigin {
 }
 
 const _windowActionUis = new Map<string, WindowActionUi>();
+const _closedActionUis = new WeakSet<WindowActionUi>();
 const _windowActionUiCtx = context<WindowActionUi | null>(null);
 export const WindowActionUiProvider = _windowActionUiCtx.Provider;
 
@@ -159,6 +160,7 @@ export function createWindowActionUi(): WindowActionUi {
 }
 
 export function registerWindowActionUi(windowId: string, ui: WindowActionUi) {
+  _closedActionUis.delete(ui);
   _windowActionUis.set(windowId, ui);
 }
 
@@ -166,6 +168,7 @@ export function unregisterWindowActionUi(windowId: string, ui?: WindowActionUi) 
   const existing = _windowActionUis.get(windowId);
   if (ui && existing && existing !== ui) return;
   if (existing) {
+    _closedActionUis.add(existing);
     for (const timer of existing.toastTimers.values()) {
       clearTimeout(timer);
     }
@@ -199,6 +202,11 @@ export function currentUi(): WindowActionUi {
   if (first) return first;
   if (!fallbackActionUi) fallbackActionUi = createWindowActionUi();
   return fallbackActionUi;
+}
+
+function resolveLiveUi(targetUi?: WindowActionUi): WindowActionUi {
+  if (targetUi && !_closedActionUis.has(targetUi)) return targetUi;
+  return currentUi();
 }
 
 export function captureActionOrigin(): ActionOrigin {
@@ -362,6 +370,12 @@ export function cleanupActionResources() {
       ui.conflictResolver = null;
       ui.conflictPrompt.set(null);
       resolve({ choice: "cancel", applyAll: false });
+    }
+    if (ui.archivePasswordResolver) {
+      const resolve = ui.archivePasswordResolver;
+      ui.archivePasswordResolver = null;
+      ui.dialog.set(null);
+      resolve(null);
     }
     for (const timer of ui.toastTimers.values()) {
       clearTimeout(timer);
@@ -601,7 +615,7 @@ export function showNotice(
   }
   const displayMessage = errFlag ? localizeNativeError(message) : message;
   const durationMs = options?.durationMs ?? defaultToastDurationMs(tone);
-  const ui = targetUi ?? currentUi();
+  const ui = resolveLiveUi(targetUi);
   const existing = ui.toasts();
 
   // Deduplicate identical active toasts by refreshing their timer and moving them to the front.
@@ -697,6 +711,10 @@ export function askConflictResolution(
   prompt: TransferConflictPrompt,
   targetUi: WindowActionUi,
 ): Promise<{ choice: ConflictChoice; applyAll: boolean }> {
+  // Never attach a blocking prompt to an already-closed window; cancel so path locks release.
+  if (_closedActionUis.has(targetUi)) {
+    return Promise.resolve({ choice: "cancel", applyAll: false });
+  }
   return new Promise((resolve) => {
     targetUi.conflictResolver = resolve;
     targetUi.conflictPrompt.set(prompt);
@@ -825,7 +843,10 @@ export function askArchivePassword(
   invalidAttempt = false,
   targetUi?: WindowActionUi,
 ): Promise<string | null> {
-  const ui = targetUi ?? currentUi();
+  if (targetUi && _closedActionUis.has(targetUi)) {
+    return Promise.resolve(null);
+  }
+  const ui = resolveLiveUi(targetUi);
   if (ui.archivePasswordResolver) {
     const prev = ui.archivePasswordResolver;
     ui.archivePasswordResolver = null;

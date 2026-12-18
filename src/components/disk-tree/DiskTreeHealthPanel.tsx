@@ -210,7 +210,7 @@ export function DiskTreeHealthPanel(props: {
 
         const label = targets.length === 1 ? targets[0].split(/[\\/]/).pop() : undefined;
         let deletedPermanently = permanent;
-        let removedPaths = targets;
+        let removedPaths: string[] = [];
 
         let deleteErr: string | null = null;
         props.onSelfMutation?.();
@@ -222,11 +222,11 @@ export function DiskTreeHealthPanel(props: {
         } else {
           const trashRes = await runTrashJob(targets, label);
           cancelled = trashRes.cancelled;
+          removedPaths = trashRes.removedTopLevel;
           if (trashRes.error) {
             const fallback = parseRecycleFallbackError(trashRes.error);
             if (!fallback) {
               deleteErr = trashRes.error;
-              removedPaths = [];
             } else {
               const allowPerm = await promptPermanentDeleteFallback(
                 fallback,

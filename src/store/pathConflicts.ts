@@ -12,6 +12,7 @@ export interface PathAccess {
 
 function key(path: string): string {
   const normalized = path
+    .trim()
     .replace(/\\/g, "/")
     .toLowerCase()
     .replace(/^\/\/\?\/unc\//, "//")
@@ -26,7 +27,8 @@ function key(path: string): string {
       if (parts.length > rootDepth) parts.pop();
       continue;
     }
-    parts.push(windows ? part.replace(/[ .]+$/, "") : part);
+    const clean = windows ? part.replace(/[ .]+$/, "") : part;
+    if (clean) parts.push(clean);
   }
   return (unc ? "//" : windows ? "" : "/") + parts.join("/");
 }

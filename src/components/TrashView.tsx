@@ -209,21 +209,21 @@ export function TrashView() {
 
   const deleteIdsPermanently = async (ids: string[]) => {
     if (busy() || ids.length === 0 || trashBusy()) return;
-    const { action } = await AlertDialog.show({
-      title:
-        ids.length === 1
-          ? t("trash.confirmDeleteOne")
-          : t("trash.confirmDeleteMany", { count: ids.length }),
-      description: t("trash.confirmDeleteDesc"),
-      actions: [
-        { id: "cancel", label: t("common.cancel"), role: "cancel" },
-        { id: "delete", label: t("common.deletePermanently"), role: "destructive" },
-      ],
-    });
-    if (action !== "delete") return;
     busy.set(true);
-    statusBanner.set(null);
     try {
+      const { action } = await AlertDialog.show({
+        title:
+          ids.length === 1
+            ? t("trash.confirmDeleteOne")
+            : t("trash.confirmDeleteMany", { count: ids.length }),
+        description: t("trash.confirmDeleteDesc"),
+        actions: [
+          { id: "cancel", label: t("common.cancel"), role: "cancel" },
+          { id: "delete", label: t("common.deletePermanently"), role: "destructive" },
+        ],
+      });
+      if (action !== "delete") return;
+      statusBanner.set(null);
       const deleted = await withPaths({ trash: "manage" }, () => OsShell.deleteTrashItems(ids));
       selectedIds.set([]);
       anchorId.set(null);
@@ -247,18 +247,18 @@ export function TrashView() {
 
   const emptyRecycleBin = async () => {
     if (busy() || rawItems().length === 0 || trashBusy()) return;
-    const { action } = await AlertDialog.show({
-      title: t("trash.confirmEmptyTitle", { count: rawItems().length }),
-      description: t("trash.confirmEmptyDesc"),
-      actions: [
-        { id: "cancel", label: t("common.cancel"), role: "cancel" },
-        { id: "empty", label: t("trash.emptyAction"), role: "destructive" },
-      ],
-    });
-    if (action !== "empty") return;
     busy.set(true);
-    statusBanner.set(null);
     try {
+      const { action } = await AlertDialog.show({
+        title: t("trash.confirmEmptyTitle", { count: rawItems().length }),
+        description: t("trash.confirmEmptyDesc"),
+        actions: [
+          { id: "cancel", label: t("common.cancel"), role: "cancel" },
+          { id: "empty", label: t("trash.emptyAction"), role: "destructive" },
+        ],
+      });
+      if (action !== "empty") return;
+      statusBanner.set(null);
       await withPaths({ trash: "manage" }, () => OsShell.emptyTrash());
       selectedIds.set([]);
       anchorId.set(null);

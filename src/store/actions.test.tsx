@@ -14,6 +14,7 @@ import {
 } from "./prefs";
 import {
   activeTransfersForWindow,
+  askArchivePassword,
   askConflictResolution,
   createWindowActionUi,
   dismissToast,
@@ -975,5 +976,42 @@ test("finished tasks retain their results without retaining active handles", () 
   } finally {
     active.dispose();
     clearFinishedTasks();
+  }
+});
+
+test("closed originating window cancels future prompts and routes notices to a live window", async () => {
+  const uiMain = createWindowActionUi();
+  const uiSecond = createWindowActionUi();
+  const winSecond = openExplorerWindow();
+  registerWindowActionUi("main", uiMain);
+  registerWindowActionUi(winSecond, uiSecond);
+  try {
+    unregisterWindowActionUi(winSecond, uiSecond);
+    removeExplorerWindow(winSecond);
+
+    const conflictRes = await askConflictResolution(
+      {
+        kind: "copy",
+        destDir: "C:\\dst",
+        source: sampleEntry("a.txt"),
+        existing: sampleEntry("a.txt"),
+        conflictIndex: 1,
+        totalConflicts: 1,
+      },
+      uiSecond,
+    );
+    expect(conflictRes).toEqual({ choice: "cancel", applyAll: false });
+    expect(uiSecond.conflictPrompt()).toBeNull();
+
+    const pwRes = await askArchivePassword("C:\\secret.zip", "secret.zip", false, uiSecond);
+    expect(pwRes).toBeNull();
+    expect(uiSecond.dialog()).toBeNull();
+
+    showNotice("Recovery backup kept", true, uiSecond);
+    expect(uiSecond.toasts().length).toBe(0);
+    expect(uiMain.toasts().some((item) => item.message === "Recovery backup kept")).toBe(true);
+  } finally {
+    unregisterWindowActionUi("main", uiMain);
+    unregisterWindowActionUi(winSecond, uiSecond);
   }
 });

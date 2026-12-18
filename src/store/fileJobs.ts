@@ -60,7 +60,7 @@ export async function runFileJob<T extends JobProgress>(options: {
   targetLabel?: string;
   poll: (jobId: number) => T | null;
   bytes: (snap: T) => number;
-  onProgress?: (snap: T, jobId: number) => Promise<void> | undefined;
+  onProgress?: (snap: T, jobId: number, cancel: () => void) => Promise<void> | undefined;
   failed?: (snap: T) => boolean;
   retrying?: (snap: T) => boolean;
 }): Promise<T | null> {
@@ -105,7 +105,11 @@ export async function runFileJob<T extends JobProgress>(options: {
         return snap;
       }
       if (options.onProgress) {
-        const decision = options.onProgress(snap, jobId);
+        const cancel = () => {
+          if (task.cancel) task.cancel();
+          else native?.cancel?.();
+        };
+        const decision = options.onProgress(snap, jobId, cancel);
         if (decision) {
           await decision;
           // The next poll reports cancellation or the next pending decision.

@@ -63,3 +63,10 @@ test("rejects busy work before scheduling, never replays it, and releases after 
   }).catch((err) => expect(err.message).toBe("failed"));
   expect(pathConflict({ write: ["/work"], trash: "manage" })).toBe(null);
 });
+
+test("normalizes leading/trailing whitespace and dot-only segments on Windows paths", async () => {
+  await withPaths({ write: ["C:\\Work\\Src"] }, async () => {
+    expect(!!pathConflict({ read: ["  C:\\Work\\Src\\file.txt  "] })).toBe(true);
+    expect(!!pathConflict({ read: ["C:\\Work\\...\\Src"] })).toBe(true);
+  });
+});

@@ -87,6 +87,7 @@ export interface FinishedTask {
   label?: string;
   status: TaskResult;
 }
+const MAX_FINISHED_TASKS = 50;
 const finished = signal<FinishedTask[]>([]);
 export const finishedTasks = () => tasksForWindow(finished());
 
@@ -182,7 +183,9 @@ export function registerTask(kind: TaskKind, options: TaskOptions = {}): Backgro
       } finally {
         releaseSlot?.();
         if (!hidden && !retrying) {
-          finished.update((items) => [{ id, windowId, kind, label, status: result }, ...items]);
+          finished.update((items) =>
+            [{ id, windowId, kind, label, status: result }, ...items].slice(0, MAX_FINISHED_TASKS),
+          );
         }
         notify();
         options.onFinish?.(result);
@@ -238,8 +241,10 @@ export function registerTask(kind: TaskKind, options: TaskOptions = {}): Backgro
     grant(true);
     notify();
   }
-  if (options.priority) releaseSlot = scheduler.enqueue(options.priority, start);
-  else start();
+  if (options.priority) {
+    releaseSlot = scheduler.enqueue(options.priority, start);
+    if (disposed) releaseSlot();
+  } else start();
   if (status === "queued") notify();
   return task;
 }
