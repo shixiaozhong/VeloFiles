@@ -136,6 +136,11 @@ nsh build
 nsh run
 ```
 
+### Store and task ownership
+
+- `src/store/prefs.ts` and `src/store/tabsFactory.ts` keep the public APIs. Preference storage and settings live in `preferences/`. Each window composes its own navigation, selection, listing, and search state from `tabs/`.
+- `ext/explorer-fs/src/transfer.rs` manages job handles and progress. Its `transfer/` modules plan destinations, copy data, and run the work.
+
 ### Testing
 
 ```powershell

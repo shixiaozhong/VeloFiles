@@ -1,21 +1,9 @@
-// Per-window DiskTree scan session lifecycle registry and in-explorer full-disk search executor.
+// Per-window DiskTree scan session lifecycle.
 import { DiskTree } from "disk-tree";
-import { FileSystem, type FileEntry } from "explorer-fs";
-import { QuickSearch } from "quick-search";
-import { searchWithSignal } from "./searchRequest";
-import {
-  diskTreeTargetFromPath,
-  isNonDirectoryPath,
-  type DiskTreeTabSession,
-  type ExplorerTab,
-} from "./tabsHelpers";
+import { diskTreeTargetFromPath, type DiskTreeTabSession, type ExplorerTab } from "./tabsHelpers";
 
-export interface GlobalSearchResultPayload {
-  query: string;
-  entries: FileEntry[];
-  elapsedMs: number;
-  totalIndexed: number;
-}
+// Preserve the previous import path for consumers outside the tab factory.
+export { executeGlobalSearchQuery, type GlobalSearchResultPayload } from "./tabs/globalSearch";
 
 function tabStillHasDiskTreeRoot(tab: ExplorerTab, rootPath: string): boolean {
   const expected = rootPath.toLowerCase();
@@ -103,90 +91,5 @@ export function createDiskTreeSessionRegistry() {
     updateDiskTreeSession,
     releaseDiskTreeSession,
     clearOwnDiskTreeSessions,
-  };
-}
-
-export async function executeGlobalSearchQuery(options: {
-  rawQuery: string;
-  dirHint: string;
-  signal: AbortSignal;
-  onScheduleRetry: () => void;
-}): Promise<GlobalSearchResultPayload> {
-  const q = options.rawQuery.trim();
-  if (!q) {
-    return { query: "", entries: [], elapsedMs: 0, totalIndexed: 0 };
-  }
-  const { signal } = options;
-  signal.throwIfAborted();
-  const st = await QuickSearch.statusAsync();
-  signal.throwIfAborted();
-  if (st.state === "idle" || st.state === "standby") {
-    QuickSearch.startIndex([]);
-  }
-  const dirArg = isNonDirectoryPath(options.dirHint) ? "" : options.dirHint;
-  let res = await searchWithSignal(signal, q, "files", dirArg, 200);
-  let fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
-
-  if (fileHits.length === 0 && !signal.aborted) {
-    const latestSt = await QuickSearch.statusAsync();
-    signal.throwIfAborted();
-    if (
-      res.totalIndexed === 0 &&
-      latestSt.state === "ready" &&
-      latestSt.indexedFiles > 0
-    ) {
-      res = await searchWithSignal(signal, q, "files", dirArg, 200);
-      fileHits = res.items.filter((h) => h.kind === "file" || h.kind === "folder");
-    }
-    if (
-      fileHits.length === 0 &&
-      (latestSt.state === "indexing" ||
-        latestSt.state === "standby" ||
-        latestSt.state === "idle") &&
-      !signal.aborted
-    ) {
-      if (latestSt.state === "idle" || latestSt.state === "standby") {
-        QuickSearch.startIndex([]);
-      }
-      options.onScheduleRetry();
-    }
-  }
-
-  if (fileHits.length === 0) {
-    return {
-      query: q,
-      entries: [],
-      elapsedMs: res.elapsedMs,
-      totalIndexed: res.totalIndexed,
-    };
-  }
-
-  const stats = await FileSystem.statEntries(fileHits.map((h) => h.path));
-  signal.throwIfAborted();
-  const statMap = new Map<string, FileEntry>();
-  for (const entry of stats) {
-    statMap.set(entry.path.toLowerCase(), entry);
-  }
-
-  const entries: FileEntry[] = fileHits.map((h) => {
-    const found = statMap.get(h.path.toLowerCase());
-    if (found) return found;
-    return {
-      name: h.name,
-      path: h.path,
-      isDir: h.kind === "folder",
-      size: 0,
-      modifiedMs: 0,
-      extension: h.extension,
-      isHidden: false,
-      kind: h.kind === "folder" ? "folder" : "file",
-    };
-  });
-
-  return {
-    query: q,
-    entries,
-    elapsedMs: res.elapsedMs,
-    totalIndexed: res.totalIndexed,
   };
 }

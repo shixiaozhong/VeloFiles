@@ -136,6 +136,11 @@ nsh build
 nsh run
 ```
 
+### 状态与任务归属
+
+- `src/store/prefs.ts` 和 `src/store/tabsFactory.ts` 保留原有接口。偏好设置和持久化逻辑放在 `preferences/`，每个窗口从 `tabs/` 组合独立的导航、选择、列表和搜索状态。
+- `ext/explorer-fs/src/transfer.rs` 管理任务句柄和进度，`transfer/` 下的模块分别负责目标规划、数据复制和任务执行。
+
 ### 运行测试
 
 ```powershell
