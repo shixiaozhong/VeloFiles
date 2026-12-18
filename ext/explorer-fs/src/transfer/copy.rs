@@ -2,7 +2,8 @@ use super::planner::choose_transfer_workers;
 use super::{TransferJob, TransferStop, wait_if_paused};
 use crate::copy_snapshot::CopyLog;
 use crate::ops::{
-    copy_metadata, copy_options, resolve_transfer_target, transfer_target, walk_copy_tree,
+    CopyEntry, copy_metadata, copy_options, resolve_transfer_target, transfer_target,
+    walk_copy_tree,
 };
 use crate::types::{ConflictPolicy, TransferKind, TransferPair};
 use std::fs;
@@ -25,7 +26,12 @@ fn copy_file_chunked(
 ) -> Result<(), TransferStop> {
     wait_if_paused(pause, cancel, abort)?;
     // A queued file may have become a link since the planning pass.
-    copy_metadata(src)?;
+    if !matches!(copy_metadata(src)?, CopyEntry::File(_)) {
+        return Err(TransferStop::Error(format!(
+            "Source file changed: “{}”",
+            src.display()
+        )));
+    }
     let pending = log.begin(src);
     let mut reader = copy_options()
         .read(true)
@@ -92,15 +98,22 @@ pub(super) fn copy_recursive_chunked(
     let pause = job.pause.as_ref();
     let cancel = job.cancel.as_ref();
     wait_if_paused(pause, cancel, abort)?;
-    let meta = copy_metadata(src)?;
-    if !meta.is_dir() {
-        if item_bytes == 0 {
-            job.total_bytes.fetch_add(meta.len(), Ordering::Relaxed);
+    match copy_metadata(src)? {
+        CopyEntry::Directory => {}
+        CopyEntry::Link => {
+            return crate::copy_link::copy(src, dst, log)
+                .or_else(|e| job.link_failure(src, Some(src), e, abort));
         }
-        return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort, log);
+        CopyEntry::File(size) => {
+            if item_bytes == 0 {
+                job.total_bytes.fetch_add(size, Ordering::Relaxed);
+            }
+            return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort, log);
+        }
     }
 
     let mut dirs = Vec::new();
+    let mut links = Vec::new();
     let mut files = Vec::new();
     let mut total_bytes = 0u64;
     walk_copy_tree(
@@ -108,16 +121,17 @@ pub(super) fn copy_recursive_chunked(
         || wait_if_paused(pause, cancel, abort),
         |child, meta| {
             let target = dst.join(child.strip_prefix(src).map_err(|e| e.to_string())?);
-            if meta.is_dir() {
-                dirs.push((child.to_owned(), target));
-            } else {
-                let size = meta.len();
-                total_bytes = total_bytes.saturating_add(size);
-                files.push(FileCopyTask {
-                    src: child.to_owned(),
-                    dst: target,
-                    size,
-                });
+            match meta {
+                CopyEntry::Directory => dirs.push((child.to_owned(), target)),
+                CopyEntry::Link => links.push((child.to_owned(), target)),
+                CopyEntry::File(size) => {
+                    total_bytes = total_bytes.saturating_add(size);
+                    files.push(FileCopyTask {
+                        src: child.to_owned(),
+                        dst: target,
+                        size,
+                    });
+                }
             }
             Ok(())
         },
@@ -141,6 +155,26 @@ pub(super) fn copy_recursive_chunked(
             fs::create_dir(dir)
                 .map_err(|e| TransferStop::Error(format!("Could not create directory: {e}")))?;
             pending.finish(dir, None);
+        }
+
+        // Never create descendants below a link. Resolve failures before starting
+        // file workers, so skipping an overwrite can still restore its backup.
+        for (source, target) in &links {
+            wait_if_paused(pause, cancel, abort)?;
+            if let Err(err) = crate::copy_link::copy(source, target, log) {
+                let skip_item = (!matches!(log, CopyLog::Undo(_))).then_some(src);
+                let decision = job.link_failure(source, skip_item, err, abort);
+                if matches!(decision, Err(TransferStop::SkipItem)) {
+                    // Links are created before any file bytes are transferred.
+                    let reserved = if item_bytes == 0 {
+                        total_bytes
+                    } else {
+                        item_bytes
+                    };
+                    job.total_bytes.fetch_sub(reserved, Ordering::Relaxed);
+                }
+                decision?;
+            }
         }
 
         let workers = if allow_parallel {
@@ -226,7 +260,12 @@ pub(super) fn copy_recursive_chunked(
     })();
 
     if let Err(stop) = copied {
-        let _ = fs::remove_dir_all(dst);
+        if let Err(err) = fs::remove_dir_all(dst) {
+            return Err(TransferStop::Error(format!(
+                "{stop}. Could not clean up “{}”: {err}",
+                dst.display()
+            )));
+        }
         return Err(stop);
     }
     Ok(())

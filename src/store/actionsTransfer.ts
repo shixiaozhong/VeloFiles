@@ -2,11 +2,13 @@
 import { childPath, copyVariant, reservePaths } from "./pathConflicts";
 import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
+import { AlertDialog } from "nsh/base";
 import {
   FileSystem,
   type ConflictPolicy,
   type FileEntry,
   type TransferKind,
+  type TransferLinkIssue,
   type TransferPair,
   type TransferPlanItem,
 } from "explorer-fs";
@@ -110,6 +112,32 @@ export async function transferEntries(
   }
 }
 
+async function resolveLinkIssue(jobId: number, issue: TransferLinkIssue, origin: ActionOrigin) {
+  let skip = false;
+  try {
+    const { action } = await AlertDialog.show({
+      title: t("actions.linkFailed"),
+      description: t(issue.skipItem ? "actions.skipLinkItem" : "actions.skipLinkOnly", {
+        path: issue.path,
+        item: issue.skipItem ?? "",
+        error: localizeNativeError(issue.error),
+      }),
+      actions: [
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "skip", label: t("conflict.skip") },
+      ],
+    });
+    skip = action === "skip";
+  } catch (err) {
+    // Keep polling until native rollback is complete and path reservations can be released.
+    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+  } finally {
+    // Closing the dialog must also unblock the worker, including on window teardown.
+    if (skip) FileSystem.skipTransferLink(jobId);
+    else FileSystem.cancelTransferJob(jobId);
+  }
+}
+
 async function executeTransfer(
   kind: TransferKind,
   paths: string[],
@@ -186,12 +214,14 @@ async function executeTransfer(
   try {
     finalSnap = await runFileJob({
       kind,
-      start: () => FileSystem.startTransferJob(plan, dest, kind),
+      start: () => FileSystem.startTransferJob(plan, dest, kind, true),
       windowId: origin.windowId,
       destDir: dest,
       label: paths.length === 1 ? paths[0] : dest,
       poll: (id) => FileSystem.pollTransferJob(id),
       bytes: (snap) => snap.transferredBytes,
+      onProgress: (snap, id) =>
+        snap.linkIssue ? resolveLinkIssue(id, snap.linkIssue, origin) : undefined,
       failed: (snap) => snap.completed.some((pair) => !!pair.cleanup),
     });
   } catch (err) {
@@ -300,6 +330,9 @@ async function executeTransfer(
     const details: string[] = [];
     if (overwrittenCount > 0) details.push(t("actions.replacedDetail", { count: overwrittenCount }));
     if (skippedCount > 0) details.push(t("actions.skippedDetail", { count: skippedCount }));
+    if (finalSnap.skippedLinks > 0) {
+      details.push(t("actions.skippedLinks", { count: finalSnap.skippedLinks }));
+    }
     const suffix = details.length > 0 ? ` (${details.join(", ")})` : "";
     const destName = folderTitleFromPath(dest);
     if (kind === "copy") {

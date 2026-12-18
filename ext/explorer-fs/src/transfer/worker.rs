@@ -33,6 +33,7 @@ pub(super) fn run_transfer_job(
             }
             // An estimate failure must not replace the per-item transfer error.
             Err(TransferStop::Error(_)) => 0,
+            Err(TransferStop::SkipItem) => unreachable!("sizing cannot skip a link"),
         };
         has_copy_work = true;
         item_sizes.push(bytes);
@@ -43,6 +44,9 @@ pub(super) fn run_transfer_job(
     // Pass 2: multi-threaded work-stealing pool for bulk copies and cross-drive moves.
     if has_copy_work && items.len() >= PARALLEL_MIN_TASKS {
         match plan_parallel_top_tasks(&items, &item_sizes, &dest_dir, &job.pause, &job.cancel) {
+            TopPlanOutcome::Stopped(TransferStop::SkipItem) => {
+                unreachable!("planning cannot skip a link")
+            }
             TopPlanOutcome::Stopped(TransferStop::Cancelled) => {
                 if let Ok(mut snap) = job.snapshot.lock() {
                     snap.state = TransferJobState::Cancelled;
@@ -124,6 +128,12 @@ pub(super) fn run_transfer_job(
                                             snap.processed_items += 1;
                                         }
                                     }
+                                    Err(TransferStop::SkipItem) => {
+                                        if let Ok(mut snap) = job_ref.snapshot.lock() {
+                                            snap.skipped_sources.push(task.source.clone());
+                                            snap.processed_items += 1;
+                                        }
+                                    }
                                     Err(stop) => {
                                         abort.store(true, Ordering::Release);
                                         if let Ok(mut guard) = first_err.lock()
@@ -160,6 +170,7 @@ pub(super) fn run_transfer_job(
                         && let Some((src_path, stop)) = guard.take()
                     {
                         match stop {
+                            TransferStop::SkipItem => unreachable!("skips do not abort workers"),
                             TransferStop::Cancelled => {
                                 if let Ok(mut snap) = job.snapshot.lock() {
                                     snap.state = TransferJobState::Cancelled;
@@ -223,7 +234,7 @@ pub(super) fn run_transfer_job(
                     snap.processed_items += 1;
                 }
             }
-            Ok(None) => {
+            Ok(None) | Err(TransferStop::SkipItem) => {
                 if let Ok(mut snap) = job.snapshot.lock() {
                     snap.skipped_sources.push(item.source.clone());
                     snap.processed_items += 1;

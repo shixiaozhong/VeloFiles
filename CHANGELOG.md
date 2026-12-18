@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dangling links reserve their names during transfers and rollback. Cleaning up replaced directory links leaves their targets intact.
 - Cross-volume moves preserve the committed copy and previous destination backup if source cleanup fails. The transfer report distinguishes incomplete source cleanup from backup cleanup errors and includes recovery paths.
 - Undo now verifies the copied item's identity, contents and directory entries before recycling it. Verification supports pre-1970 timestamps and new copies created through conflict policies. If verification fails, undo stops without deleting the copy.
-- Copying and cross-volume moves stop at symbolic links, junctions and special files to avoid following links or opening named pipes. Same-volume renames can still preserve links.
+- Copies and cross-volume moves preserve symbolic links and Windows directory junctions without traversing their targets. Link creation failures offer Skip or Cancel. Special files such as named pipes are still rejected.
 - Localized transfer, recovery, verification and Recycle Bin messages. Cut operations now remove only processed paths from the clipboard, including when parallel transfers finish out of order.
 
 ## [0.5.0] - 2026-12-17

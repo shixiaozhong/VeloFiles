@@ -1,5 +1,6 @@
 //! Copy undo records only entries created by the copy, never an after-the-fact
 //! directory listing that might already contain unrelated files.
+use crate::copy_link::Link;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -69,7 +70,9 @@ impl PendingCopy<'_> {
             Self::Move(manifest, src, before) => {
                 let pair = before.and_then(|before| {
                     let after = stamp(dst)?;
-                    if before.file.map(|f| f.0) != after.file.map(|f| f.0) {
+                    if before.link != after.link
+                        || before.file.map(|f| f.0) != after.file.map(|f| f.0)
+                    {
                         return Err(io::Error::other("Copied size or type changed"));
                     }
                     Ok(MovedEntry {
@@ -96,21 +99,20 @@ pub(crate) struct Stamp {
     identity: (u64, u64),
     // Directory mtimes change as the copy populates them.
     file: Option<(u64, std::time::SystemTime)>,
+    link: Option<blake3::Hash>,
 }
 
 fn stamp(path: &Path) -> io::Result<Stamp> {
-    let handle = open_entry(path, false)?;
-    let meta = handle.metadata()?;
-    let file = if meta.is_file() {
-        Some((meta.len(), meta.modified()?))
-    } else if meta.is_dir() {
-        None
-    } else {
-        return Err(io::Error::other("Cannot verify a link or special file"));
+    let (identity, entry) = inspect(path, false)?;
+    let (file, link) = match entry {
+        Entry::File(_, meta) => (Some((meta.len(), meta.modified()?)), None),
+        Entry::Link(digest) => (None, Some(digest)),
+        Entry::Directory => (None, None),
     };
     Ok(Stamp {
-        identity: identity(&handle, &meta)?,
+        identity,
         file,
+        link,
     })
 }
 
@@ -161,7 +163,7 @@ impl MoveManifest {
         let mut count = 1;
         for entry in &entries {
             entry.verify()?;
-            if entry.before.file.is_none() {
+            if entry.before.file.is_none() && entry.before.link.is_none() {
                 for child in fs::read_dir(&entry.src)? {
                     child?;
                     count += 1;
@@ -175,7 +177,9 @@ impl MoveManifest {
         // a source tree: new arrivals must survive even after the initial check.
         for entry in entries.into_iter().rev() {
             entry.verify()?;
-            if entry.before.file.is_some() {
+            if entry.before.link.is_some() {
+                crate::copy_link::remove(&entry.src)?;
+            } else if entry.before.file.is_some() {
                 fs::remove_file(entry.src)?;
             } else {
                 fs::remove_dir(entry.src)?;
@@ -211,26 +215,61 @@ fn open_entry(path: &Path, need_content: bool) -> io::Result<fs::File> {
     options.open(path)
 }
 
-#[cfg(not(windows))]
-fn open_entry(path: &Path, _: bool) -> io::Result<fs::File> {
-    // In particular, don't open a FIFO while checking the contents of a directory.
+enum Entry {
+    File(fs::File, fs::Metadata),
+    Directory,
+    Link(blake3::Hash),
+}
+
+fn inspect(path: &Path, need_content: bool) -> io::Result<((u64, u64), Entry)> {
+    #[cfg(windows)]
+    let handle = open_entry(path, need_content)?;
+    #[cfg(windows)]
+    let meta = handle.metadata()?;
+    #[cfg(not(windows))]
     let meta = fs::symlink_metadata(path)?;
+
+    // Unix must inspect the link before opening a file. On Windows the handle
+    // was opened with OPEN_REPARSE_POINT, so even dangling links have an ID.
+    #[cfg(windows)]
+    let link = Link::read_handle(path, &meta, &handle)?;
+    #[cfg(not(windows))]
+    let link = Link::read(path, &meta)?;
+    if let Some(link) = link {
+        #[cfg(windows)]
+        let id = identity(&handle, &meta)?;
+        #[cfg(unix)]
+        let id = unix_identity(&meta);
+        #[cfg(not(any(unix, windows)))]
+        return Err(io::Error::other("File identity unavailable"));
+        #[cfg(any(windows, unix))]
+        return Ok((id, Entry::Link(link.digest())));
+    }
     if !meta.is_dir() && !meta.is_file() {
         return Err(io::Error::other("Cannot verify a link or special file"));
     }
-    fs::File::open(path)
+    #[cfg(not(windows))]
+    let handle = {
+        let _ = need_content;
+        fs::File::open(path)?
+    };
+    #[cfg(not(windows))]
+    let meta = handle.metadata()?;
+    let id = identity(&handle, &meta)?;
+    if meta.is_dir() {
+        Ok((id, Entry::Directory))
+    } else {
+        Ok((id, Entry::File(handle, meta)))
+    }
 }
 
 #[cfg(windows)]
-fn identity(file: &fs::File, meta: &fs::Metadata) -> io::Result<(u64, u64)> {
+fn identity(file: &fs::File, _: &fs::Metadata) -> io::Result<(u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
-    if crate::ops::is_reparse_point(meta) && crate::ops::handle_redirects_path(file)? {
-        return Err(io::Error::other("Cannot verify a reparse point"));
-    }
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // The file owns the handle for the entire call.
     unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
@@ -244,8 +283,13 @@ fn identity(file: &fs::File, meta: &fs::Metadata) -> io::Result<(u64, u64)> {
 
 #[cfg(unix)]
 fn identity(_: &fs::File, meta: &fs::Metadata) -> io::Result<(u64, u64)> {
+    Ok(unix_identity(meta))
+}
+
+#[cfg(unix)]
+fn unix_identity(meta: &fs::Metadata) -> (u64, u64) {
     use std::os::unix::fs::MetadataExt;
-    Ok((meta.dev(), meta.ino()))
+    (meta.dev(), meta.ino())
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -261,37 +305,41 @@ fn signed_nanos(time: std::time::SystemTime) -> i128 {
 }
 
 fn fingerprint(path: &Path, content: Option<blake3::Hash>) -> io::Result<([u8; 32], bool)> {
-    let file = open_entry(path, content.is_none())?;
-    let meta = file.metadata()?;
-    if !meta.is_dir() && !meta.is_file() {
-        return Err(io::Error::other("Cannot verify a link or special file"));
-    }
-    let (volume, index) = identity(&file, &meta)?;
+    let ((volume, index), entry) = inspect(path, content.is_none())?;
     let mut hash = blake3::Hasher::new();
     hash.update(&volume.to_le_bytes());
     hash.update(&index.to_le_bytes());
-    hash.update(&[meta.is_dir() as u8]);
-    if meta.is_file() {
-        hash.update(&meta.len().to_le_bytes());
-        let modified = meta.modified()?;
-        hash.update(&signed_nanos(modified).to_le_bytes());
-        let digest = match content {
-            Some(digest) => digest,
-            None => {
-                let digest = blake3::Hasher::new().update_reader(&file)?.finalize();
-                let after = file.metadata()?;
-                if after.len() != meta.len() || after.modified()? != modified {
-                    return Err(io::Error::other("File changed during verification"));
+    let is_dir = matches!(entry, Entry::Directory);
+    match entry {
+        Entry::Link(digest) if content.is_none() => {
+            hash.update(&[2]);
+            hash.update(digest.as_bytes());
+        }
+        Entry::Directory if content.is_none() => {
+            hash.update(&[1]);
+        }
+        Entry::File(file, meta) => {
+            hash.update(&[0]);
+            hash.update(&meta.len().to_le_bytes());
+            let modified = meta.modified()?;
+            hash.update(&signed_nanos(modified).to_le_bytes());
+            let digest = match content {
+                Some(digest) => digest,
+                None => {
+                    let digest = blake3::Hasher::new().update_reader(&file)?.finalize();
+                    let after = file.metadata()?;
+                    if after.len() != meta.len() || after.modified()? != modified {
+                        return Err(io::Error::other("File changed during verification"));
+                    }
+                    digest
                 }
-                digest
-            }
-        };
-        hash.update(digest.as_bytes());
-    } else if content.is_some() {
-        return Err(io::Error::other("File replaced by a directory"));
+            };
+            hash.update(digest.as_bytes());
+        }
+        _ => return Err(io::Error::other("File changed during verification")),
     }
     hash.update(path.as_os_str().as_encoded_bytes());
-    Ok((*hash.finalize().as_bytes(), meta.is_dir()))
+    Ok((*hash.finalize().as_bytes(), is_dir))
 }
 
 pub(crate) fn matches(path: &Path, expected: &str) -> io::Result<bool> {

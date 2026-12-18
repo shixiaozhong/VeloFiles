@@ -158,6 +158,15 @@ pub enum TransferJobState {
     Error,
 }
 
+/// A failed link creation awaiting an explicit skip or cancellation.
+#[derive(Debug, Clone, JsObject)]
+pub struct TransferLinkIssue {
+    pub path: String,
+    pub error: String,
+    /// Skipping a move or overwrite rolls back the entire top-level item.
+    pub skip_item: Option<String>,
+}
+
 /// Live progress and outcome snapshot for an asynchronous transfer job.
 #[derive(Debug, Clone, JsObject)]
 pub struct TransferJobProgress {
@@ -183,6 +192,9 @@ pub struct TransferJobProgress {
     pub skipped_count: u32,
     /// Exact skipped paths on terminal snapshots. Parallel jobs can finish out of order.
     pub skipped_sources: Vec<String>,
+    /// Number of nested links explicitly skipped in new copies.
+    pub skipped_links: u32,
+    pub link_issue: Option<TransferLinkIssue>,
     /// Error message when `state` is `Error`.
     pub error: Option<String>,
 }

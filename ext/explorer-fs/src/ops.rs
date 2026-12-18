@@ -509,7 +509,7 @@ pub(crate) fn resolve_transfer_target(
     let name = src
         .file_name()
         .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
-    if metadata.is_dir() {
+    if metadata.is_dir() && copy_metadata(src)? == CopyEntry::Directory {
         let parent = dest.canonicalize().map_err(|e| e.to_string())?;
         let original = src.canonicalize().map_err(|e| e.to_string())?;
         if parent.starts_with(original) {
@@ -766,24 +766,33 @@ pub(crate) fn is_reparse_point(meta: &fs::Metadata) -> bool {
 
 #[cfg(windows)]
 fn redirects_path(path: &Path, meta: &fs::Metadata) -> std::io::Result<bool> {
+    if !is_reparse_point(meta) {
+        return Ok(false);
+    }
+    Ok(redirects_name(reparse_tag(&open_reparse_point(path)?)?))
+}
+
+#[cfg(windows)]
+pub(crate) fn open_reparse_point(path: &Path) -> std::io::Result<fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     };
-    if !is_reparse_point(meta) {
-        return Ok(false);
-    }
-    let file = fs::OpenOptions::new()
+    fs::OpenOptions::new()
         .read(true)
         .access_mode(0)
         .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS).0)
-        .open(path)?;
-    handle_redirects_path(&file)
+        .open(path)
 }
 
-/// Call with the reparse point itself open. Cloud and WOF tags do not redirect names.
 #[cfg(windows)]
-pub(crate) fn handle_redirects_path(file: &fs::File) -> std::io::Result<bool> {
+pub(crate) fn redirects_name(tag: u32) -> bool {
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+    tag & NAME_SURROGATE != 0
+}
+
+#[cfg(windows)]
+pub(crate) fn reparse_tag(file: &fs::File) -> std::io::Result<u32> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
@@ -800,11 +809,17 @@ pub(crate) fn handle_redirects_path(file: &fs::File) -> std::io::Result<bool> {
         )
     }
     .map_err(std::io::Error::other)?;
-    const NAME_SURROGATE: u32 = 0x2000_0000;
-    Ok(tag.ReparseTag & NAME_SURROGATE != 0)
+    Ok(tag.ReparseTag)
 }
 
-pub(crate) fn copy_metadata(path: &Path) -> Result<fs::Metadata, String> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CopyEntry {
+    Directory,
+    File(u64),
+    Link,
+}
+
+pub(crate) fn copy_metadata(path: &Path) -> Result<CopyEntry, String> {
     let inspect_error = |e| format!("Could not inspect “{}”: {e}", path.display());
     let meta = fs::symlink_metadata(path).map_err(inspect_error)?;
     #[cfg(windows)]
@@ -812,37 +827,37 @@ pub(crate) fn copy_metadata(path: &Path) -> Result<fs::Metadata, String> {
     #[cfg(not(windows))]
     let redirect = meta.is_symlink();
     if redirect {
-        return Err(format!(
-            "Cannot copy symbolic link or junction “{}”. The link target was not traversed.",
-            path.display()
-        ));
+        Ok(CopyEntry::Link)
+    } else if meta.is_dir() {
+        Ok(CopyEntry::Directory)
+    } else if meta.is_file() {
+        Ok(CopyEntry::File(meta.len()))
+    } else {
+        // A named pipe may block forever if opened as an ordinary file.
+        Err(format!("Cannot copy special file “{}”.", path.display()))
     }
-    // Opening a named pipe as a file can block indefinitely waiting for a writer.
-    if !meta.is_file() && !meta.is_dir() {
-        return Err(format!("Cannot copy special file “{}”.", path.display()));
-    }
-    Ok(meta)
 }
 
-/// Visit children in parent-first order. Refuse the entire copy on a link:
-/// skipping it would let a cross-volume move delete an uncopied source entry.
+/// Visit directories parent-first. A link is never added to the directory stack.
 pub(crate) fn walk_copy_tree<E: From<String>>(
     root: &Path,
     check: impl Fn() -> Result<(), E>,
-    mut visit: impl FnMut(&Path, &fs::Metadata) -> Result<(), E>,
+    mut visit: impl FnMut(&Path, CopyEntry) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut pending = vec![root.to_owned()];
     while let Some(dir) = pending.pop() {
         check()?;
-        copy_metadata(&dir)?;
+        if copy_metadata(&dir)? != CopyEntry::Directory {
+            return Err(format!("Source directory changed: “{}”", dir.display()).into());
+        }
         let entries = fs::read_dir(&dir)
             .map_err(|e| format!("Could not read “{}”: {e}", dir.display()))?;
         for entry in entries {
             check()?;
             let path = entry.map_err(|e| e.to_string())?.path();
             let meta = copy_metadata(&path)?;
-            visit(&path, &meta)?;
-            if meta.is_dir() {
+            visit(&path, meta)?;
+            if meta == CopyEntry::Directory {
                 pending.push(path);
             }
         }
@@ -851,8 +866,10 @@ pub(crate) fn walk_copy_tree<E: From<String>>(
 }
 
 fn copy_recursive(src: &Path, dst: &Path, log: &CopyLog<'_>) -> Result<(), String> {
-    if !copy_metadata(src)?.is_dir() {
-        return copy_file(src, dst, log);
+    match copy_metadata(src)? {
+        CopyEntry::Directory => {}
+        CopyEntry::Link => return copy_link(src, dst, log),
+        CopyEntry::File(_) => return copy_file(src, dst, log),
     }
 
     let pending = log.begin(src);
@@ -864,8 +881,10 @@ fn copy_recursive(src: &Path, dst: &Path, log: &CopyLog<'_>) -> Result<(), Strin
         || Ok(()),
         |child, meta| {
             let target = dst.join(child.strip_prefix(src).map_err(|e| e.to_string())?);
-            if !meta.is_dir() {
-                return copy_file(child, &target, log);
+            match meta {
+                CopyEntry::Directory => {}
+                CopyEntry::Link => return copy_link(child, &target, log),
+                CopyEntry::File(_) => return copy_file(child, &target, log),
             }
             let pending = log.begin(child);
             fs::create_dir(&target).map_err(|e| format!("Could not create directory: {e}"))?;
@@ -899,7 +918,15 @@ pub(crate) fn copy_options() -> fs::OpenOptions {
     fs::OpenOptions::new()
 }
 
+fn copy_link(src: &Path, dst: &Path, log: &CopyLog<'_>) -> Result<(), String> {
+    crate::copy_link::copy(src, dst, log)
+        .map_err(|e| format!("Could not preserve link “{}”: {e}", src.display()))
+}
+
 fn copy_file(src: &Path, dst: &Path, log: &CopyLog<'_>) -> Result<(), String> {
+    if !matches!(copy_metadata(src)?, CopyEntry::File(_)) {
+        return Err(format!("Source file changed: “{}”", src.display()));
+    }
     let pending = log.begin(src);
     // Keep the source stable while the platform copy preserves file metadata.
     #[cfg(windows)]

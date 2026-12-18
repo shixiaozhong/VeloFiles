@@ -1,6 +1,6 @@
 use super::{TransferJob, TransferStop, wait_if_paused};
 use crate::ops::{
-    copy_metadata, entry_exists, same_existing_path, unique_destination, walk_copy_tree,
+    CopyEntry, copy_metadata, entry_exists, same_existing_path, unique_destination, walk_copy_tree,
 };
 use crate::types::{ConflictPolicy, TransferKind, TransferPlanItem};
 use std::collections::HashSet;
@@ -71,17 +71,18 @@ fn measure_path_bytes(
     cancel: &AtomicBool,
 ) -> Result<u64, TransferStop> {
     wait_if_paused(pause, cancel, None)?;
-    let meta = copy_metadata(path)?;
-    if !meta.is_dir() {
-        return Ok(meta.len());
+    match copy_metadata(path)? {
+        CopyEntry::Directory => {}
+        CopyEntry::File(size) => return Ok(size),
+        CopyEntry::Link => return Ok(0),
     }
     let mut total = 0u64;
     walk_copy_tree(
         path,
         || wait_if_paused(pause, cancel, None),
         |_, meta| {
-            if !meta.is_dir() {
-                total = total.saturating_add(meta.len());
+            if let CopyEntry::File(size) = meta {
+                total = total.saturating_add(size);
             }
             Ok(())
         },
@@ -138,7 +139,7 @@ pub(super) fn plan_parallel_top_tasks(
             return TopPlanOutcome::FallbackSequential;
         };
         let display_name = name_os.to_string_lossy().into_owned();
-        if meta.is_dir() {
+        if meta.is_dir() && matches!(copy_metadata(src), Ok(CopyEntry::Directory)) {
             let Ok(orig_canon) = src.canonicalize() else {
                 return TopPlanOutcome::FallbackSequential;
             };

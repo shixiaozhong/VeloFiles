@@ -4,6 +4,7 @@
 //! and file/folder CRUD, copy, move, and permanent delete operations.
 
 mod archive;
+mod copy_link;
 mod copy_snapshot;
 mod delete_job;
 mod folder_size;
@@ -23,7 +24,7 @@ pub use types::{
     DirListing, ExtractConflictItem, ExtractConflictRule, FileEntry, FileKind, FolderSizeEntry,
     FolderSizeJobProgress, HardlinkFailure, HardlinkJobProgress, HardlinkTaskItem, PathSegment,
     QuickAccessItem, TransferCleanup, TransferJobProgress, TransferJobState, TransferKind,
-    TransferPair, TransferPlanItem, TransferResult,
+    TransferLinkIssue, TransferPair, TransferPlanItem, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -235,13 +236,20 @@ impl FileSystem {
         ops::transfer_entry_with_policy(&source, &dest_dir, kind, policy)
     }
 
-    /// Starts an asynchronous chunked copy or move job for `items` into `dest_dir` and returns its `job_id`.
+    /// Starts a chunked transfer. Interactive callers must answer each link issue
+    /// with skipTransferLink or cancelTransferJob. Other callers fail on link errors.
     pub fn start_transfer_job(
         items: Vec<TransferPlanItem>,
         dest_dir: String,
         kind: TransferKind,
+        interactive_links: Option<bool>,
     ) -> Result<u32, String> {
-        transfer::start_transfer_job(items, dest_dir, kind)
+        transfer::start_transfer_job(items, dest_dir, kind, interactive_links.unwrap_or(false))
+    }
+
+    /// Skip the current failed link, or its containing item for moves and overwrites.
+    pub fn skip_transfer_link(job_id: u32) {
+        transfer::skip_transfer_link(job_id);
     }
 
     /// Returns live or final progress and completed pairs for `job_id` (or `null` if released).
@@ -787,7 +795,7 @@ mod tests {
     }
 
     #[cfg(any(windows, unix))]
-    fn directory_link(src: &Path, link: &Path) {
+    pub(super) fn directory_link(src: &Path, link: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink(src, link).unwrap();
         // A real junction needs no Windows developer mode or symlink privilege.
@@ -819,7 +827,7 @@ mod tests {
         fs::write(&src, b"new").unwrap();
         fs::write(&old, b"old").unwrap();
         directory_link(&target, &link);
-        assert!(copy_snapshot::matches(&link, "unused").is_err());
+        assert!(!copy_snapshot::matches(&link, "unused").unwrap());
         fs::remove_dir(&target).unwrap();
         assert!(ops::entry_exists(&link).unwrap());
         assert!(ops::move_exact(&src.to_string_lossy(), &link.to_string_lossy()).is_err());
@@ -865,7 +873,7 @@ mod tests {
 
     #[cfg(any(windows, unix))]
     #[test]
-    fn copies_reject_directory_link_cycles_and_restore_overwrite() {
+    fn copies_preserve_directory_links_without_walking_cycles() {
         let root = make_temp_dir("link_cycle");
         let src = root.join("source");
         let dest = root.join("dest");
@@ -876,19 +884,42 @@ mod tests {
         fs::write(src.join("data"), b"source").unwrap();
         let link = src.join("cycle");
         directory_link(&src, &link);
-        assert!(ops::copy_metadata(&link).is_err());
+        assert_eq!(ops::copy_metadata(&link).unwrap(), ops::CopyEntry::Link);
         let source = src.to_string_lossy().into_owned();
         let target = dest.to_string_lossy().into_owned();
-        let err = ops::transfer_entry_with_policy(
-            &source, &target, TransferKind::Copy, ConflictPolicy::Overwrite,
-        ).unwrap_err();
-        assert!(err.contains("cycle"));
+        let copied = ops::transfer_entry_with_policy(
+            &source,
+            &target,
+            TransferKind::Copy,
+            ConflictPolicy::KeepBoth,
+        )
+        .unwrap()
+        .unwrap();
+        let created = PathBuf::from(copied.to);
+        let snapshot = copied.copy_snapshot.unwrap();
+        assert_eq!(
+            fs::read_link(created.join("cycle")).unwrap(),
+            fs::read_link(&link).unwrap()
+        );
+        assert!(copy_snapshot::matches(&created, &snapshot).unwrap());
+        // Changing the target's contents does not modify the copied link.
+        fs::write(src.join("outside"), b"outside").unwrap();
+        assert!(copy_snapshot::matches(&created, &snapshot).unwrap());
+        copy_link::remove(&created.join("cycle")).unwrap();
+        directory_link(&dest, &created.join("cycle"));
+        assert!(!copy_snapshot::matches(&created, &snapshot).unwrap());
         assert_eq!(fs::read(old.join("keep")).unwrap(), b"original");
 
         let job = FileSystem::start_transfer_job(
-            vec![TransferPlanItem { source, policy: ConflictPolicy::Overwrite }],
-            target, TransferKind::Copy,
-        ).unwrap();
+            vec![TransferPlanItem {
+                source,
+                policy: ConflictPolicy::Overwrite,
+            }],
+            target,
+            TransferKind::Copy,
+            None,
+        )
+        .unwrap();
         let start = std::time::Instant::now();
         let result = loop {
             let snap = FileSystem::poll_transfer_job(job).unwrap();
@@ -899,12 +930,16 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         };
         FileSystem::release_transfer_job(job);
-        assert_eq!(result.state, TransferJobState::Error);
-        assert!(result.error.unwrap().contains("cycle"));
-        assert!(result.completed.is_empty());
-        assert_eq!(fs::read(old.join("keep")).unwrap(), b"original");
-        assert_eq!(fs::read(src.join("data")).unwrap(), b"source");
-        assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        assert_eq!(result.state, TransferJobState::Done, "{:?}", result.error);
+        assert_eq!(result.completed.len(), 1);
+        assert_eq!(result.total_bytes, 13.0);
+        assert_eq!(result.transferred_bytes, 13.0);
+        assert_eq!(
+            fs::read_link(old.join("cycle")).unwrap(),
+            fs::read_link(&link).unwrap()
+        );
+        assert_eq!(fs::read(old.join("data")).unwrap(), b"source");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 2);
 
         // Same-volume moves can rename the tree as-is without dereferencing the link.
         let moved = root.join("moved");
@@ -915,6 +950,55 @@ mod tests {
         fs::remove_dir(moved_link).unwrap();
         #[cfg(unix)]
         fs::remove_file(moved_link).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn top_level_dangling_link_keeps_its_target_and_undo_snapshot() {
+        let root = make_temp_dir("copy_dangling");
+        let target = root.join("target");
+        let src = root.join("link");
+        let dest = root.join("dest");
+        fs::create_dir(&target).unwrap();
+        fs::create_dir(&dest).unwrap();
+        directory_link(&target, &src);
+        fs::remove_dir(&target).unwrap();
+        let pair = ops::transfer_entry_with_policy(
+            &src.to_string_lossy(),
+            &dest.to_string_lossy(),
+            TransferKind::Copy,
+            ConflictPolicy::KeepBoth,
+        )
+        .unwrap()
+        .unwrap();
+        let output = dest.join("link");
+        assert_eq!(
+            fs::read_link(&output).unwrap(),
+            fs::read_link(&src).unwrap()
+        );
+        assert!(copy_snapshot::matches(&output, &pair.copy_snapshot.unwrap()).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_file_symlink_is_not_rebased_or_dereferenced() {
+        let root = make_temp_dir("copy_relative");
+        let dest = root.join("dest");
+        fs::create_dir(&dest).unwrap();
+        let src = root.join("link");
+        std::os::unix::fs::symlink("../missing", &src).unwrap();
+        let result = ops::transfer_entries(
+            &[src.to_string_lossy().into_owned()],
+            &dest.to_string_lossy(),
+            TransferKind::Copy,
+        );
+        assert!(result.error.is_none());
+        assert_eq!(
+            fs::read_link(dest.join("link")).unwrap(),
+            Path::new("../missing")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1309,6 +1393,7 @@ mod tests {
             items,
             dst_dir.to_string_lossy().into_owned(),
             TransferKind::Copy,
+            None,
         )
         .unwrap();
 
@@ -1373,6 +1458,7 @@ mod tests {
             }],
             dst_dir.to_string_lossy().into_owned(),
             TransferKind::Copy,
+            None,
         )
         .unwrap();
 
@@ -1429,6 +1515,7 @@ mod tests {
             }],
             dst_dir.to_string_lossy().into_owned(),
             TransferKind::Copy,
+            None,
         )
         .unwrap();
 
@@ -1476,6 +1563,7 @@ mod tests {
             }],
             dst_dir2.to_string_lossy().into_owned(),
             TransferKind::Copy,
+            None,
         )
         .unwrap();
 
@@ -2525,6 +2613,7 @@ mod tests {
             plan.clone(),
             dst_dir.to_string_lossy().into_owned(),
             TransferKind::Copy,
+            None,
         )
         .unwrap();
 
@@ -2591,6 +2680,7 @@ mod tests {
             }],
             tree_dst_parent.to_string_lossy().into_owned(),
             TransferKind::Copy,
+            None,
         )
         .unwrap();
 

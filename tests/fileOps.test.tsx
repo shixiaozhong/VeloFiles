@@ -307,6 +307,77 @@ test("partially completed cut can be undone, redone and retried for remaining fi
   }
 });
 
+test("a failed link prompts once and continues the same copy after Skip", async () => {
+  const root = FileSystem.createDir(
+    FileSystem.currentDir() + "\\.nsh",
+    "link-prompt-" + Date.now(),
+  );
+  try {
+    const source = FileSystem.createDir(root, "source");
+    const dest = FileSystem.createDir(root, "destination");
+    const link = source + "\\logs";
+    const calls: string[] = [];
+    let skipped = false;
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        ...clipboardDesktop.modules,
+        "explorer-fs": {
+          "FileSystem.startTransferJob": () => {
+            calls.push("start");
+            return 92;
+          },
+          "FileSystem.pollTransferJob": () => ({
+            jobId: 92,
+            state: skipped ? "done" : "running",
+            totalItems: 1,
+            processedItems: skipped ? 1 : 0,
+            currentName: "source",
+            totalBytes: 0,
+            transferredBytes: 0,
+            linkIssue: skipped ? null : { path: link, error: "Access denied", skipItem: null },
+            skippedLinks: skipped ? 1 : 0,
+            completed: skipped
+              ? [{ from: source, to: dest + "\\source", copySnapshot: "snapshot" }]
+              : [],
+            overwrittenDestinations: [],
+            skippedCount: 0,
+            skippedSources: [],
+            error: null,
+          }),
+          "FileSystem.skipTransferLink": () => {
+            calls.push("skip");
+            skipped = true;
+          },
+          "FileSystem.cancelTransferJob": () => {
+            calls.push("cancel");
+          },
+          "FileSystem.releaseTransferJob": () => {
+            calls.push("release");
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:source");
+    await app.press("label:source");
+    await app.keyboard.press("mod+c");
+    await enterFolder(app, dest);
+    await app.waitFor("This folder is empty");
+    app.onDialog((dialog) => {
+      expect(dialog.message).toContain(link);
+      expect(dialog.message).toContain("Access denied");
+      return "Skip";
+    });
+    await app.keyboard.press("mod+v");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("Skipped links: 1")));
+    expect(calls).toEqual(["start", "skip", "release"]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("blocks deleting the destination during a copy and requires a manual retry", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "copy-busy-" + Date.now());
   try {

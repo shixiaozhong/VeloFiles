@@ -194,3 +194,146 @@ fn open_transfer_handles_allow_shared_reads_but_prevent_delete() {
     drop((reader, writer));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn cross_volume_link_cleanup_only_removes_the_original_link() {
+    let root = make_temp_dir("move_link");
+    let target = root.join("external");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("data"), b"outside").unwrap();
+    let src = root.join("source");
+    fs::create_dir(&src).unwrap();
+    crate::tests::directory_link(&target, &src.join("link"));
+    let dst = root.join("copied");
+    let job = new_transfer_job(0, &[]);
+    let mut buf = vec![0; CHUNK_SIZE];
+    let manifest = MoveManifest::new();
+    copy_recursive_chunked(
+        &src,
+        &dst,
+        &mut buf,
+        &job,
+        0,
+        None,
+        true,
+        &CopyLog::Move(&manifest),
+    )
+    .unwrap();
+    assert_eq!(job.total_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        fs::read_link(dst.join("link")).unwrap(),
+        fs::read_link(src.join("link")).unwrap()
+    );
+    manifest.remove_sources(&src, &dst).unwrap();
+    assert!(!src.exists());
+    assert_eq!(fs::read(target.join("data")).unwrap(), b"outside");
+    assert_eq!(fs::read(dst.join("link/data")).unwrap(), b"outside");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn interactive_link_errors_wait_for_skip_or_cancel() {
+    use super::{TransferStop, make_transfer_job, signal_cancel};
+    use std::time::{Duration, Instant};
+    for (whole, cancel) in [(false, false), (true, false), (false, true)] {
+        let job = make_transfer_job(0, &[], true);
+        let worker = Arc::clone(&job);
+        let result = std::thread::spawn(move || {
+            worker.link_failure(
+                Path::new("folder/link"),
+                whole.then_some(Path::new("folder")),
+                std::io::ErrorKind::PermissionDenied.into(),
+                None,
+            )
+        });
+        let start = Instant::now();
+        while job.snapshot.lock().unwrap().link_issue.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if cancel {
+            signal_cancel(&job);
+        } else {
+            job.skip_link();
+        }
+        let result = result.join().unwrap();
+        if cancel {
+            assert!(matches!(result, Err(TransferStop::Cancelled)));
+        } else if whole {
+            assert!(matches!(result, Err(TransferStop::SkipItem)));
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(job.snapshot.lock().unwrap().skipped_links, 1);
+        }
+        assert!(job.snapshot.lock().unwrap().link_issue.is_none());
+    }
+}
+
+#[test]
+fn skipping_failed_link_in_overwrite_restores_the_previous_destination() {
+    use super::TransferStop;
+    let root = make_temp_dir("skip_overwrite");
+    let source = root.join("source");
+    let dest = root.join("destination");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("data"), b"source").unwrap();
+    crate::tests::directory_link(&source, &source.join("link"));
+    fs::write(&dest, b"original").unwrap();
+    let result = crate::ops::transfer_target(&source, &dest, TransferKind::Copy, true, |_| {
+        Err(TransferStop::SkipItem)
+    });
+    assert!(matches!(result, Err(TransferStop::SkipItem)));
+    assert_eq!(fs::read(&dest).unwrap(), b"original");
+    assert_eq!(fs::read(source.join("data")).unwrap(), b"source");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_file_and_directory_symlinks_keep_their_type_and_relative_target() {
+    use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
+    let root = make_temp_dir("relative_symlinks");
+    let source = root.join("source");
+    let dest = root.join("destination");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&dest).unwrap();
+    if let Err(err) = symlink_file("missing.txt", source.join("file")) {
+        fs::remove_dir_all(&root).unwrap();
+        if err.raw_os_error() == Some(1314) {
+            return; // No symlink privilege or developer mode on this runner.
+        }
+        panic!("{err}");
+    }
+    symlink_dir("missing", source.join("folder")).unwrap();
+    let job = new_transfer_job(0, &[]);
+    let mut buf = vec![0; CHUNK_SIZE];
+    copy_recursive_chunked(
+        &source,
+        &dest.join("copy"),
+        &mut buf,
+        &job,
+        0,
+        None,
+        true,
+        &CopyLog::None,
+    )
+    .unwrap();
+    let file = dest.join("copy/file");
+    let folder = dest.join("copy/folder");
+    assert!(
+        fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink_file()
+    );
+    assert!(
+        fs::symlink_metadata(&folder)
+            .unwrap()
+            .file_type()
+            .is_symlink_dir()
+    );
+    assert_eq!(fs::read_link(file).unwrap(), Path::new("missing.txt"));
+    assert_eq!(fs::read_link(folder).unwrap(), Path::new("missing"));
+    fs::remove_dir_all(root).unwrap();
+}

@@ -516,6 +516,8 @@ test("localizes nested recovery and undo errors without dropping recovery paths"
     expect(localizeNativeError("RECYCLE_TOO_LARGE:123")).toContain("回收站容量");
     expect(localizeNativeError("RECYCLE_UNAVAILABLE: unavailable")).toContain("未执行永久删除");
     expect(localizeNativeError("Cannot copy special file “pipe”.")).toContain("特殊文件");
+    expect(localizeNativeError("Could not preserve link “logs”: Unsupported mount point"))
+      .toContain("不支持复制此挂载点或重解析点");
     expect(localizeNativeError("“src”: Cannot copy symbolic link or junction “link”. The link target was not traversed."))
       .toContain("目录联接“link”");
   } finally {

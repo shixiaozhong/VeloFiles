@@ -187,6 +187,16 @@ export function localizeNativeError(raw: string): string {
   if ((m = /^Could not inspect “(.+)”:\s*(.+)$/.exec(msg))) {
     return t("nativeErrors.inspectFailed", { path: m[1], error: m[2] });
   }
+  if ((m = /^Could not preserve link “(.+?)”:\s*(.+)$/s.exec(msg))) {
+    return t("nativeErrors.linkFailed", { path: m[1], error: localizeNativeError(m[2]) });
+  }
+  if (msg === "Unsupported mount point" || msg === "Unsupported reparse point") {
+    return t("nativeErrors.unsupportedLink");
+  }
+  if (msg === "Link changed during copy") return t("nativeErrors.moveEntryChanged");
+  if ((m = /^Source (?:file|directory) changed: “(.+)”$/s.exec(msg))) {
+    return t("nativeErrors.copySourceChanged", { path: m[1] });
+  }
   if ((m = /^Cannot copy symbolic link or junction “(.+)”\./.exec(msg))) {
     return t("nativeErrors.copyLink", { path: m[1] });
   }
