@@ -1,7 +1,9 @@
 use super::planner::choose_transfer_workers;
 use super::{TransferJob, TransferStop, wait_if_paused};
-use crate::copy_snapshot::CopySnapshot;
-use crate::ops::{copy_metadata, resolve_transfer_target, transfer_target, walk_copy_tree};
+use crate::copy_snapshot::CopyLog;
+use crate::ops::{
+    copy_metadata, copy_options, resolve_transfer_target, transfer_target, walk_copy_tree,
+};
 use crate::types::{ConflictPolicy, TransferKind, TransferPair};
 use std::fs;
 use std::io::{Read, Write};
@@ -19,17 +21,23 @@ fn copy_file_chunked(
     pause: &(Mutex<bool>, Condvar),
     cancel: &AtomicBool,
     abort: Option<&AtomicBool>,
-    snapshot: Option<&CopySnapshot>,
+    log: &CopyLog<'_>,
 ) -> Result<(), TransferStop> {
     wait_if_paused(pause, cancel, abort)?;
     // A queued file may have become a link since the planning pass.
     copy_metadata(src)?;
-    let mut reader = fs::File::open(src)
+    let pending = log.begin(src);
+    let mut reader = copy_options()
+        .read(true)
+        .open(src)
         .map_err(|e| TransferStop::Error(format!("Could not read “{}”: {e}", src.display())))?;
-    let mut writer = fs::File::create_new(dst)
+    let mut writer = copy_options()
+        .write(true)
+        .create_new(true)
+        .open(dst)
         .map_err(|e| TransferStop::Error(format!("Could not create file: {e}")))?;
 
-    let mut content = snapshot.map(|_| blake3::Hasher::new());
+    let mut content = matches!(log, CopyLog::Undo(_)).then(blake3::Hasher::new);
     let copy_result = (|| -> Result<(), TransferStop> {
         loop {
             wait_if_paused(pause, cancel, abort)?;
@@ -60,9 +68,7 @@ fn copy_file_chunked(
         let _ = fs::remove_file(dst);
         return Err(stop);
     }
-    if let (Some(snapshot), Some(hash)) = (snapshot, content) {
-        snapshot.record(dst, Some(hash.finalize()));
-    }
+    pending.finish(dst, content.map(|hash| hash.finalize()));
     Ok(())
 }
 
@@ -80,7 +86,7 @@ pub(super) fn copy_recursive_chunked(
     item_bytes: u64,
     abort: Option<&AtomicBool>,
     allow_parallel: bool,
-    snapshot: Option<&CopySnapshot>,
+    log: &CopyLog<'_>,
 ) -> Result<(), TransferStop> {
     let transferred = job.transferred_bytes.as_ref();
     let pause = job.pause.as_ref();
@@ -91,7 +97,7 @@ pub(super) fn copy_recursive_chunked(
         if item_bytes == 0 {
             job.total_bytes.fetch_add(meta.len(), Ordering::Relaxed);
         }
-        return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort, snapshot);
+        return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort, log);
     }
 
     let mut dirs = Vec::new();
@@ -103,7 +109,7 @@ pub(super) fn copy_recursive_chunked(
         |child, meta| {
             let target = dst.join(child.strip_prefix(src).map_err(|e| e.to_string())?);
             if meta.is_dir() {
-                dirs.push(target);
+                dirs.push((child.to_owned(), target));
             } else {
                 let size = meta.len();
                 total_bytes = total_bytes.saturating_add(size);
@@ -123,20 +129,18 @@ pub(super) fn copy_recursive_chunked(
         job.total_bytes.fetch_add(total_bytes, Ordering::Relaxed);
     }
 
+    let pending = log.begin(src);
     fs::create_dir(dst)
         .map_err(|e| TransferStop::Error(format!("Could not create directory: {e}")))?;
 
-    if let Some(snapshot) = snapshot {
-        snapshot.record(dst, None);
-    }
+    pending.finish(dst, None);
     let copied = (|| -> Result<(), TransferStop> {
-        for dir in &dirs {
+        for (source, dir) in &dirs {
+            let pending = log.begin(source);
             wait_if_paused(pause, cancel, abort)?;
             fs::create_dir(dir)
                 .map_err(|e| TransferStop::Error(format!("Could not create directory: {e}")))?;
-            if let Some(snapshot) = snapshot {
-                snapshot.record(dir, None);
-            }
+            pending.finish(dir, None);
         }
 
         let workers = if allow_parallel {
@@ -155,7 +159,7 @@ pub(super) fn copy_recursive_chunked(
                     pause,
                     cancel,
                     abort,
-                    snapshot,
+                    log,
                 )?;
             }
             return Ok(());
@@ -189,7 +193,7 @@ pub(super) fn copy_recursive_chunked(
                     pause,
                     cancel,
                     Some(&local_abort),
-                    snapshot,
+                    log,
                 ) {
                     local_abort.store(true, Ordering::Release);
                     if let Ok(mut guard) = first_err.lock()
@@ -240,20 +244,10 @@ pub(super) fn execute_planned_target(
     allow_parallel: bool,
 ) -> Result<TransferPair, TransferStop> {
     wait_if_paused(&job.pause, &job.cancel, abort)?;
-    let snapshot = (matches!(kind, TransferKind::Copy) && !overwrite).then(CopySnapshot::new);
     let mut copied = false;
-    let cleanup = transfer_target(src, dst, kind, overwrite, || {
+    let (cleanup, copy_snapshot) = transfer_target(src, dst, kind, overwrite, |log| {
         copied = true;
-        copy_recursive_chunked(
-            src,
-            dst,
-            buf,
-            job,
-            item_bytes,
-            abort,
-            allow_parallel,
-            snapshot.as_ref(),
-        )
+        copy_recursive_chunked(src, dst, buf, job, item_bytes, abort, allow_parallel, log)
     })?;
     if !copied && item_bytes > 0 {
         // Different prefixes can also refer to the same volume.
@@ -262,7 +256,7 @@ pub(super) fn execute_planned_target(
     Ok(TransferPair {
         from: src.to_string_lossy().into_owned(),
         to: dst.to_string_lossy().into_owned(),
-        copy_snapshot: snapshot.and_then(CopySnapshot::finish),
+        copy_snapshot,
         cleanup,
     })
 }

@@ -133,6 +133,13 @@ export function localizeNativeError(raw: string): string {
   if (msg === "Cannot verify a reparse point") return t("nativeErrors.verifyReparse");
   if (msg === "Cannot verify a link or special file") return t("nativeErrors.verifySpecial");
   if (msg === "File identity unavailable") return t("nativeErrors.identityUnavailable");
+  if (msg === "Copied size or type changed" || msg === "Source or destination changed") {
+    return t("nativeErrors.moveEntryChanged");
+  }
+  if (msg === "Source directory contents changed") return t("nativeErrors.moveTreeChanged");
+  if (msg === "Missing move records" || msg === "Missing move root") {
+    return t("nativeErrors.moveRecordsMissing");
+  }
   if (msg === "File changed during verification") return t("nativeErrors.changedWhileVerifying");
   if (msg === "File replaced by a directory") return t("nativeErrors.replacedByDirectory");
 
@@ -161,6 +168,13 @@ export function localizeNativeError(raw: string): string {
   }
 
   let m: RegExpExecArray | null;
+  if ((m = /^Move cleanup stopped at “(.+?)”\. Check destination “(.+?)”:\s*(.+)$/s.exec(msg))) {
+    return t("actions.moveCleanupStopped", {
+      source: m[1],
+      dest: m[2],
+      error: localizeNativeError(m[3]),
+    });
+  }
   if ((m = /^Copy kept at “(.+?)”\. Source cleanup incomplete at “(.+?)”:\s*(.+)$/s.exec(msg))) {
     return t("actions.sourceCleanupFailed", { dest: m[1], source: m[2], error: m[3] });
   }

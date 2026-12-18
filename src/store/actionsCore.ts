@@ -574,10 +574,11 @@ export function showCleanupWarnings(
     if (cleanup.stage === "backup") {
       return t("actions.backupCleanupFailed", { dest: pair.to, backup, error: cleanup.detail });
     }
-    const text = t("actions.sourceCleanupFailed", {
+    const stopped = cleanup.detail.startsWith("MOVE_CLEANUP_STOPPED:");
+    const text = t(stopped ? "actions.moveCleanupStopped" : "actions.sourceCleanupFailed", {
       source: pair.from,
       dest: pair.to,
-      error: cleanup.detail,
+      error: localizeNativeError(cleanup.detail.replace(/^MOVE_CLEANUP_STOPPED:\s*/, "")),
     });
     return backup ? text + " " + t("actions.backupRetained", { backup }) : text;
   });

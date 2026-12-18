@@ -665,7 +665,9 @@ mod tests {
             &src,
             &dst,
             Some(&old),
-            Ok(ops::Placement::CopiedAcrossVolumes),
+            Ok(ops::Placement::CopiedAcrossVolumes(
+                copy_snapshot::MoveManifest::new(),
+            )),
         )
         .unwrap()
         .unwrap();
@@ -703,13 +705,13 @@ mod tests {
         let src = root.join("source");
         let dst = root.join("dest");
         fs::write(&dst, b"original").unwrap();
-        let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, || {
+        let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, |_| {
             Err("copy failed".to_owned())
         }).unwrap_err();
         assert_eq!(err, "copy failed");
         assert_eq!(fs::read(&dst).unwrap(), b"original");
 
-        let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, || {
+        let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, |_| {
             fs::write(&dst, b"unrelated").unwrap();
             Err("copy failed".to_owned())
         }).unwrap_err();

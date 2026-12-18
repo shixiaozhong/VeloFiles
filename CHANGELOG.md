@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - View and cancel queued file operations in the bottom bar, and expand or clear finished results. Adjust concurrency in Settings → Files & folders. File operations get priority in the queue and Windows scan threads request background mode.
-- File operations now reject conflicting paths immediately across windows, including during pauses.
+- File operations now reject conflicting paths immediately across windows, including during pauses. Cross-volume moves check copied entries before removing their sources.
 
 ### Changed
 - Split preferences, per-window tabs, and file transfers into smaller modules while retaining their existing entry points.

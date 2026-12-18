@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::copy_snapshot::CopySnapshot;
+use crate::copy_snapshot::{CopyLog, CopySnapshot, MoveManifest};
 use crate::types::{
     CleanupStage, ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
     TransferCleanup, TransferKind, TransferPair, TransferResult,
@@ -488,13 +488,12 @@ fn transfer_with_policy(
     let Some((dst, overwrite)) = resolve_transfer_target(src, dest, policy)? else {
         return Ok(None);
     };
-    let snapshot = (matches!(kind, TransferKind::Copy) && !overwrite).then(CopySnapshot::new);
-    let cleanup = transfer_target(src, &dst, kind, overwrite, || {
-        copy_recursive(src, &dst, snapshot.as_ref())
+    let (cleanup, copy_snapshot) = transfer_target(src, &dst, kind, overwrite, |log| {
+        copy_recursive(src, &dst, log)
     })?;
     Ok(Some(TransferPair {
         cleanup,
-        copy_snapshot: snapshot.and_then(CopySnapshot::finish),
+        copy_snapshot,
         from: source.to_owned(),
         to: dst.to_string_lossy().into_owned(),
     }))
@@ -539,6 +538,9 @@ pub(crate) fn resolve_transfer_target(
 }
 
 fn source_cleanup_error(src: &str, dst: &str, warning: &TransferCleanup) -> String {
+    if let Some(reason) = warning.detail.strip_prefix("MOVE_CLEANUP_STOPPED: ") {
+        return format!("Move cleanup stopped at “{src}”. Check destination “{dst}”: {reason}");
+    }
     format!(
         "Copy kept at “{dst}”. Source cleanup incomplete at “{src}”: {}",
         warning.detail
@@ -571,14 +573,15 @@ pub(crate) fn move_exact_detailed(from: &str, to: &str) -> Result<Option<Transfe
     {
         return Err(format!("Destination folder “{}” does not exist.", parent.display()));
     }
-    transfer_target(src, dst, TransferKind::Move, false, || {
-        copy_recursive(src, dst, None)
+    transfer_target(src, dst, TransferKind::Move, false, |log| {
+        copy_recursive(src, dst, log)
     })
+    .map(|(cleanup, _)| cleanup)
 }
 
 pub(crate) enum Placement {
     Complete,
-    CopiedAcrossVolumes,
+    CopiedAcrossVolumes(MoveManifest),
 }
 
 /// Only an unsuccessful placement can roll back an overwrite. Once source cleanup starts,
@@ -588,8 +591,8 @@ pub(crate) fn transfer_target<E: From<String> + std::fmt::Display>(
     dst: &Path,
     kind: TransferKind,
     overwrite: bool,
-    copy: impl FnOnce() -> Result<(), E>,
-) -> Result<Option<TransferCleanup>, E> {
+    copy: impl FnOnce(&CopyLog<'_>) -> Result<(), E>,
+) -> Result<(Option<TransferCleanup>, Option<String>), E> {
     let backup = if overwrite {
         let parent = dst.parent().ok_or_else(|| "Missing destination parent".to_owned())?;
         let path = unique_temp_backup(parent)?;
@@ -600,17 +603,32 @@ pub(crate) fn transfer_target<E: From<String> + std::fmt::Display>(
         None
     };
 
+    let mut copy_snapshot = None;
     let placement = match kind {
-        TransferKind::Copy => copy().map(|_| Placement::Complete),
+        TransferKind::Copy => {
+            let log = if overwrite {
+                CopyLog::None
+            } else {
+                CopyLog::Undo(CopySnapshot::new())
+            };
+            copy(&log).map(|_| {
+                if let CopyLog::Undo(snapshot) = log {
+                    copy_snapshot = snapshot.finish();
+                }
+                Placement::Complete
+            })
+        }
         TransferKind::Move => match fs::rename(src, dst) {
             Ok(()) => Ok(Placement::Complete),
             Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-                copy().map(|_| Placement::CopiedAcrossVolumes)
+                let manifest = MoveManifest::new();
+                let copied = copy(&CopyLog::Move(&manifest));
+                copied.map(|_| Placement::CopiedAcrossVolumes(manifest))
             }
             Err(e) => Err(E::from(format!("Could not move “{}”: {e}", src.display()))),
         },
     };
-    finish_transfer(src, dst, backup.as_deref(), placement)
+    finish_transfer(src, dst, backup.as_deref(), placement).map(|cleanup| (cleanup, copy_snapshot))
 }
 
 pub(crate) fn finish_transfer<E: From<String> + std::fmt::Display>(
@@ -620,8 +638,8 @@ pub(crate) fn finish_transfer<E: From<String> + std::fmt::Display>(
     placement: Result<Placement, E>,
 ) -> Result<Option<TransferCleanup>, E> {
     let remove_source = match placement {
-        Ok(Placement::Complete) => false,
-        Ok(Placement::CopiedAcrossVolumes) => true,
+        Ok(Placement::Complete) => None,
+        Ok(Placement::CopiedAcrossVolumes(manifest)) => Some(manifest),
         Err(err) => {
             // Copy routines clean up their own incomplete output. Never remove a
             // destination that may have been created by another operation.
@@ -652,7 +670,9 @@ pub(crate) fn finish_transfer<E: From<String> + std::fmt::Display>(
         backup_path: backup.map(|old| old.to_string_lossy().into_owned()),
         detail: error.to_string(),
     };
-    if remove_source && let Err(e) = remove_path_impl(src) {
+    if let Some(manifest) = remove_source
+        && let Err(e) = manifest.remove_sources(src, dst)
+    {
         return Ok(Some(warning(CleanupStage::Source, e)));
     }
     if let Some(old) = backup
@@ -830,28 +850,26 @@ pub(crate) fn walk_copy_tree<E: From<String>>(
     Ok(())
 }
 
-fn copy_recursive(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Result<(), String> {
+fn copy_recursive(src: &Path, dst: &Path, log: &CopyLog<'_>) -> Result<(), String> {
     if !copy_metadata(src)?.is_dir() {
-        return copy_file(src, dst, snapshot);
+        return copy_file(src, dst, log);
     }
 
+    let pending = log.begin(src);
     // Reserve a new destination before writing so cleanup only touches our own output.
     fs::create_dir(dst).map_err(|e| format!("Could not create directory: {e}"))?;
-    if let Some(snapshot) = snapshot {
-        snapshot.record(dst, None);
-    }
+    pending.finish(dst, None);
     let copied = walk_copy_tree(
         src,
         || Ok(()),
         |child, meta| {
             let target = dst.join(child.strip_prefix(src).map_err(|e| e.to_string())?);
             if !meta.is_dir() {
-                return copy_file(child, &target, snapshot);
+                return copy_file(child, &target, log);
             }
+            let pending = log.begin(child);
             fs::create_dir(&target).map_err(|e| format!("Could not create directory: {e}"))?;
-            if let Some(snapshot) = snapshot {
-                snapshot.record(&target, None);
-            }
+            pending.finish(&target, None);
             Ok(())
         },
     );
@@ -867,7 +885,28 @@ fn copy_recursive(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Re
     Ok(())
 }
 
-fn copy_file(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Result<(), String> {
+pub(crate) fn copy_options() -> fs::OpenOptions {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        // Other readers are compatible. A writer or deleter must wait for close.
+        let mut options = fs::OpenOptions::new();
+        options.share_mode(FILE_SHARE_READ.0);
+        options
+    }
+    #[cfg(not(windows))]
+    fs::OpenOptions::new()
+}
+
+fn copy_file(src: &Path, dst: &Path, log: &CopyLog<'_>) -> Result<(), String> {
+    let pending = log.begin(src);
+    // Keep the source stable while the platform copy preserves file metadata.
+    #[cfg(windows)]
+    let _source = copy_options()
+        .read(true)
+        .open(src)
+        .map_err(|e| format!("Could not read “{}”: {e}", src.display()))?;
     fs::File::create_new(dst).map_err(|e| format!("Could not create file: {e}"))?;
     if let Err(e) = fs::copy(src, dst) {
         let base = format!("Could not copy file: {e}");
@@ -879,9 +918,7 @@ fn copy_file(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Result<
         }
         return Err(base);
     }
-    if let Some(snapshot) = snapshot {
-        snapshot.record(dst, None);
-    }
+    pending.finish(dst, None);
     Ok(())
 }
 

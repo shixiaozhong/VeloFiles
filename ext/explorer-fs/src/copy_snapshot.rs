@@ -37,6 +37,154 @@ impl CopySnapshot {
     }
 }
 
+// A rename never constructs a log. Cross-volume moves record both identities
+// during copying so cleanup cannot adopt files from a later directory listing.
+pub(crate) enum CopyLog<'a> {
+    None,
+    Undo(CopySnapshot),
+    Move(&'a MoveManifest),
+}
+
+pub(crate) enum PendingCopy<'a> {
+    None,
+    Undo(&'a CopySnapshot),
+    Move(&'a MoveManifest, &'a Path, io::Result<Stamp>),
+}
+
+impl CopyLog<'_> {
+    pub(crate) fn begin<'a>(&'a self, src: &'a Path) -> PendingCopy<'a> {
+        match self {
+            Self::None => PendingCopy::None,
+            Self::Undo(snapshot) => PendingCopy::Undo(snapshot),
+            Self::Move(manifest) => PendingCopy::Move(manifest, src, stamp(src)),
+        }
+    }
+}
+
+impl PendingCopy<'_> {
+    pub(crate) fn finish(self, dst: &Path, content: Option<blake3::Hash>) {
+        match self {
+            Self::None => {}
+            Self::Undo(snapshot) => snapshot.record(dst, content),
+            Self::Move(manifest, src, before) => {
+                let pair = before.and_then(|before| {
+                    let after = stamp(dst)?;
+                    if before.file.map(|f| f.0) != after.file.map(|f| f.0) {
+                        return Err(io::Error::other("Copied size or type changed"));
+                    }
+                    Ok(MovedEntry {
+                        src: src.to_owned(),
+                        dst: dst.to_owned(),
+                        before,
+                        after,
+                    })
+                });
+                let mut entries = manifest.entries.lock().unwrap_or_else(|e| e.into_inner());
+                if let Ok(items) = &mut *entries {
+                    match pair {
+                        Ok(item) => items.push(item),
+                        Err(err) => *entries = Err(err),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(crate) struct Stamp {
+    identity: (u64, u64),
+    // Directory mtimes change as the copy populates them.
+    file: Option<(u64, std::time::SystemTime)>,
+}
+
+fn stamp(path: &Path) -> io::Result<Stamp> {
+    let handle = open_entry(path, false)?;
+    let meta = handle.metadata()?;
+    let file = if meta.is_file() {
+        Some((meta.len(), meta.modified()?))
+    } else if meta.is_dir() {
+        None
+    } else {
+        return Err(io::Error::other("Cannot verify a link or special file"));
+    };
+    Ok(Stamp {
+        identity: identity(&handle, &meta)?,
+        file,
+    })
+}
+
+struct MovedEntry {
+    src: std::path::PathBuf,
+    dst: std::path::PathBuf,
+    before: Stamp,
+    after: Stamp,
+}
+
+impl MovedEntry {
+    fn verify(&self) -> io::Result<()> {
+        if stamp(&self.src)? != self.before || stamp(&self.dst)? != self.after {
+            return Err(io::Error::other("Source or destination changed"));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct MoveManifest {
+    entries: Mutex<io::Result<Vec<MovedEntry>>>,
+}
+
+impl MoveManifest {
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: Mutex::new(Ok(Vec::new())),
+        }
+    }
+
+    pub(crate) fn remove_sources(self, src: &Path, dst: &Path) -> io::Result<()> {
+        self.verify_and_remove(src, dst)
+            .map_err(|err| io::Error::other(format!("MOVE_CLEANUP_STOPPED: {err}")))
+    }
+
+    fn verify_and_remove(self, src: &Path, dst: &Path) -> io::Result<()> {
+        let entries = self
+            .entries
+            .into_inner()
+            .map_err(|_| io::Error::other("Missing move records"))??;
+        if !entries
+            .first()
+            .is_some_and(|root| root.src == src && root.dst == dst)
+        {
+            return Err(io::Error::other("Missing move root"));
+        }
+        // Verify the whole batch before deleting anything, including empty directories.
+        let mut count = 1;
+        for entry in &entries {
+            entry.verify()?;
+            if entry.before.file.is_none() {
+                for child in fs::read_dir(&entry.src)? {
+                    child?;
+                    count += 1;
+                }
+            }
+        }
+        if count != entries.len() {
+            return Err(io::Error::other("Source directory contents changed"));
+        }
+        // Parents are always recorded before children. Never recursively delete
+        // a source tree: new arrivals must survive even after the initial check.
+        for entry in entries.into_iter().rev() {
+            entry.verify()?;
+            if entry.before.file.is_some() {
+                fs::remove_file(entry.src)?;
+            } else {
+                fs::remove_dir(entry.src)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 fn combine(mut entries: Vec<[u8; 32]>) -> String {
     entries.sort_unstable();
     let mut hash = blake3::Hasher::new();
