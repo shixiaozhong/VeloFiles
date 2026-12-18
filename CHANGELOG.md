@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- File operations now refresh affected folders across windows and split panes. Unrelated listings stay open without reloading, and capacity updates skip cloud and WSL discovery.
 - Same-volume moves skip folder size scans and report progress by item count. Moves across mount points fall back to copying with byte progress.
 
 ### Fixed

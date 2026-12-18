@@ -112,9 +112,10 @@ export function setupAppRuntime(options: {
     const cur = lifecycle();
     if (prevLifecycle !== "active" && cur === "active") {
       void refreshSystemClipboard();
-      void refreshGlobalDrives(2000);
       if (prevLifecycle === "background") {
         bumpRefreshTickAllWindows();
+      } else {
+        void refreshGlobalDrives(2000);
       }
     }
     prevLifecycle = cur;

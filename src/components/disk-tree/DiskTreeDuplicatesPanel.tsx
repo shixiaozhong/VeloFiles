@@ -17,7 +17,6 @@ import { formatBytes } from "../../format";
 import { t } from "../../i18n";
 import {
   beginBackgroundTask,
-  bumpRefreshTickAllWindows,
   bumpTrashVersion,
   clearTagsUnderPaths,
   cloudDrives,
@@ -27,7 +26,7 @@ import {
   openInTerminal,
   parseRecycleFallbackError,
   promptPermanentDeleteFallback,
-  refreshGlobalDrives,
+  refreshChangedPaths,
   revealPathInExplorer,
   runPermanentDeleteJob,
   runTrashJob,
@@ -438,8 +437,7 @@ export function DiskTreeDuplicatesPanel(props: {
               for (const p of removedPaths) DiskTree.removePath(props.scanId, p);
               invalidateFolderSizesForPaths(removedPaths);
               clearTagsUnderPaths(removedPaths);
-              bumpRefreshTickAllWindows();
-              void refreshGlobalDrives();
+              refreshChangedPaths(removedPaths);
               props.onPathsRemovedFromArena(removedPaths);
             }
             throw new Error(permRes.error);
@@ -450,10 +448,9 @@ export function DiskTreeDuplicatesPanel(props: {
             for (const p of removedPaths) DiskTree.removePath(props.scanId, p);
             invalidateFolderSizesForPaths(removedPaths);
             if (deletedPermanently) clearTagsUnderPaths(removedPaths);
-            bumpRefreshTickAllWindows();
+            refreshChangedPaths(removedPaths);
             props.onPathsRemovedFromArena(removedPaths);
           }
-          void refreshGlobalDrives();
           props.onStatusMsg(
             deletedPermanently ? t("actions.deleteCancelled") : t("actions.trashCancelled"),
           );
@@ -476,9 +473,8 @@ export function DiskTreeDuplicatesPanel(props: {
         if (deletedPermanently) {
           clearTagsUnderPaths(removedPaths);
         }
-        bumpRefreshTickAllWindows();
-        bumpTrashVersion();
-        void refreshGlobalDrives();
+        refreshChangedPaths(removedPaths);
+        if (!deletedPermanently) bumpTrashVersion();
         props.onPathsRemovedFromArena(removedPaths);
         props.onStatusMsg(t("diskTree.dedupe.trashDoneMsg", { count: removedPaths.length }));
       } catch (err) {
@@ -542,8 +538,10 @@ export function DiskTreeDuplicatesPanel(props: {
             return next;
           });
 
-          void refreshGlobalDrives();
-          bumpRefreshTickAllWindows();
+          refreshChangedPaths([
+            ...finalSnap.succeededTargets,
+            ...linkedPairs.map((pair) => pair.masterPath),
+          ]);
           const skippedOrFailed = finalSnap.failures.length + finalSnap.skippedAlreadyLinked;
           if (skippedOrFailed > 0) {
             props.onStatusMsg(

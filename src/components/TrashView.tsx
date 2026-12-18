@@ -6,10 +6,11 @@ import { compareNatural, formatBytes, formatDate } from "../format";
 import { t } from "../i18n";
 import {
   activeTabId,
-  bumpRefreshTick,
+  bumpTrashVersion,
   currentWindowId,
   invalidateFolderSizesForPaths,
-  refreshGlobalDrives,
+  refreshChangedPaths,
+  refreshDriveCapacities,
   smoothScrolling,
   trashVersion,
 } from "../store";
@@ -178,9 +179,9 @@ export function TrashView() {
       }
       selectedIds.set([]);
       anchorId.set(null);
-      reloadNow();
-      bumpRefreshTick();
-      void refreshGlobalDrives();
+      bumpTrashVersion();
+      if (restoredPaths.length) refreshChangedPaths(restoredPaths);
+      else void refreshDriveCapacities();
       statusBanner.set({
         message:
           restored === 1
@@ -217,8 +218,8 @@ export function TrashView() {
       const deleted = await OsShell.deleteTrashItems(ids);
       selectedIds.set([]);
       anchorId.set(null);
-      reloadNow();
-      void refreshGlobalDrives();
+      bumpTrashVersion();
+      void refreshDriveCapacities();
       statusBanner.set({
         message:
           deleted === 1
@@ -252,8 +253,8 @@ export function TrashView() {
       await OsShell.emptyTrash();
       selectedIds.set([]);
       anchorId.set(null);
-      reloadNow();
-      void refreshGlobalDrives();
+      bumpTrashVersion();
+      void refreshDriveCapacities();
       statusBanner.set({ message: t("trash.emptied") });
     } catch (err) {
       statusBanner.set({

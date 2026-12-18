@@ -9,12 +9,12 @@ import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { migrateMovedTags, retainedSourceTags } from "./tags";
 import {
   activePane,
-  bumpRefreshTick,
-  bumpRefreshTickAllWindows,
+  bumpTrashVersion,
   isNonDirectoryPath,
   isVirtualView,
   paneState,
   primarySelectedEntry,
+  refreshChangedPaths,
   selectedEntries,
   selectOnly,
   updatePane,
@@ -267,7 +267,11 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
 
   if (completed.length > 0) {
     const reversible = reversiblePairs(action.kind, completed, origin.ui);
-    invalidateFolderSizesForPaths(completed.flatMap((pair) => [pair.from, pair.to]));
+    const affectedPaths =
+      action.kind === "copy"
+        ? completed.map((pair) => pair.to)
+        : completed.flatMap((pair) => [pair.from, pair.to]);
+    invalidateFolderSizesForPaths(affectedPaths);
     batch(() => {
       const next = stack.slice(0, -1);
       if (remaining.length) next.push(historyRecord(action.kind, remaining));
@@ -295,7 +299,8 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
           selectionFocus: nextPaths[0] ?? null,
         }));
       }
-      bumpRefreshTickAllWindows();
+      refreshChangedPaths(affectedPaths, { refreshDrives: action.kind !== "rename" });
+      if (action.kind === "copy" && undo) bumpTrashVersion();
     });
   }
 
@@ -356,7 +361,7 @@ export function createFolder(name: string): string | null {
         selectionAnchor: created,
         selectionFocus: created,
       }));
-      bumpRefreshTick();
+      refreshChangedPaths([created], { refreshDrives: false });
     });
     return null;
   } catch (err) {
@@ -372,7 +377,7 @@ export function createFile(name: string): string | null {
     batch(() => {
       setDialogState(null);
       updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
-      bumpRefreshTick();
+      refreshChangedPaths([created], { refreshDrives: false });
     });
     return null;
   } catch (err) {
@@ -388,13 +393,15 @@ export function renameEntry(
   try {
     const pane = targetPane ?? activePane();
     const renamed = FileSystem.renameEntry(entry.path, newName);
-    if (renamed !== entry.path) {
-      const pairs = [{ from: entry.path, to: renamed }];
-      invalidateFolderSizesForPaths([entry.path, renamed]);
-      migrateMovedTags(pairs);
-      pushUndo(historyRecord("rename", pairs));
-    }
     batch(() => {
+      if (renamed !== entry.path) {
+        const pairs = [{ from: entry.path, to: renamed }];
+        const affectedPaths = [entry.path, renamed];
+        invalidateFolderSizesForPaths(affectedPaths);
+        migrateMovedTags(pairs);
+        pushUndo(historyRecord("rename", pairs));
+        refreshChangedPaths(affectedPaths, { refreshDrives: false });
+      }
       setDialogState(null);
       updatePane(pane, (p) => ({
         ...p,
@@ -402,7 +409,6 @@ export function renameEntry(
         selectionAnchor: renamed,
         selectionFocus: renamed,
       }));
-      bumpRefreshTick();
     });
     return null;
   } catch (err) {
@@ -423,10 +429,11 @@ export function batchRenameEntries(renames: { entry: FileEntry; newName: string 
     );
     const pairMap = new Map(pairs.map((p) => [p.from.toLowerCase(), p.to]));
     const nextPaths = renames.map((r) => pairMap.get(r.entry.path.toLowerCase()) ?? r.entry.path);
-    invalidateFolderSizesForPaths(pairs.flatMap((p) => [p.from, p.to]));
-    migrateMovedTags(pairs);
-    pushUndo(historyRecord("rename", pairs));
+    const affectedPaths = pairs.flatMap((p) => [p.from, p.to]);
     batch(() => {
+      invalidateFolderSizesForPaths(affectedPaths);
+      migrateMovedTags(pairs);
+      pushUndo(historyRecord("rename", pairs));
       setDialogState(null);
       updatePane(pane, (p) => ({
         ...p,
@@ -434,7 +441,7 @@ export function batchRenameEntries(renames: { entry: FileEntry; newName: string 
         selectionAnchor: nextPaths[0] ?? null,
         selectionFocus: nextPaths[0] ?? null,
       }));
-      bumpRefreshTick();
+      refreshChangedPaths(affectedPaths, { refreshDrives: false });
     });
     showNotice(
       pairs.length === 1

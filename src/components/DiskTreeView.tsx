@@ -30,7 +30,6 @@ import { localizedDiskCategoryLabel, t } from "../i18n";
 import {
   activeDialog,
   beginBackgroundTask,
-  bumpRefreshTickAllWindows,
   bumpTrashVersion,
   clearTagsUnderPaths,
   copyPathsToClipboard,
@@ -49,7 +48,7 @@ import {
   promptPermanentDeleteFallback,
   propertiesEntry,
   quickLookEntry,
-  refreshGlobalDrives,
+  refreshChangedPaths,
   releaseDiskTreeSession,
   resolveDiskTreeWorkers,
   revealPathInExplorer,
@@ -589,8 +588,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         }
         if (cancelled) {
           invalidateFolderSizesForPaths([itemPath]);
-          bumpRefreshTickAllWindows();
-          void refreshGlobalDrives();
+          refreshChangedPaths([itemPath]);
           statusMsg.set(
             deletedPermanently ? t("actions.deleteCancelled") : t("actions.trashCancelled"),
           );
@@ -600,9 +598,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         if (deletedPermanently) {
           clearTagsUnderPaths([itemPath]);
         }
-        bumpRefreshTickAllWindows();
-        bumpTrashVersion();
-        void refreshGlobalDrives();
+        refreshChangedPaths([itemPath]);
+        if (!deletedPermanently) bumpTrashVersion();
         suppressSelfMutation();
         DiskTree.removePath(id, itemPath);
         arenaVersion.update((v) => v + 1);

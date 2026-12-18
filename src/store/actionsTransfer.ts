@@ -13,9 +13,9 @@ import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
 import {
-  bumpRefreshTickAllWindows,
   dualPaneEnabled,
   isNonDirectoryPath,
+  refreshChangedPaths,
   type PaneId,
 } from "./tabs";
 import { migrateMovedTags, retainedSourceTags } from "./tags";
@@ -231,17 +231,22 @@ export async function transferEntries(
   const cancelled = finalSnap.state === "cancelled";
   const error = finalSnap.error ? localizeNativeError(finalSnap.error) : null;
 
+  const affectedPaths =
+    kind === "move"
+      ? completed.flatMap((pair) => [pair.from, pair.to])
+      : completed.map((pair) => pair.to);
+  if (error) {
+    // A failed rollback may also leave a destination outside the completed pairs.
+    expectedDestByIndex.forEach((target, i) => affectedPaths.push(target ?? paths[i]));
+  }
+  if (affectedPaths.length) invalidateFolderSizesForPaths(affectedPaths);
+
   if (completed.length > 0) {
     const undoablePairs = reversiblePairs(
       kind,
       completed.filter((pair) => !overwrittenSet.has(pair.to.toLowerCase())),
       origin.ui,
     );
-    const affectedPaths =
-      kind === "move"
-        ? completed.flatMap((pair) => [pair.from, pair.to])
-        : completed.map((pair) => pair.to);
-    invalidateFolderSizesForPaths(affectedPaths);
     const retained = partialMoves.length ? await retainedSourceTags(partialMoves) : undefined;
     batch(() => {
       if (kind === "move") {
@@ -251,7 +256,7 @@ export async function transferEntries(
         );
       }
       pushUndo(undoablePairs.length ? historyRecord(kind, undoablePairs) : null);
-      bumpRefreshTickAllWindows();
+      refreshChangedPaths(affectedPaths);
     });
   }
 
@@ -261,7 +266,7 @@ export async function transferEntries(
     if (cancelled) extra.push(t("actions.transferCancelled"));
     showCleanupWarnings(warnings, completed.length, paths.length, origin.ui, extra);
   } else if (error) {
-    if (completed.length === 0) bumpRefreshTickAllWindows();
+    if (completed.length === 0) refreshChangedPaths(affectedPaths);
     showNotice(
       kind === "copy"
         ? t("actions.copiedPartialError", {

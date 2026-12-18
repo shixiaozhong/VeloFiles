@@ -29,9 +29,14 @@ import {
 import { reversiblePairs } from "./actionsHistory";
 import { openExplorerWindow, openWindows, removeExplorerWindow } from "./windows";
 import {
+  archiveViewPath,
+  createListingRefreshFilter,
   createTabsStore,
   loadPaneListing,
+  makePane,
+  makeTab,
   moveTabToWindow,
+  refreshChangedPaths,
   registerTabsStore,
   unregisterTabsStore,
 } from "./tabs";
@@ -49,6 +54,7 @@ import {
   retainedSourceTags,
   tagCounts,
   taggedPathsForColor,
+  tagViewPath,
   toggleTagOnPaths,
 } from "./tags";
 
@@ -334,6 +340,68 @@ test("defaults Downloads folder to Group by Date modified and Sort by Date modif
   // Restoring Downloads defaults
   setFolderGroupBy(downloadsPath, "modified");
   expect(groupByForPath(downloadsPath)).toBe("modified");
+});
+
+test("refreshes only affected visible panes across windows, including both sides of a move", () => {
+  const calls: string[] = [];
+  function register(id: string, left: string, right: string, dualPane: boolean) {
+    const store = createTabsStore({
+      windowId: id,
+      initialTab: { ...makeTab(left), right: makePane(right), dualPane },
+      skipSessionRestore: true,
+    });
+    store.bumpRefreshTick = (pane) => { calls.push(id + ":" + pane); };
+    store.bumpGlobalSearchTick = (pane) => { calls.push(id + ":search-" + pane); };
+    registerTabsStore(id, store);
+    return store;
+  }
+  const first = register("split", "C:\\source", "D:\\target", true);
+  const second = register("single", "d:/TARGET/", "D:\\target", false);
+  const other = register("other", "C:\\source-old", "C:\\source\\dir\\nested", true);
+  const refresh = (paths: string[]) => refreshChangedPaths(paths, { refreshDrives: false });
+  try {
+    refresh(["D:\\target\\file.txt", "d:/target/file.txt", "d:/target/other.txt"]);
+    expect(calls).toEqual(["split:right", "single:left"]);
+    calls.length = 0;
+    refresh(["C:\\source\\dir", "D:\\target\\dir"]);
+    expect(calls).toEqual(["split:left", "split:right", "single:left", "other:right"]);
+    calls.length = 0;
+    second.openNewTab("C:\\unrelated");
+    other.paneIsGlobalSearch = (pane) => pane === "left";
+    refresh([]);
+    expect(calls).toEqual([]);
+    refresh(["D:\\target\\file.txt"]);
+    expect(calls).toEqual(["split:right", "other:search-left"]);
+  } finally {
+    for (const store of [first, second, other]) unregisterTabsStore(store.windowId, store);
+  }
+});
+
+test("matches roots, UNC paths, archives and tagged entries without refreshing unrelated views", () => {
+  const tagged = "C:\\refresh-" + Date.now() + "\\item.txt";
+  try {
+    toggleTagOnPaths([tagged], "red");
+    const affected = createListingRefreshFilter([
+      "C:\\root.txt", "\\\\Server\\Share\\folder", "C:\\Data\\project", tagged,
+    ]);
+    expect(affected("c:/")).toBe(true);
+    const deep = ["C:\\Data\\nested\\file.txt"];
+    expect(createListingRefreshFilter(deep)("C:\\Data")).toBe(false);
+    expect(createListingRefreshFilter(deep, true)("C:\\Data")).toBe(true);
+    expect(createListingRefreshFilter(deep, true)("C:\\Data\\sibling")).toBe(false);
+    expect(affected("//server/share/")).toBe(true);
+    expect(affected("\\\\server\\share\\folder\\inside")).toBe(true);
+    expect(affected("\\\\server\\share\\folder2")).toBe(false);
+    expect(affected(archiveViewPath("c:/data/project/test.zip", "inside"))).toBe(true);
+    expect(affected(archiveViewPath("C:\\Data\\other.zip"))).toBe(false);
+    expect(affected(tagViewPath("red"))).toBe(true);
+    expect(createListingRefreshFilter(["Z:\\unrelated-" + Date.now()])(tagViewPath("red"))).toBe(false);
+    for (const view of ["home://", "trash://", "settings://", "linux://", "disktree://C:\\Data"]) {
+      expect(affected(view)).toBe(false);
+    }
+  } finally {
+    clearTagsOnPaths([tagged]);
+  }
 });
 
 test("no-op clearSelection and selection changes never re-trigger folder listing fetches", async () => {

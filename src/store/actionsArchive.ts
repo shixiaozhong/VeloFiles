@@ -26,11 +26,11 @@ import {
 import { invalidateFolderSizesForDir, invalidateFolderSizesForPaths } from "./folderSizes";
 import {
   activePane,
-  bumpRefreshTickAllWindows,
   currentTabsStore,
   isNonDirectoryPath,
   navigate,
   openNewTab,
+  refreshChangedPaths,
   selectedPaths,
   type PaneId,
 } from "./tabs";
@@ -244,9 +244,10 @@ export async function compressEntries(
   }
 
   const outPath = finalSnap.outputPath;
-  invalidateFolderSizesForPaths(outPath ? [outPath] : [destDir]);
+  const affectedPaths = [outPath || destDir];
+  invalidateFolderSizesForPaths(affectedPaths);
   batch(() => {
-    bumpRefreshTickAllWindows();
+    refreshChangedPaths(affectedPaths);
     if (outPath) {
       origin.tabs.selectOnly(outPath, p);
     }
@@ -482,7 +483,7 @@ export async function extractArchiveEntry(
     if (parentOfOut) invalidateFolderSizesForPaths([outDir, parentOfOut]);
   }
   batch(() => {
-    bumpRefreshTickAllWindows();
+    refreshChangedPaths([outDir]);
     if (options?.showWhenComplete && outDir) {
       origin.tabs.navigate(outDir, p);
     } else if (intoSubfolder && outDir) {
@@ -550,8 +551,9 @@ export async function extractSelectedArchiveItems(
         destDir,
         password,
       );
-      invalidateFolderSizesForPaths(extracted.length > 0 ? extracted : [destDir]);
-      bumpRefreshTickAllWindows();
+      const affectedPaths = extracted.length > 0 ? extracted : [destDir];
+      invalidateFolderSizesForPaths(affectedPaths);
+      refreshChangedPaths(affectedPaths);
       showNotice(
         extracted.length === 1
           ? t("actions.extractedNamedTo", {

@@ -9,11 +9,7 @@ import { formatBytes } from "../format";
 import { t } from "../i18n";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { clearTagsUnderPaths } from "./tags";
-import {
-  bumpRefreshTickAllWindows,
-  bumpTrashVersion,
-  refreshGlobalDrives,
-} from "./tabs";
+import { bumpTrashVersion, refreshChangedPaths } from "./tabs";
 import {
   beginBackgroundTask,
   captureActionOrigin,
@@ -269,9 +265,8 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
           clearTagsUnderPaths(removedPaths);
         }
       }
-      void refreshGlobalDrives();
-      bumpRefreshTickAllWindows();
-      bumpTrashVersion();
+      refreshChangedPaths(cancelled ? paths : removedPaths);
+      if (!deletedPermanently) bumpTrashVersion();
     });
     if (cancelled) {
       showNotice(

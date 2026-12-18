@@ -6,7 +6,6 @@ import { formatBytes } from "../../format";
 import { t } from "../../i18n";
 import {
   beginBackgroundTask,
-  bumpRefreshTickAllWindows,
   bumpTrashVersion,
   clearTagsUnderPaths,
   copyPathsToClipboard,
@@ -15,7 +14,7 @@ import {
   openInTerminal,
   parseRecycleFallbackError,
   promptPermanentDeleteFallback,
-  refreshGlobalDrives,
+  refreshChangedPaths,
   revealPathInExplorer,
   runPermanentDeleteJob,
   runTrashJob,
@@ -246,9 +245,8 @@ export function DiskTreeHealthPanel(props: {
           }
           props.onPathsRemovedFromArena(removedPaths);
         }
-        bumpRefreshTickAllWindows();
-        bumpTrashVersion();
-        void refreshGlobalDrives();
+        refreshChangedPaths(cancelled || deleteErr ? targets : removedPaths);
+        if (!deletedPermanently) bumpTrashVersion();
 
         if (deleteErr) {
           throw new Error(deleteErr);
