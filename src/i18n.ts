@@ -115,6 +115,27 @@ export function localizeNativeError(raw: string): string {
   const msg = raw.trim();
   if (!msg) return msg;
 
+  // Transfer jobs prefix a source path, while rollback appends a second diagnostic.
+  // Translate the native parts before adding localized batch/undo summaries.
+  const source = /^“(.+?)”:\s+(.+)$/s.exec(msg);
+  if (source) return "“" + source[1] + "”: " + localizeNativeError(source[2]);
+  const restore = /^(?:(.+?)\. )?Could not restore “(.+?)” from backup “(.+?)”:\s*(.+)$/s.exec(msg);
+  if (restore) {
+    const reason = restore[1] ? localizeNativeError(restore[1]) + " " : "";
+    return reason + t("nativeErrors.restoreBackupFailed", {
+      dest: restore[2], backup: restore[3], error: restore[4],
+    });
+  }
+  if (msg.startsWith("RECYCLE_TOO_LARGE:")) return t("nativeErrors.recycleTooLarge");
+  if (msg.startsWith("RECYCLE_UNAVAILABLE:")) return t("nativeErrors.recycleUnavailable");
+  if (msg === "Recycle Bin operation cancelled.") return t("nativeErrors.recycleCancelled");
+  if (msg === "Transfer cancelled") return t("nativeErrors.transferCancelled");
+  if (msg === "Cannot verify a reparse point") return t("nativeErrors.verifyReparse");
+  if (msg === "Cannot verify a link or special file") return t("nativeErrors.verifySpecial");
+  if (msg === "File identity unavailable") return t("nativeErrors.identityUnavailable");
+  if (msg === "File changed during verification") return t("nativeErrors.changedWhileVerifying");
+  if (msg === "File replaced by a directory") return t("nativeErrors.replacedByDirectory");
+
   if (msg.startsWith("ARCHIVE_INVALID_PASSWORD:")) {
     return t("nativeErrors.archiveInvalidPassword");
   }
@@ -140,6 +161,24 @@ export function localizeNativeError(raw: string): string {
   }
 
   let m: RegExpExecArray | null;
+  if ((m = /^Copy kept at “(.+?)”\. Source cleanup incomplete at “(.+?)”:\s*(.+)$/s.exec(msg))) {
+    return t("actions.sourceCleanupFailed", { dest: m[1], source: m[2], error: m[3] });
+  }
+  if ((m = /^Could not prepare overwrite for “(.+)”:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.prepareOverwriteFailed", { path: m[1], error: m[2] });
+  }
+  if ((m = /^Could not verify “(.+)”:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.verifyFailed", { path: m[1], error: localizeNativeError(m[2]) });
+  }
+  if ((m = /^Could not inspect “(.+)”:\s*(.+)$/.exec(msg))) {
+    return t("nativeErrors.inspectFailed", { path: m[1], error: m[2] });
+  }
+  if ((m = /^Cannot copy symbolic link or junction “(.+)”\./.exec(msg))) {
+    return t("nativeErrors.copyLink", { path: m[1] });
+  }
+  if ((m = /^Cannot copy special file “(.+)”\.$/.exec(msg))) {
+    return t("nativeErrors.copySpecial", { path: m[1] });
+  }
   if ((m = /^“(.+)” is a reserved device name\.$/.exec(msg))) {
     return t("nativeErrors.reservedDeviceName", { name: m[1] });
   }

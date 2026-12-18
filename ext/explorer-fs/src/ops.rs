@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::copy_snapshot::CopySnapshot;
 use crate::types::{
-    ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem, TransferKind,
-    TransferPair, TransferResult,
+    CleanupStage, ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
+    TransferCleanup, TransferKind, TransferPair, TransferResult,
 };
 
 #[cfg(windows)]
@@ -343,7 +343,14 @@ pub fn copy_entries_detailed(
 }
 
 pub fn move_entries(sources: &[String], dest_dir: &str) -> Result<u32, String> {
-    Ok(move_entries_detailed(sources, dest_dir)?.len() as u32)
+    let pairs = move_entries_detailed(sources, dest_dir)?;
+    // Count-only callers cannot inspect a committed pair's cleanup warning.
+    for pair in &pairs {
+        if let Some(warning) = &pair.cleanup {
+            return Err(source_cleanup_error(&pair.from, &pair.to, warning));
+        }
+    }
+    Ok(pairs.len() as u32)
 }
 
 pub fn move_entries_detailed(
@@ -397,29 +404,8 @@ pub fn transfer_entries(sources: &[String], dest_dir: &str, kind: TransferKind) 
 }
 
 fn transfer_one(source: &str, dest: &Path, kind: TransferKind) -> Result<TransferPair, String> {
-    let src = Path::new(source);
-    let metadata = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
-    let name = src
-        .file_name()
-        .ok_or_else(|| format!("Invalid source path: {source}"))?;
-    if metadata.is_dir() {
-        let parent = dest.canonicalize().map_err(|e| e.to_string())?;
-        let original = src.canonicalize().map_err(|e| e.to_string())?;
-        if parent.starts_with(original) {
-            return Err("Cannot transfer a folder into itself.".to_owned());
-        }
-    }
-    let dst = unique_destination(dest, &name.to_string_lossy());
-    let snapshot = matches!(kind, TransferKind::Copy).then(CopySnapshot::new);
-    match kind {
-        TransferKind::Copy => copy_recursive(src, &dst, snapshot.as_ref())?,
-        TransferKind::Move => move_path_impl(src, &dst)?,
-    }
-    Ok(TransferPair {
-        copy_snapshot: snapshot.and_then(CopySnapshot::finish),
-        from: source.to_owned(),
-        to: dst.to_string_lossy().into_owned(),
-    })
+    transfer_with_policy(source, dest, kind, ConflictPolicy::KeepBoth)?
+        .ok_or_else(|| format!("Unexpectedly skipped “{source}”."))
 }
 
 static TEMP_REPLACE_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -438,11 +424,11 @@ pub(crate) fn unique_temp_backup(dest_dir: &Path) -> PathBuf {
     }
 }
 
-pub(crate) fn remove_path_impl(path: &Path) -> Result<(), String> {
+fn remove_path_impl(path: &Path) -> std::io::Result<()> {
     if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| format!("Could not remove “{}”: {e}", path.display()))
+        fs::remove_dir_all(path)
     } else {
-        fs::remove_file(path).map_err(|e| format!("Could not remove “{}”: {e}", path.display()))
+        fs::remove_file(path)
     }
 }
 
@@ -463,11 +449,41 @@ pub fn transfer_entry_with_policy(
     if !dest.is_dir() {
         return Err(format!("Destination “{dest_dir}” is not a directory."));
     }
+    transfer_with_policy(source, dest, kind, policy)
+}
+
+fn transfer_with_policy(
+    source: &str,
+    dest: &Path,
+    kind: TransferKind,
+    policy: ConflictPolicy,
+) -> Result<Option<TransferPair>, String> {
     let src = Path::new(source);
+    let Some((dst, overwrite)) = resolve_transfer_target(src, dest, policy)? else {
+        return Ok(None);
+    };
+    let snapshot = (matches!(kind, TransferKind::Copy) && !overwrite).then(CopySnapshot::new);
+    let cleanup = transfer_target(src, &dst, kind, overwrite, || {
+        copy_recursive(src, &dst, snapshot.as_ref())
+    })?;
+    Ok(Some(TransferPair {
+        cleanup,
+        copy_snapshot: snapshot.and_then(CopySnapshot::finish),
+        from: source.to_owned(),
+        to: dst.to_string_lossy().into_owned(),
+    }))
+}
+
+/// Both sequential transfer paths must agree which items actually replace an existing target.
+pub(crate) fn resolve_transfer_target(
+    src: &Path,
+    dest: &Path,
+    policy: ConflictPolicy,
+) -> Result<Option<(PathBuf, bool)>, String> {
     let metadata = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
     let name = src
         .file_name()
-        .ok_or_else(|| format!("Invalid source path: {source}"))?;
+        .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
     if metadata.is_dir() {
         let parent = dest.canonicalize().map_err(|e| e.to_string())?;
         let original = src.canonicalize().map_err(|e| e.to_string())?;
@@ -476,44 +492,28 @@ pub fn transfer_entry_with_policy(
         }
     }
     let exact_dst = dest.join(name);
-    if !exact_dst.exists() {
-        match kind {
-            TransferKind::Copy => copy_recursive(src, &exact_dst, None)?,
-            TransferKind::Move => move_path_impl(src, &exact_dst)?,
+    let (dst, overwrite) = if !exact_dst.exists() {
+        (exact_dst, false)
+    } else {
+        match policy {
+            ConflictPolicy::Skip => return Ok(None),
+            ConflictPolicy::KeepBoth => (unique_destination(dest, &name.to_string_lossy()), false),
+            ConflictPolicy::Overwrite => {
+                if same_existing_path(src, &exact_dst) {
+                    return Err("Cannot overwrite an item with itself.".to_owned());
+                }
+                (exact_dst, true)
+            }
         }
-        return Ok(Some(TransferPair {
-            copy_snapshot: None,
-            from: source.to_owned(),
-            to: exact_dst.to_string_lossy().into_owned(),
-        }));
-    }
+    };
+    Ok(Some((dst, overwrite)))
+}
 
-    match policy {
-        ConflictPolicy::Skip => Ok(None),
-        ConflictPolicy::KeepBoth => {
-            let dst = unique_destination(dest, &name.to_string_lossy());
-            match kind {
-                TransferKind::Copy => copy_recursive(src, &dst, None)?,
-                TransferKind::Move => move_path_impl(src, &dst)?,
-            }
-            Ok(Some(TransferPair {
-                copy_snapshot: None,
-                from: source.to_owned(),
-                to: dst.to_string_lossy().into_owned(),
-            }))
-        }
-        ConflictPolicy::Overwrite => {
-            if same_existing_path(src, &exact_dst) {
-                return Err("Cannot overwrite an item with itself.".to_owned());
-            }
-            transfer_target(src, &exact_dst, kind, true, || copy_recursive(src, &exact_dst, None))?;
-            Ok(Some(TransferPair {
-                copy_snapshot: None,
-                from: source.to_owned(),
-                to: exact_dst.to_string_lossy().into_owned(),
-            }))
-        }
-    }
+fn source_cleanup_error(src: &str, dst: &str, warning: &TransferCleanup) -> String {
+    format!(
+        "Copy kept at “{dst}”. Source cleanup incomplete at “{src}”: {}",
+        warning.detail
+    )
 }
 
 /// Moves `from` to the exact destination path `to` (failing if `to` already exists).
@@ -535,11 +535,13 @@ pub fn move_exact(from: &str, to: &str) -> Result<(), String> {
     {
         return Err(format!("Destination folder “{}” does not exist.", parent.display()));
     }
-    move_path_impl(src, dst)
-}
-
-fn move_path_impl(src: &Path, dst: &Path) -> Result<(), String> {
-    transfer_target(src, dst, TransferKind::Move, false, || copy_recursive(src, dst, None))
+    let cleanup = transfer_target(src, dst, TransferKind::Move, false, || {
+        copy_recursive(src, dst, None)
+    })?;
+    if let Some(warning) = cleanup {
+        return Err(source_cleanup_error(from, to, &warning));
+    }
+    Ok(())
 }
 
 pub(crate) enum Placement {
@@ -555,7 +557,7 @@ pub(crate) fn transfer_target<E: From<String> + std::fmt::Display>(
     kind: TransferKind,
     overwrite: bool,
     copy: impl FnOnce() -> Result<(), E>,
-) -> Result<(), E> {
+) -> Result<Option<TransferCleanup>, E> {
     let backup = if overwrite {
         let parent = dst.parent().ok_or_else(|| "Missing destination parent".to_owned())?;
         let path = unique_temp_backup(parent);
@@ -584,7 +586,7 @@ pub(crate) fn finish_transfer<E: From<String> + std::fmt::Display>(
     dst: &Path,
     backup: Option<&Path>,
     placement: Result<Placement, E>,
-) -> Result<(), E> {
+) -> Result<Option<TransferCleanup>, E> {
     let remove_source = match placement {
         Ok(Placement::Complete) => false,
         Ok(Placement::CopiedAcrossVolumes) => true,
@@ -607,18 +609,22 @@ pub(crate) fn finish_transfer<E: From<String> + std::fmt::Display>(
             return Err(err);
         }
     };
+    // The destination has been committed. Returning Err here would discard the
+    // pair, allowing a later paste to repeat a move whose source is already partial.
+    let warning = |stage, error: std::io::Error| TransferCleanup {
+        stage,
+        backup_path: backup.map(|old| old.to_string_lossy().into_owned()),
+        detail: error.to_string(),
+    };
     if remove_source && let Err(e) = remove_path_impl(src) {
-        let retained = backup.map(|old| format!(" Previous destination kept at “{}”.", old.display()))
-            .unwrap_or_default();
-        return Err(format!(
-            "Copy kept at “{}”. Source cleanup incomplete: {e}.{retained}", dst.display()
-        ).into());
+        return Ok(Some(warning(CleanupStage::Source, e)));
     }
-    if let Some(old) = backup {
-        remove_path_impl(old)
-            .map_err(|e| format!("Transfer to “{}” complete. Backup cleanup failed: {e}", dst.display()))?;
+    if let Some(old) = backup
+        && let Err(e) = remove_path_impl(old)
+    {
+        return Ok(Some(warning(CleanupStage::Backup, e)));
     }
-    Ok(())
+    Ok(None)
 }
 
 pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
@@ -734,6 +740,10 @@ pub(crate) fn copy_metadata(path: &Path) -> Result<fs::Metadata, String> {
             "Cannot copy symbolic link or junction “{}”. The link target was not traversed.",
             path.display()
         ));
+    }
+    // Opening a named pipe as a file can block indefinitely waiting for a writer.
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(format!("Cannot copy special file “{}”.", path.display()));
     }
     Ok(meta)
 }

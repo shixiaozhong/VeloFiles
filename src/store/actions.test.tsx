@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { localizeNativeError, setLocale } from "../i18n";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import {
   getAvailableDiskTreeWorkerPresets,
@@ -43,6 +44,8 @@ import {
 import {
   clearTagsOnPaths,
   clearTagsUnderPaths,
+  migrateMovedTags,
+  retainedSourceTags,
   tagCounts,
   taggedPathsForColor,
   toggleTagOnPaths,
@@ -369,6 +372,51 @@ test("no-op clearSelection and selection changes never re-trigger folder listing
   } finally {
     store.dispose();
     FileSystem.deleteEntries([emptyDir]);
+  }
+});
+
+test("a partial move keeps tags on surviving source entries and the committed copy", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "partial-tags-" + Date.now());
+  const from = FileSystem.createDir(root, "source");
+  const to = FileSystem.createDir(root, "copy");
+  const remaining = FileSystem.createFile(from, "locked.txt");
+  const removed = FileSystem.createFile(from, "removed.txt");
+  const pairs = [{ from, to }];
+  try {
+    toggleTagOnPaths([remaining, removed], "red");
+    FileSystem.copyEntries([remaining, removed], to);
+    FileSystem.deleteEntries([removed]);
+    migrateMovedTags(pairs, await retainedSourceTags(pairs));
+    const tagged = taggedPathsForColor("red");
+    expect(tagged).toContain(remaining);
+    expect(tagged).not.toContain(removed);
+    expect(tagged).toContain(to + "\\locked.txt");
+    expect(tagged).toContain(to + "\\removed.txt");
+  } finally {
+    clearTagsUnderPaths([root]);
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("localizes nested recovery and undo errors without dropping recovery paths", () => {
+  setLocale("zh-CN");
+  try {
+    const message = localizeNativeError(
+      "“source”: Transfer cancelled. Could not restore “dest” from backup “saved”: denied",
+    );
+    expect(message).toContain("已取消传输");
+    expect(message).toContain("备份“saved”");
+    expect(message).toContain("“dest”");
+    expect(message).toContain("denied");
+    expect(localizeNativeError("Could not verify “copy”: File changed during verification"))
+      .toContain("验证期间文件发生了变化");
+    expect(localizeNativeError("RECYCLE_TOO_LARGE:123")).toContain("回收站容量");
+    expect(localizeNativeError("RECYCLE_UNAVAILABLE: unavailable")).toContain("未执行永久删除");
+    expect(localizeNativeError("Cannot copy special file “pipe”.")).toContain("特殊文件");
+    expect(localizeNativeError("“src”: Cannot copy symbolic link or junction “link”. The link target was not traversed."))
+      .toContain("目录联接“link”");
+  } finally {
+    setLocale(null);
   }
 });
 

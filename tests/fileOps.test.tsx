@@ -260,6 +260,58 @@ test("partially completed cut can be undone, redone and retried for remaining fi
   }
 });
 
+test("a committed copy with cleanup errors leaves only unprocessed paths on the cut clipboard", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "cut-cleanup-" + Date.now());
+  try {
+    const src = FileSystem.createDir(root, "source");
+    const dest = FileSystem.createDir(root, "dest");
+    const pending = FileSystem.createFile(src, "a.txt");
+    const committed = FileSystem.createFile(src, "b.txt");
+    const backup = dest + "\\previous";
+    const writes: unknown[] = [];
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.writeFileClipboard": (...args: unknown[]) => { writes.push(args[0]); return 1; },
+          "OsShell.clipboardSequence": 1,
+        },
+        "explorer-fs": {
+          "FileSystem.startTransferJob": () => 91,
+          "FileSystem.pollTransferJob": () => ({
+            jobId: 91, state: "error", totalBytes: 2, transferredBytes: 1,
+            totalItems: 2, processedItems: 1, currentName: "a.txt",
+            completed: [{
+              from: committed, to: dest + "\\b.txt",
+              cleanup: { stage: "source", backupPath: backup, detail: "in use" },
+            }],
+            overwrittenDestinations: [dest + "\\b.txt"],
+            skippedCount: 0, skippedSources: [], error: "Could not read file: denied",
+          }),
+          "FileSystem.releaseTransferJob": () => {},
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, src);
+    await app.waitFor("label:b.txt");
+    await app.press("label:a.txt");
+    await app.keyboard.press("mod+a");
+    await app.waitFor("2 selected");
+    await app.keyboard.press("mod+x");
+    await enterFolder(app, dest);
+    await app.waitFor("This folder is empty");
+    await app.keyboard.press("mod+v");
+    await app.waitUntil(() => writes.length === 2);
+    expect(writes[1]).toEqual([pending]);
+    await app.waitUntil(() => app.texts().some((text) =>
+      text.includes("Copy kept") && text.includes(backup) && text.includes("denied"),
+    ));
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("retries a partially blocked move undo without replaying files already restored", async () => {
   const app = await open(APP_ENTRY, clipboardDesktop);
   await app.waitFor("App.tsx");

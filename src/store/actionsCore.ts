@@ -236,9 +236,11 @@ export function clipboardForPaste() {
   return _clipboard();
 }
 
-export function finishCut(clip: ClipboardState, processedCount: number) {
+export function finishCut(clip: ClipboardState, processedPaths: readonly string[]) {
   if (clipboardForPaste() !== clip) return;
-  const remaining = clip.paths.slice(processedCount);
+  // Parallel workers can commit a later item before an earlier item fails.
+  const processed = new Set(processedPaths);
+  const remaining = clip.paths.filter((path) => !processed.has(path));
   const next = remaining.length ? { mode: "cut" as const, paths: remaining } : null;
   if (publishedSequence) publishClipboard(next, publishedSequence);
   else _clipboard.set(next);

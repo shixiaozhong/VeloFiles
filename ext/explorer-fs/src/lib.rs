@@ -19,11 +19,11 @@ use nsh_core::prelude::*;
 pub use archive::ArchiveFormat;
 pub use properties::EntryProperties;
 pub use types::{
-    ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DeleteJobProgress, DirListing,
-    ExtractConflictItem, ExtractConflictRule, FileEntry, FileKind, FolderSizeEntry,
+    ArchiveJobKind, ArchiveJobProgress, CleanupStage, ConflictPolicy, DeleteJobProgress,
+    DirListing, ExtractConflictItem, ExtractConflictRule, FileEntry, FileKind, FolderSizeEntry,
     FolderSizeJobProgress, HardlinkFailure, HardlinkJobProgress, HardlinkTaskItem, PathSegment,
-    QuickAccessItem, TransferJobProgress, TransferJobState, TransferKind, TransferPair,
-    TransferPlanItem, TransferResult,
+    QuickAccessItem, TransferCleanup, TransferJobProgress, TransferJobState, TransferKind,
+    TransferPair, TransferPlanItem, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -81,6 +81,23 @@ impl FileSystem {
         #[cfg(target_arch = "wasm32")]
         {
             ops::stat_entries(&paths)
+        }
+    }
+
+    /// Only paths confirmed absent after a partial move. An access error must not discard tags.
+    pub async fn confirmed_missing_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+        let check = move || {
+            paths.into_iter().filter(|path| {
+                matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            }).collect::<Vec<_>>()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(check).await.map_err(|e| e.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(check())
         }
     }
 
@@ -207,6 +224,8 @@ impl FileSystem {
 
     /// Transfers a single entry into `dest_dir` using an explicit `ConflictPolicy` (`keepBoth`, `overwrite`, `skip`).
     /// Returns `null` when skipped due to a conflict, or the completed `TransferPair`.
+    /// New copies (including KeepBoth) carry a snapshot when verification is available.
+    /// Moves and replacements are never eligible for copy undo. Inspect cleanup on committed pairs.
     pub fn transfer_entry_with_policy(
         source: String,
         dest_dir: String,
@@ -638,13 +657,39 @@ mod tests {
         fs::write(dst.join("only_copy"), b"saved").unwrap();
         fs::write(&old, b"previous").unwrap();
         // A missing source deterministically fails cleanup after a cross-volume placement.
-        let err = ops::finish_transfer::<String>(
-            &src, &dst, Some(&old), Ok(ops::Placement::CopiedAcrossVolumes),
-        ).unwrap_err();
-        assert!(err.contains("Source cleanup incomplete"));
-        assert!(err.contains(&*old.to_string_lossy()));
+        let warning = ops::finish_transfer::<String>(
+            &src,
+            &dst,
+            Some(&old),
+            Ok(ops::Placement::CopiedAcrossVolumes),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(warning.stage, CleanupStage::Source);
+        assert_eq!(warning.backup_path.as_deref(), old.to_str());
+        assert!(!warning.detail.is_empty());
         assert_eq!(fs::read(dst.join("only_copy")).unwrap(), b"saved");
         assert_eq!(fs::read(&old).unwrap(), b"previous");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn backup_cleanup_failure_reports_committed_destination() {
+        let root = make_temp_dir("backup_cleanup");
+        let dst = root.join("destination");
+        let old = root.join("missing_backup");
+        fs::write(&dst, "committed").unwrap();
+        let warning = ops::finish_transfer::<String>(
+            &root.join("source"),
+            &dst,
+            Some(&old),
+            Ok(ops::Placement::Complete),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(warning.stage, CleanupStage::Backup);
+        assert_eq!(warning.backup_path.as_deref(), old.to_str());
+        assert_eq!(fs::read(&dst).unwrap(), b"committed");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -704,6 +749,34 @@ mod tests {
         fs::rename(&item, root.join("previous")).unwrap();
         fs::write(&item, b"old").unwrap();
         assert!(!copy_snapshot::matches(&third, &hash).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_rejected_before_opening_or_committing_a_copy() {
+        use std::os::unix::net::UnixListener;
+        let root = make_temp_dir("special_file");
+        let source = root.join("source");
+        let dest = root.join("dest");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&dest).unwrap();
+        let socket = source.join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        assert!(
+            ops::copy_metadata(&socket)
+                .unwrap_err()
+                .contains("special file")
+        );
+        let result = ops::transfer_entries(
+            &[source.to_string_lossy().into_owned()],
+            &dest.to_string_lossy(),
+            TransferKind::Copy,
+        );
+        assert!(result.completed.is_empty());
+        assert!(result.error.unwrap().contains("socket"));
+        assert!(!dest.join("source").exists());
+        drop(listener);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -862,6 +935,28 @@ mod tests {
             fs::create_dir_all(&dst_dir).unwrap();
             let dst_str = dst_dir.to_string_lossy().into_owned();
 
+            // An overwrite policy without a collision still creates an undoable new copy.
+            let fresh = src_dir.join("fresh");
+            fs::create_dir(&fresh).unwrap();
+            fs::write(fresh.join("item"), b"data").unwrap();
+            let created = FileSystem::transfer_entry_with_policy(
+                fresh.to_string_lossy().into_owned(),
+                dst_str.clone(),
+                kind,
+                ConflictPolicy::Overwrite,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(created.cleanup.is_none());
+            if matches!(kind, TransferKind::Copy) {
+                let hash = created.copy_snapshot.as_ref().unwrap();
+                assert!(copy_snapshot::matches(Path::new(&created.to), hash).unwrap());
+                fs::write(Path::new(&created.to).join("item"), b"edit").unwrap();
+                assert!(!copy_snapshot::matches(Path::new(&created.to), hash).unwrap());
+            } else {
+                assert!(created.copy_snapshot.is_none());
+            }
+
             // 1. Skip preserves existing file & keeps source intact
             let skip_src = src_dir.join("skip.txt");
             let skip_dst = dst_dir.join("skip.txt");
@@ -895,6 +990,13 @@ mod tests {
             assert_eq!(fs::read_to_string(&keep_dst).unwrap(), "existing-keep");
             assert_eq!(fs::read_to_string(&kept.to).unwrap(), "incoming-keep");
             assert_eq!(keep_src.exists(), matches!(kind, TransferKind::Copy));
+            assert_eq!(
+                kept.copy_snapshot.is_some(),
+                matches!(kind, TransferKind::Copy)
+            );
+            if let Some(hash) = &kept.copy_snapshot {
+                assert!(copy_snapshot::matches(Path::new(&kept.to), hash).unwrap());
+            }
 
             // 3. Overwrite replaces both files and folders cleanly with no leftover temp backup
             let ow_src = src_dir.join("replace.txt");
@@ -909,6 +1011,7 @@ mod tests {
             )
             .unwrap()
             .unwrap();
+            assert!(replaced.copy_snapshot.is_none());
             assert_eq!(Path::new(&replaced.to), ow_dst);
             assert_eq!(fs::read_to_string(&ow_dst).unwrap(), "new-content");
             assert_eq!(ow_src.exists(), matches!(kind, TransferKind::Copy));
@@ -1156,6 +1259,10 @@ mod tests {
         assert_eq!(final_snap.total_items, 4);
         assert_eq!(final_snap.processed_items, 4);
         assert_eq!(final_snap.skipped_count, 1);
+        assert_eq!(
+            final_snap.skipped_sources,
+            vec![skip_src.to_string_lossy().into_owned()]
+        );
         assert_eq!(final_snap.completed.len(), 3);
         for pair in &final_snap.completed {
             if final_snap.overwritten_destinations.contains(&pair.to) {

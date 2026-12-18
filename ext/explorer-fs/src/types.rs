@@ -76,7 +76,23 @@ pub struct QuickAccessItem {
     pub path: String,
 }
 
-/// Source and created/moved destination path for one copied or moved entry.
+/// What still needs attention after the destination was committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum CleanupStage {
+    Source,
+    Backup,
+}
+
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct TransferCleanup {
+    pub stage: CleanupStage,
+    /// The previous destination, retained when cleanup failed during an overwrite.
+    pub backup_path: Option<String>,
+    /// Original OS diagnostic, without application-level text.
+    pub detail: String,
+}
+
+/// Source and committed destination for one copied or moved entry.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct TransferPair {
     /// Original path before the operation.
@@ -85,6 +101,8 @@ pub struct TransferPair {
     pub to: String,
     /// Opaque destination fingerprint. Missing means copy undo must be refused.
     pub copy_snapshot: Option<String>,
+    /// Present if the destination is valid but cleanup was incomplete. Do not replay the transfer.
+    pub cleanup: Option<TransferCleanup>,
 }
 
 /// Operation to apply to the selected entries.
@@ -110,7 +128,7 @@ pub enum ConflictPolicy {
 /// Outcome up to and including the first failed source.
 #[derive(JsObject)]
 pub struct TransferResult {
-    /// Successfully transferred entries, in input order, with resolved destination names.
+    /// Committed destinations, including cleanup warnings, in input order, with resolved destination names.
     pub completed: Vec<TransferPair>,
     /// First failure, including its source path, if the batch stopped early.
     pub error: Option<String>,
@@ -132,7 +150,7 @@ pub enum TransferJobState {
     Running,
     /// Transfer is paused by user request and waiting to resume or cancel.
     Paused,
-    /// Transfer finished transferring all planned items cleanly.
+    /// All items processed. Check committed pairs for cleanup warnings.
     Done,
     /// Transfer was stopped by a cancellation request.
     Cancelled,
@@ -157,12 +175,14 @@ pub struct TransferJobProgress {
     pub processed_items: u32,
     /// Display filename of the item currently being transferred.
     pub current_name: String,
-    /// Successfully transferred `(from, to)` pairs so far.
+    /// Committed destinations, including any cleanup warnings.
     pub completed: Vec<TransferPair>,
     /// Destination paths that replaced an existing item via `Overwrite`.
     pub overwritten_destinations: Vec<String>,
     /// Number of items skipped by policy or same-folder move no-op.
     pub skipped_count: u32,
+    /// Exact skipped paths on terminal snapshots. Parallel jobs can finish out of order.
+    pub skipped_sources: Vec<String>,
     /// Error message when `state` is `Error`.
     pub error: Option<String>,
 }

@@ -7,7 +7,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::copy_snapshot::CopySnapshot;
 use crate::ops::{
-    copy_metadata, same_existing_path, transfer_target, unique_destination, walk_copy_tree,
+    copy_metadata, resolve_transfer_target, same_existing_path, transfer_target,
+    unique_destination, walk_copy_tree,
 };
 use crate::types::{
     ConflictPolicy, TransferJobProgress, TransferJobState, TransferKind, TransferPair,
@@ -26,7 +27,7 @@ struct JobSnapshot {
     current_name: String,
     completed: Vec<TransferPair>,
     overwritten_destinations: Vec<String>,
-    skipped_count: u32,
+    skipped_sources: Vec<String>,
     error: Option<String>,
 }
 
@@ -443,11 +444,11 @@ fn execute_planned_target(
     job: &TransferJob,
     abort: Option<&AtomicBool>,
     allow_parallel: bool,
-) -> Result<Option<String>, TransferStop> {
+) -> Result<TransferPair, TransferStop> {
     wait_if_paused(&job.pause, &job.cancel, abort)?;
     let snapshot = (matches!(kind, TransferKind::Copy) && !overwrite).then(CopySnapshot::new);
     let mut copied = false;
-    transfer_target(src, dst, kind, overwrite, || {
+    let cleanup = transfer_target(src, dst, kind, overwrite, || {
         copied = true;
         copy_recursive_chunked(
             src,
@@ -464,7 +465,12 @@ fn execute_planned_target(
         // Different prefixes can also refer to the same volume.
         job.total_bytes.fetch_sub(item_bytes, Ordering::Relaxed);
     }
-    Ok(snapshot.and_then(CopySnapshot::finish))
+    Ok(TransferPair {
+        from: src.to_string_lossy().into_owned(),
+        to: dst.to_string_lossy().into_owned(),
+        copy_snapshot: snapshot.and_then(CopySnapshot::finish),
+        cleanup,
+    })
 }
 
 fn transfer_one_chunked(
@@ -478,73 +484,12 @@ fn transfer_one_chunked(
 ) -> Result<Option<(TransferPair, bool)>, TransferStop> {
     wait_if_paused(&job.pause, &job.cancel, None)?;
     let src = Path::new(src_str);
-    let metadata = fs::symlink_metadata(src).map_err(|e| TransferStop::Error(e.to_string()))?;
-    let name = src
-        .file_name()
-        .ok_or_else(|| TransferStop::Error(format!("Invalid source path: {src_str}")))?;
-    if metadata.is_dir() {
-        let parent = dest
-            .canonicalize()
-            .map_err(|e| TransferStop::Error(e.to_string()))?;
-        let original = src
-            .canonicalize()
-            .map_err(|e| TransferStop::Error(e.to_string()))?;
-        if parent.starts_with(original) {
-            return Err(TransferStop::Error(
-                "Cannot transfer a folder into itself.".to_owned(),
-            ));
-        }
-    }
-
-    let exact_dst = dest.join(name);
-    if !exact_dst.exists() {
-        let copy_snapshot = execute_planned_target(
-            src, &exact_dst, kind, false, item_bytes, buf, job, None, true,
-        )?;
-        return Ok(Some((
-            TransferPair {
-                copy_snapshot,
-                from: src_str.to_owned(),
-                to: exact_dst.to_string_lossy().into_owned(),
-            },
-            false,
-        )));
-    }
-
-    match policy {
-        ConflictPolicy::Skip => Ok(None),
-        ConflictPolicy::KeepBoth => {
-            let dst = unique_destination(dest, &name.to_string_lossy());
-            let copy_snapshot =
-                execute_planned_target(src, &dst, kind, false, item_bytes, buf, job, None, true)?;
-            Ok(Some((
-                TransferPair {
-                    copy_snapshot,
-                    from: src_str.to_owned(),
-                    to: dst.to_string_lossy().into_owned(),
-                },
-                false,
-            )))
-        }
-        ConflictPolicy::Overwrite => {
-            if same_existing_path(src, &exact_dst) {
-                return Err(TransferStop::Error(
-                    "Cannot overwrite an item with itself.".to_owned(),
-                ));
-            }
-            let copy_snapshot = execute_planned_target(
-                src, &exact_dst, kind, true, item_bytes, buf, job, None, true,
-            )?;
-            Ok(Some((
-                TransferPair {
-                    copy_snapshot,
-                    from: src_str.to_owned(),
-                    to: exact_dst.to_string_lossy().into_owned(),
-                },
-                true,
-            )))
-        }
-    }
+    let Some((dst, overwrite)) = resolve_transfer_target(src, dest, policy)? else {
+        return Ok(None);
+    };
+    let pair =
+        execute_planned_target(src, &dst, kind, overwrite, item_bytes, buf, job, None, true)?;
+    Ok(Some((pair, overwrite)))
 }
 
 struct PlannedTopTask {
@@ -559,7 +504,7 @@ struct PlannedTopTask {
 enum TopPlanOutcome {
     Ready {
         tasks: Vec<PlannedTopTask>,
-        skipped_count: u32,
+        skipped_sources: Vec<String>,
         active_bytes: u64,
     },
     FallbackSequential,
@@ -581,7 +526,7 @@ fn plan_parallel_top_tasks(
 
     let mut tasks = Vec::with_capacity(items.len());
     let mut reserved_paths: HashSet<String> = HashSet::with_capacity(items.len());
-    let mut skipped_count = 0u32;
+    let mut skipped_sources = Vec::new();
     let mut active_bytes = 0u64;
 
     for (idx, item) in items.iter().enumerate() {
@@ -616,7 +561,7 @@ fn plan_parallel_top_tasks(
         } else {
             match item.policy {
                 ConflictPolicy::Skip => {
-                    skipped_count = skipped_count.saturating_add(1);
+                    skipped_sources.push(item.source.clone());
                     continue;
                 }
                 ConflictPolicy::KeepBoth => {
@@ -651,7 +596,7 @@ fn plan_parallel_top_tasks(
 
     TopPlanOutcome::Ready {
         tasks,
-        skipped_count,
+        skipped_sources,
         active_bytes,
     }
 }
@@ -728,16 +673,16 @@ fn run_transfer_job(
             }
             TopPlanOutcome::Ready {
                 tasks,
-                skipped_count,
+                skipped_sources,
                 active_bytes,
             } => {
                 let workers = choose_transfer_workers(tasks.len(), active_bytes);
                 if workers > 1 {
-                    if skipped_count > 0
+                    if !skipped_sources.is_empty()
                         && let Ok(mut snap) = job.snapshot.lock()
                     {
-                        snap.skipped_count += skipped_count;
-                        snap.processed_items += skipped_count;
+                        snap.processed_items += skipped_sources.len() as u32;
+                        snap.skipped_sources = skipped_sources;
                     }
 
                     // Dispatch indices largest-first (LPT) so large items start immediately.
@@ -787,12 +732,7 @@ fn run_transfer_job(
                                 );
 
                                 match res {
-                                    Ok(copy_snapshot) => {
-                                        let pair = TransferPair {
-                                            copy_snapshot,
-                                            from: task.source.clone(),
-                                            to: task.dst.to_string_lossy().into_owned(),
-                                        };
+                                    Ok(pair) => {
                                         if let Ok(mut out) = ordered_results.lock() {
                                             out.push((task.order_idx, pair, task.overwrite));
                                         }
@@ -901,7 +841,7 @@ fn run_transfer_job(
             }
             Ok(None) => {
                 if let Ok(mut snap) = job.snapshot.lock() {
-                    snap.skipped_count += 1;
+                    snap.skipped_sources.push(item.source.clone());
                     snap.processed_items += 1;
                 }
             }
@@ -946,7 +886,7 @@ fn new_transfer_job(job_id: u32, items: &[TransferPlanItem]) -> Arc<TransferJob>
             current_name: first_name,
             completed: Vec::new(),
             overwritten_destinations: Vec::new(),
-            skipped_count: 0,
+            skipped_sources: Vec::new(),
             error: None,
         }),
     })
@@ -991,7 +931,11 @@ pub fn poll_transfer_job(job_id: u32) -> Option<TransferJobProgress> {
         current_name: snap.current_name.clone(),
         completed: snap.completed.clone(),
         overwritten_destinations: snap.overwritten_destinations.clone(),
-        skipped_count: snap.skipped_count,
+        skipped_count: snap.skipped_sources.len() as u32,
+        skipped_sources: match snap.state {
+            TransferJobState::Running | TransferJobState::Paused => Vec::new(),
+            _ => snap.skipped_sources.clone(),
+        },
         error: snap.error.clone(),
     })
 }
@@ -1112,7 +1056,11 @@ mod tests {
         run_transfer_job(Arc::clone(&job), items, dest.clone(), TransferKind::Move);
         let snap = job.snapshot.lock().unwrap();
         assert_eq!(snap.state, TransferJobState::Done);
-        assert_eq!((snap.processed_items, snap.skipped_count), (4, 1));
+        assert_eq!(snap.processed_items, 4);
+        assert_eq!(
+            snap.skipped_sources,
+            vec![root.join("skip").to_string_lossy().into_owned()]
+        );
         assert_eq!(snap.completed.len(), 3);
         assert_eq!(snap.overwritten_destinations.len(), 1);
         assert_eq!(job.total_bytes.load(Ordering::Relaxed), 0);

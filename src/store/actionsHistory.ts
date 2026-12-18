@@ -274,13 +274,13 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
             action: action.label,
             done: completed.length,
             total: pending.length,
-            error: failure,
+            error: localizeNativeError(failure),
           })
         : t("actions.redoFailed", {
             action: action.label,
             done: completed.length,
             total: pending.length,
-            error: failure,
+            error: localizeNativeError(failure),
           }),
       true,
       origin.ui,

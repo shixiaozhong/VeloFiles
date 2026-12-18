@@ -10,7 +10,7 @@ import {
 } from "explorer-fs";
 import { isArchiveView } from "../archivePath";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
-import { t } from "../i18n";
+import { localizeNativeError, t } from "../i18n";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
 import {
   bumpRefreshTickAllWindows,
@@ -18,7 +18,7 @@ import {
   isNonDirectoryPath,
   type PaneId,
 } from "./tabs";
-import { migrateMovedTags } from "./tags";
+import { migrateMovedTags, retainedSourceTags } from "./tags";
 import {
   askConflictResolution,
   beginBackgroundTask,
@@ -41,6 +41,7 @@ const TRANSFER_POLL_MS = 40;
 export interface TransferBatchOutcome {
   completed: TransferPair[];
   processedCount: number;
+  skippedSources: string[];
   cancelled: boolean;
   error: string | null;
 }
@@ -68,11 +69,11 @@ export async function transferEntries(
   origin: ActionOrigin = captureActionOrigin(),
 ): Promise<TransferBatchOutcome> {
   if (!paths.length || !dest || isNonDirectoryPath(dest)) {
-    return { completed: [], processedCount: 0, cancelled: false, error: null };
+    return { completed: [], processedCount: 0, skippedSources: [], cancelled: false, error: null };
   }
   if (origin.ui.conflictPrompt()) {
     showNotice(t("actions.finishConflictFirst"), true, origin.ui);
-    return { completed: [], processedCount: 0, cancelled: false, error: null };
+    return { completed: [], processedCount: 0, skippedSources: [], cancelled: false, error: null };
   }
 
   const destKey = normalizeDirKey(dest);
@@ -138,7 +139,7 @@ export async function transferEntries(
           );
           if (res.choice === "cancel") {
             showNotice(t("actions.transferCancelled"), false, origin.ui, { tone: "info" });
-            return { completed: [], processedCount: 0, cancelled: true, error: null };
+            return { completed: [], processedCount: 0, skippedSources: [], cancelled: true, error: null };
           }
           policy = res.choice;
           if (res.applyAll) {
@@ -157,7 +158,7 @@ export async function transferEntries(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     showNotice(msg, true, origin.ui);
-    return { completed: [], processedCount: 0, cancelled: false, error: msg };
+    return { completed: [], processedCount: 0, skippedSources: [], cancelled: false, error: msg };
   }
 
   const taskKey = `transfer:${jobId}`;
@@ -207,26 +208,30 @@ export async function transferEntries(
   } finally {
     FileSystem.releaseTransferJob(jobId);
     removeActiveTransfer(taskKey);
-    endBackgroundTask(finalSnap?.state === "error");
+    endBackgroundTask(
+      finalSnap?.state === "error" || !!finalSnap?.completed.some((pair) => pair.cleanup),
+    );
   }
 
   if (!finalSnap) {
     showNotice(t("actions.transferCancelled"), false, origin.ui, { tone: "info" });
-    return { completed: [], processedCount: 0, cancelled: true, error: null };
+    return { completed: [], processedCount: 0, skippedSources: [], cancelled: true, error: null };
   }
 
   const completed = finalSnap.completed;
   const overwrittenSet = new Set(
     finalSnap.overwrittenDestinations.map((p) => p.toLowerCase()),
   );
+  const warnings = completed.filter((pair) => pair.cleanup);
+  const partialMoves = warnings.filter((pair) => pair.cleanup?.stage === "source");
   const undoablePairs = completed.filter(
-    (pair) => !overwrittenSet.has(pair.to.toLowerCase()),
+    (pair) => !pair.cleanup && !overwrittenSet.has(pair.to.toLowerCase()),
   );
   const overwrittenCount = finalSnap.overwrittenDestinations.length;
   const skippedCount = finalSnap.skippedCount;
   const processedCount = finalSnap.processedItems;
   const cancelled = finalSnap.state === "cancelled";
-  const error = finalSnap.error ?? null;
+  const error = finalSnap.error ? localizeNativeError(finalSnap.error) : null;
 
   if (completed.length > 0) {
     const affectedPaths =
@@ -234,10 +239,13 @@ export async function transferEntries(
         ? completed.flatMap((pair) => [pair.from, pair.to])
         : completed.map((pair) => pair.to);
     invalidateFolderSizesForPaths(affectedPaths);
+    const retained = partialMoves.length ? await retainedSourceTags(partialMoves) : undefined;
     batch(() => {
       if (kind === "move") {
-        migrateMovedTags(completed);
-        origin.tabs.removePathsFromSelection(completed.map((pair) => pair.from));
+        migrateMovedTags(completed, retained);
+        origin.tabs.removePathsFromSelection(
+          completed.filter((pair) => pair.cleanup?.stage !== "source").map((pair) => pair.from),
+        );
       }
       if (undoablePairs.length > 0) {
         pushUndo(historyRecord(kind, undoablePairs));
@@ -246,8 +254,26 @@ export async function transferEntries(
     });
   }
 
-  if (error) {
-    // A failed source cleanup can still leave a committed destination.
+  if (warnings.length) {
+    const messages = warnings.map((pair) => {
+      const cleanup = pair.cleanup!;
+      const backup = cleanup.backupPath ?? "";
+      if (cleanup.stage === "backup") {
+        return t("actions.backupCleanupFailed", { dest: pair.to, backup, error: cleanup.detail });
+      }
+      const text = t("actions.sourceCleanupFailed", {
+        source: pair.from,
+        dest: pair.to,
+        error: cleanup.detail,
+      });
+      return backup ? text + " " + t("actions.backupRetained", { backup }) : text;
+    });
+    if (error) messages.push(error);
+    if (cancelled) messages.push(t("actions.transferCancelled"));
+    const summary = t("actions.destinationsCommitted", { done: completed.length, total: paths.length });
+    // Keep all recovery paths together in one copyable error, even for a mixed batch.
+    showNotice([summary, ...messages].join("\n"), true, origin.ui, { durationMs: 15000 });
+  } else if (error) {
     if (completed.length === 0) bumpRefreshTickAllWindows();
     showNotice(
       kind === "copy"
@@ -317,7 +343,7 @@ export async function transferEntries(
     }
   }
 
-  return { completed, processedCount, cancelled, error };
+  return { completed, processedCount, skippedSources: finalSnap.skippedSources, cancelled, error };
 }
 
 export async function pasteHere(targetPane?: PaneId) {
@@ -332,7 +358,7 @@ export async function pasteHere(targetPane?: PaneId) {
   const kind = clip.mode === "cut" ? "move" : "copy";
   const result = await transferEntries(kind, clip.paths, dest, origin);
   if (clip.mode === "cut" && result.processedCount > 0) {
-    finishCut(clip, result.processedCount);
+    finishCut(clip, [...result.completed.map((pair) => pair.from), ...result.skippedSources]);
   }
 }
 

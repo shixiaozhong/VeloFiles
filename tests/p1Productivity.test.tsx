@@ -109,6 +109,7 @@ test("TransferProgressBanner supports pausing, resuming, and cancelling an activ
             completed: [],
             overwrittenDestinations: [],
             skippedCount: 0,
+            skippedSources: [],
             error: null,
           }),
           "FileSystem.pauseTransferJob": () => {
