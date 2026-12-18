@@ -707,6 +707,76 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn copies_reject_directory_link_cycles_and_restore_overwrite() {
+        let root = make_temp_dir("link_cycle");
+        let src = root.join("source");
+        let dest = root.join("dest");
+        let old = dest.join("source");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("keep"), b"original").unwrap();
+        fs::write(src.join("data"), b"source").unwrap();
+        let link = src.join("cycle");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&src, &link).unwrap();
+        // A real junction needs no Windows developer mode or symlink privilege.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let status = std::process::Command::new("powershell.exe")
+                .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                .env("VELO_TEST_LINK", &link)
+                .env("VELO_TEST_SOURCE", &src)
+                .args(["-NoProfile", "-NonInteractive", "-Command",
+                    "New-Item -ItemType Junction -Path $env:VELO_TEST_LINK -Target $env:VELO_TEST_SOURCE -ErrorAction Stop | Out-Null"])
+                .status().unwrap();
+            assert!(status.success());
+        }
+
+        assert!(ops::copy_metadata(&link).is_err());
+        let source = src.to_string_lossy().into_owned();
+        let target = dest.to_string_lossy().into_owned();
+        let err = ops::transfer_entry_with_policy(
+            &source, &target, TransferKind::Copy, ConflictPolicy::Overwrite,
+        ).unwrap_err();
+        assert!(err.contains("cycle"));
+        assert_eq!(fs::read(old.join("keep")).unwrap(), b"original");
+
+        let job = FileSystem::start_transfer_job(
+            vec![TransferPlanItem { source, policy: ConflictPolicy::Overwrite }],
+            target, TransferKind::Copy,
+        ).unwrap();
+        let start = std::time::Instant::now();
+        let result = loop {
+            let snap = FileSystem::poll_transfer_job(job).unwrap();
+            if snap.state != TransferJobState::Running {
+                break snap;
+            }
+            assert!(start.elapsed().as_secs() < 10, "link traversal did not terminate");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        FileSystem::release_transfer_job(job);
+        assert_eq!(result.state, TransferJobState::Error);
+        assert!(result.error.unwrap().contains("cycle"));
+        assert!(result.completed.is_empty());
+        assert_eq!(fs::read(old.join("keep")).unwrap(), b"original");
+        assert_eq!(fs::read(src.join("data")).unwrap(), b"source");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+
+        // Same-volume moves can rename the tree as-is without dereferencing the link.
+        let moved = root.join("moved");
+        ops::move_exact(&src.to_string_lossy(), &moved.to_string_lossy()).unwrap();
+        let moved_link = moved.join("cycle");
+        assert!(fs::symlink_metadata(&moved_link).is_ok());
+        #[cfg(windows)]
+        fs::remove_dir(moved_link).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(moved_link).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn crud_and_copy_move_work() {
         let root = make_temp_dir("crud");

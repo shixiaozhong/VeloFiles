@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::copy_snapshot::CopySnapshot;
-use crate::ops::{same_existing_path, transfer_target, unique_destination};
+use crate::ops::{
+    copy_metadata, same_existing_path, transfer_target, unique_destination, walk_copy_tree,
+};
 use crate::types::{
     ConflictPolicy, TransferJobProgress, TransferJobState, TransferKind, TransferPair,
     TransferPlanItem,
@@ -139,7 +141,7 @@ fn is_same_volume(src: &Path, dst: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let src_dev = fs::metadata(src).ok().map(|m| m.dev());
+        let src_dev = fs::symlink_metadata(src).ok().map(|m| m.dev());
         let dst_dev = fs::metadata(dst).ok().map(|m| m.dev());
         matches!((src_dev, dst_dev), (Some(a), Some(b)) if a == b)
     }
@@ -197,19 +199,21 @@ fn measure_path_bytes(
     cancel: &AtomicBool,
 ) -> Result<u64, TransferStop> {
     wait_if_paused(pause, cancel, None)?;
-    let meta = match fs::metadata(path) {
-        Ok(m) => m,
-        Err(_) => return Ok(0),
-    };
+    let meta = copy_metadata(path)?;
     if !meta.is_dir() {
         return Ok(meta.len());
     }
     let mut total = 0u64;
-    if let Ok(entries) = fs::read_dir(path) {
-        for entry in entries.flatten() {
-            total = total.saturating_add(measure_path_bytes(&entry.path(), pause, cancel)?);
-        }
-    }
+    walk_copy_tree(
+        path,
+        || wait_if_paused(pause, cancel, None),
+        |_, meta| {
+            if !meta.is_dir() {
+                total = total.saturating_add(meta.len());
+            }
+            Ok(())
+        },
+    )?;
     Ok(total)
 }
 
@@ -224,6 +228,8 @@ fn copy_file_chunked(
     snapshot: Option<&CopySnapshot>,
 ) -> Result<(), TransferStop> {
     wait_if_paused(pause, cancel, abort)?;
+    // A queued file may have become a link since the planning pass.
+    copy_metadata(src)?;
     let mut reader = fs::File::open(src)
         .map_err(|e| TransferStop::Error(format!("Could not read “{}”: {e}", src.display())))?;
     let mut writer = fs::File::create_new(dst)
@@ -272,49 +278,6 @@ struct FileCopyTask {
     size: u64,
 }
 
-fn collect_dir_tree(
-    src: &Path,
-    dst: &Path,
-    dirs: &mut Vec<PathBuf>,
-    files: &mut Vec<FileCopyTask>,
-    total_bytes: &mut u64,
-    pause: &(Mutex<bool>, Condvar),
-    cancel: &AtomicBool,
-    abort: Option<&AtomicBool>,
-) -> Result<(), TransferStop> {
-    wait_if_paused(pause, cancel, abort)?;
-    let entries = fs::read_dir(src).map_err(|e| TransferStop::Error(e.to_string()))?;
-    for entry in entries {
-        wait_if_paused(pause, cancel, abort)?;
-        let child = entry.map_err(|e| TransferStop::Error(e.to_string()))?;
-        let child_src = child.path();
-        let child_dst = dst.join(child.file_name());
-        let meta = fs::metadata(&child_src).map_err(|e| TransferStop::Error(e.to_string()))?;
-        if meta.is_dir() {
-            dirs.push(child_dst.clone());
-            collect_dir_tree(
-                &child_src,
-                &child_dst,
-                dirs,
-                files,
-                total_bytes,
-                pause,
-                cancel,
-                abort,
-            )?;
-        } else {
-            let size = meta.len();
-            *total_bytes = total_bytes.saturating_add(size);
-            files.push(FileCopyTask {
-                src: child_src,
-                dst: child_dst,
-                size,
-            });
-        }
-    }
-    Ok(())
-}
-
 fn copy_recursive_chunked(
     src: &Path,
     dst: &Path,
@@ -327,22 +290,27 @@ fn copy_recursive_chunked(
     snapshot: Option<&CopySnapshot>,
 ) -> Result<(), TransferStop> {
     wait_if_paused(pause, cancel, abort)?;
-    if !src.is_dir() {
+    if !copy_metadata(src)?.is_dir() {
         return copy_file_chunked(src, dst, buf, transferred, pause, cancel, abort, snapshot);
     }
 
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut total_bytes = 0u64;
-    collect_dir_tree(
+    walk_copy_tree(
         src,
-        dst,
-        &mut dirs,
-        &mut files,
-        &mut total_bytes,
-        pause,
-        cancel,
-        abort,
+        || wait_if_paused(pause, cancel, abort),
+        |child, meta| {
+            let target = dst.join(child.strip_prefix(src).map_err(|e| e.to_string())?);
+            if meta.is_dir() {
+                dirs.push(target);
+            } else {
+                let size = meta.len();
+                total_bytes = total_bytes.saturating_add(size);
+                files.push(FileCopyTask { src: child.to_owned(), dst: target, size });
+            }
+            Ok(())
+        },
     )?;
 
     fs::create_dir(dst)
@@ -491,7 +459,7 @@ fn transfer_one_chunked(
 ) -> Result<Option<(TransferPair, bool)>, TransferStop> {
     wait_if_paused(pause, cancel, None)?;
     let src = Path::new(src_str);
-    let metadata = fs::metadata(src).map_err(|e| TransferStop::Error(e.to_string()))?;
+    let metadata = fs::symlink_metadata(src).map_err(|e| TransferStop::Error(e.to_string()))?;
     let name = src
         .file_name()
         .ok_or_else(|| TransferStop::Error(format!("Invalid source path: {src_str}")))?;
@@ -633,7 +601,7 @@ fn plan_parallel_top_tasks(
             return TopPlanOutcome::Stopped(stop);
         }
         let src = Path::new(&item.source);
-        let Ok(meta) = fs::metadata(src) else {
+        let Ok(meta) = fs::symlink_metadata(src) else {
             return TopPlanOutcome::FallbackSequential;
         };
         let Some(name_os) = src.file_name() else {
@@ -753,6 +721,8 @@ fn run_transfer_job(
                 }
                 return;
             }
+            // Estimates are optional: a same-volume rename can preserve a link
+            // without copying it. Actual copies always validate the whole tree.
             Err(TransferStop::Error(_)) => {
                 item_sizes.push(0);
             }

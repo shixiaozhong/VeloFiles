@@ -398,7 +398,7 @@ pub fn transfer_entries(sources: &[String], dest_dir: &str, kind: TransferKind) 
 
 fn transfer_one(source: &str, dest: &Path, kind: TransferKind) -> Result<TransferPair, String> {
     let src = Path::new(source);
-    let metadata = fs::metadata(src).map_err(|e| e.to_string())?;
+    let metadata = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
     let name = src
         .file_name()
         .ok_or_else(|| format!("Invalid source path: {source}"))?;
@@ -464,7 +464,7 @@ pub fn transfer_entry_with_policy(
         return Err(format!("Destination “{dest_dir}” is not a directory."));
     }
     let src = Path::new(source);
-    let metadata = fs::metadata(src).map_err(|e| e.to_string())?;
+    let metadata = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
     let name = src
         .file_name()
         .ok_or_else(|| format!("Invalid source path: {source}"))?;
@@ -688,48 +688,135 @@ pub(crate) fn unique_destination(dest_dir: &Path, name: &str) -> PathBuf {
     unreachable!("exhausted available copy names")
 }
 
-fn copy_recursive(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Result<(), String> {
-    // Reserve a new destination before writing so cleanup only touches our own output.
-    if src.is_dir() {
-        fs::create_dir(dst).map_err(|e| format!("Could not create directory: {e}"))?;
-        if let Some(snapshot) = snapshot {
-            snapshot.record(dst, None);
+/// Windows junctions can look like ordinary directories. Check the name-surrogate
+/// bit on the reparse tag, not just the reparse attribute shared by cloud files.
+#[cfg(windows)]
+fn redirects_path(path: &Path, meta: &fs::Metadata) -> std::io::Result<bool> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FileAttributeTagInfo, GetFileInformationByHandleEx,
+    };
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+        return Ok(false);
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .access_mode(0)
+        .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS).0)
+        .open(path)?;
+    let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+    // The handle references the link itself and the output buffer lives through the call.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileAttributeTagInfo,
+            (&mut tag as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of_val(&tag) as u32,
+        )
+    }
+    .map_err(std::io::Error::other)?;
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+    Ok(tag.ReparseTag & NAME_SURROGATE != 0)
+}
+
+pub(crate) fn copy_metadata(path: &Path) -> Result<fs::Metadata, String> {
+    let inspect_error = |e| format!("Could not inspect “{}”: {e}", path.display());
+    let meta = fs::symlink_metadata(path).map_err(inspect_error)?;
+    #[cfg(windows)]
+    let redirect = meta.is_symlink() || redirects_path(path, &meta).map_err(inspect_error)?;
+    #[cfg(not(windows))]
+    let redirect = meta.is_symlink();
+    if redirect {
+        return Err(format!(
+            "Cannot copy symbolic link or junction “{}”. The link target was not traversed.",
+            path.display()
+        ));
+    }
+    Ok(meta)
+}
+
+/// Visit children in parent-first order. Refuse the entire copy on a link:
+/// skipping it would let a cross-volume move delete an uncopied source entry.
+pub(crate) fn walk_copy_tree<E: From<String>>(
+    root: &Path,
+    check: impl Fn() -> Result<(), E>,
+    mut visit: impl FnMut(&Path, &fs::Metadata) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut pending = vec![root.to_owned()];
+    while let Some(dir) = pending.pop() {
+        check()?;
+        copy_metadata(&dir)?;
+        let entries = fs::read_dir(&dir)
+            .map_err(|e| format!("Could not read “{}”: {e}", dir.display()))?;
+        for entry in entries {
+            check()?;
+            let path = entry.map_err(|e| e.to_string())?.path();
+            let meta = copy_metadata(&path)?;
+            visit(&path, &meta)?;
+            if meta.is_dir() {
+                pending.push(path);
+            }
         }
-        let copied = (|| {
-            let entries = fs::read_dir(src).map_err(|e| e.to_string())?;
-            for entry in entries {
-                let child = entry.map_err(|e| e.to_string())?;
-                copy_recursive(&child.path(), &dst.join(child.file_name()), snapshot)?;
+    }
+    Ok(())
+}
+
+fn copy_recursive(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Result<(), String> {
+    if !copy_metadata(src)?.is_dir() {
+        return copy_file(src, dst, snapshot);
+    }
+
+    // Reserve a new destination before writing so cleanup only touches our own output.
+    fs::create_dir(dst).map_err(|e| format!("Could not create directory: {e}"))?;
+    if let Some(snapshot) = snapshot {
+        snapshot.record(dst, None);
+    }
+    let copied = walk_copy_tree(
+        src,
+        || Ok(()),
+        |child, meta| {
+            let target = dst.join(child.strip_prefix(src).map_err(|e| e.to_string())?);
+            if !meta.is_dir() {
+                return copy_file(child, &target, snapshot);
+            }
+            fs::create_dir(&target).map_err(|e| format!("Could not create directory: {e}"))?;
+            if let Some(snapshot) = snapshot {
+                snapshot.record(&target, None);
             }
             Ok(())
-        })();
-        if let Err(err) = copied {
-            if let Err(cleanup) = fs::remove_dir_all(dst) {
-                return Err(format!(
-                    "{err} (also failed to clean up incomplete copy at “{}”: {cleanup})",
-                    dst.display()
-                ));
-            }
-            return Err(err);
+        },
+    );
+    if let Err(err) = copied {
+        if let Err(cleanup) = fs::remove_dir_all(dst) {
+            return Err(format!(
+                "{err} (also failed to clean up incomplete copy at “{}”: {cleanup})",
+                dst.display()
+            ));
         }
-        Ok(())
-    } else {
-        fs::File::create_new(dst).map_err(|e| format!("Could not create file: {e}"))?;
-        if let Err(e) = fs::copy(src, dst) {
-            let base = format!("Could not copy file: {e}");
-            if let Err(cleanup) = fs::remove_file(dst) {
-                return Err(format!(
-                    "{base} (also failed to clean up incomplete copy at “{}”: {cleanup})",
-                    dst.display()
-                ));
-            }
-            return Err(base);
-        }
-        if let Some(snapshot) = snapshot {
-            snapshot.record(dst, None);
-        }
-        Ok(())
+        return Err(err);
     }
+    Ok(())
+}
+
+fn copy_file(src: &Path, dst: &Path, snapshot: Option<&CopySnapshot>) -> Result<(), String> {
+    fs::File::create_new(dst).map_err(|e| format!("Could not create file: {e}"))?;
+    if let Err(e) = fs::copy(src, dst) {
+        let base = format!("Could not copy file: {e}");
+        if let Err(cleanup) = fs::remove_file(dst) {
+            return Err(format!(
+                "{base} (also failed to clean up incomplete copy at “{}”: {cleanup})",
+                dst.display()
+            ));
+        }
+        return Err(base);
+    }
+    if let Some(snapshot) = snapshot {
+        snapshot.record(dst, None);
+    }
+    Ok(())
 }
 
 fn normalize_path(path: &Path) -> String {
