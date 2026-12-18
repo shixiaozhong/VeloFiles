@@ -307,6 +307,88 @@ test("partially completed cut can be undone, redone and retried for remaining fi
   }
 });
 
+test("blocks deleting the destination during a copy and requires a manual retry", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "copy-busy-" + Date.now());
+  try {
+    const dest = FileSystem.createDir(root, "destination");
+    FileSystem.createFile(root, "source.txt");
+    let cancelled = false;
+    let trashStarts = 0;
+    let trashFinished = false;
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          ...clipboardDesktop.modules["os-shell"],
+          "OsShell.startTrashJob": () => {
+            trashStarts++;
+            return 81;
+          },
+          "OsShell.pollTrashJob": () => ({
+            jobId: 81,
+            state: "done",
+            totalItems: 1,
+            processedItems: 1,
+            totalBytes: 0,
+            processedBytes: 0,
+            currentName: "destination",
+            error: null,
+          }),
+          "OsShell.releaseTrashJob": () => {
+            trashFinished = true;
+          },
+        },
+        "explorer-fs": {
+          "FileSystem.startTransferJob": () => 80,
+          "FileSystem.pollTransferJob": () => ({
+            jobId: 80,
+            state: cancelled ? "cancelled" : "running",
+            totalItems: 1,
+            processedItems: 0,
+            totalBytes: 2,
+            transferredBytes: 1,
+            currentName: "source.txt",
+            completed: [],
+            overwrittenDestinations: [],
+            skippedCount: 0,
+            skippedSources: [],
+            error: null,
+          }),
+          "FileSystem.cancelTransferJob": () => {
+            cancelled = true;
+          },
+          "FileSystem.releaseTransferJob": () => {},
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:source.txt");
+    await app.press("label:source.txt");
+    await app.keyboard.press("mod+c");
+    await enterFolder(app, dest);
+    await app.waitFor("This folder is empty");
+    await app.keyboard.press("mod+v");
+    await app.waitFor("id:transfer-progress-banner");
+    await enterFolder(app, root);
+    await app.waitFor("label:destination");
+    await app.press("label:destination");
+    await app.keyboard.press("mod+d");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("Operation blocked")));
+    expect(trashStarts).toBe(0);
+    await app.press("id:transfer-cancel-btn");
+    await app.waitFor("id:transfer-progress-banner", { state: "gone" });
+    expect(trashStarts).toBe(0);
+    await app.press("label:source.txt");
+    await app.press("label:destination");
+    await app.keyboard.press("mod+d");
+    await app.waitUntil(() => trashFinished);
+    expect(trashStarts).toBe(1);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("a committed copy with cleanup errors leaves only unprocessed paths on the cut clipboard", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "cut-cleanup-" + Date.now());
   try {

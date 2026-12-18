@@ -1,3 +1,4 @@
+import { pathConflict } from "../../store/pathConflicts";
 // Zero-I/O Smart Space Health advisor built over DiskArena (dev caches, old installers, extracted archives, dumps/logs).
 import { computed, effect, List, signal, View } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
@@ -178,6 +179,11 @@ export function DiskTreeHealthPanel(props: {
       : selectionStats().bytes;
     if (targets.length === 0) return;
 
+    const conflict = pathConflict({ write: targets, trash: permanent ? undefined : "add" });
+    if (conflict) {
+      props.onStatusMsg(conflict);
+      return;
+    }
     busyDelete.set(true);
     void (async () => {
       let failed = false;

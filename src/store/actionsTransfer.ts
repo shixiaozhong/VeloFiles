@@ -1,4 +1,5 @@
 // Async file copy/move transfers, paste, dual-pane transfer, and folder drag-drop actions.
+import { childPath, copyVariant, reservePaths } from "./pathConflicts";
 import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
 import {
@@ -43,12 +44,7 @@ export interface TransferBatchOutcome {
 }
 
 function normalizeDirKey(path: string): string {
-  return path.replace(/[\\/]+$/, "").toLowerCase();
-}
-
-function joinDestPath(destDir: string, name: string): string {
-  const sep = destDir.includes("/") && !destDir.includes("\\") ? "/" : "\\";
-  return `${destDir.replace(/[\\/]+$/, "")}${sep}${name}`;
+  return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
 function isSameOrAncestor(sourcePath: string, destDir: string): boolean {
@@ -78,12 +74,50 @@ export async function transferEntries(
     probePaths.add(src);
     const parent = FileSystem.parentDir(src) ?? "";
     if (normalizeDirKey(parent) === destKey) return null;
-    const dstPath = joinDestPath(dest, folderTitleFromPath(src));
+    const dstPath = childPath(dest, folderTitleFromPath(src));
     probePaths.add(dstPath);
     return dstPath;
   });
 
-  const stats = await FileSystem.statEntries(Array.from(probePaths));
+  const outputs = expectedDestByIndex.filter((p): p is string => p !== null);
+  const release = reservePaths({
+    read: kind === "copy" ? paths : [],
+    write: kind === "move" ? [...paths, ...outputs] : outputs,
+    numbered: paths.map((src, i) => copyVariant(expectedDestByIndex[i] ?? src)),
+  });
+  if (typeof release === "string") {
+    showNotice(release, true, origin.ui);
+    return {
+      completed: [],
+      processedCount: 0,
+      skippedSources: [],
+      cancelled: false,
+      error: release,
+    };
+  }
+  try {
+    let stats: FileEntry[];
+    try {
+      stats = await FileSystem.statEntries(Array.from(probePaths));
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      showNotice(error, true, origin.ui);
+      return { completed: [], processedCount: 0, skippedSources: [], cancelled: false, error };
+    }
+    return await executeTransfer(kind, paths, dest, origin, expectedDestByIndex, stats);
+  } finally {
+    release();
+  }
+}
+
+async function executeTransfer(
+  kind: TransferKind,
+  paths: string[],
+  dest: string,
+  origin: ActionOrigin,
+  expectedDestByIndex: (string | null)[],
+  stats: FileEntry[],
+): Promise<TransferBatchOutcome> {
   const statByPath = new Map<string, FileEntry>();
   for (const entry of stats) {
     statByPath.set(entry.path.toLowerCase(), entry);

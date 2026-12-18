@@ -1,4 +1,5 @@
 // Undo/Redo history stack, two-phase transactional batch rename, and file/folder creation actions.
+import { childPath, copyVariant, pathConflict, reservePaths } from "./pathConflicts";
 import { batch, signal } from "nsh";
 import { FileSystem, type FileEntry, type TransferPair } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -199,7 +200,10 @@ async function replayPair(
 let isReplayingHistory = false;
 
 async function replayHistory(direction: "undo" | "redo"): Promise<void> {
-  if (isReplayingHistory) return;
+  if (isReplayingHistory) {
+    showNotice(t("actions.historyBusy"), true);
+    return;
+  }
   const origin = captureActionOrigin();
   const originPane = origin.tabs.activePane();
   const undo = direction === "undo";
@@ -209,6 +213,32 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
   const action = stack[stack.length - 1];
   if (!action) return;
 
+  const from = action.pairs.map((pair) => pair.from);
+  const to = action.pairs.map((pair) => pair.to);
+  // Redo calls transferEntriesAsync, which recomputes the destination from
+  // the source name even if the previous copy had a keep-both suffix.
+  const outputs =
+    action.kind === "copy" && !undo
+      ? action.pairs.map((pair) => {
+          const parent = FileSystem.parentDir(pair.to);
+          return parent ? childPath(parent, folderTitleFromPath(pair.from)) : pair.to;
+        })
+      : [];
+  const release = reservePaths(
+    action.kind !== "copy"
+      ? { write: [...from, ...to] }
+      : undo
+        ? { write: to, trash: "add" }
+        : {
+            read: from,
+            write: outputs.filter((path, i) => path !== from[i]),
+            numbered: outputs.map(copyVariant),
+          },
+  );
+  if (typeof release === "string") {
+    showNotice(release, true, origin.ui);
+    return;
+  }
   isReplayingHistory = true;
   const isAsyncIo = action.kind !== "rename";
   const operation = isAsyncIo
@@ -273,6 +303,7 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
       if (partial.length) retained = await retainedSourceTags(partial);
     }
   } finally {
+    release();
     operation?.finish(failure !== null || warnings.length > 0 ? "failed" : "completed");
     isReplayingHistory = false;
   }
@@ -363,6 +394,8 @@ export function createFolder(name: string): string | null {
     if (isNonDirectoryPath(curPath)) {
       return t("actions.cannotCreateInView");
     }
+    const conflict = pathConflict({ write: [childPath(curPath, name.trim())] });
+    if (conflict) return conflict;
     const created = FileSystem.createDir(curPath, name);
     invalidateFolderSizesForPaths([created]);
     batch(() => {
@@ -384,7 +417,10 @@ export function createFolder(name: string): string | null {
 export function createFile(name: string): string | null {
   try {
     const pane = activePane();
-    const created = FileSystem.createFile(paneState(pane).path, name);
+    const parent = paneState(pane).path;
+    const conflict = pathConflict({ write: [childPath(parent, name.trim())] });
+    if (conflict) return conflict;
+    const created = FileSystem.createFile(parent, name);
     invalidateFolderSizesForPaths([created]);
     batch(() => {
       setDialogState(null);
@@ -397,6 +433,11 @@ export function createFile(name: string): string | null {
   }
 }
 
+function renamePaths(entry: FileEntry, name: string) {
+  const parent = FileSystem.parentDir(entry.path);
+  return parent ? [entry.path, childPath(parent, name.trim())] : [entry.path];
+}
+
 export function renameEntry(
   entry: FileEntry,
   newName: string,
@@ -404,6 +445,8 @@ export function renameEntry(
 ): string | null {
   try {
     const pane = targetPane ?? activePane();
+    const conflict = pathConflict({ write: renamePaths(entry, newName) });
+    if (conflict) return conflict;
     const renamed = FileSystem.renameEntry(entry.path, newName);
     batch(() => {
       if (renamed !== entry.path) {
@@ -436,6 +479,10 @@ export function batchRenameEntries(renames: { entry: FileEntry; newName: string 
   }
   try {
     const pane = activePane();
+    const conflict = pathConflict({
+      write: changing.flatMap((r) => renamePaths(r.entry, r.newName)),
+    });
+    if (conflict) return conflict;
     const pairs = executeTwoPhaseRenames(
       changing.map((r) => ({ from: r.entry.path, toName: r.newName })),
     );

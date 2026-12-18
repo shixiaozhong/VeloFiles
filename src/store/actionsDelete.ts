@@ -1,4 +1,5 @@
 // Recycle Bin and permanent delete background job workflows.
+import { pathConflict, withPaths } from "./pathConflicts";
 import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
 import { AlertDialog } from "nsh/base";
@@ -77,23 +78,25 @@ export async function runPermanentDeleteJob(
   targetLabel: string | undefined,
   origin: ActionOrigin = captureActionOrigin(),
 ): Promise<DeleteJobOutcome> {
-  const finalSnap = await runFileJob({
-    kind: "delete",
-    label: targetLabel ?? paths[0],
-    start: () => {
-      try {
-        Git.unwatchUnder(paths);
-      } catch {
-        // The Git extension is optional.
-      }
-      return FileSystem.startDeleteJob(paths);
-    },
-    windowId: origin.windowId,
-    destDir: "",
-    targetLabel,
-    poll: (id) => FileSystem.pollDeleteJob(id),
-    bytes: (snap) => snap.deletedBytes,
-  });
+  const finalSnap = await withPaths({ write: paths }, () =>
+    runFileJob({
+      kind: "delete",
+      label: targetLabel ?? paths[0],
+      start: () => {
+        try {
+          Git.unwatchUnder(paths);
+        } catch {
+          // The Git extension is optional.
+        }
+        return FileSystem.startDeleteJob(paths);
+      },
+      windowId: origin.windowId,
+      destDir: "",
+      targetLabel,
+      poll: (id) => FileSystem.pollDeleteJob(id),
+      bytes: (snap) => snap.deletedBytes,
+    }),
+  );
   if (!finalSnap) {
     return { cancelled: true, removedTopLevel: [], error: null };
   }
@@ -114,23 +117,25 @@ export async function runTrashJob(
   targetLabel: string | undefined,
   origin: ActionOrigin = captureActionOrigin(),
 ): Promise<TrashJobOutcome> {
-  const finalSnap = await runFileJob({
-    kind: "trash",
-    label: targetLabel ?? paths[0],
-    start: () => {
-      try {
-        Git.unwatchUnder(paths);
-      } catch {
-        // The Git extension is optional.
-      }
-      return OsShell.startTrashJob(paths);
-    },
-    windowId: origin.windowId,
-    destDir: "",
-    targetLabel,
-    poll: (id) => OsShell.pollTrashJob(id),
-    bytes: (snap) => snap.processedBytes,
-  });
+  const finalSnap = await withPaths({ write: paths, trash: "add" }, () =>
+    runFileJob({
+      kind: "trash",
+      label: targetLabel ?? paths[0],
+      start: () => {
+        try {
+          Git.unwatchUnder(paths);
+        } catch {
+          // The Git extension is optional.
+        }
+        return OsShell.startTrashJob(paths);
+      },
+      windowId: origin.windowId,
+      destDir: "",
+      targetLabel,
+      poll: (id) => OsShell.pollTrashJob(id),
+      bytes: (snap) => snap.processedBytes,
+    }),
+  );
   if (!finalSnap) {
     return { cancelled: true, error: null };
   }
@@ -147,6 +152,11 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   if (targets.some((e) => isArchiveView(e.path))) return;
 
   const paths = targets.map((e) => e.path);
+  const conflict = pathConflict({ write: paths, trash: permanent ? undefined : "add" });
+  if (conflict) {
+    showNotice(conflict, true, origin.ui);
+    return;
+  }
   const isSingle = targets.length === 1;
   const targetLabel = isSingle ? targets[0].name : undefined;
 

@@ -6,12 +6,14 @@ import { FileSystem, type TransferKind } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
 import { t } from "../i18n";
+import { reservePaths } from "./pathConflicts";
 import {
   captureActionOrigin,
   dropEntriesToFolder,
   openFolderPathsInTabs,
   pinFolderPaths,
   tagPathsWithColor,
+  showNotice,
 } from "./actions";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { addPathsToShelf, SHELF_DROP_SENTINEL } from "./shelf";
@@ -386,6 +388,13 @@ function handoffToExternalFileDrag(paths: string[]) {
   if (externalDragInFlight || paths.length === 0) return;
   if (typeof OsShell.startExternalFileDrag !== "function") return;
 
+  // The receiving application can choose MOVE until the drag loop ends.
+  const release = reservePaths({ write: paths });
+  if (typeof release === "string") {
+    cancelFileDrag();
+    showNotice(release, true);
+    return;
+  }
   externalDragInFlight = true;
   recentExternalDrag = {
     paths: new Set(paths.map(normalizePathKey)),
@@ -393,7 +402,8 @@ function handoffToExternalFileDrag(paths: string[]) {
   };
   cancelFileDrag();
 
-  void Promise.resolve(OsShell.startExternalFileDrag(paths))
+  void Promise.resolve()
+    .then(() => OsShell.startExternalFileDrag(paths))
     .then((result) => {
       if (result && !result.cancelled) {
         invalidateFolderSizesForPaths(paths);
@@ -402,6 +412,7 @@ function handoffToExternalFileDrag(paths: string[]) {
     })
     .catch(() => {})
     .finally(() => {
+      release();
       externalDragInFlight = false;
       if (recentExternalDrag) {
         recentExternalDrag.finishedAt = Date.now();

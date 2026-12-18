@@ -1,3 +1,4 @@
+import { pathConflict, reservePaths } from "../../store/pathConflicts";
 // Master-detail duplicate file funnel scanner & safe NTFS hardlink deduplication workspace.
 import { cancelScanTask, reportScanStatus, queueScan } from "../../store/tabsDiskTree";
 import { batch, cleanup, computed, effect, List, signal, View } from "nsh";
@@ -437,6 +438,11 @@ export function DiskTreeDuplicatesPanel(props: {
     if (summary.trashPaths.length === 0 || busyAction() !== null || activeJobId === null) return;
     const jobId = activeJobId;
     const targets = summary.trashPaths;
+    const conflict = pathConflict({ write: targets, trash: "add" });
+    if (conflict) {
+      props.onStatusMsg(conflict);
+      return;
+    }
     busyAction.set("trash");
     void (async () => {
       let failed = false;
@@ -527,6 +533,14 @@ export function DiskTreeDuplicatesPanel(props: {
       taskMasterByTarget.set(task.targetPath, task.masterPath);
     }
 
+    const release = reservePaths({
+      read: tasks.map((task) => task.masterPath),
+      write: tasks.map((task) => task.targetPath),
+    });
+    if (typeof release === "string") {
+      props.onStatusMsg(release);
+      return;
+    }
     busyAction.set("hardlink");
     void (async () => {
       let failed = false;
@@ -614,6 +628,7 @@ export function DiskTreeDuplicatesPanel(props: {
         failed = true;
         props.onStatusMsg(err instanceof Error ? err.message : String(err));
       } finally {
+        release();
         hardlinkProgress.set(null);
         operation.finish(failed ? "failed" : cancelled ? "cancelled" : "completed");
         busyAction.set(null);
