@@ -381,36 +381,43 @@ pub fn list_trash() -> Result<Vec<TrashItem>, String> {
 }
 
 #[cfg(windows)]
+pub fn restore_trash_item(id: &str) -> Result<Option<String>, String> {
+    let i_path = PathBuf::from(id);
+    let Some(r_path) = paired_r_path(&i_path) else {
+        return Ok(None);
+    };
+    if !i_path.is_file() || fs::symlink_metadata(&r_path).is_err() {
+        return Ok(None);
+    }
+    let bytes = fs::read(&i_path)
+        .map_err(|e| format!("Could not read Recycle Bin metadata “{id}”: {e}"))?;
+    let Some((original_path, _, _)) = parse_windows_recycle_i_file(&bytes) else {
+        return Err(format!("Invalid Recycle Bin metadata “{id}”."));
+    };
+    let orig = PathBuf::from(&original_path);
+    if let Some(parent) = orig.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| {
+            format!(
+                "Could not create restore folder “{}”: {e}",
+                parent.display()
+            )
+        })?;
+    }
+    let target = unique_restore_target(&orig);
+    move_across_volumes(&r_path, &target)?;
+    let _ = fs::remove_file(&i_path);
+    Ok(Some(target.to_string_lossy().into_owned()))
+}
+
+#[cfg(windows)]
 pub fn restore_trash_items(ids: Vec<String>) -> Result<u32, String> {
     let mut restored = 0u32;
     for id in ids {
-        let i_path = PathBuf::from(&id);
-        let Some(r_path) = paired_r_path(&i_path) else {
-            continue;
-        };
-        if !i_path.is_file() || !r_path.exists() {
-            continue;
+        if restore_trash_item(&id)?.is_some() {
+            restored += 1;
         }
-        let bytes = fs::read(&i_path)
-            .map_err(|e| format!("Could not read Recycle Bin metadata “{id}”: {e}"))?;
-        let Some((original_path, _, _)) = parse_windows_recycle_i_file(&bytes) else {
-            return Err(format!("Invalid Recycle Bin metadata “{id}”."));
-        };
-        let orig = PathBuf::from(&original_path);
-        if let Some(parent) = orig.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!(
-                    "Could not create restore folder “{}”: {e}",
-                    parent.display()
-                )
-            })?;
-        }
-        let target = unique_restore_target(&orig);
-        move_across_volumes(&r_path, &target)?;
-        let _ = fs::remove_file(&i_path);
-        restored += 1;
     }
     Ok(restored)
 }
@@ -514,20 +521,27 @@ pub fn list_trash() -> Result<Vec<TrashItem>, String> {
 }
 
 #[cfg(not(windows))]
-pub fn restore_trash_items(ids: Vec<String>) -> Result<u32, String> {
+pub fn restore_trash_item(id: &str) -> Result<Option<String>, String> {
+    let src = PathBuf::from(id);
+    if fs::symlink_metadata(&src).is_err() {
+        return Ok(None);
+    }
     let home = std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
+    let name = src.file_name().ok_or_else(|| format!("Invalid path: {id}"))?;
+    let target = unique_restore_target(&home.join(name));
+    move_across_volumes(&src, &target)?;
+    Ok(Some(target.to_string_lossy().into_owned()))
+}
+
+#[cfg(not(windows))]
+pub fn restore_trash_items(ids: Vec<String>) -> Result<u32, String> {
     let mut restored = 0u32;
     for id in ids {
-        let src = PathBuf::from(&id);
-        if !src.exists() {
-            continue;
+        if restore_trash_item(&id)?.is_some() {
+            restored += 1;
         }
-        let name = src.file_name().ok_or_else(|| format!("Invalid path: {id}"))?;
-        let target = unique_restore_target(&home.join(name));
-        move_across_volumes(&src, &target)?;
-        restored += 1;
     }
     Ok(restored)
 }

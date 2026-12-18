@@ -2,7 +2,7 @@
 import { childPath, copyVariant, pathConflict, reservePaths } from "./pathConflicts";
 import { batch, signal } from "nsh";
 import { FileSystem, type FileEntry, type TransferPair } from "explorer-fs";
-import { OsShell } from "os-shell";
+import { OsShell, type TrashItem } from "os-shell";
 import { folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { isArchiveView } from "../archivePath";
@@ -14,6 +14,7 @@ import {
   isNonDirectoryPath,
   isVirtualView,
   paneState,
+  pathsEqual,
   primarySelectedEntry,
   refreshChangedPaths,
   selectedEntries,
@@ -74,7 +75,11 @@ export function reversiblePairs(
   return withSnapshot;
 }
 
-export function historyRecord(kind: UndoRecord["kind"], pairs: TransferPair[]): UndoRecord {
+export function historyRecord(
+  kind: UndoRecord["kind"],
+  pairs: TransferPair[],
+  trashedAtMs?: number,
+): UndoRecord {
   const first = pairs[0];
   let label = "";
   if (kind === "rename") {
@@ -90,13 +95,51 @@ export function historyRecord(kind: UndoRecord["kind"], pairs: TransferPair[]): 
       pairs.length === 1
         ? t("actions.histCopyOne", { name: folderTitleFromPath(first.to) })
         : t("actions.histCopyMany", { count: pairs.length });
+  } else if (kind === "trash") {
+    label =
+      pairs.length === 1
+        ? t("actions.histTrashOne", { name: folderTitleFromPath(first.from) })
+        : t("actions.histTrashMany", { count: pairs.length });
   } else {
     label =
       pairs.length === 1
         ? t("actions.histMoveOne", { name: folderTitleFromPath(first.to) })
         : t("actions.histMoveMany", { count: pairs.length });
   }
-  return { kind, pairs, label };
+  return trashedAtMs !== undefined ? { kind, pairs, label, trashedAtMs } : { kind, pairs, label };
+}
+
+/**
+ * Picks the best matching Recycle Bin entry for `originalPath`, preferring items deleted around
+ * `trashedAtMs` when multiple historical copies of the same path exist in the Recycle Bin.
+ */
+export function findMatchingTrashItem(
+  items: readonly TrashItem[],
+  originalPath: string,
+  trashedAtMs: number | undefined,
+  usedIds: ReadonlySet<string>,
+): TrashItem | null {
+  const candidates = items.filter(
+    (item) => !usedIds.has(item.id) && pathsEqual(item.originalPath, originalPath),
+  );
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1 || trashedAtMs === undefined) {
+    return candidates[0];
+  }
+  const recent = candidates.filter(
+    (item) => item.deletedMs > 0 && item.deletedMs >= trashedAtMs - 10_000,
+  );
+  const pool = recent.length > 0 ? recent : candidates;
+  let best = pool[0];
+  let bestDelta = Math.abs(best.deletedMs - trashedAtMs);
+  for (let i = 1; i < pool.length; i++) {
+    const delta = Math.abs(pool[i].deletedMs - trashedAtMs);
+    if (delta < bestDelta) {
+      best = pool[i];
+      bestDelta = delta;
+    }
+  }
+  return best;
 }
 
 let batchTempSeq = 1;
@@ -173,7 +216,35 @@ async function replayPair(
   kind: UndoRecord["kind"],
   pair: TransferPair,
   undo: boolean,
+  trashContext?: { items: readonly TrashItem[]; trashedAtMs?: number; usedIds: Set<string> },
 ): Promise<TransferPair> {
+  if (kind === "trash") {
+    if (undo) {
+      const ctx = trashContext;
+      const matched = ctx
+        ? findMatchingTrashItem(ctx.items, pair.from, ctx.trashedAtMs, ctx.usedIds)
+        : null;
+      if (!matched) {
+        throw new Error(t("actions.trashUndoMissing", { name: folderTitleFromPath(pair.from) }));
+      }
+      ctx!.usedIds.add(matched.id);
+      let restoredPath: string | null = null;
+      if (typeof OsShell.restoreTrashItem === "function") {
+        restoredPath = await OsShell.restoreTrashItem(matched.id);
+      } else if ((await OsShell.restoreTrashItems([matched.id])) === 1) {
+        restoredPath = pair.from;
+      }
+      if (!restoredPath) {
+        throw new Error(t("actions.trashUndoMissing", { name: folderTitleFromPath(pair.from) }));
+      }
+      return { from: pair.from, to: restoredPath };
+    }
+    const targetPath = pair.to || pair.from;
+    if ((await OsShell.trashEntriesAsync([targetPath])) !== 1) {
+      throw new Error(t("actions.trashRedoMissing", { name: folderTitleFromPath(targetPath) }));
+    }
+    return { from: targetPath, to: targetPath };
+  }
   if (kind === "copy") {
     if (undo) {
       if (!pair.copySnapshot || !(await FileSystem.matchesCopySnapshot(pair.to, pair.copySnapshot))) {
@@ -225,15 +296,19 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
         })
       : [];
   const release = reservePaths(
-    action.kind !== "copy"
-      ? { write: [...from, ...to] }
-      : undo
-        ? { write: to, trash: "add" }
-        : {
-            read: from,
-            write: outputs.filter((path, i) => path !== from[i]),
-            numbered: outputs.map(copyVariant),
-          },
+    action.kind === "trash"
+      ? undo
+        ? { write: from, trash: "manage" }
+        : { write: to, trash: "add" }
+      : action.kind !== "copy"
+        ? { write: [...from, ...to] }
+        : undo
+          ? { write: to, trash: "add" }
+          : {
+              read: from,
+              write: outputs.filter((path, i) => path !== from[i]),
+              numbered: outputs.map(copyVariant),
+            },
   );
   if (typeof release === "string") {
     showNotice(release, true, origin.ui);
@@ -256,6 +331,8 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
   let moves: TransferPair[] = [];
   let warnings: TransferPair[] = [];
   let retained: Set<string> | undefined;
+  let redoTrashedAtMs: number | undefined;
+  const isMoveOrRename = action.kind === "move" || action.kind === "rename";
 
   try {
     if (operation && (!(await operation.ready) || operation.disposed)) return;
@@ -278,13 +355,30 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
         failure = err instanceof Error ? err.message : String(err);
       }
     } else {
-      for (const pair of pending) {
-        try {
-          completed.push(await replayPair(action.kind, pair, undo));
-          operation?.report(completed.length, pending.length);
-        } catch (err) {
-          failure = err instanceof Error ? err.message : String(err);
-          break;
+      let trashContext:
+        | { items: readonly TrashItem[]; trashedAtMs?: number; usedIds: Set<string> }
+        | undefined;
+      if (action.kind === "trash") {
+        if (undo) {
+          try {
+            const items = await OsShell.listTrash();
+            trashContext = { items, trashedAtMs: action.trashedAtMs, usedIds: new Set<string>() };
+          } catch (err) {
+            failure = err instanceof Error ? err.message : String(err);
+          }
+        } else {
+          redoTrashedAtMs = Date.now();
+        }
+      }
+      if (failure === null) {
+        for (const pair of pending) {
+          try {
+            completed.push(await replayPair(action.kind, pair, undo, trashContext));
+            operation?.report(completed.length, pending.length);
+          } catch (err) {
+            failure = err instanceof Error ? err.message : String(err);
+            break;
+          }
         }
       }
       if (completed.length > 0) {
@@ -295,7 +389,7 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
       completed.reverse();
       remaining.reverse();
     }
-    if (action.kind !== "copy") {
+    if (isMoveOrRename) {
       // History always stores the forward direction. Tags and diagnostics need the actual move.
       moves = undo ? completed.map((pair) => ({ ...pair, from: pair.to, to: pair.from })) : completed;
       warnings = moves.filter((pair) => pair.cleanup);
@@ -322,22 +416,27 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
         if (idx === -1) return current;
         actionRemoved = true;
         const next = current.slice();
-        if (remaining.length) next.splice(idx, 1, historyRecord(action.kind, remaining));
-        else next.splice(idx, 1);
+        if (remaining.length) {
+          next.splice(idx, 1, historyRecord(action.kind, remaining, action.trashedAtMs));
+        } else {
+          next.splice(idx, 1);
+        }
         return next;
       });
       if (reversible.length && actionRemoved) {
         target.update((items) => [
           ...items.slice(-(MAX_UNDO_STACK - 1)),
-          historyRecord(action.kind, reversible),
+          historyRecord(action.kind, reversible, redoTrashedAtMs),
         ]);
       }
-      if (action.kind !== "copy") {
+      if (isMoveOrRename) {
         migrateMovedTags(moves, retained);
         origin.tabs.removePathsFromSelection(
           moves.filter((pair) => pair.cleanup?.stage !== "source").map((pair) => pair.from),
         );
-      } else if (undo) {
+      } else if (action.kind === "copy" && undo) {
+        origin.tabs.removePathsFromSelection(completed.map((pair) => pair.to));
+      } else if (action.kind === "trash" && !undo) {
         origin.tabs.removePathsFromSelection(completed.map((pair) => pair.to));
       }
       if (action.kind === "rename") {
@@ -348,9 +447,25 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
           selectionAnchor: nextPaths[0] ?? null,
           selectionFocus: nextPaths[0] ?? null,
         }));
+      } else if (action.kind === "trash" && undo) {
+        const paneDir = origin.tabs.paneState(originPane).path;
+        const restoredInPane = completed
+          .map((pair) => pair.to)
+          .filter((p) => {
+            const parent = FileSystem.parentDir(p);
+            return Boolean(parent && pathsEqual(parent, paneDir));
+          });
+        if (restoredInPane.length > 0) {
+          origin.tabs.updatePane(originPane, (p) => ({
+            ...p,
+            selectedPaths: restoredInPane,
+            selectionAnchor: restoredInPane[0] ?? null,
+            selectionFocus: restoredInPane[0] ?? null,
+          }));
+        }
       }
       refreshChangedPaths(affectedPaths, { refreshDrives: action.kind !== "rename" });
-      if (action.kind === "copy" && undo) bumpTrashVersion();
+      if ((action.kind === "copy" && undo) || action.kind === "trash") bumpTrashVersion();
     });
   }
 

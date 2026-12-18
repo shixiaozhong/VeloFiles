@@ -79,9 +79,11 @@ export interface ShowNoticeOptions {
 }
 
 export interface UndoRecord {
-  kind: TransferKind | "rename";
+  kind: TransferKind | "rename" | "trash";
   pairs: TransferPair[];
   label: string;
+  /** Epoch timestamp captured right before moving entries to the Recycle Bin. */
+  trashedAtMs?: number;
 }
 
 export type ConflictChoice = "overwrite" | "skip" | "keepBoth" | "cancel";

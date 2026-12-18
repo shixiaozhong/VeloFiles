@@ -191,6 +191,21 @@ impl OsShell {
         }
     }
 
+    /// Restores a single Recycle Bin / Trash item by `id` and returns its restored filesystem path,
+    /// or `null` if the item is no longer present in the Recycle Bin.
+    pub async fn restore_trash_item(id: String) -> Result<Option<String>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || trash::restore_trash_item(&id))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            trash::restore_trash_item(&id)
+        }
+    }
+
     /// Restores the Recycle Bin / Trash items identified by `ids` back to their original locations.
     pub async fn restore_trash_items(ids: Vec<String>) -> Result<u32, String> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -802,9 +817,11 @@ mod tests {
             .expect("trashed temp file should appear in list_trash()");
         assert_eq!(found.name, probe_name);
 
-        let restored = trash::restore_trash_items(vec![found.id.clone()]).unwrap();
-        assert_eq!(restored, 1);
+        let restored_path = trash::restore_trash_item(&found.id).unwrap();
+        assert!(restored_path.is_some());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "recycle-payload");
+        // Second restore of the same already-restored ID cleanly returns None.
+        assert_eq!(trash::restore_trash_item(&found.id).unwrap(), None);
 
         let list_after = trash::list_trash().unwrap();
         assert!(!list_after.iter().any(|it| it.id == found.id));

@@ -13,6 +13,7 @@ import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { clearTagsUnderPaths } from "./tags";
 import { bumpTrashVersion, refreshChangedPaths } from "./tabs";
 import { beginOperation, captureActionOrigin, showNotice, type ActionOrigin } from "./actionsCore";
+import { historyRecord, pushUndo } from "./actionsHistory";
 
 export type RecycleFallbackReason =
   | { kind: "tooLarge"; limitBytes: number }
@@ -192,6 +193,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
   let cancelled = false;
   let removedPaths: string[] = [];
   let deleteErr: string | null = null;
+  let trashedAtMs: number | undefined;
   const operation = beginOperation(permanent ? "delete" : "trash", { hidden: true });
   try {
     if (permanent) {
@@ -200,6 +202,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
       removedPaths = res.removedTopLevel;
       deleteErr = res.error;
     } else {
+      trashedAtMs = Date.now();
       const trashRes = await runTrashJob(paths, targetLabel, origin);
       cancelled = trashRes.cancelled;
       removedPaths = trashRes.removedTopLevel;
@@ -232,6 +235,15 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
           origin.tabs.removePathsFromSelection(removedPaths);
           if (deletedPermanently) {
             clearTagsUnderPaths(removedPaths);
+            pushUndo(null);
+          } else {
+            pushUndo(
+              historyRecord(
+                "trash",
+                removedPaths.map((p) => ({ from: p, to: p })),
+                trashedAtMs,
+              ),
+            );
           }
         }
         refreshChangedPaths(cancelled || deleteErr ? paths : removedPaths);

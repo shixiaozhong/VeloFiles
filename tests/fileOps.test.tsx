@@ -4,6 +4,7 @@ import { FileSystem } from "explorer-fs";
 import { renameSelectionEnd } from "../src/components/InlineRenameInput";
 import { formatBytes, pathToFileUrl } from "../src/format";
 import { createExternalDrop } from "../src/components/file-list/fileListInteractions";
+import { findMatchingTrashItem } from "../src/store/actionsHistory";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
 // Keep file-operation tests off the developer's real Windows clipboard.
@@ -1291,5 +1292,178 @@ test("supports slow-second-click inline rename while preserving double-click, mu
     expect(app.shows("id:inline-rename-input")).toBe(false);
   } finally {
     FileSystem.deleteEntries([root]);
+  }
+});
+
+test("supports Ctrl+Z undo and Ctrl+Y redo after deleting files to Recycle Bin", async () => {
+  // 1. Unit checks for disambiguating multiple historical Recycle Bin items for the same path
+  const oldItem = {
+    id: "$I_old",
+    name: "report.txt",
+    originalPath: "C:\\Work\\report.txt",
+    originalDir: "C:\\Work",
+    isDir: false,
+    size: 12,
+    deletedMs: 1_700_000_000_000,
+  };
+  const newItem = {
+    id: "$I_new",
+    name: "report.txt",
+    originalPath: "c:\\work\\REPORT.TXT",
+    originalDir: "c:\\work",
+    isDir: false,
+    size: 24,
+    deletedMs: 1_700_000_500_000,
+  };
+  expect(
+    findMatchingTrashItem([newItem, oldItem], "C:\\Work\\report.txt", 1_700_000_499_500, new Set())
+      ?.id,
+  ).toBe("$I_new");
+  expect(
+    findMatchingTrashItem(
+      [newItem, oldItem],
+      "C:\\Work\\report.txt",
+      1_700_000_499_500,
+      new Set(["$I_new"]),
+    )?.id,
+  ).toBe("$I_old");
+
+  // 2. E2E checks: Delete -> Ctrl+Z restores & selects -> Ctrl+Y re-deletes -> conflict-safe restore -> missing error
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `undo-trash-e2e-${Date.now()}`);
+  const binRoot = FileSystem.createDir(`${curDir}\\.nsh`, `undo-trash-bin-${Date.now()}`);
+  try {
+    const fileA = FileSystem.createFile(root, "draft.txt");
+    FileSystem.writeTextFile(fileA, "original-content");
+
+    interface FakeBinEntry {
+      id: string;
+      name: string;
+      originalPath: string;
+      originalDir: string;
+      isDir: boolean;
+      size: number;
+      deletedMs: number;
+      storedPath: string;
+    }
+    const fakeBin: FakeBinEntry[] = [];
+    let binSeq = 1;
+    let jobSeq = 100;
+
+    const trashPathToFakeBin = (p: string) => {
+      const name = p.split("\\").pop() ?? p;
+      const dir = FileSystem.parentDir(p) ?? root;
+      const slot = FileSystem.createDir(binRoot, `slot-${binSeq}`);
+      FileSystem.copyEntries([p], slot);
+      FileSystem.deleteEntries([p]);
+      fakeBin.unshift({
+        id: `bin-${binSeq++}`,
+        name,
+        originalPath: p,
+        originalDir: dir,
+        isDir: false,
+        size: 16,
+        deletedMs: Date.now(),
+        storedPath: `${slot}\\${name}`,
+      });
+    };
+
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.startTrashJob": (paths: string[]) => {
+            for (const p of paths) trashPathToFakeBin(p);
+            return ++jobSeq;
+          },
+          "OsShell.pollTrashJob": (jobId: number) => ({
+            jobId,
+            state: "done",
+            totalItems: 1,
+            processedItems: 1,
+            totalBytes: 16,
+            processedBytes: 16,
+            currentName: "draft.txt",
+            error: null,
+          }),
+          "OsShell.releaseTrashJob": () => {},
+          "OsShell.trashEntriesAsync": async (paths: string[]) => {
+            let count = 0;
+            for (const p of paths) {
+              try {
+                trashPathToFakeBin(p);
+                count += 1;
+              } catch {
+                // Missing file
+              }
+            }
+            return count;
+          },
+          "OsShell.listTrash": async () =>
+            fakeBin.map(({ storedPath: _s, ...meta }) => meta),
+          "OsShell.restoreTrashItem": async (id: string) => {
+            const idx = fakeBin.findIndex((it) => it.id === id);
+            if (idx === -1) return null;
+            const [item] = fakeBin.splice(idx, 1);
+            const existingNames = (await FileSystem.listDir(item.originalDir, true)).entries.map(
+              (e) => e.name.toLowerCase(),
+            );
+            if (existingNames.includes(item.name.toLowerCase())) {
+              const targetName = item.name.replace(/\.txt$/i, " - Restored.txt");
+              const renamedInBin = FileSystem.renameEntry(item.storedPath, targetName);
+              FileSystem.copyEntries([renamedInBin], item.originalDir);
+              FileSystem.deleteEntries([renamedInBin]);
+              return `${item.originalDir}\\${targetName}`;
+            }
+            FileSystem.copyEntries([item.storedPath], item.originalDir);
+            FileSystem.deleteEntries([item.storedPath]);
+            return item.originalPath;
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:draft.txt");
+
+    // Delete draft.txt to Recycle Bin
+    await app.press("label:draft.txt");
+    await app.keyboard.press("delete");
+    await app.waitFor("label:draft.txt", { state: "gone" });
+    expect(fakeBin.length).toBe(1);
+
+    // Ctrl+Z restores draft.txt from Recycle Bin, highlights it, and shows notice
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:draft.txt");
+    await app.waitFor("Undid delete “draft.txt”");
+    expect(app.accessibility("label:draft.txt")?.selected).toBe(true);
+    expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).toContain("draft.txt");
+
+    // Ctrl+Y re-deletes draft.txt back to Recycle Bin
+    await app.keyboard.press("mod+y");
+    await app.waitFor("label:draft.txt", { state: "gone" });
+    await app.waitFor("Redid delete “draft.txt”");
+    expect(fakeBin.length).toBe(1);
+
+    // If a new file now occupies draft.txt, Ctrl+Z restores safely to "draft - Restored.txt"
+    // and subsequent Ctrl+Y only deletes the restored file without touching the new draft.txt
+    const replacement = FileSystem.createFile(root, "draft.txt");
+    FileSystem.writeTextFile(replacement, "brand-new-file");
+
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:draft - Restored.txt");
+
+    await app.keyboard.press("mod+y");
+    await app.waitFor("label:draft - Restored.txt", { state: "gone" });
+    expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name)).toEqual(["draft.txt"]);
+
+    // If Recycle Bin is emptied, Ctrl+Z reports a clear missing-item error
+    fakeBin.length = 0;
+    await app.keyboard.press("mod+z");
+    await app.waitUntil(() =>
+      app.texts().some((txt) => txt.includes("is no longer in the Recycle Bin")),
+    );
+  } finally {
+    FileSystem.deleteEntries([root, binRoot]);
   }
 });
