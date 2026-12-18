@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Same-volume moves skip folder size scans and report progress by item count. Moves across mount points fall back to copying with byte progress.
 
 ### Fixed
+- Path and folder searches now check the directory before limiting candidates, so files with common names are no longer missed. Exact paths rank ahead of partial matches.
 - Copy and redo now warn when a verification snapshot is unavailable and keep earlier undo actions accessible. Cloud files are no longer rejected solely for having a Windows reparse point.
 - Undo and redo of cross-volume moves refresh both paths and preserve tags on remaining files when cleanup fails. Committed moves are not replayed.
 - Dangling links reserve their names during transfers and rollback. Cleaning up replaced directory links leaves their targets intact.

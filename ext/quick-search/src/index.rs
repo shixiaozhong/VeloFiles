@@ -595,8 +595,14 @@ pub fn search_volumes_raw(
 }
 
 fn mru_boost(mru: &HashMap<String, u32>, path: &str) -> i32 {
-    let key = path.to_lowercase();
-    match mru.get(&key) {
+    if mru.is_empty() {
+        return 0;
+    }
+    mru_boost_lower(mru, &path.to_lowercase())
+}
+
+fn mru_boost_lower(mru: &HashMap<String, u32>, key: &str) -> i32 {
+    match mru.get(key) {
         Some(&cnt) if cnt > 0 => (cnt.min(20) as i32) * 35 + 80,
         _ => 0,
     }
@@ -652,7 +658,10 @@ fn normalize_dir_prefix(dir: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed.starts_with("home://") {
         return None;
     }
-    let mut lower = trimmed.replace('/', "\\").to_lowercase();
+    let mut lower = trimmed.to_lowercase();
+    if lower.contains('/') {
+        lower = lower.replace('/', "\\");
+    }
     if !lower.ends_with('\\') {
         lower.push('\\');
     }
@@ -758,37 +767,36 @@ fn scan_volume_slice(
 ) -> Vec<SearchHit> {
     let only_files = matches!(parsed.scope, QueryScope::Files);
 
-    // Phase 1: Ultra-fast linear scan on filenames only (no path allocations).
-    // Keep top candidate indices in a bounded O(log K) min-heap.
-    let candidate_cap = cap * 3;
-    let mut heap: BinaryHeap<Reverse<(i32, usize)>> =
-        BinaryHeap::with_capacity(candidate_cap.min(384) + 1);
-    let mut min_score = i32::MIN;
+    // Filename-only queries retain the inexpensive shortlist. A path or folder
+    // constraint must be verified before the heap can discard another candidate.
+    let constrained = parsed.path_mode || dir_filter_lower.is_some();
+    let candidate_cap = if constrained { cap } else { cap * 3 };
+    let mut heap = BinaryHeap::with_capacity(candidate_cap.min(384) + 1);
+    let mut parents = HashMap::new();
+    let mut lower = String::new();
+    let path_tokens: Vec<_> = if parsed.path_mode {
+        parsed.tokens.iter().map(|t| t.replace('/', "\\")).collect()
+    } else {
+        Vec::new()
+    };
+    let leaf = path_tokens
+        .last()
+        .and_then(|t| t.rsplit('\\').next())
+        .unwrap_or("");
 
     for (offset, rec) in vol.entries[start..end].iter().enumerate() {
         let idx = start + offset;
-        if rec.is_deleted() {
-            continue;
-        }
         let is_dir = rec.is_dir();
-        if only_files && is_dir {
+        if rec.is_deleted() || (only_files && is_dir) {
             continue;
         }
-
         let name = vol.record_name(rec);
         let ext = ext_from_name(name, is_dir);
         if !matches_ext_filter(ext, &parsed.ext_filters) {
             continue;
         }
-
-        let score = if parsed.path_mode {
-            // In path mode (query contains `\` or `/`), defer full token check to Phase 2 if filename matches last segment.
-            let last_tok = parsed
-                .tokens
-                .last()
-                .and_then(|t| t.rsplit(['\\', '/']).next())
-                .unwrap_or("");
-            if !last_tok.is_empty() && find_ci(name, last_tok).is_none() {
+        let mut score = if parsed.path_mode {
+            if !leaf.is_empty() && find_ci(name, leaf).is_none() {
                 continue;
             }
             500
@@ -800,71 +808,124 @@ fn scan_volume_slice(
             s + VolumeIndex::phase1_entry_adjustment(name, ext, is_dir)
         };
 
-        if heap.len() < candidate_cap {
-            heap.push(Reverse((score, idx)));
-            if heap.len() == candidate_cap {
-                min_score = heap.peek().map(|r| r.0.0).unwrap_or(i32::MIN);
+        if constrained {
+            // Cache normalized parent paths (including misses) within a shard.
+            // Bound the cache even for queries matching every entry on a volume.
+            if parents.len() >= 1024 {
+                parents.clear();
             }
-        } else if score > min_score {
-            heap.pop();
-            heap.push(Reverse((score, idx)));
-            min_score = heap.peek().map(|r| r.0.0).unwrap_or(i32::MIN);
+            let parent = parents.entry(rec.parent_frn()).or_insert_with(|| {
+                let parent = vol.resolve_parent(rec)?;
+                let prefix = normalize_dir_prefix(&parent)?;
+                if dir_filter_lower.is_some_and(|dir| !prefix.starts_with(dir)) {
+                    return None;
+                }
+                Some(prefix)
+            });
+            let Some(parent) = parent.as_deref() else {
+                continue;
+            };
+            lower.clear();
+            lower.push_str(parent);
+            lower.push_str(&name.to_lowercase());
+            if parsed.path_mode {
+                if !path_tokens
+                    .iter()
+                    .all(|token| lower.contains(token.as_str()))
+                {
+                    continue;
+                }
+                // A full path outranks a component-aligned suffix, which in turn
+                // outranks a partial filename or a match in the middle of a component.
+                if let [token] = path_tokens.as_slice() {
+                    if lower == *token {
+                        score += 5000;
+                    } else if lower
+                        .strip_suffix(token.as_str())
+                        .is_some_and(|p| p.ends_with('\\'))
+                    {
+                        score += 2500;
+                    }
+                }
+            }
+            score += VolumeIndex::path_rank_adjustment_lower(&lower) + mru_boost_lower(mru, &lower);
+        }
+
+        let key = (score, Reverse(name.len()), Reverse(idx));
+        if heap.len() < candidate_cap {
+            heap.push(Reverse(key));
+        } else if let Some(mut worst) = heap.peek_mut() {
+            if key > worst.0 {
+                *worst = Reverse(key);
+            }
         }
     }
 
-    let mut top: Vec<(i32, usize)> = heap.into_iter().map(|r| r.0).collect();
-    top.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-
-    // Phase 2: Reconstruct full paths ONLY for the top candidates, apply directory filter & path ranking.
-    let mut hits = Vec::with_capacity(cap.min(top.len()));
-    for (base_score, idx) in top {
+    let mut hits = Vec::with_capacity(cap.min(heap.len()));
+    for Reverse((score, _, Reverse(idx))) in heap.into_sorted_vec() {
         let rec = &vol.entries[idx];
-        let Some((full_path, parent_dir)) = vol.resolve_paths(rec) else {
+        let Some((path, parent_dir)) = vol.resolve_paths(rec) else {
             continue;
         };
-
-        let full_lower = full_path.to_lowercase();
-        if let Some(dir_pref) = dir_filter_lower {
-            if !full_lower.starts_with(dir_pref) {
-                continue;
-            }
-        }
-
-        if parsed.path_mode {
-            let normalized_full = full_lower.replace('/', "\\");
-            let all_match = parsed.tokens.iter().all(|t| {
-                let norm_t = t.replace('/', "\\");
-                normalized_full.contains(&norm_t)
-            });
-            if !all_match {
-                continue;
-            }
-        }
-
-        let is_dir = rec.is_dir();
         let name = vol.record_name(rec);
-        let ext = ext_from_name(name, is_dir).to_ascii_lowercase();
-        let rank_adj = VolumeIndex::path_rank_adjustment(&full_path);
-        let usage = mru_boost(mru, &full_path);
-
+        let is_dir = rec.is_dir();
+        let score = if constrained {
+            score
+        } else {
+            score + VolumeIndex::path_rank_adjustment(&path) + mru_boost(mru, &path)
+        };
         hits.push(SearchHit {
-            id: full_path.clone(),
-            kind: if is_dir {
-                "folder".to_owned()
-            } else {
-                "file".to_owned()
-            },
+            id: path.clone(),
+            kind: if is_dir { "folder" } else { "file" }.to_owned(),
             name: name.to_owned(),
-            path: full_path,
+            path,
             parent_dir,
-            extension: ext,
-            score: base_score + rank_adj + usage,
+            extension: ext_from_name(name, is_dir).to_ascii_lowercase(),
+            score,
         });
-
         if hits.len() >= cap {
             break;
         }
     }
-
     hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_and_folder_filters_precede_candidate_truncation() {
+        let mut vol = VolumeIndex::new(r"D:\".into());
+        for i in 0..2000 {
+            vol.upsert_relative_path(&format!(r"Other{i}\src\index.ts"), false);
+        }
+        vol.upsert_relative_path(r"MyProject999\src\index.ts", false);
+        vol.upsert_relative_path(r"Project999\src-old\index.ts", false);
+        vol.upsert_relative_path(r"Project999\src\index.ts.bak", false);
+        vol.upsert_relative_path(r"Project999\src\index.ts", false);
+        vol.upsert_relative_path(r"Project999\src\sub\index.ts", false);
+        let mut mru = HashMap::new();
+        mru.insert(r"d:\myproject999\src\index.ts".to_owned(), 20);
+        let search = |query, scope, dir, limit| {
+            search_volumes_raw(
+                std::slice::from_ref(&vol),
+                &mru,
+                &parse_query(query, scope),
+                dir,
+                limit,
+            )
+        };
+        let target = r"D:\Project999\src\index.ts";
+        for query in ["project999/SRC/index.ts", target] {
+            let hits = search(query, "files", "", 1);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].path, target);
+        }
+        let hits = search("index.ts ext:ts", "folder", "D:/PROJECT999/src/", 10);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].path, target);
+        assert_eq!(hits[1].path, r"D:\Project999\src\sub\index.ts");
+        assert!(search("index.ts", "folder", r"E:\Project999", 10).is_empty());
+    }
 }

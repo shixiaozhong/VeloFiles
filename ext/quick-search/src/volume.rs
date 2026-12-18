@@ -70,7 +70,7 @@ pub fn stable_path_frn(parent_frn: u64, name: &str) -> u64 {
 /// Ultra-compact 12-byte file/folder entry stored in the flat scan slice.
 ///
 /// Full paths are NOT stored per file — they are reconstructed on demand from `dirs`
-/// only for the top-K search hits.
+/// when filtering by path or ranking top filename matches.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct FileRecord {
@@ -186,7 +186,7 @@ impl VolumeIndex {
         } else {
             trimmed.to_owned()
         };
-        let mut root_lower_prefix = normalized_root.to_lowercase();
+        let mut root_lower_prefix = normalized_root.replace('/', "\\").to_lowercase();
         if !root_lower_prefix.ends_with('\\') {
             root_lower_prefix.push('\\');
         }
@@ -445,6 +445,18 @@ impl VolumeIndex {
     ///
     /// Returns `None` if the entry is an orphaned NTFS record whose ancestor chain does not reach root.
     pub fn resolve_paths(&self, rec: &FileRecord) -> Option<(String, String)> {
+        let parent = self.resolve_parent(rec)?;
+        let rec_name = self.record_name(rec);
+        let mut full = String::with_capacity(parent.len() + rec_name.len() + 2);
+        full.push_str(&parent);
+        if !full.ends_with('\\') {
+            full.push('\\');
+        }
+        full.push_str(rec_name);
+        Some((full, parent))
+    }
+
+    pub(crate) fn resolve_parent(&self, rec: &FileRecord) -> Option<String> {
         let mut chain: Vec<&str> = Vec::with_capacity(8);
         let mut cur = rec.parent_frn();
         let mut hops = 0u32;
@@ -485,15 +497,7 @@ impl VolumeIndex {
             }
         }
 
-        let rec_name = self.record_name(rec);
-        let mut full = String::with_capacity(parent.len() + rec_name.len() + 2);
-        full.push_str(&parent);
-        if !full.ends_with('\\') {
-            full.push('\\');
-        }
-        full.push_str(rec_name);
-
-        Some((full, parent))
+        Some(parent)
     }
 
     /// Lightweight Phase-1 score hint applied before full path reconstruction so shortcuts and
@@ -524,8 +528,11 @@ impl VolumeIndex {
     ///   and folders, while uninstallers/help shortcuts, deep OS caches, build artifacts, and
     ///   runtime `.dll`/`.pdb` files are demoted.
     pub fn path_rank_adjustment(full_path: &str) -> i32 {
-        let lower = full_path.to_lowercase();
-        let file_name = lower.rsplit(['\\', '/']).next().unwrap_or(&lower);
+        Self::path_rank_adjustment_lower(&full_path.to_lowercase())
+    }
+
+    pub(crate) fn path_rank_adjustment_lower(lower: &str) -> i32 {
+        let file_name = lower.rsplit(['\\', '/']).next().unwrap_or(lower);
         let ext = file_name
             .rfind('.')
             .filter(|&dot| dot > 0 && dot + 1 < file_name.len())
@@ -546,7 +553,7 @@ impl VolumeIndex {
         } else if lower.contains("\\start menu\\programs\\") && (is_shortcut || is_exe) {
             if is_noise_launch_name(file_name) {
                 adj -= 200;
-            } else if is_obscure_start_menu_path(&lower) {
+            } else if is_obscure_start_menu_path(lower) {
                 adj += 80;
             } else {
                 adj += 420;
@@ -615,7 +622,7 @@ impl VolumeIndex {
         }
 
         // Slightly prefer shallower paths.
-        let depth = full_path.bytes().filter(|&b| b == b'\\').count() as i32;
+        let depth = lower.bytes().filter(|&b| b == b'\\').count() as i32;
         adj - (depth.min(16) * 4)
     }
 }
