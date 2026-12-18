@@ -425,6 +425,13 @@ export const selectEdge = (edge: "first" | "last", extend = false, targetPane?: 
   currentTabsStore().selectEdge(edge, extend, targetPane);
 export const removePathsFromSelection = (paths: string[]) =>
   currentTabsStore().removePathsFromSelection(paths);
+export type { TypeAheadState } from "./tabs/typeAhead";
 export const clearSelection = (targetPane?: PaneId) => currentTabsStore().clearSelection(targetPane);
 export const selectAll = () => currentTabsStore().selectAll();
+export const typeAheadState = () => currentTabsStore().typeAheadState();
+export const typeAheadChar = (ch: string, targetPane?: PaneId) =>
+  currentTabsStore().typeAheadChar(ch, targetPane);
+export const typeAheadBackspace = (targetPane?: PaneId) =>
+  currentTabsStore().typeAheadBackspace(targetPane);
+export const clearTypeAhead = () => currentTabsStore().clearTypeAhead();
 export const setEditingPath = (editing: boolean) => currentTabsStore().setEditingPath(editing);

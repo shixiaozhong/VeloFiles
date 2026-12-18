@@ -1,4 +1,4 @@
-import type { ListRef, ViewRef, WheelEvent } from "nsh";
+import type { KeyEvent, ListRef, ViewRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { folderTitleFromPath, groupEntries, type EntryGroup } from "../format";
@@ -14,6 +14,7 @@ import {
   classifyArchivePasswordError,
   clearSearch,
   clearSelection,
+  clearTypeAhead,
   clipboard,
   compactView,
   conflictPrompt,
@@ -69,6 +70,7 @@ import {
   registerDropTarget,
   removeFavorite,
   requestGitStatusForDir,
+  requestPaneFocus,
   selectionScrollSeq,
   selectOnly,
   setActivePane,
@@ -84,6 +86,8 @@ import {
   tagColorFromPath,
   unlockArchiveAndRefresh,
   tagDef,
+  typeAheadChar,
+  typeAheadState,
   unregisterDropTarget,
   type PaneId,
 } from "../store";
@@ -906,10 +910,38 @@ export function FileListView(props: {
           }}
           focusable
           testID={`pane-${pane()}`}
+          onKeyDown={(e: KeyEvent) => {
+            const hasShortcutMod =
+              e.modifiers.platform ||
+              (!e.modifiers.altGraph && (e.modifiers.control || e.modifiers.alt));
+            if (
+              e.defaultPrevented ||
+              e.isComposing ||
+              hasShortcutMod ||
+              e.key.length !== 1 ||
+              e.key.charCodeAt(0) <= 127 ||
+              !isActive() ||
+              keyboardZone() !== "files" ||
+              editingPath() ||
+              inlineRename() ||
+              activeDialog() ||
+              conflictPrompt() ||
+              quickLookEntry() ||
+              propertiesEntry() ||
+              launcherOpen() ||
+              shortcutRecording() !== null ||
+              (isVirtualView(state().path) && !paneIsGlobalSearch(pane()))
+            ) {
+              return;
+            }
+            typeAheadChar(e.key, pane());
+          }}
           onPress={() => {
             if (wasMarqueeJustEnded(pane())) return;
+            clearTypeAhead();
             setActivePane(pane());
             clearSelection(pane());
+            requestPaneFocus();
           }}
           onFileDragEnter={() => externalDrop.enter()}
           onFileDragLeave={externalDrop.leave}
@@ -1247,6 +1279,36 @@ export function FileListView(props: {
         }
       >
         <HomeView pane={pane()} />
+      </If>
+
+      {/* Incremental type-ahead jump pill */}
+      <If
+        when={
+          typeAheadState()?.pane === pane() && typeAheadState()?.path === state().path
+            ? typeAheadState()
+            : null
+        }
+      >
+        {(ta) => (
+          <View
+            testID={`pane-${pane()}-typeahead`}
+            style={{ pointerEvents: "none" }}
+            class={`absolute right-3 bottom-3 z-20 flex-row items-center gap-1.5 rounded-lg border px-2.5 py-1 shadow-md ${
+              ta().matched
+                ? "border-primary/40 bg-popover"
+                : "border-destructive/40 bg-popover"
+            }`}
+          >
+            <Icon name="search" size={12} tone={ta().matched ? "primary" : "muted"} />
+            <Text
+              class={`text-xs font-medium font-mono ${
+                ta().matched ? "text-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {ta().query}
+            </Text>
+          </View>
+        )}
       </If>
 
       {/* External OS file drop target highlight */}

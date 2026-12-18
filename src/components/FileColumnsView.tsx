@@ -15,6 +15,7 @@ import {
   activePane,
   cancelGitStatusChannel,
   clearSelection,
+  clearTypeAhead,
   clipboard,
   compactView,
   currentWindowId,
@@ -35,8 +36,10 @@ import {
   paneVisibleEntries,
   pathsEqual,
   requestGitStatusForDir,
+  requestPaneFocus,
   selectionScrollSeq,
   selectOnly,
+  setActivePane,
   showFileExtensions,
   showHidden,
   smoothScrolling,
@@ -285,7 +288,10 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
           smoothWheel={smoothScrolling()}
           onPress={() => {
             cancelPendingRename();
+            clearTypeAhead();
+            setActivePane(props.pane);
             clearSelection(props.pane);
+            requestPaneFocus();
           }}
           onPrefetch={({ first, last }) => {
             const upcoming = collectEntriesInRange(entriesSource(), first, last, (entry) => entry);

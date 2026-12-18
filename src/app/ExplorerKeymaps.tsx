@@ -16,6 +16,7 @@ import {
   cancelPaneDrag,
   cancelTabDrag,
   clearSelection,
+  clearTypeAhead,
   closeDialog,
   closeLauncher,
   closeProperties,
@@ -82,16 +83,62 @@ import {
   toggleLauncher,
   toggleQuickLook,
   toggleShelf,
+  typeAheadBackspace,
+  typeAheadChar,
+  typeAheadState,
   undoLastAction,
   viewMode,
   type ShortcutActionId,
 } from "../store";
+
+const TYPE_AHEAD_KEYSTROKES: readonly [string, string][] = [
+  ..."abcdefghijklmnopqrstuvwxyz".split("").map((ch): [string, string] => [ch, ch]),
+  ..."abcdefghijklmnopqrstuvwxyz"
+    .split("")
+    .map((ch): [string, string] => [`shift+${ch}`, ch.toUpperCase()]),
+  ..."0123456789".split("").map((ch): [string, string] => [ch, ch]),
+  ["minus", "-"],
+  ["shift+minus", "_"],
+  ["plus", "="],
+  ["shift+plus", "+"],
+  [".", "."],
+  [",", ","],
+  [";", ";"],
+  ["'", "'"],
+  ["[", "["],
+  ["]", "]"],
+  ["`", "`"],
+  ["shift+`", "~"],
+  ["shift+1", "!"],
+  ["shift+2", "@"],
+  ["shift+3", "#"],
+  ["shift+4", "$"],
+  ["shift+5", "%"],
+  ["shift+6", "^"],
+  ["shift+7", "&"],
+  ["shift+9", "("],
+  ["shift+0", ")"],
+];
+
+/** Active while an incremental type-ahead prefix is in progress so Space extends multi-word filenames instead of opening Quick Look. */
+function TypeAheadSpaceKey() {
+  keymap.bind(
+    "space",
+    () => {
+      cancelPendingRename();
+      typeAheadChar(" ");
+    },
+    { when: "notEditing", forFocus: true, overFocused: true },
+  );
+  return null;
+}
 
 /** Active only when at least one file/folder is selected in the file list so Enter opens it instead of re-clicking a focused row. */
 function SelectedEntryOpenKey() {
   keymap.bind(
     "enter",
     () => {
+      clearTypeAhead();
       const entry = primarySelectedEntry();
       if (entry) openEntry(entry);
     },
@@ -102,6 +149,8 @@ function SelectedEntryOpenKey() {
 
 /** Active only while browsing a real folder; auto-unbinds when dialogs, Settings, Home, or Quick Look open. */
 export function FileListKeymap() {
+  cleanup(clearTypeAhead);
+
   const isGridMode = () => viewMode() === "grid";
   const isListMode = () => viewMode() === "list";
   const isGroupedListMode = () =>
@@ -111,12 +160,49 @@ export function FileListKeymap() {
   const verticalStep = () =>
     isGridMode() || isGroupedListMode() ? gridColumnCount() : 1;
 
+  effect(() => {
+    if (shortcutRecording() !== null) return;
+    const unbinds: (() => void)[] = [];
+    for (const [stroke, ch] of TYPE_AHEAD_KEYSTROKES) {
+      if (isKeystrokeBound(stroke)) continue;
+      try {
+        unbinds.push(
+          keymap.bind(
+            stroke,
+            () => {
+              cancelPendingRename();
+              typeAheadChar(ch);
+            },
+            { when: "notEditing", overFocused: true },
+          ),
+        );
+      } catch {
+        // Ignore platform-reserved keystrokes safely.
+      }
+    }
+    cleanup(() => {
+      for (const unbind of unbinds) unbind();
+    });
+  });
+
   keymap.bind(
     {
-      up: () => moveSelection(-verticalStep(), false),
-      down: () => moveSelection(verticalStep(), false),
-      "shift+up": () => moveSelection(-verticalStep(), true),
-      "shift+down": () => moveSelection(verticalStep(), true),
+      up: () => {
+        clearTypeAhead();
+        moveSelection(-verticalStep(), false);
+      },
+      down: () => {
+        clearTypeAhead();
+        moveSelection(verticalStep(), false);
+      },
+      "shift+up": () => {
+        clearTypeAhead();
+        moveSelection(-verticalStep(), true);
+      },
+      "shift+down": () => {
+        clearTypeAhead();
+        moveSelection(verticalStep(), true);
+      },
     },
     { when: "notEditing", repeat: true, overFocused: true },
   );
@@ -124,6 +210,7 @@ export function FileListKeymap() {
   keymap.bind(
     {
       left: () => {
+        clearTypeAhead();
         if (isGridMode() || isGroupedListMode()) {
           moveSelection(-1, false);
         } else if (isFlatListMode()) {
@@ -133,6 +220,7 @@ export function FileListKeymap() {
         }
       },
       right: () => {
+        clearTypeAhead();
         if (isGridMode() || isGroupedListMode()) {
           moveSelection(1, false);
         } else if (isFlatListMode()) {
@@ -143,6 +231,7 @@ export function FileListKeymap() {
         }
       },
       "shift+left": () => {
+        clearTypeAhead();
         if (isGridMode() || isGroupedListMode()) {
           moveSelection(-1, true);
         } else if (isFlatListMode()) {
@@ -150,18 +239,37 @@ export function FileListKeymap() {
         }
       },
       "shift+right": () => {
+        clearTypeAhead();
         if (isGridMode() || isGroupedListMode()) {
           moveSelection(1, true);
         } else if (isFlatListMode()) {
           moveSelection(listRowCount(), true);
         }
       },
-      home: () => selectEdge("first", false),
-      end: () => selectEdge("last", false),
-      "shift+home": () => selectEdge("first", true),
-      "shift+end": () => selectEdge("last", true),
-      backspace: () => goUp(),
+      home: () => {
+        clearTypeAhead();
+        selectEdge("first", false);
+      },
+      end: () => {
+        clearTypeAhead();
+        selectEdge("last", false);
+      },
+      "shift+home": () => {
+        clearTypeAhead();
+        selectEdge("first", true);
+      },
+      "shift+end": () => {
+        clearTypeAhead();
+        selectEdge("last", true);
+      },
+      backspace: () => {
+        if (!typeAheadBackspace()) {
+          clearTypeAhead();
+          goUp();
+        }
+      },
       tab: () => {
+        clearTypeAhead();
         if (dualPaneEnabled()) switchActivePane();
       },
     },
@@ -169,9 +277,14 @@ export function FileListKeymap() {
   );
 
   return (
-    <If when={primarySelectedEntry() !== null}>
-      <SelectedEntryOpenKey />
-    </If>
+    <>
+      <If when={typeAheadState() !== null}>
+        <TypeAheadSpaceKey />
+      </If>
+      <If when={primarySelectedEntry() !== null}>
+        <SelectedEntryOpenKey />
+      </If>
+    </>
   );
 }
 
@@ -227,7 +340,7 @@ export function canToggleQuickLook(): boolean {
   const stroke = shortcutKey("quickLook");
   if (!stroke) return false;
   if (quickLookEntry() !== null) return true;
-  if (stroke === "space" && !previewSpaceQuickLook()) return false;
+  if (stroke === "space" && (!previewSpaceQuickLook() || typeAheadState() !== null)) return false;
   const selected = primarySelectedEntry();
   return (
     selected !== null &&
@@ -412,6 +525,8 @@ export function bindExplorerWindowKeymaps(options: {
           setEditingPath(false);
         } else if (searchQuery()) {
           setSearchQuery("");
+        } else if (typeAheadState()) {
+          clearTypeAhead();
         } else {
           clearSelection();
         }

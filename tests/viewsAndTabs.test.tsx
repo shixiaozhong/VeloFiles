@@ -30,6 +30,7 @@ import {
   togglePinnedShellVerb,
   viewModeForPath,
 } from "../src/store";
+import { matchTypeAheadEntry } from "../src/store/tabs/typeAhead";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
 test("toggles Dual Pane mode on and off", async () => {
@@ -1570,4 +1571,95 @@ test("reorders pinned context menu verbs in Settings via native dragValue/onDrop
     const keys = (JSON.parse(raw).pinnedShellVerbs as { key: string }[]).map((v) => v.key);
     return keys.join(",") === "verb:beta,verb:alpha";
   });
+});
+
+test("type-ahead quick jump highlights and selects matching files when typing in folder blank space", async () => {
+  // 1. Unit checks for pure prefix matching, repeated-key cycling, and multi-char continuation
+  const mk = (name: string) => ({
+    name,
+    path: `C:\\demo\\${name}`,
+    isDir: false,
+    isHidden: false,
+    size: 10,
+    modifiedMs: 1000,
+    extension: "txt",
+    kind: "document" as const,
+  });
+  const list = [mk("alpha.txt"), mk("apple.txt"), mk("archive.txt"), mk("my doc.txt"), mk("zebra.txt")];
+  expect(matchTypeAheadEntry(list, null, "", "a", true)).toEqual({ query: "a", match: list[0] });
+  // Multi-char continuation narrows directly to apple.txt
+  expect(matchTypeAheadEntry(list, list[0].path, "a", "p", false)).toEqual({
+    query: "ap",
+    match: list[1],
+  });
+  // Repeated single letter ("a" then "a") with no "aa*" entry cycles to next "a*" match
+  expect(matchTypeAheadEntry(list, list[0].path, "a", "a", false)).toEqual({
+    query: "a",
+    match: list[1],
+  });
+  expect(matchTypeAheadEntry(list, list[1].path, "a", "a", false)).toEqual({
+    query: "a",
+    match: list[2],
+  });
+  expect(matchTypeAheadEntry(list, list[2].path, "a", "a", false)).toEqual({
+    query: "a",
+    match: list[0],
+  });
+
+  // 2. E2E checks in real folder after clicking blank space
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `typeahead-e2e-${Date.now()}`);
+  try {
+    FileSystem.createFile(root, "alpha.txt");
+    FileSystem.createFile(root, "apple.txt");
+    FileSystem.createFile(root, "archive.txt");
+    FileSystem.createFile(root, "my doc.txt");
+    FileSystem.createFile(root, "zebra.txt");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:alpha.txt");
+
+    // Click blank area of the directory list so nothing is selected
+    await app.press("id:pane-left-list");
+    expect(app.accessibility("label:alpha.txt")?.selected).toBe(false);
+
+    // Type "ap" directly -> jumps to and highlights apple.txt, showing type-ahead pill
+    await app.keyboard.press("a");
+    await app.waitFor("id:pane-left-typeahead");
+    expect(app.accessibility("label:alpha.txt")?.selected).toBe(true);
+
+    await app.keyboard.press("p");
+    expect(app.accessibility("label:apple.txt")?.selected).toBe(true);
+    expect(app.texts()).toContain("ap");
+
+    // Backspace trims "ap" -> "a" without navigating to parent directory
+    await app.keyboard.press("backspace");
+    expect(app.shows("label:apple.txt")).toBe(true);
+    expect(app.texts()).toContain("a");
+
+    // Escape clears the type-ahead pill while keeping the highlighted selection intact
+    await app.keyboard.press("escape");
+    await app.waitFor("id:pane-left-typeahead", { state: "gone" });
+    expect(app.accessibility("label:apple.txt")?.selected).toBe(true);
+
+    // Pressing "a" repeatedly cycles from apple.txt -> archive.txt -> alpha.txt
+    await app.keyboard.press("a");
+    expect(app.accessibility("label:archive.txt")?.selected).toBe(true);
+    await app.keyboard.press("a");
+    expect(app.accessibility("label:alpha.txt")?.selected).toBe(true);
+
+    // Escape cancels pill, then typing "my d" (with space) matches "my doc.txt" without opening Quick Look
+    await app.keyboard.press("escape");
+    await app.waitFor("id:pane-left-typeahead", { state: "gone" });
+    await app.keyboard.press("m");
+    await app.keyboard.press("y");
+    await app.keyboard.press("space");
+    await app.keyboard.press("d");
+    expect(app.shows("id:quick-look-modal")).toBe(false);
+    expect(app.accessibility("label:my doc.txt")?.selected).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
 });

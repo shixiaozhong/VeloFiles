@@ -12,6 +12,7 @@ import {
 import {
   cancelFileDrag,
   clearSelection,
+  clearTypeAhead,
   compactView,
   finishFileDrag,
   isArchiveView,
@@ -22,6 +23,7 @@ import {
   paneGridSize,
   paneState,
   registerDropTarget,
+  requestPaneFocus,
   setActivePane,
   showFileExtensions,
   smoothScrolling,
@@ -295,8 +297,10 @@ export function FileGridList(props: {
       smoothWheel={smoothScrolling()}
       onPress={() => {
         if (wasMarqueeJustEnded(pane())) return;
+        clearTypeAhead();
         setActivePane(pane());
         clearSelection(pane());
+        requestPaneFocus();
       }}
       onScroll={(e) => {
         marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);

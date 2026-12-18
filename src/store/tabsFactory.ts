@@ -9,6 +9,7 @@ import { createNavigation } from "./tabs/navigation";
 import { createDualPaneActions } from "./tabs/dualPane";
 import { createTabActions } from "./tabs/management";
 import { createSelection } from "./tabs/selection";
+import { createTypeAhead } from "./tabs/typeAhead";
 
 export type { CreateTabsStoreOptions };
 
@@ -23,8 +24,10 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   const dualPane = createDualPaneActions(state, session, navigation);
   const tabs = createTabActions(state, session, navigation);
   const selection = createSelection(state, listing);
+  const typeAhead = createTypeAhead(state, listing, selection);
 
   function dispose() {
+    typeAhead.dispose();
     session.dispose();
     search.dispose();
     state.clearOwnDiskTreeSessions();
@@ -88,6 +91,10 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     ...dualPane,
     ...tabs,
     ...selection,
+    typeAheadState: typeAhead.typeAheadState,
+    typeAheadChar: typeAhead.typeAheadChar,
+    typeAheadBackspace: typeAhead.typeAheadBackspace,
+    clearTypeAhead: typeAhead.clearTypeAhead,
     dispose,
   };
 }

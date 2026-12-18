@@ -7,6 +7,7 @@ import { displayEntryName } from "../../format";
 import {
   cancelFileDrag,
   clearSelection,
+  clearTypeAhead,
   compactView,
   finishFileDrag,
   isArchiveView,
@@ -16,6 +17,7 @@ import {
   paneGridColumnCount,
   paneState,
   registerDropTarget,
+  requestPaneFocus,
   setActivePane,
   showFileExtensions,
   smoothScrolling,
@@ -317,8 +319,10 @@ function FlatCompactList(props: FileCompactListProps) {
         estimatedItemSize={COMPACT_LIST_COL_WIDTH + COMPACT_LIST_COL_GAP}
         onPress={() => {
           if (wasMarqueeJustEnded(pane())) return;
+          clearTypeAhead();
           setActivePane(pane());
           clearSelection(pane());
+          requestPaneFocus();
         }}
         onScroll={(e) => {
           scrollLeft = Math.max(0, e.offset.x);
@@ -425,8 +429,10 @@ function GroupedCompactList(props: FileCompactListProps) {
         smoothWheel={smoothScrolling()}
         onPress={() => {
           if (wasMarqueeJustEnded(pane())) return;
+          clearTypeAhead();
           setActivePane(pane());
           clearSelection(pane());
+          requestPaneFocus();
         }}
         onScroll={(e) => {
           props.onScrollMetrics(e.offset.y, e.size.height);
@@ -504,8 +510,10 @@ function GroupedCompactList(props: FileCompactListProps) {
                       <View
                         onPress={() => {
                           if (wasMarqueeJustEnded(pane())) return;
+                          clearTypeAhead();
                           setActivePane(pane());
                           clearSelection(pane());
+                          requestPaneFocus();
                         }}
                         class="flex-1 min-w-0"
                       />

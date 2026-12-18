@@ -7,6 +7,7 @@ import { t } from "../../i18n";
 import {
   cancelFileDrag,
   clearSelection,
+  clearTypeAhead,
   compactView,
   dualPaneEnabled,
   finishFileDrag,
@@ -21,6 +22,7 @@ import {
   paneIsGlobalSearch,
   paneState,
   registerDropTarget,
+  requestPaneFocus,
   selectOnly,
   setActivePane,
   showFileExtensions,
@@ -210,8 +212,10 @@ export function FileDetailsList(props: {
         smoothWheel={smoothScrolling()}
         onPress={() => {
           if (wasMarqueeJustEnded(pane())) return;
+          clearTypeAhead();
           setActivePane(pane());
           clearSelection(pane());
+          requestPaneFocus();
         }}
         onScroll={(e) => {
           marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);
@@ -464,8 +468,10 @@ export function FileDetailsList(props: {
                         testID={`pane-${pane()}-row-gutter`}
                         onPress={() => {
                           if (wasMarqueeJustEnded(pane())) return;
+                          clearTypeAhead();
                           setActivePane(pane());
                           clearSelection(pane());
+                          requestPaneFocus();
                         }}
                         class="flex-1 min-w-0 self-stretch"
                       />
