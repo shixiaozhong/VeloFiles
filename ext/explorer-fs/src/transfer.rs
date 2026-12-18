@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use crate::ops::{remove_path_impl, same_existing_path, unique_destination, unique_temp_backup};
+use crate::ops::{same_existing_path, transfer_target, unique_destination};
 use crate::types::{
     ConflictPolicy, TransferJobProgress, TransferJobState, TransferKind, TransferPair,
     TransferPlanItem,
@@ -40,6 +40,21 @@ struct TransferJob {
 enum TransferStop {
     Cancelled,
     Error(String),
+}
+
+impl From<String> for TransferStop {
+    fn from(message: String) -> Self {
+        Self::Error(message)
+    }
+}
+
+impl std::fmt::Display for TransferStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("Transfer cancelled"),
+            Self::Error(message) => f.write_str(message),
+        }
+    }
 }
 
 fn wait_if_paused(
@@ -417,48 +432,9 @@ fn copy_recursive_chunked(
     Ok(())
 }
 
-fn move_path_chunked(
-    src: &Path,
-    dst: &Path,
-    item_bytes: u64,
-    buf: &mut [u8],
-    transferred: &AtomicU64,
-    pause: &(Mutex<bool>, Condvar),
-    cancel: &AtomicBool,
-    abort: Option<&AtomicBool>,
-    allow_parallel: bool,
-) -> Result<(), TransferStop> {
-    wait_if_paused(pause, cancel, abort)?;
-    match fs::rename(src, dst) {
-        Ok(()) => {
-            transferred.fetch_add(item_bytes, Ordering::Relaxed);
-            return Ok(());
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
-        Err(e) => {
-            return Err(TransferStop::Error(format!(
-                "Could not move “{}”: {e}",
-                src.display()
-            )));
-        }
-    }
-    copy_recursive_chunked(
-        src,
-        dst,
-        buf,
-        transferred,
-        pause,
-        cancel,
-        abort,
-        allow_parallel,
-    )?;
-    remove_path_impl(src).map_err(TransferStop::Error)
-}
-
 fn execute_planned_target(
     src: &Path,
     dst: &Path,
-    dest_dir: &Path,
     kind: TransferKind,
     overwrite: bool,
     item_bytes: u64,
@@ -469,73 +445,18 @@ fn execute_planned_target(
     abort: Option<&AtomicBool>,
     allow_parallel: bool,
 ) -> Result<(), TransferStop> {
-    if !overwrite {
-        return match kind {
-            TransferKind::Copy => copy_recursive_chunked(
-                src,
-                dst,
-                buf,
-                transferred,
-                pause,
-                cancel,
-                abort,
-                allow_parallel,
-            ),
-            TransferKind::Move => move_path_chunked(
-                src,
-                dst,
-                item_bytes,
-                buf,
-                transferred,
-                pause,
-                cancel,
-                abort,
-                allow_parallel,
-            ),
-        };
-    }
-
-    let backup = unique_temp_backup(dest_dir);
-    fs::rename(dst, &backup).map_err(|e| {
-        TransferStop::Error(format!(
-            "Could not prepare overwrite for “{}”: {e}",
-            dst.display()
-        ))
+    wait_if_paused(pause, cancel, abort)?;
+    let mut copied = false;
+    transfer_target(src, dst, kind, overwrite, || {
+        copied = true;
+        copy_recursive_chunked(
+            src, dst, buf, transferred, pause, cancel, abort, allow_parallel,
+        )
     })?;
-    let res = match kind {
-        TransferKind::Copy => copy_recursive_chunked(
-            src,
-            dst,
-            buf,
-            transferred,
-            pause,
-            cancel,
-            abort,
-            allow_parallel,
-        ),
-        TransferKind::Move => move_path_chunked(
-            src,
-            dst,
-            item_bytes,
-            buf,
-            transferred,
-            pause,
-            cancel,
-            abort,
-            allow_parallel,
-        ),
-    };
-    match res {
-        Ok(()) => {
-            let _ = remove_path_impl(&backup);
-            Ok(())
-        }
-        Err(stop) => {
-            let _ = remove_path_impl(dst);
-            let _ = fs::rename(&backup, dst);
-            Err(stop)
-        }
+    if !copied {
+        transferred.fetch_add(item_bytes, Ordering::Relaxed);
     }
+    Ok(())
 }
 
 fn transfer_one_chunked(
@@ -574,7 +495,6 @@ fn transfer_one_chunked(
         execute_planned_target(
             src,
             &exact_dst,
-            dest,
             kind,
             false,
             item_bytes,
@@ -601,7 +521,6 @@ fn transfer_one_chunked(
             execute_planned_target(
                 src,
                 &dst,
-                dest,
                 kind,
                 false,
                 item_bytes,
@@ -629,7 +548,6 @@ fn transfer_one_chunked(
             execute_planned_target(
                 src,
                 &exact_dst,
-                dest,
                 kind,
                 true,
                 item_bytes,
@@ -865,7 +783,6 @@ fn run_transfer_job(
                     let tasks_ref = &tasks;
                     let dispatch_ref = &dispatch_order;
                     let job_ref = &job;
-                    let dest_ref = &dest_dir;
 
                     std::thread::scope(|scope| {
                         let run_worker = || {
@@ -888,7 +805,6 @@ fn run_transfer_job(
                                 let res = execute_planned_target(
                                     Path::new(&task.source),
                                     &task.dst,
-                                    dest_ref,
                                     kind,
                                     task.overwrite,
                                     task.item_bytes,

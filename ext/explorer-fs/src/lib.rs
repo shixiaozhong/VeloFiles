@@ -612,6 +612,50 @@ mod tests {
     }
 
     #[test]
+    fn source_cleanup_failure_keeps_committed_copy_and_previous_destination() {
+        let root = make_temp_dir("move_cleanup");
+        let src = root.join("source");
+        let dst = root.join("new");
+        let old = root.join("backup");
+        fs::create_dir(&dst).unwrap();
+        fs::write(dst.join("only_copy"), b"saved").unwrap();
+        fs::write(&old, b"previous").unwrap();
+        // A missing source deterministically fails cleanup after a cross-volume placement.
+        let err = ops::finish_transfer::<String>(
+            &src, &dst, Some(&old), Ok(ops::Placement::CopiedAcrossVolumes),
+        ).unwrap_err();
+        assert!(err.contains("Source cleanup incomplete"));
+        assert!(err.contains(&*old.to_string_lossy()));
+        assert_eq!(fs::read(dst.join("only_copy")).unwrap(), b"saved");
+        assert_eq!(fs::read(&old).unwrap(), b"previous");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_placement_restores_backup_without_deleting_unrelated_output() {
+        let root = make_temp_dir("rollback");
+        let src = root.join("source");
+        let dst = root.join("dest");
+        fs::write(&dst, b"original").unwrap();
+        let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, || {
+            Err("copy failed".to_owned())
+        }).unwrap_err();
+        assert_eq!(err, "copy failed");
+        assert_eq!(fs::read(&dst).unwrap(), b"original");
+
+        let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, || {
+            fs::write(&dst, b"unrelated").unwrap();
+            Err("copy failed".to_owned())
+        }).unwrap_err();
+        assert!(err.contains("Could not restore"));
+        assert_eq!(fs::read(&dst).unwrap(), b"unrelated");
+        let backup = fs::read_dir(&root).unwrap().flatten()
+            .find(|e| e.path() != dst).unwrap().path();
+        assert_eq!(fs::read(backup).unwrap(), b"original");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn crud_and_copy_move_work() {
         let root = make_temp_dir("crud");
         let root_str = root.to_string_lossy().into_owned();

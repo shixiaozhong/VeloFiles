@@ -501,30 +501,11 @@ pub fn transfer_entry_with_policy(
             if same_existing_path(src, &exact_dst) {
                 return Err("Cannot overwrite an item with itself.".to_owned());
             }
-            let backup = unique_temp_backup(dest);
-            fs::rename(&exact_dst, &backup).map_err(|e| {
-                format!(
-                    "Could not prepare overwrite for “{}”: {e}",
-                    exact_dst.display()
-                )
-            })?;
-            let res = match kind {
-                TransferKind::Copy => copy_recursive(src, &exact_dst),
-                TransferKind::Move => move_path_impl(src, &exact_dst),
-            };
-            match res {
-                Ok(()) => {
-                    let _ = remove_path_impl(&backup);
-                    Ok(Some(TransferPair {
-                        from: source.to_owned(),
-                        to: exact_dst.to_string_lossy().into_owned(),
-                    }))
-                }
-                Err(err) => {
-                    let _ = fs::rename(&backup, &exact_dst);
-                    Err(err)
-                }
-            }
+            transfer_target(src, &exact_dst, kind, true, || copy_recursive(src, &exact_dst))?;
+            Ok(Some(TransferPair {
+                from: source.to_owned(),
+                to: exact_dst.to_string_lossy().into_owned(),
+            }))
         }
     }
 }
@@ -552,24 +533,86 @@ pub fn move_exact(from: &str, to: &str) -> Result<(), String> {
 }
 
 fn move_path_impl(src: &Path, dst: &Path) -> Result<(), String> {
-    match fs::rename(src, dst) {
-        Ok(()) => return Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
-        Err(e) => return Err(format!("Could not move “{}”: {e}", src.display())),
-    }
-    copy_recursive(src, dst)?;
-    let removed = if src.is_dir() {
-        fs::remove_dir_all(src)
+    transfer_target(src, dst, TransferKind::Move, false, || copy_recursive(src, dst))
+}
+
+pub(crate) enum Placement {
+    Complete,
+    CopiedAcrossVolumes,
+}
+
+/// Only an unsuccessful placement can roll back an overwrite. Once source cleanup starts,
+/// the new destination can be the only remaining copy of some files.
+pub(crate) fn transfer_target<E: From<String> + std::fmt::Display>(
+    src: &Path,
+    dst: &Path,
+    kind: TransferKind,
+    overwrite: bool,
+    copy: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    let backup = if overwrite {
+        let parent = dst.parent().ok_or_else(|| "Missing destination parent".to_owned())?;
+        let path = unique_temp_backup(parent);
+        fs::rename(dst, &path)
+            .map_err(|e| format!("Could not prepare overwrite for “{}”: {e}", dst.display()))?;
+        Some(path)
     } else {
-        fs::remove_file(src)
+        None
     };
-    removed.map_err(|e| {
-        format!(
-            "Copied to “{}”, but could not finish removing “{}”: {e}",
-            dst.display(),
-            src.display()
-        )
-    })
+
+    let placement = match kind {
+        TransferKind::Copy => copy().map(|_| Placement::Complete),
+        TransferKind::Move => match fs::rename(src, dst) {
+            Ok(()) => Ok(Placement::Complete),
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                copy().map(|_| Placement::CopiedAcrossVolumes)
+            }
+            Err(e) => Err(E::from(format!("Could not move “{}”: {e}", src.display()))),
+        },
+    };
+    finish_transfer(src, dst, backup.as_deref(), placement)
+}
+
+pub(crate) fn finish_transfer<E: From<String> + std::fmt::Display>(
+    src: &Path,
+    dst: &Path,
+    backup: Option<&Path>,
+    placement: Result<Placement, E>,
+) -> Result<(), E> {
+    let remove_source = match placement {
+        Ok(Placement::Complete) => false,
+        Ok(Placement::CopiedAcrossVolumes) => true,
+        Err(err) => {
+            // Copy routines clean up their own incomplete output. Never remove a
+            // destination that may have been created by another operation.
+            if let Some(old) = backup {
+                let restore = match dst.try_exists() {
+                    Ok(false) => fs::rename(old, dst),
+                    Ok(true) => Err(std::io::ErrorKind::AlreadyExists.into()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = restore {
+                    return Err(format!(
+                        "{err}. Could not restore “{}” from backup “{}”: {e}",
+                        dst.display(), old.display()
+                    ).into());
+                }
+            }
+            return Err(err);
+        }
+    };
+    if remove_source && let Err(e) = remove_path_impl(src) {
+        let retained = backup.map(|old| format!(" Previous destination kept at “{}”.", old.display()))
+            .unwrap_or_default();
+        return Err(format!(
+            "Copy kept at “{}”. Source cleanup incomplete: {e}.{retained}", dst.display()
+        ).into());
+    }
+    if let Some(old) = backup {
+        remove_path_impl(old)
+            .map_err(|e| format!("Transfer to “{}” complete. Backup cleanup failed: {e}", dst.display()))?;
+    }
+    Ok(())
 }
 
 pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {

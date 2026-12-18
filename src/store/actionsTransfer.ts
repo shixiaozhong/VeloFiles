@@ -247,6 +247,8 @@ export async function transferEntries(
   }
 
   if (error) {
+    // A failed source cleanup can still leave a committed destination.
+    if (completed.length === 0) bumpRefreshTickAllWindows();
     showNotice(
       kind === "copy"
         ? t("actions.copiedPartialError", {
