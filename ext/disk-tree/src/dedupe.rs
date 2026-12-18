@@ -708,6 +708,7 @@ fn run_dedupe_worker(
         let count = io_workers.min(candidates.len()).max(1);
         for _ in 0..count {
             scope.spawn(|| {
+                crate::scanner::lower_scan_priority();
                 let mut local = Vec::new();
                 loop {
                     if job.cancel.load(Ordering::Relaxed) {
@@ -808,6 +809,7 @@ fn run_dedupe_worker(
         let count = io_workers.min(physical_units.len()).max(1);
         for _ in 0..count {
             scope.spawn(|| {
+                crate::scanner::lower_scan_priority();
                 let mut local = Vec::new();
                 loop {
                     if job.cancel.load(Ordering::Relaxed) {
@@ -893,6 +895,7 @@ fn run_dedupe_worker(
             let count = io_workers.min(need_full_indices.len()).max(1);
             for _ in 0..count {
                 scope.spawn(|| {
+                    crate::scanner::lower_scan_priority();
                     let mut local = Vec::new();
                     loop {
                         if job.cancel.load(Ordering::Relaxed) {
@@ -1094,6 +1097,7 @@ pub fn start_dedupe_scan(
     }
 
     thread::spawn(move || {
+        crate::scanner::lower_scan_priority();
         run_dedupe_worker(job, node_path, min_bytes, workers, cloud_roots);
     });
 

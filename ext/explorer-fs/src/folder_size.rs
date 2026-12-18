@@ -279,6 +279,18 @@ fn emit_completed_folder(job: &FolderSizeJob, entry: FolderSizeEntry) {
 }
 
 fn worker_loop(job: Arc<FolderSizeJob>, accums: Arc<Vec<FolderAccum>>) {
+    // This worker owns its thread until exit. Never change a UI or shared pool thread.
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+        };
+        if let Err(err) =
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }
+        {
+            eprintln!("Failed to lower background scan priority: {err}");
+        }
+    }
     loop {
         let next_item = {
             let Ok(mut guard) = job.queue.state.lock() else {

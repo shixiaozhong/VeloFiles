@@ -15,6 +15,21 @@ const MAX_RETAINED_SCANS: usize = 6;
 const DEFAULT_IDLE_TTL_MS: u64 = 30 * 60 * 1000;
 const MONOTONIC_EPOCH_OFFSET_MS: u64 = 1_000_000_000;
 
+pub(crate) fn lower_scan_priority() {
+    // This worker owns its thread until exit. Never change a UI or shared pool thread.
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+        };
+        if let Err(err) =
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }
+        {
+            eprintln!("Failed to lower background scan priority: {err}");
+        }
+    }
+}
+
 fn monotonic_ms() -> u64 {
     static BOOT: OnceLock<Instant> = OnceLock::new();
     MONOTONIC_EPOCH_OFFSET_MS + BOOT.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -368,6 +383,7 @@ fn run_scan_worker(
         let j = Arc::clone(&job);
         let a_lock = Arc::clone(&arena_lock);
         handles.push(thread::spawn(move || {
+            lower_scan_priority();
             loop {
                 let (dir_id, dir_path) = {
                     let (lock, cv) = &*q_pair;
@@ -600,6 +616,7 @@ pub fn start_scan(
     }
 
     thread::spawn(move || {
+        lower_scan_priority();
         run_scan_worker(job, root_buf, include_hidden, apparent_size, workers);
     });
 
