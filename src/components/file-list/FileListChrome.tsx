@@ -42,7 +42,16 @@ import {
   type GridIconSize,
   type PaneId,
 } from "../../store";
-import { ContextMenu, Icon, IconButton, Input, MenuItem, MOTION_CLASSES, Text } from "../../ui";
+import {
+  ContextMenu,
+  Icon,
+  IconButton,
+  Input,
+  MenuItem,
+  MOTION_CLASSES,
+  Text,
+  TooltipBubble,
+} from "../../ui";
 
 function ColumnResizeHandle(props: {
   col: DetailsColumnKey;
@@ -457,7 +466,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
               </If>
               <BaseButton
                 accessibilityLabel={t("fileList.editPanePath", { pane: pane() })}
-                tooltip={t("fileList.clickToEditPath")}
+                tooltip={<TooltipBubble label={t("fileList.clickToEditPath")} />}
                 onPress={startEdit}
                 class="flex-1 shrink-0 h-full min-w-6"
               />

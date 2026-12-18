@@ -111,12 +111,16 @@ export function setupAppRuntime(options: {
   effect(() => {
     const cur = lifecycle();
     if (prevLifecycle !== "active" && cur === "active") {
-      void refreshSystemClipboard();
-      if (prevLifecycle === "background") {
-        bumpRefreshTickAllWindows();
-      } else {
-        void refreshGlobalDrives(2000);
-      }
+      const fromBackground = prevLifecycle === "background";
+      queueMicrotask(() => {
+        if (disposed) return;
+        void refreshSystemClipboard();
+        if (fromBackground) {
+          bumpRefreshTickAllWindows();
+        } else {
+          void refreshGlobalDrives(2000);
+        }
+      });
     }
     prevLifecycle = cur;
   });

@@ -282,11 +282,14 @@ export function DiskTreeDuplicatesPanel(props: {
 
   cleanup(() => {
     dedupeDisposed = true;
-    pending?.dispose();
+    const toDispose = pending;
     pending = null;
     stopPolling();
     activeJobId = null;
-    props.onBusyChange?.(false);
+    queueMicrotask(() => {
+      toDispose?.dispose();
+      props.onBusyChange?.(false);
+    });
   });
 
   const effectiveMaster = (group: DuplicateGroup): DedupeFileItem => {

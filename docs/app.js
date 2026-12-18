@@ -48,7 +48,7 @@ const I18N = {
       "Zero registry clutter. Optional index service is never installed automatically.",
     "install.changelog": "Changelog",
     "install.sourceNote":
-      "Requires Windows 10/11 (x64), Rust MSVC toolchain, and NSH CLI 0.10.0+.",
+      "Requires Windows 10/11 (x64), Rust MSVC toolchain, and NSH CLI 0.10.1+.",
     "install.devGuide": "Build guide",
     "shots.workspace": "Workspace & Dual Pane",
     "shots.preview": "Quick Look & 3D",
@@ -183,7 +183,7 @@ const I18N = {
     "install.downloadZip": "下载便携版 ZIP",
     "install.portableNote": "不写入多余注册表；可选全盘索引服务默认不会自动安装。",
     "install.changelog": "更新日志",
-    "install.sourceNote": "需要 Windows 10/11 (x64)、Rust MSVC 工具链以及 NSH CLI 0.10.0+。",
+    "install.sourceNote": "需要 Windows 10/11 (x64)、Rust MSVC 工具链以及 NSH CLI 0.10.1+。",
     "install.devGuide": "开发与构建文档",
     "shots.workspace": "工作区与双栏",
     "shots.preview": "3D & 空格预览",

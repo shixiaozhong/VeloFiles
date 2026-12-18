@@ -568,7 +568,11 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
     finish();
   };
 
-  cleanup(cancel);
+  cleanup(() => {
+    sessionGen++;
+    active = false;
+    stopAutoScroll();
+  });
 
   return {
     visualRect,

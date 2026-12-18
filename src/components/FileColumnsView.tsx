@@ -82,6 +82,8 @@ function AncestorColumn(props: {
 
   const ownerWin = currentWindowId();
   const colGitChannel = () => `git-col:${ownerWin}:${props.pane}:${props.dirPath}`;
+  let colDisposed = false;
+  let colGitSeq = 0;
   effect(() => {
     const enabled = gitStatusEnabled();
     void gitShowIgnoredBadge();
@@ -91,14 +93,24 @@ function AncestorColumn(props: {
     void gitMaxChildRepos();
     void gitMaxConcurrency();
     void gitRefreshSeq();
+    const dirPath = props.dirPath;
     const list = sorted();
-    if (enabled && !isNonDirectoryPath(props.dirPath) && list.length > 0) {
-      requestGitStatusForDir(props.dirPath, list, { channel: colGitChannel(), force: false });
-    } else {
-      cancelGitStatusChannel(colGitChannel());
-    }
+    const channel = colGitChannel();
+    const seq = ++colGitSeq;
+    queueMicrotask(() => {
+      if (colDisposed || seq !== colGitSeq) return;
+      if (enabled && !isNonDirectoryPath(dirPath) && list.length > 0) {
+        requestGitStatusForDir(dirPath, list, { channel, force: false });
+      } else {
+        cancelGitStatusChannel(channel);
+      }
+    });
   });
-  cleanup(() => cancelGitStatusChannel(colGitChannel()));
+  cleanup(() => {
+    colDisposed = true;
+    const channel = colGitChannel();
+    queueMicrotask(() => cancelGitStatusChannel(channel));
+  });
 
   const isHighlighted = (entryPath: string) =>
     normalize(entryPath) === normalize(props.activeChildPath);

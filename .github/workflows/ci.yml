@@ -44,14 +44,14 @@ jobs:
           path: |
             target/debug
             target/describe
-          key: ${{ runner.os }}-nsh-target-0.10.0-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml') }}
+          key: ${{ runner.os }}-nsh-target-0.10.1-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-nsh-target-0.10.0-
+            ${{ runner.os }}-nsh-target-0.10.1-
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.10.0
+          version: 0.10.1
 
       - name: Verify NSH CLI & Type-check
         run: |

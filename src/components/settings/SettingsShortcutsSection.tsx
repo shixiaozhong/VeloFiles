@@ -59,7 +59,9 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
   const feedback = signal<ShortcutFeedback | null>(null);
 
   cleanup(() => {
-    setShortcutRecording(null);
+    if (shortcutRecording() !== null) {
+      queueMicrotask(() => setShortcutRecording(null));
+    }
   });
 
   const stopRecording = () => {

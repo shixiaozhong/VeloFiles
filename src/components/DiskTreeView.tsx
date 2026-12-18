@@ -561,7 +561,11 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
 
   cleanup(() => {
     diskTreeDisposed = true;
-    discardPending();
+    const toDispose = pending;
+    pending = null;
+    if (toDispose) {
+      queueMicrotask(() => toDispose.dispose());
+    }
     stopPolling();
     // Keep the Rust subtree watcher bound to `scanId` alive across tab switches so edits made
     // while in another tab are surfaced immediately when returning; `releaseScan` stops it on close.

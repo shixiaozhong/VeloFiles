@@ -520,6 +520,9 @@ export function FileListView(props: {
 
   // Stop stale folder-size / git-status scans only when switching tabs, panes, or directories
   // (never on selection/sort/menu updates within the same folder).
+  let paneScanDisposed = false;
+  let folderSizeEffectSeq = 0;
+  let gitEffectSeq = 0;
   let lastScanChannel = folderSizeChannel();
   let lastScanPath = state().path;
   effect(() => {
@@ -529,12 +532,14 @@ export function FileListView(props: {
     const prevChannel = lastScanChannel;
     lastScanChannel = nextChannel;
     lastScanPath = nextPath;
-    cancelFolderSizeChannel(prevChannel);
-    cancelGitStatusChannel(prevChannel);
-    if (nextChannel !== prevChannel) {
-      cancelFolderSizeChannel(nextChannel);
-      cancelGitStatusChannel(nextChannel);
-    }
+    queueMicrotask(() => {
+      cancelFolderSizeChannel(prevChannel);
+      cancelGitStatusChannel(prevChannel);
+      if (nextChannel !== prevChannel) {
+        cancelFolderSizeChannel(nextChannel);
+        cancelGitStatusChannel(nextChannel);
+      }
+    });
   });
 
   // Optionally auto-calculate uncached folder sizes in the active folder.
@@ -542,8 +547,13 @@ export function FileListView(props: {
     const enabled = autoCalculateFolderSizes();
     const path = state().path;
     const list = entries();
+    const channel = folderSizeChannel();
+    const seq = ++folderSizeEffectSeq;
     if (enabled && !isVirtualView(path)) {
-      calculateFolderSizes(list, { automatic: true, channel: folderSizeChannel() });
+      queueMicrotask(() => {
+        if (paneScanDisposed || seq !== folderSizeEffectSeq) return;
+        calculateFolderSizes(list, { automatic: true, channel });
+      });
     }
   });
 
@@ -559,16 +569,26 @@ export function FileListView(props: {
     void gitRefreshSeq();
     const path = state().path;
     const list = entries();
-    if (enabled && !isNonDirectoryPath(path)) {
-      requestGitStatusForDir(path, list, { channel: gitStatusChannel(), force: false });
-    } else {
-      cancelGitStatusChannel(gitStatusChannel());
-    }
+    const channel = gitStatusChannel();
+    const seq = ++gitEffectSeq;
+    queueMicrotask(() => {
+      if (paneScanDisposed || seq !== gitEffectSeq) return;
+      if (enabled && !isNonDirectoryPath(path)) {
+        requestGitStatusForDir(path, list, { channel, force: false });
+      } else {
+        cancelGitStatusChannel(channel);
+      }
+    });
   });
 
   cleanup(() => {
-    cancelFolderSizeChannel(folderSizeChannel());
-    cancelGitStatusChannel(gitStatusChannel());
+    paneScanDisposed = true;
+    const fsChan = folderSizeChannel();
+    const gitChan = gitStatusChannel();
+    queueMicrotask(() => {
+      cancelFolderSizeChannel(fsChan);
+      cancelGitStatusChannel(gitChan);
+    });
   });
 
   // Move keyboard focus into the active file pane after navigation (e.g. from Home or AddressBar)

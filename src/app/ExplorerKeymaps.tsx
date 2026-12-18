@@ -2,6 +2,7 @@
 import type { InputRef, KeyBindingOptions } from "nsh";
 import { cleanup, effect, keymap } from "nsh";
 import { is3mfPath } from "../archivePath";
+import { cancelPendingRename } from "../components/file-list/fileListInteractions";
 import {
   activeDialog,
   activeFileDrag,
@@ -252,7 +253,16 @@ export function bindExplorerWindowKeymaps(options: {
     ) => {
       if (!stroke) return;
       try {
-        unbinds.push(keymap.bind(stroke, handler, opts));
+        unbinds.push(
+          keymap.bind(
+            stroke,
+            () => {
+              cancelPendingRename();
+              handler();
+            },
+            opts,
+          ),
+        );
       } catch {
         // Ignore platform-reserved or malformed bindings so other shortcuts remain active.
       }

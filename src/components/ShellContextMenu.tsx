@@ -362,7 +362,11 @@ export function ShellContextMenuHost(props: {
     if (sessionId > 0 || prewarmTimer !== null || releaseTimer !== null || isOpen()) {
       pendingInvokeKey = null;
       querySeq++;
-      if (isOpen()) activeShellMenuHostId.set(0);
+      if (isOpen()) {
+        queueMicrotask(() => {
+          if (activeShellMenuHostId() === hostId) activeShellMenuHostId.set(0);
+        });
+      }
       releaseNow();
     }
   });

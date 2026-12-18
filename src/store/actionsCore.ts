@@ -236,10 +236,29 @@ let confirmingQuit = false;
 
 function publishClipboard(next: ClipboardState | null, expected = 0) {
   const paths = next?.paths ?? [];
-  publishedSequence = OsShell.writeFileClipboard(paths, next?.mode === "cut", expected);
-  if (publishedSequence) _systemClipboardFiles.set(paths);
-  systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
+  const result = OsShell.writeFileClipboard(paths, next?.mode === "cut", expected) as
+    | number
+    | Promise<number>;
+  if (typeof result === "number") {
+    publishedSequence = result;
+    if (publishedSequence) _systemClipboardFiles.set(paths);
+    systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
+    _clipboard.set(next);
+    return;
+  }
+  publishedSequence = 0;
   _clipboard.set(next);
+  systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
+  if (result && typeof (result as Promise<number>).then === "function") {
+    void Promise.resolve(result).then((resolved) => {
+      if (_clipboard() !== next) return;
+      publishedSequence = typeof resolved === "number" ? resolved : 0;
+      if (publishedSequence) {
+        _systemClipboardFiles.set(paths);
+        systemClipboardSignatureAtInternalCopy = pathListSignature(_systemClipboardFiles());
+      }
+    });
+  }
 }
 
 // Never replay an old cut after the clipboard changed, even if the new
