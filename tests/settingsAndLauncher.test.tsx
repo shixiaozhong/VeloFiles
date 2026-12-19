@@ -57,10 +57,12 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
     const raw = app.storage()["explorer.prefs.v1"];
     return typeof raw === "string" && JSON.parse(raw).accentColor === "system";
   });
-  // Custom accent color picker inline panel & quick swatch selection
+  // Custom accent color picker inline panel & hex input
   await app.press("id:accent-option-custom");
   await app.waitFor("id:accent-custom-popover");
-  await app.press("label:#0D9488");
+  await app.clear("id:accent-custom-hex-field");
+  await app.type("id:accent-custom-hex-field", "#0d9488");
+  await app.submit("id:accent-custom-hex-field");
   await app.waitUntil(() => {
     const raw = app.storage()["explorer.prefs.v1"];
     if (typeof raw !== "string") return false;

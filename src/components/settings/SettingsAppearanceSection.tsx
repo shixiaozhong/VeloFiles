@@ -118,11 +118,6 @@ const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: () => string; a11
   { id: "none", label: () => t("settings.backdrop.solid"), a11y: () => t("settings.backdrop.solidA11y") },
 ];
 
-const CUSTOM_QUICK_SWATCH_ROWS: readonly (readonly string[])[] = [
-  ["#0284c7", "#4f46e5", "#7c3aed", "#db2777"],
-  ["#dc2626", "#d97706", "#059669", "#0d9488"],
-];
-
 function colorStyleLabel(style: ColorStyle): string {
   switch (style) {
     case "vibrant":
@@ -398,11 +393,11 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                 >
                   <View class="flex-row items-stretch gap-4">
                     {/* Left: 2D Saturation/Brightness canvas + aligned Hue slider */}
-                    <View class="flex-1 gap-2.5">
+                    <View class="flex-1 gap-2">
                       <View class="px-2 pt-2 pb-1">
                         <ColorArea
                           accessibilityLabel={t("settings.accent.customAreaA11y")}
-                          class="h-36 w-full"
+                          class="h-28 w-full"
                           panelClass="rounded-lg"
                           thumbClass="size-4 rounded-full border-2 border-white shadow-md focus-visible:outline-2 focus-visible:outline-ring"
                           fillThumb
@@ -419,104 +414,57 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                       />
                     </View>
 
-                    {/* Right: Live preview + Hex + RGB channels + balanced 4x2 quick swatches */}
-                    <View class="w-48 shrink-0 justify-between gap-2.5 pt-2">
-                      <View class="gap-2">
-                        <View class="flex-row items-center gap-2">
-                          <View
-                            class="size-8 shrink-0 rounded-md border border-border"
-                            style={{ backgroundColor: customAccentColor() }}
-                          />
-                          <ColorField
-                            testID="accent-custom-hex-field"
-                            format="hex"
-                            accessibilityLabel={t("settings.accent.customHexA11y")}
-                            placeholder="#0067C0"
-                            class="h-8 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground tabular-nums focus:border-primary"
-                          />
-                        </View>
+                    {/* Right: Live preview + Hex + RGB channels */}
+                    <View class="w-48 shrink-0 justify-center gap-2.5 py-1">
+                      <View
+                        class="h-8 w-full rounded-lg border border-border/70"
+                        style={{ backgroundColor: customAccentColor() }}
+                      />
 
-                        <View class="flex-row items-center gap-1.5">
-                          <View class="flex-1 gap-0.5">
-                            <Text class="text-center text-[10px] font-medium text-muted-foreground">
-                              R
-                            </Text>
-                            <ColorField
-                              colorSpace="rgb"
-                              channel="red"
-                              accessibilityLabel="R"
-                              class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
-                            />
-                          </View>
-                          <View class="flex-1 gap-0.5">
-                            <Text class="text-center text-[10px] font-medium text-muted-foreground">
-                              G
-                            </Text>
-                            <ColorField
-                              colorSpace="rgb"
-                              channel="green"
-                              accessibilityLabel="G"
-                              class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
-                            />
-                          </View>
-                          <View class="flex-1 gap-0.5">
-                            <Text class="text-center text-[10px] font-medium text-muted-foreground">
-                              B
-                            </Text>
-                            <ColorField
-                              colorSpace="rgb"
-                              channel="blue"
-                              accessibilityLabel="B"
-                              class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
-                            />
-                          </View>
-                        </View>
+                      <View class="gap-0.5">
+                        <Text class="text-[10px] font-medium text-muted-foreground">HEX</Text>
+                        <ColorField
+                          testID="accent-custom-hex-field"
+                          format="hex"
+                          accessibilityLabel={t("settings.accent.customHexA11y")}
+                          placeholder="#0067C0"
+                          class="h-7 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground tabular-nums focus:border-primary"
+                        />
                       </View>
 
-                      <View class="gap-1.5">
-                        <Text class="text-[11px] font-medium text-muted-foreground">
-                          {t("settings.accent.customSwatchesLabel")}
-                        </Text>
-                        <View class="gap-2">
-                          <Each of={CUSTOM_QUICK_SWATCH_ROWS} key={(_, idx) => `row-${idx}`}>
-                            {(row) => (
-                              <View class="flex-row items-center justify-between">
-                                <Each of={row()} key={(hex) => hex}>
-                                  {(hex) => {
-                                    const active = () =>
-                                      accentColor() === "custom" &&
-                                      customAccentColor() === hex();
-                                    return (
-                                      <BaseButton
-                                        accessibilityLabel={hex().toUpperCase()}
-                                        selected={active()}
-                                        onPress={() =>
-                                          setCustomAccentColor(hex(), {
-                                            select: true,
-                                            persist: true,
-                                          })
-                                        }
-                                        class={`size-7 shrink-0 items-center justify-center rounded-full p-0.5 focus-visible:outline-2 focus-visible:outline-ring ${
-                                          active()
-                                            ? "border-2 border-primary"
-                                            : "border border-transparent hover:border-border"
-                                        }`}
-                                      >
-                                        <View
-                                          class="size-full items-center justify-center rounded-full"
-                                          style={{ backgroundColor: hex() }}
-                                        >
-                                          <If when={active()}>
-                                            <Icon name="check" size={11} tone="inverse" />
-                                          </If>
-                                        </View>
-                                      </BaseButton>
-                                    );
-                                  }}
-                                </Each>
-                              </View>
-                            )}
-                          </Each>
+                      <View class="flex-row items-center gap-1.5">
+                        <View class="flex-1 gap-0.5">
+                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                            R
+                          </Text>
+                          <ColorField
+                            colorSpace="rgb"
+                            channel="red"
+                            accessibilityLabel="R"
+                            class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
+                          />
+                        </View>
+                        <View class="flex-1 gap-0.5">
+                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                            G
+                          </Text>
+                          <ColorField
+                            colorSpace="rgb"
+                            channel="green"
+                            accessibilityLabel="G"
+                            class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
+                          />
+                        </View>
+                        <View class="flex-1 gap-0.5">
+                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                            B
+                          </Text>
+                          <ColorField
+                            colorSpace="rgb"
+                            channel="blue"
+                            accessibilityLabel="B"
+                            class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
+                          />
                         </View>
                       </View>
                     </View>
