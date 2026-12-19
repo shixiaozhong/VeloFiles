@@ -3,13 +3,13 @@
   "id": "official.image-tools",
   "name": "Batch Image Converter & Optimizer",
   "nameZh": "图片批量转换与压缩",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "VeloFiles Official",
-  "description": "Native Rust batch image converter for PNG, JPG, WebP, and ICO with optional resizing, JPEG quality tuning, and EXIF metadata stripping.",
-  "descriptionZh": "原生 Rust 图片批量处理工具：支持 PNG / JPG / WebP / ICO 一键互转、按最大边缩放、压缩画质控制及清除 EXIF 隐私元数据。",
+  "description": "Native Rust batch image converter for PNG, JPG, WebP, ICO, AVIF, and HEIC with magic-byte detection, Windows WIC fallback, resizing, JPEG quality tuning, and EXIF stripping.",
+  "descriptionZh": "原生 Rust 图片批量处理工具：支持 PNG / JPG / WebP / ICO / AVIF / HEIC 互转（支持按文件头自动识别与系统 WIC 兜底解码）、等比缩放、画质控制及清除 EXIF 隐私元数据。",
   "icon": "file-image",
   "category": "media",
-  "tags": ["image", "webp", "png", "jpg", "jpeg", "ico", "convert", "compress", "resize", "exif"],
+  "tags": ["image", "webp", "png", "jpg", "jpeg", "ico", "avif", "heic", "convert", "compress", "resize", "exif"],
   "official": true,
   "minAppVersion": "0.5.0",
   "runtime": "sidecar",
@@ -24,7 +24,7 @@
         "icon": "file-image",
         "contexts": ["file"],
         "selection": "any",
-        "extensions": ["png", "jpg", "jpeg", "bmp", "gif", "ico", "jfif", "webp"]
+        "extensions": ["png", "jpg", "jpeg", "bmp", "gif", "ico", "jfif", "webp", "avif", "heic", "heif", "tif", "tiff"]
       },
       {
         "id": "convert-png",
@@ -33,7 +33,7 @@
         "icon": "file-image",
         "contexts": ["file"],
         "selection": "any",
-        "extensions": ["webp", "jpg", "jpeg", "bmp", "gif", "ico", "jfif", "png"]
+        "extensions": ["webp", "jpg", "jpeg", "bmp", "gif", "ico", "jfif", "png", "avif", "heic", "heif", "tif", "tiff"]
       },
       {
         "id": "convert-jpg",
@@ -42,7 +42,7 @@
         "icon": "file-image",
         "contexts": ["file"],
         "selection": "any",
-        "extensions": ["png", "webp", "bmp", "gif", "ico", "jfif", "jpg", "jpeg"]
+        "extensions": ["png", "webp", "bmp", "gif", "ico", "jfif", "jpg", "jpeg", "avif", "heic", "heif", "tif", "tiff"]
       },
       {
         "id": "convert-ico",
@@ -51,7 +51,7 @@
         "icon": "file-image",
         "contexts": ["file"],
         "selection": "any",
-        "extensions": ["png", "jpg", "jpeg", "webp", "bmp", "gif", "jfif"]
+        "extensions": ["png", "jpg", "jpeg", "webp", "bmp", "gif", "jfif", "avif", "heic", "heif", "tif", "tiff"]
       },
       {
         "id": "optimize-strip",

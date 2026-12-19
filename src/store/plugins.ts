@@ -311,15 +311,15 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       id: "official.image-tools",
       name: "Batch Image Converter & Optimizer",
       nameZh: "图片批量转换与压缩",
-      version: "1.0.0",
+      version: "1.1.0",
       author: "VeloFiles Official",
       description:
-        "Native Rust batch image converter for PNG, JPG, WebP, and ICO with optional resizing, JPEG quality tuning, and EXIF metadata stripping.",
+        "Native Rust batch image converter for PNG, JPG, WebP, ICO, AVIF, and HEIC with magic-byte detection, Windows WIC fallback, resizing, JPEG quality tuning, and EXIF stripping.",
       descriptionZh:
-        "原生 Rust 图片批量处理工具：支持 PNG / JPG / WebP / ICO 一键互转、按最大边缩放、压缩画质控制及清除 EXIF 隐私元数据。",
+        "原生 Rust 图片批量处理工具：支持 PNG / JPG / WebP / ICO / AVIF / HEIC 互转（支持按文件头自动识别与系统 WIC 兜底解码）、等比缩放、画质控制及清除 EXIF 隐私元数据。",
       icon: "file-image",
       category: "media",
-      tags: ["image", "webp", "png", "jpg", "jpeg", "ico", "convert", "compress", "resize", "exif", "图片", "转换", "压缩"],
+      tags: ["image", "webp", "png", "jpg", "jpeg", "ico", "avif", "heic", "convert", "compress", "resize", "exif", "图片", "转换", "压缩"],
       official: true,
       minAppVersion: "0.5.0",
       runtime: "sidecar",
@@ -331,7 +331,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
         "windows-x64": {
           assetName: "official.image-tools-windows-x64.vfplugin",
           url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.image-tools-windows-x64.vfplugin`,
-          size: 531244,
+          size: 537930,
         },
         "windows-arm64": {
           assetName: "official.image-tools-windows-arm64.vfplugin",

@@ -923,7 +923,7 @@ test("Quick Look image preview auto-enables pixelated rendering for .ico and tog
     await enterFolder(app, root);
     await app.waitFor("label:sprite.ico");
 
-    // 1. .ico defaults to Pixelated mode (selected=true) and toggles off cleanly
+    // 1. .ico defaults to Pixelated mode (selected=true) and toggles cleanly
     await app.press("label:sprite.ico");
     await app.keyboard.press("space");
     await app.waitFor("id:quick-look-modal");
@@ -932,12 +932,12 @@ test("Quick Look image preview auto-enables pixelated rendering for .ico and tog
 
     await app.press("id:quick-look-pixelated-btn");
     expect(app.accessibility("id:quick-look-pixelated-btn")?.selected).toBe(false);
-
-    // 2. Switching to large .png resets override and defaults to smooth (selected=false)
-    await app.press("id:quick-look-next-btn");
-    await app.waitUntil(() => app.accessibility("id:quick-look-pixelated-btn")?.selected === false);
     await app.press("id:quick-look-pixelated-btn");
     expect(app.accessibility("id:quick-look-pixelated-btn")?.selected).toBe(true);
+
+    // 2. Switching to large .png (1024x1024 > 512px) hides Pixelated mode button on demand
+    await app.press("id:quick-look-next-btn");
+    await app.waitFor("id:quick-look-pixelated-btn", { state: "gone" });
 
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });

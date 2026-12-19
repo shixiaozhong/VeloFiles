@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView, ImageFormat, Rgb, RgbImage};
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, Rgb, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -165,16 +165,186 @@ fn save_image(
     }
 }
 
+fn sniff_header_hint(src: &Path) -> Option<&'static str> {
+    let mut file = File::open(src).ok()?;
+    let mut header = [0u8; 32];
+    let n = file.read(&mut header).ok()?;
+    if n == 0 {
+        return Some("empty");
+    }
+    let slice = &header[..n];
+    if slice.len() >= 12 && &slice[4..8] == b"ftyp" {
+        let brand = &slice[8..12];
+        if brand == b"avif" || brand == b"avis" {
+            return Some("AVIF");
+        }
+        if brand == b"heic" || brand == b"heix" || brand == b"hevc" || brand == b"mif1" || brand == b"msf1" {
+            return Some("HEIF/HEIC");
+        }
+    }
+    let trimmed = slice
+        .iter()
+        .position(|&b| !b.is_ascii_whitespace())
+        .map(|i| &slice[i..])
+        .unwrap_or(&[]);
+    if trimmed.starts_with(b"<!DOCTYPE") || trimmed.starts_with(b"<!doctype") || trimmed.starts_with(b"<html") || trimmed.starts_with(b"<HTML") {
+        return Some("HTML");
+    }
+    if slice.iter().all(|&b| b == 0) {
+        return Some("zeroed");
+    }
+    None
+}
+
+#[cfg(windows)]
+fn decode_with_windows_wic(src: &Path) -> Result<DynamicImage, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::GENERIC_READ;
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
+        WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_MULTITHREADED,
+    };
+
+    let wide: Vec<u16> = src
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let init_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let should_uninit = init_hr.is_ok();
+
+        let result = (|| -> Result<DynamicImage, String> {
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| format!("WIC factory init failed: {e}"))?;
+            let decoder = factory
+                .CreateDecoderFromFilename(
+                    PCWSTR(wide.as_ptr()),
+                    None,
+                    GENERIC_READ,
+                    WICDecodeMetadataCacheOnDemand,
+                )
+                .map_err(|e| format!("WIC open failed: {e}"))?;
+            let frame = decoder
+                .GetFrame(0)
+                .map_err(|e| format!("WIC frame read failed: {e}"))?;
+
+            let mut width = 0u32;
+            let mut height = 0u32;
+            frame
+                .GetSize(&mut width, &mut height)
+                .map_err(|e| format!("WIC GetSize failed: {e}"))?;
+            if width == 0 || height == 0 {
+                return Err("WIC decoded empty image dimensions.".to_owned());
+            }
+            if (width as u64).saturating_mul(height as u64) > 200_000_000 {
+                return Err(format!("Image dimensions too large ({width}x{height})."));
+            }
+
+            let converter = factory
+                .CreateFormatConverter()
+                .map_err(|e| format!("WIC format converter creation failed: {e}"))?;
+            converter
+                .Initialize(
+                    &frame,
+                    &GUID_WICPixelFormat32bppRGBA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .map_err(|e| format!("WIC RGBA conversion failed: {e}"))?;
+
+            let stride = width
+                .checked_mul(4)
+                .ok_or_else(|| "Image stride overflow.".to_owned())?;
+            let buf_len = (stride as usize)
+                .checked_mul(height as usize)
+                .ok_or_else(|| "Image buffer overflow.".to_owned())?;
+            let mut pixels = vec![0u8; buf_len];
+            converter
+                .CopyPixels(std::ptr::null(), stride, &mut pixels)
+                .map_err(|e| format!("WIC pixel copy failed: {e}"))?;
+
+            RgbaImage::from_raw(width, height, pixels)
+                .map(DynamicImage::ImageRgba8)
+                .ok_or_else(|| "Failed to construct RGBA image from WIC buffer.".to_owned())
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+fn decode_image(src: &Path, is_zh: bool) -> Result<DynamicImage, String> {
+    let rust_err = match ImageReader::open(src) {
+        Ok(reader) => match reader.with_guessed_format() {
+            Ok(guessed) => match guessed.decode() {
+                Ok(img) => return Ok(img),
+                Err(e) => e.to_string(),
+            },
+            Err(e) => e.to_string(),
+        },
+        Err(e) => e.to_string(),
+    };
+
+    #[cfg(windows)]
+    {
+        if let Ok(img) = decode_with_windows_wic(src) {
+            return Ok(img);
+        }
+    }
+
+    let hint = sniff_header_hint(src);
+    let display = src.display();
+    match hint {
+        Some("AVIF") => Err(if is_zh {
+            format!("无法解码“{display}”：该文件实际为 AVIF 格式，且系统尚未安装 AV1 视频扩展解码器。")
+        } else {
+            format!("Could not decode “{display}”: file is actually AVIF and no AV1 decoder is available.")
+        }),
+        Some("HEIF/HEIC") => Err(if is_zh {
+            format!("无法解码“{display}”：该文件实际为 HEIC/HEIF 格式，且系统尚未安装 HEIF 图像扩展解码器。")
+        } else {
+            format!("Could not decode “{display}”: file is actually HEIC/HEIF and no HEIF decoder is available.")
+        }),
+        Some("HTML") => Err(if is_zh {
+            format!("无法解码“{display}”：该文件内容实际为 HTML 网页而非图片。")
+        } else {
+            format!("Could not decode “{display}”: file contains HTML markup rather than image data.")
+        }),
+        Some("empty") | Some("zeroed") => Err(if is_zh {
+            format!("无法解码“{display}”：文件为空或数据已损坏。")
+        } else {
+            format!("Could not decode “{display}”: file is empty or corrupted.")
+        }),
+        _ => Err(if is_zh {
+            format!("无法解码“{display}”：{rust_err}")
+        } else {
+            format!("Could not decode “{display}”: {rust_err}")
+        }),
+    }
+}
+
 fn process_image(
     src: &Path,
     action_id: &str,
     jpeg_quality: u8,
     max_dim: u32,
     use_subfolder: bool,
+    is_zh: bool,
 ) -> Result<(u64, u64), String> {
     let orig_size = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
-    let img = image::open(src)
-        .map_err(|e| format!("Could not decode “{}”: {e}", src.display()))?;
+    let img = decode_image(src, is_zh)?;
     let resized = resize_if_needed(img, max_dim);
 
     let parent = src
@@ -274,6 +444,7 @@ fn run() -> Result<ActionResponse, String> {
             jpeg_quality,
             max_dim,
             use_subfolder,
+            is_zh,
         ) {
             Ok((in_sz, out_sz)) => {
                 ok_count += 1;
@@ -353,20 +524,33 @@ mod tests {
         }
         DynamicImage::ImageRgba8(img).save(&src).unwrap();
 
-        process_image(&src, "convert-webp", 85, 0, false).unwrap();
+        process_image(&src, "convert-webp", 85, 0, false, false).unwrap();
         assert!(dir.join("sample.webp").exists());
 
-        process_image(&src, "convert-jpg", 85, 0, false).unwrap();
+        process_image(&src, "convert-jpg", 85, 0, false, false).unwrap();
         assert!(dir.join("sample.jpg").exists());
 
-        process_image(&src, "convert-ico", 85, 0, false).unwrap();
+        process_image(&src, "convert-ico", 85, 0, false, false).unwrap();
         assert!(dir.join("sample.ico").exists());
 
-        process_image(&src, "optimize-strip", 85, 16, true).unwrap();
+        process_image(&src, "optimize-strip", 85, 16, true, false).unwrap();
         let cleaned = dir.join("converted").join("sample_clean.png");
         assert!(cleaned.exists());
         let decoded = image::open(&cleaned).unwrap();
         assert_eq!(decoded.dimensions(), (16, 16));
+
+        // Verify mismatched extension (PNG bytes saved with .jpg extension) decodes via magic bytes.
+        let fake_jpg = dir.join("mismatched.jpg");
+        fs::copy(&src, &fake_jpg).unwrap();
+        process_image(&fake_jpg, "convert-webp", 85, 0, false, false).unwrap();
+        assert!(dir.join("mismatched.webp").exists());
+
+        // Verify WIC fallback decodes a standard image directly on Windows.
+        #[cfg(windows)]
+        {
+            let wic_img = decode_with_windows_wic(&fake_jpg).unwrap();
+            assert_eq!(wic_img.dimensions(), (32, 32));
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

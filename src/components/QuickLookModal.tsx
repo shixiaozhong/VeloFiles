@@ -107,8 +107,17 @@ export function QuickLookModal() {
     return null;
   });
 
-  const isPixelatedImage = computed(() => {
+  const showPixelatedButton = computed(() => {
     if (committed()?.data.mode !== "image") return false;
+    const current = committed()?.entry;
+    if (!current) return false;
+    if (current.extension.toLowerCase() === "ico") return true;
+    const dims = imageDims()[current.path];
+    return Boolean(dims && Math.max(dims.width, dims.height) <= 512);
+  });
+
+  const isPixelatedImage = computed(() => {
+    if (!showPixelatedButton()) return false;
     const override = pixelatedOverride();
     if (override !== null) return override;
     const current = committed()?.entry;
@@ -321,7 +330,7 @@ export function QuickLookModal() {
 
               <View class="shrink-0 flex-row items-center gap-1">
                 {/* File-type-specific actions stay to the left so prev/next buttons never shift horizontally */}
-                <If when={activeData()?.mode === "image"}>
+                <If when={showPixelatedButton()}>
                   <Button
                     testID="quick-look-pixelated-btn"
                     label={t("quickLook.pixelated")}
