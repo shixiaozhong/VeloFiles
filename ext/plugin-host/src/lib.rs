@@ -16,6 +16,8 @@ use nsh_core::prelude::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+mod trust;
+pub use trust::payload as signing_payload;
 mod script;
 mod service;
 pub use script::{ScriptFsMutation, ScriptNotice, ScriptPluginOutcome, ScriptRequest};
@@ -33,6 +35,9 @@ pub struct InstalledPluginRecord {
     pub install_dir: String,
     /// Raw UTF-8 contents of `plugin.json`.
     pub manifest_json: String,
+    pub publisher: String,
+    pub verified_official: bool,
+    pub approval: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +48,9 @@ struct MinimalManifest {
     pub version: String,
     pub runtime: String,
     pub entry: String,
+    #[serde(default)]
+    permissions: Vec<String>,
+    sandbox: Option<String>,
 }
 
 fn dir_override() -> &'static Mutex<Option<PathBuf>> {
@@ -98,7 +106,7 @@ pub(crate) fn validate_plugin_id(id: &str) -> Result<(), String> {
     if trimmed.is_empty() || trimmed.len() > 80 {
         return Err("Plugin ID must be 1–80 characters.".to_owned());
     }
-    if trimmed != id || trimmed.contains("..") {
+    if trimmed != id || trimmed.contains("..") || trimmed.ends_with('.') {
         return Err(format!("Invalid plugin ID “{id}”."));
     }
     let mut chars = trimmed.chars();
@@ -166,6 +174,17 @@ fn validate_plugin_dir(dir: &Path) -> Result<(MinimalManifest, String), String> 
             "Unsupported plugin runtime “{}” (expected \"script\" or \"sidecar\").",
             parsed.runtime
         ));
+    }
+    if parsed.permissions.len() > 24 || parsed.permissions.iter().any(|p| !matches!(p.as_str(),
+        "fs:read" | "fs:write" | "fs:delete" | "fs:read-selected" | "shell:exec" | "clipboard:read" | "clipboard:write")) {
+        return Err("Unsupported plugin permission".into());
+    }
+    if let Some(policy) = &parsed.sandbox {
+        if policy != "selected-files-v1" || parsed.runtime != "sidecar"
+            || !parsed.permissions.iter().any(|p| p == "fs:read-selected")
+            || parsed.permissions.iter().any(|p| !matches!(p.as_str(), "fs:read-selected" | "clipboard:read" | "clipboard:write")) {
+            return Err("Invalid read-only sandbox policy".into());
+        }
     }
     let rel_entry = validate_relative_subpath(&parsed.entry)?;
     let entry_path = dir.join(&rel_entry);
@@ -275,10 +294,23 @@ fn rename_dir_with_retry(src: &Path, dst: &Path) -> std::io::Result<()> {
     Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::PermissionDenied, "rename failed")))
 }
 
-fn commit_staged_plugin(staging_content_dir: &Path, plugins_root: &Path) -> Result<InstalledPluginRecord, String> {
+fn commit_staged_plugin(staging_content_dir: &Path, plugins_root: &Path, approval: Option<&str>) -> Result<InstalledPluginRecord, String> {
     let (minimal, manifest_json) = validate_plugin_dir(staging_content_dir)?;
-    service::stop_service(&minimal.id);
+    let identity = trust::inspect(staging_content_dir, &minimal, false)?;
     let final_dir = plugins_root.join(&minimal.id);
+    let record = InstalledPluginRecord {
+        id: minimal.id.clone(), install_dir: final_dir.to_string_lossy().into_owned(), manifest_json,
+        publisher: identity.publisher, verified_official: identity.official, approval: identity.approval,
+    };
+    if final_dir.join("plugin.sig").exists() && record.publisher.is_empty() {
+        return Err("Unsigned packages cannot replace a signed plugin".into());
+    }
+    let Some(approved) = approval else { return Ok(record); };
+    if approved != record.approval {
+        return Err("Plugin changed after permission review".into());
+    }
+    fs::write(staging_content_dir.join(trust::RECEIPT), &record.approval).map_err(|e| e.to_string())?;
+    service::stop_service(&minimal.id);
     let backup_dir = plugins_root.join(format!("._backup_{}", minimal.id));
     if backup_dir.exists() {
         let _ = fs::remove_dir_all(&backup_dir);
@@ -300,16 +332,13 @@ fn commit_staged_plugin(staging_content_dir: &Path, plugins_root: &Path) -> Resu
     if backup_dir.exists() {
         let _ = fs::remove_dir_all(&backup_dir);
     }
-    Ok(InstalledPluginRecord {
-        id: minimal.id,
-        install_dir: final_dir.to_string_lossy().into_owned(),
-        manifest_json,
-    })
+    Ok(record)
 }
 
 fn install_archive_impl(
     archive_path: &Path,
     expected_sha256: Option<&str>,
+    approval: Option<&str>,
 ) -> Result<InstalledPluginRecord, String> {
     if !archive_path.is_file() {
         return Err(format!(
@@ -387,7 +416,7 @@ fn install_archive_impl(
             }
         };
 
-        commit_staged_plugin(&content_root, &plugins_root)
+        commit_staged_plugin(&content_root, &plugins_root, approval)
     })();
 
     if staging.exists() {
@@ -396,7 +425,7 @@ fn install_archive_impl(
     extract_res
 }
 
-fn install_folder_impl(source_dir: &Path) -> Result<InstalledPluginRecord, String> {
+fn install_folder_impl(source_dir: &Path, approval: Option<&str>) -> Result<InstalledPluginRecord, String> {
     if !source_dir.is_dir() {
         return Err(format!(
             "Plugin folder “{}” does not exist.",
@@ -409,7 +438,7 @@ fn install_folder_impl(source_dir: &Path) -> Result<InstalledPluginRecord, Strin
     let res = (|| -> Result<InstalledPluginRecord, String> {
         let mut count = 0usize;
         copy_dir_recursive(source_dir, &staging, &mut count)?;
-        commit_staged_plugin(&staging, &plugins_root)
+        commit_staged_plugin(&staging, &plugins_root, approval)
     })();
     if staging.exists() {
         let _ = fs::remove_dir_all(&staging);
@@ -435,8 +464,10 @@ fn scan_plugins_impl() -> Vec<InstalledPluginRecord> {
         }
         if let Ok((minimal, manifest_json)) = validate_plugin_dir(&path) {
             if minimal.id == name_str.as_ref() {
+                let Ok(identity) = trust::inspect(&path, &minimal, true) else { continue; };
                 list.push(InstalledPluginRecord {
                     id: minimal.id,
+                    publisher: identity.publisher, verified_official: identity.official, approval: identity.approval,
                     install_dir: path.to_string_lossy().into_owned(),
                     manifest_json,
                 });
@@ -448,19 +479,58 @@ fn scan_plugins_impl() -> Vec<InstalledPluginRecord> {
 }
 
 fn resolve_entry_impl(plugin_id: &str, entry_rel: &str) -> Result<PathBuf, String> {
+    let (entry, manifest) = checked_entry(plugin_id, entry_rel)?;
+    if manifest.sandbox.is_some() {
+        return Err("Selected-file plugins require the sandbox action broker".into());
+    }
+    Ok(entry)
+}
+
+fn checked_entry(plugin_id: &str, entry_rel: &str) -> Result<(PathBuf, MinimalManifest), String> {
     validate_plugin_id(plugin_id)?;
     let rel = validate_relative_subpath(entry_rel)?;
     let plugin_dir = resolve_plugins_root().join(plugin_id);
     if !plugin_dir.is_dir() {
         return Err(format!("Plugin “{plugin_id}” is not installed."));
     }
+    let (manifest, _) = validate_plugin_dir(&plugin_dir)?;
+    if manifest.id != plugin_id || manifest.entry != entry_rel {
+        return Err("Plugin entry differs from its manifest".into());
+    }
+    trust::inspect(&plugin_dir, &manifest, true)?;
     let full = plugin_dir.join(rel);
     if !full.is_file() {
         return Err(format!(
             "Entry “{entry_rel}” was not found in plugin “{plugin_id}”."
         ));
     }
-    Ok(full)
+    Ok((full, manifest))
+}
+
+#[cfg(windows)]
+fn selected_action(id: &str, exe: &Path, request: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut value: serde_json::Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    let entries = value["entries"].as_array().ok_or("Missing file selection")?;
+    if entries.len() > 1024 { return Err("Too many selected files".into()); }
+    let mut files = Vec::new();
+    let mut indices = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        if entry["isDir"].as_bool() == Some(true) { continue; }
+        let path = Path::new(entry["path"].as_str().ok_or("Missing selected path")?);
+        if !path.is_absolute() || !path.is_file() { return Err("Expected a selected file".into()); }
+        let file = fs::File::open(path).map_err(|e| e.to_string())?;
+        if !file.metadata().is_ok_and(|m| m.is_file()) { return Err("Expected a regular file".into()); }
+        files.push(file);
+        indices.push(i);
+    }
+    plugin_process::run_selected(id, exe, files, timeout, |handles| {
+        for (i, handle) in indices.into_iter().zip(handles) {
+            value["entries"][i]["path"] = serde_json::Value::String(format!("handle-{handle}"));
+        }
+        value["paths"] = serde_json::json!([]);
+        value["currentDir"] = serde_json::Value::Null;
+        value.to_string().into_bytes()
+    })
 }
 
 fn run_sidecar_action_impl(
@@ -470,13 +540,19 @@ fn run_sidecar_action_impl(
     timeout_ms: u32,
     reuse: bool,
 ) -> Result<String, String> {
-    let exe_path = resolve_entry_impl(plugin_id, entry_rel)?;
+    let (exe_path, manifest) = checked_entry(plugin_id, entry_rel)?;
+    if manifest.runtime != "sidecar" { return Err("Expected a sidecar plugin".into()); }
     let timeout = Duration::from_millis(timeout_ms.clamp(500, 120_000) as u64);
     let input = request_json.as_bytes().to_vec();
-    let output = if reuse {
+    let output = if manifest.sandbox.is_some() {
+        #[cfg(windows)]
+        { selected_action(plugin_id, &exe_path, request_json, timeout)? }
+        #[cfg(not(windows))]
+        { return Err("Selected-file isolation requires Windows".into()); }
+    } else if reuse {
         plugin_process::run_reused(plugin_id, &exe_path, plugin_process::WorkerKind::Action, input, timeout)?
     } else {
-        plugin_process::run(&exe_path, input, timeout, 4 * 1024 * 1024)?
+        plugin_process::run_named(plugin_id, &exe_path, input, timeout, 4 * 1024 * 1024)?
     };
     String::from_utf8(output).map_err(|e| e.to_string())
 }
@@ -557,37 +633,38 @@ impl PluginHost {
         }
     }
 
-    /// Installs or updates a plugin from a `.vfplugin` / `.zip` archive off the UI thread,
-    /// verifying `expected_sha256` when provided.
+    /// Without approval, inspect a staged archive without installing it. Pass the returned
+    /// approval digest after review to revalidate the contents and commit installation.
     pub async fn install_plugin_archive(
         archive_path: String,
         expected_sha256: Option<String>,
+        approval: Option<String>,
     ) -> Result<InstalledPluginRecord, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                install_archive_impl(Path::new(&archive_path), expected_sha256.as_deref())
+                install_archive_impl(Path::new(&archive_path), expected_sha256.as_deref(), approval.as_deref())
             })
             .await
             .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            install_archive_impl(Path::new(&archive_path), expected_sha256.as_deref())
+            install_archive_impl(Path::new(&archive_path), expected_sha256.as_deref(), approval.as_deref())
         }
     }
 
-    /// Installs or updates a plugin by copying a local plugin folder (containing `plugin.json`).
-    pub async fn install_plugin_folder(source_dir: String) -> Result<InstalledPluginRecord, String> {
+    /// Inspect a staged folder, or install it if the reviewed approval digest still matches.
+    pub async fn install_plugin_folder(source_dir: String, approval: Option<String>) -> Result<InstalledPluginRecord, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || install_folder_impl(Path::new(&source_dir)))
+            blocking(move || install_folder_impl(Path::new(&source_dir), approval.as_deref()))
                 .await
                 .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            install_folder_impl(Path::new(&source_dir))
+            install_folder_impl(Path::new(&source_dir), approval.as_deref())
         }
     }
 
@@ -667,17 +744,26 @@ impl PluginHost {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
-                slot.call(&exe_path, request_json)
+                slot.call_installed(&entry_rel, request_json)
             })
             .await
             .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
-            slot.call(&exe_path, request_json)
+            slot.call_installed(&entry_rel, request_json)
         }
+    }
+
+    /// Snapshot of plugin processes and session-level transport counters.
+    pub async fn runtime_snapshot() -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(|| serde_json::to_string(&plugin_process::monitor::snapshot()).map_err(|e| e.to_string()))
+                .await.map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        Err("Plugin monitoring requires a desktop host".into())
     }
 
     /// Stops all workers and the persistent service for this plugin.
@@ -730,7 +816,10 @@ impl PluginHost {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                let script = resolve_entry_impl(&plugin_id, &entry_rel)?;
+                let (script, manifest) = checked_entry(&plugin_id, &entry_rel)?;
+                if manifest.runtime != "script" || permissions.iter().any(|p| !manifest.permissions.contains(p)) {
+                    return Err("Script requests undeclared access".into());
+                }
                 script::execute(ScriptRequest {
                     plugin_id, plugin_name, script, permissions, mode, action_id, context_json,
                     settings_json, locale, timeout_ms: timeout_ms.clamp(250, 60_000),
@@ -789,7 +878,11 @@ mod tests {
         .unwrap();
         fs::write(src_folder.join("index.js"), "exports.actions = {};").unwrap();
 
-        let rec = install_folder_impl(&src_folder).unwrap();
+        let preview = install_folder_impl(&src_folder, None).unwrap();
+        assert!(!preview.verified_official);
+        assert!(!plugins_dir.join("demo.hello").exists());
+        assert!(install_folder_impl(&src_folder, Some("wrong")).is_err());
+        let rec = install_folder_impl(&src_folder, Some(&preview.approval)).unwrap();
         assert_eq!(rec.id, "demo.hello");
         assert_eq!(scan_plugins_impl().len(), 1);
         let script = fs::read_to_string(resolve_entry_impl("demo.hello", "index.js").unwrap()).unwrap();
@@ -812,12 +905,17 @@ mod tests {
         }
 
         // Wrong SHA-256 must fail cleanly without installing
-        assert!(install_archive_impl(&zip_path, Some("0000000000000000")).is_err());
+        assert!(install_archive_impl(&zip_path, Some("0000000000000000"), None).is_err());
 
         let sha = compute_file_sha256_hex(&zip_path).unwrap();
-        let zip_rec = install_archive_impl(&zip_path, Some(&sha)).unwrap();
+        let preview = install_archive_impl(&zip_path, Some(&sha), None).unwrap();
+        let zip_rec = install_archive_impl(&zip_path, Some(&sha), Some(&preview.approval)).unwrap();
         assert_eq!(zip_rec.id, "demo.zipped");
         assert_eq!(scan_plugins_impl().len(), 2);
+
+        fs::write(plugins_dir.join("demo.hello/index.js"), "changed").unwrap();
+        assert!(resolve_entry_impl("demo.hello", "index.js").is_err());
+        assert_eq!(scan_plugins_impl().len(), 1);
 
         // Uninstall removes directory cleanly
         fs::remove_dir_all(plugins_dir.join("demo.hello")).unwrap();

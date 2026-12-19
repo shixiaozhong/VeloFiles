@@ -70,13 +70,13 @@ jobs:
 
       - name: Run Rust crate unit tests
         run: |
-          $crates = @("disk-tree", "explorer-fs", "file-preview", "plugin-host", "quick-search")
+          $crates = @("disk-tree", "explorer-fs", "file-preview", "plugin-host", "plugin-process", "quick-search")
           foreach ($crate in $crates) {
             Write-Host "=== cargo test ext/$crate ==="
             cargo test --manifest-path "ext/$crate/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          foreach ($plugin in @("git-integration", "file-preview-pack", "image-tools")) {
+          foreach ($plugin in @("git-integration", "file-preview-pack", "file-hasher", "image-tools")) {
             cargo test --manifest-path "plugins/$plugin/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

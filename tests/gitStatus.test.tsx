@@ -35,6 +35,8 @@ test("keeps Git inactive until installed from Plugin Marketplace, then enables l
     await app.press("id:plugins-category-developer");
     await app.waitFor("id:official-plugin-official.git-integration");
     await app.press("id:official-plugin-install-btn-official.git-integration");
+    await app.waitFor("id:plugin-review-approve");
+    await app.press("id:plugin-review-approve");
     await app.waitFor("id:official-plugin-manage-btn-official.git-integration");
 
     // 3. Close Settings immediately -> real `velofiles-git-integration.exe` auto-probes and populates StatusBar branch pill live!

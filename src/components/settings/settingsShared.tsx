@@ -34,7 +34,7 @@ export function clearRequestedSettingsSection() {
   _requestedSettingsEntry.set(null);
 }
 
-export type PluginsViewTab = "marketplace" | "installed";
+export type PluginsViewTab = "marketplace" | "installed" | "runtime";
 export type MarketplaceCategoryFilter = "all" | PluginCategory;
 
 export interface SettingsPluginsTabState {

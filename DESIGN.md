@@ -68,3 +68,18 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 - `Alt+Shift+S`: Toggle File Shelf staging dock
 - `Escape`: Dismiss active overlay, exit path editing, or clear search
 - Every icon-only button has an `accessibilityLabel` and `Tooltip`; all controls use `nsh/base` primitives with `focus-visible:` rings.
+
+## Plugin runtime and installation (Windows desktop)
+
+Users compare plugin workload and decide whether to stop a worker or trust an installation.
+The existing settings scroll area owns layout. The runtime tab owns one polling timer.
+The host owns counters and grants. Keep row identity by plugin ID, expose status in text,
+and use focusable, labelled tabs and buttons for pointer, keyboard and touch input.
+
+| Change | Feedback |
+| --- | --- |
+| Switch to runtime | Existing Tabs indicator and hover wash |
+| Inspect live metrics | Replace numbers in place without animation or focus changes |
+| Stop a worker or review access | Existing button press and dialog transitions |
+| Missing data or error | Static localized feedback with no flashing or looping |
+| Reduced motion | Inherit the shared controls' reduced motion settings |

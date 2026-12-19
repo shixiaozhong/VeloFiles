@@ -14,6 +14,7 @@ import {
   inspectFileWithPlugins,
   installedPlugins,
   installOfficialPlugin,
+  PluginReviewCancelled,
   isInstallingPlugin,
   localizedPluginText,
   openArchiveInExplorer,
@@ -598,6 +599,7 @@ export function QuickLookModal() {
                                                                       if (r.kind === "official") {
                                                                         void installOfficialPlugin(r.item).catch(
                                                                           (err) => {
+                                                                            if (err instanceof PluginReviewCancelled) return;
                                                                             showNotice(
                                                                               err instanceof Error
                                                                                 ? err.message

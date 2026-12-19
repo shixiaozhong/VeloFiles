@@ -3,7 +3,7 @@
   "id": "official.file-hasher",
   "name": "File Hasher & Verifier",
   "nameZh": "文件哈希校验",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "VeloFiles Official",
   "description": "Streaming native Rust hash calculator & verifier supporting MD5, SHA-1, SHA-256, and SHA-512 with one-click clipboard comparison.",
   "descriptionZh": "原生 Rust 流式文件哈希计算与校验工具，支持 MD5、SHA-1、SHA-256 与 SHA-512，并支持一键与剪贴板校验值比对。",
@@ -13,8 +13,9 @@
   "official": true,
   "minAppVersion": "0.5.0",
   "runtime": "sidecar",
+  "sandbox": "selected-files-v1",
   "entry": "velofiles-file-hasher.exe",
-  "permissions": ["fs:read"],
+  "permissions": ["fs:read-selected", "clipboard:read", "clipboard:write"],
   "contributes": {
     "actions": [
       {

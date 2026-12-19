@@ -3,7 +3,7 @@
   "id": "official.export-tree",
   "name": "Directory Tree Exporter",
   "nameZh": "目录树导出",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "VeloFiles Official",
   "description": "Right-click any folder to copy a clean ASCII or Markdown directory tree to the clipboard, with depth limit and ignore filters.",
   "descriptionZh": "右键文件夹一键生成清晰的 ASCII 或 Markdown 目录树并复制到剪贴板，支持自定义遍历深度与忽略规则。",
@@ -14,7 +14,7 @@
   "minAppVersion": "0.5.0",
   "runtime": "script",
   "entry": "index.js",
-  "permissions": ["fs:read"],
+  "permissions": ["fs:read", "clipboard:write"],
   "contributes": {
     "actions": [
       {

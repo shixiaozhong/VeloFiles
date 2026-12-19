@@ -13,6 +13,7 @@ import { OsShell } from "os-shell";
 import { PluginHost, type ScriptPluginOutcome } from "plugin-host";
 import nshManifest from "../../nsh.json";
 import { locale, t } from "../i18n";
+import { currentWindowId, openWindows } from "./windows";
 import { logWarn } from "../logger";
 import { showNotice } from "./actionsCore";
 import { historyRecord, pushUndo } from "./actionsHistory";
@@ -31,7 +32,8 @@ import { bumpTrashVersion, refresh, refreshChangedPaths } from "./tabs";
 import { migrateMovedTags } from "./tags";
 import { normalizeUpdateProxyBase } from "./updater";
 
-export type PluginPermission = "fs:read" | "fs:write" | "shell:exec";
+export type PluginPermission = "fs:read" | "fs:read-selected" | "fs:write" | "fs:delete" | "shell:exec"
+  | "clipboard:read" | "clipboard:write";
 export type PluginRuntime = "script" | "sidecar";
 export type PluginActionContext = "file" | "dir" | "background";
 export type PluginActionSelection = "single" | "multiple" | "any";
@@ -118,9 +120,11 @@ export interface PluginManifest {
   category?: PluginCategory;
   tags?: string[];
   official?: boolean;
+  verifiedPublisher?: string;
   minAppVersion?: string;
   runtime: PluginRuntime;
   workerProtocol?: "framed-v1";
+  sandbox?: "selected-files-v1";
   entry: string;
   permissions?: PluginPermission[];
   contributes?: {
@@ -252,7 +256,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       id: "official.file-hasher",
       name: "File Hasher & Verifier",
       nameZh: "文件哈希校验",
-      version: "1.0.0",
+      version: "1.1.0",
       author: "VeloFiles Official",
       description:
         "Streaming native Rust hash calculator & verifier supporting MD5, SHA-1, SHA-256, and SHA-512 with one-click clipboard comparison.",
@@ -264,7 +268,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       official: true,
       minAppVersion: "0.5.0",
       runtime: "sidecar",
-      permissions: ["fs:read"],
+      permissions: ["fs:read-selected", "clipboard:read", "clipboard:write"],
       extensions: [],
       previewersCount: 0,
       actionsCount: 3,
@@ -284,7 +288,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       id: "official.export-tree",
       name: "Directory Tree Exporter",
       nameZh: "目录树导出",
-      version: "1.0.0",
+      version: "1.1.0",
       author: "VeloFiles Official",
       description:
         "Right-click any folder to copy a clean ASCII or Markdown directory tree to the clipboard, with depth limit and ignore filters.",
@@ -296,7 +300,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       official: true,
       minAppVersion: "0.5.0",
       runtime: "script",
-      permissions: ["fs:read"],
+      permissions: ["fs:read", "clipboard:write"],
       extensions: [],
       previewersCount: 0,
       actionsCount: 2,
@@ -404,7 +408,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       id: "official.dev-snippets",
       name: "Developer Path Snippets",
       nameZh: "开发者路径复制工具",
-      version: "1.0.0",
+      version: "1.1.0",
       author: "VeloFiles Official",
       description:
         "Copy selected file paths as POSIX forward-slash paths, JSON string arrays, or Markdown link lists in one click.",
@@ -416,7 +420,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       official: true,
       minAppVersion: "0.5.0",
       runtime: "script",
-      permissions: [],
+      permissions: ["clipboard:write"],
       extensions: [],
       previewersCount: 0,
       actionsCount: 3,
@@ -625,6 +629,8 @@ export async function refreshInstalledPlugins(): Promise<InstalledPlugin[]> {
     for (const rec of records) {
       const manifest = parseManifestJson(rec.manifestJson);
       if (manifest) {
+        manifest.official = rec.verifiedOfficial;
+        manifest.verifiedPublisher = rec.publisher;
         parsed.push({
           id: rec.id,
           installDir: rec.installDir,
@@ -743,11 +749,47 @@ export function setPluginSettingValue(
   }
 }
 
+interface PluginReview {
+  windowId: string;
+  manifest: PluginManifest;
+  resolve: (approved: boolean) => void;
+}
+
+export const pluginReview = signal<PluginReview | null>(null);
+
+export function finishPluginReview(approved: boolean) {
+  const review = pluginReview();
+  pluginReview.set(null);
+  review?.resolve(approved);
+}
+
+async function reviewInstall(rec: Awaited<ReturnType<typeof PluginHost.installPluginFolder>>, windowId: string, expectedId?: string) {
+  if (expectedId && rec.id !== expectedId) throw new Error(t("settings.plugins.reviewMismatch"));
+  const manifest = parseManifestJson(rec.manifestJson);
+  if (!manifest || pluginReview() || !openWindows().some((w) => w.id === windowId)) throw new Error(t("settings.plugins.reviewUnavailable"));
+  manifest.official = rec.verifiedOfficial;
+  manifest.verifiedPublisher = rec.publisher;
+  const approved = await new Promise<boolean>((resolve) => pluginReview.set({ windowId, manifest, resolve }));
+  if (!approved) throw new PluginReviewCancelled();
+}
+
+export class PluginReviewCancelled extends Error {
+  constructor() { super(t("settings.plugins.reviewCancelled")); }
+}
+
 export async function installPluginFromArchive(
   archivePath: string,
   expectedSha256?: string | null,
+  reviewWindow?: string,
+  expectedId?: string,
+  remote = false,
 ): Promise<InstalledPlugin> {
-  const rec = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null);
+  const preview = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, null);
+  if (remote && !preview.publisher) {
+    throw new Error(t("settings.plugins.unsignedRemote"));
+  }
+  if (reviewWindow) await reviewInstall(preview, reviewWindow, expectedId);
+  const rec = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, preview.approval);
   setPluginEnabled(rec.id, true);
   await refreshInstalledPlugins();
   const installed = getInstalledPlugin(rec.id);
@@ -757,8 +799,10 @@ export async function installPluginFromArchive(
   return installed;
 }
 
-export async function installPluginFromFolder(folderPath: string): Promise<InstalledPlugin> {
-  const rec = await PluginHost.installPluginFolder(folderPath);
+export async function installPluginFromFolder(folderPath: string, reviewWindow?: string): Promise<InstalledPlugin> {
+  const preview = await PluginHost.installPluginFolder(folderPath, null);
+  if (reviewWindow) await reviewInstall(preview, reviewWindow);
+  const rec = await PluginHost.installPluginFolder(folderPath, preview.approval);
   setPluginEnabled(rec.id, true);
   await refreshInstalledPlugins();
   const installed = getInstalledPlugin(rec.id);
@@ -873,6 +917,7 @@ export async function refreshOfficialPluginCatalog(): Promise<OfficialPluginCata
 export async function installOfficialPlugin(
   item: OfficialPluginCatalogItem,
 ): Promise<InstalledPlugin> {
+  const reviewWindow = currentWindowId();
   if (isInstallingPlugin(item.id)) {
     throw new Error("Plugin installation is already in progress.");
   }
@@ -888,7 +933,7 @@ export async function installOfficialPlugin(
     // Check locally built `.nsh/plugins/<assetName>` first for offline dev & CI E2E testing.
     const localAsset = PluginHost.findLocalPluginAsset(pkg.assetName);
     if (localAsset) {
-      return await installPluginFromArchive(localAsset, pkg.sha256 ?? null);
+      return await installPluginFromArchive(localAsset, pkg.sha256 ?? null, reviewWindow, item.id);
     }
 
     const resp = await fetchAcrossRoutes(pkg.url);
@@ -900,7 +945,7 @@ export async function installOfficialPlugin(
       `._dl-${Date.now()}-${pkg.assetName.replace(/[^A-Za-z0-9._-]/g, "_")}`,
     );
     await fsPromises.writeFile(tempFile, new Uint8Array(buf));
-    return await installPluginFromArchive(tempFile, pkg.sha256 ?? null);
+    return await installPluginFromArchive(tempFile, pkg.sha256 ?? null, reviewWindow, item.id, true);
   } finally {
     if (tempFile) {
       void fsPromises.unlink(tempFile).catch(() => {});
@@ -1312,7 +1357,7 @@ export async function invokePluginAction(
   try {
     if (plugin.manifest.runtime === "sidecar") {
       let clipboardText = "";
-      if (action.id.includes("clipboard")) {
+      if (plugin.manifest.permissions?.includes("clipboard:read") && action.id.includes("clipboard")) {
         try {
           clipboardText =
             (await Promise.race([
@@ -1342,7 +1387,7 @@ export async function invokePluginAction(
         if (parsed.ok === false) {
           throw new Error(parsed.error || "Plugin action failed.");
         }
-        if (typeof parsed.clipboardText === "string") {
+        if (typeof parsed.clipboardText === "string" && plugin.manifest.permissions?.includes("clipboard:write")) {
           await Clipboard.writeText(parsed.clipboardText);
         }
         if (parsed.message) {

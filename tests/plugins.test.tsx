@@ -246,6 +246,13 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
 
     // Install directly from Detail Dialog and verify Installed tab
     await app.press("id:plugin-detail-install-btn");
+    await app.waitFor("id:plugin-review-approve");
+    await app.press("id:plugin-review-cancel");
+    await app.waitFor("id:plugin-review-approve", { state: "gone" });
+    expect(app.shows("id:official-plugin-installed-badge-official.dev-snippets")).toBe(false);
+    await app.press("id:plugin-detail-install-btn");
+    await app.waitFor("id:plugin-review-approve");
+    await app.press("id:plugin-review-approve");
     await app.waitFor("id:official-plugin-installed-badge-official.dev-snippets");
     await app.keyboard.press("escape");
     await app.waitFor("id:plugin-detail-dialog", { state: "gone" });
@@ -299,6 +306,8 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.press("id:settings-nav-plugins");
     await app.waitFor("id:official-plugin-official.ambient-wallpaper");
     await app.press("id:official-plugin-install-btn-official.ambient-wallpaper");
+    await app.waitFor("id:plugin-review-approve");
+    await app.press("id:plugin-review-approve");
     await app.waitFor("id:official-plugin-installed-badge-official.ambient-wallpaper");
 
     // Open dedicated Ambient Wallpaper settings sub-page
@@ -375,7 +384,21 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
   for (const name of assets) {
     const found = PluginHost.findLocalPluginAsset(name);
     expect(found).not.toBeNull();
-    await installPluginFromArchive(found!, null);
+    if (name.startsWith("official.file-hasher-")) {
+      const preview = await PluginHost.installPluginArchive(found!, null, null);
+      if (!preview.publisher) {
+        let rejected = false;
+        try {
+          await installPluginFromArchive(found!, null, undefined, preview.id, true);
+        } catch { rejected = true; }
+        expect(rejected).toBe(true);
+        expect((await PluginHost.scanPlugins()).some((p) => p.id === preview.id)).toBe(false);
+      }
+    }
+    const installed = await installPluginFromArchive(found!, null);
+    if (name.startsWith("official.file-hasher-")) {
+      expect(installed.manifest.sandbox).toBe("selected-files-v1");
+    }
   }
 
   try {
@@ -441,6 +464,9 @@ test("a runaway script cannot block navigation or a second invocation", async ()
   const dir = FileSystem.createDir(root, "test.isolation");
   PluginHost.setPluginsDirOverride(root);
   try {
+    FileSystem.writeTextFile(FileSystem.createFile(dir, "plugin.json"), JSON.stringify({
+      id: "test.isolation", name: "Isolation", entry: "index.js", runtime: "script", version: "1.0.0",
+    }));
     FileSystem.writeTextFile(FileSystem.createFile(dir, "index.js"), `
       exports.actions = {
         hang: () => { while (true) {} },
@@ -468,9 +494,56 @@ test("a runaway script cannot block navigation or a second invocation", async ()
     await app.press("label:Close Settings tab");
     await app.waitFor("App.tsx");
     expect(JSON.parse((await run("ping")).resultJson)).toBe("pong");
+    const stats = JSON.parse(await PluginHost.runtimeSnapshot()).find((r: {id:string}) => r.id === "test.isolation");
+    expect(stats.calls >= 5).toBe(true);
+    expect(stats.reused >= 2).toBe(true);
+    expect(stats.workers.length > 0).toBe(true);
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.press("id:plugins-tab-runtime");
+    await app.waitFor("id:runtime-stop-test.isolation");
+    await app.press("id:runtime-stop-test.isolation");
+    await app.waitFor("id:plugin-runtime-test.isolation");
+    expect(JSON.parse(await PluginHost.runtimeSnapshot()).find((r: {id:string}) => r.id === "test.isolation").workers.length).toBe(0);
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("selected-file permissions limit the JS bridge to the invocation selection", async () => {
+  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-access-${Date.now()}`);
+  const dir = FileSystem.createDir(root, "test.selected");
+  const selected = FileSystem.createFile(root, "selected.txt");
+  const sibling = FileSystem.createFile(root, "sibling.txt");
+  PluginHost.setPluginsDirOverride(root);
+  try {
+    FileSystem.writeTextFile(selected, "readable");
+    FileSystem.writeTextFile(sibling, "other");
+    FileSystem.writeTextFile(FileSystem.createFile(dir, "plugin.json"), JSON.stringify({
+      id: "test.selected", name: "Selected", entry: "index.js", runtime: "script", version: "1.0.0",
+      permissions: ["fs:read-selected"],
+    }));
+    FileSystem.writeTextFile(FileSystem.createFile(dir, "index.js"), `
+      exports.actions = {
+        read: async (ctx, velo) => velo.fs.readText(ctx.target, 512),
+        paste: async (_, velo) => velo.clipboard.writeText("denied")
+      };
+    `);
+    const run = (action: string, target: string) => PluginHost.runScriptPlugin(
+      "test.selected", "Selected", "index.js", ["fs:read-selected"], "action", action,
+      JSON.stringify({paths: [selected], target}), "{}", "en", 2500,
+    );
+    expect(JSON.parse((await run("read", selected)).resultJson)).toBe("readable");
+    for (const action of ["read", "paste"]) {
+      let denied = false;
+      try { await run(action, sibling); } catch { denied = true; }
+      expect(denied).toBe(true);
+    }
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
     FileSystem.deleteEntries([root]);
   }
 });

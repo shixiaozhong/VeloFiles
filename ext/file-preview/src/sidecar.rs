@@ -286,7 +286,7 @@ pub fn run_preview_sidecar(
     let raw_out = if let Some(id) = worker_plugin_id {
         plugin_process::run_reused(id, exe, plugin_process::WorkerKind::Preview, input, timeout)?
     } else {
-        plugin_process::run(exe, input, timeout, 64 * 1024 * 1024)?
+        plugin_process::run_named(exe.parent().and_then(Path::file_name).and_then(|v| v.to_str()).unwrap_or("preview"), exe, input, timeout, 64 * 1024 * 1024)?
     };
     parse_sidecar_stdout(&raw_out, total_bytes)
 }

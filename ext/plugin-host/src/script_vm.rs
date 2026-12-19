@@ -23,6 +23,7 @@ const SCRIPT_VM_MAX_STACK_BYTES: usize = 512 * 1024;
 struct HostState {
     plugin_name: String,
     perms: HashSet<String>,
+    selected: HashSet<String>,
     mutated: bool,
     notices: Vec<ScriptNotice>,
     clipboard_text: Option<String>,
@@ -181,6 +182,7 @@ fn dispatch_host_call(state: &mut HostState, op: &str, args_json: &str) -> Resul
             Ok(serde_json::Value::Null)
         }
         "clipboard.writeText" => {
+            state.require_perm("clipboard:write")?;
             let text = args
                 .get("text")
                 .and_then(|v| v.as_str())
@@ -190,11 +192,16 @@ fn dispatch_host_call(state: &mut HostState, op: &str, args_json: &str) -> Resul
             Ok(serde_json::Value::Null)
         }
         "fs.readText" => {
-            state.require_perm("fs:read")?;
             let path = args
                 .get("path")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "fs.readText requires `path`.".to_owned())?;
+            if !state.perms.contains("fs:read") {
+                state.require_perm("fs:read-selected")?;
+                if !state.selected.contains(path) || !Path::new(path).is_file() {
+                    return Err("Only a selected file may be read".into());
+                }
+            }
             let max_bytes = args
                 .get("maxBytes")
                 .and_then(|v| v.as_u64())
@@ -378,7 +385,7 @@ fn dispatch_host_call(state: &mut HostState, op: &str, args_json: &str) -> Resul
             Ok(serde_json::Value::from(count))
         }
         "fs.trash" => {
-            state.require_perm("fs:write")?;
+            state.require_perm("fs:delete")?;
             let paths = args
                 .get("paths")
                 .and_then(|v| v.as_array())
@@ -432,9 +439,14 @@ pub fn execute_script_plugin(
     let ctx =
         Context::full(&rt).map_err(|e| format!("Failed to create QuickJS context: {e}"))?;
 
+    // Snapshot the trusted invocation before the script receives a mutable JS context.
+    let input: serde_json::Value = serde_json::from_str(context_json).map_err(|e| e.to_string())?;
+    let selected = input["paths"].as_array().into_iter().flatten()
+        .filter_map(|v| v.as_str()).chain(input["path"].as_str()).map(str::to_owned).collect();
     let shared_state = Rc::new(RefCell::new(HostState {
         plugin_name: plugin_name.to_owned(),
         perms: permissions.into_iter().collect(),
+        selected,
         mutated: false,
         notices: Vec::new(),
         clipboard_text: None,

@@ -195,6 +195,9 @@ impl Pool {
         if result.is_err() {
             let failure = self.failures.entry(slot.plugin.clone()).or_insert((0, now));
             failure.0 += 1;
+            if failure.0 == 3 {
+                crate::monitor::tripped(&slot.plugin);
+            }
             failure.1 = now + COOLDOWN;
             self.slots.remove(&id);
         } else {
@@ -225,36 +228,49 @@ pub fn run_reused(
     let _permit = Permit::acquire()?;
     let deadline = Instant::now() + timeout;
     let (id, existing) = pool().reserve(plugin, exe, kind)?;
-    let result = (|| {
-        let pipe = match existing {
-            Some(pipe) => pipe,
-            None => {
-                let worker = Worker::spawn(exe, kind)?;
-                let pipe = worker.pipe.clone();
-                pool().slots.get_mut(&id).ok_or(STOPPED)?.worker = Some(worker);
-                pipe
+    crate::monitor::measure(plugin, existing.is_some(), || {
+        let result = (|| {
+            let pipe = match existing {
+                Some(pipe) => pipe,
+                None => {
+                    let worker = Worker::spawn(exe, kind)?;
+                    crate::monitor::attach(plugin, &worker.process);
+                    let pipe = worker.pipe.clone();
+                    pool().slots.get_mut(&id).ok_or(STOPPED)?.worker = Some(worker);
+                    pipe
+                }
+            };
+            let timed_out = || format!("Plugin timed out after {} ms", timeout.as_millis());
+            if Instant::now() >= deadline {
+                return Err(timed_out());
             }
-        };
-        let timed_out = || format!("Plugin timed out after {} ms", timeout.as_millis());
-        if Instant::now() >= deadline {
-            return Err(timed_out());
-        }
-        let (reply, rx) = mpsc::channel();
-        pipe.send((input, reply)).map_err(|_| STOPPED.to_string())?;
-        let response = rx
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|e| match e {
-                mpsc::RecvTimeoutError::Timeout => timed_out(),
-                mpsc::RecvTimeoutError::Disconnected => STOPPED.to_string(),
-            })?;
-        // On Windows the timed wait can wake late with a queued reply. A VM
-        // interruption racing the deadline must retire the worker as well.
-        if Instant::now() >= deadline {
-            return Err(timed_out());
-        }
-        response
-    })();
-    pool().finish(id, result)
+            let (reply, rx) = mpsc::channel();
+            pipe.send((input, reply)).map_err(|_| STOPPED.to_string())?;
+            let response = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|e| match e {
+                    mpsc::RecvTimeoutError::Timeout => timed_out(),
+                    mpsc::RecvTimeoutError::Disconnected => STOPPED.to_string(),
+                })?;
+            // On Windows the timed wait can wake late with a queued reply. A VM
+            // interruption racing the deadline must retire the worker as well.
+            if Instant::now() >= deadline {
+                return Err(timed_out());
+            }
+            response
+        })();
+        pool().finish(id, result)
+    })
+}
+
+pub(crate) fn paused() -> Vec<String> {
+    let now = Instant::now();
+    pool()
+        .failures
+        .iter()
+        .filter(|(_, (n, until))| *n >= 3 && *until > now)
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 pub fn stop(plugin: &str) {

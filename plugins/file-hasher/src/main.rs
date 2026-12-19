@@ -190,9 +190,23 @@ struct AllHashes {
     sha512: String,
 }
 
+fn open_selected(path: &Path) -> std::io::Result<File> {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--selected-files-v1")) {
+        use std::os::windows::io::FromRawHandle;
+        let handle = path.to_str().and_then(|s| s.strip_prefix("handle-"))
+            .and_then(|s| s.parse::<usize>().ok()).filter(|n| *n > 0 && *n < usize::MAX)
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        // The broker duplicates one unique read-only handle per file into this
+        // process. Each action consumes each entry at most once.
+        return Ok(unsafe { File::from_raw_handle(handle as _) });
+    }
+    File::open(path)
+}
+
 fn compute_sha256(path: &Path, uppercase: bool) -> Result<String, String> {
     let mut file =
-        File::open(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
+        open_selected(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; CHUNK_SIZE];
     loop {
@@ -209,7 +223,7 @@ fn compute_sha256(path: &Path, uppercase: bool) -> Result<String, String> {
 
 fn compute_all_hashes(path: &Path, uppercase: bool) -> Result<AllHashes, String> {
     let mut file =
-        File::open(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
+        open_selected(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
     let mut md5 = Md5Hasher::new();
     let mut sha1 = Sha1::new();
     let mut sha256 = Sha256::new();

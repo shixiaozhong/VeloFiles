@@ -1,0 +1,327 @@
+//! Windows read-only, one-request sidecars. No fallback to the user's token.
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::Path;
+use std::ptr::{null, null_mut};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Security::{Authorization::*, Isolation::*, *};
+use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
+use windows_sys::Win32::System::{JobObjects::AssignProcessToJobObject, Threading::*};
+
+struct Profile(Vec<u16>, PSID);
+impl Drop for Profile {
+    fn drop(&mut self) {
+        // SAFETY: the SID was allocated by CreateAppContainerProfile.
+        unsafe {
+            FreeSid(self.1);
+            DeleteAppContainerProfile(self.0.as_ptr());
+        }
+    }
+}
+
+struct Attributes(LPPROC_THREAD_ATTRIBUTE_LIST);
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        unsafe { DeleteProcThreadAttributeList(self.0) };
+    }
+}
+
+struct Attached(u32);
+impl Drop for Attached {
+    fn drop(&mut self) {
+        crate::monitor::detach(self.0);
+    }
+}
+
+fn check(ok: i32) -> io::Result<()> {
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn status(code: u32) -> io::Result<()> {
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(code as i32))
+    }
+}
+
+fn grant_execute(path: &[u16], sid: PSID) -> io::Result<()> {
+    // Only the private copy of the worker receives this transient read/execute ACE.
+    let access = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
+        grfAccessMode: GRANT_ACCESS,
+        Trustee: TRUSTEE_W {
+            TrusteeForm: TRUSTEE_IS_SID,
+            ptstrName: sid.cast(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut descriptor = null_mut();
+    let mut old = null_mut();
+    let mut acl = null_mut();
+    // SAFETY: path is nul terminated, the descriptor owns old until LocalFree.
+    unsafe {
+        status(GetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut old,
+            null_mut(),
+            &mut descriptor,
+        ))?;
+        let result = status(SetEntriesInAclW(1, &access, old, &mut acl));
+        LocalFree(descriptor);
+        result?;
+        let result = status(SetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            acl,
+            null(),
+        ));
+        LocalFree(acl.cast());
+        result
+    }
+}
+
+pub fn run_selected(
+    id: &str,
+    exe: &Path,
+    files: Vec<File>,
+    timeout: Duration,
+    encode: impl FnOnce(&[usize]) -> Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    let _permit = crate::Permit::acquire()?;
+    crate::monitor::measure(id, false, || {
+        launch(id, exe, files, timeout, encode).map_err(|err| {
+            if err.kind() == io::ErrorKind::TimedOut {
+                format!("Plugin timed out after {} ms", timeout.as_millis())
+            } else {
+                format!("AppContainer: {err}")
+            }
+        })
+    })
+}
+
+fn launch(
+    id: &str,
+    exe: &Path,
+    files: Vec<File>,
+    timeout: Duration,
+    encode: impl FnOnce(&[usize]) -> Vec<u8>,
+) -> io::Result<Vec<u8>> {
+    let deadline = Instant::now() + timeout;
+    let stage = tempfile::Builder::new()
+        .prefix("VeloFiles.Plugin.")
+        .rand_bytes(16)
+        .tempdir()?;
+    let name: Vec<u16> = stage
+        .path()
+        .file_name()
+        .unwrap()
+        .encode_wide()
+        .chain([0])
+        .collect();
+    let mut sid = null_mut();
+    // A separate profile per invocation also prevents state sharing between plugins.
+    let hr = unsafe {
+        CreateAppContainerProfile(
+            name.as_ptr(),
+            name.as_ptr(),
+            name.as_ptr(),
+            null(),
+            0,
+            &mut sid,
+        )
+    };
+    if hr < 0 {
+        return Err(io::Error::other(format!("cannot create profile ({hr:#x})")));
+    }
+    let profile = Profile(name, sid);
+    let path = stage.path().join("worker.exe");
+    io::copy(&mut File::open(exe)?, &mut File::create_new(&path)?)?;
+    let exe_path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    grant_execute(&exe_path, profile.1)?;
+    let job = Arc::new(crate::windows::create_job(1)?);
+    let (stdin, mut writer) = io::pipe()?;
+    let (reader, stdout) = io::pipe()?;
+    let stderr = std::fs::OpenOptions::new().write(true).open("NUL")?;
+    let handles = [
+        stdin.as_raw_handle(),
+        stdout.as_raw_handle(),
+        stderr.as_raw_handle(),
+    ];
+    let caps = SECURITY_CAPABILITIES {
+        AppContainerSid: profile.1,
+        ..Default::default()
+    };
+    let mut size = 0;
+    unsafe { InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut size) };
+    if size == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
+    let ptr = storage.as_mut_ptr().cast();
+    let mut info = PROCESS_INFORMATION::default();
+    let mut startup = STARTUPINFOEXW::default();
+    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = handles[0];
+    startup.StartupInfo.hStdOutput = handles[1];
+    startup.StartupInfo.hStdError = handles[2];
+    startup.lpAttributeList = ptr;
+    // Windows rewrites the profile/temp variables for an AppContainer. Supply
+    // only these system paths and never forward the host's credentials or tokens.
+    let mut environment = Vec::new();
+    for key in [
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SystemDrive",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "windir",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            environment.extend(
+                key.encode_utf16()
+                    .chain([61])
+                    .chain(value.encode_wide())
+                    .chain([0]),
+            );
+        }
+    }
+    environment.push(0);
+    let cwd: Vec<u16> = stage.path().as_os_str().encode_wide().chain([0]).collect();
+    let mut command: Vec<u16> = "worker.exe --selected-files-v1"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: the aligned attribute buffer, SECURITY_CAPABILITIES and the explicit
+    // handle list all outlive CreateProcessW. No other host handles are inherited.
+    unsafe {
+        check(InitializeProcThreadAttributeList(ptr, 2, 0, &mut size))?;
+        let _attributes = Attributes(ptr);
+        check(UpdateProcThreadAttribute(
+            ptr,
+            0,
+            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+            (&raw const caps).cast(),
+            size_of_val(&caps),
+            null_mut(),
+            null(),
+        ))?;
+        for handle in handles {
+            check(SetHandleInformation(
+                handle,
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            ))?;
+        }
+        check(UpdateProcThreadAttribute(
+            ptr,
+            0,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+            handles.as_ptr().cast(),
+            size_of_val(&handles),
+            null_mut(),
+            null(),
+        ))?;
+        check(CreateProcessW(
+            exe_path.as_ptr(),
+            command.as_mut_ptr(),
+            null(),
+            null(),
+            1,
+            EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_UNICODE_ENVIRONMENT
+                | CREATE_NO_WINDOW
+                | CREATE_SUSPENDED,
+            environment.as_ptr().cast(),
+            cwd.as_ptr(),
+            &startup.StartupInfo,
+            &mut info,
+        ))
+        .map_err(|e| io::Error::other(format!("CreateProcessW: {e}")))?;
+    }
+    drop((stdin, stdout, stderr));
+    // SAFETY: CreateProcessW transferred two unique handles. Before job assignment
+    // any failure must explicitly kill the suspended child.
+    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+    let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
+    if let Err(e) = check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), info.hProcess) }) {
+        unsafe { TerminateProcess(info.hProcess, 1) };
+        return Err(e);
+    }
+    crate::monitor::register(
+        id,
+        info.dwProcessId,
+        crate::windows::Sampler::from_handles(&job, process.as_handle()),
+    );
+    let _attached = Attached(info.dwProcessId);
+    let mut selected = Vec::new();
+    for file in files {
+        let mut remote = null_mut();
+        // Only handles opened read-only by the broker are copied, after isolation.
+        check(unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                file.as_raw_handle(),
+                info.hProcess,
+                &mut remote,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        })?;
+        selected.push(remote as usize);
+    }
+    let request = encode(&selected);
+    if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+        return Err(io::Error::last_os_error());
+    }
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new().spawn(move || {
+        let result = (|| {
+            writer.write_all(&request)?;
+            drop(writer);
+            let mut bytes = Vec::new();
+            const CAP: usize = 4 * 1024 * 1024;
+            reader.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
+            if bytes.len() > CAP {
+                return Err(io::Error::other("Output limit exceeded"));
+            }
+            Ok(bytes)
+        })();
+        let _ = tx.send(result);
+    })?;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let bytes = rx
+        .recv_timeout(remaining())
+        .map_err(|_| io::ErrorKind::TimedOut)??;
+    let mut code = 0;
+    match unsafe { WaitForSingleObject(info.hProcess, remaining().as_millis() as u32) } {
+        WAIT_OBJECT_0 => check(unsafe { GetExitCodeProcess(info.hProcess, &mut code) })?,
+        WAIT_TIMEOUT => return Err(io::ErrorKind::TimedOut.into()),
+        _ => return Err(io::Error::last_os_error()),
+    }
+    if code != 0 {
+        return Err(io::Error::other(format!("Worker exit {code:#x}")));
+    }
+    Ok(bytes)
+}

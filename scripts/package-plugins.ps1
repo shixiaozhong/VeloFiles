@@ -34,6 +34,15 @@ function Resolve-PluginArch([string]$ExplicitArch) {
 }
 
 function New-VfPluginZip([string]$StageDir, [string]$ArchivePath) {
+  if ($env:VELOFILES_PLUGIN_KEY_FILE) {
+    & cargo run --quiet --locked --manifest-path (Join-Path $PSScriptRoot "../ext/plugin-host/Cargo.toml") --example sign_plugin -- $StageDir
+    if ($LASTEXITCODE -ne 0) { throw "Plugin signing failed." }
+    $signed = Get-Content -LiteralPath (Join-Path $StageDir "plugin.sig") -Raw | ConvertFrom-Json
+    $trusted = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../ext/plugin-host/trusted-publishers.json") -Raw | ConvertFrom-Json
+    if (-not ($trusted | Where-Object { $_.namespace -ceq "official." -and $_.key -ceq $signed.key })) {
+      throw "Plugin signing key does not match an official publisher pinned by this app."
+    }
+  }
   if (Test-Path -LiteralPath $ArchivePath) {
     Remove-Item -LiteralPath $ArchivePath -Force
   }

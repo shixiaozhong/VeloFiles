@@ -125,6 +125,8 @@ import {
 } from "./src/store";
 import { dismissOpenContextMenus, Icon, notePrimaryPointerPress, Text } from "./src/ui";
 
+import { PluginAccessDialog } from "./src/components/settings/PluginAccessDialog";
+
 function App(props: { windowId: string; onCloseWindow: () => void }) {
   const transferHeight = signal(0);
   let pathInput: InputRef | undefined;
@@ -418,6 +420,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       </AppErrorBoundary>
       <ReleaseNotesModal />
       <OnboardingModal />
+      <PluginAccessDialog windowId={props.windowId} />
       <ToastStack transferHeight={transferHeight()} />
     </View>
   );

@@ -7,17 +7,22 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub mod monitor;
 mod pool;
 mod protocol;
 pub use pool::{WorkerKind, run_reused, stop, stop_all};
 pub use protocol::serve;
 #[cfg(windows)]
+mod sandbox;
+#[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use sandbox::run_selected;
 
 pub struct Process {
     pub child: Child,
     #[cfg(windows)]
-    _job: std::os::windows::io::OwnedHandle,
+    job: std::sync::Arc<std::os::windows::io::OwnedHandle>,
 }
 
 impl Process {
@@ -44,7 +49,10 @@ impl Process {
         #[cfg(windows)]
         {
             let (child, _job) = windows::spawn(&mut cmd).map_err(failed)?;
-            Ok(Self { child, _job })
+            Ok(Self {
+                child,
+                job: _job.into(),
+            })
         }
         #[cfg(not(windows))]
         Ok(Self {
@@ -55,6 +63,7 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
+        monitor::detach(self.child.id());
         // Never wait on an uncooperative plugin in teardown.
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             let _ = self.child.kill();
@@ -91,9 +100,38 @@ enum Event {
 /// One deadline covers writing stdin, draining both pipes and observing exit.
 /// Only the supervisor owns the job. No blocked pipe thread can keep it alive.
 pub fn run(exe: &Path, input: Vec<u8>, timeout: Duration, cap: usize) -> Result<Vec<u8>, String> {
+    run_named(
+        exe.file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("sidecar"),
+        exe,
+        input,
+        timeout,
+        cap,
+    )
+}
+
+pub fn run_named(
+    id: &str,
+    exe: &Path,
+    input: Vec<u8>,
+    timeout: Duration,
+    cap: usize,
+) -> Result<Vec<u8>, String> {
     let _permit = Permit::acquire()?;
+    monitor::measure(id, false, || run_once(id, exe, input, timeout, cap))
+}
+
+fn run_once(
+    id: &str,
+    exe: &Path,
+    input: Vec<u8>,
+    timeout: Duration,
+    cap: usize,
+) -> Result<Vec<u8>, String> {
     let deadline = Instant::now() + timeout;
     let mut process = Process::spawn(exe, true)?;
+    monitor::attach(id, &process);
     let child = &mut process.child;
     let mut stdin = child.stdin.take().ok_or("Missing plugin stdin")?;
     let stdout = child.stdout.take().ok_or("Missing plugin stdout")?;

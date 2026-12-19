@@ -7,6 +7,8 @@ import { OsShell } from "os-shell";
 import { PluginHost } from "plugin-host";
 import { t } from "../../i18n";
 import {
+  currentWindowId,
+  PluginReviewCancelled,
   catalogRefreshing,
   getCatalogPackageForCurrentPlatform,
   getInstalledPlugin,
@@ -32,7 +34,6 @@ import {
   type InstalledPlugin,
   type OfficialPluginCatalogItem,
   type PluginCategory,
-  type PluginPermission,
   type PluginSettingSchema,
 } from "../../store";
 import {
@@ -50,6 +51,8 @@ import {
   type IconName,
 } from "../../ui";
 import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings";
+import { permissionLabel } from "./PluginAccessDialog";
+import { PluginRuntime } from "./PluginRuntime";
 import { GitPluginSettings } from "./GitPluginSettings";
 import { Model3dPluginSettings } from "./Model3dPluginSettings";
 import {
@@ -122,19 +125,6 @@ function categoryLabel(cat: PluginCategory): string {
       return t("settings.plugins.catDeveloper");
     case "automation":
       return t("settings.plugins.catAutomation");
-  }
-}
-
-function permissionLabel(perm: PluginPermission): string {
-  switch (perm) {
-    case "fs:read":
-      return t("settings.plugins.permRead");
-    case "fs:write":
-      return t("settings.plugins.permWrite");
-    case "shell:exec":
-      return t("settings.plugins.permExec");
-    default:
-      return perm;
   }
 }
 
@@ -283,7 +273,7 @@ function MarketplacePluginCard(props: {
               <Text class="flex-1 truncate text-[13px] font-semibold text-foreground">
                 {localizedPluginText(props.item.name, props.item.nameZh)}
               </Text>
-              <If when={props.item.official}>
+              <If when={installed()?.manifest.official}>
                 <Badge label={t("settings.plugins.officialBadge")} tone="default" />
               </If>
             </View>
@@ -549,6 +539,7 @@ export function SettingsPluginsSection(props: {
     if (importing()) return;
     importing.set(true);
     try {
+      const reviewWindow = currentWindowId();
       const picked = await OsShell.pickFile(
         "",
         t("settings.plugins.pickArchiveTitle"),
@@ -556,7 +547,7 @@ export function SettingsPluginsSection(props: {
         "*.vfplugin;*.zip",
       );
       if (!picked || !picked.trim()) return;
-      const installed = await installPluginFromArchive(picked.trim());
+      const installed = await installPluginFromArchive(picked.trim(), reviewWindow);
       activeTab.set("installed");
       showNotice(
         t("settings.plugins.installSuccess", {
@@ -564,6 +555,7 @@ export function SettingsPluginsSection(props: {
         }),
       );
     } catch (err) {
+      if (err instanceof PluginReviewCancelled) return;
       showNotice(err instanceof Error ? err.message : String(err), true);
     } finally {
       importing.set(false);
@@ -574,9 +566,10 @@ export function SettingsPluginsSection(props: {
     if (importing()) return;
     importing.set(true);
     try {
+      const reviewWindow = currentWindowId();
       const picked = await OsShell.pickFolder("", t("settings.plugins.pickFolderTitle"));
       if (!picked || !picked.trim()) return;
-      const installed = await installPluginFromFolder(picked.trim());
+      const installed = await installPluginFromFolder(picked.trim(), reviewWindow);
       activeTab.set("installed");
       showNotice(
         t("settings.plugins.installSuccess", {
@@ -584,6 +577,7 @@ export function SettingsPluginsSection(props: {
         }),
       );
     } catch (err) {
+      if (err instanceof PluginReviewCancelled) return;
       showNotice(err instanceof Error ? err.message : String(err), true);
     } finally {
       importing.set(false);
@@ -599,6 +593,7 @@ export function SettingsPluginsSection(props: {
         }),
       );
     } catch (err) {
+      if (err instanceof PluginReviewCancelled) return;
       showNotice(err instanceof Error ? err.message : String(err), true);
     }
   };
@@ -707,6 +702,17 @@ export function SettingsPluginsSection(props: {
                   {String(installedPlugins().length)}
                 </Text>
               </View>
+            </Tab>
+            <Tab
+              testID="plugins-tab-runtime"
+              selected={activeTab() === "runtime"}
+              accessibilityLabel={t("settings.plugins.runtime")}
+              onPress={() => activeTab.set("runtime")}
+              class={`h-7 flex-row items-center rounded-md px-3 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Text class={`text-xs ${activeTab() === "runtime" ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                {t("settings.plugins.runtime")}
+              </Text>
             </Tab>
           </Tabs>
 
@@ -919,6 +925,8 @@ export function SettingsPluginsSection(props: {
           </View>
         </If>
 
+        <If when={activeTab() === "runtime"}><PluginRuntime /></If>
+
         {/* VIEW B: Installed Plugins Manager */}
         <If when={activeTab() === "installed"}>
           <View testID="plugins-installed-view" class="gap-3">
@@ -1005,7 +1013,7 @@ export function SettingsPluginsSection(props: {
                                   label={
                                     m().official
                                       ? t("settings.plugins.officialBadge")
-                                      : t("settings.plugins.localBadge")
+                                      : m().verifiedPublisher ? t("settings.plugins.signedBadge", {name: m().verifiedPublisher!}) : t("settings.plugins.unsigned")
                                   }
                                   tone="default"
                                 />
@@ -1024,6 +1032,9 @@ export function SettingsPluginsSection(props: {
                                 )}
                               </If>
                               <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                                <If when={m().sandbox === "selected-files-v1"}>
+                                  <Badge label={t("settings.plugins.sandboxFiles")} tone="muted" />
+                                </If>
                                 <Each of={m().permissions ?? []} key={(perm) => perm}>
                                   {(perm) => (
                                     <Badge label={permissionLabel(perm())} tone="muted" />
@@ -1162,7 +1173,7 @@ export function SettingsPluginsSection(props: {
                         label={
                           m().official
                             ? t("settings.plugins.officialBadge")
-                            : t("settings.plugins.localBadge")
+                            : m().verifiedPublisher ? t("settings.plugins.signedBadge", {name: m().verifiedPublisher!}) : t("settings.plugins.unsigned")
                         }
                         tone="default"
                       />

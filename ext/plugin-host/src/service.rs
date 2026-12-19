@@ -71,6 +71,7 @@ impl RunningService {
 // queued calls so a late request cannot revive a disabled or uninstalled service.
 #[derive(Default)]
 pub struct Slot {
+    id: String,
     state: Mutex<State>,
 }
 
@@ -90,7 +91,12 @@ pub fn slot_for(id: &str) -> Arc<Slot> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .entry(id.to_owned())
-        .or_default()
+        .or_insert_with(|| {
+            Arc::new(Slot {
+                id: id.into(),
+                ..Slot::default()
+            })
+        })
         .clone()
 }
 
@@ -103,53 +109,88 @@ impl Slot {
         drop(old);
     }
 
+    /// A persistent service has already loaded its image. Verify the package
+    /// before each spawn, never on every 45 ms status poll of the same session.
+    pub fn call_installed(&self, entry: &str, request: String) -> Response {
+        let path = super::resolve_plugins_root()
+            .join(&self.id)
+            .join(super::validate_relative_subpath(entry)?);
+        self.invoke(&path, request, Instant::now() + REQUEST_TIMEOUT, || {
+            let (verified, manifest) = super::checked_entry(&self.id, entry)?;
+            if verified != path || manifest.runtime != "sidecar" || manifest.sandbox.is_some() {
+                return Err("Expected a native service plugin".into());
+            }
+            Ok(())
+        })
+    }
+
+    #[cfg(test)]
     pub fn call(&self, path: &Path, request: String) -> Response {
         self.call_until(path, request, Instant::now() + REQUEST_TIMEOUT)
     }
 
+    #[cfg(test)]
     fn call_until(&self, path: &Path, request: String, deadline: Instant) -> Response {
+        self.invoke(path, request, deadline, || Ok(()))
+    }
+
+    fn invoke(
+        &self,
+        path: &Path,
+        request: String,
+        deadline: Instant,
+        verify: impl FnOnce() -> Result<(), String>,
+    ) -> Response {
         let request = request.replace(['\r', '\n'], " ");
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.stopped {
             return Err("Plugin service stopped".into());
         }
-        if state.service.as_ref().is_none_or(|svc| svc.path != path) {
+        let reuse = state.service.as_ref().is_some_and(|svc| svc.path == path);
+        plugin_process::monitor::measure(&self.id, reuse, || {
+            if !reuse {
+                drop(state);
+                verify()?;
+                let new = RunningService::spawn(path)?;
+                state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if state.stopped {
+                    return Err("Plugin service stopped".into());
+                }
+                if state.service.as_ref().is_none_or(|svc| svc.path != path) {
+                    plugin_process::monitor::attach(&self.id, &new.process);
+                    state.service = Some(new);
+                }
+            }
+            let svc = state.service.as_ref().ok_or("Missing plugin service")?;
+            let pid = svc.process.child.id();
+            let (tx, rx) = mpsc::channel();
+            let sent = svc.requests.try_send((request, tx));
             drop(state);
-            let new = RunningService::spawn(path)?;
-            state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state.stopped {
-                return Err("Plugin service stopped".into());
+            let response = match sent {
+                Ok(()) => rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|e| match e {
+                        mpsc::RecvTimeoutError::Timeout => "Plugin service timed out".to_owned(),
+                        _ => "Plugin service disconnected".to_owned(),
+                    })
+                    .and_then(|v| v),
+                Err(mpsc::TrySendError::Full(_)) => return Err("Plugin service busy".into()),
+                Err(_) => Err("Plugin service disconnected".into()),
+            };
+            if response.is_err() {
+                // Discard the entire session. Never replay an operation on a new
+                // service with different job IDs or apply a late reply to a new call.
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if state
+                    .service
+                    .as_ref()
+                    .is_some_and(|s| s.process.child.id() == pid)
+                {
+                    state.service.take();
+                }
             }
-            if state.service.as_ref().is_none_or(|svc| svc.path != path) {
-                state.service = Some(new);
-            }
-        }
-        let svc = state.service.as_ref().ok_or("Missing plugin service")?;
-        let pid = svc.process.child.id();
-        let (tx, rx) = mpsc::channel();
-        let sent = svc.requests.try_send((request, tx));
-        drop(state);
-        let response = match sent {
-            Ok(()) => rx
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .map_err(|e| format!("Plugin service response: {e}"))
-                .and_then(|v| v),
-            Err(mpsc::TrySendError::Full(_)) => return Err("Plugin service busy".into()),
-            Err(_) => Err("Plugin service disconnected".into()),
-        };
-        if response.is_err() {
-            // Discard the entire session. Never replay an operation on a new
-            // service with different job IDs or apply a late reply to a new call.
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state
-                .service
-                .as_ref()
-                .is_some_and(|s| s.process.child.id() == pid)
-            {
-                state.service.take();
-            }
-        }
-        response
+            response
+        })
     }
 }
 

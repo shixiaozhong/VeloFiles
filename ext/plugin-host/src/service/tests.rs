@@ -201,3 +201,73 @@ fn idle_reaper_reclaims_preview_before_script() {
     plugin_process::stop("idle.preview");
     plugin_process::stop("idle.script");
 }
+
+#[test]
+fn monitor_tracks_active_and_retired_workers() {
+    let id = "test.monitor";
+    let snapshot = || {
+        serde_json::to_value(plugin_process::monitor::snapshot())
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    invoke(id, "ping", 2500).unwrap();
+    invoke(id, "ping", 2500).unwrap();
+    let row = snapshot();
+    assert_eq!(row["calls"], 2);
+    assert_eq!(row["reused"], 1);
+    assert_eq!(row["workers"].as_array().unwrap().len(), 1);
+    #[cfg(windows)]
+    {
+        assert!(row["workers"][0]["usage"]["workingSet"].as_u64().unwrap() > 0);
+        thread::sleep(Duration::from_millis(270));
+        assert!(snapshot()["workers"][0]["usage"]["cpu"].is_number());
+    }
+    assert!(invoke(id, "hang", 200).is_err());
+    let row = snapshot();
+    assert_eq!(row["timeouts"], 1);
+    assert_eq!(row["workers"], serde_json::json!([]));
+    stop_service(id);
+}
+
+#[test]
+fn service_rechecks_integrity_only_when_starting_an_image() {
+    let slot = Slot::default();
+    let verify = || Err("denied".to_owned());
+    assert_eq!(
+        slot.invoke(
+            fixture(),
+            "ping".into(),
+            Instant::now() + REQUEST_TIMEOUT,
+            verify
+        )
+        .unwrap_err(),
+        "denied"
+    );
+    assert_eq!(slot.call(fixture(), "ping".into()).unwrap(), "ok");
+    assert_eq!(
+        slot.invoke(
+            fixture(),
+            "ping".into(),
+            Instant::now() + REQUEST_TIMEOUT,
+            verify
+        )
+        .unwrap(),
+        "ok"
+    );
+    assert!(slot.call(fixture(), "crash".into()).is_err());
+    assert_eq!(
+        slot.invoke(
+            fixture(),
+            "ping".into(),
+            Instant::now() + REQUEST_TIMEOUT,
+            verify
+        )
+        .unwrap_err(),
+        "denied"
+    );
+}
