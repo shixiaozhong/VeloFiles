@@ -401,7 +401,7 @@ export function EntryContextMenuItems(props: {
         shortcut={shortcutLabel("properties")}
         onSelect={() => openProperties(props.entry())}
       />
-      <If when={pluginActions().length > 0}>
+      <If when={pluginActions().length > 0 && pluginActions().length <= 2}>
         <MenuSeparator />
         <Each of={pluginActions()} key={(m) => `${m.plugin.id}:${m.action.id}`}>
           {(match) => (
@@ -419,6 +419,27 @@ export function EntryContextMenuItems(props: {
             />
           )}
         </Each>
+      </If>
+      <If when={pluginActions().length > 2}>
+        <MenuSeparator />
+        <MenuSub label={t("fileList.pluginActions")} icon="puzzle">
+          <Each of={pluginActions()} key={(m) => `${m.plugin.id}:${m.action.id}`}>
+            {(match) => (
+              <MenuItem
+                label={localizedPluginText(match().action.title, match().action.titleZh)}
+                icon={resolvePluginIconName(match().action.icon ?? match().plugin.manifest.icon)}
+                onSelect={() =>
+                  void invokePluginAction(
+                    match(),
+                    entryContextKind(),
+                    multiEntries(),
+                    paneState(props.pane).path,
+                  )
+                }
+              />
+            )}
+          </Each>
+        </MenuSub>
       </If>
       <MenuSeparator />
       <PinnedShellMenuItems shell={props.shell} />

@@ -5,22 +5,17 @@ import { t } from "../../i18n";
 import {
   cloudDrives,
   currentPath,
-  diskTreeEnabled,
   isDropTargetHovered,
   isFavorite,
   navigate,
-  openDiskTree,
-  openExplorerWindow,
   openNewTab,
   registerDropTarget,
   toggleFavorite,
   unregisterDropTarget,
 } from "../../store";
 import {
-  ContextMenu,
   Icon,
   MenuItem,
-  MenuSeparator,
   MOTION_CLASSES,
   Separator,
   TooltipBubble,
@@ -28,6 +23,7 @@ import {
 } from "../../ui";
 import { cloudTone, normalizeSidebarPath, SectionHeader } from "./sidebarShared";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
+import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
 
 export function SidebarCloudSection() {
   const cloudOpen = signal(true);
@@ -52,9 +48,12 @@ export function SidebarCloudSection() {
                 cleanup(() => unregisterDropTarget(dropId));
                 const dropHovered = () => isDropTargetHovered(dropId);
                 return (
-                  <ContextMenu
-                    trigger={
+                  <SidebarFolderContextMenu
+                    path={() => item().path}
+                    label={() => item().label}
+                    trigger={(onContextMenu) => (
                       <View
+                        onContextMenu={onContextMenu}
                         onAuxClick={(e) => {
                           if (isMiddleAuxClick(e)) openNewTab(item().path);
                         }}
@@ -98,41 +97,19 @@ export function SidebarCloudSection() {
                           <TooltipBubble label={item().path} />
                         </BaseButton>
                       </View>
-                    }
-                  >
-                    <MenuItem
-                      label={t("common.open")}
-                      icon="folder"
-                      onSelect={() => navigate(item().path)}
-                    />
-                    <MenuItem
-                      label={t("common.openInNewTab")}
-                      icon="plus"
-                      onSelect={() => openNewTab(item().path)}
-                    />
-                    <MenuItem
-                      label={t("common.openInNewWindow")}
-                      icon="app-window"
-                      onSelect={() => openExplorerWindow({ initialPath: item().path })}
-                    />
-                    <If when={diskTreeEnabled()}>
+                    )}
+                    extraItems={
                       <MenuItem
-                        label={t("commandBar.analyzeSpaceTooltip")}
-                        icon="chart-pie"
-                        onSelect={() => openDiskTree(item().path)}
+                        label={
+                          isFavorite(item().path)
+                            ? t("commandBar.unpinFromFavorites")
+                            : t("commandBar.pinToFavorites")
+                        }
+                        icon={isFavorite(item().path) ? "pin-off" : "pin"}
+                        onSelect={() => toggleFavorite(item().path)}
                       />
-                    </If>
-                    <MenuSeparator />
-                    <MenuItem
-                      label={
-                        isFavorite(item().path)
-                          ? t("commandBar.unpinFromFavorites")
-                          : t("commandBar.pinToFavorites")
-                      }
-                      icon={isFavorite(item().path) ? "pin-off" : "pin"}
-                      onSelect={() => toggleFavorite(item().path)}
-                    />
-                  </ContextMenu>
+                    }
+                  />
                 );
               }}
             </Each>

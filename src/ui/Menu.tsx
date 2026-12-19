@@ -199,7 +199,7 @@ export function MenuItem(props: {
       destructive={props.destructive}
       accessibilityLabel={props.label}
       onSelect={props.onSelect}
-      class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-40 ${MOTION_CLASSES.hoverWash} ${props.class ?? ""}`}
+      class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1 hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-40 ${MOTION_CLASSES.hoverWash} ${props.class ?? ""}`}
     >
       <View class="w-4 items-center justify-center">
         <If
@@ -238,7 +238,7 @@ export function MenuItem(props: {
         )}
       </If>
       <Text
-        class={`flex-1 truncate text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
+        class={`flex-1 truncate text-[13px] ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
       >
         {props.label}
       </Text>
@@ -290,7 +290,7 @@ export function MenuSub(props: {
       trigger={
         <View
           onMouseEnter={() => props.onHoverTrigger?.()}
-          class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}
+          class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1 hover:bg-muted focus:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}
         >
           <View class="w-4 items-center justify-center">
             <If
@@ -311,7 +311,7 @@ export function MenuSub(props: {
               )}
             </If>
           </View>
-          <Text class="flex-1 truncate text-sm text-popover-foreground">{props.label}</Text>
+          <Text class="flex-1 truncate text-[13px] text-popover-foreground">{props.label}</Text>
           <Icon name="chevron-right" size={13} tone="muted" />
         </View>
       }
@@ -356,5 +356,5 @@ export function MenuPinnableRow(props: {
 }
 
 export function MenuSeparator() {
-  return <BaseMenuSeparator class="my-1 h-px bg-border" />;
+  return <BaseMenuSeparator class="my-0.5 h-px bg-border" />;
 }

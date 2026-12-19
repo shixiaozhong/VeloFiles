@@ -30,10 +30,8 @@ import {
   type TagColor,
 } from "../../store";
 import {
-  ContextMenu,
   Icon,
   MenuItem,
-  MenuSeparator,
   MOTION_CLASSES,
   Separator,
   Text,
@@ -41,6 +39,7 @@ import {
 } from "../../ui";
 import { FolderShortcutIcon } from "../FileEntryIcon";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
+import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
 import {
   normalizeSidebarPath,
   quickTone,
@@ -388,81 +387,80 @@ export function SidebarFavoritesSection(props: {
                             dragging() ? "opacity-40" : ""
                           } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
                         >
-                          <ContextMenu
-                            trigger={
-                              <BaseButton
-                                selected={active()}
-                                accessibilityLabel={t("sidebar.favoriteItem", {
-                                  label: localizedQuickAccessLabel(
-                                    entry().item.id,
-                                    entry().item.label,
-                                  ),
-                                })}
-                                onPress={() => {
-                                  const targetPath = resolveShortcutNavigationPath(entry().item);
-                                  batch(() => {
-                                    props.onFocusShortcut(targetPath);
-                                    setKeyboardZone("sidebar-favorites");
-                                    navigate(targetPath, undefined, { keepZone: true });
-                                  });
-                                }}
-                                class={`h-7 flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
-                                  active()
-                                    ? props.isShortcutCursor("sidebar-favorites", entry().item.path)
-                                      ? "border-primary/70 bg-accent"
-                                      : "border-transparent bg-accent"
-                                    : props.isShortcutCursor("sidebar-favorites", entry().item.path)
-                                      ? "border-primary/70 bg-sidebar-accent"
-                                      : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                                } ${MOTION_CLASSES.hoverWash}`}
-                              >
-                                <FolderShortcutIcon
-                                  path={entry().item.path}
-                                  size={14}
-                                  systemSize={16}
-                                  fallbackIcon={quickAccessIcon(entry().item.id ?? "folder")}
-                                  fallbackTone={quickTone(entry().item.id)}
-                                />
-                                <TruncatedText
-                                  text={localizedQuickAccessLabel(
-                                    entry().item.id,
-                                    entry().item.label,
-                                  )}
-                                  class="flex-1 truncate text-[13px] text-sidebar-foreground"
-                                />
-                                <Icon name="pin" size={11} tone="muted" />
-                              </BaseButton>
+                          <SidebarFolderContextMenu
+                            path={() => entry().item.path}
+                            resolvePath={() => resolveShortcutNavigationPath(entry().item)}
+                            label={() =>
+                              localizedQuickAccessLabel(entry().item.id, entry().item.label)
                             }
-                          >
-                            <MenuItem
-                              label={t("common.open")}
-                              icon="folder"
-                              onSelect={() => navigate(resolveShortcutNavigationPath(entry().item))}
-                            />
-                            <MenuItem
-                              label={t("common.openInNewTab")}
-                              icon="plus"
-                              onSelect={() => openNewTab(resolveShortcutNavigationPath(entry().item))}
-                            />
-                            <MenuItem
-                              label={t("sidebar.moveToIconGrid")}
-                              icon="layout-grid"
-                              onSelect={() =>
-                                moveSidebarShortcut(
-                                  "favorites",
-                                  entry().item.path,
-                                  "grid",
-                                  quickGridItems().length,
-                                )
-                              }
-                            />
-                            <MenuSeparator />
-                            <MenuItem
-                              label={t("commandBar.unpinFromFavorites")}
-                              icon="pin-off"
-                              onSelect={() => removeFavorite(entry().item.path)}
-                            />
-                          </ContextMenu>
+                            trigger={(onContextMenu) => (
+                              <View onContextMenu={onContextMenu}>
+                                <BaseButton
+                                  selected={active()}
+                                  accessibilityLabel={t("sidebar.favoriteItem", {
+                                    label: localizedQuickAccessLabel(
+                                      entry().item.id,
+                                      entry().item.label,
+                                    ),
+                                  })}
+                                  onPress={() => {
+                                    const targetPath = resolveShortcutNavigationPath(entry().item);
+                                    batch(() => {
+                                      props.onFocusShortcut(targetPath);
+                                      setKeyboardZone("sidebar-favorites");
+                                      navigate(targetPath, undefined, { keepZone: true });
+                                    });
+                                  }}
+                                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
+                                    active()
+                                      ? props.isShortcutCursor("sidebar-favorites", entry().item.path)
+                                        ? "border-primary/70 bg-accent"
+                                        : "border-transparent bg-accent"
+                                      : props.isShortcutCursor("sidebar-favorites", entry().item.path)
+                                        ? "border-primary/70 bg-sidebar-accent"
+                                        : "border-transparent hover:bg-sidebar-accent active:bg-accent"
+                                  } ${MOTION_CLASSES.hoverWash}`}
+                                >
+                                  <FolderShortcutIcon
+                                    path={entry().item.path}
+                                    size={14}
+                                    systemSize={16}
+                                    fallbackIcon={quickAccessIcon(entry().item.id ?? "folder")}
+                                    fallbackTone={quickTone(entry().item.id)}
+                                  />
+                                  <TruncatedText
+                                    text={localizedQuickAccessLabel(
+                                      entry().item.id,
+                                      entry().item.label,
+                                    )}
+                                    class="flex-1 truncate text-[13px] text-sidebar-foreground"
+                                  />
+                                  <Icon name="pin" size={11} tone="muted" />
+                                </BaseButton>
+                              </View>
+                            )}
+                            extraItems={
+                              <>
+                                <MenuItem
+                                  label={t("sidebar.moveToIconGrid")}
+                                  icon="layout-grid"
+                                  onSelect={() =>
+                                    moveSidebarShortcut(
+                                      "favorites",
+                                      entry().item.path,
+                                      "grid",
+                                      quickGridItems().length,
+                                    )
+                                  }
+                                />
+                                <MenuItem
+                                  label={t("commandBar.unpinFromFavorites")}
+                                  icon="pin-off"
+                                  onSelect={() => removeFavorite(entry().item.path)}
+                                />
+                              </>
+                            }
+                          />
                         </View>
                       );
                     }}

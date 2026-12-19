@@ -7,22 +7,21 @@ import { compareNatural, formatBytes } from "../../format";
 import { localizedDriveLabel, t } from "../../i18n";
 import {
   currentPath,
-  diskTreeEnabled,
   drives,
   HOME_VIEW_PATH,
   importDroppedFiles,
   isDropTargetHovered,
+  isFavorite,
   keyboardZone,
   navigate,
-  openDiskTree,
   openNewTab,
   registerDropTarget,
   setKeyboardZone,
   showHidden,
+  toggleFavorite,
   unregisterDropTarget,
 } from "../../store";
 import {
-  ContextMenu,
   Icon,
   MenuItem,
   MOTION_CLASSES,
@@ -39,6 +38,7 @@ import {
   type VisibleTreeRow,
 } from "./sidebarShared";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
+import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
 
 export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
   const drivesOpen = signal(true);
@@ -187,9 +187,12 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                     </View>
                   }
                 >
-                  <ContextMenu
-                    trigger={
+                  <SidebarFolderContextMenu
+                    path={() => row().id}
+                    label={() => row().label}
+                    trigger={(onContextMenu) => (
                       <View
+                        onContextMenu={onContextMenu}
                         ref={(r) =>
                           registerDropTarget({
                             id: treeDropId,
@@ -303,33 +306,30 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                           </BaseButton>
                         </View>
                       </View>
+                    )}
+                    extraItems={
+                      <>
+                        <If when={!drive()}>
+                          <MenuItem
+                            label={
+                              isFavorite(row().id)
+                                ? t("commandBar.unpinFromFavorites")
+                                : t("commandBar.pinToFavorites")
+                            }
+                            icon={isFavorite(row().id) ? "pin-off" : "pin"}
+                            onSelect={() => toggleFavorite(row().id, row().label)}
+                          />
+                        </If>
+                        <If when={row().folder}>
+                          <MenuItem
+                            label={isExpanded() ? t("sidebar.collapse") : t("sidebar.expand")}
+                            icon={isExpanded() ? "chevron-down" : "chevron-right"}
+                            onSelect={() => toggleExpand(row().id)}
+                          />
+                        </If>
+                      </>
                     }
-                  >
-                    <MenuItem
-                      label={t("common.open")}
-                      icon="folder"
-                      onSelect={() => navigate(row().id)}
-                    />
-                    <MenuItem
-                      label={t("common.openInNewTab")}
-                      icon="plus"
-                      onSelect={() => openNewTab(row().id)}
-                    />
-                    <If when={diskTreeEnabled()}>
-                      <MenuItem
-                        label={t("commandBar.analyzeSpaceTooltip")}
-                        icon="chart-pie"
-                        onSelect={() => openDiskTree(row().id)}
-                      />
-                    </If>
-                    <If when={row().folder}>
-                      <MenuItem
-                        label={isExpanded() ? t("sidebar.collapse") : t("sidebar.expand")}
-                        icon={isExpanded() ? "chevron-down" : "chevron-right"}
-                        onSelect={() => toggleExpand(row().id)}
-                      />
-                    </If>
-                  </ContextMenu>
+                  />
                 </If>
               );
             }}

@@ -296,6 +296,18 @@ test("supports folder drag to Favorites, color Tags, and dragging from Favorites
     await app.waitFor("id:sidebar-favorites");
     await app.waitFor("label:Favorite PinMeFolder");
 
+    // 1b. Right-clicking a pinned folder in Sidebar Favorites opens a compact folder & shell context menu
+    await app.rightClick("label:Favorite PinMeFolder");
+    await app.waitFor("label:Open in Terminal");
+    await app.waitFor("label:Copy path");
+    await app.waitFor("label:Properties");
+    await app.waitFor("Folder tools");
+    await app.waitFor("label:Move to Icon Grid");
+    await app.waitFor("label:Unpin from Favorites");
+    await app.waitFor("More options");
+    await app.keyboard.press("escape");
+    await app.waitFor("label:Open in Terminal", { state: "gone" });
+
     // 2. Drag TabMeFolder from file list onto Top Tab Bar empty space -> opens new tab
     const tabSrc = app.layout("label:TabMeFolder")!;
     const tabBar = app.layout("id:top-tab-bar")!;

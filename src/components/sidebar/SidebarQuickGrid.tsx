@@ -16,9 +16,10 @@ import {
   setKeyboardZone,
   type FavoriteFolder,
 } from "../../store";
-import { ContextMenu, MenuItem, MenuSeparator, MOTION_CLASSES, Text } from "../../ui";
+import { MenuItem, MOTION_CLASSES, Text } from "../../ui";
 import { FolderShortcutIcon } from "../FileEntryIcon";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
+import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
 import {
   normalizeSidebarPath,
   quickTone,
@@ -117,69 +118,66 @@ export function SidebarQuickGrid(props: {
                           dragging() ? "opacity-40" : ""
                         } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
                       >
-                        <ContextMenu
-                          trigger={
-                            <BaseButton
-                              selected={active()}
-                              accessibilityLabel={localizedQuickAccessLabel(
-                                cell().item.id,
-                                cell().item.label,
-                              )}
-                              onPress={() => {
-                                const targetPath = resolveShortcutNavigationPath(cell().item);
-                                batch(() => {
-                                  props.onFocusShortcut(targetPath);
-                                  setKeyboardZone("sidebar-grid");
-                                  navigate(targetPath, undefined, { keepZone: true });
-                                });
-                              }}
-                              class={`w-full items-center justify-center gap-1 rounded-(--radius) border py-2 focus-visible:outline-none ${
-                                active()
-                                  ? props.isShortcutCursor("sidebar-grid", cell().item.path)
-                                    ? "border-primary/70 bg-accent"
-                                    : "border-transparent bg-accent"
-                                  : props.isShortcutCursor("sidebar-grid", cell().item.path)
-                                    ? "border-primary/70 bg-sidebar-accent"
-                                    : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                              } ${MOTION_CLASSES.hoverWash}`}
-                            >
-                              <FolderShortcutIcon
-                                path={cell().item.path}
-                                size={18}
-                                systemSize={16}
-                                fallbackIcon={quickAccessIcon(cell().item.id ?? "folder")}
-                                fallbackTone={quickTone(cell().item.id)}
-                              />
-                              <Text class="truncate text-xs text-sidebar-foreground">
-                                {localizedQuickAccessLabel(cell().item.id, cell().item.label)}
-                              </Text>
-                            </BaseButton>
+                        <SidebarFolderContextMenu
+                          path={() => cell().item.path}
+                          resolvePath={() => resolveShortcutNavigationPath(cell().item)}
+                          label={() =>
+                            localizedQuickAccessLabel(cell().item.id, cell().item.label)
                           }
-                        >
-                          <MenuItem
-                            label={t("common.open")}
-                            icon="folder"
-                            onSelect={() => navigate(resolveShortcutNavigationPath(cell().item))}
-                          />
-                          <MenuItem
-                            label={t("common.openInNewTab")}
-                            icon="plus"
-                            onSelect={() => openNewTab(resolveShortcutNavigationPath(cell().item))}
-                          />
-                          <MenuSeparator />
-                          <MenuItem
-                            label={t("sidebar.moveToFavorites")}
-                            icon="pin"
-                            onSelect={() =>
-                              moveSidebarShortcut(
-                                "grid",
-                                cell().item.path,
-                                "favorites",
-                                customFavorites().length,
-                              )
-                            }
-                          />
-                        </ContextMenu>
+                          trigger={(onContextMenu) => (
+                            <View onContextMenu={onContextMenu}>
+                              <BaseButton
+                                selected={active()}
+                                accessibilityLabel={localizedQuickAccessLabel(
+                                  cell().item.id,
+                                  cell().item.label,
+                                )}
+                                onPress={() => {
+                                  const targetPath = resolveShortcutNavigationPath(cell().item);
+                                  batch(() => {
+                                    props.onFocusShortcut(targetPath);
+                                    setKeyboardZone("sidebar-grid");
+                                    navigate(targetPath, undefined, { keepZone: true });
+                                  });
+                                }}
+                                class={`w-full items-center justify-center gap-1 rounded-(--radius) border py-2 focus-visible:outline-none ${
+                                  active()
+                                    ? props.isShortcutCursor("sidebar-grid", cell().item.path)
+                                      ? "border-primary/70 bg-accent"
+                                      : "border-transparent bg-accent"
+                                    : props.isShortcutCursor("sidebar-grid", cell().item.path)
+                                      ? "border-primary/70 bg-sidebar-accent"
+                                      : "border-transparent hover:bg-sidebar-accent active:bg-accent"
+                                } ${MOTION_CLASSES.hoverWash}`}
+                              >
+                                <FolderShortcutIcon
+                                  path={cell().item.path}
+                                  size={18}
+                                  systemSize={16}
+                                  fallbackIcon={quickAccessIcon(cell().item.id ?? "folder")}
+                                  fallbackTone={quickTone(cell().item.id)}
+                                />
+                                <Text class="truncate text-xs text-sidebar-foreground">
+                                  {localizedQuickAccessLabel(cell().item.id, cell().item.label)}
+                                </Text>
+                              </BaseButton>
+                            </View>
+                          )}
+                          extraItems={
+                            <MenuItem
+                              label={t("sidebar.moveToFavorites")}
+                              icon="pin"
+                              onSelect={() =>
+                                moveSidebarShortcut(
+                                  "grid",
+                                  cell().item.path,
+                                  "favorites",
+                                  customFavorites().length,
+                                )
+                              }
+                            />
+                          }
+                        />
                       </View>
                     );
                   }}
