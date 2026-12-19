@@ -81,6 +81,12 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 
 > **Note on `VeloFilesIndexService.exe` (Optional):** Both the installer and portable ZIP bundle `VeloFilesIndexService.exe`. The service is **not** installed or started automatically—if you want instant full-disk NTFS/ReFS search without running VeloFiles as Administrator, enable Quick Search in **Settings (`Ctrl+,`) → Tools** and click **Install Service** once. Communication is strictly local-only via Windows Named Pipe with zero network access.
 
+### Folders or Win+E stop working after uninstalling an older version
+
+1. Sign in to the affected Windows account and download the latest `setup.exe` installer from [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases). The portable ZIP has no uninstaller.
+2. Install VeloFiles in the **original installation folder** (by default, `%LOCALAPPDATA%\Programs\VeloFiles`). You can skip launching the app and enabling folder or Win+E integration.
+3. Uninstall VeloFiles from **Windows Settings → Apps**, then try opening a folder and pressing `Win+E`. If the problem persists, report it in [#23](https://github.com/shixiaozhong/VeloFiles/issues/23).
+
 ---
 
 ## Keyboard Shortcuts

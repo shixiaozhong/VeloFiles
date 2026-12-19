@@ -111,6 +111,9 @@ jobs:
             -SkipUpdateManifest `
             -SkipChecksums
 
+      - name: Test Explorer recovery after reinstalling and uninstalling VeloFiles
+        run: ./tests/windows-explorer-uninstall.ps1
+
       - name: Package and sign plugin payloads
         env:
           VELOFILES_PLUGIN_SIGNING_SEED: ${{ secrets.VELOFILES_PLUGIN_SIGNING_SEED }}
@@ -265,6 +268,11 @@ jobs:
             ### Windows ARM64 (Snapdragon / Copilot+ PC)
             - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-arm64-setup.exe`
             - **Portable / Auto-Update Archive**: `VeloFiles-${{ steps.version.outputs.version }}-windows-aarch64.zip` (includes `VeloFilesIndexService.exe`)
+
+            ### File Explorer recovery after uninstalling an older version (#23)
+            If folders or Win+E no longer open, use the affected Windows account to install this release with the **setup.exe** installer in the original folder. Then uninstall VeloFiles from Windows Settings. You can skip launching the app.
+
+            如果卸载旧版后无法打开文件夹或使用 Win+E，请用原 Windows 账户运行本版 **setup.exe 安装包**，安装到原目录后从 Windows 设置中卸载 VeloFiles。无需启动应用。
 
             ### Optional Official Plugins (On-Demand Install in Settings -> Plugin Marketplace)
             - **Unified Marketplace Registry**: `plugins-registry.json`

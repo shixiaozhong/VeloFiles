@@ -81,6 +81,12 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 
 > **关于 `VeloFilesIndexService.exe`（可选组件）：** 安装包与便携版均已内置 `VeloFilesIndexService.exe`，但**不会**在安装或启动时自动注册服务。如需在不以管理员身份运行 VeloFiles 的前提下享受全盘 NTFS/ReFS 秒搜，请在 **设置（`Ctrl+,`）→ 工具** 中启用快速搜索并点击一次 **安装服务**。该服务仅通过本机 Named Pipe 通信，无任何网络访问。
 
+### 卸载旧版后无法打开文件夹或使用 Win+E
+
+1. 登录出现问题的 Windows 账户，从 [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases) 下载新版 `setup.exe` 安装包。便携 ZIP 不含卸载程序。
+2. 将 VeloFiles 安装到**原安装目录**，默认是 `%LOCALAPPDATA%\Programs\VeloFiles`。无需启动应用或重新启用文件夹和 Win+E 接管。
+3. 在 Windows「设置 → 应用」中卸载 VeloFiles，再试试打开文件夹和按 `Win+E`。如仍有问题，请在 [#23](https://github.com/shixiaozhong/VeloFiles/issues/23) 反馈。
+
 ---
 
 ## 快捷键速查
