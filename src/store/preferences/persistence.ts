@@ -15,6 +15,7 @@ import type {
   IconStyle,
   GlobalHotkeyCombo,
   DefaultOpenLocation,
+  TerminalAppPreference,
   WindowBackdropPreference,
   DiskTreeMetric,
   DiskTreeSort,
@@ -70,6 +71,8 @@ export interface SavedPrefs {
   autostartOpenWindow?: boolean;
   singleWindowMode?: boolean;
   defaultOpenLocation?: DefaultOpenLocation;
+  terminalApp?: TerminalAppPreference;
+  terminalCustomPath?: string;
   restoreTabsOnStartup?: boolean;
   autoCheckUpdates?: boolean;
   autoDownloadUpdates?: boolean;
@@ -156,6 +159,8 @@ export function persistPrefs() {
     autostartOpenWindow: state._autostartOpenWindow(),
     singleWindowMode: state._singleWindowMode(),
     defaultOpenLocation: state._defaultOpenLocation(),
+    terminalApp: state._terminalApp(),
+    terminalCustomPath: state._terminalCustomPath(),
     restoreTabsOnStartup: state._restoreTabsOnStartup(),
     autoCheckUpdates: state._autoCheckUpdates(),
     autoDownloadUpdates: state._autoDownloadUpdates(),

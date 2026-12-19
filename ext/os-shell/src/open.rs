@@ -152,7 +152,7 @@ pub fn open_with_dialog(path: &str) -> Result<(), String> {
     }
 }
 
-fn resolve_target_dir(path: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_target_dir(path: &str) -> Result<PathBuf, String> {
     let p = Path::new(path);
     if p.is_dir() {
         return Ok(p.to_path_buf());
@@ -168,53 +168,7 @@ fn resolve_target_dir(path: &str) -> Result<PathBuf, String> {
 /// Launches the system terminal (Windows Terminal -> PowerShell -> cmd) rooted at `path`
 /// (or its parent directory when `path` is a file).
 pub fn open_in_terminal(path: &str) -> Result<(), String> {
-    let dir = resolve_target_dir(path)?;
-    #[cfg(target_os = "windows")]
-    {
-        if Command::new("wt.exe").arg("-d").arg(&dir).spawn().is_ok() {
-            return Ok(());
-        }
-        if Command::new("pwsh.exe")
-            .arg("-NoExit")
-            .current_dir(&dir)
-            .spawn()
-            .is_ok()
-        {
-            return Ok(());
-        }
-        if Command::new("powershell.exe")
-            .arg("-NoExit")
-            .current_dir(&dir)
-            .spawn()
-            .is_ok()
-        {
-            return Ok(());
-        }
-        Command::new("cmd.exe")
-            .arg("/K")
-            .current_dir(&dir)
-            .spawn()
-            .map_err(|e| format!("Could not open terminal in “{}”: {e}", dir.display()))?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .args(["-a", "Terminal"])
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| format!("Could not open Terminal in “{}”: {e}", dir.display()))?;
-        Ok(())
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        for term in ["x-terminal-emulator", "kitty", "wezterm", "gnome-terminal", "konsole"] {
-            if Command::new(term).current_dir(&dir).spawn().is_ok() {
-                return Ok(());
-            }
-        }
-        Err(format!("No terminal emulator found for “{}”.", dir.display()))
-    }
+    crate::terminal::open_in_terminal_with(path, "system", "")
 }
 
 #[cfg(target_os = "windows")]
@@ -659,6 +613,145 @@ pub fn pick_folder(initial_dir: &str, title: &str) -> Result<Option<String>, Str
     #[cfg(not(windows))]
     {
         let _ = (initial_dir, title);
+        Ok(None)
+    }
+}
+
+/// Opens the native OS file picker dialog rooted at `initial_dir` (or its nearest existing
+/// ancestor) with an optional file-type filter (e.g. `"Executable files (*.exe)"`, `"*.exe"`)
+/// and returns the selected file path, or `Ok(None)` if cancelled.
+pub fn pick_file(
+    initial_dir: &str,
+    title: &str,
+    filter_name: &str,
+    filter_spec: &str,
+) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let start_dir = resolve_existing_initial_dir(initial_dir);
+        let title_owned = title.trim().to_owned();
+        let filter_name_owned = filter_name.trim().to_owned();
+        let filter_spec_owned = filter_spec.trim().to_owned();
+        let handle = std::thread::Builder::new()
+            .name("os-shell-pick-file".to_owned())
+            .spawn(move || -> Result<Option<String>, String> {
+                use windows::Win32::Foundation::ERROR_CANCELLED;
+                use windows::Win32::System::Com::{
+                    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+                    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                };
+                use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+                use windows::Win32::UI::Shell::{
+                    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST,
+                    FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+                    SIGDN_FILESYSPATH,
+                };
+                use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+                use windows::core::{HRESULT, PCWSTR};
+
+                struct ComGuard(bool);
+                impl Drop for ComGuard {
+                    fn drop(&mut self) {
+                        if self.0 {
+                            unsafe { CoUninitialize() };
+                        }
+                    }
+                }
+
+                let hr = unsafe {
+                    CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+                };
+                let _guard = ComGuard(hr.is_ok());
+
+                unsafe {
+                    let dialog: IFileOpenDialog =
+                        CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                            .map_err(|e| format!("Could not open file picker: {e}"))?;
+                    let opts = dialog
+                        .GetOptions()
+                        .map_err(|e| format!("Could not read file picker options: {e}"))?;
+                    dialog
+                        .SetOptions(
+                            opts | FOS_FORCEFILESYSTEM
+                                | FOS_PATHMUSTEXIST
+                                | FOS_FILEMUSTEXIST
+                                | FOS_NOCHANGEDIR,
+                        )
+                        .map_err(|e| format!("Could not configure file picker: {e}"))?;
+
+                    if !title_owned.is_empty() {
+                        let w_title = wide(&title_owned);
+                        let _ = dialog.SetTitle(PCWSTR(w_title.as_ptr()));
+                    }
+
+                    if !filter_spec_owned.is_empty() {
+                        let primary_name = if filter_name_owned.is_empty() {
+                            filter_spec_owned.clone()
+                        } else {
+                            filter_name_owned
+                        };
+                        let w_name = wide(&primary_name);
+                        let w_spec = wide(&filter_spec_owned);
+                        let w_all_name = wide("All files (*.*)");
+                        let w_all_spec = wide("*.*");
+                        let mut specs = vec![COMDLG_FILTERSPEC {
+                            pszName: PCWSTR(w_name.as_ptr()),
+                            pszSpec: PCWSTR(w_spec.as_ptr()),
+                        }];
+                        if filter_spec_owned != "*.*" {
+                            specs.push(COMDLG_FILTERSPEC {
+                                pszName: PCWSTR(w_all_name.as_ptr()),
+                                pszSpec: PCWSTR(w_all_spec.as_ptr()),
+                            });
+                        }
+                        let _ = dialog.SetFileTypes(&specs);
+                        let _ = dialog.SetFileTypeIndex(1);
+                    }
+
+                    if let Some(dir) = start_dir {
+                        let norm = dir.to_string_lossy().replace('/', "\\");
+                        let w_dir = wide(&norm);
+                        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                            PCWSTR(w_dir.as_ptr()),
+                            None,
+                        ) {
+                            let _ = dialog.SetFolder(&item);
+                        }
+                    }
+
+                    let owner = GetForegroundWindow();
+                    match dialog.Show(owner) {
+                        Ok(()) => {
+                            let result = dialog
+                                .GetResult()
+                                .map_err(|e| format!("Could not read selected file: {e}"))?;
+                            let pwstr = result
+                                .GetDisplayName(SIGDN_FILESYSPATH)
+                                .map_err(|e| format!("Could not resolve selected file path: {e}"))?;
+                            let path_str = pwstr
+                                .to_string()
+                                .map_err(|e| format!("Invalid Unicode file path: {e}"))?;
+                            CoTaskMemFree(Some(pwstr.0 as *const _));
+                            if path_str.is_empty() {
+                                Ok(None)
+                            } else {
+                                Ok(Some(path_str))
+                            }
+                        }
+                        Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
+                        Err(e) => Err(format!("File picker failed: {e}")),
+                    }
+                }
+            })
+            .map_err(|e| format!("Could not spawn file picker thread: {e}"))?;
+
+        handle
+            .join()
+            .map_err(|_| "File picker thread panicked.".to_owned())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (initial_dir, title, filter_name, filter_spec);
         Ok(None)
     }
 }

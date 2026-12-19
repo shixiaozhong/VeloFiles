@@ -209,6 +209,12 @@ export const prefsHydrated: Promise<void> = Promise.all([
       ) {
         state._defaultOpenLocation.set(saved.defaultOpenLocation);
       }
+      if (typeof saved.terminalApp === "string" && saved.terminalApp.trim().length > 0) {
+        state._terminalApp.set(saved.terminalApp.trim());
+      }
+      if (typeof saved.terminalCustomPath === "string") {
+        state._terminalCustomPath.set(saved.terminalCustomPath.trim());
+      }
       if (typeof saved.restoreTabsOnStartup === "boolean") {
         state._restoreTabsOnStartup.set(saved.restoreTabsOnStartup);
       }

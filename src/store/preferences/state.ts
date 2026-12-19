@@ -16,6 +16,8 @@ import {
   type IconStyle,
   type GlobalHotkeyCombo,
   type DefaultOpenLocation,
+  type TerminalAppPreference,
+  type DetectedTerminalApp,
   type WindowBackdropPreference,
   type DiskTreeMetric,
   type DiskTreeSort,
@@ -87,6 +89,11 @@ export const _minimizeToTray = signal(false);
 export const _autostartOpenWindow = signal(false);
 export const _singleWindowMode = signal(false);
 export const _defaultOpenLocation = signal<DefaultOpenLocation>("home");
+export const _terminalApp = signal<TerminalAppPreference>("system");
+export const _terminalCustomPath = signal("");
+export const _detectedTerminals = signal<DetectedTerminalApp[]>([]);
+export const _detectedTerminalsLoading = signal(false);
+export const _detectedTerminalsLoaded = signal(false);
 export const _restoreTabsOnStartup = signal(true);
 export const _launchAtLogin = signal<boolean | null>(null);
 export const _launchAtLoginBusy = signal(false);

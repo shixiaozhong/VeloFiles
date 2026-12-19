@@ -18,6 +18,7 @@ import {
   SECTIONS,
   SETTINGS_KEYWORDS,
   STARTUP_GROUP_KEYWORDS,
+  TERMINAL_GROUP_KEYWORDS,
   type SettingsSectionId,
   type ShowCardFn,
 } from "./settings/settingsShared";
@@ -81,6 +82,7 @@ export function SettingsView() {
 
   const anyVisibleCard = () =>
     showCard("general", STARTUP_GROUP_KEYWORDS) ||
+    showCard("general", TERMINAL_GROUP_KEYWORDS) ||
     showCard("appearance", SETTINGS_KEYWORDS.language) ||
     showCard("appearance", SETTINGS_KEYWORDS.theme) ||
     showCard("appearance", SETTINGS_KEYWORDS.accent) ||

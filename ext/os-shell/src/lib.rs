@@ -20,6 +20,7 @@ mod packaged_verbs;
 mod quick_access;
 mod sort;
 mod sta;
+mod terminal;
 mod thumbnails;
 mod trash;
 mod window_focus;
@@ -33,6 +34,7 @@ pub use drag_out::ExternalDragResult;
 pub use drives::DriveInfo;
 pub use icons::{SystemIconRequest, SystemIconResult};
 pub use quick_access::PinnedFolder;
+pub use terminal::TerminalAppInfo;
 pub use thumbnails::ShellThumbnailInfo;
 pub use trash::{TrashItem, TrashJobProgress};
 
@@ -305,6 +307,35 @@ impl OsShell {
         open::open_in_terminal(&path)
     }
 
+    /// Launches the configured terminal (`"system"`, a detected preset id, or `"custom"` with
+    /// `custom_path`) rooted at `path` (or its parent folder if `path` is a file).
+    pub fn open_in_terminal_with(
+        path: String,
+        terminal_id: String,
+        custom_path: String,
+    ) -> Result<(), String> {
+        terminal::open_in_terminal_with(&path, &terminal_id, &custom_path)
+    }
+
+    /// Detects common terminal applications installed on this system.
+    pub fn detected_terminals() -> Vec<TerminalAppInfo> {
+        terminal::list_terminals()
+    }
+
+    /// Asynchronously detects common terminal applications installed on this system off the UI thread.
+    pub async fn detected_terminals_async() -> Vec<TerminalAppInfo> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(terminal::list_terminals)
+                .await
+                .unwrap_or_else(|_| terminal::list_terminals())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            terminal::list_terminals()
+        }
+    }
+
     /// Opens a file or folder in Visual Studio Code.
     pub fn open_in_vs_code(path: String) -> Result<(), String> {
         open::open_in_vscode(&path)
@@ -355,6 +386,27 @@ impl OsShell {
         #[cfg(target_arch = "wasm32")]
         {
             open::pick_folder(&initial_dir, &title)
+        }
+    }
+
+    /// Opens the native OS file picker dialog rooted at `initial_dir` (falling back to the nearest
+    /// existing ancestor directory) with an optional file filter and returns the selected file path,
+    /// or `null` when cancelled.
+    pub async fn pick_file(
+        initial_dir: String,
+        title: String,
+        filter_name: String,
+        filter_spec: String,
+    ) -> Result<Option<String>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || open::pick_file(&initial_dir, &title, &filter_name, &filter_spec))
+                .await
+                .map_err(|e| format!("File picker worker failed: {e}"))?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            open::pick_file(&initial_dir, &title, &filter_name, &filter_spec)
         }
     }
 

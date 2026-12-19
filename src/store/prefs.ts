@@ -5,6 +5,8 @@ export {
   type IconStyle,
   type GlobalHotkeyCombo,
   type DefaultOpenLocation,
+  type TerminalAppPreference,
+  type DetectedTerminalApp,
   type WindowBackdropPreference,
   type DiskTreeMetric,
   type DiskTreeSort,
@@ -119,6 +121,7 @@ export {
 } from "./preferences/appearance";
 export * from "./preferences/shortcuts";
 export * from "./preferences/startup";
+export * from "./preferences/terminal";
 export * from "./preferences/search";
 export * from "./preferences/updater";
 export * from "./preferences/diskTree";

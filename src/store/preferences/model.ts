@@ -17,6 +17,14 @@ export type { GroupByKey };
 export type IconStyle = "lucide" | "system";
 export type GlobalHotkeyCombo = "alt+space" | "ctrl+shift+space" | "ctrl+alt+space" | "alt+q";
 export type DefaultOpenLocation = "home" | "desktop" | "downloads" | "documents" | "user";
+export type TerminalAppPreference = "system" | "custom" | (string & {});
+
+export interface DetectedTerminalApp {
+  id: string;
+  name: string;
+  path: string;
+  iconUri?: string | null;
+}
 export type WindowBackdropPreference = "none" | "window" | "sidebar";
 export type DiskTreeMetric = "size" | "files";
 export type DiskTreeSort = "metric" | "oldest" | "newest";

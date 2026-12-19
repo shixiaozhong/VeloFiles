@@ -1262,3 +1262,73 @@ test("stages window backdrop transitions so surface turns opaque before DWM disa
   // Restore default "window"
   setWindowBackdrop("window");
 });
+
+test("scans installed terminals, switches default terminal in Settings, and persists custom executable path", async () => {
+  const detected = await OsShell.detectedTerminalsAsync();
+  expect(detected.length).toBeGreaterThan(0);
+  for (const item of detected) {
+    expect(item.iconUri ?? "").toContain("data:image/png;base64,");
+  }
+
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.waitFor("id:terminal-settings-group");
+  await app.waitFor("id:terminal-app-trigger");
+  await app.waitFor("System default");
+
+  // Open dropdown and select a detected terminal (e.g. Command Prompt (CMD) or the first detected one)
+  const target = detected.find((d) => d.id === "cmd") ?? detected[0];
+  await app.press("id:terminal-app-trigger");
+  await app.waitFor(target.name);
+  await app.press(`label:${target.name}`);
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).terminalApp === target.id;
+  });
+
+  // Switch to Custom executable, enter a custom .exe path, then collapse the editor
+  await app.press("id:terminal-app-trigger");
+  await app.waitFor("Custom executable…");
+  await app.press("label:Custom executable…");
+  await app.waitFor("id:terminal-custom-row");
+  await app.waitFor("id:terminal-custom-browse-btn");
+  await app.type("id:terminal-custom-path-input", "C:\\Tools\\WezTerm\\wezterm-gui.exe");
+  await app.waitFor("Custom (wezterm-gui.exe)");
+  await app.press("id:terminal-custom-done-btn");
+  await app.waitFor("id:terminal-custom-row", { state: "gone" });
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    if (typeof raw !== "string") return false;
+    const parsed = JSON.parse(raw);
+    return (
+      parsed.terminalApp === "custom" &&
+      parsed.terminalCustomPath === "C:\\Tools\\WezTerm\\wezterm-gui.exe"
+    );
+  });
+
+  // Reopen the custom editor from the dropdown's "Change custom executable…" item
+  await app.press("id:terminal-app-trigger");
+  await app.waitFor("Change custom executable…");
+  await app.press("label:Change custom executable…");
+  await app.waitFor("id:terminal-custom-row");
+  await app.press("id:terminal-custom-done-btn");
+  await app.waitFor("id:terminal-custom-row", { state: "gone" });
+
+  // Search for "terminal" across settings sections and verify the Terminal group matches
+  await app.press("id:settings-nav-appearance");
+  await app.type("id:settings-search-input", "terminal");
+  await app.waitFor("id:terminal-settings-group");
+  await app.press("label:Clear setting search");
+
+  // Restore back to System default
+  await app.press("id:settings-nav-general");
+  await app.press("id:terminal-app-trigger");
+  await app.press("label:System default");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).terminalApp === "system";
+  });
+});

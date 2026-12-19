@@ -27,6 +27,7 @@ import {
   setActivePane,
   type PaneId,
 } from "./tabs";
+import { terminalApp, terminalCustomPath } from "./prefs";
 import { addTagToPaths, type TagColor } from "./tags";
 import { currentWindowId } from "./windows";
 import { captureActionOrigin, showNotice, type ActionOrigin } from "./actionsCore";
@@ -35,8 +36,18 @@ import { openArchiveInnerEntry } from "./actionsArchive";
 export function openInTerminal(targetPath?: string) {
   const path = targetPath ?? paneState(activePane()).path;
   if (!path || isNonDirectoryPath(path)) return;
+  const app = terminalApp();
+  const customPath = terminalCustomPath();
+  if (app === "custom" && !customPath.trim()) {
+    showNotice(t("actions.terminalCustomPathMissing"), true);
+    return;
+  }
   try {
-    OsShell.openInTerminal(path);
+    if (typeof OsShell.openInTerminalWith === "function") {
+      OsShell.openInTerminalWith(path, app, customPath);
+    } else {
+      OsShell.openInTerminal(path);
+    }
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true);
   }

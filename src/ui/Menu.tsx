@@ -190,6 +190,7 @@ export function MenuItem(props: {
   onSelect?: () => void;
 }) {
   const iconTone = (): IconTone => (props.destructive ? "destructive" : "muted");
+  const hasLeadingIcon = () => Boolean(props.iconUri || props.icon);
 
   return (
     <BaseMenuItem
@@ -202,7 +203,7 @@ export function MenuItem(props: {
     >
       <View class="w-4 items-center justify-center">
         <If
-          when={props.checked !== undefined}
+          when={props.checked !== undefined && !hasLeadingIcon()}
           else={
             <If
               when={props.iconUri}
@@ -243,6 +244,13 @@ export function MenuItem(props: {
       </Text>
       <If when={props.shortcut}>
         {(sc) => <Text class="text-xs text-muted-foreground">{sc()}</Text>}
+      </If>
+      <If when={props.checked !== undefined && hasLeadingIcon()}>
+        <View class="w-4 shrink-0 items-center justify-center">
+          <If when={props.checked}>
+            <Icon name="check" size={14} tone="primary" />
+          </If>
+        </View>
       </If>
     </BaseMenuItem>
   );
