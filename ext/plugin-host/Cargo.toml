@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+plugin-process = { path = "../plugin-process" }
 nsh-core = "0.10.1"
 quickjs-jit = "0.15.1"
 serde = { version = "1", features = ["derive"] }

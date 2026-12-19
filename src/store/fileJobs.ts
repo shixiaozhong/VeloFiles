@@ -53,6 +53,7 @@ function controls(kind: ActiveTransferKind, jobId: number): TaskOptions {
 // Keep polling after a cancel request to collect partially completed transfers.
 export async function runFileJob<T extends JobProgress>(options: {
   kind: ActiveTransferKind;
+  beforeStart?: () => Promise<void>;
   start: () => number | Promise<number>;
   label?: string;
   windowId: string;
@@ -85,6 +86,13 @@ export async function runFileJob<T extends JobProgress>(options: {
     if (!(await task.ready) || task.disposed || task.status === "cancelling") {
       outcome = "cancelled";
       return null;
+    }
+    if (options.beforeStart) {
+      await options.beforeStart();
+      if (task.disposed || getBackgroundTask(task.id)?.status === "cancelling") {
+        outcome = "cancelled";
+        return null;
+      }
     }
     const jobId = await Promise.resolve(options.start());
     native = controls(kind, jobId);

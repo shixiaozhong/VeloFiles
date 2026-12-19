@@ -1,0 +1,203 @@
+use super::*;
+use std::thread;
+
+fn fixture() -> &'static Path {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let path = std::env::current_exe().unwrap().with_file_name(format!(
+            "fault-{}{}",
+            std::process::id(),
+            std::env::consts::EXE_SUFFIX
+        ));
+        assert!(
+            std::process::Command::new("rustc")
+                .args(["--edition=2024", "tests/fixtures/fault.rs", "-o"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        path
+    })
+}
+
+#[test]
+fn service_recovers_after_crash_timeout_and_overflow() {
+    let path = fixture();
+    let slot = Slot::default();
+    for op in ["crash", "hang", "oversize"] {
+        let start = Instant::now();
+        assert!(
+            slot.call_until(path, op.into(), start + Duration::from_millis(600))
+                .is_err()
+        );
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(slot.call(path, "ping".into()).unwrap(), "ok");
+    }
+}
+
+#[test]
+fn shutdown_interrupts_a_blocked_service_and_invalidates_queued_calls() {
+    let path = fixture();
+    let slot = slot_for("test.stop");
+    assert_eq!(slot.call(path, "ping".into()).unwrap(), "ok");
+    let pending = slot.clone();
+    let worker = thread::spawn(move || pending.call(path, "hang".into()));
+    thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    stop_service("test.stop");
+    assert!(worker.join().unwrap().is_err());
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(slot.call(path, "ping".into()).is_err());
+}
+
+#[test]
+fn one_shot_checks_exit_code_and_drains_stderr_concurrently() {
+    let run = |op: &str| {
+        plugin_process::run(
+            fixture(),
+            op.as_bytes().to_vec(),
+            Duration::from_secs(3),
+            1024,
+        )
+    };
+    assert!(run("crash").is_err());
+    assert!(run("bad-exit").unwrap_err().contains("42"));
+    assert!(run("oversize").unwrap_err().contains("limit"));
+    assert_eq!(run("noisy").unwrap(), b"ok\n");
+}
+
+#[test]
+fn deadline_covers_blocked_write_read_and_exit() {
+    let path = fixture();
+    let mut inputs = vec![
+        "hang".to_string(),
+        format!("hang\n{}", "x".repeat(2 * 1024 * 1024)),
+    ];
+    if cfg!(windows) {
+        inputs.push("close".to_string());
+    }
+    for input in inputs {
+        let start = Instant::now();
+        let err = plugin_process::run(path, input.into_bytes(), Duration::from_millis(500), 1024)
+            .unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn timeout_removes_descendants() {
+    let path = fixture();
+    let marker = path.with_extension("marker");
+    let input = format!("tree {}", marker.display());
+    assert!(
+        plugin_process::run(path, input.into_bytes(), Duration::from_millis(500), 1024)
+            .unwrap_err()
+            .contains("timed out")
+    );
+    thread::sleep(Duration::from_millis(1400));
+    assert!(!marker.exists(), "orphaned descendant survived");
+}
+
+fn invoke(id: &str, mode: &str, ms: u64) -> Result<Vec<u8>, String> {
+    plugin_process::run_reused(
+        id,
+        fixture(),
+        plugin_process::WorkerKind::Action,
+        mode.as_bytes().to_vec(),
+        Duration::from_millis(ms),
+    )
+}
+
+#[test]
+fn reusable_worker_is_exclusive_and_replaced_after_faults() {
+    let id = "test.recovery";
+    let mut pid = invoke(id, "ping", 2000).unwrap();
+    assert_eq!(invoke(id, "ping", 2000).unwrap(), pid);
+    for fault in ["crash", "hang", "partial", "oversize", "mismatch"] {
+        let start = Instant::now();
+        let err = invoke(id, fault, 400).unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        if matches!(fault, "hang" | "partial") {
+            assert!(err.contains("timed out"), "{err}");
+        }
+        let next = invoke(id, "ping", 2000).unwrap();
+        assert_ne!(next, pid);
+        pid = next;
+    }
+    assert_eq!(invoke(id, "no-read", 2000).unwrap(), pid);
+    assert!(
+        invoke(id, &"x".repeat(2 * 1024 * 1024), 400)
+            .unwrap_err()
+            .contains("timed out")
+    );
+    plugin_process::stop(id);
+}
+
+#[test]
+fn stopping_a_busy_pool_does_not_block_other_plugins() {
+    let id = "test.parallel";
+    let pid = invoke(id, "ping", 2000).unwrap();
+    let blocked = thread::spawn(move || invoke(id, "hang", 5000));
+    thread::sleep(Duration::from_millis(150));
+    let second = invoke(id, "ping", 2000).unwrap();
+    let other = invoke("test.neighbor", "ping", 2000).unwrap();
+    assert_ne!(pid, second);
+    assert_ne!(other, pid);
+    assert_ne!(other, second);
+    let start = Instant::now();
+    plugin_process::stop(id);
+    assert!(blocked.join().unwrap().is_err());
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert_eq!(invoke("test.neighbor", "ping", 2000).unwrap(), other);
+    plugin_process::stop("test.neighbor");
+}
+
+#[test]
+fn repeated_crashes_open_a_per_plugin_circuit_until_reset() {
+    let id = "test.breaker";
+    for _ in 0..3 {
+        assert!(invoke(id, "crash", 1500).is_err());
+    }
+    assert!(invoke(id, "ping", 1500).unwrap_err().contains("paused"));
+    plugin_process::stop(id);
+    assert!(invoke(id, "ping", 1500).is_ok());
+    plugin_process::stop(id);
+}
+
+#[test]
+fn warm_worker_retires_after_256_calls() {
+    let id = "test.retire";
+    let first = invoke(id, "ping", 2000).unwrap();
+    for _ in 1..256 {
+        assert_eq!(invoke(id, "ping", 2000).unwrap(), first);
+    }
+    assert_ne!(invoke(id, "ping", 2000).unwrap(), first);
+    plugin_process::stop(id);
+}
+
+#[test]
+#[ignore = "wall-clock idle reaping (62 seconds)"]
+fn idle_reaper_reclaims_preview_before_script() {
+    use plugin_process::{WorkerKind, run_reused};
+    let call = |name, kind| {
+        run_reused(
+            name,
+            fixture(),
+            kind,
+            b"ping".to_vec(),
+            Duration::from_secs(2),
+        )
+        .unwrap()
+    };
+    let preview = call("idle.preview", WorkerKind::Preview);
+    let script = call("idle.script", WorkerKind::Script);
+    thread::sleep(Duration::from_secs(32));
+    assert_ne!(call("idle.preview", WorkerKind::Preview), preview);
+    thread::sleep(Duration::from_secs(30));
+    assert_ne!(call("idle.script", WorkerKind::Script), script);
+    plugin_process::stop("idle.preview");
+    plugin_process::stop("idle.script");
+}

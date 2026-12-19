@@ -1,7 +1,7 @@
 // Live debounced recursive watcher coordinator for active Git repositories across open windows,
 // routed through the optional `official.git-integration` sidecar service plugin.
 import {
-  callGitServiceSync,
+  callGitServiceAsync,
   discoveredChildReposFor,
   gitEnvironment,
   gitRepoSummaryFor,
@@ -26,10 +26,10 @@ function normalizeWatchKey(path: string): string {
 let gitWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastWatchedRepoSignature = "";
 
-/** Synchronously releases Git directory watcher handles overlapping any of `paths` (call before delete/trash). */
-export function unwatchGitPaths(paths: string[]) {
+/** Releases Git directory watcher handles overlapping any of `paths` (call before delete/trash). */
+export async function unwatchGitPaths(paths: string[]) {
   if (paths.length === 0 || !isGitPluginActive()) return;
-  callGitServiceSync({ op: "unwatchUnder", paths });
+  await callGitServiceAsync({ op: "unwatchUnder", paths });
 }
 
 /** Stops all active Git repository watchers and clears the poll interval. */
@@ -40,7 +40,7 @@ export function stopGitWatchers() {
   }
   lastWatchedRepoSignature = "";
   if (isGitPluginActive()) {
-    callGitServiceSync({ op: "stopAllWatchers" });
+    void callGitServiceAsync({ op: "stopAllWatchers" });
   }
 }
 
@@ -99,7 +99,7 @@ export function syncGitWatchers(paused = false) {
   const sig = repoRoots.map(normalizeWatchKey).sort().join("|");
   if (sig !== lastWatchedRepoSignature) {
     lastWatchedRepoSignature = sig;
-    callGitServiceSync({ op: "setWatchedRepos", repoRoots });
+    void callGitServiceAsync({ op: "setWatchedRepos", repoRoots });
   }
 
   if (repoRoots.length === 0) {
@@ -111,14 +111,19 @@ export function syncGitWatchers(paused = false) {
   }
 
   if (gitWatchTimer === null) {
-    gitWatchTimer = setInterval(() => {
+    let polling = false;
+    const timer = setInterval(async () => {
+      if (polling || timer !== gitWatchTimer) return;
       if (!isGitStatusActive()) {
         stopGitWatchers();
         return;
       }
-      const dirty = callGitServiceSync<string[]>({ op: "takeDirtyRepos" }) ?? [];
-      if (dirty.length === 0) return;
+      polling = true;
+      const dirty = await callGitServiceAsync<string[]>({ op: "takeDirtyRepos" });
+      polling = false;
+      if (timer !== gitWatchTimer || !dirty?.length) return;
       handleWatchedReposDirty(dirty);
     }, GIT_WATCH_POLL_MS);
+    gitWatchTimer = timer;
   }
 }

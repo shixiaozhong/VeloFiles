@@ -5,9 +5,7 @@
 //! `image`) or a 1-line JSON header + raw 12-byte-per-vertex `mesh3d` binary buffer from `stdout`,
 //! registering the mesh directly into [`crate::model3d::store_cached_mesh`] with zero JS copy.
 
-use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -273,6 +271,7 @@ pub fn run_preview_sidecar(
     target_file_path: &str,
     request_json: &str,
     timeout_ms: u32,
+    worker_plugin_id: Option<&str>,
 ) -> Result<FilePreviewResult, String> {
     let exe = Path::new(exe_path);
     if !exe.is_file() {
@@ -282,77 +281,12 @@ pub fn run_preview_sidecar(
         .map(|m| m.len() as f64)
         .unwrap_or(0.0);
 
-    let mut cmd = Command::new(exe);
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(parent) = exe.parent() {
-        if parent.is_dir() {
-            cmd.current_dir(parent);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start preview plugin “{}”: {e}", exe.display()))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let req_bytes = request_json.as_bytes().to_vec();
-        let _ = stdin.write_all(&req_bytes);
-        let _ = stdin.flush();
-    }
-
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Failed to capture sidecar stdout.".to_owned())?;
-    let mut stderr = child.stderr.take();
-
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<u8>, String>>(1);
-    std::thread::spawn(move || {
-        let mut buf = Vec::with_capacity(64 * 1024);
-        // Cap sidecar output at 64 MB so a runaway plugin cannot exhaust host RAM.
-        let res = stdout
-            .by_ref()
-            .take(64 * 1024 * 1024)
-            .read_to_end(&mut buf)
-            .map(|_| buf)
-            .map_err(|e| format!("Failed reading preview plugin output: {e}"));
-        let _ = tx.send(res);
-    });
-
-    let wait_budget = Duration::from_millis((timeout_ms.clamp(500, 60_000)) as u64);
-    let raw_out = match rx.recv_timeout(wait_budget) {
-        Ok(res) => {
-            let _ = child.wait();
-            res?
-        }
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "Preview plugin timed out after {} ms.",
-                wait_budget.as_millis()
-            ));
-        }
+    let input = request_json.as_bytes().to_vec();
+    let timeout = Duration::from_millis(timeout_ms.clamp(500, 60_000) as u64);
+    let raw_out = if let Some(id) = worker_plugin_id {
+        plugin_process::run_reused(id, exe, plugin_process::WorkerKind::Preview, input, timeout)?
+    } else {
+        plugin_process::run(exe, input, timeout, 64 * 1024 * 1024)?
     };
-
-    if raw_out.is_empty() {
-        let mut err_text = String::new();
-        if let Some(mut se) = stderr.take() {
-            let _ = se.by_ref().take(4096).read_to_string(&mut err_text);
-        }
-        let trimmed = err_text.trim();
-        if !trimmed.is_empty() {
-            return Err(format!("Preview plugin error: {trimmed}"));
-        }
-    }
-
     parse_sidecar_stdout(&raw_out, total_bytes)
 }

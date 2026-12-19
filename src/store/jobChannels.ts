@@ -12,10 +12,10 @@ export function createJobChannels(kind: "gitStatus" | "folderSize", interval: nu
   function start(
     channel: string,
     job: {
-      open: () => number;
+      open: () => number | Promise<number>;
       label?: string;
       hidden?: boolean;
-      poll: (task: BackgroundTask, id: number) => TaskResult | null;
+      poll: (task: BackgroundTask, id: number) => TaskResult | null | Promise<TaskResult | null>;
       release: (id: number | undefined) => void;
       immediate?: boolean;
     },
@@ -35,20 +35,30 @@ export function createJobChannels(kind: "gitStatus" | "folderSize", interval: nu
       },
     });
     channels.set(channel, task);
-    function poll() {
-      if (task.disposed || jobId === undefined) return;
+    let polling = false;
+    async function poll() {
+      if (task.disposed || jobId === undefined || polling) return;
+      polling = true;
       try {
-        const result = job.poll(task, jobId);
-        if (result) task.finish(result);
+        const pending = job.poll(task, jobId);
+        const result = pending instanceof Promise ? await pending : pending;
+        if (!task.disposed && result) task.finish(result);
       } catch (err) {
         task.finish("failed");
         logWarn("tasks", `Could not poll ${kind}`, err);
+      } finally {
+        polling = false;
       }
     }
-    void task.ready.then((ready) => {
+    void task.ready.then(async (ready) => {
       if (!ready || task.disposed) return;
       try {
-        jobId = job.open();
+        const opened = job.open();
+        jobId = typeof opened === "number" ? opened : await opened;
+        if (task.disposed) {
+          job.release(jobId);
+          return;
+        }
         timer = setInterval(poll, interval);
         if (job.immediate) poll();
       } catch (err) {

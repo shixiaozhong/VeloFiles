@@ -60,38 +60,57 @@ interface ServiceEnvelope<T> {
   error?: string;
 }
 
-export function callGitServiceSync<T>(req: Record<string, unknown>): T | null {
-  const plugin = getActiveGitPlugin();
-  if (!plugin) return null;
-  try {
-    const raw = PluginHost.serviceCall(
-      plugin.id,
-      plugin.manifest.entry,
-      JSON.stringify(req),
-    );
-    const parsed = JSON.parse(raw) as ServiceEnvelope<T>;
-    if (!parsed || !parsed.ok) return null;
-    return parsed.data ?? null;
-  } catch {
-    return null;
-  }
+// Keep command ordering (especially invalidation before a rescan) without
+// blocking the UI. A failed session invalidates queued requests and job IDs.
+let serviceTail = Promise.resolve();
+let serviceGeneration = 0;
+let pendingCalls = 0;
+let failures = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function resetService() {
+  serviceGeneration++;
+  if (retryTimer !== undefined) clearTimeout(retryTimer);
+  retryTimer = undefined;
+  PluginHost.stopService(OFFICIAL_GIT_PLUGIN_ID);
 }
 
-export async function callGitServiceAsync<T>(req: Record<string, unknown>): Promise<T | null> {
-  const plugin = getActiveGitPlugin();
-  if (!plugin) return null;
-  try {
-    const raw = await PluginHost.serviceCallAsync(
-      plugin.id,
-      plugin.manifest.entry,
-      JSON.stringify(req),
-    );
-    const parsed = JSON.parse(raw) as ServiceEnvelope<T>;
-    if (!parsed || !parsed.ok) return null;
-    return parsed.data ?? null;
-  } catch {
-    return null;
+function handleServiceFailure() {
+  resetService();
+  if (!isGitPluginActive()) return;
+  const delay = Math.min(30_000, 1000 * 2 ** Math.min(failures++, 5));
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    if (isGitPluginActive()) void runAsyncEnvProbe(gitExecutablePath(), true, true);
+  }, delay);
+  envProbed = false;
+  _gitEnv.set({ available: false, version: "", executablePath: gitExecutablePath(),
+    error: "Git plugin service unavailable" });
+}
+
+export function callGitServiceAsync<T>(req: Record<string, unknown>): Promise<T | null> {
+  if (!isGitPluginActive() || retryTimer !== undefined || pendingCalls >= 32) {
+    return Promise.resolve(null);
   }
+  const generation = serviceGeneration;
+  pendingCalls++;
+  const call = serviceTail.then(async () => {
+    const plugin = getActiveGitPlugin();
+    if (!plugin || generation !== serviceGeneration) return null;
+    try {
+      const raw = await PluginHost.serviceCallAsync(plugin.id, plugin.manifest.entry, JSON.stringify(req));
+      if (!isGitPluginActive() || generation !== serviceGeneration) return null;
+      const parsed = JSON.parse(raw) as ServiceEnvelope<T>;
+      if (typeof parsed?.ok !== "boolean") throw new Error("Invalid service response");
+      if (req.op === "pollJob" || req.op === "takeDirtyRepos") failures = 0;
+      return parsed.ok ? parsed.data ?? null : null;
+    } catch {
+      if (generation === serviceGeneration) handleServiceFailure();
+      return null;
+    }
+  });
+  serviceTail = call.then(() => { pendingCalls--; }, () => { pendingCalls--; });
+  return call;
 }
 
 function normalizeKey(path: string): string {
@@ -325,14 +344,14 @@ export function invalidateGitStatusForDir(
   options?: { listingWillReload?: boolean },
 ) {
   if (!isGitPluginActive() || !normalizeKey(dirPath)) return;
-  callGitServiceSync({ op: "invalidatePath", path: dirPath });
+  void callGitServiceAsync({ op: "invalidatePath", path: dirPath });
   if (!options?.listingWillReload) _gitRefreshSeq.update((n) => n + 1);
 }
 
 /** Clears all sidecar and JS Git status caches and triggers active panes to re-scan. */
 export function clearGitStatusCache() {
   if (isGitPluginActive()) {
-    callGitServiceSync({ op: "clearCache" });
+    void callGitServiceAsync({ op: "clearCache" });
   }
   batch(() => {
     entryStatusCache.clear();
@@ -361,11 +380,13 @@ export function bumpGitRefreshSeq() {
 
 /** Stops all active Git status poll timers, cancels background jobs, and stops sidecar services cleanly. */
 export function cleanupGitStatusJobs() {
+  envProbeGen++;
   channels.stopAll();
   envInitialized = false;
   envProbed = false;
   try {
-    PluginHost.stopService(OFFICIAL_GIT_PLUGIN_ID);
+    resetService();
+    failures = 0;
     PluginHost.stopAllServices();
   } catch {
     // Ignore during headless teardown if mocked.
@@ -405,18 +426,20 @@ export function requestGitStatusForDir(
     force,
   };
 
+  const generation = serviceGeneration;
   channels.start(channel, {
     label: trimmedDir,
-    open: () => callGitServiceSync<number>(reqPayload) ?? 0,
+    open: async () => (await callGitServiceAsync<number>(reqPayload)) ?? 0,
     immediate: true,
     release: (id) => {
-      if (id !== undefined && id > 0) {
-        callGitServiceSync({ op: "releaseJob", jobId: id });
+      if (generation === serviceGeneration && id !== undefined && id > 0) {
+        void callGitServiceAsync({ op: "releaseJob", jobId: id });
       }
     },
-    poll(_task, jobId) {
-      if (!jobId || !isGitStatusActive()) return "completed";
-      const snap = callGitServiceSync<GitPollSnapshot>({ op: "pollJob", jobId });
+    async poll(task, jobId) {
+      if (!jobId || !isGitStatusActive() || generation !== serviceGeneration) return "completed";
+      const snap = await callGitServiceAsync<GitPollSnapshot>({ op: "pollJob", jobId });
+      if (task.disposed || generation !== serviceGeneration) return "cancelled";
       if (!snap) return "failed";
       let changed = false;
       if (snap.repoSummary !== undefined) {

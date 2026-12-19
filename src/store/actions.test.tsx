@@ -774,6 +774,26 @@ test("replacing a scan channel invalidates an already queued poll", async () => 
   }
 });
 
+test("a cancelled Git channel releases a late job without polling it", async () => {
+  await taskSettingsReady;
+  const channels = createJobChannels("gitStatus", 10);
+  let resolveOpen!: (id: number) => void;
+  const released: number[] = [];
+  let polls = 0;
+  channels.start("left", {
+    open: () => new Promise<number>((resolve) => { resolveOpen = resolve; }),
+    immediate: true,
+    poll: () => { polls++; return "completed"; },
+    release: (id) => { if (id !== undefined) released.push(id); },
+  });
+  await Promise.resolve();
+  channels.stop("left");
+  resolveOpen(77);
+  await Promise.resolve();
+  expect(polls).toBe(0);
+  expect(released).toEqual([77]);
+});
+
 test("only manual size calculations appear alongside user transfers during navigation", async () => {
   await taskSettingsReady;
   const before = inlineTasks().length;

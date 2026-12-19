@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Builds VeloFiles for Windows with the background NTFS/ReFS indexing service bundled.
+Builds VeloFiles for Windows with the indexing service and isolated script plugin host.
 
 .DESCRIPTION
 Builds `VeloFilesIndexService.exe` in release mode, runs `nsh package --target windows`,
-copies `VeloFilesIndexService.exe` alongside `VeloFiles.exe`, refreshes `VeloFiles.zip`,
+copies both `VeloFilesPluginHost.exe` and the service alongside `VeloFiles.exe`, refreshes `VeloFiles.zip`,
 compiles the Inno Setup installer (`VeloFiles-setup.exe`) when `ISCC.exe` is available,
 and generates the NSH whole-app update manifest (`latest.json`) for GitHub Releases.
 #>
@@ -403,6 +403,12 @@ function Update-VeloFilesInnoScript([string]$IssPath, [string]$AppId) {
 
 Push-Location $repoRoot
 try {
+  Write-Host "[1/5] Building VeloFilesPluginHost (release)..."
+  & cargo build --release --manifest-path "ext\plugin-host\Cargo.toml" --bin "VeloFilesPluginHost"
+  if ($LASTEXITCODE -ne 0) {
+    throw "cargo build failed for VeloFilesPluginHost (exit code $LASTEXITCODE)."
+  }
+  $pluginHostSrc = Join-Path $repoRoot "ext\plugin-host\target\release\VeloFilesPluginHost.exe"
   if (-not $SkipServiceBuild) {
     Write-Host "[1/5] Building VeloFilesIndexService (release)..."
     & cargo build --release --manifest-path "ext\quick-search\Cargo.toml" --bin "VeloFilesIndexService"
@@ -436,7 +442,8 @@ try {
     throw "Expected packaged directory at '$stageDir'."
   }
 
-  Write-Host "[3/5] Bundling VeloFilesIndexService.exe into VeloFiles directory..."
+  Write-Host "[3/5] Bundling the plugin host and indexing service..."
+  Copy-Item -LiteralPath $pluginHostSrc -Destination $stageDir -Force
   $bundledService = Join-Path $stageDir "VeloFilesIndexService.exe"
   Copy-Item -LiteralPath $serviceSrc -Destination $bundledService -Force
 
@@ -455,15 +462,11 @@ try {
 
   $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
   try {
-    $hasServiceEntry = $false
-    foreach ($entry in $zipArchive.Entries) {
-      if ($entry.FullName -replace '\\', '/' -eq "VeloFiles/VeloFilesIndexService.exe") {
-        $hasServiceEntry = $true
-        break
+    $entries = $zipArchive.Entries.FullName -replace '\\', '/'
+    foreach ($file in @("VeloFilesIndexService.exe", "VeloFilesPluginHost.exe")) {
+      if ($entries -notcontains "VeloFiles/$file") {
+        throw "Verification failed: VeloFiles/$file missing from '$zipPath'."
       }
-    }
-    if (-not $hasServiceEntry) {
-      throw "Verification failed: VeloFiles/VeloFilesIndexService.exe missing from '$zipPath'."
     }
   } finally {
     $zipArchive.Dispose()
@@ -471,6 +474,11 @@ try {
 
   $manifest = Get-Content -LiteralPath (Join-Path $repoRoot "nsh.json") -Raw | ConvertFrom-Json
   $appId = [string]$manifest.id
+  # NSH also writes an update ZIP before the helper executables are staged.
+  $nshArchive = Join-Path $resolvedOutDir "VeloFiles-$($manifest.version)-windows-${updaterArch}.zip"
+  if (Test-Path -LiteralPath $nshArchive -PathType Leaf) {
+    Copy-Item -LiteralPath $zipPath -Destination $nshArchive -Force
+  }
 
   $issPath = Join-Path $resolvedOutDir "VeloFiles.iss"
   if (Test-Path -LiteralPath $issPath -PathType Leaf) {
@@ -478,6 +486,11 @@ try {
   }
 
   $setupPath = Join-Path $resolvedOutDir "VeloFiles-setup.exe"
+  # The initial NSH installer lacks both helper executables. Only distribute
+  # an installer compiled from the final staging directory, even with -SkipInstaller.
+  if (Test-Path -LiteralPath $setupPath -PathType Leaf) {
+    Remove-Item -LiteralPath $setupPath -Force
+  }
   if (-not $SkipInstaller) {
     $iscc = Resolve-IsccExecutable $IsccPath
     if ($null -ne $iscc -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
@@ -523,6 +536,7 @@ try {
   foreach ($artifact in @(
     (Join-Path $stageDir "VeloFiles.exe"),
     $bundledService,
+    (Join-Path $stageDir "VeloFilesPluginHost.exe"),
     $zipPath,
     $setupPath
   )) {

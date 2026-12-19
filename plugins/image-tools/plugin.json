@@ -3,7 +3,7 @@
   "id": "official.image-tools",
   "name": "Batch Image Converter & Optimizer",
   "nameZh": "图片批量转换与压缩",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "VeloFiles Official",
   "description": "Native Rust batch image converter for PNG, JPG, WebP, ICO, AVIF, and HEIC with magic-byte detection, Windows WIC fallback, resizing, JPEG quality tuning, and EXIF stripping.",
   "descriptionZh": "原生 Rust 图片批量处理工具：支持 PNG / JPG / WebP / ICO / AVIF / HEIC 互转（支持按文件头自动识别与系统 WIC 兜底解码）、等比缩放、画质控制及清除 EXIF 隐私元数据。",
@@ -13,6 +13,7 @@
   "official": true,
   "minAppVersion": "0.5.0",
   "runtime": "sidecar",
+  "workerProtocol": "framed-v1",
   "entry": "velofiles-image-tools.exe",
   "permissions": ["fs:read", "fs:write"],
   "contributes": {

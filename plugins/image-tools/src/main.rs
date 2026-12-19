@@ -404,13 +404,9 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn run() -> Result<ActionResponse, String> {
-    let mut input = String::new();
-    std::io::stdin()
-        .read_to_string(&mut input)
-        .map_err(|e| format!("Failed to read stdin: {e}"))?;
+fn run(input: &[u8]) -> Result<ActionResponse, String> {
     let req: ActionRequest =
-        serde_json::from_str(&input).map_err(|e| format!("Invalid action request: {e}"))?;
+        serde_json::from_slice(input).map_err(|e| format!("Invalid action request: {e}"))?;
     let is_zh = req.locale.to_ascii_lowercase().starts_with("zh");
 
     let files: Vec<&ActionEntry> = req.entries.iter().filter(|e| !e.is_dir).collect();
@@ -486,24 +482,19 @@ fn run() -> Result<ActionResponse, String> {
     })
 }
 
-fn main() {
-    let resp = match run() {
-        Ok(r) => r,
-        Err(err) => ActionResponse {
+fn main() -> std::io::Result<()> {
+    plugin_process::serve(|input| {
+        let resp = run(input).unwrap_or_else(|err| ActionResponse {
             ok: false,
             message: None,
             is_error: None,
             refresh: None,
             error: Some(err),
-        },
-    };
-    let line = serde_json::to_string(&resp)
-        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Serialization failed\"}".to_owned());
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
-    let _ = out.write_all(line.as_bytes());
-    let _ = out.write_all(b"\n");
-    let _ = out.flush();
+        });
+        let mut line = serde_json::to_vec(&resp)?;
+        line.push(b'\n');
+        Ok(line)
+    })
 }
 
 #[cfg(test)]

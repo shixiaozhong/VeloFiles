@@ -210,6 +210,7 @@ impl FilePreview {
         target_file_path: String,
         request_json: String,
         timeout_ms: u32,
+        worker_plugin_id: Option<String>,
     ) -> Result<FilePreviewResult, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -219,6 +220,7 @@ impl FilePreview {
                     &target_file_path,
                     &request_json,
                     timeout_ms,
+                    worker_plugin_id.as_deref(),
                 )
             })
             .await
@@ -231,6 +233,7 @@ impl FilePreview {
                 &target_file_path,
                 &request_json,
                 timeout_ms,
+                worker_plugin_id.as_deref(),
             )
         }
     }

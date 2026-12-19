@@ -1,178 +1,176 @@
-//! Persistent JSON-lines (NDJSON) sidecar service manager for stateful plugins
-//! (such as `official.git-integration`).
-//!
-//! Spawns a plugin's sidecar executable lazily on the first request (windowless on Windows),
-//! exchanges 1-line JSON requests/responses over stdin/stdout pipes, automatically respawns
-//! once if a pipe breaks, and shuts down + reaps the process immediately when the plugin is
-//! disabled, updated, uninstalled, or the app exits.
-
+//! Persistent NDJSON services. A pipe worker can block, the owner of the job cannot.
+//! Never hold the registry lock across process creation, pipe I/O or a response wait.
+use plugin_process::Process;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+const MAX_LINE: u64 = 8 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+type Response = Result<String, String>;
+type Request = (String, mpsc::Sender<Response>);
+
 struct RunningService {
-    exe_path: PathBuf,
-    child: Child,
-    stdin: Option<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    path: PathBuf,
+    process: Process,
+    requests: mpsc::SyncSender<Request>,
 }
 
 impl RunningService {
-    fn spawn(exe_path: &Path) -> Result<Self, String> {
-        let mut cmd = Command::new(exe_path);
-        if let Some(parent) = exe_path.parent() {
-            cmd.current_dir(parent);
-        }
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to start plugin service “{}”: {e}", exe_path.display()))?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "Failed to attach stdin pipe to plugin service.".to_owned())?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "Failed to attach stdout pipe to plugin service.".to_owned())?;
-
+    fn spawn(path: &Path) -> Result<Self, String> {
+        let mut process = Process::spawn(path, false)?;
+        let mut stdin = process.child.stdin.take().ok_or("Missing service stdin")?;
+        let mut stdout = BufReader::new(
+            process
+                .child
+                .stdout
+                .take()
+                .ok_or("Missing service stdout")?,
+        );
+        let (requests, rx) = mpsc::sync_channel::<Request>(16);
+        std::thread::Builder::new()
+            .name("plugin-service-io".into())
+            .spawn(move || {
+                for (message, reply) in rx {
+                    let result = (|| {
+                        writeln!(stdin, "{message}")
+                            .and_then(|_| stdin.flush())
+                            .map_err(|e| format!("Plugin service write failed: {e}"))?;
+                        let mut line = String::new();
+                        stdout
+                            .by_ref()
+                            .take(MAX_LINE + 1)
+                            .read_line(&mut line)
+                            .map_err(|e| format!("Plugin service read failed: {e}"))?;
+                        if !line.ends_with('\n') || line.len() as u64 > MAX_LINE {
+                            return Err(
+                                "Plugin service exited or exceeded its response limit".into()
+                            );
+                        }
+                        line.pop();
+                        Ok(line)
+                    })();
+                    let failed = result.is_err();
+                    if reply.send(result).is_err() || failed {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
         Ok(Self {
-            exe_path: exe_path.to_path_buf(),
-            child,
-            stdin: Some(stdin),
-            stdout: BufReader::new(stdout),
+            path: path.to_owned(),
+            process,
+            requests,
         })
-    }
-
-    fn is_alive_for(&mut self, exe_path: &Path) -> bool {
-        if self.exe_path != exe_path {
-            return false;
-        }
-        matches!(self.child.try_wait(), Ok(None))
-    }
-
-    fn roundtrip(&mut self, req_json: &str) -> Result<String, String> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| "Plugin service stdin is closed.".to_owned())?;
-        let compact = req_json.replace(['\r', '\n'], " ");
-        stdin
-            .write_all(compact.as_bytes())
-            .and_then(|_| stdin.write_all(b"\n"))
-            .and_then(|_| stdin.flush())
-            .map_err(|e| format!("Plugin service write failed: {e}"))?;
-
-        let mut line = String::new();
-        let n = self
-            .stdout
-            .read_line(&mut line)
-            .map_err(|e| format!("Plugin service read failed: {e}"))?;
-        if n == 0 {
-            return Err("Plugin service exited unexpectedly (EOF).".to_owned());
-        }
-        Ok(line.trim().to_owned())
-    }
-
-    fn shutdown(mut self) {
-        if let Some(mut stdin) = self.stdin.take() {
-            let _ = stdin.write_all(b"{\"op\":\"shutdown\"}\n");
-            let _ = stdin.flush();
-        }
-        let deadline = Instant::now() + Duration::from_millis(250);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(12));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
-type ServiceSlot = Arc<Mutex<Option<RunningService>>>;
+// The slot is captured before dispatching blocking work. Removing it invalidates
+// queued calls so a late request cannot revive a disabled or uninstalled service.
+#[derive(Default)]
+pub struct Slot {
+    state: Mutex<State>,
+}
 
-fn service_registry() -> &'static Mutex<HashMap<String, ServiceSlot>> {
-    static REG: OnceLock<Mutex<HashMap<String, ServiceSlot>>> = OnceLock::new();
+#[derive(Default)]
+struct State {
+    stopped: bool,
+    service: Option<RunningService>,
+}
+
+fn registry() -> &'static Mutex<HashMap<String, Arc<Slot>>> {
+    static REG: OnceLock<Mutex<HashMap<String, Arc<Slot>>>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn slot_for(plugin_id: &str) -> ServiceSlot {
-    let mut reg = service_registry().lock().unwrap_or_else(|e| e.into_inner());
-    reg.entry(plugin_id.to_owned())
-        .or_insert_with(|| Arc::new(Mutex::new(None)))
+pub fn slot_for(id: &str) -> Arc<Slot> {
+    registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(id.to_owned())
+        .or_default()
         .clone()
 }
 
-pub fn call_service(plugin_id: &str, exe_path: &Path, req_json: &str) -> Result<String, String> {
-    let slot = slot_for(plugin_id);
-    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
-
-    for attempt in 0..2 {
-        let needs_spawn = match guard.as_mut() {
-            Some(svc) => !svc.is_alive_for(exe_path),
-            None => true,
-        };
-        if needs_spawn {
-            if let Some(old) = guard.take() {
-                old.shutdown();
-            }
-            *guard = Some(RunningService::spawn(exe_path)?);
-        }
-
-        if let Some(svc) = guard.as_mut() {
-            match svc.roundtrip(req_json) {
-                Ok(resp) => return Ok(resp),
-                Err(err) => {
-                    if let Some(broken) = guard.take() {
-                        broken.shutdown();
-                    }
-                    if attempt == 1 {
-                        return Err(err);
-                    }
-                }
-            }
-        }
+impl Slot {
+    fn stop(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.stopped = true;
+        let old = state.service.take();
+        drop(state);
+        drop(old);
     }
-    Err("Plugin service call failed after respawn.".to_owned())
+
+    pub fn call(&self, path: &Path, request: String) -> Response {
+        self.call_until(path, request, Instant::now() + REQUEST_TIMEOUT)
+    }
+
+    fn call_until(&self, path: &Path, request: String, deadline: Instant) -> Response {
+        let request = request.replace(['\r', '\n'], " ");
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.stopped {
+            return Err("Plugin service stopped".into());
+        }
+        if state.service.as_ref().is_none_or(|svc| svc.path != path) {
+            drop(state);
+            let new = RunningService::spawn(path)?;
+            state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.stopped {
+                return Err("Plugin service stopped".into());
+            }
+            if state.service.as_ref().is_none_or(|svc| svc.path != path) {
+                state.service = Some(new);
+            }
+        }
+        let svc = state.service.as_ref().ok_or("Missing plugin service")?;
+        let pid = svc.process.child.id();
+        let (tx, rx) = mpsc::channel();
+        let sent = svc.requests.try_send((request, tx));
+        drop(state);
+        let response = match sent {
+            Ok(()) => rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|e| format!("Plugin service response: {e}"))
+                .and_then(|v| v),
+            Err(mpsc::TrySendError::Full(_)) => return Err("Plugin service busy".into()),
+            Err(_) => Err("Plugin service disconnected".into()),
+        };
+        if response.is_err() {
+            // Discard the entire session. Never replay an operation on a new
+            // service with different job IDs or apply a late reply to a new call.
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state
+                .service
+                .as_ref()
+                .is_some_and(|s| s.process.child.id() == pid)
+            {
+                state.service.take();
+            }
+        }
+        response
+    }
 }
 
-pub fn stop_service(plugin_id: &str) {
-    let slot = {
-        let mut reg = service_registry().lock().unwrap_or_else(|e| e.into_inner());
-        reg.remove(plugin_id)
-    };
-    if let Some(slot) = slot {
-        let svc = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(running) = svc {
-            running.shutdown();
-        }
+pub fn stop_service(id: &str) {
+    plugin_process::stop(id);
+    let old = registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
+    if let Some(slot) = old {
+        slot.stop();
     }
 }
 
 pub fn stop_all_services() {
-    let slots: Vec<ServiceSlot> = {
-        let mut reg = service_registry().lock().unwrap_or_else(|e| e.into_inner());
-        reg.drain().map(|(_, v)| v).collect()
-    };
-    for slot in slots {
-        let svc = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(running) = svc {
-            running.shutdown();
-        }
+    plugin_process::stop_all();
+    let slots = std::mem::take(&mut *registry().lock().unwrap_or_else(|e| e.into_inner()));
+    for slot in slots.into_values() {
+        slot.stop();
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -310,14 +310,14 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.waitFor("id:wallpaper-surface-opacity-slider");
 
     // Switching to another tab and back to Settings preserves the plugin settings sub-page
-    await app.press("role:tab[nsh-file-explorer]");
+    await app.press(`role:tab[${curDir.split(/[\\/]/).pop()}]`);
     await app.waitFor("App.tsx");
     await app.press("role:tab[Settings]");
     await app.waitFor("id:plugin-settings-subpage");
     await app.waitFor("id:ambient-wallpaper-settings");
 
     // Switch back to workspace folder and right-click sky.png -> Set as VeloFiles wallpaper
-    await app.press("role:tab[nsh-file-explorer]");
+    await app.press(`role:tab[${curDir.split(/[\\/]/).pop()}]`);
     await app.press("label:Home");
     await enterFolder(app, wallDir);
     await app.waitFor("label:sky.png");
@@ -429,6 +429,45 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
     await app.waitFor("label:Convert to WebP");
     await app.press("label:Convert to WebP");
     await app.waitFor("label:icon.webp");
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("a runaway script cannot block navigation or a second invocation", async () => {
+  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-hang-${Date.now()}`);
+  const dir = FileSystem.createDir(root, "test.isolation");
+  PluginHost.setPluginsDirOverride(root);
+  try {
+    FileSystem.writeTextFile(FileSystem.createFile(dir, "index.js"), `
+      exports.actions = {
+        hang: () => { while (true) {} },
+        ping: () => "pong",
+        isolated: () => (globalThis.times = (globalThis.times ?? 0) + 1)
+      };
+    `);
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    const run = (id: string) => PluginHost.runScriptPlugin(
+      "test.isolation", "Isolation", "index.js", [], "action", id, "{}", "{}", "en", 2500,
+    );
+    // Warm up the process. The second call must receive a fresh QuickJS global object.
+    expect(JSON.parse((await run("isolated")).resultJson)).toBe(1);
+    expect(JSON.parse((await run("isolated")).resultJson)).toBe(1);
+    let finished = false;
+    const hanging = run("hang").then(() => "unexpected success", (e) => String(e))
+      .finally(() => { finished = true; });
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    expect(JSON.parse((await run("ping")).resultJson)).toBe("pong");
+    expect(finished).toBe(false);
+    const error = await hanging;
+    if (!/timed out|interrupted/i.test(error)) throw new Error(`Unexpected hang result: ${error}`);
+    await app.press("label:Close Settings tab");
+    await app.waitFor("App.tsx");
+    expect(JSON.parse((await run("ping")).resultJson)).toBe("pong");
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();

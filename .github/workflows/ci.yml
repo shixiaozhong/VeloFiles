@@ -34,7 +34,8 @@ jobs:
             ext/disk-tree
             ext/explorer-fs
             ext/file-preview
-            ext/git
+            ext/plugin-host
+            plugins/git-integration
             ext/os-shell
             ext/quick-search
 
@@ -61,12 +62,22 @@ jobs:
       - name: Build bundle
         run: nsh build
 
+      - name: Build plugin worker and local marketplace packages
+        run: |
+          cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & scripts/package-plugins.ps1
+
       - name: Run Rust crate unit tests
         run: |
-          $crates = @("disk-tree", "explorer-fs", "file-preview", "git", "quick-search")
+          $crates = @("disk-tree", "explorer-fs", "file-preview", "plugin-host", "quick-search")
           foreach ($crate in $crates) {
             Write-Host "=== cargo test ext/$crate ==="
             cargo test --manifest-path "ext/$crate/Cargo.toml"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          foreach ($plugin in @("git-integration", "file-preview-pack", "image-tools")) {
+            cargo test --manifest-path "plugins/$plugin/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Write-Host "=== cargo test ext/os-shell (excluding COM shell DLL teardown test) ==="
@@ -98,6 +109,7 @@ jobs:
             "tests/viewsAndTabs.test.tsx",
             "tests/fileOps.test.tsx",
             "tests/gitStatus.test.tsx",
+            "tests/plugins.test.tsx",
             "tests/p1Productivity.test.tsx",
             "tests/diskDedupeHealth.test.tsx",
             "App.test.tsx"
@@ -131,7 +143,8 @@ jobs:
             ext/disk-tree
             ext/explorer-fs
             ext/file-preview
-            ext/git
+            ext/plugin-host
+            plugins/git-integration
             ext/os-shell
             ext/quick-search
 
@@ -145,4 +158,6 @@ jobs:
           nsh --version
           nsh check
           nsh build
+          cargo check --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo check --manifest-path "ext/quick-search/Cargo.toml" --bin "VeloFilesIndexService"

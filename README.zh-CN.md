@@ -32,7 +32,7 @@
 - **智能地址栏与实时刷新**：`Ctrl+L` 编辑路径时提供实时路径自动补全与 `Tab` 最长公共前缀补全；基于 `ReadDirectoryChangesW` 实时监听目录变更；详细信息视图支持按需或自动计算文件夹大小（带 LRU 缓存）。
 
 ### 🔀 Git 状态角标、云盘与 WSL 发现
-- **TortoiseGit 风格 Git 状态叠加（`ext/git`）**：文件与文件夹左下角展示 Fluent 状态角标，支持祖先目录状态向上冒泡、父目录多仓库并发扫描、状态栏分支与领先/落后状态胶囊、带 `.gitignore` 过滤的防抖实时仓库监听，以及独立 Git 设置页。
+- **TortoiseGit 风格 Git 状态叠加（`plugins/git-integration`）**：文件与文件夹左下角展示 Fluent 状态角标，支持祖先目录状态向上冒泡、父目录多仓库并发扫描、状态栏分支与领先/落后状态胶囊、带 `.gitignore` 过滤的防抖实时仓库监听，以及独立 Git 设置页。
 - **云盘与零唤醒 WSL 探测**：侧边栏自动识别 OneDrive、iCloud、Dropbox、Google Drive、Proton、MEGA、坚果云、Nextcloud、Synology 及 Windows CfApi 同步根目录，并直接从 HKCU 注册表发现已安装的 WSL 发行版（`\\wsl.localhost\...`），不唤醒已休眠的虚拟机。
 
 ### 👁️ 空格键 Quick Look 与交互式 3D 预览
@@ -114,7 +114,7 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 
 ### 环境要求
 - **Windows 10 / 11（x64 或 ARM64）**
-- **Rust 工具链**（`rustup` / `cargo`，MSVC 目标）
+- **Rust 1.100+ 工具链**（`rustup` / `cargo`，MSVC 目标）
 - **NSH CLI**（`nsh 0.10.1+`）：
   ```powershell
   irm https://nsh.dev/install.ps1 | iex
@@ -124,6 +124,9 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 ### 编译与运行
 
 ```powershell
+# 开发和测试 JS 插件前，先构建独立宿主
+cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
+
 # 1. 编译可选的后台全盘索引服务二进制
 cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin VeloFilesIndexService
 
@@ -155,7 +158,8 @@ nsh run
 cargo test --manifest-path ext/disk-tree/Cargo.toml
 cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
-cargo test --manifest-path ext/git/Cargo.toml
+cargo test --manifest-path ext/plugin-host/Cargo.toml
+cargo test --manifest-path plugins/git-integration/Cargo.toml
 cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 
@@ -172,7 +176,9 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
+pwsh -File scripts/package-plugins.ps1
 nsh test tests/gitStatus.test.tsx
+nsh test tests/plugins.test.tsx
 nsh test tests/p1Productivity.test.tsx
 ```
 

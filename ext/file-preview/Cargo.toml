@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+plugin-process = { path = "../plugin-process" }
 nsh-core = "0.10.1"
 nsh-gpu = "0.10.1"
 zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }

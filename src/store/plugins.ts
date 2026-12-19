@@ -120,6 +120,7 @@ export interface PluginManifest {
   official?: boolean;
   minAppVersion?: string;
   runtime: PluginRuntime;
+  workerProtocol?: "framed-v1";
   entry: string;
   permissions?: PluginPermission[];
   contributes?: {
@@ -191,7 +192,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       id: OFFICIAL_PREVIEW_PACK_PLUGIN_ID,
       name: "File Preview Extensions",
       nameZh: "文件预览扩展",
-      version: "1.2.0",
+      version: "1.3.0",
       author: "VeloFiles Official",
       description:
         "Expandable native Quick Look pack: interactive 4x-MSAA GPU 3D models (STL/OBJ/GLB/glTF/3MF), spreadsheets & tables (XLSX/CSV/TSV/JSONL), and Word documents (DOCX).",
@@ -311,7 +312,7 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       id: "official.image-tools",
       name: "Batch Image Converter & Optimizer",
       nameZh: "图片批量转换与压缩",
-      version: "1.1.0",
+      version: "1.2.0",
       author: "VeloFiles Official",
       description:
         "Native Rust batch image converter for PNG, JPG, WebP, ICO, AVIF, and HEIC with magic-byte detection, Windows WIC fallback, resizing, JPEG quality tuning, and EXIF stripping.",
@@ -1157,6 +1158,10 @@ function normalizeScriptPreviewOutput(
   }
 }
 
+// Plugin installation and selection updates can trigger multiple requests for
+// the same file in Quick Look and Details. Share only outstanding reads.
+const pendingPreviews = new Map<string, Promise<FilePreviewResult>>();
+
 /**
  * Inspects a file entry, routing through the highest-priority enabled previewer plugin if one
  * matches the file's extension, and falling back to VeloFiles' built-in [`FilePreview.inspect`].
@@ -1171,7 +1176,6 @@ export async function inspectFileWithPlugins(
       const { plugin, previewer } = match;
       const settings = getResolvedPluginSettings(plugin);
       if (plugin.manifest.runtime === "sidecar") {
-        const exePath = PluginHost.resolvePluginEntry(plugin.id, plugin.manifest.entry);
         const detail = (settings.detail as PreviewModel3dDetail | undefined) ?? previewModel3dDetail();
         const maxTris =
           isOfficialPreviewPackId(plugin.id)
@@ -1184,12 +1188,29 @@ export async function inspectFileWithPlugins(
           name: entry.name,
           extension: normalizeExt(entry.extension),
           size: entry.size,
-          maxBytes,
+          // The official 3D decoder uses maxTris. Text limits vary between
+          // panels and must not split an otherwise identical mesh request.
+          maxBytes: isOfficialPreviewPackId(plugin.id) && previewer.id === "model3d" ? undefined : maxBytes,
           maxTris,
           settings,
           locale: locale(),
         });
-        return await FilePreview.runPreviewSidecar(exePath, entry.path, reqJson, 20000);
+        const key = JSON.stringify([plugin.id, plugin.installDir, plugin.manifest.version, entry.modifiedMs, reqJson]);
+        const existing = pendingPreviews.get(key);
+        if (existing) return existing;
+        const pending = PluginHost.resolvePluginEntry(plugin.id, plugin.manifest.entry).then((exePath) => {
+          if (!isPluginActive(plugin.id)) throw new Error("Preview plugin disabled");
+          return FilePreview.runPreviewSidecar(
+            exePath, entry.path, reqJson, 20000,
+            plugin.manifest.workerProtocol === "framed-v1" ? plugin.id : null,
+          );
+        });
+        pendingPreviews.set(key, pending);
+        try {
+          return await pending;
+        } finally {
+          pendingPreviews.delete(key);
+        }
       }
 
       const outcome = await PluginHost.runScriptPlugin(
@@ -1307,6 +1328,7 @@ export async function invokePluginAction(
         plugin.manifest.entry,
         JSON.stringify({ op: "action", ...ctx, clipboardText }),
         30000,
+        plugin.manifest.workerProtocol === "framed-v1",
       );
       if (raw.trim()) {
         const parsed = JSON.parse(raw) as {

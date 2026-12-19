@@ -1,7 +1,7 @@
 //! Isolated QuickJS sandbox VM (`quickjs-jit`) for executing user `"script"` plugins.
 //!
 //! Each invocation runs inside a fresh QuickJS `Runtime` with a 32 MB memory limit,
-//! a hard wall-clock CPU interrupt handler, and a permission-gated host bridge (`fs:read`,
+//! a cooperative interrupt handler, and a permission-gated host bridge (`fs:read`,
 //! `fs:write`). Works identically in development, headless tests, and release builds without
 //! relying on `new Function()` in NSH's UI VM.
 
@@ -13,51 +13,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use nsh_core::prelude::JsObject;
+use plugin_host::{ScriptFsMutation, ScriptNotice, ScriptPluginOutcome};
 use rquickjs::{CatchResultExt, Context, Function, Runtime};
 use serde::{Deserialize, Serialize};
 
 const SCRIPT_VM_MEMORY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 const SCRIPT_VM_MAX_STACK_BYTES: usize = 512 * 1024;
-
-/// Toast notification queued by `velo.ui.notify(message, isError)` inside a script plugin.
-#[derive(Debug, Clone, PartialEq, JsObject)]
-pub struct ScriptNotice {
-    /// Notification message text.
-    pub message: String,
-    /// Whether the notice represents an error.
-    pub is_error: bool,
-}
-
-/// Recorded filesystem mutation (`rename`, `move`, or `copy`) performed by a script plugin,
-/// returned to the host so it integrates with VeloFiles' built-in Undo/Redo (`Ctrl+Z`/`Ctrl+Y`)
-/// stack, tag migration, and folder-size cache invalidation.
-#[derive(Debug, Clone, PartialEq, JsObject)]
-pub struct ScriptFsMutation {
-    /// Mutation kind: `"rename"`, `"move"`, or `"copy"`.
-    pub kind: String,
-    /// Original source path before the mutation.
-    pub from: String,
-    /// Resulting destination path after the mutation.
-    pub to: String,
-}
-
-/// Structured outcome of executing a JS script plugin inside the isolated QuickJS VM.
-#[derive(Debug, Clone, PartialEq, JsObject)]
-pub struct ScriptPluginOutcome {
-    /// JSON-encoded return value from `exports.preview` or `exports.actions[id]`.
-    pub result_json: String,
-    /// Whether the plugin mutated files or directories on disk.
-    pub mutated: bool,
-    /// Toast notices emitted via `velo.ui.notify`.
-    pub notices: Vec<ScriptNotice>,
-    /// Optional clipboard text written via `velo.clipboard.writeText`.
-    pub clipboard_text: Option<String>,
-    /// Optional paths requested to move to the OS Recycle Bin via `velo.fs.trash`.
-    pub trash_paths: Vec<String>,
-    /// Ordered filesystem mutations (`rename`, `move`, `copy`) performed by the plugin.
-    pub mutations: Vec<ScriptFsMutation>,
-}
 
 struct HostState {
     plugin_name: String,

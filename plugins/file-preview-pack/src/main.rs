@@ -14,7 +14,6 @@ mod tabular;
 mod threemf;
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -305,21 +304,15 @@ fn normalized_extension(path: &Path, ext_override: &str) -> String {
     }
 }
 
-fn run() -> Result<(), String> {
-    let mut input = String::new();
-    std::io::stdin()
-        .read_to_string(&mut input)
-        .map_err(|e| format!("Failed to read stdin request: {e}"))?;
+fn run(input: &[u8]) -> Result<Vec<u8>, String> {
     let req: PreviewRequest =
-        serde_json::from_str(&input).map_err(|e| format!("Invalid JSON request: {e}"))?;
+        serde_json::from_slice(input).map_err(|e| format!("Invalid JSON request: {e}"))?;
     if !req.op.is_empty() && req.op != "preview" {
         return Err(format!("Unsupported sidecar operation: {}", req.op));
     }
 
     let path = Path::new(&req.path);
     let ext = normalized_extension(path, &req.extension);
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
 
     match ext.as_str() {
         "xlsx" => {
@@ -327,10 +320,7 @@ fn run() -> Result<(), String> {
             let resp = tabular::parse_xlsx_file(path, max_rows)?;
             let line = serde_json::to_string(&resp)
                 .map_err(|e| format!("Failed to encode XLSX table JSON: {e}"))?;
-            out.write_all(line.as_bytes())
-                .and_then(|_| out.write_all(b"\n"))
-                .and_then(|_| out.flush())
-                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+            Ok(format!("{line}\n").into_bytes())
         }
         "csv" | "tsv" => {
             let delim = if ext == "tsv" { '\t' } else { ',' };
@@ -338,29 +328,20 @@ fn run() -> Result<(), String> {
             let resp = tabular::parse_delimited_file(path, delim, max_rows)?;
             let line = serde_json::to_string(&resp)
                 .map_err(|e| format!("Failed to encode table JSON: {e}"))?;
-            out.write_all(line.as_bytes())
-                .and_then(|_| out.write_all(b"\n"))
-                .and_then(|_| out.flush())
-                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+            Ok(format!("{line}\n").into_bytes())
         }
         "jsonl" | "ndjson" => {
             let max_rows = max_table_rows_from_settings(&req.settings);
             let resp = tabular::parse_jsonl_file(path, max_rows)?;
             let line = serde_json::to_string(&resp)
                 .map_err(|e| format!("Failed to encode JSONL table JSON: {e}"))?;
-            out.write_all(line.as_bytes())
-                .and_then(|_| out.write_all(b"\n"))
-                .and_then(|_| out.flush())
-                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+            Ok(format!("{line}\n").into_bytes())
         }
         "docx" => {
             let resp = docx::parse_docx_file(path)?;
             let line = serde_json::to_string(&resp)
                 .map_err(|e| format!("Failed to encode DOCX Markdown JSON: {e}"))?;
-            out.write_all(line.as_bytes())
-                .and_then(|_| out.write_all(b"\n"))
-                .and_then(|_| out.flush())
-                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+            Ok(format!("{line}\n").into_bytes())
         }
         _ => {
             let max_tris = req
@@ -375,29 +356,19 @@ fn run() -> Result<(), String> {
             };
             let header_line = serde_json::to_string(&header)
                 .map_err(|e| format!("Failed to encode JSON header: {e}"))?;
-            out.write_all(header_line.as_bytes())
-                .and_then(|_| out.write_all(b"\n"))
-                .and_then(|_| out.write_all(&vertex_bytes))
-                .and_then(|_| out.flush())
-                .map_err(|e| format!("Failed to write mesh payload to stdout: {e}"))?;
+            let mut output = header_line.into_bytes();
+            output.push(b'\n');
+            output.extend_from_slice(&vertex_bytes);
+            Ok(output)
         }
     }
-    Ok(())
 }
 
-fn main() {
-    if let Err(err) = run() {
-        let payload = serde_json::to_string(&ErrorHeader {
-            ok: false,
-            error: err,
-        })
-        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Plugin failure\"}".to_owned());
-        let stdout = std::io::stdout();
-        let mut out = stdout.lock();
-        let _ = out.write_all(payload.as_bytes());
-        let _ = out.write_all(b"\n");
-        let _ = out.flush();
-    }
+fn main() -> std::io::Result<()> {
+    plugin_process::serve(|input| match run(input) {
+        Ok(payload) => Ok(payload),
+        Err(error) => Ok(serde_json::to_vec(&ErrorHeader { ok: false, error })?),
+    })
 }
 
 #[cfg(test)]

@@ -5,9 +5,10 @@
 //! loading, and external sidecar action execution.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(test)]
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,9 +16,9 @@ use nsh_core::prelude::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-mod script_vm;
+mod script;
 mod service;
-pub use script_vm::{ScriptFsMutation, ScriptNotice, ScriptPluginOutcome};
+pub use script::{ScriptFsMutation, ScriptNotice, ScriptPluginOutcome, ScriptRequest};
 
 const APP_ID: &str = "io.github.shixiaozhong.velofiles";
 const MAX_PLUGIN_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
@@ -467,75 +468,17 @@ fn run_sidecar_action_impl(
     entry_rel: &str,
     request_json: &str,
     timeout_ms: u32,
+    reuse: bool,
 ) -> Result<String, String> {
     let exe_path = resolve_entry_impl(plugin_id, entry_rel)?;
-    let mut cmd = Command::new(&exe_path);
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(parent) = exe_path.parent() {
-        cmd.current_dir(parent);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start plugin “{plugin_id}”: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(request_json.as_bytes());
-        let _ = stdin.flush();
-    }
-
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Failed to capture plugin stdout.".to_owned())?;
-    let mut stderr = child.stderr.take();
-
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<String, String>>(1);
-    std::thread::spawn(move || {
-        let mut out = String::new();
-        let res = stdout
-            .by_ref()
-            .take(4 * 1024 * 1024)
-            .read_to_string(&mut out)
-            .map(|_| out)
-            .map_err(|e| format!("Failed reading plugin stdout: {e}"));
-        let _ = tx.send(res);
-    });
-
-    let wait_budget = Duration::from_millis((timeout_ms.clamp(500, 120_000)) as u64);
-    let raw_out = match rx.recv_timeout(wait_budget) {
-        Ok(res) => {
-            let _ = child.wait();
-            res?
-        }
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "Plugin “{plugin_id}” timed out after {} ms.",
-                wait_budget.as_millis()
-            ));
-        }
+    let timeout = Duration::from_millis(timeout_ms.clamp(500, 120_000) as u64);
+    let input = request_json.as_bytes().to_vec();
+    let output = if reuse {
+        plugin_process::run_reused(plugin_id, &exe_path, plugin_process::WorkerKind::Action, input, timeout)?
+    } else {
+        plugin_process::run(&exe_path, input, timeout, 4 * 1024 * 1024)?
     };
-
-    if raw_out.trim().is_empty() {
-        let mut err_text = String::new();
-        if let Some(mut se) = stderr.take() {
-            let _ = se.by_ref().take(4096).read_to_string(&mut err_text);
-        }
-        if !err_text.trim().is_empty() {
-            return Err(format!("Plugin “{plugin_id}” failed: {}", err_text.trim()));
-        }
-    }
-    Ok(raw_out)
+    String::from_utf8(output).map_err(|e| e.to_string())
 }
 
 /// Exports the `plugin-host` native module to TSX.
@@ -558,6 +501,7 @@ impl PluginHost {
     /// Overrides the plugins root directory (pass `null` to restore the OS default).
     /// Used by headless E2E tests so test installations never modify user AppData.
     pub fn set_plugins_dir_override(dir: Option<String>) {
+        service::stop_all_services();
         if let Ok(mut guard) = dir_override().lock() {
             *guard = dir
                 .map(|s| s.trim().to_owned())
@@ -700,18 +644,16 @@ impl PluginHost {
     }
 
     /// Resolves and validates the absolute path of a plugin's entry executable.
-    pub fn resolve_plugin_entry(plugin_id: String, entry_rel: String) -> Result<String, String> {
-        resolve_entry_impl(&plugin_id, &entry_rel).map(|p| p.to_string_lossy().into_owned())
-    }
-
-    /// Sends a single JSON-lines request to a persistent `"sidecar"` service plugin synchronously.
-    pub fn service_call(
-        plugin_id: String,
-        entry_rel: String,
-        request_json: String,
-    ) -> Result<String, String> {
-        let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
-        service::call_service(&plugin_id, &exe_path, &request_json)
+    pub async fn resolve_plugin_entry(plugin_id: String, entry_rel: String) -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || resolve_entry_impl(&plugin_id, &entry_rel)
+                .map(|p| p.to_string_lossy().into_owned()))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        Err("Plugin workers require a desktop host".to_owned())
     }
 
     /// Sends a single JSON-lines request to a persistent `"sidecar"` service plugin off the UI thread.
@@ -720,11 +662,13 @@ impl PluginHost {
         entry_rel: String,
         request_json: String,
     ) -> Result<String, String> {
+        validate_plugin_id(&plugin_id)?;
+        let slot = service::slot_for(&plugin_id);
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
                 let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
-                service::call_service(&plugin_id, &exe_path, &request_json)
+                slot.call(&exe_path, request_json)
             })
             .await
             .map_err(|e| e.to_string())?
@@ -732,16 +676,16 @@ impl PluginHost {
         #[cfg(target_arch = "wasm32")]
         {
             let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
-            service::call_service(&plugin_id, &exe_path, &request_json)
+            slot.call(&exe_path, request_json)
         }
     }
 
-    /// Stops and reaps the persistent `"sidecar"` service process for `plugin_id`, if running.
+    /// Stops all workers and the persistent service for this plugin.
     pub fn stop_service(plugin_id: String) {
         service::stop_service(&plugin_id);
     }
 
-    /// Stops and reaps all running persistent `"sidecar"` service processes.
+    /// Stops all reusable plugin workers and services.
     pub fn stop_all_services() {
         service::stop_all_services();
     }
@@ -752,22 +696,23 @@ impl PluginHost {
         entry_rel: String,
         request_json: String,
         timeout_ms: u32,
+        reuse: bool,
     ) -> Result<String, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                run_sidecar_action_impl(&plugin_id, &entry_rel, &request_json, timeout_ms)
+                run_sidecar_action_impl(&plugin_id, &entry_rel, &request_json, timeout_ms, reuse)
             })
             .await
             .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            run_sidecar_action_impl(&plugin_id, &entry_rel, &request_json, timeout_ms)
+            run_sidecar_action_impl(&plugin_id, &entry_rel, &request_json, timeout_ms, reuse)
         }
     }
 
-    /// Executes an installed `"script"` plugin inside an isolated QuickJS sandbox VM off the UI thread,
+    /// Runs an installed script plugin in a dedicated VeloFilesPluginHost child process,
     /// enforcing `permissions` (`"fs:read"`, `"fs:write"`), a 32 MB memory limit, and `timeout_ms`.
     #[allow(clippy::too_many_arguments)]
     pub async fn run_script_plugin(
@@ -785,43 +730,17 @@ impl PluginHost {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
-                let full = resolve_entry_impl(&plugin_id, &entry_rel)?;
-                let code = fs::read_to_string(&full)
-                    .map_err(|e| format!("Could not read plugin script “{entry_rel}”: {e}"))?;
-                script_vm::execute_script_plugin(
-                    &plugin_id,
-                    &plugin_name,
-                    &code,
-                    permissions,
-                    &mode,
-                    &action_id,
-                    &context_json,
-                    &settings_json,
-                    &locale,
-                    timeout_ms,
-                )
+                let script = resolve_entry_impl(&plugin_id, &entry_rel)?;
+                script::execute(ScriptRequest {
+                    plugin_id, plugin_name, script, permissions, mode, action_id, context_json,
+                    settings_json, locale, timeout_ms: timeout_ms.clamp(250, 60_000),
+                })
             })
             .await
             .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
-        {
-            let full = resolve_entry_impl(&plugin_id, &entry_rel)?;
-            let code = fs::read_to_string(&full)
-                .map_err(|e| format!("Could not read plugin script “{entry_rel}”: {e}"))?;
-            script_vm::execute_script_plugin(
-                &plugin_id,
-                &plugin_name,
-                &code,
-                permissions,
-                &mode,
-                &action_id,
-                &context_json,
-                &settings_json,
-                &locale,
-                timeout_ms,
-            )
-        }
+        Err("Plugin workers require a desktop host".to_owned())
     }
 }
 

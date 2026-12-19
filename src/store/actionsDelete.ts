@@ -83,14 +83,8 @@ export async function runPermanentDeleteJob(
     runFileJob({
       kind: "delete",
       label: targetLabel ?? paths[0],
-      start: () => {
-        try {
-          unwatchGitPaths(paths);
-        } catch {
-          // The Git plugin is optional.
-        }
-        return FileSystem.startDeleteJob(paths);
-      },
+      beforeStart: () => unwatchGitPaths(paths),
+      start: () => FileSystem.startDeleteJob(paths),
       windowId: origin.windowId,
       destDir: "",
       targetLabel,
@@ -132,14 +126,8 @@ export async function runTrashJob(
     runFileJob({
       kind: "trash",
       label: targetLabel ?? paths[0],
-      start: () => {
-        try {
-          unwatchGitPaths(paths);
-        } catch {
-          // The Git plugin is optional.
-        }
-        return OsShell.startTrashJob(paths);
-      },
+      beforeStart: () => unwatchGitPaths(paths),
+      start: () => OsShell.startTrashJob(paths),
       windowId: origin.windowId,
       destDir: "",
       targetLabel,

@@ -32,7 +32,7 @@ English · [简体中文](README.zh-CN.md)
 - **Smart Address Bar & Live Refresh**: Live path autocomplete (`Ctrl+L`) with `Tab` longest-common-prefix completion, real-time `ReadDirectoryChangesW` directory auto-refresh, and on-demand or automatic Details-view folder size calculation with LRU caching.
 
 ### 🔀 Git Status Overlays, Cloud Drives & WSL
-- **TortoiseGit-Style Git Status (`ext/git`)**: Bottom-left Fluent status badges on files and folders, ancestor folder status bubbling, multi-repo parent directory scanning, Status Bar branch & ahead/behind pill, debounced live repository watching with `.gitignore` filtering, and dedicated Git Settings.
+- **TortoiseGit-Style Git Status (`plugins/git-integration`)**: Bottom-left Fluent status badges on files and folders, ancestor folder status bubbling, multi-repo parent directory scanning, Status Bar branch & ahead/behind pill, debounced live repository watching with `.gitignore` filtering, and dedicated Git Settings.
 - **Cloud Drives & Zero-Boot WSL Discovery**: Automatic Sidebar detection for OneDrive, iCloud, Dropbox, Google Drive, Proton, MEGA, Nutstore, Nextcloud, Synology, and Windows CfApi sync roots, plus HKCU registry-based WSL distribution browsing (`\\wsl.localhost\...`) without waking stopped VMs.
 
 ### 👁️ Spacebar Quick Look & Interactive 3D Preview
@@ -114,7 +114,7 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 
 ### Prerequisites
 - **Windows 10 / 11 (x64 or ARM64)**
-- **Rust toolchain** (`rustup` / `cargo`, MSVC target)
+- **Rust 1.100+ toolchain** (`rustup` / `cargo`, MSVC target)
 - **NSH CLI** (`nsh 0.10.1+`):
   ```powershell
   irm https://nsh.dev/install.ps1 | iex
@@ -124,6 +124,9 @@ Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
 ### Build & Run
 
 ```powershell
+# Build the isolated host before running or testing JS plugins
+cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
+
 # 1. Build the optional background index service binary
 cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin VeloFilesIndexService
 
@@ -155,7 +158,8 @@ nsh run
 cargo test --manifest-path ext/disk-tree/Cargo.toml
 cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
-cargo test --manifest-path ext/git/Cargo.toml
+cargo test --manifest-path ext/plugin-host/Cargo.toml
+cargo test --manifest-path plugins/git-integration/Cargo.toml
 cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 
@@ -172,7 +176,9 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
+pwsh -File scripts/package-plugins.ps1
 nsh test tests/gitStatus.test.tsx
+nsh test tests/plugins.test.tsx
 nsh test tests/p1Productivity.test.tsx
 ```
 
