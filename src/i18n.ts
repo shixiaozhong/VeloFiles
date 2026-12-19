@@ -87,6 +87,8 @@ export function localizedAccentLabel(id: AccentColor): string {
       return t("accents.rose");
     case "slate":
       return t("accents.slate");
+    case "custom":
+      return t("accents.custom");
   }
 }
 

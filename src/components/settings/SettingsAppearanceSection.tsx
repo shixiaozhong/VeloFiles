@@ -8,11 +8,20 @@ import {
   signal,
   View,
 } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
+import {
+  Button as BaseButton,
+  ColorArea,
+  ColorField,
+  ColorPicker,
+  ColorSlider,
+  Switch,
+} from "nsh/base";
 import { localizedAccentLabel, t, type LanguagePreference } from "../../i18n";
 import {
   accentColor,
   BUNDLED_FONT_FAMILY,
+  colorStyle,
+  customAccentColor,
   DEFAULT_FONT_SIZE,
   FONT_SIZE_PRESETS,
   fontFamilyPref,
@@ -24,6 +33,8 @@ import {
   MIN_FONT_SIZE,
   resetTypographyPreferences,
   setAccentColor,
+  setColorStyle,
+  setCustomAccentColor,
   setFontFamilyPreference,
   setFontSizePreference,
   setIconStyle,
@@ -45,15 +56,19 @@ import {
   Badge,
   Button,
   clampFontSize,
+  COLOR_STYLES,
   deriveAccentPaletteFromHex,
   Icon,
   IconButton,
   Input,
+  Menu,
+  MenuItem,
   MOTION_CLASSES,
   normalizeHexColor,
   quoteFontFamily,
   Separator,
   Text,
+  type ColorStyle,
   type IconName,
 } from "../../ui";
 import { OptionChip, SettingCard, SETTINGS_KEYWORDS, type ShowCardFn } from "./settingsShared";
@@ -102,6 +117,37 @@ const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: () => string; a11
   { id: "none", label: () => t("settings.backdrop.solid"), a11y: () => t("settings.backdrop.solidA11y") },
 ];
 
+const CUSTOM_QUICK_SWATCH_ROWS: readonly (readonly string[])[] = [
+  ["#0284c7", "#4f46e5", "#7c3aed", "#db2777"],
+  ["#dc2626", "#d97706", "#059669", "#0d9488"],
+];
+
+function colorStyleLabel(style: ColorStyle): string {
+  switch (style) {
+    case "vibrant":
+      return t("settings.colorStyle.vibrant");
+    case "ambient":
+      return t("settings.colorStyle.ambient");
+    case "soft":
+      return t("settings.colorStyle.soft");
+    case "monochrome":
+      return t("settings.colorStyle.monochrome");
+  }
+}
+
+function colorStyleDesc(style: ColorStyle): string {
+  switch (style) {
+    case "vibrant":
+      return t("settings.colorStyle.vibrantDesc");
+    case "ambient":
+      return t("settings.colorStyle.ambientDesc");
+    case "soft":
+      return t("settings.colorStyle.softDesc");
+    case "monochrome":
+      return t("settings.colorStyle.monochromeDesc");
+  }
+}
+
 export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
   const isDark = () => colorScheme() === "dark";
   const systemAccentHex = () => normalizeHexColor(systemAccentColor());
@@ -113,6 +159,11 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
     const palette = deriveAccentPaletteFromHex(hex);
     return isDark() ? palette.swatchDark : palette.swatchLight;
   };
+  const customAccentSwatch = () => {
+    const palette = deriveAccentPaletteFromHex(customAccentColor());
+    return isDark() ? palette.swatchDark : palette.swatchLight;
+  };
+  const customPickerOpen = signal(false);
   const fontPickerOpen = signal(false);
   const fontSearchQuery = signal("");
   const isCustomSystemFont = () =>
@@ -203,7 +254,10 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               accessibilityLabel={t("settings.accent.optionA11y", {
                 label: localizedAccentLabel("system"),
               })}
-              onPress={() => setAccentColor("system")}
+              onPress={() => {
+                customPickerOpen.set(false);
+                setAccentColor("system");
+              }}
               class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                 accentColor() === "system"
                   ? "border-primary bg-accent"
@@ -241,7 +295,10 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                     <BaseButton
                       selected={selected()}
                       accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
-                      onPress={() => setAccentColor(preset().id)}
+                      onPress={() => {
+                        customPickerOpen.set(false);
+                        setAccentColor(preset().id);
+                      }}
                       class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                         selected()
                           ? "border-primary bg-accent"
@@ -271,8 +328,252 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                 }}
               </Each>
             </View>
+
+            <BaseButton
+              testID="accent-option-custom"
+              selected={accentColor() === "custom"}
+              accessibilityLabel={t("settings.accent.customPickA11y")}
+              onPress={() => {
+                if (accentColor() !== "custom") {
+                  setAccentColor("custom");
+                  customPickerOpen.set(true);
+                } else {
+                  customPickerOpen.update((v) => !v);
+                }
+              }}
+              class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
+                accentColor() === "custom"
+                  ? "border-primary bg-accent"
+                  : "border-border bg-card hover:bg-muted"
+              } ${MOTION_CLASSES.hoverWash}`}
+            >
+              <View
+                class="size-3.5 shrink-0 rounded-full border border-border/60"
+                style={{ backgroundColor: customAccentSwatch() }}
+              />
+              <Text
+                class={`flex-1 truncate text-xs ${
+                  accentColor() === "custom"
+                    ? "font-semibold text-foreground"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {localizedAccentLabel("custom")}
+              </Text>
+              <Text class="text-[11px] text-muted-foreground tabular-nums">
+                {customAccentColor().toUpperCase()}
+              </Text>
+              <If when={accentColor() === "custom"}>
+                <Icon name="check" size={12} tone="primary" />
+              </If>
+              <Icon
+                name={customPickerOpen() ? "chevron-up" : "chevron-down"}
+                size={12}
+                tone="muted"
+              />
+            </BaseButton>
+
+            <If when={customPickerOpen()}>
+              <View
+                testID="accent-custom-popover"
+                class="rounded-xl border border-border bg-card p-3.5"
+              >
+                <ColorPicker
+                  value={customAccentColor()}
+                  format="hex"
+                  onChange={(e) => {
+                    const hex = normalizeHexColor(e.formatted) ?? normalizeHexColor(e.value);
+                    if (hex) setCustomAccentColor(hex, { select: true, persist: false });
+                  }}
+                  onChangeEnd={(e) => {
+                    const hex = normalizeHexColor(e.formatted) ?? normalizeHexColor(e.value);
+                    if (hex) setCustomAccentColor(hex, { select: true, persist: true });
+                  }}
+                >
+                  <View class="flex-row items-stretch gap-4">
+                    {/* Left: 2D Saturation/Brightness canvas + aligned Hue slider */}
+                    <View class="flex-1 gap-2.5">
+                      <View class="px-2 pt-2 pb-1">
+                        <ColorArea
+                          accessibilityLabel={t("settings.accent.customAreaA11y")}
+                          class="h-36 w-full"
+                          panelClass="rounded-lg"
+                          thumbClass="size-4 rounded-full border-2 border-white shadow-md focus-visible:outline-2 focus-visible:outline-ring"
+                          fillThumb
+                        />
+                      </View>
+                      <ColorSlider
+                        colorSpace="hsb"
+                        channel="hue"
+                        accessibilityLabel={t("settings.accent.customHueA11y")}
+                        class="h-5 justify-center px-2"
+                        trackClass="h-2.5 rounded-full"
+                        thumbClass="size-4 rounded-full border-2 border-white shadow-md focus-visible:outline-2 focus-visible:outline-ring"
+                        fillThumb
+                      />
+                    </View>
+
+                    {/* Right: Live preview + Hex + RGB channels + balanced 4x2 quick swatches */}
+                    <View class="w-48 shrink-0 justify-between gap-2.5 pt-2">
+                      <View class="gap-2">
+                        <View class="flex-row items-center gap-2">
+                          <View
+                            class="size-8 shrink-0 rounded-md border border-border"
+                            style={{ backgroundColor: customAccentColor() }}
+                          />
+                          <ColorField
+                            testID="accent-custom-hex-field"
+                            format="hex"
+                            accessibilityLabel={t("settings.accent.customHexA11y")}
+                            placeholder="#0067C0"
+                            class="h-8 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground tabular-nums focus:border-primary"
+                          />
+                        </View>
+
+                        <View class="flex-row items-center gap-1.5">
+                          <View class="flex-1 gap-0.5">
+                            <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                              R
+                            </Text>
+                            <ColorField
+                              colorSpace="rgb"
+                              channel="red"
+                              accessibilityLabel="R"
+                              class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
+                            />
+                          </View>
+                          <View class="flex-1 gap-0.5">
+                            <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                              G
+                            </Text>
+                            <ColorField
+                              colorSpace="rgb"
+                              channel="green"
+                              accessibilityLabel="G"
+                              class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
+                            />
+                          </View>
+                          <View class="flex-1 gap-0.5">
+                            <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                              B
+                            </Text>
+                            <ColorField
+                              colorSpace="rgb"
+                              channel="blue"
+                              accessibilityLabel="B"
+                              class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
+                            />
+                          </View>
+                        </View>
+                      </View>
+
+                      <View class="gap-1.5">
+                        <Text class="text-[11px] font-medium text-muted-foreground">
+                          {t("settings.accent.customSwatchesLabel")}
+                        </Text>
+                        <View class="gap-2">
+                          <Each of={CUSTOM_QUICK_SWATCH_ROWS} key={(_, idx) => `row-${idx}`}>
+                            {(row) => (
+                              <View class="flex-row items-center justify-between">
+                                <Each of={row()} key={(hex) => hex}>
+                                  {(hex) => {
+                                    const active = () =>
+                                      accentColor() === "custom" &&
+                                      customAccentColor() === hex();
+                                    return (
+                                      <BaseButton
+                                        accessibilityLabel={hex().toUpperCase()}
+                                        selected={active()}
+                                        onPress={() =>
+                                          setCustomAccentColor(hex(), {
+                                            select: true,
+                                            persist: true,
+                                          })
+                                        }
+                                        class={`size-7 shrink-0 items-center justify-center rounded-full p-0.5 focus-visible:outline-2 focus-visible:outline-ring ${
+                                          active()
+                                            ? "border-2 border-primary"
+                                            : "border border-transparent hover:border-border"
+                                        }`}
+                                      >
+                                        <View
+                                          class="size-full items-center justify-center rounded-full"
+                                          style={{ backgroundColor: hex() }}
+                                        >
+                                          <If when={active()}>
+                                            <Icon name="check" size={11} tone="inverse" />
+                                          </If>
+                                        </View>
+                                      </BaseButton>
+                                    );
+                                  }}
+                                </Each>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
+                </ColorPicker>
+              </View>
+            </If>
+
+            <If when={colorStyle() === "monochrome"}>
+              <Text class="pt-0.5 text-[11px] text-muted-foreground">
+                {t("settings.accent.monochromeNote")}
+              </Text>
+            </If>
           </View>
         </SettingCard>
+      </If>
+
+      <If when={props.showCard("appearance", SETTINGS_KEYWORDS.colorStyle)}>
+        <View
+          testID="color-style-card"
+          class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/50 p-4"
+        >
+          <View class="flex-1 gap-0.5">
+            <Text class="text-sm font-semibold text-foreground">
+              {t("settings.colorStyle.title")}
+            </Text>
+            <Text class="text-xs text-muted-foreground">
+              {colorStyleDesc(colorStyle())}
+            </Text>
+          </View>
+          <Menu
+            align="end"
+            trigger={
+              <BaseButton
+                testID="color-style-dropdown"
+                accessibilityLabel={t("settings.colorStyle.triggerA11y")}
+                class={`h-9 min-w-[116px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+              >
+                <View class="flex-row items-center gap-2">
+                  <View class="flex-row items-center gap-0.5">
+                    <View class="size-2 rounded-full border border-border/60 bg-background" />
+                    <View class="size-2 rounded-full border border-border/60 bg-accent" />
+                    <View class="size-2 rounded-full bg-primary" />
+                  </View>
+                  <Text class="text-xs font-medium text-foreground">
+                    {colorStyleLabel(colorStyle())}
+                  </Text>
+                </View>
+                <Icon name="chevron-down" size={12} tone="muted" />
+              </BaseButton>
+            }
+          >
+            <Each of={COLOR_STYLES} key={(s) => s}>
+              {(style) => (
+                <MenuItem
+                  label={colorStyleLabel(style())}
+                  checked={colorStyle() === style()}
+                  onSelect={() => setColorStyle(style())}
+                />
+              )}
+            </Each>
+          </Menu>
+        </View>
       </If>
 
       <If when={props.showCard("appearance", SETTINGS_KEYWORDS.backdrop)}>

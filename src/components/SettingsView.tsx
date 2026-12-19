@@ -88,6 +88,7 @@ export function SettingsView() {
     showCard("appearance", SETTINGS_KEYWORDS.language) ||
     showCard("appearance", SETTINGS_KEYWORDS.theme) ||
     showCard("appearance", SETTINGS_KEYWORDS.accent) ||
+    showCard("appearance", SETTINGS_KEYWORDS.colorStyle) ||
     showCard("appearance", SETTINGS_KEYWORDS.backdrop) ||
     showCard("appearance", SETTINGS_KEYWORDS.typography) ||
     showCard("appearance", SETTINGS_KEYWORDS.icons) ||

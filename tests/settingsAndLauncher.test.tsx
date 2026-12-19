@@ -57,6 +57,42 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
     const raw = app.storage()["explorer.prefs.v1"];
     return typeof raw === "string" && JSON.parse(raw).accentColor === "system";
   });
+  // Custom accent color picker inline panel & quick swatch selection
+  await app.press("id:accent-option-custom");
+  await app.waitFor("id:accent-custom-popover");
+  await app.press("label:#0D9488");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    if (typeof raw !== "string") return false;
+    const saved = JSON.parse(raw);
+    return saved.accentColor === "custom" && saved.customAccentColor === "#0d9488";
+  });
+  await app.press("id:accent-option-custom");
+  await app.waitFor("id:accent-custom-popover", { state: "gone" });
+
+  // Color style dropdown (Vibrant / Ambient / Soft / Monochrome)
+  await app.press("id:color-style-dropdown");
+  await app.waitFor("Ambient");
+  await app.press("Ambient");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).colorStyle === "ambient";
+  });
+  await app.press("id:color-style-dropdown");
+  await app.waitFor("Monochrome");
+  await app.press("Monochrome");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).colorStyle === "monochrome";
+  });
+  await app.press("id:color-style-dropdown");
+  await app.waitFor("Vibrant");
+  await app.press("Vibrant");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).colorStyle === "vibrant";
+  });
+
   await app.press("label:Purple accent");
   await app.press("label:Solid window material");
   await app.press("label:Mica Alt window material");
@@ -1030,6 +1066,26 @@ test("derives WCAG-adapted light and dark accent tokens for Follow system accent
   const fallbackTheme = buildExplorerTheme("system", "system", "bundled", null);
   expect(fallbackTheme.cssVars?.light?.primary).toBe(ACCENT_PRESETS[0].light.primary);
   expect(fallbackTheme.cssVars?.dark?.primary).toBe(ACCENT_PRESETS[0].dark.primary);
+
+  // Custom hex accent + ColorStyle modes (Vibrant, Ambient, Soft, Monochrome)
+  const vibrantCustom = buildExplorerTheme("dark", "custom", "bundled", null, "#0d9488", "vibrant");
+  const ambientCustom = buildExplorerTheme("dark", "custom", "bundled", null, "#0d9488", "ambient");
+  const softCustom = buildExplorerTheme("dark", "custom", "bundled", null, "#0d9488", "soft");
+  const monoCustom = buildExplorerTheme("dark", "custom", "bundled", null, "#0d9488", "monochrome");
+
+  expect(vibrantCustom.cssVars?.light?.primary).toBe("#0d9488");
+  expect(vibrantCustom.cssVars?.dark?.background).toBe("#1c1c1c");
+  // Ambient tints neutral surfaces with the active accent color
+  expect(ambientCustom.cssVars?.light?.background).not.toBe(vibrantCustom.cssVars?.light?.background);
+  expect(ambientCustom.cssVars?.dark?.background).not.toBe(vibrantCustom.cssVars?.dark?.background);
+  expect(ambientCustom.cssVars?.dark?.sidebar).not.toBe(vibrantCustom.cssVars?.dark?.sidebar);
+  // Soft desaturates primary and gently softens surfaces
+  expect(softCustom.cssVars?.light?.primary).not.toBe(vibrantCustom.cssVars?.light?.primary);
+  expect(softCustom.cssVars?.dark?.background).not.toBe(vibrantCustom.cssVars?.dark?.background);
+  // Monochrome enforces pure grayscale highlights on neutral surfaces
+  expect(monoCustom.cssVars?.light?.primary).toBe("#18181b");
+  expect(monoCustom.cssVars?.dark?.primary).toBe("#f4f4f5");
+  expect(monoCustom.cssVars?.dark?.background).toBe("#1c1c1c");
 });
 
 test("opens welcome onboarding guide on fresh packaged launch, steps through all 5 pages, persists completion, and reopens from About", async () => {

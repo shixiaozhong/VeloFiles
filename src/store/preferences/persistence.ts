@@ -5,6 +5,7 @@ import type { LanguagePreference } from "../../i18n";
 import { logWarn } from "../../logger";
 import type {
   AccentColor,
+  ColorStyle,
   FontFamilyPreference,
   FontSizePreference,
   ThemePreference,
@@ -54,6 +55,8 @@ export interface SavedPrefs {
   detailsWidth?: number;
   theme?: ThemePreference;
   accentColor?: AccentColor;
+  customAccentColor?: string;
+  colorStyle?: ColorStyle;
   language?: LanguagePreference;
   fontFamily?: FontFamilyPreference;
   fontSize?: FontSizePreference;
@@ -142,6 +145,8 @@ export function persistPrefs() {
     detailsWidth: state._detailsWidth(),
     theme: state._themePref(),
     accentColor: state._accentColor(),
+    customAccentColor: state._customAccentColor(),
+    colorStyle: state._colorStyle(),
     language: state._languagePref(),
     fontFamily: state._fontFamilyPref(),
     fontSize: state._fontSizePref(),

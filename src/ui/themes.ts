@@ -3,10 +3,27 @@ import type { Theme } from "nsh";
 import { resolveThemeFontStack, type FontFamilyPreference } from "./typography";
 
 export type ThemePreference = "system" | "light" | "dark" | "dark-gray";
-export type AccentColor = "system" | "blue" | "purple" | "green" | "orange" | "rose" | "slate";
+export type AccentColor =
+  | "system"
+  | "blue"
+  | "purple"
+  | "green"
+  | "orange"
+  | "rose"
+  | "slate"
+  | "custom";
+export type ColorStyle = "vibrant" | "ambient" | "soft" | "monochrome";
+
+export const DEFAULT_CUSTOM_ACCENT_HEX = "#0067c0";
+export const COLOR_STYLES: readonly ColorStyle[] = [
+  "vibrant",
+  "ambient",
+  "soft",
+  "monochrome",
+] as const;
 
 export interface AccentPreset {
-  id: Exclude<AccentColor, "system">;
+  id: Exclude<AccentColor, "system" | "custom">;
   label: string;
   swatchLight: string;
   swatchDark: string;
@@ -278,7 +295,16 @@ export const ACCENT_PRESETS: readonly AccentPreset[] = [
 ];
 
 export function isAccentColor(value: unknown): value is AccentColor {
-  return value === "system" || ACCENT_PRESETS.some((p) => p.id === value);
+  return value === "system" || value === "custom" || ACCENT_PRESETS.some((p) => p.id === value);
+}
+
+export function isColorStyle(value: unknown): value is ColorStyle {
+  return (
+    value === "vibrant" ||
+    value === "ambient" ||
+    value === "soft" ||
+    value === "monochrome"
+  );
 }
 
 /** Validates and normalizes `#RGB` / `#RRGGBB` strings to lowercase `#rrggbb`, or `null`. */
@@ -588,26 +614,188 @@ export function getModel3dViewportTheme(dark: boolean): Model3dViewportTheme {
   return dark ? MODEL3D_VIEWPORT_DARK : MODEL3D_VIEWPORT_LIGHT;
 }
 
+const MONOCHROME_ACCENT: DerivedAccentPalette = {
+  swatchLight: "#18181b",
+  swatchDark: "#f4f4f5",
+  light: {
+    primary: "#18181b",
+    "primary-foreground": "#ffffff",
+    accent: "#e4e4e7",
+    "accent-foreground": "#18181b",
+    ring: "#27272a",
+    "sidebar-primary": "#18181b",
+    "sidebar-primary-foreground": "#ffffff",
+    "sidebar-ring": "#27272a",
+  },
+  dark: {
+    primary: "#f4f4f5",
+    "primary-foreground": "#09090b",
+    accent: "#323236",
+    "accent-foreground": "#f4f4f5",
+    ring: "#e4e4e7",
+    "sidebar-primary": "#f4f4f5",
+    "sidebar-primary-foreground": "#09090b",
+    "sidebar-ring": "#e4e4e7",
+  },
+};
+
+function softenHex(rawHex: string): string {
+  const normalized = normalizeHexColor(rawHex) ?? ACCENT_PRESETS[0].swatchLight;
+  const [r, g, b] = hexToRgb(normalized);
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const softS = Math.min(s * 0.46, 0.38);
+  const softL = Math.max(0.36, Math.min(0.56, l));
+  return rgbToHex(...hslToRgb(h, softS, softL));
+}
+
+function ambientTintSeed(rawHex: string): string {
+  const normalized = normalizeHexColor(rawHex) ?? ACCENT_PRESETS[0].swatchLight;
+  const [r, g, b] = hexToRgb(normalized);
+  const [h, s] = rgbToHsl(r, g, b);
+  // Clamp saturation and normalize lightness so even neon/very-dark custom colors produce
+  // cohesive, tasteful surface tints in both light and dark modes.
+  const clampedS = Math.min(Math.max(s, 0.12), 0.72);
+  return rgbToHex(...hslToRgb(h, clampedS, 0.5));
+}
+
+function tintLightSurfaces(
+  base: Record<string, string>,
+  tintHex: string,
+  strength: number,
+): Record<string, string> {
+  const s = (ratio: number) => ratio * strength;
+  return {
+    ...base,
+    background: mixHex(base.background, tintHex, s(0.085)),
+    sidebar: mixHex(base.sidebar, tintHex, s(0.105)),
+    card: mixHex(base.card, tintHex, s(0.035)),
+    popover: mixHex(base.popover, tintHex, s(0.045)),
+    secondary: mixHex(base.secondary, tintHex, s(0.12)),
+    muted: mixHex(base.muted, tintHex, s(0.11)),
+    "muted-foreground": mixHex(base["muted-foreground"], tintHex, s(0.06)),
+    "sidebar-accent": mixHex(base["sidebar-accent"], tintHex, s(0.14)),
+    border: mixHex(base.border, tintHex, s(0.16)),
+    "sidebar-border": mixHex(base["sidebar-border"], tintHex, s(0.16)),
+    input: mixHex(base.input, tintHex, s(0.16)),
+  };
+}
+
+function tintDarkSurfaces(
+  base: Record<string, string>,
+  tintHex: string,
+  strength: number,
+): Record<string, string> {
+  const s = (ratio: number) => ratio * strength;
+  return {
+    ...base,
+    background: mixHex(base.background, tintHex, s(0.105)),
+    sidebar: mixHex(base.sidebar, tintHex, s(0.125)),
+    card: mixHex(base.card, tintHex, s(0.095)),
+    popover: mixHex(base.popover, tintHex, s(0.115)),
+    secondary: mixHex(base.secondary, tintHex, s(0.145)),
+    muted: mixHex(base.muted, tintHex, s(0.125)),
+    "muted-foreground": mixHex(base["muted-foreground"], tintHex, s(0.08)),
+    "sidebar-accent": mixHex(base["sidebar-accent"], tintHex, s(0.16)),
+    border: mixHex(base.border, tintHex, s(0.19)),
+    "sidebar-border": mixHex(base["sidebar-border"], tintHex, s(0.19)),
+    input: mixHex(base.input, tintHex, s(0.19)),
+  };
+}
+
+/** Resolves the raw `#rrggbb` seed hex representing the user's selected accent source. */
+export function resolveAccentSeedHex(
+  accent: AccentColor,
+  systemAccentHex?: string | null,
+  customAccentHex?: string | null,
+): string {
+  if (accent === "system") {
+    return normalizeHexColor(systemAccentHex) ?? ACCENT_PRESETS[0].swatchLight;
+  }
+  if (accent === "custom") {
+    return normalizeHexColor(customAccentHex) ?? DEFAULT_CUSTOM_ACCENT_HEX;
+  }
+  const preset = ACCENT_PRESETS.find((p) => p.id === accent) ?? ACCENT_PRESETS[0];
+  return preset.swatchLight;
+}
+
 export function buildExplorerTheme(
   pref: ThemePreference,
   accent: AccentColor,
   fontFamily: FontFamilyPreference = "bundled",
   systemAccentHex?: string | null,
+  customAccentHex?: string | null,
+  colorStyle: ColorStyle = "vibrant",
 ): Theme {
-  const darkSurface = pref === "dark-gray" ? "#2f3237" : "#232323";
-  const normalizedSystem = accent === "system" ? normalizeHexColor(systemAccentHex) : null;
-  const palette: DerivedAccentPalette =
-    accent === "system" && normalizedSystem
-      ? deriveAccentPaletteFromHex(normalizedSystem, darkSurface)
-      : (ACCENT_PRESETS.find((p) => p.id === accent) ?? ACCENT_PRESETS[0]);
-  const darkBase = pref === "dark-gray" ? { ...BASE_DARK, ...DARK_GRAY_SURFACE } : BASE_DARK;
+  const darkBaseRaw = pref === "dark-gray" ? { ...BASE_DARK, ...DARK_GRAY_SURFACE } : BASE_DARK;
+  const seedHex = resolveAccentSeedHex(accent, systemAccentHex, customAccentHex);
+
+  let lightBase: Record<string, string> = BASE_LIGHT;
+  let darkBase: Record<string, string> = darkBaseRaw;
+  let palette: DerivedAccentPalette;
+
+  if (colorStyle === "monochrome") {
+    palette = MONOCHROME_ACCENT;
+  } else if (colorStyle === "soft") {
+    const softSeed = softenHex(seedHex);
+    const tint = ambientTintSeed(softSeed);
+    lightBase = tintLightSurfaces(BASE_LIGHT, tint, 0.35);
+    darkBase = tintDarkSurfaces(darkBaseRaw, tint, 0.35);
+    const derived = deriveAccentPaletteFromHex(softSeed, darkBase.card);
+    palette = {
+      ...derived,
+      light: {
+        ...derived.light,
+        accent: mixHex(lightBase.card, softSeed, 0.11),
+      },
+      dark: {
+        ...derived.dark,
+        accent: mixHex(darkBase.card, softSeed, 0.18),
+      },
+    };
+  } else if (colorStyle === "ambient") {
+    const tint = ambientTintSeed(seedHex);
+    lightBase = tintLightSurfaces(BASE_LIGHT, tint, 1.0);
+    darkBase = tintDarkSurfaces(darkBaseRaw, tint, 1.0);
+    const presetMatch =
+      accent !== "system" && accent !== "custom"
+        ? ACCENT_PRESETS.find((p) => p.id === accent)
+        : null;
+    const basePalette = presetMatch ?? deriveAccentPaletteFromHex(seedHex, darkBase.card);
+    palette = {
+      ...basePalette,
+      light: {
+        ...basePalette.light,
+        accent: mixHex(lightBase.card, seedHex, 0.17),
+      },
+      dark: {
+        ...basePalette.dark,
+        accent: mixHex(darkBase.card, seedHex, 0.28),
+      },
+    };
+  } else {
+    // "vibrant" — clean neutral surfaces with vivid, high-clarity accent tokens.
+    const darkSurface = darkBaseRaw.card;
+    const normalizedSystem = accent === "system" ? normalizeHexColor(systemAccentHex) : null;
+    const normalizedCustom = accent === "custom" ? normalizeHexColor(customAccentHex) : null;
+    if (accent === "system" && normalizedSystem) {
+      palette = deriveAccentPaletteFromHex(normalizedSystem, darkSurface);
+    } else if (accent === "custom") {
+      palette = deriveAccentPaletteFromHex(
+        normalizedCustom ?? DEFAULT_CUSTOM_ACCENT_HEX,
+        darkSurface,
+      );
+    } else {
+      palette = ACCENT_PRESETS.find((p) => p.id === accent) ?? ACCENT_PRESETS[0];
+    }
+  }
+
   const fontSans = resolveThemeFontStack(fontFamily);
 
   return {
     cssVars: {
       theme: fontSans ? { ...BASE_THEME_VARS, "font-sans": fontSans } : BASE_THEME_VARS,
       light: {
-        ...BASE_LIGHT,
+        ...lightBase,
         ...palette.light,
       },
       dark: {

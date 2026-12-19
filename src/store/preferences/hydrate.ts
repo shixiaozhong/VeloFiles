@@ -6,8 +6,10 @@ import { logWarn } from "../../logger";
 import {
   applyUiFontSize,
   isAccentColor,
+  isColorStyle,
   isThemePreference,
   normalizeFontSizePreference,
+  normalizeHexColor,
 } from "../../ui";
 import {
   type FavoriteFolder,
@@ -99,6 +101,13 @@ export const prefsHydrated: Promise<void> = Promise.all([
       }
       if (isAccentColor(saved.accentColor)) {
         state._accentColor.set(saved.accentColor);
+      }
+      const savedCustomAccent = normalizeHexColor(saved.customAccentColor);
+      if (savedCustomAccent) {
+        state._customAccentColor.set(savedCustomAccent);
+      }
+      if (isColorStyle(saved.colorStyle)) {
+        state._colorStyle.set(saved.colorStyle);
       }
       if (isLanguagePreference(saved.language)) {
         state._languagePref.set(saved.language);

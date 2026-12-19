@@ -90,7 +90,8 @@
     "green": "Green",
     "orange": "Orange",
     "rose": "Rose",
-    "slate": "Slate"
+    "slate": "Slate",
+    "custom": "Custom"
   },
   "kind": {
     "folder": "Folder",
@@ -1037,7 +1038,26 @@
       "title": "Accent color",
       "desc": "Highlight active tabs, selections, and focus rings.",
       "optionA11y": "%{label} accent",
-      "systemFallback": "Windows default"
+      "systemFallback": "Windows default",
+      "customPickA11y": "Pick a custom accent color",
+      "customAreaA11y": "Color saturation and brightness",
+      "customHueA11y": "Color hue",
+      "customHexA11y": "Custom color hex value",
+      "customSwatchesLabel": "Quick colors",
+      "monochromeNote": "Color style is currently set to Monochrome; switch to Vibrant, Ambient, or Soft to show your accent color."
+    },
+    "colorStyle": {
+      "title": "Color style",
+      "desc": "Controls how the accent color blends across backgrounds, cards, and highlights.",
+      "triggerA11y": "Choose color style",
+      "vibrant": "Vibrant",
+      "vibrantDesc": "Crisp high-clarity accents on clean neutral surfaces.",
+      "ambient": "Ambient",
+      "ambientDesc": "Infuses your accent tint softly across surfaces, sidebar, and borders.",
+      "soft": "Soft",
+      "softDesc": "Muted, low-glare accents with gentle tonal warmth.",
+      "monochrome": "Monochrome",
+      "monochromeDesc": "Pure minimalist grayscale with high-contrast monochrome highlights."
     },
     "backdrop": {
       "title": "Window material",

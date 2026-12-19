@@ -4,8 +4,10 @@ import { FileSystem } from "explorer-fs";
 import type { GroupByKey, SortDir, SortKey } from "../../format";
 import type { LanguagePreference } from "../../i18n";
 import {
+  DEFAULT_CUSTOM_ACCENT_HEX,
   DEFAULT_FONT_SIZE,
   type AccentColor,
+  type ColorStyle,
   type FontFamilyPreference,
   type FontSizePreference,
   type ThemePreference,
@@ -64,6 +66,8 @@ export const _sidebarWidth = signal(224);
 export const _detailsWidth = signal(268);
 export const _themePref = signal<ThemePreference>("system");
 export const _accentColor = signal<AccentColor>("blue");
+export const _customAccentColor = signal<string>(DEFAULT_CUSTOM_ACCENT_HEX);
+export const _colorStyle = signal<ColorStyle>("vibrant");
 export const _languagePref = signal<LanguagePreference>("system");
 export const _fontFamilyPref = signal<FontFamilyPreference>("bundled");
 export const _fontSizePref = signal<FontSizePreference>(DEFAULT_FONT_SIZE);

@@ -90,7 +90,8 @@
     "green": "绿色",
     "orange": "橙色",
     "rose": "玫红",
-    "slate": "岩灰"
+    "slate": "岩灰",
+    "custom": "自定义"
   },
   "kind": {
     "folder": "文件夹",
@@ -1037,7 +1038,26 @@
       "title": "强调色",
       "desc": "用于高亮活动标签页、选中项及焦点边框。",
       "optionA11y": "%{label}强调色",
-      "systemFallback": "系统默认"
+      "systemFallback": "系统默认",
+      "customPickA11y": "选择自定义强调色",
+      "customAreaA11y": "颜色饱和度与明度",
+      "customHueA11y": "颜色色相",
+      "customHexA11y": "自定义颜色十六进制色值",
+      "customSwatchesLabel": "常用色板",
+      "monochromeNote": "当前配色风格为「单色」，切换为「鲜明」「氛围」或「柔和」即可显示所选强调色。"
+    },
+    "colorStyle": {
+      "title": "配色风格",
+      "desc": "控制强调色在界面背景、卡片、侧边栏与高亮中的呈现方式。",
+      "triggerA11y": "选择配色风格",
+      "vibrant": "鲜明",
+      "vibrantDesc": "纯净中性底色搭配高辨识度强调色。",
+      "ambient": "氛围",
+      "ambientDesc": "将强调色轻柔融入背景、侧边栏、卡片与边框。",
+      "soft": "柔和",
+      "softDesc": "降低饱和度与对比刺激，柔和护眼。",
+      "monochrome": "单色",
+      "monochromeDesc": "极简黑白灰阶，高亮与边框统一为单色。"
     },
     "backdrop": {
       "title": "窗口材质",

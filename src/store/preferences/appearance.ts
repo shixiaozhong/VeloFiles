@@ -7,7 +7,9 @@ import {
   buildExplorerTheme,
   DEFAULT_FONT_SIZE,
   normalizeFontSizePreference,
+  normalizeHexColor,
   type AccentColor,
+  type ColorStyle,
   type FontFamilyPreference,
   type FontSizePreference,
   type ThemePreference,
@@ -20,6 +22,8 @@ import {
   _detailsWidth,
   _themePref,
   _accentColor,
+  _customAccentColor,
+  _colorStyle,
   _languagePref,
   _fontFamilyPref,
   _fontSizePref,
@@ -131,17 +135,27 @@ export function applyAppearance(
   pref: ThemePreference,
   accent: AccentColor,
   fontFamily: FontFamilyPreference = _fontFamilyPref(),
+  customHex: string = _customAccentColor(),
+  style: ColorStyle = _colorStyle(),
 ) {
   batch(() => {
     applyUiFontFamily(fontFamily);
-    setTheme(buildExplorerTheme(pref, accent, fontFamily, systemAccentColor()));
+    setTheme(
+      buildExplorerTheme(pref, accent, fontFamily, systemAccentColor(), customHex, style),
+    );
     setColorScheme(pref === "dark-gray" ? "dark" : pref);
   });
 }
 
-/** Applies the currently selected theme, accent color, font family, and font size. */
+/** Applies the currently selected theme, accent color, color style, font family, and font size. */
 export function applyCurrentAppearance() {
-  applyAppearance(_themePref(), _accentColor(), _fontFamilyPref());
+  applyAppearance(
+    _themePref(),
+    _accentColor(),
+    _fontFamilyPref(),
+    _customAccentColor(),
+    _colorStyle(),
+  );
   applyUiFontSize(_fontSizePref());
 }
 
@@ -151,6 +165,8 @@ export const sidebarWidth = () => _sidebarWidth();
 export const detailsWidth = () => _detailsWidth();
 export const themePref = () => _themePref();
 export const accentColor = () => _accentColor();
+export const customAccentColor = () => _customAccentColor();
+export const colorStyle = () => _colorStyle();
 export const languagePref = () => _languagePref();
 export const fontFamilyPref = () => _fontFamilyPref();
 export const fontSizePref = () => _fontSizePref();
@@ -175,6 +191,36 @@ export function setAccentColor(accent: AccentColor) {
   batch(() => {
     _accentColor.set(accent);
     applyAppearance(_themePref(), accent);
+  });
+  persistPrefs();
+}
+
+export function setCustomAccentColor(
+  rawHex: string,
+  options: { select?: boolean; persist?: boolean } = {},
+) {
+  const normalized = normalizeHexColor(rawHex);
+  if (!normalized) return;
+  const select = options.select ?? true;
+  const shouldPersist = options.persist ?? true;
+  const nextAccent: AccentColor = select ? "custom" : _accentColor();
+  if (_customAccentColor() === normalized && _accentColor() === nextAccent) {
+    if (shouldPersist) persistPrefs();
+    return;
+  }
+  batch(() => {
+    _customAccentColor.set(normalized);
+    if (select) _accentColor.set("custom");
+    applyAppearance(_themePref(), nextAccent, _fontFamilyPref(), normalized, _colorStyle());
+  });
+  if (shouldPersist) persistPrefs();
+}
+
+export function setColorStyle(style: ColorStyle) {
+  if (_colorStyle() === style) return;
+  batch(() => {
+    _colorStyle.set(style);
+    applyAppearance(_themePref(), _accentColor(), _fontFamilyPref(), _customAccentColor(), style);
   });
   persistPrefs();
 }
