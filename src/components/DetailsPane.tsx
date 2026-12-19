@@ -16,16 +16,21 @@ import { t } from "../i18n";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
 import { DETAILS_THUMBNAIL_EDGE } from "./file-list/shellThumbnailCache";
+import { requestSettingsSection } from "./settings/settingsShared";
 import {
   archivePasswordsVersion,
   currentPath,
+  findRecommendedPluginForExt,
   getArchivePassword,
+  inspectFileWithPlugins,
+  installedPlugins,
   isArchiveView,
   isBrowsableArchivePath,
-  model3dMaxTrisForDetail,
+  isModel3dPluginActive,
   openArchiveInExplorer,
   openEntry,
   openQuickLook,
+  openSettings,
   parseArchiveViewPath,
   previewDetailsPane3d,
   previewDetailsPaneText,
@@ -40,7 +45,7 @@ import { Badge, Button, Icon, Separator, Text } from "../ui";
 function is3dModelEntry(entry: FileEntry): boolean {
   if (entry.isDir) return false;
   const ext = entry.extension.toLowerCase();
-  return ext === "stl" || ext === "obj" || ext === "glb" || ext === "gltf";
+  return ext === "stl" || ext === "obj" || ext === "glb" || ext === "gltf" || ext === "3mf";
 }
 
 function fmtDim(v: number): string {
@@ -135,10 +140,12 @@ export function DetailsPane() {
   });
 
   const model3dRes = computed(async () => {
-    if (!previewDetailsPane3d()) return null;
+    void installedPlugins();
+    void previewModel3dDetail();
+    if (!previewDetailsPane3d() || !isModel3dPluginActive()) return null;
     const entry = primarySelectedEntry();
     if (!entry || isArchiveView(entry.path) || !is3dModelEntry(entry)) return null;
-    return FilePreview.inspect(entry.path, 1024, model3dMaxTrisForDetail(previewModel3dDetail()));
+    return inspectFileWithPlugins(entry, 1024);
   });
 
   const previewImageSrc = (entry: FileEntry) => {
@@ -217,7 +224,7 @@ export function DetailsPane() {
               {/* Header icon / 3D viewport / image thumbnail & name */}
               <View class="items-center gap-2 pt-2">
                 <If
-                  when={previewDetailsPane3d() && is3dModelEntry(entry())}
+                  when={previewDetailsPane3d() && isModel3dPluginActive() && is3dModelEntry(entry())}
                   else={
                     <If
                       when={previewImageSrc(entry()).length > 0 && !imageFailed()[entry().path]}
@@ -283,6 +290,19 @@ export function DetailsPane() {
                     <Badge label={t("detailsPane.moreSelected", { count: extraCount() })} />
                   </If>
                 </View>
+                <If when={!entry().isDir && findRecommendedPluginForExt(entry().extension)}>
+                  <Button
+                    testID="details-open-plugins-btn"
+                    label={t("settings.plugins.install3dHintBtn")}
+                    icon="puzzle"
+                    variant="outline"
+                    size="xs"
+                    onPress={() => {
+                      requestSettingsSection("plugins");
+                      openSettings();
+                    }}
+                  />
+                </If>
               </View>
 
               <View class="flex-row gap-2">

@@ -1,6 +1,7 @@
 .nsh/
 target/
 ext/*/target/
+plugins/*/target/
 dist/
 *.log
 *.secret

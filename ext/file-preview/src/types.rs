@@ -23,8 +23,10 @@ pub enum PreviewMode {
     Code,
     /// Plain text file.
     Text,
-    /// Delimited table (.csv, .tsv).
+    /// Delimited table (.csv, .tsv) or plugin tabular preview.
     Table,
+    /// Structured key-value property table returned by previewer plugins.
+    KeyValue,
     /// Unsupported or binary file summary.
     Binary,
     /// Directory summary.
@@ -42,6 +44,15 @@ pub struct TablePreview {
     pub total_rows: u32,
     /// Whether rows or columns were truncated.
     pub truncated: bool,
+}
+
+/// Single key-value property entry for `PreviewMode::KeyValue`.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct KeyValueItem {
+    /// Property display label.
+    pub label: String,
+    /// Property display value.
+    pub value: String,
 }
 
 /// Lightweight text preview result (used by the inline Details pane).
@@ -86,6 +97,10 @@ pub struct FilePreviewResult {
     pub child_count: u32,
     /// Parsed table data for `Table` mode (`null` otherwise).
     pub table: Option<TablePreview>,
+    /// Optional section heading for `KeyValue` mode (empty otherwise).
+    pub kv_title: String,
+    /// Key-value property rows for `KeyValue` mode (`null` otherwise).
+    pub kv_items: Option<Vec<KeyValueItem>>,
     /// Parsed 3D geometry & metadata for `Model3d` mode (`null` otherwise).
     pub model3d: Option<Model3dPreview>,
 }

@@ -1,0 +1,1147 @@
+// Settings -> Plugin Marketplace section: categorized on-demand Marketplace with live search,
+// plugin detail inspection dialog, Installed plugins manager with auto-generated settings,
+// and a compact local/developer import menu.
+import { cleanup, computed, effect, keymap, signal, View } from "nsh";
+import { Button as BaseButton, Switch, Tab, Tabs } from "nsh/base";
+import { OsShell } from "os-shell";
+import { PluginHost } from "plugin-host";
+import { t } from "../../i18n";
+import {
+  catalogRefreshing,
+  getCatalogPackageForCurrentPlatform,
+  getInstalledPlugin,
+  getPluginSettingValue,
+  inferPluginCategory,
+  installedPlugins,
+  installOfficialPlugin,
+  installPluginFromArchive,
+  installPluginFromFolder,
+  isInstallingPlugin,
+  localizedPluginText,
+  OFFICIAL_MODEL3D_PLUGIN_ID,
+  officialCatalog,
+  refreshInstalledPlugins,
+  refreshOfficialPluginCatalog,
+  setPluginEnabled,
+  setPluginSettingValue,
+  showNotice,
+  uninstallPluginById,
+  type InstalledPlugin,
+  type OfficialPluginCatalogItem,
+  type PluginCategory,
+  type PluginPermission,
+  type PluginSettingSchema,
+} from "../../store";
+import {
+  Badge,
+  Button,
+  Dialog,
+  Icon,
+  IconButton,
+  Input,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  MOTION_CLASSES,
+  Text,
+  type IconName,
+} from "../../ui";
+import {
+  PLUGINS_KEYWORDS,
+  requestSettingsSection,
+  type ShowCardFn,
+} from "./settingsShared";
+
+const SWITCH_TRACK_CLASS = "w-10 rounded-full bg-muted p-0.5 checked:bg-primary";
+const SWITCH_THUMB_CLASS =
+  "size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5";
+
+type PluginsViewTab = "marketplace" | "installed";
+type MarketplaceCategoryFilter = "all" | PluginCategory;
+
+interface CategoryMeta {
+  id: MarketplaceCategoryFilter;
+  icon: IconName;
+  label: () => string;
+}
+
+const MARKETPLACE_CATEGORIES: CategoryMeta[] = [
+  { id: "all", icon: "layout-grid", label: () => t("settings.plugins.catAll") },
+  { id: "preview", icon: "eye", label: () => t("settings.plugins.catPreview") },
+  { id: "files", icon: "folder", label: () => t("settings.plugins.catFiles") },
+  { id: "media", icon: "image", label: () => t("settings.plugins.catMedia") },
+  { id: "developer", icon: "file-code", label: () => t("settings.plugins.catDeveloper") },
+  { id: "automation", icon: "zap", label: () => t("settings.plugins.catAutomation") },
+];
+
+const KNOWN_PLUGIN_ICONS = new Set<string>([
+  "box",
+  "package",
+  "puzzle",
+  "list",
+  "file-code",
+  "file-text",
+  "file-braces",
+  "file-image",
+  "file-archive",
+  "terminal",
+  "zap",
+  "eye",
+  "tag",
+  "database",
+  "folder",
+]);
+
+export function resolvePluginIconName(raw?: string): IconName {
+  if (raw && KNOWN_PLUGIN_ICONS.has(raw)) {
+    return raw as IconName;
+  }
+  return "puzzle";
+}
+
+function categoryLabel(cat: PluginCategory): string {
+  switch (cat) {
+    case "preview":
+      return t("settings.plugins.catPreview");
+    case "files":
+      return t("settings.plugins.catFiles");
+    case "media":
+      return t("settings.plugins.catMedia");
+    case "developer":
+      return t("settings.plugins.catDeveloper");
+    case "automation":
+      return t("settings.plugins.catAutomation");
+  }
+}
+
+function permissionLabel(perm: PluginPermission): string {
+  switch (perm) {
+    case "fs:read":
+      return t("settings.plugins.permRead");
+    case "fs:write":
+      return t("settings.plugins.permWrite");
+    case "shell:exec":
+      return t("settings.plugins.permExec");
+    default:
+      return perm;
+  }
+}
+
+function formatPackageSize(bytes?: number | null): string | null {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function matchesSearchQuery(item: OfficialPluginCatalogItem, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const hay = [
+    item.id,
+    item.name,
+    item.nameZh ?? "",
+    item.description,
+    item.descriptionZh ?? "",
+    item.author,
+    item.category,
+    categoryLabel(item.category),
+    ...(item.tags ?? []),
+    ...(item.extensions ?? []).map((e) => `.${e}`),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return q.split(/\s+/).every((term) => hay.includes(term));
+}
+
+function PluginSettingControl(props: {
+  plugin: InstalledPlugin;
+  schema: PluginSettingSchema;
+}) {
+  const currentVal = () => getPluginSettingValue(props.plugin, props.schema.key);
+
+  if (props.schema.type === "boolean") {
+    return (
+      <Switch
+        testID={`plugin-setting-${props.plugin.id}-${props.schema.key}`}
+        checked={Boolean(currentVal())}
+        onChange={({ checked }) =>
+          setPluginSettingValue(props.plugin.id, props.schema.key, checked)
+        }
+        accessibilityLabel={localizedPluginText(props.schema.title, props.schema.titleZh)}
+        trackClass={SWITCH_TRACK_CLASS}
+        thumbClass={SWITCH_THUMB_CLASS}
+      />
+    );
+  }
+
+  if (props.schema.type === "select" && Array.isArray(props.schema.options)) {
+    const options = props.schema.options;
+    const selectedLabel = () => {
+      const val = String(currentVal() ?? "");
+      const opt = options.find((o) => o.value === val) ?? options[0];
+      return opt ? localizedPluginText(opt.label, opt.labelZh) : val;
+    };
+    return (
+      <Menu
+        align="end"
+        trigger={
+          <BaseButton
+            testID={`plugin-setting-${props.plugin.id}-${props.schema.key}`}
+            accessibilityLabel={localizedPluginText(props.schema.title, props.schema.titleZh)}
+            class={`h-7 min-w-[128px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-card px-2.5 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+          >
+            <Text class="truncate text-xs font-medium text-foreground">{selectedLabel()}</Text>
+            <Icon name="chevron-down" size={12} tone="muted" />
+          </BaseButton>
+        }
+      >
+        <Each of={options} key={(o) => o.value}>
+          {(opt) => (
+            <MenuItem
+              label={localizedPluginText(opt().label, opt().labelZh)}
+              checked={String(currentVal() ?? "") === opt().value}
+              onSelect={() =>
+                setPluginSettingValue(props.plugin.id, props.schema.key, opt().value)
+              }
+            />
+          )}
+        </Each>
+      </Menu>
+    );
+  }
+
+  return (
+    <Input
+      testID={`plugin-setting-${props.plugin.id}-${props.schema.key}`}
+      value={String(currentVal() ?? "")}
+      onChange={(val) => {
+        if (props.schema.type === "number") {
+          const num = Number(val);
+          if (Number.isFinite(num)) {
+            setPluginSettingValue(props.plugin.id, props.schema.key, num);
+          }
+        } else {
+          setPluginSettingValue(props.plugin.id, props.schema.key, val);
+        }
+      }}
+      accessibilityLabel={localizedPluginText(props.schema.title, props.schema.titleZh)}
+      class="h-7 w-44 text-xs"
+    />
+  );
+}
+
+function MarketplacePluginCard(props: {
+  item: OfficialPluginCatalogItem;
+  onInstall: (item: OfficialPluginCatalogItem) => void;
+  onManage: () => void;
+  onInspect: (item: OfficialPluginCatalogItem) => void;
+}) {
+  const installed = () => getInstalledPlugin(props.item.id);
+  const busy = () => isInstallingPlugin(props.item.id);
+  const hasUpdate = () => {
+    const inst = installed();
+    return Boolean(inst && inst.manifest.version !== props.item.version);
+  };
+  const pkgSize = () => formatPackageSize(getCatalogPackageForCurrentPlatform(props.item)?.size);
+  const metaLine = () => {
+    const parts = [categoryLabel(props.item.category), `v${props.item.version}`];
+    const sz = pkgSize();
+    if (sz) parts.push(sz);
+    return parts.join(" · ");
+  };
+
+  return (
+    <View
+      testID={`official-plugin-${props.item.id}`}
+      class="flex-1 min-w-0 justify-between gap-3 rounded-xl border border-border bg-background/50 p-4"
+    >
+      <View class="gap-2.5">
+        {/* Card Header */}
+        <View class="flex-row items-start gap-3">
+          <View class="size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
+            <Icon name={resolvePluginIconName(props.item.icon)} size={18} tone="primary" />
+          </View>
+          <View class="flex-1 min-w-0 gap-0.5">
+            <View class="flex-row items-center gap-1.5">
+              <Text class="flex-1 truncate text-[13px] font-semibold text-foreground">
+                {localizedPluginText(props.item.name, props.item.nameZh)}
+              </Text>
+              <If when={props.item.official}>
+                <Badge label={t("settings.plugins.officialBadge")} tone="default" />
+              </If>
+            </View>
+            <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
+              {metaLine()}
+            </Text>
+          </View>
+        </View>
+
+        {/* Description */}
+        <Text class="text-xs leading-relaxed text-muted-foreground">
+          {localizedPluginText(props.item.description, props.item.descriptionZh)}
+        </Text>
+
+        {/* Capabilities / Extensions Chips */}
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <Badge
+            label={
+              props.item.runtime === "sidecar"
+                ? t("settings.plugins.runtimeSidecar")
+                : t("settings.plugins.runtimeScript")
+            }
+            tone="muted"
+          />
+          <If when={(props.item.extensions ?? []).length > 0}>
+            <Each of={(props.item.extensions ?? []).slice(0, 6)} key={(ext) => ext}>
+              {(ext) => <Badge label={`.${ext().toLowerCase()}`} tone="muted" />}
+            </Each>
+          </If>
+          <If when={(props.item.extensions ?? []).length === 0 && (props.item.actionsCount ?? 0) > 0}>
+            <Badge
+              label={t("settings.plugins.capabilityActions", {
+                count: props.item.actionsCount ?? 0,
+              })}
+              tone="muted"
+            />
+          </If>
+        </View>
+      </View>
+
+      {/* Card Footer */}
+      <View class="flex-row items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+        <Button
+          testID={`official-plugin-details-btn-${props.item.id}`}
+          label={t("settings.plugins.detailsBtn")}
+          icon="info"
+          variant="ghost"
+          size="xs"
+          onPress={() => props.onInspect(props.item)}
+        />
+
+        <If
+          when={!installed() || hasUpdate()}
+          else={
+            <View class="flex-row items-center gap-1.5">
+              <View testID={`official-plugin-installed-badge-${props.item.id}`}>
+                <Badge label={t("settings.plugins.installedBadge")} tone="success" />
+              </View>
+              <Button
+                testID={`official-plugin-manage-btn-${props.item.id}`}
+                label={t("settings.plugins.manageBtn")}
+                variant="outline"
+                size="xs"
+                onPress={props.onManage}
+              />
+            </View>
+          }
+        >
+          <Button
+            testID={`official-plugin-install-btn-${props.item.id}`}
+            label={
+              busy()
+                ? t("settings.plugins.installing")
+                : hasUpdate()
+                  ? t("settings.plugins.updateBtn")
+                  : t("settings.plugins.downloadInstallBtn")
+            }
+            icon="download"
+            variant="primary"
+            size="xs"
+            disabled={busy()}
+            onPress={() => props.onInstall(props.item)}
+          />
+        </If>
+      </View>
+    </View>
+  );
+}
+
+export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
+  const activeTab = signal<PluginsViewTab>("marketplace");
+  const selectedCategory = signal<MarketplaceCategoryFilter>("all");
+  const searchQuery = signal("");
+  const importing = signal(false);
+  const inspectedItem = signal<OfficialPluginCatalogItem | null>(null);
+
+  effect(() => {
+    if (!inspectedItem()) return;
+    const unbind = keymap.bind("escape", () => inspectedItem.set(null), {
+      when: "always",
+      overFocused: true,
+    });
+    cleanup(unbind);
+  });
+
+  queueMicrotask(() => {
+    void refreshInstalledPlugins();
+  });
+
+  const searchFilteredCatalog = computed(() =>
+    officialCatalog().filter((item) => matchesSearchQuery(item, searchQuery())),
+  );
+
+  const filteredCatalog = computed(() => {
+    const cat = selectedCategory();
+    const list = searchFilteredCatalog();
+    return cat === "all" ? list : list.filter((item) => item.category === cat);
+  });
+
+  const catalogRows = computed(() => {
+    const list = filteredCatalog();
+    const rows: { key: string; left: OfficialPluginCatalogItem; right: OfficialPluginCatalogItem | null }[] =
+      [];
+    for (let i = 0; i < list.length; i += 2) {
+      const left = list[i];
+      const right = list[i + 1] ?? null;
+      rows.push({
+        key: right ? `${left.id}__${right.id}` : left.id,
+        left,
+        right,
+      });
+    }
+    return rows;
+  });
+
+  const categoryCount = (cat: MarketplaceCategoryFilter): number => {
+    const list = searchFilteredCatalog();
+    if (cat === "all") return list.length;
+    return list.filter((item) => item.category === cat).length;
+  };
+
+  const enabledInstalledCount = computed(
+    () => installedPlugins().filter((p) => p.enabled).length,
+  );
+
+  const handleImportArchive = async () => {
+    if (importing()) return;
+    importing.set(true);
+    try {
+      const picked = await OsShell.pickFile(
+        "",
+        t("settings.plugins.pickArchiveTitle"),
+        t("settings.plugins.archiveFilterName"),
+        "*.vfplugin;*.zip",
+      );
+      if (!picked || !picked.trim()) return;
+      const installed = await installPluginFromArchive(picked.trim());
+      activeTab.set("installed");
+      showNotice(
+        t("settings.plugins.installSuccess", {
+          name: localizedPluginText(installed.manifest.name, installed.manifest.nameZh),
+        }),
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      importing.set(false);
+    }
+  };
+
+  const handleImportFolder = async () => {
+    if (importing()) return;
+    importing.set(true);
+    try {
+      const picked = await OsShell.pickFolder("", t("settings.plugins.pickFolderTitle"));
+      if (!picked || !picked.trim()) return;
+      const installed = await installPluginFromFolder(picked.trim());
+      activeTab.set("installed");
+      showNotice(
+        t("settings.plugins.installSuccess", {
+          name: localizedPluginText(installed.manifest.name, installed.manifest.nameZh),
+        }),
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      importing.set(false);
+    }
+  };
+
+  const handleInstallOfficial = async (item: OfficialPluginCatalogItem) => {
+    try {
+      const installed = await installOfficialPlugin(item);
+      showNotice(
+        t("settings.plugins.installSuccess", {
+          name: localizedPluginText(installed.manifest.name, installed.manifest.nameZh),
+        }),
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleUninstall = async (plugin: InstalledPlugin) => {
+    try {
+      const displayName = localizedPluginText(plugin.manifest.name, plugin.manifest.nameZh);
+      await uninstallPluginById(plugin.id);
+      showNotice(t("settings.plugins.uninstallSuccess", { name: displayName }));
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleOpenPluginsDir = () => {
+    try {
+      OsShell.openExternal(PluginHost.pluginsDir());
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const findCatalogUpdate = (plugin: InstalledPlugin): OfficialPluginCatalogItem | null => {
+    const match = officialCatalog().find((c) => c.id === plugin.id);
+    if (!match || match.version === plugin.manifest.version) return null;
+    return match;
+  };
+
+  return (
+    <If when={props.showCard("plugins", PLUGINS_KEYWORDS)}>
+      <View testID="settings-plugins-section" class="gap-4">
+        {/* Top Marketplace Toolbar: View Switcher (Marketplace / Installed) + Refresh + Local Install Menu */}
+        <View class="flex-row flex-wrap items-center justify-between gap-3">
+          <Tabs
+            testID="plugins-view-tabs"
+            orientation="horizontal"
+            accessibilityLabel={t("settings.plugins.viewTabsA11y")}
+            indicatorClass="inset-y-0.5 rounded-md bg-card shadow-xs"
+            class="flex-row items-center rounded-lg border border-border bg-secondary p-0.5"
+          >
+            <Tab
+              testID="plugins-tab-marketplace"
+              selected={activeTab() === "marketplace"}
+              accessibilityLabel={t("settings.plugins.tabMarketplace")}
+              onPress={() => activeTab.set("marketplace")}
+              class={`h-7 flex-row items-center gap-1.5 rounded-md px-3 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Icon
+                name="layout-grid"
+                size={13}
+                tone={activeTab() === "marketplace" ? "primary" : "muted"}
+              />
+              <Text
+                class={`text-xs ${
+                  activeTab() === "marketplace"
+                    ? "font-semibold text-foreground"
+                    : "font-medium text-muted-foreground"
+                }`}
+              >
+                {t("settings.plugins.tabMarketplace")}
+              </Text>
+              <Text class="text-[11px] text-muted-foreground tabular-nums">
+                {String(officialCatalog().length)}
+              </Text>
+            </Tab>
+
+            <Tab
+              testID="plugins-tab-installed"
+              selected={activeTab() === "installed"}
+              accessibilityLabel={t("settings.plugins.tabInstalled")}
+              onPress={() => activeTab.set("installed")}
+              class={`h-7 flex-row items-center gap-1.5 rounded-md px-3 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Icon
+                name="puzzle"
+                size={13}
+                tone={activeTab() === "installed" ? "primary" : "muted"}
+              />
+              <Text
+                class={`text-xs ${
+                  activeTab() === "installed"
+                    ? "font-semibold text-foreground"
+                    : "font-medium text-muted-foreground"
+                }`}
+              >
+                {t("settings.plugins.tabInstalled")}
+              </Text>
+              <View
+                class={`rounded-full px-1.5 py-0.5 ${
+                  installedPlugins().length > 0 ? "bg-primary/15" : "bg-muted"
+                }`}
+              >
+                <Text
+                  class={`text-[10px] font-semibold tabular-nums ${
+                    installedPlugins().length > 0 ? "text-primary" : "text-muted-foreground"
+                  }`}
+                >
+                  {String(installedPlugins().length)}
+                </Text>
+              </View>
+            </Tab>
+          </Tabs>
+
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="plugins-refresh-catalog-btn"
+              label={t("settings.plugins.refreshCatalog")}
+              icon="refresh-cw"
+              variant="outline"
+              size="sm"
+              disabled={catalogRefreshing()}
+              onPress={() => void refreshOfficialPluginCatalog()}
+            />
+
+            <Menu
+              align="end"
+              trigger={
+                <BaseButton
+                  testID="plugins-local-menu-btn"
+                  disabled={importing()}
+                  accessibilityLabel={t("settings.plugins.localMenuA11y")}
+                  class={`h-8 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card px-2.5 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                >
+                  <Icon name="package" size={14} tone="muted" />
+                  <Text class="text-xs font-medium text-foreground">
+                    {t("settings.plugins.localMenuBtn")}
+                  </Text>
+                  <Icon name="chevron-down" size={12} tone="muted" />
+                </BaseButton>
+              }
+            >
+              <MenuItem
+                label={t("settings.plugins.installArchiveBtn")}
+                icon="package"
+                onSelect={() => void handleImportArchive()}
+              />
+              <MenuItem
+                label={t("settings.plugins.installFolderBtn")}
+                icon="folder-open"
+                onSelect={() => void handleImportFolder()}
+              />
+              <MenuSeparator />
+              <MenuItem
+                label={t("settings.plugins.openPluginsDir")}
+                icon="external-link"
+                onSelect={handleOpenPluginsDir}
+              />
+            </Menu>
+          </View>
+        </View>
+
+        {/* VIEW A: Categorized Plugin Marketplace */}
+        <If when={activeTab() === "marketplace"}>
+          <View testID="plugins-marketplace-view" class="gap-4">
+            {/* Search & Category Filter Surface */}
+            <View class="gap-3 rounded-xl border border-border bg-background/50 p-3.5">
+              <View class="flex-row items-center gap-3">
+                <View class="h-8 flex-1 flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring">
+                  <Icon name="search" size={13} tone="muted" class="shrink-0" />
+                  <Input
+                    testID="plugins-marketplace-search"
+                    value={searchQuery()}
+                    onChange={(val) => searchQuery.set(val)}
+                    placeholder={t("settings.plugins.searchPlaceholder")}
+                    accessibilityLabel={t("settings.plugins.searchPlaceholder")}
+                    returnKeyType="search"
+                    class="h-6 flex-1 min-w-0 border-0 bg-transparent px-0 text-xs"
+                  />
+                  <If when={searchQuery().length > 0}>
+                    <IconButton
+                      testID="plugins-marketplace-search-clear"
+                      icon="x"
+                      size="xs"
+                      accessibilityLabel={t("settings.plugins.clearSearch")}
+                      onPress={() => searchQuery.set("")}
+                      class="size-4 rounded-full"
+                    />
+                  </If>
+                </View>
+
+                <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {t("settings.plugins.resultCount", { count: filteredCatalog().length })}
+                </Text>
+              </View>
+
+              {/* Category Filter Pills */}
+              <Tabs
+                testID="plugins-category-bar"
+                orientation="horizontal"
+                accessibilityLabel={t("settings.plugins.categoryTabsA11y")}
+                class="flex-row flex-wrap items-center gap-1.5"
+              >
+                <Each of={MARKETPLACE_CATEGORIES} key={(c) => c.id}>
+                  {(cat) => {
+                    const selected = () => selectedCategory() === cat().id;
+                    const count = () => categoryCount(cat().id);
+                    return (
+                      <Tab
+                        testID={`plugins-category-${cat().id}`}
+                        selected={selected()}
+                        accessibilityLabel={`${cat().label()} (${count()})`}
+                        onPress={() => selectedCategory.set(cat().id)}
+                        class={`h-7 flex-row items-center gap-1.5 rounded-lg border px-2.5 focus-visible:outline-2 focus-visible:outline-ring ${
+                          selected()
+                            ? "border-primary bg-accent"
+                            : "border-border bg-card hover:bg-muted"
+                        } ${MOTION_CLASSES.hoverWash}`}
+                      >
+                        <Icon
+                          name={cat().icon}
+                          size={12}
+                          tone={selected() ? "primary" : "muted"}
+                        />
+                        <Text
+                          class={`text-xs ${
+                            selected()
+                              ? "font-semibold text-foreground"
+                              : "font-medium text-muted-foreground"
+                          }`}
+                        >
+                          {cat().label()}
+                        </Text>
+                        <Text class="text-[11px] text-muted-foreground tabular-nums">
+                          {String(count())}
+                        </Text>
+                      </Tab>
+                    );
+                  }}
+                </Each>
+              </Tabs>
+            </View>
+
+            {/* Marketplace Cards (2-column balanced grid) */}
+            <If
+              when={catalogRows().length > 0}
+              else={
+                <View
+                  testID="plugins-marketplace-empty"
+                  class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 px-6 py-10"
+                >
+                  <View class="size-10 items-center justify-center rounded-full bg-muted">
+                    <Icon
+                      name={searchQuery().trim() ? "search" : "package"}
+                      size={18}
+                      tone="muted"
+                    />
+                  </View>
+                  <Text class="text-xs font-semibold text-foreground">
+                    {searchQuery().trim()
+                      ? t("settings.plugins.emptySearchTitle")
+                      : t("settings.plugins.emptyCategoryTitle")}
+                  </Text>
+                  <Text class="text-center text-xs text-muted-foreground">
+                    {searchQuery().trim()
+                      ? t("settings.plugins.emptySearchDesc")
+                      : t("settings.plugins.emptyCategoryDesc")}
+                  </Text>
+                  <View class="flex-row items-center gap-2 pt-1">
+                    <Button
+                      testID="plugins-clear-filters-btn"
+                      label={t("settings.plugins.clearFiltersBtn")}
+                      variant="outline"
+                      size="xs"
+                      onPress={() => {
+                        searchQuery.set("");
+                        selectedCategory.set("all");
+                      }}
+                    />
+                    <Button
+                      label={t("settings.plugins.installArchiveBtn")}
+                      icon="package"
+                      variant="ghost"
+                      size="xs"
+                      onPress={() => void handleImportArchive()}
+                    />
+                  </View>
+                </View>
+              }
+            >
+              <View testID="official-plugins-group" class="gap-3">
+                <Each of={catalogRows()} key={(r) => r.key}>
+                  {(row) => (
+                    <View class="flex-row items-stretch gap-3">
+                      <MarketplacePluginCard
+                        item={row().left}
+                        onInstall={(it) => void handleInstallOfficial(it)}
+                        onManage={() => activeTab.set("installed")}
+                        onInspect={(it) => inspectedItem.set(it)}
+                      />
+                      <If
+                        when={row().right}
+                        else={<View class="flex-1 min-w-0" />}
+                      >
+                        {(rightItem) => (
+                          <MarketplacePluginCard
+                            item={rightItem()}
+                            onInstall={(it) => void handleInstallOfficial(it)}
+                            onManage={() => activeTab.set("installed")}
+                            onInspect={(it) => inspectedItem.set(it)}
+                          />
+                        )}
+                      </If>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </If>
+
+        {/* VIEW B: Installed Plugins Manager */}
+        <If when={activeTab() === "installed"}>
+          <View testID="plugins-installed-view" class="gap-3">
+            <If when={installedPlugins().length > 0}>
+              <View class="flex-row items-center justify-between px-0.5">
+                <Text class="text-xs text-muted-foreground tabular-nums">
+                  {t("settings.plugins.installedSummary", {
+                    total: installedPlugins().length,
+                    enabled: enabledInstalledCount(),
+                  })}
+                </Text>
+              </View>
+            </If>
+
+            <If
+              when={installedPlugins().length > 0}
+              else={
+                <View
+                  testID="plugins-empty-installed"
+                  class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 px-6 py-10"
+                >
+                  <View class="size-10 items-center justify-center rounded-full bg-muted">
+                    <Icon name="puzzle" size={18} tone="muted" />
+                  </View>
+                  <Text class="text-xs font-semibold text-foreground">
+                    {t("settings.plugins.emptyInstalledTitle")}
+                  </Text>
+                  <Text class="text-center text-xs text-muted-foreground">
+                    {t("settings.plugins.emptyInstalledDesc")}
+                  </Text>
+                  <View class="flex-row items-center gap-2 pt-1">
+                    <Button
+                      testID="plugins-go-marketplace-btn"
+                      label={t("settings.plugins.browseMarketplaceBtn")}
+                      icon="layout-grid"
+                      variant="primary"
+                      size="xs"
+                      onPress={() => activeTab.set("marketplace")}
+                    />
+                    <Button
+                      label={t("settings.plugins.installArchiveBtn")}
+                      icon="package"
+                      variant="outline"
+                      size="xs"
+                      onPress={() => void handleImportArchive()}
+                    />
+                  </View>
+                </View>
+              }
+            >
+              <View testID="installed-plugins-group" class="gap-3">
+                <Each of={installedPlugins()} key={(p) => p.id}>
+                  {(plugin) => {
+                    const m = () => plugin().manifest;
+                    const settingsList = () => m().contributes?.settings ?? [];
+                    const previewExts = () =>
+                      (m().contributes?.previewers ?? []).flatMap((pr) => pr.extensions);
+                    const resolvedCategory = () => inferPluginCategory(m());
+                    const pendingUpdate = () => findCatalogUpdate(plugin());
+                    const updating = () => isInstallingPlugin(plugin().id);
+
+                    return (
+                      <View
+                        testID={`installed-plugin-${plugin().id}`}
+                        class="gap-3 rounded-xl border border-border bg-background/50 p-4"
+                      >
+                        <View class="flex-row items-start justify-between gap-3">
+                          <View class="flex-1 min-w-0 flex-row items-start gap-3">
+                            <View class="size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card">
+                              <Icon
+                                name={resolvePluginIconName(m().icon)}
+                                size={16}
+                                tone={plugin().enabled ? "primary" : "muted"}
+                              />
+                            </View>
+                            <View class="flex-1 min-w-0 gap-1">
+                              <View class="flex-row flex-wrap items-center gap-1.5">
+                                <Text class="text-[13px] font-semibold text-foreground">
+                                  {localizedPluginText(m().name, m().nameZh)}
+                                </Text>
+                                <Badge label={`v${m().version}`} tone="muted" />
+                                <Badge label={categoryLabel(resolvedCategory())} tone="muted" />
+                                <Badge
+                                  label={
+                                    m().official
+                                      ? t("settings.plugins.officialBadge")
+                                      : t("settings.plugins.localBadge")
+                                  }
+                                  tone="default"
+                                />
+                                <Badge
+                                  label={
+                                    m().runtime === "sidecar"
+                                      ? t("settings.plugins.runtimeSidecar")
+                                      : t("settings.plugins.runtimeScript")
+                                  }
+                                  tone="muted"
+                                />
+                              </View>
+                              <If when={localizedPluginText(m().description, m().descriptionZh)}>
+                                {(desc) => (
+                                  <Text class="text-xs text-muted-foreground">{desc()}</Text>
+                                )}
+                              </If>
+                              <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                                <Each of={m().permissions ?? []} key={(perm) => perm}>
+                                  {(perm) => (
+                                    <Badge label={permissionLabel(perm())} tone="muted" />
+                                  )}
+                                </Each>
+                                <Each of={previewExts()} key={(ext) => ext}>
+                                  {(ext) => (
+                                    <Badge label={`.${ext().toLowerCase()}`} tone="muted" />
+                                  )}
+                                </Each>
+                              </View>
+                            </View>
+                          </View>
+
+                          <View class="flex-row items-center gap-2 shrink-0">
+                            <If when={pendingUpdate()}>
+                              {(upd) => (
+                                <Button
+                                  label={
+                                    updating()
+                                      ? t("settings.plugins.installing")
+                                      : t("settings.plugins.updateToVersion", {
+                                          version: upd().version,
+                                        })
+                                  }
+                                  icon="download"
+                                  variant="primary"
+                                  size="xs"
+                                  disabled={updating()}
+                                  onPress={() => void handleInstallOfficial(upd())}
+                                />
+                              )}
+                            </If>
+                            <Switch
+                              testID={`plugin-enable-switch-${plugin().id}`}
+                              checked={plugin().enabled}
+                              onChange={({ checked }) => setPluginEnabled(plugin().id, checked)}
+                              accessibilityLabel={t("settings.plugins.toggleA11y", {
+                                name: localizedPluginText(m().name, m().nameZh),
+                              })}
+                              trackClass={SWITCH_TRACK_CLASS}
+                              thumbClass={SWITCH_THUMB_CLASS}
+                            />
+                            <IconButton
+                              testID={`plugin-uninstall-btn-${plugin().id}`}
+                              icon="trash-2"
+                              size="sm"
+                              accessibilityLabel={t("settings.plugins.uninstallA11y", {
+                                name: localizedPluginText(m().name, m().nameZh),
+                              })}
+                              onPress={() => void handleUninstall(plugin())}
+                            />
+                          </View>
+                        </View>
+
+                        <If when={plugin().enabled && settingsList().length > 0}>
+                          <View class="gap-2.5 border-t border-border/70 pt-3">
+                            <Each of={settingsList()} key={(s) => s.key}>
+                              {(schema) => (
+                                <View class="flex-row items-center justify-between gap-4">
+                                  <View class="flex-1 min-w-0 gap-0.5">
+                                    <Text class="text-xs font-medium text-foreground">
+                                      {localizedPluginText(schema().title, schema().titleZh)}
+                                    </Text>
+                                    <If
+                                      when={localizedPluginText(
+                                        schema().description,
+                                        schema().descriptionZh,
+                                      )}
+                                    >
+                                      {(d) => (
+                                        <Text class="text-[11px] text-muted-foreground">{d()}</Text>
+                                      )}
+                                    </If>
+                                  </View>
+                                  <PluginSettingControl plugin={plugin()} schema={schema()} />
+                                </View>
+                              )}
+                            </Each>
+
+                            <If when={plugin().id === OFFICIAL_MODEL3D_PLUGIN_ID}>
+                              <View class="flex-row justify-end pt-0.5">
+                                <Button
+                                  testID="plugin-open-3d-prefs-btn"
+                                  label={t("settings.plugins.more3dSettings")}
+                                  icon="settings"
+                                  variant="ghost"
+                                  size="xs"
+                                  onPress={() => requestSettingsSection("preview")}
+                                />
+                              </View>
+                            </If>
+                          </View>
+                        </If>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </If>
+
+        {/* Plugin Detail Inspection Dialog (always mounted so BaseDialog handles Escape & fade cleanly) */}
+        <Dialog
+          open={inspectedItem() !== null}
+          onOpenChange={(open) => {
+            if (!open) inspectedItem.set(null);
+          }}
+          testID="plugin-detail-dialog"
+          title={
+            inspectedItem()
+              ? localizedPluginText(inspectedItem()!.name, inspectedItem()!.nameZh)
+              : ""
+          }
+          description={
+            inspectedItem() ? `v${inspectedItem()!.version} · ${inspectedItem()!.id}` : undefined
+          }
+          class="w-[460px]"
+          footer={
+            <If when={inspectedItem()}>
+              {(item) => {
+                const installed = () => getInstalledPlugin(item().id);
+                const busy = () => isInstallingPlugin(item().id);
+                const hasUpdate = () => {
+                  const inst = installed();
+                  return Boolean(inst && inst.manifest.version !== item().version);
+                };
+                return (
+                  <View class="flex-row items-center gap-2">
+                    <Button
+                      testID="plugin-detail-close-btn"
+                      label={t("settings.plugins.closeBtn")}
+                      variant="outline"
+                      size="sm"
+                      onPress={() => inspectedItem.set(null)}
+                    />
+                    <Button
+                      testID="plugin-detail-install-btn"
+                      label={
+                        !installed() || hasUpdate()
+                          ? busy()
+                            ? t("settings.plugins.installing")
+                            : hasUpdate()
+                              ? t("settings.plugins.updateBtn")
+                              : t("settings.plugins.downloadInstallBtn")
+                          : t("settings.plugins.manageBtn")
+                      }
+                      icon={!installed() || hasUpdate() ? "download" : "settings"}
+                      variant="primary"
+                      size="sm"
+                      disabled={(!installed() || hasUpdate()) && busy()}
+                      onPress={() => {
+                        if (!installed() || hasUpdate()) {
+                          void handleInstallOfficial(item());
+                        } else {
+                          inspectedItem.set(null);
+                          activeTab.set("installed");
+                        }
+                      }}
+                    />
+                  </View>
+                );
+              }}
+            </If>
+          }
+        >
+          <If when={inspectedItem()}>
+            {(item) => {
+              const pkgSize = () =>
+                formatPackageSize(getCatalogPackageForCurrentPlatform(item())?.size);
+              return (
+                <View class="gap-3.5">
+                  <Text class="text-xs leading-relaxed text-foreground">
+                    {localizedPluginText(item().description, item().descriptionZh)}
+                  </Text>
+
+                  {/* Structured Metadata */}
+                  <View class="gap-2 rounded-lg border border-border bg-background/60 p-3">
+                    <View class="flex-row items-center justify-between gap-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.plugins.detailAuthor")}
+                      </Text>
+                      <Text class="text-xs font-medium text-foreground">{item().author}</Text>
+                    </View>
+                    <View class="flex-row items-center justify-between gap-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.plugins.detailCategory")}
+                      </Text>
+                      <Text class="text-xs font-medium text-foreground">
+                        {categoryLabel(item().category)}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center justify-between gap-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("settings.plugins.detailRuntime")}
+                      </Text>
+                      <Text class="text-xs font-medium text-foreground">
+                        {item().runtime === "sidecar"
+                          ? t("settings.plugins.runtimeSidecar")
+                          : t("settings.plugins.runtimeScript")}
+                      </Text>
+                    </View>
+                    <If when={pkgSize()}>
+                      {(sz) => (
+                        <View class="flex-row items-center justify-between gap-2">
+                          <Text class="text-xs text-muted-foreground">
+                            {t("settings.plugins.detailPackageSize")}
+                          </Text>
+                          <Text class="text-xs font-medium text-foreground tabular-nums">
+                            {sz()}
+                          </Text>
+                        </View>
+                      )}
+                    </If>
+                  </View>
+
+                  {/* Permissions */}
+                  <View class="gap-1.5">
+                    <View class="flex-row items-center gap-1.5">
+                      <Icon name="shield" size={12} tone="muted" />
+                      <Text class="text-xs font-medium text-foreground">
+                        {t("settings.plugins.detailPermissions")}
+                      </Text>
+                    </View>
+                    <If
+                      when={(item().permissions ?? []).length > 0}
+                      else={
+                        <Text class="text-xs text-muted-foreground">
+                          {t("settings.plugins.detailNoPermissions")}
+                        </Text>
+                      }
+                    >
+                      <View class="flex-row flex-wrap items-center gap-1.5">
+                        <Each of={item().permissions ?? []} key={(perm) => perm}>
+                          {(perm) => <Badge label={permissionLabel(perm())} tone="muted" />}
+                        </Each>
+                      </View>
+                    </If>
+                  </View>
+
+                  {/* Supported Extensions (if previewer) */}
+                  <If when={(item().extensions ?? []).length > 0}>
+                    <View class="gap-1.5">
+                      <Text class="text-xs font-medium text-foreground">
+                        {t("settings.plugins.detailExtensions")}
+                      </Text>
+                      <View class="flex-row flex-wrap items-center gap-1.5">
+                        <Each of={item().extensions ?? []} key={(ext) => ext}>
+                          {(ext) => <Badge label={`.${ext().toLowerCase()}`} tone="muted" />}
+                        </Each>
+                      </View>
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </If>
+        </Dialog>
+      </View>
+    </If>
+  );
+}

@@ -21,12 +21,15 @@ import {
   extractCurrentArchiveAll,
   extractSelectedArchiveItems,
   fileTagsEnabled,
+  getMatchingPluginActions,
   hasPasteableFiles,
   hasTag,
+  invokePluginAction,
   is3mfPath,
   isBrowsableArchivePath,
   isFavorite,
   isNonDirectoryPath,
+  localizedPluginText,
   moveToOtherPane,
   navigateAndSelect,
   openArchiveInExplorer,
@@ -92,6 +95,7 @@ import {
   MenuSeparator,
   MenuSub,
 } from "../../ui";
+import { resolvePluginIconName } from "../settings/SettingsPluginsSection";
 
 export function EntryContextMenuItems(props: {
   pane: PaneId;
@@ -120,6 +124,8 @@ export function EntryContextMenuItems(props: {
     return n > 1 ? t("fileList.countSuffix", { count: n }) : "";
   };
   const singleFile = () => !props.entry().isDir && multiPaths().length === 1;
+  const entryContextKind = () => (props.entry().isDir ? ("dir" as const) : ("file" as const));
+  const pluginActions = () => getMatchingPluginActions(entryContextKind(), multiEntries());
   return (
     <>
       <MenuQuickBar>
@@ -388,6 +394,25 @@ export function EntryContextMenuItems(props: {
         shortcut={shortcutLabel("properties")}
         onSelect={() => openProperties(props.entry())}
       />
+      <If when={pluginActions().length > 0}>
+        <MenuSeparator />
+        <Each of={pluginActions()} key={(m) => `${m.plugin.id}:${m.action.id}`}>
+          {(match) => (
+            <MenuItem
+              label={localizedPluginText(match().action.title, match().action.titleZh)}
+              icon={resolvePluginIconName(match().action.icon ?? match().plugin.manifest.icon)}
+              onSelect={() =>
+                void invokePluginAction(
+                  match(),
+                  entryContextKind(),
+                  multiEntries(),
+                  paneState(props.pane).path,
+                )
+              }
+            />
+          )}
+        </Each>
+      </If>
       <MenuSeparator />
       <PinnedShellMenuItems shell={props.shell} />
       <MoreOptionsSubmenu shell={props.shell} />
@@ -402,6 +427,7 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
   const sortKey = () => paneSortKey(props.pane);
   const sortDir = () => paneSortDir(props.pane);
   const groupBy = () => paneGroupBy(props.pane);
+  const bgPluginActions = () => getMatchingPluginActions("background", []);
   return (
     <>
       <MenuQuickBar>
@@ -585,6 +611,20 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
         shortcut={shortcutLabel("properties")}
         onSelect={() => void openFolderProperties(folderPath())}
       />
+      <If when={bgPluginActions().length > 0}>
+        <MenuSeparator />
+        <Each of={bgPluginActions()} key={(m) => `${m.plugin.id}:${m.action.id}`}>
+          {(match) => (
+            <MenuItem
+              label={localizedPluginText(match().action.title, match().action.titleZh)}
+              icon={resolvePluginIconName(match().action.icon ?? match().plugin.manifest.icon)}
+              onSelect={() =>
+                void invokePluginAction(match(), "background", [], folderPath())
+              }
+            />
+          )}
+        </Each>
+      </If>
       <MenuSeparator />
       <PinnedShellMenuItems shell={props.shell} />
       <MoreOptionsSubmenu shell={props.shell} />

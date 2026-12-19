@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::model3d::{ParsedModel, RawTriangle, palette_color};
+use crate::{ParsedModel, RawTriangle, palette_color};
 
 /// Parses Wavefront `.obj` (and optional sibling `.mtl` diffuse colors) via `tobj`.
 pub fn parse_obj(path: &Path) -> Result<ParsedModel, String> {

@@ -9,6 +9,7 @@ import {
   ArrowUpDown,
   Bell,
   BookOpen,
+  Box,
   Calculator,
   ChartPie,
   Check,
@@ -74,6 +75,7 @@ import {
   Monitor,
   Moon,
   Music,
+  Package,
   PanelLeft,
   PanelRight,
   Pause,
@@ -82,6 +84,7 @@ import {
   PinOff,
   Play,
   Plus,
+  Puzzle,
   Redo2,
   RefreshCw,
   Repeat,
@@ -209,6 +212,9 @@ export type IconName =
   | "cloud-download"
   | "loader-circle"
   | "lock"
+  | "box"
+  | "package"
+  | "puzzle"
   | "linux";
 
 export type IconTone =
@@ -335,6 +341,9 @@ const ICONS: Record<IconName, string> = {
   "cloud-download": CloudDownload,
   "loader-circle": LoaderCircle,
   lock: Lock,
+  box: Box,
+  package: Package,
+  puzzle: Puzzle,
   linux: LinuxPenguin,
 };
 

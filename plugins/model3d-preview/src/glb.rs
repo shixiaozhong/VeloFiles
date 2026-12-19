@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::model3d::{ParsedModel, RawTriangle, palette_color};
+use crate::{ParsedModel, RawTriangle, palette_color};
 
 type Mat4 = [[f32; 4]; 4];
 
@@ -12,7 +12,6 @@ const IDENTITY4: Mat4 = [
 ];
 
 fn mul_mat4(a: &Mat4, b: &Mat4) -> Mat4 {
-    // Column-major 4x4 multiplication (matching gltf crate's `node.transform().matrix()`).
     let mut out = [[0.0f32; 4]; 4];
     for col in 0..4 {
         for row in 0..4 {
@@ -116,7 +115,6 @@ fn visit_node(
             *raw_vertices = raw_vertices.saturating_add(positions.len() as u32);
 
             let pbr = prim.material().pbr_metallic_roughness().base_color_factor();
-            // If material is pure white default with no assigned material, inherit the viewport default tint
             let is_default_uncolored = (pbr[0] - 1.0).abs() < 1e-3
                 && (pbr[1] - 1.0).abs() < 1e-3
                 && (pbr[2] - 1.0).abs() < 1e-3

@@ -3,6 +3,7 @@ import { View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import {
+  isModel3dPluginActive,
   PREVIEW_TEXT_LIMIT_PRESETS,
   previewCodeWrap,
   previewDetailsPane3d,
@@ -46,8 +47,13 @@ import {
   type PreviewModel3dProjection,
   type PreviewTextLimitKb,
 } from "../../store";
-import { MOTION_CLASSES, Text, TooltipBubble } from "../../ui";
-import { PREVIEW_KEYWORDS, SettingGroupRow, type ShowCardFn } from "./settingsShared";
+import { Button, MOTION_CLASSES, Text, TooltipBubble } from "../../ui";
+import {
+  PREVIEW_KEYWORDS,
+  requestSettingsSection,
+  SettingGroupRow,
+  type ShowCardFn,
+} from "./settingsShared";
 
 const SWITCH_TRACK_CLASS =
   "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
@@ -296,15 +302,41 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
           </View>
         </View>
 
-        {/* Group 4: 3D Models */}
+        {/* Group 4: 3D Models (shown in full when the optional 3D Model Preview plugin is active) */}
         <View class="gap-2.5">
           <Text class="text-sm font-semibold text-foreground">
             {t("settings.preview.model3dGroup")}
           </Text>
-          <View
-            testID="preview-3d-group"
-            class="overflow-hidden rounded-xl border border-border bg-background/50"
+          <If
+            when={isModel3dPluginActive()}
+            else={
+              <View
+                testID="preview-3d-plugin-callout"
+                class="overflow-hidden rounded-xl border border-border bg-background/50"
+              >
+                <SettingGroupRow
+                  icon="box"
+                  title={t("settings.plugins.optional3dTitle")}
+                  description={t("settings.plugins.optional3dDesc")}
+                  last
+                  right={
+                    <Button
+                      testID="preview-go-to-plugins-btn"
+                      label={t("settings.plugins.openManagerBtn")}
+                      icon="puzzle"
+                      variant="outline"
+                      size="sm"
+                      onPress={() => requestSettingsSection("plugins")}
+                    />
+                  }
+                />
+              </View>
+            }
           >
+            <View
+              testID="preview-3d-group"
+              class="overflow-hidden rounded-xl border border-border bg-background/50"
+            >
             <SettingGroupRow
               icon="panel-right"
               title={t("settings.preview.details3dTitle")}
@@ -540,7 +572,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
                 />
               }
             />
-          </View>
+            </View>
+          </If>
         </View>
       </View>
     </If>

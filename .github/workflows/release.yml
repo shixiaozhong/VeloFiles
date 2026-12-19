@@ -69,7 +69,9 @@ jobs:
             ext/file-preview
             ext/git
             ext/os-shell
+            ext/plugin-host
             ext/quick-search
+            plugins/model3d-preview
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
@@ -108,6 +110,10 @@ jobs:
             -Arch "${{ matrix.arch }}" `
             -SkipUpdateManifest `
             -SkipChecksums
+          & scripts/package-plugins.ps1 `
+            -OutDir ".nsh\out\release" `
+            -Arch "${{ matrix.arch }}" `
+            -ReleaseTag "${{ steps.version.outputs.tag }}"
 
       - name: Upload Windows (${{ matrix.arch }}) release artifacts
         uses: actions/upload-artifact@v4
@@ -160,6 +166,13 @@ jobs:
           pattern: release-windows-*
           path: .nsh/out/release
           merge-multiple: true
+
+      - name: Generate unified multi-arch official plugins registry
+        run: |
+          & scripts/package-plugins.ps1 `
+            -OutDir ".nsh\out\release" `
+            -ReleaseTag "${{ steps.version.outputs.tag }}" `
+            -RegistryOnly
 
       - name: Fetch previous release archives for delta patches
         id: prev_releases
@@ -244,6 +257,11 @@ jobs:
             ### Windows ARM64 (Snapdragon / Copilot+ PC)
             - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-arm64-setup.exe`
             - **Portable / Auto-Update Archive**: `VeloFiles-${{ steps.version.outputs.version }}-windows-aarch64.zip` (includes `VeloFilesIndexService.exe`)
+
+            ### Optional Official Plugins (On-Demand Install in Settings -> Plugin Marketplace)
+            - **Unified Marketplace Registry**: `plugins-registry.json`
+            - **3D Model Preview (`STL` / `OBJ` / `GLB` / `glTF` / `3MF`)**: `official.model3d-preview-windows-x64.vfplugin`, `official.model3d-preview-windows-arm64.vfplugin`
+            - **Official Script Plugins (Cross-Platform)**: `official.batch-number-any.vfplugin`, `official.dev-snippets-any.vfplugin`, `official.smart-organize-any.vfplugin`
 
             ### Auto-Update & Verification
             - **Updater Manifest & Delta Patches**: `latest.json` + `latest.json.sig` + `*.patch` (covers both `windows-x86_64` and `windows-aarch64`)

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "official.batch-number",
+  "name": "Batch Number Files",
+  "nameZh": "批量顺序编号",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "Adds sequential numeric prefixes (01, 02, ...) to selected files or folders with customizable separator and start index.",
+  "descriptionZh": "右键为选中的文件或文件夹按顺序添加数字编号前缀（01、02…），支持自定义分隔符与起始序号。",
+  "icon": "list",
+  "category": "files",
+  "tags": ["rename", "batch", "number", "organize", "编号", "重命名"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "script",
+  "entry": "index.js",
+  "permissions": ["fs:write"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "number-selected",
+        "title": "Number Selected Items",
+        "titleZh": "按顺序编号选中项",
+        "icon": "list",
+        "contexts": ["file", "dir"],
+        "selection": "any"
+      }
+    ],
+    "settings": [
+      {
+        "key": "separator",
+        "type": "select",
+        "title": "Prefix separator",
+        "titleZh": "编号分隔符",
+        "description": "Separator inserted between the index and the original name.",
+        "descriptionZh": "序号与原始文件名之间的分隔符号。",
+        "default": " - ",
+        "options": [
+          { "value": " - ", "label": "01 - name", "labelZh": "01 - 文件名" },
+          { "value": "_", "label": "01_name", "labelZh": "01_文件名" },
+          { "value": ". ", "label": "01. name", "labelZh": "01. 文件名" }
+        ]
+      },
+      {
+        "key": "startIndex",
+        "type": "number",
+        "title": "Starting number",
+        "titleZh": "起始序号",
+        "description": "First number used when numbering selected items.",
+        "descriptionZh": "批量编号时的第一个起始数字。",
+        "default": 1
+      }
+    ]
+  }
+}

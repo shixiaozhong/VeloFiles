@@ -3,6 +3,8 @@ import { expect, open, test } from "nsh/test";
 import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { FilePreview } from "file-preview";
+import { PluginHost } from "plugin-host";
+import { installPluginFromArchive, refreshInstalledPlugins } from "../src/store";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
 test("opens Quick Look preview via Spacebar on Markdown and Code files with Wrap toggle", async () => {
@@ -697,9 +699,12 @@ test("renders SVG files in Details pane, Quick Look (with source & canvas toggle
   }
 });
 
-test("renders STL 3D models via native nsh-gpu viewport with interactive camera presets, wheel zoom, and toggles", async () => {
+test("renders STL 3D models via optional official plugin + native nsh-gpu viewport with interactive camera presets, wheel zoom, and toggles", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `model3d-gpu-e2e-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_plugins");
+  PluginHost.setPluginsDirOverride(pluginsDir);
+  await refreshInstalledPlugins();
   try {
     const stlPath = FileSystem.createFile(root, "pyramid.stl");
     FileSystem.writeTextFile(
@@ -724,6 +729,39 @@ test("renders STL 3D models via native nsh-gpu viewport with interactive camera 
       ].join("\n"),
     );
 
+    // Also create a real `.3mf` archive with a 3D mesh beside `pyramid.stl`
+    const stage3mf = FileSystem.createDir(root, "_stage_3mf_mesh");
+    const dir3d = FileSystem.createDir(stage3mf, "3D");
+    FileSystem.writeTextFile(
+      FileSystem.createFile(dir3d, "3dmodel.model"),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter">
+  <metadata name="Application">BambuStudio-Test</metadata>
+  <resources>
+    <object id="1" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0"/>
+          <vertex x="30" y="0" z="0"/>
+          <vertex x="0" y="30" z="0"/>
+          <vertex x="0" y="0" z="25"/>
+        </vertices>
+        <triangles>
+          <triangle v1="0" v2="1" v3="2"/>
+          <triangle v1="0" v2="1" v3="3"/>
+          <triangle v1="1" v2="2" v3="3"/>
+          <triangle v1="2" v2="0" v3="3"/>
+        </triangles>
+      </mesh>
+    </object>
+  </resources>
+  <build><item objectid="1"/></build>
+</model>`,
+    );
+    const tmpZip = await FileSystem.compressEntries([dir3d], root, "zip", "prism_tmp");
+    FileSystem.renameEntry(tmpZip, "prism.3mf");
+    FileSystem.deleteEntries([stage3mf]);
+
     const app = await open(APP_ENTRY, {
       ...DESKTOP,
       storage: {
@@ -734,16 +772,21 @@ test("renders STL 3D models via native nsh-gpu viewport with interactive camera 
     await enterFolder(app, root);
     await app.waitFor("label:pyramid.stl");
 
-    // 1. Open Details Pane and verify inline native GPU 3D preview renders
+    // 1. Before installing the 3D plugin, selecting pyramid.stl shows clean summary + install CTA (no 3D viewport)
     await app.press("label:pyramid.stl");
     await app.press("label:Show details pane");
-    await app.waitFor("id:details-3d-preview");
-    await app.waitFor("id:details-3d-preview >> id:model3d-gpu-canvas");
+    await app.waitFor("id:details-open-plugins-btn");
+    expect(app.shows("id:details-3d-preview")).toBe(false);
 
-    // 2. Open Quick Look modal (Details Pane 3D view does not need to pause with native GPU compositing)
     await app.keyboard.press("space");
     await app.waitFor("id:quick-look-modal");
+    await app.waitFor("id:quick-look-plugin-recommendation");
+    await app.waitFor("id:quick-look-install-plugin-btn");
+
+    // 2. One-click install the official 3D Model Preview plugin right from Quick Look; both Quick Look and Details Pane upgrade live to native GPU 3D!
+    await app.press("id:quick-look-install-plugin-btn");
     await app.waitFor("id:quick-look-modal >> id:model3d-gpu-canvas");
+    await app.waitFor("id:details-3d-preview >> id:model3d-gpu-canvas");
     expect(app.texts().some((txt) => txt.includes("20.00 × 20.00 × 15.00 mm"))).toBe(true);
     const canvasRect = app.layout("id:quick-look-modal >> id:model3d-gpu-canvas");
     expect(canvasRect).not.toBeNull();
@@ -781,15 +824,35 @@ test("renders STL 3D models via native nsh-gpu viewport with interactive camera 
 
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    // 4. Select prism.3mf and verify the installed 3D plugin renders live GPU 3D preview while keeping Browse button
+    await app.press("label:prism.3mf");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal >> id:model3d-gpu-canvas");
+    await app.waitFor("id:quick-look-browse-3mf-btn");
+    expect(app.texts().some((txt) => txt.includes("30.00 × 30.00 × 25.00 mm"))).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
   } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
     FileSystem.deleteEntries([root]);
   }
 });
 
-test("3D model preview applies persisted File Preview 3D defaults on open", async () => {
+test("3D model preview plugin applies persisted File Preview 3D defaults on open", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `model3d-prefs-e2e-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_plugins");
+  PluginHost.setPluginsDirOverride(pluginsDir);
+  await refreshInstalledPlugins();
   try {
+    const localAsset = PluginHost.findLocalPluginAsset(
+      `official.model3d-preview-${PluginHost.platformArchKey()}.vfplugin`,
+    );
+    expect(localAsset).not.toBeNull();
+    await installPluginFromArchive(localAsset!, null);
+
     const stlPath = FileSystem.createFile(root, "wedge.stl");
     FileSystem.writeTextFile(
       stlPath,
@@ -838,6 +901,8 @@ test("3D model preview applies persisted File Preview 3D defaults on open", asyn
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
   } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
     FileSystem.deleteEntries([root]);
   }
 });

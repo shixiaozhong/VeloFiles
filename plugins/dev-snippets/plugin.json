@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "official.dev-snippets",
+  "name": "Developer Path Snippets",
+  "nameZh": "开发者路径复制工具",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "Copy selected file paths as POSIX forward-slash paths, JSON string arrays, or Markdown link lists in one click.",
+  "descriptionZh": "右键一键将选中项复制为 POSIX 斜杠路径、JSON 路径数组或 Markdown 链接清单。",
+  "icon": "file-code",
+  "category": "developer",
+  "tags": ["path", "posix", "json", "markdown", "clipboard", "dev", "路径", "开发"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "script",
+  "entry": "index.js",
+  "permissions": [],
+  "contributes": {
+    "actions": [
+      {
+        "id": "copy-posix",
+        "title": "Copy POSIX Path(s)",
+        "titleZh": "复制 POSIX 路径 (/)",
+        "icon": "terminal",
+        "contexts": ["file", "dir"],
+        "selection": "any"
+      },
+      {
+        "id": "copy-json-array",
+        "title": "Copy Paths as JSON Array",
+        "titleZh": "复制为 JSON 路径数组",
+        "icon": "file-braces",
+        "contexts": ["file", "dir"],
+        "selection": "any"
+      },
+      {
+        "id": "copy-markdown-list",
+        "title": "Copy as Markdown List",
+        "titleZh": "复制为 Markdown 清单",
+        "icon": "file-text",
+        "contexts": ["file", "dir"],
+        "selection": "any"
+      }
+    ],
+    "settings": [
+      {
+        "key": "quoteStyle",
+        "type": "select",
+        "title": "POSIX path quoting",
+        "titleZh": "POSIX 路径引号风格",
+        "description": "Optionally wrap copied POSIX paths in quotes for shell commands.",
+        "descriptionZh": "复制 POSIX 路径时是否自动包裹引号以便直接粘贴到终端。",
+        "default": "none",
+        "options": [
+          { "value": "none", "label": "No quotes", "labelZh": "不加引号" },
+          { "value": "double", "label": "Double quotes (\"...\")", "labelZh": "双引号 (\"...\")" },
+          { "value": "single", "label": "Single quotes ('...')", "labelZh": "单引号 ('...')" }
+        ]
+      }
+    ]
+  }
+}

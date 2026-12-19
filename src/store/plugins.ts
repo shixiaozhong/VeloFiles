@@ -1,0 +1,1052 @@
+// VeloFiles Plugin Runtime, Store, Permission-Gated JS SDK, and Official Plugin Downloader.
+import * as fsPromises from "fs/promises";
+import * as nodePath from "path";
+import { batch, Clipboard, signal, Storage } from "nsh";
+import type { FileEntry } from "explorer-fs";
+import {
+  FilePreview,
+  type FilePreviewResult,
+  type KeyValueItem,
+  type TablePreview,
+} from "file-preview";
+import { OsShell } from "os-shell";
+import { PluginHost, type ScriptPluginOutcome } from "plugin-host";
+import nshManifest from "../../nsh.json";
+import { locale, t } from "../i18n";
+import { logWarn } from "../logger";
+import { showNotice } from "./actionsCore";
+import {
+  BUILTIN_UPDATE_PROXIES,
+  model3dMaxTrisForDetail,
+  previewModel3dDetail,
+  setPreviewModel3dDetail,
+  updateCustomProxyUrl,
+  updateProxyPreset,
+  updateRouteMode,
+  type PreviewModel3dDetail,
+} from "./prefs";
+import { refresh } from "./tabs";
+import { normalizeUpdateProxyBase } from "./updater";
+
+export type PluginPermission = "fs:read" | "fs:write" | "shell:exec";
+export type PluginRuntime = "script" | "sidecar";
+export type PluginActionContext = "file" | "dir" | "background";
+export type PluginActionSelection = "single" | "multiple" | "any";
+export type PluginCategory = "preview" | "files" | "media" | "developer" | "automation";
+
+export const PLUGIN_CATEGORIES: readonly PluginCategory[] = [
+  "preview",
+  "files",
+  "media",
+  "developer",
+  "automation",
+] as const;
+
+const VALID_PLUGIN_CATEGORIES = new Set<string>(PLUGIN_CATEGORIES);
+
+export function inferPluginCategory(input: {
+  category?: string;
+  contributes?: PluginManifest["contributes"];
+  extensions?: string[];
+  tags?: string[];
+}): PluginCategory {
+  if (input.category && VALID_PLUGIN_CATEGORIES.has(input.category)) {
+    return input.category as PluginCategory;
+  }
+  const hasPreviewers =
+    (input.contributes?.previewers?.length ?? 0) > 0 || (input.extensions?.length ?? 0) > 0;
+  if (hasPreviewers) return "preview";
+  const lowerTags = (input.tags ?? []).map((s) => s.toLowerCase());
+  if (lowerTags.some((s) => ["media", "image", "audio", "video", "photo", "svg"].includes(s))) {
+    return "media";
+  }
+  if (lowerTags.some((s) => ["dev", "developer", "code", "git", "json", "posix"].includes(s))) {
+    return "developer";
+  }
+  if ((input.contributes?.actions?.length ?? 0) > 0) {
+    return "files";
+  }
+  return "automation";
+}
+
+export interface PluginPreviewerContribution {
+  id: string;
+  extensions: string[];
+  priority?: number;
+}
+
+export interface PluginActionContribution {
+  id: string;
+  title: string;
+  titleZh?: string;
+  icon?: string;
+  contexts?: PluginActionContext[];
+  selection?: PluginActionSelection;
+  extensions?: string[];
+}
+
+export interface PluginSettingOption {
+  value: string;
+  label: string;
+  labelZh?: string;
+}
+
+export interface PluginSettingSchema {
+  key: string;
+  type: "boolean" | "select" | "string" | "number";
+  title: string;
+  titleZh?: string;
+  description?: string;
+  descriptionZh?: string;
+  default?: string | number | boolean;
+  options?: PluginSettingOption[];
+}
+
+export interface PluginManifest {
+  schemaVersion?: number;
+  id: string;
+  name: string;
+  nameZh?: string;
+  version: string;
+  author?: string;
+  description?: string;
+  descriptionZh?: string;
+  icon?: string;
+  category?: PluginCategory;
+  tags?: string[];
+  official?: boolean;
+  minAppVersion?: string;
+  runtime: PluginRuntime;
+  entry: string;
+  permissions?: PluginPermission[];
+  contributes?: {
+    previewers?: PluginPreviewerContribution[];
+    actions?: PluginActionContribution[];
+    settings?: PluginSettingSchema[];
+  };
+}
+
+export interface InstalledPlugin {
+  id: string;
+  installDir: string;
+  manifest: PluginManifest;
+  enabled: boolean;
+}
+
+export interface OfficialPluginPackageAsset {
+  assetName: string;
+  url: string;
+  sha256?: string;
+  size?: number;
+}
+
+export interface OfficialPluginCatalogItem {
+  id: string;
+  name: string;
+  nameZh?: string;
+  version: string;
+  author: string;
+  description: string;
+  descriptionZh?: string;
+  icon?: string;
+  category: PluginCategory;
+  tags?: string[];
+  official: boolean;
+  minAppVersion?: string;
+  runtime: PluginRuntime;
+  permissions: PluginPermission[];
+  extensions: string[];
+  actionsCount?: number;
+  previewersCount?: number;
+  packages: Record<string, OfficialPluginPackageAsset>;
+}
+
+interface PersistedPluginPrefs {
+  disabledIds?: string[];
+  settings?: Record<string, Record<string, string | number | boolean>>;
+}
+
+export const OFFICIAL_MODEL3D_PLUGIN_ID = "official.model3d-preview";
+const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
+const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
+const GITHUB_PLUGINS_REGISTRY_URL = `${GITHUB_REPO_URL}/releases/latest/download/plugins-registry.json`;
+
+function buildSeedCatalog(): OfficialPluginCatalogItem[] {
+  const tag = `v${nshManifest.version}`;
+  return [
+    {
+      id: OFFICIAL_MODEL3D_PLUGIN_ID,
+      name: "3D Model Preview",
+      nameZh: "3D 模型预览",
+      version: "1.1.0",
+      author: "VeloFiles Official",
+      description:
+        "Hardware-accelerated 4x-MSAA GPU interactive 3D preview for STL, OBJ, GLB, glTF, and 3MF models.",
+      descriptionZh:
+        "支持 STL、OBJ、GLB、glTF 与 3MF 三维模型的 4x MSAA GPU 硬件加速交互式预览。",
+      icon: "box",
+      category: "preview",
+      tags: ["3d", "stl", "obj", "glb", "gltf", "3mf", "gpu", "cad"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "sidecar",
+      permissions: ["fs:read"],
+      extensions: ["stl", "obj", "glb", "gltf", "3mf"],
+      previewersCount: 1,
+      actionsCount: 0,
+      packages: {
+        "windows-x64": {
+          assetName: "official.model3d-preview-windows-x64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.model3d-preview-windows-x64.vfplugin`,
+          size: 582354,
+        },
+        "windows-arm64": {
+          assetName: "official.model3d-preview-windows-arm64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.model3d-preview-windows-arm64.vfplugin`,
+        },
+      },
+    },
+    {
+      id: "official.batch-number",
+      name: "Batch Number Files",
+      nameZh: "批量顺序编号",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "Adds sequential numeric prefixes (01, 02, ...) to selected files or folders with customizable separator and start index.",
+      descriptionZh:
+        "右键为选中的文件或文件夹按顺序添加数字编号前缀（01、02…），支持自定义分隔符与起始序号。",
+      icon: "list",
+      category: "files",
+      tags: ["rename", "batch", "number", "organize", "编号", "重命名"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "script",
+      permissions: ["fs:write"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 1,
+      packages: {
+        any: {
+          assetName: "official.batch-number-any.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.batch-number-any.vfplugin`,
+          size: 2048,
+        },
+      },
+    },
+    {
+      id: "official.dev-snippets",
+      name: "Developer Path Snippets",
+      nameZh: "开发者路径复制工具",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "Copy selected file paths as POSIX forward-slash paths, JSON string arrays, or Markdown link lists in one click.",
+      descriptionZh:
+        "右键一键将选中项复制为 POSIX 斜杠路径、JSON 路径数组或 Markdown 链接清单。",
+      icon: "file-code",
+      category: "developer",
+      tags: ["path", "posix", "json", "markdown", "clipboard", "dev", "路径", "开发"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "script",
+      permissions: [],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 3,
+      packages: {
+        any: {
+          assetName: "official.dev-snippets-any.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.dev-snippets-any.vfplugin`,
+          size: 2048,
+        },
+      },
+    },
+    {
+      id: "official.smart-organize",
+      name: "Smart Folder Organizer",
+      nameZh: "按类型自动归档",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "Automatically sorts selected files into clean subfolders by category (Images, Documents, Archives, Media, Code) or by extension.",
+      descriptionZh:
+        "右键将选中的文件按类型（图片、文档、压缩包、音视频、代码等）或按扩展名自动归档到对应子文件夹。",
+      icon: "zap",
+      category: "automation",
+      tags: ["organize", "sort", "tidy", "archive", "cleanup", "归档", "整理", "分类"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "script",
+      permissions: ["fs:write"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 1,
+      packages: {
+        any: {
+          assetName: "official.smart-organize-any.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.smart-organize-any.vfplugin`,
+          size: 2048,
+        },
+      },
+    },
+  ];
+}
+
+export function getCatalogPackageForCurrentPlatform(
+  item: OfficialPluginCatalogItem,
+): OfficialPluginPackageAsset | null {
+  const archKey = PluginHost.platformArchKey();
+  return (
+    item.packages?.[archKey] ??
+    item.packages?.["any"] ??
+    Object.values(item.packages ?? {})[0] ??
+    null
+  );
+}
+
+const _rawRecords = signal<{ id: string; installDir: string; manifest: PluginManifest }[]>([]);
+const _disabledPluginIds = signal<string[]>([]);
+const _pluginSettings = signal<Record<string, Record<string, string | number | boolean>>>({});
+const _officialCatalog = signal<OfficialPluginCatalogItem[]>(buildSeedCatalog());
+const _catalogRefreshing = signal(false);
+const _installingPluginIds = signal<Record<string, boolean>>({});
+const _pluginsLoaded = signal(false);
+
+export const officialCatalog = () => _officialCatalog();
+export const catalogRefreshing = () => _catalogRefreshing();
+export const pluginsLoaded = () => _pluginsLoaded();
+export const isInstallingPlugin = (pluginId: string): boolean =>
+  Boolean(_installingPluginIds()[pluginId]);
+
+export function installedPlugins(): InstalledPlugin[] {
+  const disabled = new Set(_disabledPluginIds());
+  return _rawRecords().map((rec) => ({
+    id: rec.id,
+    installDir: rec.installDir,
+    manifest: rec.manifest,
+    enabled: !disabled.has(rec.id),
+  }));
+}
+
+export function getInstalledPlugin(pluginId: string): InstalledPlugin | null {
+  return installedPlugins().find((p) => p.id === pluginId) ?? null;
+}
+
+export function isPluginActive(pluginId: string): boolean {
+  const found = getInstalledPlugin(pluginId);
+  return Boolean(found && found.enabled);
+}
+
+/** True when an enabled plugin provides 3D model preview (e.g. `official.model3d-preview`). */
+export function isModel3dPluginActive(): boolean {
+  return findPreviewPluginForExt("stl") !== null;
+}
+
+export function localizedPluginText(enText?: string, zhText?: string): string {
+  const isZh = locale().toLowerCase().startsWith("zh");
+  if (isZh && zhText && zhText.trim().length > 0) {
+    return zhText;
+  }
+  return enText ?? zhText ?? "";
+}
+
+function persistPluginPrefs(): void {
+  const payload: PersistedPluginPrefs = {
+    disabledIds: _disabledPluginIds(),
+    settings: _pluginSettings(),
+  };
+  void Storage.setItem(PLUGINS_STORAGE_KEY, JSON.stringify(payload)).catch((err) => {
+    logWarn("plugins", "Failed to persist plugin preferences", err);
+  });
+}
+
+function parseManifestJson(raw: string): PluginManifest | null {
+  try {
+    const obj = JSON.parse(raw) as PluginManifest;
+    if (
+      !obj ||
+      typeof obj.id !== "string" ||
+      typeof obj.name !== "string" ||
+      typeof obj.version !== "string" ||
+      (obj.runtime !== "script" && obj.runtime !== "sidecar") ||
+      typeof obj.entry !== "string"
+    ) {
+      return null;
+    }
+    return obj;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshInstalledPlugins(): Promise<InstalledPlugin[]> {
+  try {
+    const records = await PluginHost.scanPlugins();
+    const parsed: { id: string; installDir: string; manifest: PluginManifest }[] = [];
+    for (const rec of records) {
+      const manifest = parseManifestJson(rec.manifestJson);
+      if (manifest) {
+        parsed.push({
+          id: rec.id,
+          installDir: rec.installDir,
+          manifest,
+        });
+      }
+    }
+    _rawRecords.set(parsed);
+    _pluginsLoaded.set(true);
+  } catch (err) {
+    logWarn("plugins", "Failed scanning installed plugins", err);
+    _pluginsLoaded.set(true);
+  }
+  return installedPlugins();
+}
+
+export const pluginsHydrated: Promise<void> = Storage.getItem(PLUGINS_STORAGE_KEY)
+  .then((raw) => {
+    if (raw) {
+      try {
+        const saved = JSON.parse(raw) as PersistedPluginPrefs;
+        batch(() => {
+          if (Array.isArray(saved.disabledIds)) {
+            _disabledPluginIds.set(
+              saved.disabledIds.filter((id): id is string => typeof id === "string"),
+            );
+          }
+          if (saved.settings && typeof saved.settings === "object") {
+            _pluginSettings.set(saved.settings);
+          }
+        });
+      } catch {
+        // Ignore corrupt saved plugin prefs.
+      }
+    }
+  })
+  .catch(() => {})
+  .then(() => refreshInstalledPlugins().then(() => {}));
+
+export function setPluginEnabled(pluginId: string, enabled: boolean): void {
+  const cur = new Set(_disabledPluginIds());
+  if (enabled) {
+    cur.delete(pluginId);
+  } else {
+    cur.add(pluginId);
+  }
+  _disabledPluginIds.set(Array.from(cur));
+  persistPluginPrefs();
+}
+
+export function getPluginSettingValue(
+  plugin: InstalledPlugin | PluginManifest,
+  key: string,
+): string | number | boolean | undefined {
+  const manifest = "manifest" in plugin ? plugin.manifest : plugin;
+  if (manifest.id === OFFICIAL_MODEL3D_PLUGIN_ID && key === "detail") {
+    return previewModel3dDetail();
+  }
+  const saved = _pluginSettings()[manifest.id]?.[key];
+  if (saved !== undefined) return saved;
+  const schema = manifest.contributes?.settings?.find((s) => s.key === key);
+  return schema?.default;
+}
+
+export function getResolvedPluginSettings(
+  plugin: InstalledPlugin | PluginManifest,
+): Record<string, string | number | boolean> {
+  const manifest = "manifest" in plugin ? plugin.manifest : plugin;
+  const out: Record<string, string | number | boolean> = {};
+  for (const s of manifest.contributes?.settings ?? []) {
+    const v = getPluginSettingValue(manifest, s.key);
+    if (v !== undefined) {
+      out[s.key] = v;
+    }
+  }
+  return out;
+}
+
+export function setPluginSettingValue(
+  pluginId: string,
+  key: string,
+  value: string | number | boolean,
+): void {
+  if (pluginId === OFFICIAL_MODEL3D_PLUGIN_ID && key === "detail") {
+    if (
+      value === "fast" ||
+      value === "balanced" ||
+      value === "high" ||
+      value === "original"
+    ) {
+      setPreviewModel3dDetail(value as PreviewModel3dDetail);
+    }
+  }
+  _pluginSettings.update((prev) => ({
+    ...prev,
+    [pluginId]: {
+      ...(prev[pluginId] ?? {}),
+      [key]: value,
+    },
+  }));
+  persistPluginPrefs();
+}
+
+export async function installPluginFromArchive(
+  archivePath: string,
+  expectedSha256?: string | null,
+): Promise<InstalledPlugin> {
+  const rec = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null);
+  setPluginEnabled(rec.id, true);
+  await refreshInstalledPlugins();
+  const installed = getInstalledPlugin(rec.id);
+  if (!installed) {
+    throw new Error(`Plugin “${rec.id}” installed but failed manifest verification.`);
+  }
+  return installed;
+}
+
+export async function installPluginFromFolder(folderPath: string): Promise<InstalledPlugin> {
+  const rec = await PluginHost.installPluginFolder(folderPath);
+  setPluginEnabled(rec.id, true);
+  await refreshInstalledPlugins();
+  const installed = getInstalledPlugin(rec.id);
+  if (!installed) {
+    throw new Error(`Plugin “${rec.id}” installed but failed manifest verification.`);
+  }
+  return installed;
+}
+
+export async function uninstallPluginById(pluginId: string): Promise<void> {
+  await PluginHost.uninstallPlugin(pluginId);
+  await refreshInstalledPlugins();
+}
+
+/** Builds ordered download URLs honoring VeloFiles' GitHub / gh-proxy acceleration settings. */
+export function buildPluginDownloadUrls(rawGithubUrl: string): string[] {
+  const route = updateRouteMode();
+  const preset = updateProxyPreset();
+  const custom = updateCustomProxyUrl();
+
+  if (route === "github" || !rawGithubUrl.startsWith("https://github.com/")) {
+    return [rawGithubUrl];
+  }
+
+  const bases: string[] = [];
+  const pushBase = (raw: string) => {
+    const norm = normalizeUpdateProxyBase(raw);
+    if (norm && !bases.includes(norm)) {
+      bases.push(norm);
+    }
+  };
+  if (preset === "custom") {
+    pushBase(custom);
+  } else {
+    pushBase(preset);
+  }
+  for (const b of BUILTIN_UPDATE_PROXIES) {
+    pushBase(b);
+  }
+
+  const proxied = bases.map((base) => `${base}${rawGithubUrl}`);
+  return route === "proxy" ? proxied : [rawGithubUrl, ...proxied];
+}
+
+async function fetchAcrossRoutes(rawGithubUrl: string): Promise<Response> {
+  const urls = buildPluginDownloadUrls(rawGithubUrl);
+  let lastErr: unknown = null;
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) {
+        return resp;
+      }
+      lastErr = new Error(`HTTP ${resp.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Download failed"));
+}
+
+export async function refreshOfficialPluginCatalog(): Promise<OfficialPluginCatalogItem[]> {
+  if (_catalogRefreshing()) return _officialCatalog();
+  _catalogRefreshing.set(true);
+  try {
+    // Prefer local registry in `.nsh/plugins/plugins-registry.json` when developing locally if remote isn't live yet.
+    const localRegistryPath = PluginHost.findLocalPluginAsset("plugins-registry.json");
+    let parsedPlugins: OfficialPluginCatalogItem[] | null = null;
+
+    try {
+      const resp = await fetchAcrossRoutes(GITHUB_PLUGINS_REGISTRY_URL);
+      const json = (await resp.json()) as { plugins?: OfficialPluginCatalogItem[] };
+      if (Array.isArray(json?.plugins) && json.plugins.length > 0) {
+        parsedPlugins = json.plugins;
+      }
+    } catch {
+      if (localRegistryPath) {
+        const text = await fsPromises.readFile(localRegistryPath, "utf8");
+        const json = JSON.parse(text) as { plugins?: OfficialPluginCatalogItem[] };
+        if (Array.isArray(json?.plugins) && json.plugins.length > 0) {
+          parsedPlugins = json.plugins;
+        }
+      }
+    }
+
+    if (parsedPlugins) {
+      const merged = new Map<string, OfficialPluginCatalogItem>();
+      for (const seed of buildSeedCatalog()) {
+        merged.set(seed.id, seed);
+      }
+      for (const item of parsedPlugins) {
+        if (item && typeof item.id === "string") {
+          merged.set(item.id, {
+            ...item,
+            category: inferPluginCategory(item),
+            extensions: Array.isArray(item.extensions) ? item.extensions : [],
+            permissions: Array.isArray(item.permissions) ? item.permissions : [],
+            tags: Array.isArray(item.tags) ? item.tags : [],
+          });
+        }
+      }
+      _officialCatalog.set(Array.from(merged.values()));
+    }
+  } catch (err) {
+    logWarn("plugins", "Failed refreshing official plugin catalog", err);
+  } finally {
+    _catalogRefreshing.set(false);
+  }
+  return _officialCatalog();
+}
+
+export async function installOfficialPlugin(
+  item: OfficialPluginCatalogItem,
+): Promise<InstalledPlugin> {
+  if (isInstallingPlugin(item.id)) {
+    throw new Error("Plugin installation is already in progress.");
+  }
+  _installingPluginIds.update((m) => ({ ...m, [item.id]: true }));
+  let tempFile: string | null = null;
+  try {
+    const archKey = PluginHost.platformArchKey();
+    const pkg = getCatalogPackageForCurrentPlatform(item);
+    if (!pkg) {
+      throw new Error(t("settings.plugins.unsupportedPlatform", { platform: archKey }));
+    }
+
+    // Check locally built `.nsh/plugins/<assetName>` first for offline dev & CI E2E testing.
+    const localAsset = PluginHost.findLocalPluginAsset(pkg.assetName);
+    if (localAsset) {
+      return await installPluginFromArchive(localAsset, pkg.sha256 ?? null);
+    }
+
+    const resp = await fetchAcrossRoutes(pkg.url);
+    const buf = await resp.arrayBuffer();
+    const pluginsRoot = PluginHost.pluginsDir();
+    await fsPromises.mkdir(pluginsRoot, { recursive: true });
+    tempFile = nodePath.join(
+      pluginsRoot,
+      `._dl-${Date.now()}-${pkg.assetName.replace(/[^A-Za-z0-9._-]/g, "_")}`,
+    );
+    await fsPromises.writeFile(tempFile, new Uint8Array(buf));
+    return await installPluginFromArchive(tempFile, pkg.sha256 ?? null);
+  } finally {
+    if (tempFile) {
+      void fsPromises.unlink(tempFile).catch(() => {});
+    }
+    _installingPluginIds.update((m) => {
+      const next = { ...m };
+      delete next[item.id];
+      return next;
+    });
+  }
+}
+
+function normalizeExt(ext: string): string {
+  return ext.trim().replace(/^\./, "").toLowerCase();
+}
+
+function matchesExtList(
+  patterns: string[] | undefined,
+  ext: string,
+  opts?: { emptyMatchesAll?: boolean; allowWildcard?: boolean },
+): boolean {
+  const emptyMatchesAll = opts?.emptyMatchesAll ?? false;
+  const allowWildcard = opts?.allowWildcard ?? true;
+  if (!patterns || patterns.length === 0) return emptyMatchesAll;
+  const clean = normalizeExt(ext);
+  if (!clean) return false;
+  return patterns.some((p) => {
+    const norm = normalizeExt(p);
+    return (allowWildcard && norm === "*") || norm === clean;
+  });
+}
+
+export function findPreviewPluginForExt(
+  ext: string,
+): { plugin: InstalledPlugin; previewer: PluginPreviewerContribution } | null {
+  const clean = normalizeExt(ext);
+  if (!clean) return null;
+  let best: {
+    plugin: InstalledPlugin;
+    previewer: PluginPreviewerContribution;
+    priority: number;
+  } | null = null;
+
+  for (const plugin of installedPlugins()) {
+    if (!plugin.enabled) continue;
+    for (const previewer of plugin.manifest.contributes?.previewers ?? []) {
+      if (matchesExtList(previewer.extensions, clean, { emptyMatchesAll: false })) {
+        const prio = previewer.priority ?? 10;
+        if (!best || prio > best.priority) {
+          best = { plugin, previewer, priority: prio };
+        }
+      }
+    }
+  }
+  return best ? { plugin: best.plugin, previewer: best.previewer } : null;
+}
+
+export type RecommendedPluginMatch =
+  | { kind: "disabled"; plugin: InstalledPlugin }
+  | { kind: "official"; item: OfficialPluginCatalogItem };
+
+/**
+ * When no active plugin handles `ext`, checks whether an installed-but-disabled plugin or an
+ * official catalog plugin (such as `official.model3d-preview` for `.stl`/`.obj`/`.glb`/`.gltf`)
+ * supports `ext` so Quick Look & Details Pane can offer a one-click Enable / Install button.
+ */
+export function findRecommendedPluginForExt(ext: string): RecommendedPluginMatch | null {
+  const clean = normalizeExt(ext);
+  if (!clean || findPreviewPluginForExt(clean)) return null;
+
+  for (const plugin of installedPlugins()) {
+    if (plugin.enabled) continue;
+    for (const previewer of plugin.manifest.contributes?.previewers ?? []) {
+      if (
+        matchesExtList(previewer.extensions, clean, {
+          emptyMatchesAll: false,
+          allowWildcard: false,
+        })
+      ) {
+        return { kind: "disabled", plugin };
+      }
+    }
+  }
+
+  for (const item of _officialCatalog()) {
+    if (getInstalledPlugin(item.id)) continue;
+    if (
+      matchesExtList(item.extensions, clean, {
+        emptyMatchesAll: false,
+        allowWildcard: false,
+      })
+    ) {
+      return { kind: "official", item };
+    }
+  }
+  return null;
+}
+
+async function applyScriptSideEffects(outcome: ScriptPluginOutcome): Promise<boolean> {
+  if (outcome.clipboardText !== null && outcome.clipboardText !== undefined) {
+    await Clipboard.writeText(outcome.clipboardText);
+  }
+  if (outcome.trashPaths.length > 0) {
+    await OsShell.trashEntriesAsync(outcome.trashPaths);
+  }
+  for (const notice of outcome.notices) {
+    showNotice(notice.message, notice.isError);
+  }
+  return outcome.mutated;
+}
+
+interface ScriptPreviewOutput {
+  kind?: "markdown" | "code" | "text" | "table" | "kv" | "image";
+  content?: string;
+  language?: string;
+  truncated?: boolean;
+  fileUrl?: string;
+  headers?: string[];
+  rows?: string[][];
+  totalRows?: number;
+  title?: string;
+  items?: KeyValueItem[];
+}
+
+function normalizeScriptPreviewOutput(
+  out: ScriptPreviewOutput,
+  totalBytes: number,
+): FilePreviewResult {
+  const base: FilePreviewResult = {
+    mode: "text",
+    content: "",
+    truncated: Boolean(out.truncated),
+    totalBytes,
+    lineCount: 0,
+    language: "",
+    fileUrl: "",
+    svgWidth: 0,
+    svgHeight: 0,
+    pdfPageCount: 0,
+    childCount: 0,
+    table: null,
+    kvTitle: "",
+    kvItems: null,
+    model3d: null,
+  };
+
+  switch (out.kind) {
+    case "markdown": {
+      const content = String(out.content ?? "");
+      return {
+        ...base,
+        mode: "markdown",
+        content,
+        lineCount: content ? content.split("\n").length : 0,
+        language: "markdown",
+      };
+    }
+    case "code": {
+      const content = String(out.content ?? "");
+      return {
+        ...base,
+        mode: "code",
+        content,
+        lineCount: content ? content.split("\n").length : 0,
+        language: String(out.language ?? ""),
+      };
+    }
+    case "image": {
+      return {
+        ...base,
+        mode: "image",
+        fileUrl: String(out.fileUrl ?? ""),
+      };
+    }
+    case "table": {
+      const headers = Array.isArray(out.headers) ? out.headers.map(String) : [];
+      const rows = Array.isArray(out.rows)
+        ? out.rows.map((r) => (Array.isArray(r) ? r.map(String) : []))
+        : [];
+      const table: TablePreview = {
+        headers,
+        rows,
+        totalRows: typeof out.totalRows === "number" ? out.totalRows : rows.length,
+        truncated: Boolean(out.truncated),
+      };
+      return {
+        ...base,
+        mode: "table",
+        table,
+      };
+    }
+    case "kv": {
+      const items: KeyValueItem[] = Array.isArray(out.items)
+        ? out.items.map((row) => ({
+            label: String(row?.label ?? ""),
+            value: String(row?.value ?? ""),
+          }))
+        : [];
+      return {
+        ...base,
+        mode: "keyValue",
+        kvTitle: String(out.title ?? ""),
+        kvItems: items,
+      };
+    }
+    default: {
+      const content = String(out.content ?? "");
+      return {
+        ...base,
+        mode: "text",
+        content,
+        lineCount: content ? content.split("\n").length : 0,
+      };
+    }
+  }
+}
+
+/**
+ * Inspects a file entry, routing through the highest-priority enabled previewer plugin if one
+ * matches the file's extension, and falling back to VeloFiles' built-in [`FilePreview.inspect`].
+ */
+export async function inspectFileWithPlugins(
+  entry: FileEntry,
+  maxBytes: number,
+): Promise<FilePreviewResult> {
+  if (!entry.isDir) {
+    const match = findPreviewPluginForExt(entry.extension);
+    if (match) {
+      const { plugin, previewer } = match;
+      const settings = getResolvedPluginSettings(plugin);
+      if (plugin.manifest.runtime === "sidecar") {
+        const exePath = PluginHost.resolvePluginEntry(plugin.id, plugin.manifest.entry);
+        const detail = (settings.detail as PreviewModel3dDetail | undefined) ?? previewModel3dDetail();
+        const maxTris =
+          plugin.id === OFFICIAL_MODEL3D_PLUGIN_ID
+            ? model3dMaxTrisForDetail(detail)
+            : undefined;
+        const reqJson = JSON.stringify({
+          op: "preview",
+          previewerId: previewer.id,
+          path: entry.path,
+          name: entry.name,
+          extension: normalizeExt(entry.extension),
+          size: entry.size,
+          maxBytes,
+          maxTris,
+          settings,
+          locale: locale(),
+        });
+        return await FilePreview.runPreviewSidecar(exePath, entry.path, reqJson, 20000);
+      }
+
+      const outcome = await PluginHost.runScriptPlugin(
+        plugin.id,
+        plugin.manifest.name,
+        plugin.manifest.entry,
+        plugin.manifest.permissions ?? [],
+        "preview",
+        "",
+        JSON.stringify({
+          previewerId: previewer.id,
+          path: entry.path,
+          name: entry.name,
+          extension: normalizeExt(entry.extension),
+          size: entry.size,
+          maxBytes,
+          settings,
+          locale: locale(),
+        }),
+        JSON.stringify(settings),
+        locale(),
+        15000,
+      );
+      const mutated = await applyScriptSideEffects(outcome);
+      if (mutated) refresh();
+      const rawOut = JSON.parse(outcome.resultJson) as ScriptPreviewOutput | null;
+      if (rawOut && typeof rawOut === "object") {
+        return normalizeScriptPreviewOutput(rawOut, entry.size);
+      }
+    }
+  }
+  return FilePreview.inspect(entry.path, maxBytes);
+}
+
+export interface MatchedPluginAction {
+  plugin: InstalledPlugin;
+  action: PluginActionContribution;
+}
+
+export function getMatchingPluginActions(
+  contextKind: PluginActionContext,
+  entries: FileEntry[],
+): MatchedPluginAction[] {
+  const out: MatchedPluginAction[] = [];
+  for (const plugin of installedPlugins()) {
+    if (!plugin.enabled) continue;
+    for (const action of plugin.manifest.contributes?.actions ?? []) {
+      const contexts = action.contexts ?? ["file", "dir"];
+      if (!contexts.includes(contextKind)) continue;
+
+      if (contextKind !== "background") {
+        const sel = action.selection ?? "any";
+        if (sel === "single" && entries.length !== 1) continue;
+        if (sel === "multiple" && entries.length < 2) continue;
+
+        if (
+          contextKind === "file" &&
+          action.extensions &&
+          action.extensions.length > 0 &&
+          !entries.every(
+            (e) =>
+              !e.isDir &&
+              matchesExtList(action.extensions, e.extension, { emptyMatchesAll: true }),
+          )
+        ) {
+          continue;
+        }
+      }
+      out.push({ plugin, action });
+    }
+  }
+  return out;
+}
+
+export async function invokePluginAction(
+  match: MatchedPluginAction,
+  contextKind: PluginActionContext,
+  entries: FileEntry[],
+  currentDir: string,
+): Promise<void> {
+  const { plugin, action } = match;
+  const settings = getResolvedPluginSettings(plugin);
+  const ctx = {
+    actionId: action.id,
+    paths: entries.map((e) => e.path),
+    entries: entries.map((e) => ({
+      path: e.path,
+      name: e.name,
+      extension: e.extension,
+      isDir: e.isDir,
+      size: e.size,
+    })),
+    currentDir,
+    contextKind,
+    settings,
+    locale: locale(),
+  };
+
+  try {
+    if (plugin.manifest.runtime === "sidecar") {
+      const raw = await PluginHost.runSidecarAction(
+        plugin.id,
+        plugin.manifest.entry,
+        JSON.stringify({ op: "action", ...ctx }),
+        30000,
+      );
+      if (raw.trim()) {
+        const parsed = JSON.parse(raw) as {
+          ok?: boolean;
+          error?: string;
+          message?: string;
+          refresh?: boolean;
+        };
+        if (parsed.ok === false) {
+          throw new Error(parsed.error || "Plugin action failed.");
+        }
+        if (parsed.message) {
+          showNotice(parsed.message);
+        }
+        if (parsed.refresh) {
+          refresh();
+        }
+      }
+      return;
+    }
+
+    const outcome = await PluginHost.runScriptPlugin(
+      plugin.id,
+      plugin.manifest.name,
+      plugin.manifest.entry,
+      plugin.manifest.permissions ?? [],
+      "action",
+      action.id,
+      JSON.stringify(ctx),
+      JSON.stringify(settings),
+      locale(),
+      30000,
+    );
+    const mutated = await applyScriptSideEffects(outcome);
+    const res = JSON.parse(outcome.resultJson) as
+      | { message?: string; refresh?: boolean }
+      | null;
+    if (res?.message) {
+      showNotice(res.message);
+    }
+    if (mutated || res?.refresh) {
+      refresh();
+    }
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true);
+  }
+}

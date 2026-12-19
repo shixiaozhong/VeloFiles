@@ -2,6 +2,7 @@
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { PluginHost } from "plugin-host";
 import { folderTitleFromPath } from "../src/format";
 import { formatError } from "../src/logger";
 import { getBundledReleaseNotes, parseReleaseNotesMarkdown } from "../src/releaseNotes";
@@ -12,6 +13,7 @@ import {
   nativeWindowBackdrop,
   normalizeKeystroke,
   parseKeyEventToShortcut,
+  refreshInstalledPlugins,
   resetAllShortcuts,
   setShortcutKey,
   setWindowBackdrop,
@@ -614,26 +616,45 @@ test("passes AbortSignal to downloadUpdate, handles AbortError cleanly without e
 });
 
 test("File Preview Settings controls Space Quick Look, media defaults, Markdown mode, and Details pane inline preview", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
-  await app.waitFor("App.tsx");
+  const curDir = FileSystem.currentDir();
+  const pluginsRoot = FileSystem.createDir(`${curDir}\\.nsh`, `preview-settings-plugins-${Date.now()}`);
+  PluginHost.setPluginsDirOverride(pluginsRoot);
+  await refreshInstalledPlugins();
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
 
-  // Open Settings -> File Preview section
-  await app.keyboard.press("mod+,");
-  await app.waitFor("id:settings-view");
-  await app.press("id:settings-nav-preview");
-  await app.waitFor("id:preview-general-group");
-  await app.waitFor("id:preview-media-group");
-  await app.waitFor("id:preview-code-group");
-  await app.waitFor("id:preview-3d-group");
+    // Open Settings -> File Preview section: without 3D plugin installed, 3D group is collapsed into optional callout
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-preview");
+    await app.waitFor("id:preview-general-group");
+    await app.waitFor("id:preview-media-group");
+    await app.waitFor("id:preview-code-group");
+    await app.waitFor("id:preview-3d-plugin-callout");
+    expect(app.shows("id:preview-3d-group")).toBe(false);
 
-  // Toggle media defaults, code wrap, Markdown source mode, text limit, 3D model defaults, and disable Space Quick Look
-  await app.press("label:Auto-play media");
-  await app.press("label:Mute by default");
-  await app.press("label:Loop playback");
-  await app.press("label:Soft wrap lines");
-  await app.press("label:Source");
-  await app.press("label:1 MB");
-  await app.press("id:preview-3d-camera-front");
+    // Toggle media defaults, code wrap, Markdown source mode, and text limit first
+    await app.press("label:Auto-play media");
+    await app.press("label:Mute by default");
+    await app.press("label:Loop playback");
+    await app.press("label:Soft wrap lines");
+    await app.press("label:Source");
+    await app.press("label:1 MB");
+
+    // Jump to Settings -> Plugin Marketplace, install Official 3D Model Preview, open Manage -> Installed, and jump back to 3D viewport preferences
+    await app.press("id:preview-go-to-plugins-btn");
+    await app.waitFor("id:settings-plugins-section");
+    await app.waitFor("id:plugins-marketplace-view");
+    await app.press("id:official-plugin-install-btn-official.model3d-preview");
+    await app.waitFor("id:official-plugin-manage-btn-official.model3d-preview");
+    await app.press("id:official-plugin-manage-btn-official.model3d-preview");
+    await app.waitFor("id:installed-plugin-official.model3d-preview");
+    await app.press("id:plugin-open-3d-prefs-btn");
+    await app.waitFor("id:preview-3d-group");
+
+    // Toggle 3D model defaults and disable Space Quick Look
+    await app.press("id:preview-3d-camera-front");
   await app.press("id:preview-3d-proj-orthographic");
   await app.press("id:preview-3d-bg-dark");
   await app.press("id:preview-3d-color-clay");
@@ -700,6 +721,11 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
   await app.press("role:tab[Settings]");
   await app.waitFor("id:settings-view");
   await app.waitFor("Show Git status badges");
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([pluginsRoot]);
+  }
 });
 
 test("shortcut registry normalizes keys, validates reserved/standalone keys, and resolves conflicts", () => {

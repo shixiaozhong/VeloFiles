@@ -8,10 +8,12 @@ import { activeTabId, currentWindowId, smoothScrolling } from "../store";
 import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
+  clearRequestedSettingsSection,
   DISK_TREE_KEYWORDS,
   getSettingsTabState,
   GIT_KEYWORDS,
   matchesFilter,
+  PLUGINS_KEYWORDS,
   PREVIEW_KEYWORDS,
   requestedSettingsEntry,
   saveSettingsTabState,
@@ -27,6 +29,7 @@ import { SettingsAppearanceSection } from "./settings/SettingsAppearanceSection"
 import { SettingsFilesSection } from "./settings/SettingsFilesSection";
 import { SettingsGeneralSection } from "./settings/SettingsGeneralSection";
 import { SettingsGitSection } from "./settings/SettingsGitSection";
+import { SettingsPluginsSection } from "./settings/SettingsPluginsSection";
 import { SettingsPreviewSection } from "./settings/SettingsPreviewSection";
 import { SettingsShortcutsSection } from "./settings/SettingsShortcutsSection";
 import { SettingsToolsSection } from "./settings/SettingsToolsSection";
@@ -58,6 +61,7 @@ export function SettingsView() {
   cleanup(() => {
     if (scrollTimer1 !== undefined) clearTimeout(scrollTimer1);
     if (scrollTimer2 !== undefined) clearTimeout(scrollTimer2);
+    clearRequestedSettingsSection();
   });
 
   effect(() => {
@@ -101,6 +105,7 @@ export function SettingsView() {
     showCard("launcher", SETTINGS_KEYWORDS.launcher) ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
     showCard("git", GIT_KEYWORDS) ||
+    showCard("plugins", PLUGINS_KEYWORDS) ||
     showCard("about", ABOUT_KEYWORDS);
 
   return (
@@ -153,6 +158,7 @@ export function SettingsView() {
                   testID={`settings-nav-${sec().id}`}
                   accessibilityLabel={t("settings.sectionA11y", { label: sec().label() })}
                   onPress={() => {
+                    clearRequestedSettingsSection();
                     filterQuery.set("");
                     activeSection.set(sec().id);
                     scrollY = 0;
@@ -236,6 +242,7 @@ export function SettingsView() {
           <SettingsShortcutsSection showCard={showCard} />
           <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
           <SettingsGitSection showCard={showCard} />
+          <SettingsPluginsSection showCard={showCard} />
           <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />
 
           {/* Empty Search State */}

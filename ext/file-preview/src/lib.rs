@@ -12,6 +12,7 @@ mod inspect;
 mod markdown;
 mod model3d;
 mod pdf;
+mod sidecar;
 mod svg;
 mod table;
 mod types;
@@ -25,7 +26,7 @@ pub use model3d::Model3dPreview;
 pub use pdf::PdfPageResult;
 pub use svg::SvgRenderResult;
 pub use types::{
-    FilePreviewResult, PreviewMode, TablePreview, TextPreview, ThreeMfSummary,
+    FilePreviewResult, KeyValueItem, PreviewMode, TablePreview, TextPreview, ThreeMfSummary,
 };
 
 /// Exports the `file-preview` native module to TSX.
@@ -201,6 +202,38 @@ impl FilePreview {
             archive::inspect_3mf_summary(Path::new(&path))
         }
     }
+
+    /// Executes an installed preview sidecar executable (e.g. `official.model3d-preview`) off the
+    /// UI thread and returns its unified [`FilePreviewResult`] (including zero-copy GPU `mesh3d`).
+    pub async fn run_preview_sidecar(
+        sidecar_exe_path: String,
+        target_file_path: String,
+        request_json: String,
+        timeout_ms: u32,
+    ) -> Result<FilePreviewResult, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || {
+                sidecar::run_preview_sidecar(
+                    &sidecar_exe_path,
+                    &target_file_path,
+                    &request_json,
+                    timeout_ms,
+                )
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            sidecar::run_preview_sidecar(
+                &sidecar_exe_path,
+                &target_file_path,
+                &request_json,
+                timeout_ms,
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -306,10 +339,10 @@ mod tests {
     }
 
     #[test]
-    fn inspects_stl_obj_and_3mf_models() {
-        let root = make_temp_dir("inspect_3d");
+    fn core_inspect_treats_3d_files_as_summary_without_plugin_and_parses_3mf() {
+        let root = make_temp_dir("inspect_3mf_and_sidecar");
 
-        // 1. ASCII STL
+        // 1. Without the 3D plugin, core `inspect` returns Binary summary for `.stl` / `.obj` / `.glb`
         let stl = root.join("tri.stl");
         fs::write(
             &stl,
@@ -317,81 +350,27 @@ mod tests {
         )
         .unwrap();
         let stl_res = inspect::inspect(&stl.to_string_lossy(), 8192, None).unwrap();
-        assert_eq!(stl_res.mode, PreviewMode::Model3d);
-        let m_stl = stl_res.model3d.unwrap();
-        assert_eq!(m_stl.format, "STL");
-        assert_eq!(m_stl.triangle_count, 1);
-        assert!((m_stl.size_x - 10.0).abs() < 1e-3);
-        assert!((m_stl.size_y - 20.0).abs() < 1e-3);
-        assert!((m_stl.size_z - 5.0).abs() < 1e-3);
-        assert!(m_stl.mesh_id >= 1.0);
-        let cached_stl = model3d::get_cached_mesh(m_stl.mesh_id as u64).unwrap();
-        assert_eq!(cached_stl.vertex_count, 3);
-        assert_eq!(cached_stl.vertex_bytes.len(), 36);
-        // Uncolored STL vertices pack alpha = 0 so the GPU viewport default tint applies.
-        assert_eq!(cached_stl.vertex_bytes[11], 0);
+        assert_eq!(stl_res.mode, PreviewMode::Binary);
+        assert!(stl_res.model3d.is_none());
 
-        // 2. Wavefront OBJ (uncolored vs explicit .mtl diffuse)
-        let obj = root.join("quad.obj");
-        fs::write(
-            &obj,
-            "v 0 0 0\nv 4 0 0\nv 4 6 0\nv 0 6 0\nf 1 2 3 4\n",
-        )
-        .unwrap();
-        let obj_res = inspect::inspect(&obj.to_string_lossy(), 8192, None).unwrap();
-        assert_eq!(obj_res.mode, PreviewMode::Model3d);
-        let m_obj = obj_res.model3d.unwrap();
-        assert_eq!(m_obj.format, "OBJ");
-        assert_eq!(m_obj.triangle_count, 2);
-        let cached_obj = model3d::get_cached_mesh(m_obj.mesh_id as u64).unwrap();
-        assert_eq!(cached_obj.vertex_bytes[11], 0);
+        // 2. `sidecar::parse_sidecar_stdout` decodes `mesh3d`, `kv`, and `markdown` responses
+        let mut fake_mesh_stdout = Vec::new();
+        fake_mesh_stdout.extend_from_slice(
+            br#"{"ok":true,"kind":"mesh3d","vertexByteLen":36,"model":{"format":"STL","triangleCount":1,"vertexCount":3,"objectCount":1,"sizeX":10.0,"sizeY":20.0,"sizeZ":5.0,"heightYup":5.0,"quantScale":10.0,"unit":"mm","generator":"","thumbnailUrl":"","decimated":false,"renderedTriangles":1,"radius":11.5}}"#,
+        );
+        fake_mesh_stdout.push(b'\n');
+        fake_mesh_stdout.extend_from_slice(&[0u8; 36]);
+        let parsed_mesh = sidecar::parse_sidecar_stdout(&fake_mesh_stdout, 120.0).unwrap();
+        assert_eq!(parsed_mesh.mode, PreviewMode::Model3d);
+        let m = parsed_mesh.model3d.unwrap();
+        assert_eq!(m.format, "STL");
+        assert!(model3d::get_cached_mesh(m.mesh_id as u64).is_some());
 
-        let mtl = root.join("colored.mtl");
-        fs::write(&mtl, "newmtl red\nKd 0.9 0.1 0.1\n").unwrap();
-        let colored_obj = root.join("colored.obj");
-        fs::write(
-            &colored_obj,
-            "mtllib colored.mtl\nusemtl red\nv 0 0 0\nv 4 0 0\nv 0 4 0\nf 1 2 3\n",
-        )
-        .unwrap();
-        let colored_res = inspect::inspect(&colored_obj.to_string_lossy(), 8192, None).unwrap();
-        let m_colored = colored_res.model3d.unwrap();
-        let cached_colored = model3d::get_cached_mesh(m_colored.mesh_id as u64).unwrap();
-        // Explicit .mtl diffuse packs alpha = 255 to preserve material color.
-        assert_eq!(cached_colored.vertex_bytes[11], 255);
-
-        // 2b. Custom detail budget (`Some(0)` disables decimation, small `Some(target)` decimates)
-        let dense_stl = root.join("dense.stl");
-        {
-            let mut bin = Vec::with_capacity(84 + 50 * 400);
-            bin.extend_from_slice(&[0u8; 80]);
-            bin.extend_from_slice(&400u32.to_le_bytes());
-            for i in 0..400u32 {
-                let x = (i % 20) as f32;
-                let y = (i / 20) as f32;
-                bin.extend_from_slice(&[0u8; 12]); // normal
-                for p in [[x, y, 0.0], [x + 1.0, y, 0.0], [x, y + 1.0, 0.5]] {
-                    for c in p {
-                        bin.extend_from_slice(&c.to_le_bytes());
-                    }
-                }
-                bin.extend_from_slice(&0u16.to_le_bytes());
-            }
-            fs::write(&dense_stl, &bin).unwrap();
-        }
-        let orig_res = inspect::inspect(&dense_stl.to_string_lossy(), 8192, Some(0))
-            .unwrap()
-            .model3d
-            .unwrap();
-        assert!(!orig_res.decimated);
-        assert_eq!(orig_res.rendered_triangles, 400);
-
-        let dec_res = inspect::inspect(&dense_stl.to_string_lossy(), 8192, Some(150))
-            .unwrap()
-            .model3d
-            .unwrap();
-        assert!(dec_res.decimated);
-        assert_eq!(dec_res.triangle_count, 400);
+        let kv_stdout = br#"{"ok":true,"kind":"kv","title":"Media Info","items":[{"label":"Codec","value":"H.265"}]}"#;
+        let parsed_kv = sidecar::parse_sidecar_stdout(kv_stdout, 50.0).unwrap();
+        assert_eq!(parsed_kv.mode, PreviewMode::KeyValue);
+        assert_eq!(parsed_kv.kv_title, "Media Info");
+        assert_eq!(parsed_kv.kv_items.unwrap()[0].value, "H.265");
 
         // 3. 3MF -> Archive mode (file list + inline XML inspection + embedded thumbnail)
         let threemf = root.join("part.3mf");
@@ -449,48 +428,6 @@ mod tests {
         assert!(summarized.contains("</model>"));
 
         let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn simplifies_dense_mesh_without_dropping_bounds() {
-        // Build a 100x100 subdivided surface (20,000 triangles) and simplify to ~2,000 tris
-        let mut tris = Vec::with_capacity(20_000);
-        let n = 100;
-        let col = [0.3, 0.6, 0.9];
-        for y in 0..n {
-            for x in 0..n {
-                let p00 = [x as f32, y as f32, ((x as f32) * 0.1).sin() * 5.0];
-                let p10 = [(x + 1) as f32, y as f32, (((x + 1) as f32) * 0.1).sin() * 5.0];
-                let p01 = [x as f32, (y + 1) as f32, ((x as f32) * 0.1).sin() * 5.0];
-                let p11 = [
-                    (x + 1) as f32,
-                    (y + 1) as f32,
-                    (((x + 1) as f32) * 0.1).sin() * 5.0,
-                ];
-                tris.push(model3d::RawTriangle {
-                    a: p00,
-                    b: p10,
-                    c: p11,
-                    color: col,
-                    has_explicit_color: false,
-                });
-                tris.push(model3d::RawTriangle {
-                    a: p00,
-                    b: p11,
-                    c: p01,
-                    color: col,
-                    has_explicit_color: false,
-                });
-            }
-        }
-        let simplified = model3d::simplify_mesh(&tris, [0.0, 0.0, -5.0], [100.0, 100.0, 5.0], 2_000);
-        assert!(simplified.len() < tris.len() / 2);
-        assert!(simplified.len() > 500);
-        let max_x = simplified
-            .iter()
-            .flat_map(|t| [t.a[0], t.b[0], t.c[0]])
-            .fold(f32::NEG_INFINITY, f32::max);
-        assert!(max_x > 90.0);
     }
 
     #[test]

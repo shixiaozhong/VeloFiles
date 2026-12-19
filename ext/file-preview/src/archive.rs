@@ -322,6 +322,8 @@ pub fn inspect_archive_entry(
         pdf_page_count: 0,
         child_count: 0,
         table: None,
+        kv_title: String::new(),
+        kv_items: None,
         model3d: None,
     };
 
@@ -479,6 +481,8 @@ fn try_summarize_zip_model(
         pdf_page_count: 0,
         child_count: 0,
         table: None,
+        kv_title: String::new(),
+        kv_items: None,
         model3d: None,
     }))
 }

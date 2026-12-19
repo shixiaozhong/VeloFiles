@@ -5,6 +5,7 @@ export * from "./folderSizes";
 export * from "./gitStatus";
 export * from "./gitWatch";
 export * from "./launcher";
+export * from "./plugins";
 export * from "./prefs";
 export * from "./shelf";
 export * from "./shortcuts";

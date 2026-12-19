@@ -3,7 +3,6 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::markdown;
-use crate::model3d;
 use crate::pdf;
 use crate::svg;
 use crate::table;
@@ -79,7 +78,7 @@ fn is_known_binary_ext(ext: &str) -> bool {
     matches!(
         ext,
         "zip" | "7z" | "3mf" | "tar" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "tzst"
-            | "rar" | "gz"
+            | "rar" | "gz" | "stl" | "glb" | "obj" | "gltf"
             | "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" | "wma"
             | "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
             | "exe" | "msi" | "dll" | "so" | "dylib" | "app" | "bin" | "deb" | "rpm"
@@ -135,6 +134,8 @@ fn empty_result(mode: PreviewMode, total_bytes: f64) -> FilePreviewResult {
         pdf_page_count: 0,
         child_count: 0,
         table: None,
+        kv_title: String::new(),
+        kv_items: None,
         model3d: None,
     }
 }
@@ -256,18 +257,9 @@ pub fn inspect(
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
-    // 1c. 3D models (.stl, .obj, .glb, .gltf)
-    if model3d::is_supported_3d_ext(&ext) {
-        if let Ok(model) = model3d::inspect_3d(target, &ext, model3d_max_tris) {
-            let mut res = empty_result(PreviewMode::Model3d, total_bytes);
-            res.file_url = model.thumbnail_url.clone();
-            res.model3d = Some(model);
-            return Ok(res);
-        }
-        return Ok(empty_result(PreviewMode::Binary, total_bytes));
-    }
+    let _ = model3d_max_tris;
 
-    // 2. Known binary files (including archives) -> clean summary card
+    // 2. Known binary / 3D model files (3D geometry is handled by the optional `official.model3d-preview` plugin) -> clean summary card
     if is_known_binary_ext(&ext) {
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::model3d::RawTriangle;
+use crate::RawTriangle;
 
 /// Models with triangle counts at or below this threshold render at 100% full resolution.
 pub const SIMPLIFY_THRESHOLD: usize = 400_000;
@@ -15,9 +15,6 @@ struct CellAccum {
 }
 
 /// Performs topology-preserving, watertight 3D vertex-clustering simplification.
-///
-/// Adjacent triangles share identical cell IDs at their shared edges, so collapsing vertices
-/// within each voxel cell removes small/dense triangles without introducing holes or tears.
 pub fn simplify_mesh(
     triangles: &[RawTriangle],
     raw_min: [f32; 3],
@@ -33,12 +30,9 @@ pub fn simplify_mesh(
     let dz = (raw_max[2] - raw_min[2]).max(1e-6);
     let max_dim = dx.max(dy).max(dz);
 
-    // Estimate surface voxel grid resolution G along the longest axis:
-    // Surface area scales roughly as G^2, so G ≈ sqrt(target / 4) clamped to sensible bounds.
     let mut grid_res = (((target_tris as f64) * 0.35).sqrt()).clamp(48.0, 512.0);
     let mut best = cluster_pass(triangles, raw_min, max_dim, grid_res);
 
-    // At most 2 quick adaptive refinements for unusually flat/thin or dense meshes
     for _ in 0..2 {
         let n = best.len();
         if n == 0 {
@@ -48,7 +42,6 @@ pub fn simplify_mesh(
         if (0.55..=1.45).contains(&ratio) {
             break;
         }
-        // Adjust G proportional to sqrt(target / actual)
         let next_res = (grid_res * ratio.sqrt()).clamp(24.0, 1024.0);
         if (next_res - grid_res).abs() < 1.5 {
             break;
@@ -100,7 +93,6 @@ fn cluster_pass(
     let mut cells: HashMap<(i32, i32, i32), CellAccum> =
         HashMap::with_capacity((triangles.len() / 3).min(250_000));
 
-    // Pass 1: accumulate area-weighted vertex positions per voxel cell
     for tri in triangles {
         let w = tri_area_weight(tri.a, tri.b, tri.c);
         for p in [tri.a, tri.b, tri.c] {
@@ -120,7 +112,6 @@ fn cluster_pass(
         }
     }
 
-    // Finalize representative vertex position per cell
     for acc in cells.values_mut() {
         if acc.weight > 0.0 {
             acc.rep_pos = [
@@ -131,7 +122,6 @@ fn cluster_pass(
         }
     }
 
-    // Pass 2: remap every triangle to its cell representatives, dropping collapsed/degenerate faces
     let mut out = Vec::with_capacity(triangles.len() / 2);
     for tri in triangles {
         let ka = cell_key(tri.a, min, inv_cell);

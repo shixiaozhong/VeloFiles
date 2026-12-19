@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "official.smart-organize",
+  "name": "Smart Folder Organizer",
+  "nameZh": "按类型自动归档",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "Automatically sorts selected files into clean subfolders by category (Images, Documents, Archives, Media, Code) or by extension.",
+  "descriptionZh": "右键将选中的文件按类型（图片、文档、压缩包、音视频、代码等）或按扩展名自动归档到对应子文件夹。",
+  "icon": "zap",
+  "category": "automation",
+  "tags": ["organize", "sort", "tidy", "archive", "cleanup", "归档", "整理", "分类"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "script",
+  "entry": "index.js",
+  "permissions": ["fs:write"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "organize-selected",
+        "title": "Organize Files into Subfolders",
+        "titleZh": "按类型自动归档到子文件夹",
+        "icon": "zap",
+        "contexts": ["file"],
+        "selection": "any"
+      }
+    ],
+    "settings": [
+      {
+        "key": "mode",
+        "type": "select",
+        "title": "Grouping strategy",
+        "titleZh": "归档分组方式",
+        "description": "Group files by broad media/document category or by exact file extension.",
+        "descriptionZh": "按常见文件大类（如图片、文档、压缩包）或按具体扩展名创建子文件夹。",
+        "default": "category",
+        "options": [
+          { "value": "category", "label": "By file category", "labelZh": "按文件大类（图片/文档/压缩包等）" },
+          { "value": "extension", "label": "By file extension", "labelZh": "按扩展名（PDF/PNG/ZIP 等）" }
+        ]
+      }
+    ]
+  }
+}

@@ -9,22 +9,31 @@ import {
   archivePasswordsVersion,
   classifyArchivePasswordError,
   closeQuickLook,
+  findRecommendedPluginForExt,
   getArchivePassword,
-  model3dMaxTrisForDetail,
+  inspectFileWithPlugins,
+  installedPlugins,
+  installOfficialPlugin,
+  isInstallingPlugin,
+  localizedPluginText,
   openArchiveInExplorer,
   openEntry,
+  openSettings,
   parseArchiveViewPath,
   previewCodeWrap,
   previewMarkdownMode,
   previewModel3dDetail,
   previewTextMaxKb,
   quickLookEntry,
+  setPluginEnabled,
   setPreviewCodeWrap,
   setPreviewMarkdownMode,
+  showNotice,
   smoothScrolling,
   stepQuickLook,
   unlockArchiveAndRefresh,
   visibleEntries,
+  type RecommendedPluginMatch,
 } from "../store";
 import { Badge, Button, Icon, IconButton, Text } from "../ui";
 import { FileEntryIcon, prewarmSystemIconPaths } from "./FileEntryIcon";
@@ -32,16 +41,21 @@ import { Model3dViewer } from "./Model3dViewer";
 import { TablePreviewBody } from "./preview/TablePreview";
 import { PdfPreviewBody } from "./preview/PdfPreview";
 import { AudioPreviewBody, VideoPreviewBody } from "./preview/MediaPreview";
+import { requestSettingsSection } from "./settings/settingsShared";
 
 interface QuickLookSnapshot {
   entry: FileEntry;
   data: FilePreviewResult;
 }
 
-function is3dModelEntry(entry: FileEntry): boolean {
-  if (entry.isDir) return false;
-  const ext = entry.extension.toLowerCase();
-  return ext === "stl" || ext === "obj" || ext === "glb" || ext === "gltf";
+function recommendedPluginDisplayName(rec: RecommendedPluginMatch): string {
+  return rec.kind === "official"
+    ? localizedPluginText(rec.item.name, rec.item.nameZh)
+    : localizedPluginText(rec.plugin.manifest.name, rec.plugin.manifest.nameZh);
+}
+
+function isRecommendedPluginBusy(rec: RecommendedPluginMatch): boolean {
+  return rec.kind === "official" ? isInstallingPlugin(rec.item.id) : false;
 }
 
 export function QuickLookModal() {
@@ -52,13 +66,14 @@ export function QuickLookModal() {
   const previewRes = computed(async (): Promise<QuickLookSnapshot | null> => {
     const target = quickLookEntry();
     if (!target) return null;
+    // Re-evaluate automatically when plugins are installed/toggled or 3D detail changes.
+    void installedPlugins();
+    void previewModel3dDetail();
     const inner = parseArchiveViewPath(target.path);
     if (inner && inner.innerPath) {
       void archivePasswordsVersion();
     }
     const limitBytes = previewTextMaxKb() * 1024;
-    const model3dMaxTris =
-      !inner && is3dModelEntry(target) ? model3dMaxTrisForDetail(previewModel3dDetail()) : undefined;
     const data =
       inner && inner.innerPath
         ? await FilePreview.inspectArchiveEntry(
@@ -67,7 +82,7 @@ export function QuickLookModal() {
             limitBytes,
             getArchivePassword(inner.archivePath),
           )
-        : await FilePreview.inspect(target.path, limitBytes, model3dMaxTris);
+        : await inspectFileWithPlugins(target, limitBytes);
     return { entry: target, data };
   });
 
@@ -484,27 +499,160 @@ export function QuickLookModal() {
                                                   showSvgSource()
                                                 }
                                                 else={
-                                                  /* Folder / Binary summary card */
-                                                  <View class="flex-1 items-center justify-center gap-4 p-8">
-                                                    <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
-                                                      <FileEntryIcon entry={entry()} size={48} />
-                                                    </View>
-                                                    <View class="items-center gap-1">
-                                                      <Text class="text-base font-semibold text-foreground">
-                                                        {entry().name}
-                                                      </Text>
-                                                      <Text class="text-xs text-muted-foreground">
-                                                        {kindLabel(entry())}
-                                                        {entry().isDir
-                                                          ? ` • ${t("statusBar.countMany", { count: activeData()?.childCount ?? 0 })}`
-                                                          : ` • ${formatBytes(entry().size)}`}
-                                                        {` • ${t("quickLook.modified", { date: formatDate(entry().modifiedMs) })}`}
-                                                      </Text>
-                                                      <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
-                                                        {entry().path}
-                                                      </Text>
-                                                    </View>
-                                                  </View>
+                                                  <If
+                                                    when={
+                                                      activeData()?.mode === "keyValue" &&
+                                                      activeData()?.kvItems !== null
+                                                    }
+                                                    else={
+                                                      /* Folder / Binary summary card (+ optional plugin install CTA) */
+                                                      <View class="flex-1 items-center justify-center gap-4 p-8">
+                                                        <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
+                                                          <FileEntryIcon entry={entry()} size={48} />
+                                                        </View>
+                                                        <View class="items-center gap-1">
+                                                          <Text class="text-base font-semibold text-foreground">
+                                                            {entry().name}
+                                                          </Text>
+                                                          <Text class="text-xs text-muted-foreground">
+                                                            {kindLabel(entry())}
+                                                            {entry().isDir
+                                                              ? ` • ${t("statusBar.countMany", { count: activeData()?.childCount ?? 0 })}`
+                                                              : ` • ${formatBytes(entry().size)}`}
+                                                            {` • ${t("quickLook.modified", { date: formatDate(entry().modifiedMs) })}`}
+                                                          </Text>
+                                                          <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
+                                                            {entry().path}
+                                                          </Text>
+                                                        </View>
+
+                                                        <If
+                                                          when={
+                                                            !entry().isDir
+                                                              ? findRecommendedPluginForExt(entry().extension)
+                                                              : null
+                                                          }
+                                                        >
+                                                          {(rec) => (
+                                                            <View
+                                                              testID="quick-look-plugin-recommendation"
+                                                              class="mt-2 max-w-[440px] items-center gap-2.5 rounded-xl border border-border bg-card px-5 py-3.5"
+                                                            >
+                                                              <If
+                                                                when={rec().kind === "official"}
+                                                                else={
+                                                                  <>
+                                                                    <Text class="text-center text-xs text-muted-foreground">
+                                                                      {t("settings.plugins.recommendEnableHint", {
+                                                                        name: recommendedPluginDisplayName(
+                                                                          rec(),
+                                                                        ),
+                                                                      })}
+                                                                    </Text>
+                                                                    <Button
+                                                                      testID="quick-look-enable-plugin-btn"
+                                                                      label={t("settings.plugins.enablePluginBtn")}
+                                                                      icon="puzzle"
+                                                                      variant="primary"
+                                                                      size="sm"
+                                                                      onPress={() => {
+                                                                        const r = rec();
+                                                                        if (r.kind === "disabled") {
+                                                                          setPluginEnabled(r.plugin.id, true);
+                                                                        }
+                                                                      }}
+                                                                    />
+                                                                  </>
+                                                                }
+                                                              >
+                                                                <Text class="text-center text-xs text-muted-foreground">
+                                                                  {t("settings.plugins.recommendInstallHint", {
+                                                                    name: recommendedPluginDisplayName(
+                                                                      rec(),
+                                                                    ),
+                                                                  })}
+                                                                </Text>
+                                                                <View class="flex-row items-center gap-2">
+                                                                  <Button
+                                                                    testID="quick-look-install-plugin-btn"
+                                                                    label={
+                                                                      isRecommendedPluginBusy(rec())
+                                                                        ? t("settings.plugins.installing")
+                                                                        : t("settings.plugins.installOfficialCta")
+                                                                    }
+                                                                    icon="download"
+                                                                    variant="primary"
+                                                                    size="sm"
+                                                                    disabled={isRecommendedPluginBusy(rec())}
+                                                                    onPress={() => {
+                                                                      const r = rec();
+                                                                      if (r.kind === "official") {
+                                                                        void installOfficialPlugin(r.item).catch(
+                                                                          (err) => {
+                                                                            showNotice(
+                                                                              err instanceof Error
+                                                                                ? err.message
+                                                                                : String(err),
+                                                                              true,
+                                                                            );
+                                                                          },
+                                                                        );
+                                                                      }
+                                                                    }}
+                                                                  />
+                                                                  <Button
+                                                                    testID="quick-look-manage-plugins-btn"
+                                                                    label={t("settings.plugins.openManagerBtn")}
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    onPress={() => {
+                                                                      closeQuickLook();
+                                                                      requestSettingsSection("plugins");
+                                                                      openSettings();
+                                                                    }}
+                                                                  />
+                                                                </View>
+                                                              </If>
+                                                            </View>
+                                                          )}
+                                                        </If>
+                                                      </View>
+                                                    }
+                                                  >
+                                                    <Scroll
+                                                      smoothWheel={smoothScrolling()}
+                                                      class="flex-1"
+                                                      contentClass="p-5 gap-3"
+                                                    >
+                                                      <If when={activeData()?.kvTitle}>
+                                                        {(heading) => (
+                                                          <Text class="text-sm font-semibold text-foreground">
+                                                            {heading()}
+                                                          </Text>
+                                                        )}
+                                                      </If>
+                                                      <View
+                                                        testID="quick-look-kv-table"
+                                                        class="overflow-hidden rounded-xl border border-border bg-card"
+                                                      >
+                                                        <Each
+                                                          of={activeData()?.kvItems ?? []}
+                                                          key={(row, idx) => `${idx}:${row.label}`}
+                                                        >
+                                                          {(row) => (
+                                                            <View class="flex-row items-start justify-between gap-4 border-b border-border/60 px-4 py-2.5">
+                                                              <Text class="w-40 shrink-0 text-xs font-medium text-muted-foreground">
+                                                                {row().label}
+                                                              </Text>
+                                                              <Text class="flex-1 select-text font-mono text-xs text-foreground">
+                                                                {row().value}
+                                                              </Text>
+                                                            </View>
+                                                          )}
+                                                        </Each>
+                                                      </View>
+                                                    </Scroll>
+                                                  </If>
                                                 }
                                               >
                                                 {/* Markdown or Syntax-Highlighted Code / Text with Line Numbers */}

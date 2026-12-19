@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::model3d::{ParsedModel, RawTriangle, palette_color};
+use crate::{ParsedModel, RawTriangle, palette_color};
 
 /// Parses both Binary and ASCII `.stl` files.
 pub fn parse_stl(path: &Path) -> Result<ParsedModel, String> {
@@ -10,7 +10,6 @@ pub fn parse_stl(path: &Path) -> Result<ParsedModel, String> {
         return Err("STL file is too small or empty.".to_owned());
     }
 
-    // Check binary STL signature by exact expected byte size: 84 + 50 * tri_count
     if data.len() >= 84 {
         let tri_count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
         let expected_size = 84usize.saturating_add(tri_count.saturating_mul(50));
@@ -19,7 +18,6 @@ pub fn parse_stl(path: &Path) -> Result<ParsedModel, String> {
         }
     }
 
-    // Try ASCII STL first if it starts with "solid"
     let prefix = std::str::from_utf8(&data[..data.len().min(256)]).unwrap_or("");
     if prefix.trim_start().starts_with("solid") {
         if let Ok(model) = parse_ascii_stl(&data) {
@@ -27,7 +25,6 @@ pub fn parse_stl(path: &Path) -> Result<ParsedModel, String> {
         }
     }
 
-    // Fallback to binary STL even if trailing padding bytes exist
     if data.len() >= 84 {
         let tri_count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
         let available = (data.len() - 84) / 50;
@@ -53,7 +50,6 @@ fn parse_binary_stl(data: &[u8], tri_count: usize) -> Result<ParsedModel, String
         if base + 50 > data.len() {
             break;
         }
-        // Skip 12-byte stored normal (recomputed cleanly during normalization)
         let a = [
             read_f32_le(&data[base + 12..base + 16]),
             read_f32_le(&data[base + 16..base + 20]),

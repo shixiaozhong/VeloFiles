@@ -1,0 +1,253 @@
+// E2E tests for VeloFiles Plugin System: user JS action plugins, custom KV/Markdown previewer
+// plugins, plugin settings UI, enable/disable/uninstall lifecycle, and permission sandboxing.
+import { expect, open, test } from "nsh/test";
+import { FileSystem } from "explorer-fs";
+import { PluginHost } from "plugin-host";
+import {
+  findRecommendedPluginForExt,
+  installPluginFromFolder,
+  OFFICIAL_MODEL3D_PLUGIN_ID,
+  refreshInstalledPlugins,
+} from "../src/store";
+import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
+
+test("executes user JS context-menu action plugin, respects plugin settings, and enforces fs:write permission", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-action-e2e-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
+  const workDir = FileSystem.createDir(root, "workspace");
+  PluginHost.setPluginsDirOverride(pluginsDir);
+
+  try {
+    FileSystem.writeTextFile(FileSystem.createFile(workDir, "alpha.txt"), "A");
+    FileSystem.writeTextFile(FileSystem.createFile(workDir, "beta.txt"), "B");
+
+    // 1. Install bundled example `examples/plugins/number-files`
+    await installPluginFromFolder(`${curDir}\\examples\\plugins\\number-files`);
+
+    // 2. Also install an unprivileged plugin (missing `fs:write`) that tries to rename a file
+    const unprivSrc = FileSystem.createDir(root, "_unpriv_src");
+    FileSystem.writeTextFile(
+      FileSystem.createFile(unprivSrc, "plugin.json"),
+      JSON.stringify({
+        id: "test.no-write-perm",
+        name: "Unauthorized Renamer",
+        version: "0.1.0",
+        runtime: "script",
+        entry: "index.js",
+        permissions: ["fs:read"],
+        contributes: {
+          actions: [
+            {
+              id: "try-rename",
+              title: "Try Unauthorized Rename",
+              contexts: ["file"],
+              selection: "single",
+            },
+          ],
+        },
+      }),
+    );
+    FileSystem.writeTextFile(
+      FileSystem.createFile(unprivSrc, "index.js"),
+      `exports.actions = {
+        "try-rename": async function(ctx, velo) {
+          await velo.fs.rename(ctx.entries[0].path, "hacked.txt");
+        }
+      };`,
+    );
+    await installPluginFromFolder(unprivSrc);
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+
+    // 3. Configure `example.number-files` separator setting to "_" in Settings -> Plugin Marketplace -> Installed
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:settings-plugins-section");
+    await app.press("id:plugins-tab-installed");
+    await app.waitFor("id:installed-plugin-example.number-files");
+    await app.press("id:plugin-setting-example.number-files-separator");
+    await app.press("label:01_name");
+    await app.press("label:Close Settings tab");
+    await app.waitFor("id:settings-view", { state: "gone" });
+
+    // 4. Verify unauthorized plugin is blocked by permission guard without modifying files
+    await enterFolder(app, workDir);
+    await app.waitFor("label:alpha.txt");
+    await app.rightClick("label:alpha.txt");
+    await app.waitFor("Try Unauthorized Rename");
+    await app.press("label:Try Unauthorized Rename");
+    await app.waitUntil(() =>
+      app.texts().some((txt) => txt.includes("lacks required permission")),
+    );
+    expect(app.shows("label:alpha.txt")).toBe(true);
+    expect(app.shows("label:hacked.txt")).toBe(false);
+
+    // 5. Select all files and run "Number Selected Items" from context menu
+    await app.press("label:alpha.txt");
+    await app.keyboard.press("mod+a");
+    await app.rightClick("label:alpha.txt");
+    await app.waitFor("Number Selected Items");
+    await app.press("label:Number Selected Items");
+    await app.waitFor("label:01_alpha.txt");
+    await app.waitFor("label:02_beta.txt");
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("renders custom JS previewer plugin in Quick Look, toggles enable switch, and uninstalls cleanly", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-preview-e2e-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
+  const pluginSrc = FileSystem.createDir(root, "_spec_plugin_src");
+  const filesDir = FileSystem.createDir(root, "specs");
+  PluginHost.setPluginsDirOverride(pluginsDir);
+
+  try {
+    FileSystem.writeTextFile(
+      FileSystem.createFile(pluginSrc, "plugin.json"),
+      JSON.stringify({
+        id: "user.spec-inspector",
+        name: "Spec Inspector",
+        version: "1.0.0",
+        runtime: "script",
+        entry: "index.js",
+        permissions: ["fs:read"],
+        contributes: {
+          previewers: [{ id: "spec-kv", extensions: ["vfspec"], priority: 80 }],
+        },
+      }),
+    );
+    FileSystem.writeTextFile(
+      FileSystem.createFile(pluginSrc, "index.js"),
+      `exports.preview = async function(ctx, velo) {
+        const raw = await velo.fs.readText(ctx.path, 4096);
+        const obj = JSON.parse(raw);
+        return {
+          kind: "kv",
+          title: "Parsed Spec Metadata",
+          items: [
+            { label: "Module", value: String(obj.module) },
+            { label: "Author", value: String(obj.author) }
+          ]
+        };
+      };`,
+    );
+    await installPluginFromFolder(pluginSrc);
+
+    const specFile = FileSystem.createFile(filesDir, "engine.vfspec");
+    FileSystem.writeTextFile(specFile, JSON.stringify({ module: "CoreEngine", author: "Alice" }));
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, filesDir);
+    await app.waitFor("label:engine.vfspec");
+
+    // 1. Space Quick Look renders custom plugin KeyValue table
+    await app.press("label:engine.vfspec");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("id:quick-look-kv-table");
+    expect(app.texts()).toContain("Parsed Spec Metadata");
+    expect(app.texts()).toContain("CoreEngine");
+    expect(app.texts()).toContain("Alice");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    // 2. Disable plugin in Settings -> Plugin Marketplace -> Installed and verify uninstall empty state
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:settings-plugins-section");
+    await app.press("id:plugins-tab-installed");
+    await app.waitFor("id:installed-plugin-user.spec-inspector");
+    await app.press("id:plugin-enable-switch-user.spec-inspector");
+
+    // Uninstall plugin and verify empty state appears
+    await app.press("id:plugin-uninstall-btn-user.spec-inspector");
+    await app.waitFor("id:installed-plugin-user.spec-inspector", { state: "gone" });
+    await app.waitFor("id:plugins-empty-installed");
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("browses Plugin Marketplace by category and search, inspects details, and installs official script plugin", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-marketplace-e2e-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
+  PluginHost.setPluginsDirOverride(pluginsDir);
+  await refreshInstalledPlugins();
+
+  try {
+    // Non-previewer official plugins with `extensions: []` must never be recommended for unsupported extensions
+    expect(findRecommendedPluginForExt("exe")).toBeNull();
+    expect(findRecommendedPluginForExt("bin")).toBeNull();
+    for (const ext of ["stl", "3mf"]) {
+      const rec = findRecommendedPluginForExt(ext);
+      expect(rec?.kind).toBe("official");
+      if (rec?.kind === "official") {
+        expect(rec.item.id).toBe(OFFICIAL_MODEL3D_PLUGIN_ID);
+      }
+    }
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:plugins-marketplace-view");
+
+    // All category shows all 4 official plugins
+    await app.waitFor("id:official-plugin-official.model3d-preview");
+    await app.waitFor("id:official-plugin-official.batch-number");
+    await app.waitFor("id:official-plugin-official.dev-snippets");
+    await app.waitFor("id:official-plugin-official.smart-organize");
+
+    // Filter by Preview category
+    await app.press("id:plugins-category-preview");
+    await app.waitFor("id:official-plugin-official.model3d-preview");
+    expect(app.shows("id:official-plugin-official.dev-snippets")).toBe(false);
+
+    // Filter by Developer category and inspect plugin details dialog
+    await app.press("id:plugins-category-developer");
+    await app.waitFor("id:official-plugin-official.dev-snippets");
+    expect(app.shows("id:official-plugin-official.model3d-preview")).toBe(false);
+    await app.press("id:official-plugin-details-btn-official.dev-snippets");
+    await app.waitFor("id:plugin-detail-dialog");
+    expect(app.texts()).toContain("VeloFiles Official");
+
+    // Install directly from Detail Dialog and verify Installed tab
+    await app.press("id:plugin-detail-install-btn");
+    await app.waitFor("id:official-plugin-installed-badge-official.dev-snippets");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:plugin-detail-dialog", { state: "gone" });
+
+    // Filter by empty Media category and reset via Clear Filters CTA
+    await app.press("id:plugins-category-media");
+    await app.waitFor("id:plugins-marketplace-empty");
+    await app.press("id:plugins-clear-filters-btn");
+    await app.waitFor("id:official-plugin-official.smart-organize");
+
+    // Live search by extension
+    await app.type("id:plugins-marketplace-search", "stl");
+    await app.waitFor("id:official-plugin-official.model3d-preview");
+    expect(app.shows("id:official-plugin-official.batch-number")).toBe(false);
+
+    // Switch to Installed tab and confirm installed plugin is active
+    await app.press("id:plugins-tab-installed");
+    await app.waitFor("id:installed-plugin-official.dev-snippets");
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});

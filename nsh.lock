@@ -54,6 +54,12 @@
       "module": "os-shell"
     },
     {
+      "name": "plugin-host",
+      "version": "0.1.0",
+      "path": "ext/plugin-host",
+      "module": "plugin-host"
+    },
+    {
       "name": "quick-search",
       "version": "0.1.0",
       "path": "ext/quick-search",

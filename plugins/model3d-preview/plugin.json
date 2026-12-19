@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "official.model3d-preview",
+  "name": "3D Model Preview",
+  "nameZh": "3D 模型预览",
+  "version": "1.1.0",
+  "author": "VeloFiles Official",
+  "description": "Hardware-accelerated 4x-MSAA GPU interactive 3D preview for STL, OBJ, GLB, glTF, and 3MF models.",
+  "descriptionZh": "支持 STL、OBJ、GLB、glTF 与 3MF 三维模型的 4x MSAA GPU 硬件加速交互式预览。",
+  "icon": "box",
+  "category": "preview",
+  "tags": ["3d", "stl", "obj", "glb", "gltf", "3mf", "gpu", "cad"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "sidecar",
+  "entry": "velofiles-model3d-preview.exe",
+  "permissions": ["fs:read"],
+  "contributes": {
+    "previewers": [
+      {
+        "id": "model3d",
+        "extensions": ["stl", "obj", "glb", "gltf", "3mf"],
+        "priority": 100
+      }
+    ],
+    "settings": [
+      {
+        "key": "detail",
+        "type": "select",
+        "title": "Mesh detail",
+        "titleZh": "网格精细度",
+        "description": "Simplify ultra-dense high-poly models for smooth 60fps interaction.",
+        "descriptionZh": "对超高面数模型自动减面以保持 60fps 流畅交互。",
+        "default": "balanced",
+        "options": [
+          { "value": "fast", "label": "Fast (150K)", "labelZh": "流畅 (150K)" },
+          { "value": "balanced", "label": "Balanced (280K)", "labelZh": "均衡 (280K)" },
+          { "value": "high", "label": "High (600K)", "labelZh": "精细 (600K)" },
+          { "value": "original", "label": "Original", "labelZh": "原模" }
+        ]
+      }
+    ]
+  }
+}
