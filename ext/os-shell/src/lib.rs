@@ -606,9 +606,7 @@ impl OsShell {
     pub async fn file_thumbnail(path: String, max_edge: u32) -> Option<String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || thumbnails::thumbnail_data_uri(&path, max_edge))
-                .await
-                .unwrap_or_default()
+            thumbnails::thumbnail_data_uri_async(path, max_edge).await
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -622,9 +620,7 @@ impl OsShell {
     pub async fn file_thumbnail_info(path: String, max_edge: u32) -> Option<ShellThumbnailInfo> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || thumbnails::thumbnail_info(&path, max_edge))
-                .await
-                .unwrap_or_default()
+            thumbnails::thumbnail_info_async(path, max_edge).await
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -638,9 +634,7 @@ impl OsShell {
     pub async fn file_info_tip(path: String) -> Option<String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || thumbnails::file_info_tip(&path))
-                .await
-                .unwrap_or_default()
+            thumbnails::file_info_tip_async(path).await
         }
         #[cfg(target_arch = "wasm32")]
         {

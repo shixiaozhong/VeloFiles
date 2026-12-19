@@ -6,8 +6,11 @@
 //! module exposes the same bitmap as a base64 JPEG data URI so Grid view and the Details pane can
 //! show matching thumbnails.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::task::{Context, Poll, Waker};
 
 use nsh_core::prelude::*;
 
@@ -68,10 +71,248 @@ pub fn trim_thumbnail_cache() {
     }
 }
 
-/// Returns a `data:image/jpeg;base64,...` thumbnail for `path`, or `None` when the shell has no
-/// thumbnail provider for the file (or extraction fails).
-pub fn thumbnail_data_uri(path: &str, max_edge: u32) -> Option<String> {
-    thumbnail_info(path, max_edge).map(|info| info.uri)
+/// Number of dedicated STA worker threads for shell thumbnail extraction (completely isolated from
+/// `nsh_core::blocking` so slow or wedged third-party media codecs can never starve `list_dir`).
+const THUMBNAIL_WORKER_THREADS: usize = 2;
+/// Maximum queued background jobs per dedicated pool; excess oldest jobs are dropped cleanly.
+const MAX_PENDING_JOBS: usize = 64;
+
+struct ReplyState<T> {
+    value: Option<T>,
+    done: bool,
+    waker: Option<Waker>,
+}
+
+struct WorkerReplyTx<T> {
+    state: Arc<Mutex<ReplyState<T>>>,
+}
+
+impl<T> WorkerReplyTx<T> {
+    fn complete(self, value: T) {
+        if let Ok(mut guard) = self.state.lock() {
+            if !guard.done {
+                guard.value = Some(value);
+                guard.done = true;
+                if let Some(waker) = guard.waker.take() {
+                    drop(guard);
+                    waker.wake();
+                }
+            }
+        }
+    }
+}
+
+impl<T> Drop for WorkerReplyTx<T> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.state.lock() {
+            if !guard.done {
+                guard.done = true;
+                if let Some(waker) = guard.waker.take() {
+                    drop(guard);
+                    waker.wake();
+                }
+            }
+        }
+    }
+}
+
+struct WorkerReplyFuture<T> {
+    state: Arc<Mutex<ReplyState<T>>>,
+}
+
+impl<T> Future for WorkerReplyFuture<T> {
+    type Output = Option<T>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Ok(mut guard) = self.state.lock() else {
+            return Poll::Ready(None);
+        };
+        if guard.done {
+            Poll::Ready(guard.value.take())
+        } else {
+            guard.waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+fn worker_reply<T>() -> (WorkerReplyTx<T>, WorkerReplyFuture<T>) {
+    let state = Arc::new(Mutex::new(ReplyState {
+        value: None,
+        done: false,
+        waker: None,
+    }));
+    (
+        WorkerReplyTx {
+            state: Arc::clone(&state),
+        },
+        WorkerReplyFuture { state },
+    )
+}
+
+enum ThumbJob {
+    Thumbnail {
+        path: String,
+        max_edge: u32,
+        reply: WorkerReplyTx<Option<ShellThumbnailInfo>>,
+    },
+    InfoTip {
+        path: String,
+        reply: WorkerReplyTx<Option<String>>,
+    },
+}
+
+struct DedicatedShellPool {
+    queue: Mutex<VecDeque<ThumbJob>>,
+    cv: Condvar,
+}
+
+impl DedicatedShellPool {
+    fn spawn(name_prefix: &'static str, worker_count: usize) -> Arc<Self> {
+        let pool = Arc::new(Self {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+        });
+        for idx in 0..worker_count {
+            let shared = Arc::clone(&pool);
+            let thread_name = format!("{name_prefix}-{idx}");
+            let _ = std::thread::Builder::new().name(thread_name).spawn(move || {
+                #[cfg(windows)]
+                let _com_thread_guard = {
+                    struct ThreadComGuard(bool);
+                    impl Drop for ThreadComGuard {
+                        fn drop(&mut self) {
+                            if self.0 {
+                                unsafe { windows::Win32::System::Com::CoUninitialize() };
+                            }
+                        }
+                    }
+                    let hr = unsafe {
+                        windows::Win32::System::Com::CoInitializeEx(
+                            None,
+                            windows::Win32::System::Com::COINIT_APARTMENTTHREADED
+                                | windows::Win32::System::Com::COINIT_DISABLE_OLE1DDE,
+                        )
+                    };
+                    ThreadComGuard(hr.is_ok())
+                };
+
+                loop {
+                    let job = {
+                        let Ok(mut q) = shared.queue.lock() else {
+                            return;
+                        };
+                        while q.is_empty() {
+                            let Ok(next_q) = shared.cv.wait(q) else {
+                                return;
+                            };
+                            q = next_q;
+                        }
+                        q.pop_front()
+                    };
+                    let Some(job) = job else {
+                        continue;
+                    };
+                    match job {
+                        ThumbJob::Thumbnail {
+                            path,
+                            max_edge,
+                            reply,
+                        } => {
+                            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                                || thumbnail_info(&path, max_edge),
+                            ))
+                            .ok()
+                            .flatten();
+                            reply.complete(res);
+                        }
+                        ThumbJob::InfoTip { path, reply } => {
+                            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                                || file_info_tip(&path),
+                            ))
+                            .ok()
+                            .flatten();
+                            reply.complete(res);
+                        }
+                    }
+                }
+            });
+        }
+        pool
+    }
+
+    fn enqueue(&self, job: ThumbJob) {
+        if let Ok(mut q) = self.queue.lock() {
+            while q.len() >= MAX_PENDING_JOBS {
+                // Dropping the oldest queued job wakes its Future with `None` via `WorkerReplyTx::drop`.
+                let _ = q.pop_front();
+            }
+            q.push_back(job);
+            self.cv.notify_one();
+        }
+    }
+}
+
+fn thumbnail_worker_pool() -> &'static Arc<DedicatedShellPool> {
+    static POOL: OnceLock<Arc<DedicatedShellPool>> = OnceLock::new();
+    POOL.get_or_init(|| DedicatedShellPool::spawn("velofiles-shell-thumb", THUMBNAIL_WORKER_THREADS))
+}
+
+fn infotip_worker_pool() -> &'static Arc<DedicatedShellPool> {
+    static POOL: OnceLock<Arc<DedicatedShellPool>> = OnceLock::new();
+    POOL.get_or_init(|| DedicatedShellPool::spawn("velofiles-shell-infotip", 1))
+}
+
+/// Async thumbnail info query running on dedicated STA thumbnail worker threads (never occupies
+/// `nsh_core::blocking`), with a zero-hop fast path for cached hits/misses.
+pub async fn thumbnail_info_async(path: String, max_edge: u32) -> Option<ShellThumbnailInfo> {
+    if path.is_empty() {
+        return None;
+    }
+    let edge = max_edge.clamp(32, MAX_EDGE_PX);
+    let key = thumbnail_cache_key(&path, edge);
+    if let Ok(cache) = thumbnail_cache().lock() {
+        if let Some(hit) = cache.hits.get(&key) {
+            return Some(hit.clone());
+        }
+        if cache.misses.contains(&key) {
+            return None;
+        }
+    }
+    let (tx, fut) = worker_reply::<Option<ShellThumbnailInfo>>();
+    thumbnail_worker_pool().enqueue(ThumbJob::Thumbnail {
+        path,
+        max_edge: edge,
+        reply: tx,
+    });
+    fut.await.flatten()
+}
+
+/// Async thumbnail data URI query backed by dedicated STA thumbnail worker threads.
+pub async fn thumbnail_data_uri_async(path: String, max_edge: u32) -> Option<String> {
+    thumbnail_info_async(path, max_edge)
+        .await
+        .map(|info| info.uri)
+}
+
+/// Async Windows Shell hover InfoTip query running on its own dedicated STA worker thread so
+/// tooltips never contend with directory listing or video thumbnail extraction.
+pub async fn file_info_tip_async(path: String) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    let key = thumbnail_cache_key(&path, 0);
+    if let Ok(cache) = thumbnail_cache().lock() {
+        if let Some(hit) = cache.infotip_hits.get(&key) {
+            return Some(hit.clone());
+        }
+        if cache.infotip_misses.contains(&key) {
+            return None;
+        }
+    }
+    let (tx, fut) = worker_reply::<Option<String>>();
+    infotip_worker_pool().enqueue(ThumbJob::InfoTip { path, reply: tx });
+    fut.await.flatten()
 }
 
 /// Returns a `data:image/jpeg;base64,...` thumbnail plus optional media duration (seconds) for
@@ -473,5 +714,69 @@ mod tests {
         let tip = file_info_tip(&file.to_string_lossy());
         let _ = std::fs::remove_file(&file);
         assert!(tip.as_deref().is_some_and(|s| !s.is_empty()), "tip={tip:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn async_shell_infotip_and_thumbnail_resolve_on_dedicated_workers() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let file = std::env::temp_dir().join(format!("velofiles_async_worker_{stamp}.txt"));
+        std::fs::write(&file, "dedicated sta worker test").unwrap();
+        let path_str = file.to_string_lossy().into_owned();
+
+        let (tx, fut) = worker_reply::<Option<String>>();
+        infotip_worker_pool().enqueue(ThumbJob::InfoTip {
+            path: path_str.clone(),
+            reply: tx,
+        });
+        let tip = poll_blocking(fut).flatten();
+        assert!(tip.as_deref().is_some_and(|s| !s.is_empty()), "tip={tip:?}");
+
+        let (tx2, fut2) = worker_reply::<Option<ShellThumbnailInfo>>();
+        thumbnail_worker_pool().enqueue(ThumbJob::Thumbnail {
+            path: path_str,
+            max_edge: 128,
+            reply: tx2,
+        });
+        let _thumb = poll_blocking(fut2);
+
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[cfg(windows)]
+    fn poll_blocking<F: Future>(fut: F) -> F::Output {
+        use std::task::{RawWaker, RawWakerVTable};
+        let thread = std::thread::current();
+        let data = Box::into_raw(Box::new(thread)) as *const ();
+        unsafe fn clone_waker(ptr: *const ()) -> RawWaker {
+            let t = unsafe { &*(ptr as *const std::thread::Thread) }.clone();
+            RawWaker::new(Box::into_raw(Box::new(t)) as *const (), &VTABLE)
+        }
+        unsafe fn wake(ptr: *const ()) {
+            let t = unsafe { Box::from_raw(ptr as *mut std::thread::Thread) };
+            t.unpark();
+        }
+        unsafe fn wake_by_ref(ptr: *const ()) {
+            let t = unsafe { &*(ptr as *const std::thread::Thread) };
+            t.unpark();
+        }
+        unsafe fn drop_waker(ptr: *const ()) {
+            let _ = unsafe { Box::from_raw(ptr as *mut std::thread::Thread) };
+        }
+        static VTABLE: RawWakerVTable =
+            RawWakerVTable::new(clone_waker, wake, wake_by_ref, drop_waker);
+
+        let waker = unsafe { Waker::from_raw(RawWaker::new(data, &VTABLE)) };
+        let mut cx = Context::from_waker(&waker);
+        let mut fut = std::pin::pin!(fut);
+        loop {
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(val) => return val,
+                Poll::Pending => std::thread::park(),
+            }
+        }
     }
 }
