@@ -7,6 +7,7 @@ export * from "./gitTypes";
 export * from "./gitWatch";
 export * from "./launcher";
 export * from "./plugins";
+export * from "./ambientWallpaper";
 export * from "./prefs";
 export * from "./shelf";
 export * from "./shortcuts";

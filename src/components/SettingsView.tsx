@@ -4,7 +4,7 @@ import { cleanup, effect, linkedSignal, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
-import { activeTabId, currentWindowId, smoothScrolling, surfaceBackdropTranslucent } from "../store";
+import { activeTabId, chromeTranslucent, currentWindowId, smoothScrolling } from "../store";
 import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
@@ -110,7 +110,7 @@ export function SettingsView() {
     <View
       testID="settings-view"
       class={
-        surfaceBackdropTranslucent()
+        chromeTranslucent()
           ? "flex-1 min-h-0 flex-row bg-transparent"
           : "flex-1 min-h-0 flex-row bg-card"
       }
@@ -119,7 +119,7 @@ export function SettingsView() {
       <View
         testID="settings-nav-rail"
         class={
-          surfaceBackdropTranslucent()
+          chromeTranslucent()
             ? "w-56 shrink-0 border-r border-border/60 bg-transparent"
             : "w-56 shrink-0 border-r border-border bg-background/50"
         }
@@ -132,7 +132,7 @@ export function SettingsView() {
 
           <View
             class={
-              surfaceBackdropTranslucent()
+              chromeTranslucent()
                 ? "h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input/75 bg-card/55 px-2.5 focus-within:border-ring"
                 : "h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring"
             }

@@ -246,8 +246,12 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.keyboard.press("escape");
     await app.waitFor("id:plugin-detail-dialog", { state: "gone" });
 
-    // Filter by empty Media category and reset via Clear Filters CTA
+    // Filter by Media category (shows official Ambient Wallpaper & Opacity plugin)
     await app.press("id:plugins-category-media");
+    await app.waitFor("id:official-plugin-official.ambient-wallpaper");
+
+    // Empty search shows Empty State and resets via Clear Filters CTA
+    await app.type("id:plugins-marketplace-search", "zzzz_no_such_plugin");
     await app.waitFor("id:plugins-marketplace-empty");
     await app.press("id:plugins-clear-filters-btn");
     await app.waitFor("id:official-plugin-official.smart-organize");
@@ -260,6 +264,64 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     // Switch to Installed tab and confirm installed plugin is active
     await app.press("id:plugins-tab-installed");
     await app.waitFor("id:installed-plugin-official.dev-snippets");
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click action, configures settings, and unmounts on disable", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-wallpaper-e2e-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
+  const wallDir = FileSystem.createDir(root, "wallpapers");
+  FileSystem.createFile(wallDir, "sky.png");
+
+  PluginHost.setPluginsDirOverride(pluginsDir);
+  await refreshInstalledPlugins();
+
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+
+    // Not installed yet -> zero wallpaper layer rendered
+    expect(app.shows("id:ambient-wallpaper-layer")).toBe(false);
+
+    // Install official.ambient-wallpaper from Plugin Marketplace
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:official-plugin-official.ambient-wallpaper");
+    await app.press("id:official-plugin-install-btn-official.ambient-wallpaper");
+    await app.waitFor("id:official-plugin-installed-badge-official.ambient-wallpaper");
+
+    // Open dedicated Ambient Wallpaper settings sub-page
+    await app.press("id:plugins-tab-installed");
+    await app.waitFor("id:installed-plugin-official.ambient-wallpaper");
+    await app.press("id:plugin-open-settings-btn-official.ambient-wallpaper");
+    await app.waitFor("id:ambient-wallpaper-settings");
+    await app.waitFor("id:wallpaper-image-opacity-slider");
+    await app.waitFor("id:wallpaper-surface-opacity-slider");
+
+    // Switch back to workspace folder and right-click sky.png -> Set as VeloFiles wallpaper
+    await app.press("label:Home");
+    await enterFolder(app, wallDir);
+    await app.waitFor("label:sky.png");
+    await app.rightClick("label:sky.png");
+    await app.waitFor("label:Set as VeloFiles wallpaper");
+    await app.press("label:Set as VeloFiles wallpaper");
+    await app.waitFor("id:ambient-wallpaper-layer");
+
+    // Disabling the plugin immediately unmounts the wallpaper layer
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:settings-plugins-section");
+    await app.press("id:plugins-tab-installed");
+    await app.waitFor("id:plugin-enable-switch-official.ambient-wallpaper");
+    await app.press("id:plugin-enable-switch-official.ambient-wallpaper");
+    await app.waitFor("id:ambient-wallpaper-layer", { state: "gone" });
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();

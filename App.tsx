@@ -1,5 +1,5 @@
 import type { InputRef, MouseEvent } from "nsh";
-import { cleanup, effect, mount, signal, View } from "nsh";
+import { cleanup, effect, Image, mount, signal, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Window } from "nsh/desktop";
 import { FileSystem } from "explorer-fs";
@@ -48,6 +48,13 @@ import {
   activeTaskCount,
   applyCurrentAppearance,
   bumpGitRefreshSeq,
+  chromeTranslucent,
+  wallpaperActiveImageUri,
+  wallpaperImageBlur,
+  wallpaperImageFit,
+  wallpaperImageOpacity,
+  wallpaperPluginActive,
+  wallpaperSurfaceOpacity,
   cancelInlineRename,
   cancelUpdateDownload,
   cleanupWindowDragRefs,
@@ -184,6 +191,29 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
             : "relative flex-1 bg-transparent"
       }
     >
+      <If when={wallpaperPluginActive() ? wallpaperActiveImageUri() : null}>
+        {(uri) => (
+          <View
+            testID="ambient-wallpaper-layer"
+            class="pointer-events-none absolute inset-0 overflow-hidden"
+          >
+            <Image
+              src={uri()}
+              blurRadius={wallpaperImageBlur()}
+              accessibilityElementsHidden
+              class={
+                wallpaperImageFit() === "contain"
+                  ? "size-full object-contain"
+                  : wallpaperImageFit() === "fill"
+                    ? "size-full object-fill"
+                    : "size-full object-cover"
+              }
+              style={{ opacity: wallpaperImageOpacity() / 100 }}
+            />
+          </View>
+        )}
+      </If>
+
       <If when={canNavigateFileList()}>
         <FileListKeymap />
       </If>
@@ -223,13 +253,29 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         <ResizablePanel minSize={420}>
           <View
             class={
-              !hasBackdrop()
-                ? "flex-1 min-w-0 bg-card"
-                : isAcrylic()
-                  ? "flex-1 min-w-0 rounded-tl-lg border-t border-l border-border/60 bg-card/65"
-                  : "flex-1 min-w-0 rounded-tl-lg border-t border-l border-border/60 bg-card/55"
+              !chromeTranslucent() && !wallpaperPluginActive()
+                ? "relative flex-1 min-w-0 bg-card"
+                : chromeTranslucent()
+                  ? "relative flex-1 min-w-0 rounded-tl-lg border-t border-l border-border/60"
+                  : "relative flex-1 min-w-0"
             }
           >
+            <If when={chromeTranslucent() || wallpaperPluginActive()}>
+              <View
+                class={
+                  chromeTranslucent()
+                    ? "pointer-events-none absolute inset-0 rounded-tl-lg bg-card"
+                    : "pointer-events-none absolute inset-0 bg-card"
+                }
+                style={{
+                  opacity: wallpaperPluginActive()
+                    ? wallpaperSurfaceOpacity() / 100
+                    : isAcrylic()
+                      ? 0.65
+                      : 0.55,
+                }}
+              />
+            </If>
             <AppErrorBoundary scope="workspace" onGoHome={() => navigate(HOME_VIEW_PATH)}>
               <If
                 when={isSettingsView(currentPath())}

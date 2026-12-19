@@ -17,7 +17,7 @@ import {
   quickLookEntry,
   settingsOpen,
   smoothScrolling,
-  surfaceBackdropTranslucent,
+  chromeTranslucent,
   TRASH_VIEW_PATH,
 } from "../store";
 import { ContextMenu, Icon, MenuItem, MOTION_CLASSES, Separator, Text } from "../ui";
@@ -66,7 +66,7 @@ export function Sidebar() {
       onFileDragEnter={() => extDragOverSidebar.set(true)}
       onFileDragLeave={() => extDragOverSidebar.set(false)}
       onFileDrop={() => extDragOverSidebar.set(false)}
-      class={surfaceBackdropTranslucent() ? "flex-1 bg-transparent" : "flex-1 bg-sidebar"}
+      class={chromeTranslucent() ? "flex-1 bg-transparent" : "flex-1 bg-sidebar"}
     >
       <If when={sidebarShortcutKeysActive()}>
         <SidebarShortcutsKeymap

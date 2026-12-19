@@ -44,7 +44,7 @@ import {
   sidebarOpen,
   splitPaneToNewTab,
   startTabDrag,
-  surfaceBackdropTranslucent,
+  chromeTranslucent,
   TAB_BAR_DROP_SENTINEL,
   tabReorderIndicator,
   tabs,
@@ -244,7 +244,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
   });
 
   return (
-    <TitleBar class={surfaceBackdropTranslucent() ? "h-10 bg-transparent" : "h-10 bg-background"}>
+    <TitleBar class={chromeTranslucent() ? "h-10 bg-transparent" : "h-10 bg-background"}>
       {/* Inner container keeps min-w-0 so TitleBar's native window-control inset stays intact */}
       <View class="flex-1 min-w-0 flex-row items-end gap-1.5 px-2 pt-1.5">
         <View class="shrink-0 pb-1">
@@ -426,7 +426,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                             dropHovered()
                               ? "border-primary bg-primary/15"
                               : isActive()
-                                ? surfaceBackdropTranslucent()
+                                ? chromeTranslucent()
                                   ? "border-border/70 bg-card/60 shadow-xs"
                                   : "border-border bg-card shadow-xs"
                                 : "border-transparent bg-transparent hover:bg-muted/60"

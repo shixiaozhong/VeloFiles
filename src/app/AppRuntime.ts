@@ -19,6 +19,7 @@ import {
   bumpRefreshTickAllWindows,
   checkUpdatesManually,
   cleanupActionResources,
+  cleanupAmbientWallpaperTimers,
   cleanupDiskTreeScans,
   cleanupGitStatusJobs,
   cleanupQuickSearchTimers,
@@ -436,6 +437,7 @@ export function setupAppRuntime(options: {
     stopGitWatchers();
     cleanupQuickSearchTimers();
     cleanupActionResources();
+    cleanupAmbientWallpaperTimers();
     cleanupDiskTreeScans();
     cleanupUpdaterTimers();
     try {
@@ -458,6 +460,7 @@ export function setupAppRuntime(options: {
     stopDirWatchers();
     stopGitWatchers();
     cleanupQuickSearchTimers();
+    cleanupAmbientWallpaperTimers();
     cleanupDiskTreeScans();
     cleanupGitStatusJobs();
     cleanupUpdaterTimers();

@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "id": "official.ambient-wallpaper",
+  "name": "Ambient Wallpaper & Opacity",
+  "nameZh": "个性壁纸与透明度",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "Personalize VeloFiles with a custom local wallpaper or rotating image folder, blur radius, fit mode, and live window/panel opacity sliders.",
+  "descriptionZh": "为窗口设置自定义本地个性壁纸或文件夹随机轮换，支持实时调节壁纸不透明度、模糊度、填充方式以及界面面板透明度。",
+  "icon": "image",
+  "category": "media",
+  "tags": [
+    "wallpaper",
+    "ambient",
+    "background",
+    "opacity",
+    "blur",
+    "transparency",
+    "壁纸",
+    "背景",
+    "透明度",
+    "模糊"
+  ],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "script",
+  "entry": "index.js",
+  "permissions": ["fs:read"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "set-as-wallpaper",
+        "title": "Set as VeloFiles wallpaper",
+        "titleZh": "设为窗口壁纸",
+        "icon": "image",
+        "contexts": ["file"],
+        "selection": "single",
+        "extensions": ["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"]
+      },
+      {
+        "id": "use-folder-random",
+        "title": "Use folder for wallpaper rotation",
+        "titleZh": "设为壁纸轮换目录",
+        "icon": "image",
+        "contexts": ["dir"],
+        "selection": "single"
+      }
+    ],
+    "settings": [
+      {
+        "key": "sourceMode",
+        "type": "select",
+        "title": "Wallpaper source",
+        "titleZh": "壁纸来源",
+        "default": "image",
+        "options": [
+          { "value": "image", "label": "Single image", "labelZh": "单张图片" },
+          { "value": "folder", "label": "Folder rotation", "labelZh": "文件夹轮换" }
+        ]
+      },
+      {
+        "key": "imagePath",
+        "type": "string",
+        "title": "Wallpaper image path",
+        "titleZh": "壁纸图片路径",
+        "default": ""
+      },
+      {
+        "key": "folderPath",
+        "type": "string",
+        "title": "Wallpaper folder path",
+        "titleZh": "壁纸目录路径",
+        "default": ""
+      },
+      {
+        "key": "imageOpacity",
+        "type": "number",
+        "title": "Wallpaper opacity (%)",
+        "titleZh": "壁纸不透明度 (%)",
+        "default": 32
+      },
+      {
+        "key": "imageBlur",
+        "type": "number",
+        "title": "Wallpaper blur (px)",
+        "titleZh": "壁纸模糊度 (px)",
+        "default": 0
+      },
+      {
+        "key": "imageFit",
+        "type": "select",
+        "title": "Wallpaper fit",
+        "titleZh": "填充方式",
+        "default": "cover",
+        "options": [
+          { "value": "cover", "label": "Cover", "labelZh": "铺满裁剪" },
+          { "value": "contain", "label": "Contain", "labelZh": "完整适应" },
+          { "value": "fill", "label": "Fill", "labelZh": "拉伸填充" }
+        ]
+      },
+      {
+        "key": "surfaceOpacity",
+        "type": "number",
+        "title": "Panel opacity (%)",
+        "titleZh": "界面面板不透明度 (%)",
+        "default": 18
+      },
+      {
+        "key": "autoRotate",
+        "type": "boolean",
+        "title": "Auto rotate wallpapers",
+        "titleZh": "定时自动切换壁纸",
+        "default": false
+      },
+      {
+        "key": "rotateMinutes",
+        "type": "number",
+        "title": "Rotation interval (minutes)",
+        "titleZh": "切换间隔（分钟）",
+        "default": 15
+      }
+    ]
+  }
+}

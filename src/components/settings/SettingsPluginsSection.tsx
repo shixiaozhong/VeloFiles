@@ -19,6 +19,7 @@ import {
   installPluginFromFolder,
   isInstallingPlugin,
   localizedPluginText,
+  OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID,
   OFFICIAL_GIT_PLUGIN_ID,
   OFFICIAL_MODEL3D_PLUGIN_ID,
   officialCatalog,
@@ -48,6 +49,7 @@ import {
   Text,
   type IconName,
 } from "../../ui";
+import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings";
 import { GitPluginSettings } from "./GitPluginSettings";
 import { Model3dPluginSettings } from "./Model3dPluginSettings";
 import {
@@ -1135,45 +1137,52 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
                             when={plugin().id === OFFICIAL_GIT_PLUGIN_ID}
                             else={
                               <If
-                                when={settingsList().length > 0}
+                                when={plugin().id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID}
                                 else={
-                                  <View class="rounded-xl border border-border bg-background/40 px-4 py-4">
-                                    <Text class="text-xs text-muted-foreground">
-                                      {t("settings.plugins.noPluginSettingsHint")}
-                                    </Text>
-                                  </View>
+                                  <If
+                                    when={settingsList().length > 0}
+                                    else={
+                                      <View class="rounded-xl border border-border bg-background/40 px-4 py-4">
+                                        <Text class="text-xs text-muted-foreground">
+                                          {t("settings.plugins.noPluginSettingsHint")}
+                                        </Text>
+                                      </View>
+                                    }
+                                  >
+                                    <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+                                      <Each of={settingsList()} key={(s) => s.key}>
+                                        {(schema, idx) => (
+                                          <View
+                                            class={`flex-row items-center justify-between gap-4 px-4 py-3 ${
+                                              idx() < settingsList().length - 1
+                                                ? "border-b border-border/60"
+                                                : ""
+                                            }`}
+                                          >
+                                            <View class="flex-1 min-w-0 gap-0.5">
+                                              <Text class="text-[13px] font-medium text-foreground">
+                                                {localizedPluginText(schema().title, schema().titleZh)}
+                                              </Text>
+                                              <If
+                                                when={localizedPluginText(
+                                                  schema().description,
+                                                  schema().descriptionZh,
+                                                )}
+                                              >
+                                                {(d) => (
+                                                  <Text class="text-xs text-muted-foreground">{d()}</Text>
+                                                )}
+                                              </If>
+                                            </View>
+                                            <PluginSettingControl plugin={plugin()} schema={schema()} />
+                                          </View>
+                                        )}
+                                      </Each>
+                                    </View>
+                                  </If>
                                 }
                               >
-                                <View class="overflow-hidden rounded-xl border border-border bg-background/50">
-                                  <Each of={settingsList()} key={(s) => s.key}>
-                                    {(schema, idx) => (
-                                      <View
-                                        class={`flex-row items-center justify-between gap-4 px-4 py-3 ${
-                                          idx() < settingsList().length - 1
-                                            ? "border-b border-border/60"
-                                            : ""
-                                        }`}
-                                      >
-                                        <View class="flex-1 min-w-0 gap-0.5">
-                                          <Text class="text-[13px] font-medium text-foreground">
-                                            {localizedPluginText(schema().title, schema().titleZh)}
-                                          </Text>
-                                          <If
-                                            when={localizedPluginText(
-                                              schema().description,
-                                              schema().descriptionZh,
-                                            )}
-                                          >
-                                            {(d) => (
-                                              <Text class="text-xs text-muted-foreground">{d()}</Text>
-                                            )}
-                                          </If>
-                                        </View>
-                                        <PluginSettingControl plugin={plugin()} schema={schema()} />
-                                      </View>
-                                    )}
-                                  </Each>
-                                </View>
+                                <AmbientWallpaperPluginSettings />
                               </If>
                             }
                           >

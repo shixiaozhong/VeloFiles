@@ -171,6 +171,7 @@ interface PersistedPluginPrefs {
 
 export const OFFICIAL_MODEL3D_PLUGIN_ID = "official.model3d-preview";
 export const OFFICIAL_GIT_PLUGIN_ID = "official.git-integration";
+export const OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID = "official.ambient-wallpaper";
 const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
 const GITHUB_PLUGINS_REGISTRY_URL = `${GITHUB_REPO_URL}/releases/latest/download/plugins-registry.json`;
@@ -326,6 +327,45 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
         },
       },
     },
+    {
+      id: OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID,
+      name: "Ambient Wallpaper & Opacity",
+      nameZh: "个性壁纸与透明度",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "Personalize VeloFiles with a custom local wallpaper or rotating image folder, blur radius, fit mode, and live window/panel opacity sliders.",
+      descriptionZh:
+        "为窗口设置自定义本地个性壁纸或文件夹随机轮换，支持实时调节壁纸不透明度、模糊度、填充方式以及界面面板透明度。",
+      icon: "image",
+      category: "media",
+      tags: [
+        "wallpaper",
+        "ambient",
+        "background",
+        "opacity",
+        "blur",
+        "transparency",
+        "壁纸",
+        "背景",
+        "透明度",
+        "模糊",
+      ],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "script",
+      permissions: ["fs:read"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 2,
+      packages: {
+        any: {
+          assetName: "official.ambient-wallpaper-any.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.ambient-wallpaper-any.vfplugin`,
+          size: 2048,
+        },
+      },
+    },
   ];
 }
 
@@ -399,6 +439,17 @@ export function getActiveGitPlugin(): InstalledPlugin | null {
 /** True when the optional `official.git-integration` plugin is installed and enabled. */
 export function isGitPluginActive(): boolean {
   return getActiveGitPlugin() !== null;
+}
+
+/** Returns the active `official.ambient-wallpaper` plugin record when installed and enabled. */
+export function getActiveAmbientWallpaperPlugin(): InstalledPlugin | null {
+  const found = getInstalledPlugin(OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID);
+  return found && found.enabled ? found : null;
+}
+
+/** True when the optional `official.ambient-wallpaper` plugin is installed and enabled. */
+export function isAmbientWallpaperPluginEnabled(): boolean {
+  return getActiveAmbientWallpaperPlugin() !== null;
 }
 
 export function localizedPluginText(enText?: string, zhText?: string): string {
@@ -500,6 +551,13 @@ export function setPluginEnabled(pluginId: string, enabled: boolean): void {
   persistPluginPrefs();
 }
 
+export function getSavedPluginSettingValue(
+  pluginId: string,
+  key: string,
+): string | number | boolean | undefined {
+  return _pluginSettings()[pluginId]?.[key];
+}
+
 export function getPluginSettingValue(
   plugin: InstalledPlugin | PluginManifest,
   key: string,
@@ -532,6 +590,7 @@ export function setPluginSettingValue(
   pluginId: string,
   key: string,
   value: string | number | boolean,
+  options: { persist?: boolean } = {},
 ): void {
   if (pluginId === OFFICIAL_MODEL3D_PLUGIN_ID && key === "detail") {
     if (
@@ -550,7 +609,9 @@ export function setPluginSettingValue(
       [key]: value,
     },
   }));
-  persistPluginPrefs();
+  if (options.persist !== false) {
+    persistPluginPrefs();
+  }
 }
 
 export async function installPluginFromArchive(
@@ -1141,8 +1202,39 @@ export async function invokePluginAction(
     );
     const mutated = await applyScriptSideEffects(outcome);
     const res = JSON.parse(outcome.resultJson) as
-      | { message?: string; refresh?: boolean }
+      | {
+          message?: string;
+          refresh?: boolean;
+          ambientWallpaper?: { action?: "setImage" | "setFolder"; path?: string };
+        }
       | null;
+    if (
+      plugin.id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID &&
+      res?.ambientWallpaper &&
+      typeof res.ambientWallpaper.path === "string" &&
+      res.ambientWallpaper.path.trim().length > 0
+    ) {
+      const targetPath = res.ambientWallpaper.path.trim();
+      if (res.ambientWallpaper.action === "setImage") {
+        batch(() => {
+          setPluginSettingValue(OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID, "imagePath", targetPath, {
+            persist: false,
+          });
+          setPluginSettingValue(OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID, "sourceMode", "image", {
+            persist: true,
+          });
+        });
+      } else if (res.ambientWallpaper.action === "setFolder") {
+        batch(() => {
+          setPluginSettingValue(OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID, "folderPath", targetPath, {
+            persist: false,
+          });
+          setPluginSettingValue(OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID, "sourceMode", "folder", {
+            persist: true,
+          });
+        });
+      }
+    }
     if (res?.message) {
       showNotice(res.message);
     }
