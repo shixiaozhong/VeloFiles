@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "official.export-tree",
+  "name": "Directory Tree Exporter",
+  "nameZh": "目录树导出",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "Right-click any folder to copy a clean ASCII or Markdown directory tree to the clipboard, with depth limit and ignore filters.",
+  "descriptionZh": "右键文件夹一键生成清晰的 ASCII 或 Markdown 目录树并复制到剪贴板，支持自定义遍历深度与忽略规则。",
+  "icon": "list",
+  "category": "files",
+  "tags": ["tree", "directory", "ascii", "markdown", "export", "documentation"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "script",
+  "entry": "index.js",
+  "permissions": ["fs:read"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "copy-ascii-tree",
+        "title": "Copy ASCII Directory Tree",
+        "titleZh": "复制 ASCII 目录树",
+        "icon": "list",
+        "contexts": ["dir"],
+        "selection": "single"
+      },
+      {
+        "id": "copy-markdown-tree",
+        "title": "Copy Markdown Directory Tree",
+        "titleZh": "复制 Markdown 目录树",
+        "icon": "file-text",
+        "contexts": ["dir"],
+        "selection": "single"
+      }
+    ],
+    "settings": [
+      {
+        "key": "maxDepth",
+        "type": "select",
+        "title": "Max traversal depth",
+        "titleZh": "最大遍历深度",
+        "description": "Limit how many subfolder levels to include in exported trees.",
+        "descriptionZh": "限制导出目录树时展开的最大层级。",
+        "default": "4",
+        "options": [
+          { "value": "2", "label": "2 levels", "labelZh": "2 层" },
+          { "value": "3", "label": "3 levels", "labelZh": "3 层" },
+          { "value": "4", "label": "4 levels", "labelZh": "4 层" },
+          { "value": "6", "label": "6 levels", "labelZh": "6 层" }
+        ]
+      },
+      {
+        "key": "ignorePatterns",
+        "type": "string",
+        "title": "Ignored folder/file names",
+        "titleZh": "忽略目录/文件名（逗号分隔）",
+        "description": "Comma-separated names skipped when scanning folders.",
+        "descriptionZh": "扫描目录时自动跳过的文件夹或文件名称，用英文逗号分隔。",
+        "default": "node_modules,.git,target,dist,.nsh,__pycache__,.venv"
+      },
+      {
+        "key": "includeFiles",
+        "type": "boolean",
+        "title": "Include files",
+        "titleZh": "包含文件（关闭则仅导出文件夹结构）",
+        "default": true
+      },
+      {
+        "key": "includeHidden",
+        "type": "boolean",
+        "title": "Include dotfiles",
+        "titleZh": "包含以点开头的隐藏项",
+        "default": false
+      }
+    ]
+  }
+}

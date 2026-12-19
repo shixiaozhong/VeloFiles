@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "id": "official.image-tools",
+  "name": "Batch Image Converter & Optimizer",
+  "nameZh": "图片批量转换与压缩",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "Native Rust batch image converter for PNG, JPG, WebP, and ICO with optional resizing, JPEG quality tuning, and EXIF metadata stripping.",
+  "descriptionZh": "原生 Rust 图片批量处理工具：支持 PNG / JPG / WebP / ICO 一键互转、按最大边缩放、压缩画质控制及清除 EXIF 隐私元数据。",
+  "icon": "file-image",
+  "category": "media",
+  "tags": ["image", "webp", "png", "jpg", "jpeg", "ico", "convert", "compress", "resize", "exif"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "sidecar",
+  "entry": "velofiles-image-tools.exe",
+  "permissions": ["fs:read", "fs:write"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "convert-webp",
+        "title": "Convert to WebP",
+        "titleZh": "转换为 WebP",
+        "icon": "file-image",
+        "contexts": ["file"],
+        "selection": "any",
+        "extensions": ["png", "jpg", "jpeg", "bmp", "gif", "ico", "jfif", "webp"]
+      },
+      {
+        "id": "convert-png",
+        "title": "Convert to PNG",
+        "titleZh": "转换为 PNG",
+        "icon": "file-image",
+        "contexts": ["file"],
+        "selection": "any",
+        "extensions": ["webp", "jpg", "jpeg", "bmp", "gif", "ico", "jfif", "png"]
+      },
+      {
+        "id": "convert-jpg",
+        "title": "Convert to JPG",
+        "titleZh": "转换为 JPG",
+        "icon": "file-image",
+        "contexts": ["file"],
+        "selection": "any",
+        "extensions": ["png", "webp", "bmp", "gif", "ico", "jfif", "jpg", "jpeg"]
+      },
+      {
+        "id": "convert-ico",
+        "title": "Generate ICO Icon",
+        "titleZh": "生成 ICO 图标",
+        "icon": "file-image",
+        "contexts": ["file"],
+        "selection": "any",
+        "extensions": ["png", "jpg", "jpeg", "webp", "bmp", "gif", "jfif"]
+      },
+      {
+        "id": "optimize-strip",
+        "title": "Compress & Strip EXIF Metadata",
+        "titleZh": "压缩并清除 EXIF 元数据",
+        "icon": "zap",
+        "contexts": ["file"],
+        "selection": "any",
+        "extensions": ["png", "jpg", "jpeg", "webp", "bmp", "jfif"]
+      }
+    ],
+    "settings": [
+      {
+        "key": "jpegQuality",
+        "type": "select",
+        "title": "JPEG quality",
+        "titleZh": "JPG 压缩画质",
+        "description": "Quality level used when converting to JPG or compressing JPEG files.",
+        "descriptionZh": "转换为 JPG 或压缩 JPEG 图片时使用的画质等级。",
+        "default": "85",
+        "options": [
+          { "value": "75", "label": "75 (Smaller)", "labelZh": "75（体积优先）" },
+          { "value": "85", "label": "85 (Balanced)", "labelZh": "85（均衡推荐）" },
+          { "value": "92", "label": "92 (High quality)", "labelZh": "92（高画质）" }
+        ]
+      },
+      {
+        "key": "maxDimension",
+        "type": "select",
+        "title": "Max edge length (optional resize)",
+        "titleZh": "最大边长限制（可选等比缩放）",
+        "description": "Downscale images whose width or height exceeds this limit while keeping aspect ratio.",
+        "descriptionZh": "当图片宽高超过该阈值时自动等比缩小，保持原始比例。",
+        "default": "0",
+        "options": [
+          { "value": "0", "label": "Keep original size", "labelZh": "保持原始尺寸" },
+          { "value": "1920", "label": "1920 px (Full HD)", "labelZh": "1920 px (1080p)" },
+          { "value": "1280", "label": "1280 px (Web)", "labelZh": "1280 px（网页常用）" },
+          { "value": "800", "label": "800 px (Compact)", "labelZh": "800 px（紧凑）" }
+        ]
+      },
+      {
+        "key": "outputMode",
+        "type": "select",
+        "title": "Output location",
+        "titleZh": "输出文件位置",
+        "description": "Save converted images next to originals or inside a dedicated `converted` subfolder.",
+        "descriptionZh": "将转换后的图片保存在原文件旁，或统一归入 `converted` 子文件夹。",
+        "default": "alongside",
+        "options": [
+          { "value": "alongside", "label": "Next to original", "labelZh": "保存在原文件旁" },
+          { "value": "subfolder", "label": "Into `converted/` subfolder", "labelZh": "归入 converted 子文件夹" }
+        ]
+      }
+    ]
+  }
+}

@@ -685,15 +685,18 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
     await app.press("label:1 MB");
     await app.press("label:Spacebar Quick Look");
 
-    // Open Settings -> Plugin Marketplace, install Official 3D Model Preview, and configure all 3D settings right inside the Plugins page
+    // Open Settings -> Plugin Marketplace, install Official File Preview Extensions, and configure all 3D settings right inside the Plugins page
     await app.press("id:settings-nav-plugins");
     await app.waitFor("id:settings-plugins-section");
     await app.waitFor("id:plugins-marketplace-view");
-    await app.press("id:official-plugin-install-btn-official.model3d-preview");
-    await app.waitFor("id:official-plugin-manage-btn-official.model3d-preview");
-    await app.press("id:official-plugin-manage-btn-official.model3d-preview");
+    await app.press("id:official-plugin-install-btn-official.file-preview-pack");
+    await app.waitFor("id:official-plugin-manage-btn-official.file-preview-pack");
+    await app.press("id:official-plugin-manage-btn-official.file-preview-pack");
     await app.waitFor("id:plugin-settings-subpage");
     await app.waitFor("id:preview-3d-group");
+    if (app.shows("label:Dismiss notification")) {
+      await app.press("label:Dismiss notification");
+    }
 
     // Toggle 3D plugin defaults directly inside the Installed plugin card
     await app.press("id:preview-3d-camera-front");

@@ -848,7 +848,7 @@ test("3D model preview plugin applies persisted File Preview 3D defaults on open
   await refreshInstalledPlugins();
   try {
     const localAsset = PluginHost.findLocalPluginAsset(
-      `official.model3d-preview-${PluginHost.platformArchKey()}.vfplugin`,
+      `official.file-preview-pack-${PluginHost.platformArchKey()}.vfplugin`,
     );
     expect(localAsset).not.toBeNull();
     await installPluginFromArchive(localAsset!, null);

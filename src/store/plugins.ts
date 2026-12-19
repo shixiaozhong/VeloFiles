@@ -169,9 +169,17 @@ interface PersistedPluginPrefs {
   settings?: Record<string, Record<string, string | number | boolean>>;
 }
 
-export const OFFICIAL_MODEL3D_PLUGIN_ID = "official.model3d-preview";
+export const OFFICIAL_PREVIEW_PACK_PLUGIN_ID = "official.file-preview-pack";
+export const OFFICIAL_MODEL3D_PLUGIN_ID = OFFICIAL_PREVIEW_PACK_PLUGIN_ID;
 export const OFFICIAL_GIT_PLUGIN_ID = "official.git-integration";
 export const OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID = "official.ambient-wallpaper";
+
+export function isOfficialPreviewPackId(pluginId: string): boolean {
+  return (
+    pluginId === OFFICIAL_PREVIEW_PACK_PLUGIN_ID ||
+    pluginId === "official.model3d-preview"
+  );
+}
 const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
 const GITHUB_PLUGINS_REGISTRY_URL = `${GITHUB_REPO_URL}/releases/latest/download/plugins-registry.json`;
@@ -180,34 +188,154 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
   const tag = `v${nshManifest.version}`;
   return [
     {
-      id: OFFICIAL_MODEL3D_PLUGIN_ID,
-      name: "3D Model Preview",
-      nameZh: "3D 模型预览",
-      version: "1.1.0",
+      id: OFFICIAL_PREVIEW_PACK_PLUGIN_ID,
+      name: "File Preview Extensions",
+      nameZh: "文件预览扩展",
+      version: "1.2.0",
       author: "VeloFiles Official",
       description:
-        "Hardware-accelerated 4x-MSAA GPU interactive 3D preview for STL, OBJ, GLB, glTF, and 3MF models.",
+        "Expandable native Quick Look pack: interactive 4x-MSAA GPU 3D models (STL/OBJ/GLB/glTF/3MF), spreadsheets & tables (XLSX/CSV/TSV/JSONL), and Word documents (DOCX).",
       descriptionZh:
-        "支持 STL、OBJ、GLB、glTF 与 3MF 三维模型的 4x MSAA GPU 硬件加速交互式预览。",
-      icon: "box",
+        "可扩展的原生快速预览合集：支持 3D 三维模型（STL/OBJ/GLB/glTF/3MF）、电子表格与数据表（XLSX/CSV/TSV/JSONL）及 Word 文档（DOCX），持续扩展新格式。",
+      icon: "eye",
       category: "preview",
-      tags: ["3d", "stl", "obj", "glb", "gltf", "3mf", "gpu", "cad"],
+      tags: [
+        "preview",
+        "3d",
+        "stl",
+        "obj",
+        "glb",
+        "gltf",
+        "3mf",
+        "xlsx",
+        "excel",
+        "csv",
+        "tsv",
+        "jsonl",
+        "docx",
+        "word",
+        "table",
+      ],
       official: true,
       minAppVersion: "0.5.0",
       runtime: "sidecar",
       permissions: ["fs:read"],
-      extensions: ["stl", "obj", "glb", "gltf", "3mf"],
-      previewersCount: 1,
+      extensions: [
+        "stl",
+        "obj",
+        "glb",
+        "gltf",
+        "3mf",
+        "xlsx",
+        "csv",
+        "tsv",
+        "jsonl",
+        "ndjson",
+        "docx",
+      ],
+      previewersCount: 3,
       actionsCount: 0,
       packages: {
         "windows-x64": {
-          assetName: "official.model3d-preview-windows-x64.vfplugin",
-          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.model3d-preview-windows-x64.vfplugin`,
-          size: 582354,
+          assetName: "official.file-preview-pack-windows-x64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.file-preview-pack-windows-x64.vfplugin`,
+          size: 607893,
         },
         "windows-arm64": {
-          assetName: "official.model3d-preview-windows-arm64.vfplugin",
-          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.model3d-preview-windows-arm64.vfplugin`,
+          assetName: "official.file-preview-pack-windows-arm64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.file-preview-pack-windows-arm64.vfplugin`,
+        },
+      },
+    },
+    {
+      id: "official.file-hasher",
+      name: "File Hasher & Verifier",
+      nameZh: "文件哈希校验",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "Streaming native Rust hash calculator & verifier supporting MD5, SHA-1, SHA-256, and SHA-512 with one-click clipboard comparison.",
+      descriptionZh:
+        "原生 Rust 流式文件哈希计算与校验工具，支持 MD5、SHA-1、SHA-256 与 SHA-512，并支持一键与剪贴板校验值比对。",
+      icon: "shield",
+      category: "files",
+      tags: ["hash", "checksum", "sha256", "sha512", "md5", "sha1", "verify", "security", "哈希", "校验"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "sidecar",
+      permissions: ["fs:read"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 3,
+      packages: {
+        "windows-x64": {
+          assetName: "official.file-hasher-windows-x64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.file-hasher-windows-x64.vfplugin`,
+          size: 119875,
+        },
+        "windows-arm64": {
+          assetName: "official.file-hasher-windows-arm64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.file-hasher-windows-arm64.vfplugin`,
+        },
+      },
+    },
+    {
+      id: "official.export-tree",
+      name: "Directory Tree Exporter",
+      nameZh: "目录树导出",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "Right-click any folder to copy a clean ASCII or Markdown directory tree to the clipboard, with depth limit and ignore filters.",
+      descriptionZh:
+        "右键文件夹一键生成清晰的 ASCII 或 Markdown 目录树并复制到剪贴板，支持自定义遍历深度与忽略规则。",
+      icon: "list",
+      category: "files",
+      tags: ["tree", "directory", "ascii", "markdown", "export", "目录树", "导出"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "script",
+      permissions: ["fs:read"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 2,
+      packages: {
+        any: {
+          assetName: "official.export-tree-any.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.export-tree-any.vfplugin`,
+          size: 2918,
+        },
+      },
+    },
+    {
+      id: "official.image-tools",
+      name: "Batch Image Converter & Optimizer",
+      nameZh: "图片批量转换与压缩",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "Native Rust batch image converter for PNG, JPG, WebP, and ICO with optional resizing, JPEG quality tuning, and EXIF metadata stripping.",
+      descriptionZh:
+        "原生 Rust 图片批量处理工具：支持 PNG / JPG / WebP / ICO 一键互转、按最大边缩放、压缩画质控制及清除 EXIF 隐私元数据。",
+      icon: "file-image",
+      category: "media",
+      tags: ["image", "webp", "png", "jpg", "jpeg", "ico", "convert", "compress", "resize", "exif", "图片", "转换", "压缩"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "sidecar",
+      permissions: ["fs:read", "fs:write"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 5,
+      packages: {
+        "windows-x64": {
+          assetName: "official.image-tools-windows-x64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.image-tools-windows-x64.vfplugin`,
+          size: 531244,
+        },
+        "windows-arm64": {
+          assetName: "official.image-tools-windows-arm64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.image-tools-windows-arm64.vfplugin`,
         },
       },
     },
@@ -563,7 +691,7 @@ export function getPluginSettingValue(
   key: string,
 ): string | number | boolean | undefined {
   const manifest = "manifest" in plugin ? plugin.manifest : plugin;
-  if (manifest.id === OFFICIAL_MODEL3D_PLUGIN_ID && key === "detail") {
+  if (isOfficialPreviewPackId(manifest.id) && key === "detail") {
     return previewModel3dDetail();
   }
   const saved = _pluginSettings()[manifest.id]?.[key];
@@ -592,7 +720,7 @@ export function setPluginSettingValue(
   value: string | number | boolean,
   options: { persist?: boolean } = {},
 ): void {
-  if (pluginId === OFFICIAL_MODEL3D_PLUGIN_ID && key === "detail") {
+  if (isOfficialPreviewPackId(pluginId) && key === "detail") {
     if (
       value === "fast" ||
       value === "balanced" ||
@@ -1046,7 +1174,7 @@ export async function inspectFileWithPlugins(
         const exePath = PluginHost.resolvePluginEntry(plugin.id, plugin.manifest.entry);
         const detail = (settings.detail as PreviewModel3dDetail | undefined) ?? previewModel3dDetail();
         const maxTris =
-          plugin.id === OFFICIAL_MODEL3D_PLUGIN_ID
+          isOfficialPreviewPackId(plugin.id)
             ? model3dMaxTrisForDetail(detail)
             : undefined;
         const reqJson = JSON.stringify({
@@ -1162,10 +1290,22 @@ export async function invokePluginAction(
 
   try {
     if (plugin.manifest.runtime === "sidecar") {
+      let clipboardText = "";
+      if (action.id.includes("clipboard")) {
+        try {
+          clipboardText =
+            (await Promise.race([
+              Clipboard.readText(),
+              new Promise<string>((resolve) => setTimeout(() => resolve(""), 500)),
+            ])) ?? "";
+        } catch {
+          clipboardText = "";
+        }
+      }
       const raw = await PluginHost.runSidecarAction(
         plugin.id,
         plugin.manifest.entry,
-        JSON.stringify({ op: "action", ...ctx }),
+        JSON.stringify({ op: "action", ...ctx, clipboardText }),
         30000,
       );
       if (raw.trim()) {
@@ -1173,13 +1313,18 @@ export async function invokePluginAction(
           ok?: boolean;
           error?: string;
           message?: string;
+          isError?: boolean;
+          clipboardText?: string | null;
           refresh?: boolean;
         };
         if (parsed.ok === false) {
           throw new Error(parsed.error || "Plugin action failed.");
         }
+        if (typeof parsed.clipboardText === "string") {
+          await Clipboard.writeText(parsed.clipboardText);
+        }
         if (parsed.message) {
-          showNotice(parsed.message);
+          showNotice(parsed.message, Boolean(parsed.isError));
         }
         if (parsed.refresh) {
           refresh();

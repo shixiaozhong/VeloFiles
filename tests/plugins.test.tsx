@@ -5,8 +5,9 @@ import { FileSystem } from "explorer-fs";
 import { PluginHost } from "plugin-host";
 import {
   findRecommendedPluginForExt,
+  installPluginFromArchive,
   installPluginFromFolder,
-  OFFICIAL_MODEL3D_PLUGIN_ID,
+  OFFICIAL_PREVIEW_PACK_PLUGIN_ID,
   refreshInstalledPlugins,
 } from "../src/store";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
@@ -205,11 +206,11 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     // Non-previewer official plugins with `extensions: []` must never be recommended for unsupported extensions
     expect(findRecommendedPluginForExt("exe")).toBeNull();
     expect(findRecommendedPluginForExt("bin")).toBeNull();
-    for (const ext of ["stl", "3mf"]) {
+    for (const ext of ["stl", "3mf", "xlsx", "docx", "jsonl"]) {
       const rec = findRecommendedPluginForExt(ext);
       expect(rec?.kind).toBe("official");
       if (rec?.kind === "official") {
-        expect(rec.item.id).toBe(OFFICIAL_MODEL3D_PLUGIN_ID);
+        expect(rec.item.id).toBe(OFFICIAL_PREVIEW_PACK_PLUGIN_ID);
       }
     }
 
@@ -221,21 +222,24 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.press("id:settings-nav-plugins");
     await app.waitFor("id:plugins-marketplace-view");
 
-    // All category shows all 4 official plugins
-    await app.waitFor("id:official-plugin-official.model3d-preview");
+    // All category shows all 9 official plugins including new preview pack, file hasher, export tree, and image tools
+    await app.waitFor("id:official-plugin-official.file-preview-pack");
+    await app.waitFor("id:official-plugin-official.file-hasher");
+    await app.waitFor("id:official-plugin-official.export-tree");
+    await app.waitFor("id:official-plugin-official.image-tools");
     await app.waitFor("id:official-plugin-official.batch-number");
     await app.waitFor("id:official-plugin-official.dev-snippets");
     await app.waitFor("id:official-plugin-official.smart-organize");
 
     // Filter by Preview category
     await app.press("id:plugins-category-preview");
-    await app.waitFor("id:official-plugin-official.model3d-preview");
+    await app.waitFor("id:official-plugin-official.file-preview-pack");
     expect(app.shows("id:official-plugin-official.dev-snippets")).toBe(false);
 
     // Filter by Developer category and inspect plugin details dialog
     await app.press("id:plugins-category-developer");
     await app.waitFor("id:official-plugin-official.dev-snippets");
-    expect(app.shows("id:official-plugin-official.model3d-preview")).toBe(false);
+    expect(app.shows("id:official-plugin-official.file-preview-pack")).toBe(false);
     await app.press("id:official-plugin-details-btn-official.dev-snippets");
     await app.waitFor("id:plugin-detail-dialog");
     expect(app.texts()).toContain("VeloFiles Official");
@@ -246,9 +250,10 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.keyboard.press("escape");
     await app.waitFor("id:plugin-detail-dialog", { state: "gone" });
 
-    // Filter by Media category (shows official Ambient Wallpaper & Opacity plugin)
+    // Filter by Media category (shows official Ambient Wallpaper & Batch Image Converter plugins)
     await app.press("id:plugins-category-media");
     await app.waitFor("id:official-plugin-official.ambient-wallpaper");
+    await app.waitFor("id:official-plugin-official.image-tools");
 
     // Empty search shows Empty State and resets via Clear Filters CTA
     await app.type("id:plugins-marketplace-search", "zzzz_no_such_plugin");
@@ -256,9 +261,9 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.press("id:plugins-clear-filters-btn");
     await app.waitFor("id:official-plugin-official.smart-organize");
 
-    // Live search by extension
-    await app.type("id:plugins-marketplace-search", "stl");
-    await app.waitFor("id:official-plugin-official.model3d-preview");
+    // Live search by extension (`xlsx` matches unified File Preview Extensions)
+    await app.type("id:plugins-marketplace-search", "xlsx");
+    await app.waitFor("id:official-plugin-official.file-preview-pack");
     expect(app.shows("id:official-plugin-official.batch-number")).toBe(false);
 
     // Switch to Installed tab and confirm installed plugin is active
@@ -331,6 +336,99 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.waitFor("id:plugin-enable-switch-official.ambient-wallpaper");
     await app.press("id:plugin-enable-switch-official.ambient-wallpaper");
     await app.waitFor("id:ambient-wallpaper-layer", { state: "gone" });
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("runs official File Preview Extensions, File Hasher, Directory Tree Exporter, and Batch Image Converter", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-official-suite-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_plugins");
+  const workDir = FileSystem.createDir(root, "work");
+  const subDir = FileSystem.createDir(workDir, "docs");
+
+  const jsonlPath = FileSystem.createFile(workDir, "records.jsonl");
+  FileSystem.writeTextFile(
+    jsonlPath,
+    '{"name":"Alice","score":98}\n{"name":"Bob","score":91}\n',
+  );
+  const hashFile = FileSystem.createFile(workDir, "abc.txt");
+  FileSystem.writeTextFile(hashFile, "abc");
+  FileSystem.createFile(subDir, "readme.md");
+
+  const repoIcon = `${curDir}\\assets\\icon.png`;
+  FileSystem.copyEntries([repoIcon], workDir);
+
+  PluginHost.setPluginsDirOverride(pluginsDir);
+  await refreshInstalledPlugins();
+
+  const arch = PluginHost.platformArchKey();
+  const assets = [
+    `official.file-preview-pack-${arch}.vfplugin`,
+    `official.file-hasher-${arch}.vfplugin`,
+    "official.export-tree-any.vfplugin",
+    `official.image-tools-${arch}.vfplugin`,
+  ];
+  for (const name of assets) {
+    const found = PluginHost.findLocalPluginAsset(name);
+    expect(found).not.toBeNull();
+    await installPluginFromArchive(found!, null);
+  }
+
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, workDir);
+    await app.waitFor("label:records.jsonl");
+
+    // 1. File Preview Extensions: Quick Look on JSONL -> structured table preview
+    await app.press("label:records.jsonl");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("Alice");
+    await app.waitFor("98");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    // 2. File Hasher: Copy SHA-256 via right-click -> Plugin actions
+    await app.rightClick("label:abc.txt");
+    await app.waitFor("Plugin actions");
+    await app.hover("Plugin actions");
+    await app.waitFor("label:Copy SHA-256 Hash");
+    await app.press("label:Copy SHA-256 Hash");
+    await app.waitUntil(
+      () =>
+        app.clipboard() ===
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+
+    // 3. File Hasher: Verify Against Clipboard Hash
+    await app.rightClick("label:abc.txt");
+    await app.waitFor("Plugin actions");
+    await app.hover("Plugin actions");
+    await app.waitFor("label:Verify Against Clipboard Hash");
+    await app.press("label:Verify Against Clipboard Hash");
+    await app.waitFor("✓ SHA-256 matches clipboard (ba7816bf8f01…)");
+
+    // 4. Directory Tree Exporter: Copy ASCII Directory Tree
+    await app.rightClick("label:docs");
+    await app.waitFor("label:Copy ASCII Directory Tree");
+    await app.press("label:Copy ASCII Directory Tree");
+    await app.waitUntil(() => {
+      const clip = app.clipboard() ?? "";
+      return clip.includes("docs/") && clip.includes("readme.md");
+    });
+
+    // 5. Batch Image Converter: Convert icon.png -> icon.webp
+    await app.rightClick("label:icon.png");
+    await app.waitFor("Plugin actions");
+    await app.hover("Plugin actions");
+    await app.waitFor("label:Convert to WebP");
+    await app.press("label:Convert to WebP");
+    await app.waitFor("label:icon.webp");
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();

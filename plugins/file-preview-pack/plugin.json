@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "official.file-preview-pack",
+  "name": "File Preview Extensions",
+  "nameZh": "文件预览扩展",
+  "version": "1.2.0",
+  "author": "VeloFiles Official",
+  "description": "Expandable native Quick Look pack: interactive 4x-MSAA GPU 3D models (STL/OBJ/GLB/glTF/3MF), spreadsheets & tables (XLSX/CSV/TSV/JSONL), and Word documents (DOCX).",
+  "descriptionZh": "可扩展的原生快速预览合集：支持 3D 三维模型（STL/OBJ/GLB/glTF/3MF）、电子表格与数据表（XLSX/CSV/TSV/JSONL）及 Word 文档（DOCX），持续扩展新格式。",
+  "icon": "eye",
+  "category": "preview",
+  "tags": ["preview", "3d", "stl", "obj", "glb", "gltf", "3mf", "xlsx", "excel", "csv", "tsv", "jsonl", "docx", "word", "table"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "sidecar",
+  "entry": "velofiles-file-preview-pack.exe",
+  "permissions": ["fs:read"],
+  "contributes": {
+    "previewers": [
+      {
+        "id": "model3d",
+        "extensions": ["stl", "obj", "glb", "gltf", "3mf"],
+        "priority": 100
+      },
+      {
+        "id": "spreadsheet",
+        "extensions": ["xlsx", "csv", "tsv", "jsonl", "ndjson"],
+        "priority": 90
+      },
+      {
+        "id": "document",
+        "extensions": ["docx"],
+        "priority": 90
+      }
+    ],
+    "settings": [
+      {
+        "key": "detail",
+        "type": "select",
+        "title": "3D mesh detail",
+        "titleZh": "3D 网格精细度",
+        "description": "Simplify ultra-dense high-poly models for smooth 60fps interaction.",
+        "descriptionZh": "对超高面数 3D 模型自动减面以保持 60fps 流畅交互。",
+        "default": "balanced",
+        "options": [
+          { "value": "fast", "label": "Fast (150K)", "labelZh": "流畅 (150K)" },
+          { "value": "balanced", "label": "Balanced (280K)", "labelZh": "均衡 (280K)" },
+          { "value": "high", "label": "High (600K)", "labelZh": "精细 (600K)" },
+          { "value": "original", "label": "Original", "labelZh": "原模" }
+        ]
+      },
+      {
+        "key": "maxTableRows",
+        "type": "select",
+        "title": "Max table preview rows",
+        "titleZh": "表格预览最大行数",
+        "description": "Maximum number of rows rendered in Quick Look for XLSX, CSV, TSV, and JSONL files.",
+        "descriptionZh": "快速预览 XLSX、CSV、TSV 与 JSONL 数据表时最多加载的行数。",
+        "default": "250",
+        "options": [
+          { "value": "100", "label": "100 rows", "labelZh": "100 行" },
+          { "value": "250", "label": "250 rows", "labelZh": "250 行" },
+          { "value": "500", "label": "500 rows", "labelZh": "500 行" },
+          { "value": "1000", "label": "1000 rows", "labelZh": "1000 行" }
+        ]
+      }
+    ]
+  }
+}

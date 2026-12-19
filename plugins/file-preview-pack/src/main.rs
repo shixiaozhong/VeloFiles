@@ -1,13 +1,16 @@
-//! Official VeloFiles Sidecar Plugin: `official.model3d-preview`.
+//! Official VeloFiles Sidecar Plugin: `official.file-preview-pack`.
 //!
-//! Reads a single JSON request from `stdin`, parses `.stl`, `.obj`, `.glb`, `.gltf`, or `.3mf`,
-//! simplifies dense high-poly meshes, and writes a single-line JSON header followed by the
-//! raw 12-byte-per-vertex quantized binary mesh buffer to `stdout`.
+//! Expandable native preview pack supporting:
+//! - Interactive 3D meshes (`.stl`, `.obj`, `.glb`, `.gltf`, `.3mf`)
+//! - Spreadsheets & structured tables (`.xlsx`, `.csv`, `.tsv`, `.jsonl`, `.ndjson`)
+//! - Word documents (`.docx`)
 
+mod docx;
 mod glb;
 mod obj;
 mod simplify;
 mod stl;
+mod tabular;
 mod threemf;
 
 use std::collections::HashMap;
@@ -277,6 +280,31 @@ fn finalize_model(
     Ok((meta, bytes))
 }
 
+fn max_table_rows_from_settings(settings: &HashMap<String, serde_json::Value>) -> usize {
+    if let Some(v) = settings.get("maxTableRows") {
+        if let Some(n) = v.as_u64() {
+            return (n as usize).clamp(20, 2000);
+        }
+        if let Some(s) = v.as_str() {
+            if let Ok(n) = s.trim().parse::<usize>() {
+                return n.clamp(20, 2000);
+            }
+        }
+    }
+    250
+}
+
+fn normalized_extension(path: &Path, ext_override: &str) -> String {
+    if !ext_override.trim().is_empty() {
+        ext_override.trim().trim_start_matches('.').to_ascii_lowercase()
+    } else {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default()
+    }
+}
+
 fn run() -> Result<(), String> {
     let mut input = String::new();
     std::io::stdin()
@@ -287,26 +315,73 @@ fn run() -> Result<(), String> {
     if !req.op.is_empty() && req.op != "preview" {
         return Err(format!("Unsupported sidecar operation: {}", req.op));
     }
-    let max_tris = req
-        .max_tris
-        .or_else(|| detail_max_tris_from_settings(&req.settings));
-    let (model, vertex_bytes) = inspect_and_pack_3d(Path::new(&req.path), &req.extension, max_tris)?;
-    let header = SuccessHeader {
-        ok: true,
-        kind: "mesh3d",
-        vertex_byte_len: vertex_bytes.len(),
-        model,
-    };
-    let header_line =
-        serde_json::to_string(&header).map_err(|e| format!("Failed to encode JSON header: {e}"))?;
 
+    let path = Path::new(&req.path);
+    let ext = normalized_extension(path, &req.extension);
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
-    out.write_all(header_line.as_bytes())
-        .and_then(|_| out.write_all(b"\n"))
-        .and_then(|_| out.write_all(&vertex_bytes))
-        .and_then(|_| out.flush())
-        .map_err(|e| format!("Failed to write mesh payload to stdout: {e}"))?;
+
+    match ext.as_str() {
+        "xlsx" => {
+            let max_rows = max_table_rows_from_settings(&req.settings);
+            let resp = tabular::parse_xlsx_file(path, max_rows)?;
+            let line = serde_json::to_string(&resp)
+                .map_err(|e| format!("Failed to encode XLSX table JSON: {e}"))?;
+            out.write_all(line.as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush())
+                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+        }
+        "csv" | "tsv" => {
+            let delim = if ext == "tsv" { '\t' } else { ',' };
+            let max_rows = max_table_rows_from_settings(&req.settings);
+            let resp = tabular::parse_delimited_file(path, delim, max_rows)?;
+            let line = serde_json::to_string(&resp)
+                .map_err(|e| format!("Failed to encode table JSON: {e}"))?;
+            out.write_all(line.as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush())
+                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+        }
+        "jsonl" | "ndjson" => {
+            let max_rows = max_table_rows_from_settings(&req.settings);
+            let resp = tabular::parse_jsonl_file(path, max_rows)?;
+            let line = serde_json::to_string(&resp)
+                .map_err(|e| format!("Failed to encode JSONL table JSON: {e}"))?;
+            out.write_all(line.as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush())
+                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+        }
+        "docx" => {
+            let resp = docx::parse_docx_file(path)?;
+            let line = serde_json::to_string(&resp)
+                .map_err(|e| format!("Failed to encode DOCX Markdown JSON: {e}"))?;
+            out.write_all(line.as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush())
+                .map_err(|e| format!("Failed to write stdout: {e}"))?;
+        }
+        _ => {
+            let max_tris = req
+                .max_tris
+                .or_else(|| detail_max_tris_from_settings(&req.settings));
+            let (model, vertex_bytes) = inspect_and_pack_3d(path, &ext, max_tris)?;
+            let header = SuccessHeader {
+                ok: true,
+                kind: "mesh3d",
+                vertex_byte_len: vertex_bytes.len(),
+                model,
+            };
+            let header_line = serde_json::to_string(&header)
+                .map_err(|e| format!("Failed to encode JSON header: {e}"))?;
+            out.write_all(header_line.as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.write_all(&vertex_bytes))
+                .and_then(|_| out.flush())
+                .map_err(|e| format!("Failed to write mesh payload to stdout: {e}"))?;
+        }
+    }
     Ok(())
 }
 
@@ -491,6 +566,78 @@ mod tests {
         assert!((meta.size_z - 24.0).abs() < 1e-3);
         assert_eq!(bytes.len(), 4 * 36);
         assert_eq!(bytes[11], 255); // explicit #FF3366 color preserved
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_xlsx_csv_jsonl_and_docx() {
+        use std::io::Write as _;
+        let root = make_temp_dir("preview_pack");
+
+        // 1. XLSX
+        let xlsx_path = root.join("sales.xlsx");
+        {
+            let file = fs::File::create(&xlsx_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("xl/sharedStrings.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <si><t>Product</t></si>
+  <si><t>Price</t></si>
+  <si><t>Widget &amp; Co</t></si>
+</sst>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
+    <row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>49.9</v></c></row>
+  </sheetData>
+</worksheet>"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let xlsx = tabular::parse_xlsx_file(&xlsx_path, 100).unwrap();
+        assert_eq!(xlsx.headers, vec!["Product", "Price"]);
+        assert_eq!(xlsx.rows, vec![vec!["Widget & Co", "49.9"]]);
+
+        // 2. JSONL
+        let jsonl_path = root.join("events.jsonl");
+        fs::write(&jsonl_path, "{\"id\":1,\"name\":\"Alpha\"}\n{\"id\":2,\"name\":\"Beta\",\"ok\":true}\n").unwrap();
+        let jsonl = tabular::parse_jsonl_file(&jsonl_path, 100).unwrap();
+        assert_eq!(jsonl.headers, vec!["id", "name", "ok"]);
+        assert_eq!(jsonl.rows.len(), 2);
+        assert_eq!(jsonl.rows[1][2], "true");
+
+        // 3. DOCX
+        let docx_path = root.join("spec.docx");
+        {
+            let file = fs::File::create(&docx_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("word/document.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Overview</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Hello VeloFiles!</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let doc = docx::parse_docx_file(&docx_path).unwrap();
+        assert!(doc.content.contains("# Overview"));
+        assert!(doc.content.contains("Hello VeloFiles!"));
 
         let _ = fs::remove_dir_all(&root);
     }

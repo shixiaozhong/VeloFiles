@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "official.file-hasher",
+  "name": "File Hasher & Verifier",
+  "nameZh": "文件哈希校验",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "Streaming native Rust hash calculator & verifier supporting MD5, SHA-1, SHA-256, and SHA-512 with one-click clipboard comparison.",
+  "descriptionZh": "原生 Rust 流式文件哈希计算与校验工具，支持 MD5、SHA-1、SHA-256 与 SHA-512，并支持一键与剪贴板校验值比对。",
+  "icon": "shield",
+  "category": "files",
+  "tags": ["hash", "checksum", "sha256", "sha512", "md5", "sha1", "verify", "security"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "sidecar",
+  "entry": "velofiles-file-hasher.exe",
+  "permissions": ["fs:read"],
+  "contributes": {
+    "actions": [
+      {
+        "id": "copy-sha256",
+        "title": "Copy SHA-256 Hash",
+        "titleZh": "复制 SHA-256 校验值",
+        "icon": "shield",
+        "contexts": ["file"],
+        "selection": "any"
+      },
+      {
+        "id": "copy-all-hashes",
+        "title": "Copy All Hashes (MD5/SHA-1/SHA-256/SHA-512)",
+        "titleZh": "复制全部哈希 (MD5/SHA-1/256/512)",
+        "icon": "file-text",
+        "contexts": ["file"],
+        "selection": "single"
+      },
+      {
+        "id": "verify-clipboard-hash",
+        "title": "Verify Against Clipboard Hash",
+        "titleZh": "与剪贴板哈希值比对",
+        "icon": "check",
+        "contexts": ["file"],
+        "selection": "single"
+      }
+    ],
+    "settings": [
+      {
+        "key": "uppercase",
+        "type": "boolean",
+        "title": "Uppercase hexadecimal output",
+        "titleZh": "输出大写十六进制哈希",
+        "description": "Format copied hashes in uppercase (A–F) instead of lowercase (a–f).",
+        "descriptionZh": "复制哈希值时使用大写字母（A–F），默认小写。",
+        "default": false
+      }
+    ]
+  }
+}

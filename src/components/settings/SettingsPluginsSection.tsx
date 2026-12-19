@@ -18,10 +18,10 @@ import {
   installPluginFromArchive,
   installPluginFromFolder,
   isInstallingPlugin,
+  isOfficialPreviewPackId,
   localizedPluginText,
   OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID,
   OFFICIAL_GIT_PLUGIN_ID,
-  OFFICIAL_MODEL3D_PLUGIN_ID,
   officialCatalog,
   refreshInstalledPlugins,
   refreshOfficialPluginCatalog,
@@ -98,6 +98,9 @@ const KNOWN_PLUGIN_ICONS = new Set<string>([
   "database",
   "folder",
   "git-branch",
+  "shield",
+  "image",
+  "check",
 ]);
 
 export function resolvePluginIconName(raw?: string): IconName {
@@ -479,7 +482,7 @@ export function SettingsPluginsSection(props: {
   });
 
   const hasPluginSettings = (plugin: InstalledPlugin): boolean =>
-    plugin.id === OFFICIAL_MODEL3D_PLUGIN_ID ||
+    isOfficialPreviewPackId(plugin.id) ||
     plugin.id === OFFICIAL_GIT_PLUGIN_ID ||
     plugin.id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID ||
     (plugin.manifest.contributes?.settings?.length ?? 0) > 0;
@@ -1195,7 +1198,7 @@ export function SettingsPluginsSection(props: {
                     }
                   >
                       <If
-                        when={plugin().id === OFFICIAL_MODEL3D_PLUGIN_ID}
+                        when={isOfficialPreviewPackId(plugin().id)}
                         else={
                           <If
                             when={plugin().id === OFFICIAL_GIT_PLUGIN_ID}
@@ -1254,7 +1257,45 @@ export function SettingsPluginsSection(props: {
                           </If>
                         }
                       >
-                        <Model3dPluginSettings />
+                        <View class="gap-3">
+                          <Model3dPluginSettings />
+                          <If when={settingsList().filter((s) => s.key !== "detail").length > 0}>
+                            <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+                              <Each
+                                of={settingsList().filter((s) => s.key !== "detail")}
+                                key={(s) => s.key}
+                              >
+                                {(schema, idx) => (
+                                  <View
+                                    class={`flex-row items-center justify-between gap-4 px-4 py-3 ${
+                                      idx() <
+                                      settingsList().filter((s) => s.key !== "detail").length - 1
+                                        ? "border-b border-border/60"
+                                        : ""
+                                    }`}
+                                  >
+                                    <View class="flex-1 min-w-0 gap-0.5">
+                                      <Text class="text-[13px] font-medium text-foreground">
+                                        {localizedPluginText(schema().title, schema().titleZh)}
+                                      </Text>
+                                      <If
+                                        when={localizedPluginText(
+                                          schema().description,
+                                          schema().descriptionZh,
+                                        )}
+                                      >
+                                        {(d) => (
+                                          <Text class="text-xs text-muted-foreground">{d()}</Text>
+                                        )}
+                                      </If>
+                                    </View>
+                                    <PluginSettingControl plugin={plugin()} schema={schema()} />
+                                  </View>
+                                )}
+                              </Each>
+                            </View>
+                          </If>
+                        </View>
                       </If>
                   </If>
                 </View>
