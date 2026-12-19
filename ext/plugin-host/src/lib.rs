@@ -574,6 +574,22 @@ impl PluginHost {
         resolve_plugins_root().to_string_lossy().into_owned()
     }
 
+    /// Makes the managed plugin directory available for browsing before the first install.
+    pub async fn ensure_plugins_dir() -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(|| {
+                let root = resolve_plugins_root();
+                fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+                Ok(root.to_string_lossy().into_owned())
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        Err("Plugin directories require a desktop host".into())
+    }
+
     /// Overrides the plugins root directory (pass `null` to restore the OS default).
     /// Used by headless E2E tests so test installations never modify user AppData.
     pub fn set_plugins_dir_override(dir: Option<String>) {

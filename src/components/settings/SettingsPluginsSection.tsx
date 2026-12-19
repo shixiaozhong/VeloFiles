@@ -4,7 +4,6 @@
 import { cleanup, computed, effect, keymap, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton, Switch, Tab, Tabs } from "nsh/base";
 import { OsShell } from "os-shell";
-import { PluginHost } from "plugin-host";
 import { t } from "../../i18n";
 import {
   currentWindowId,
@@ -25,6 +24,7 @@ import {
   OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID,
   OFFICIAL_GIT_PLUGIN_ID,
   officialCatalog,
+  openPluginsDirectory,
   refreshInstalledPlugins,
   refreshOfficialPluginCatalog,
   setPluginEnabled,
@@ -611,14 +611,6 @@ export function SettingsPluginsSection(props: {
     }
   };
 
-  const handleOpenPluginsDir = () => {
-    try {
-      OsShell.openExternal(PluginHost.pluginsDir());
-    } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err), true);
-    }
-  };
-
   const findCatalogUpdate = (plugin: InstalledPlugin): OfficialPluginCatalogItem | null => {
     const match = officialCatalog().find((c) => c.id === plugin.id);
     if (!match || match.version === plugin.manifest.version) return null;
@@ -757,8 +749,8 @@ export function SettingsPluginsSection(props: {
               <MenuSeparator />
               <MenuItem
                 label={t("settings.plugins.openPluginsDir")}
-                icon="external-link"
-                onSelect={handleOpenPluginsDir}
+                icon="folder"
+                onSelect={() => void openPluginsDirectory()}
               />
             </Menu>
           </View>

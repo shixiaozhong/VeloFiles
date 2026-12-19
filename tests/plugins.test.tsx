@@ -195,6 +195,36 @@ test("renders custom JS previewer plugin in Quick Look, toggles enable switch, a
   }
 });
 
+test("opens the plugins folder in a new VeloFiles tab and keeps Settings available", async () => {
+  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-dir-${Date.now()}`);
+  const dir = `${root}\\plugins`;
+  PluginHost.setPluginsDirOverride(dir);
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:plugins-local-menu-btn");
+    await app.press("id:plugins-local-menu-btn");
+    await app.press("label:Open plugins folder");
+    await app.waitFor("id:settings-view", { state: "gone" });
+    await app.waitFor("role:tab[plugins]");
+    expect((await FileSystem.inspectProperties(dir)).isDir).toBe(true);
+
+    await app.press("role:tab[Settings]");
+    await app.waitFor("id:plugins-marketplace-view");
+    FileSystem.createFile(dir, "existing-plugin.txt");
+    await app.press("id:plugins-local-menu-btn");
+    await app.press("label:Open plugins folder");
+    await app.waitFor("label:existing-plugin.txt");
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("browses Plugin Marketplace by category and search, inspects details, and installs official script plugin", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-marketplace-e2e-${Date.now()}`);

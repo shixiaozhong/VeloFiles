@@ -15,7 +15,7 @@ import nshManifest from "../../nsh.json";
 import { locale, t } from "../i18n";
 import { currentWindowId, openWindows } from "./windows";
 import { logWarn } from "../logger";
-import { showNotice } from "./actionsCore";
+import { captureActionOrigin, showNotice } from "./actionsCore";
 import { historyRecord, pushUndo } from "./actionsHistory";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
 import {
@@ -810,6 +810,16 @@ export async function installPluginFromFolder(folderPath: string, reviewWindow?:
     throw new Error(`Plugin “${rec.id}” installed but failed manifest verification.`);
   }
   return installed;
+}
+
+export async function openPluginsDirectory() {
+  const origin = captureActionOrigin();
+  try {
+    const dir = await PluginHost.ensurePluginsDir();
+    origin.tabs.openNewTab(dir);
+  } catch (err) {
+    showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
+  }
 }
 
 export async function uninstallPluginById(pluginId: string): Promise<void> {
