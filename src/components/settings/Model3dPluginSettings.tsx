@@ -1,0 +1,319 @@
+// Dedicated rich settings panel for the official `official.model3d-preview` plugin,
+// rendered inside Settings -> Plugin Marketplace -> Installed.
+import { View } from "nsh";
+import { Button as BaseButton, Switch } from "nsh/base";
+import { t } from "../../i18n";
+import {
+  previewDetailsPane3d,
+  previewModel3dAutoRotate,
+  previewModel3dBackground,
+  previewModel3dCamera,
+  previewModel3dColor,
+  previewModel3dDetail,
+  previewModel3dGrid,
+  previewModel3dProjection,
+  previewModel3dWireframe,
+  setPreviewDetailsPane3d,
+  setPreviewModel3dAutoRotate,
+  setPreviewModel3dBackground,
+  setPreviewModel3dCamera,
+  setPreviewModel3dColor,
+  setPreviewModel3dDetail,
+  setPreviewModel3dGrid,
+  setPreviewModel3dProjection,
+  setPreviewModel3dWireframe,
+  type PreviewModel3dBackground,
+  type PreviewModel3dCamera,
+  type PreviewModel3dColor,
+  type PreviewModel3dDetail,
+  type PreviewModel3dProjection,
+} from "../../store";
+import { MOTION_CLASSES, Text, TooltipBubble } from "../../ui";
+import { SettingGroupRow } from "./settingsShared";
+
+const SWITCH_TRACK_CLASS =
+  "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
+const SWITCH_THUMB_CLASS =
+  "size-4 rounded-full bg-foreground/80 shadow-xs transition-transform checked:translate-x-4.5 checked:bg-primary-foreground";
+
+const MODEL3D_CAMERAS: { id: PreviewModel3dCamera; label: () => string }[] = [
+  { id: "iso", label: () => t("quickLook.modelIso") },
+  { id: "front", label: () => t("quickLook.modelFront") },
+  { id: "top", label: () => t("quickLook.modelTop") },
+  { id: "right", label: () => t("quickLook.modelRight") },
+];
+
+const MODEL3D_BACKGROUNDS: { id: PreviewModel3dBackground; label: () => string }[] = [
+  { id: "theme", label: () => t("settings.preview.model3dBgTheme") },
+  { id: "light", label: () => t("settings.preview.model3dBgLight") },
+  { id: "dark", label: () => t("settings.preview.model3dBgDark") },
+];
+
+const MODEL3D_PROJECTIONS: { id: PreviewModel3dProjection; label: () => string }[] = [
+  { id: "perspective", label: () => t("settings.preview.model3dProjPerspective") },
+  { id: "orthographic", label: () => t("settings.preview.model3dProjOrthographic") },
+];
+
+const MODEL3D_COLORS: { id: PreviewModel3dColor; swatch: string; label: () => string }[] = [
+  { id: "blue", swatch: "#4a8fe3", label: () => t("settings.preview.model3dColorBlue") },
+  { id: "clay", swatch: "#c2bdb5", label: () => t("settings.preview.model3dColorClay") },
+  { id: "amber", swatch: "#e88c3d", label: () => t("settings.preview.model3dColorAmber") },
+  { id: "teal", swatch: "#3db88f", label: () => t("settings.preview.model3dColorTeal") },
+  { id: "silver", swatch: "#8c99ad", label: () => t("settings.preview.model3dColorSilver") },
+];
+
+const MODEL3D_DETAILS: { id: PreviewModel3dDetail; label: () => string }[] = [
+  { id: "fast", label: () => t("settings.preview.model3dDetailFast") },
+  { id: "balanced", label: () => t("settings.preview.model3dDetailBalanced") },
+  { id: "high", label: () => t("settings.preview.model3dDetailHigh") },
+  { id: "original", label: () => t("settings.preview.model3dDetailOriginal") },
+];
+
+function model3dColorLabel(id: PreviewModel3dColor): string {
+  return (MODEL3D_COLORS.find((c) => c.id === id) ?? MODEL3D_COLORS[0]).label();
+}
+
+export function Model3dPluginSettings() {
+  return (
+    <View
+      testID="preview-3d-group"
+      class="overflow-hidden rounded-xl border border-border bg-background/50"
+    >
+      <SettingGroupRow
+        icon="panel-right"
+        title={t("settings.preview.details3dTitle")}
+        description={t("settings.preview.details3dDesc")}
+        right={
+          <Switch
+            checked={previewDetailsPane3d()}
+            onChange={({ checked }) => setPreviewDetailsPane3d(checked)}
+            accessibilityLabel={t("settings.preview.details3dTitle")}
+            trackClass={SWITCH_TRACK_CLASS}
+            thumbClass={SWITCH_THUMB_CLASS}
+          />
+        }
+      />
+      <SettingGroupRow
+        icon="eye"
+        title={t("settings.preview.model3dCameraTitle")}
+        description={t("settings.preview.model3dCameraDesc")}
+        right={
+          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+            <Each of={MODEL3D_CAMERAS} key={(c) => c.id}>
+              {(opt) => {
+                const active = () => previewModel3dCamera() === opt().id;
+                return (
+                  <BaseButton
+                    selected={active()}
+                    testID={`preview-3d-camera-${opt().id}`}
+                    accessibilityLabel={opt().label()}
+                    onPress={() => setPreviewModel3dCamera(opt().id)}
+                    class={`h-6 rounded-md px-2 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
+                      active()
+                        ? "bg-primary"
+                        : "bg-transparent hover:bg-muted/70"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Text
+                      class={`text-xs font-medium ${
+                        active() ? "text-primary-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {opt().label()}
+                    </Text>
+                  </BaseButton>
+                );
+              }}
+            </Each>
+          </View>
+        }
+      />
+      <SettingGroupRow
+        icon="app-window"
+        title={t("settings.preview.model3dProjTitle")}
+        description={t("settings.preview.model3dProjDesc")}
+        right={
+          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+            <Each of={MODEL3D_PROJECTIONS} key={(p) => p.id}>
+              {(opt) => {
+                const active = () => previewModel3dProjection() === opt().id;
+                return (
+                  <BaseButton
+                    selected={active()}
+                    testID={`preview-3d-proj-${opt().id}`}
+                    accessibilityLabel={opt().label()}
+                    onPress={() => setPreviewModel3dProjection(opt().id)}
+                    class={`h-6 rounded-md px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
+                      active()
+                        ? "bg-primary"
+                        : "bg-transparent hover:bg-muted/70"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Text
+                      class={`text-xs font-medium ${
+                        active() ? "text-primary-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {opt().label()}
+                    </Text>
+                  </BaseButton>
+                );
+              }}
+            </Each>
+          </View>
+        }
+      />
+      <SettingGroupRow
+        icon="contrast"
+        title={t("settings.preview.model3dBgTitle")}
+        description={t("settings.preview.model3dBgDesc")}
+        right={
+          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+            <Each of={MODEL3D_BACKGROUNDS} key={(b) => b.id}>
+              {(opt) => {
+                const active = () => previewModel3dBackground() === opt().id;
+                return (
+                  <BaseButton
+                    selected={active()}
+                    testID={`preview-3d-bg-${opt().id}`}
+                    accessibilityLabel={opt().label()}
+                    onPress={() => setPreviewModel3dBackground(opt().id)}
+                    class={`h-6 rounded-md px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
+                      active()
+                        ? "bg-primary"
+                        : "bg-transparent hover:bg-muted/70"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Text
+                      class={`text-xs font-medium ${
+                        active() ? "text-primary-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {opt().label()}
+                    </Text>
+                  </BaseButton>
+                );
+              }}
+            </Each>
+          </View>
+        }
+      />
+      <SettingGroupRow
+        icon="sun"
+        title={t("settings.preview.model3dColorTitle")}
+        description={t("settings.preview.model3dColorDesc")}
+        right={
+          <View class="flex-row items-center gap-2">
+            <Text class="text-xs font-medium text-muted-foreground">
+              {model3dColorLabel(previewModel3dColor())}
+            </Text>
+            <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-1">
+              <Each of={MODEL3D_COLORS} key={(c) => c.id}>
+                {(opt) => {
+                  const active = () => previewModel3dColor() === opt().id;
+                  return (
+                    <BaseButton
+                      selected={active()}
+                      testID={`preview-3d-color-${opt().id}`}
+                      accessibilityLabel={opt().label()}
+                      tooltip={<TooltipBubble label={opt().label()} />}
+                      onPress={() => setPreviewModel3dColor(opt().id)}
+                      class={`size-6 rounded-full items-center justify-center border-2 focus-visible:outline-2 focus-visible:outline-ring ${
+                        active()
+                          ? "border-primary bg-accent/50"
+                          : "border-transparent hover:bg-muted"
+                      } ${MOTION_CLASSES.hoverWash}`}
+                    >
+                      <View
+                        class="size-3.5 rounded-full border border-foreground/20"
+                        style={{ backgroundColor: opt().swatch }}
+                      />
+                    </BaseButton>
+                  );
+                }}
+              </Each>
+            </View>
+          </View>
+        }
+      />
+      <SettingGroupRow
+        icon="zap"
+        title={t("settings.preview.model3dDetailTitle")}
+        description={t("settings.preview.model3dDetailDesc")}
+        right={
+          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+            <Each of={MODEL3D_DETAILS} key={(d) => d.id}>
+              {(opt) => {
+                const active = () => previewModel3dDetail() === opt().id;
+                return (
+                  <BaseButton
+                    selected={active()}
+                    testID={`preview-3d-detail-${opt().id}`}
+                    accessibilityLabel={opt().label()}
+                    onPress={() => setPreviewModel3dDetail(opt().id)}
+                    class={`h-6 rounded-md px-2 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
+                      active()
+                        ? "bg-primary"
+                        : "bg-transparent hover:bg-muted/70"
+                    } ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Text
+                      class={`text-xs font-medium ${
+                        active() ? "text-primary-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {opt().label()}
+                    </Text>
+                  </BaseButton>
+                );
+              }}
+            </Each>
+          </View>
+        }
+      />
+      <SettingGroupRow
+        icon="layout-grid"
+        title={t("settings.preview.model3dGridTitle")}
+        description={t("settings.preview.model3dGridDesc")}
+        right={
+          <Switch
+            checked={previewModel3dGrid()}
+            onChange={({ checked }) => setPreviewModel3dGrid(checked)}
+            accessibilityLabel={t("settings.preview.model3dGridTitle")}
+            trackClass={SWITCH_TRACK_CLASS}
+            thumbClass={SWITCH_THUMB_CLASS}
+          />
+        }
+      />
+      <SettingGroupRow
+        icon="globe"
+        title={t("settings.preview.model3dWireframeTitle")}
+        description={t("settings.preview.model3dWireframeDesc")}
+        right={
+          <Switch
+            checked={previewModel3dWireframe()}
+            onChange={({ checked }) => setPreviewModel3dWireframe(checked)}
+            accessibilityLabel={t("settings.preview.model3dWireframeTitle")}
+            trackClass={SWITCH_TRACK_CLASS}
+            thumbClass={SWITCH_THUMB_CLASS}
+          />
+        }
+      />
+      <SettingGroupRow
+        icon="rotate-cw"
+        title={t("settings.preview.model3dAutoRotateTitle")}
+        description={t("settings.preview.model3dAutoRotateDesc")}
+        last
+        right={
+          <Switch
+            checked={previewModel3dAutoRotate()}
+            onChange={({ checked }) => setPreviewModel3dAutoRotate(checked)}
+            accessibilityLabel={t("settings.preview.model3dAutoRotateTitle")}
+            trackClass={SWITCH_TRACK_CLASS}
+            thumbClass={SWITCH_THUMB_CLASS}
+          />
+        }
+      />
+    </View>
+  );
+}

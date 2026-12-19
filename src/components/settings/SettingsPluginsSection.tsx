@@ -46,9 +46,9 @@ import {
   Text,
   type IconName,
 } from "../../ui";
+import { Model3dPluginSettings } from "./Model3dPluginSettings";
 import {
   PLUGINS_KEYWORDS,
-  requestSettingsSection,
   type ShowCardFn,
 } from "./settingsShared";
 
@@ -326,11 +326,14 @@ function MarketplacePluginCard(props: {
               <View testID={`official-plugin-installed-badge-${props.item.id}`}>
                 <Badge label={t("settings.plugins.installedBadge")} tone="success" />
               </View>
-              <Button
+              <IconButton
                 testID={`official-plugin-manage-btn-${props.item.id}`}
-                label={t("settings.plugins.manageBtn")}
+                icon="settings"
+                iconTone="muted"
                 variant="outline"
                 size="xs"
+                accessibilityLabel={t("settings.plugins.settingsBtn")}
+                tooltip={t("settings.plugins.settingsBtn")}
                 onPress={props.onManage}
               />
             </View>
@@ -363,10 +366,29 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
   const searchQuery = signal("");
   const importing = signal(false);
   const inspectedItem = signal<OfficialPluginCatalogItem | null>(null);
+  const configuringPluginId = signal<string | null>(null);
+
+  const configuringPlugin = computed<InstalledPlugin | null>(() => {
+    const id = configuringPluginId();
+    return id ? getInstalledPlugin(id) : null;
+  });
+
+  const hasPluginSettings = (plugin: InstalledPlugin): boolean =>
+    plugin.id === OFFICIAL_MODEL3D_PLUGIN_ID ||
+    (plugin.manifest.contributes?.settings?.length ?? 0) > 0;
 
   effect(() => {
     if (!inspectedItem()) return;
     const unbind = keymap.bind("escape", () => inspectedItem.set(null), {
+      when: "always",
+      overFocused: true,
+    });
+    cleanup(unbind);
+  });
+
+  effect(() => {
+    if (!configuringPluginId() || inspectedItem()) return;
+    const unbind = keymap.bind("escape", () => configuringPluginId.set(null), {
       when: "always",
       overFocused: true,
     });
@@ -474,6 +496,9 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
   const handleUninstall = async (plugin: InstalledPlugin) => {
     try {
       const displayName = localizedPluginText(plugin.manifest.name, plugin.manifest.nameZh);
+      if (configuringPluginId() === plugin.id) {
+        configuringPluginId.set(null);
+      }
       await uninstallPluginById(plugin.id);
       showNotice(t("settings.plugins.uninstallSuccess", { name: displayName }));
     } catch (err) {
@@ -498,8 +523,13 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
   return (
     <If when={props.showCard("plugins", PLUGINS_KEYWORDS)}>
       <View testID="settings-plugins-section" class="gap-4">
-        {/* Top Marketplace Toolbar: View Switcher (Marketplace / Installed) + Refresh + Local Install Menu */}
-        <View class="flex-row flex-wrap items-center justify-between gap-3">
+        {/* Dedicated Full-Width Plugin Settings Sub-page (keeps Installed list compact & scannable) */}
+        <If
+          when={configuringPlugin()}
+          else={
+            <View class="gap-4">
+              {/* Top Marketplace Toolbar: View Switcher (Marketplace / Installed) + Refresh + Local Install Menu */}
+              <View class="flex-row flex-wrap items-center justify-between gap-3">
           <Tabs
             testID="plugins-view-tabs"
             orientation="horizontal"
@@ -753,7 +783,7 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
                       <MarketplacePluginCard
                         item={row().left}
                         onInstall={(it) => void handleInstallOfficial(it)}
-                        onManage={() => activeTab.set("installed")}
+                        onManage={() => configuringPluginId.set(row().left.id)}
                         onInspect={(it) => inspectedItem.set(it)}
                       />
                       <If
@@ -764,7 +794,7 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
                           <MarketplacePluginCard
                             item={rightItem()}
                             onInstall={(it) => void handleInstallOfficial(it)}
-                            onManage={() => activeTab.set("installed")}
+                            onManage={() => configuringPluginId.set(rightItem().id)}
                             onInspect={(it) => inspectedItem.set(it)}
                           />
                         )}
@@ -915,6 +945,17 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
                                 />
                               )}
                             </If>
+                            <If when={hasPluginSettings(plugin())}>
+                              <IconButton
+                                testID={`plugin-open-settings-btn-${plugin().id}`}
+                                icon="settings"
+                                iconTone="muted"
+                                size="sm"
+                                accessibilityLabel={t("settings.plugins.settingsBtn")}
+                                tooltip={t("settings.plugins.settingsBtn")}
+                                onPress={() => configuringPluginId.set(plugin().id)}
+                              />
+                            </If>
                             <Switch
                               testID={`plugin-enable-switch-${plugin().id}`}
                               checked={plugin().enabled}
@@ -936,46 +977,6 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
                             />
                           </View>
                         </View>
-
-                        <If when={plugin().enabled && settingsList().length > 0}>
-                          <View class="gap-2.5 border-t border-border/70 pt-3">
-                            <Each of={settingsList()} key={(s) => s.key}>
-                              {(schema) => (
-                                <View class="flex-row items-center justify-between gap-4">
-                                  <View class="flex-1 min-w-0 gap-0.5">
-                                    <Text class="text-xs font-medium text-foreground">
-                                      {localizedPluginText(schema().title, schema().titleZh)}
-                                    </Text>
-                                    <If
-                                      when={localizedPluginText(
-                                        schema().description,
-                                        schema().descriptionZh,
-                                      )}
-                                    >
-                                      {(d) => (
-                                        <Text class="text-[11px] text-muted-foreground">{d()}</Text>
-                                      )}
-                                    </If>
-                                  </View>
-                                  <PluginSettingControl plugin={plugin()} schema={schema()} />
-                                </View>
-                              )}
-                            </Each>
-
-                            <If when={plugin().id === OFFICIAL_MODEL3D_PLUGIN_ID}>
-                              <View class="flex-row justify-end pt-0.5">
-                                <Button
-                                  testID="plugin-open-3d-prefs-btn"
-                                  label={t("settings.plugins.more3dSettings")}
-                                  icon="settings"
-                                  variant="ghost"
-                                  size="xs"
-                                  onPress={() => requestSettingsSection("preview")}
-                                />
-                              </View>
-                            </If>
-                          </View>
-                        </If>
                       </View>
                     );
                   }}
@@ -983,6 +984,160 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
               </View>
             </If>
           </View>
+        </If>
+            </View>
+          }
+        >
+          {(plugin) => {
+            const m = () => plugin().manifest;
+            const settingsList = () => m().contributes?.settings ?? [];
+            const resolvedCategory = () => inferPluginCategory(m());
+            return (
+              <View testID="plugin-settings-subpage" class="gap-4">
+                {/* Back Navigation Row */}
+                <View class="flex-row items-center justify-between gap-3">
+                  <Button
+                    testID="plugin-settings-back-btn"
+                    label={
+                      activeTab() === "marketplace"
+                        ? t("settings.plugins.backToMarketplace")
+                        : t("settings.plugins.backToInstalled")
+                    }
+                    icon="arrow-left"
+                    variant="ghost"
+                    size="sm"
+                    onPress={() => configuringPluginId.set(null)}
+                  />
+                  <View class="flex-row items-center gap-2">
+                    <Switch
+                      testID={`plugin-subpage-enable-switch-${plugin().id}`}
+                      checked={plugin().enabled}
+                      onChange={({ checked }) => setPluginEnabled(plugin().id, checked)}
+                      accessibilityLabel={t("settings.plugins.toggleA11y", {
+                        name: localizedPluginText(m().name, m().nameZh),
+                      })}
+                      trackClass={SWITCH_TRACK_CLASS}
+                      thumbClass={SWITCH_THUMB_CLASS}
+                    />
+                    <IconButton
+                      icon="trash-2"
+                      size="sm"
+                      accessibilityLabel={t("settings.plugins.uninstallA11y", {
+                        name: localizedPluginText(m().name, m().nameZh),
+                      })}
+                      onPress={() => void handleUninstall(plugin())}
+                    />
+                  </View>
+                </View>
+
+                {/* Plugin Identity Banner */}
+                <View class="flex-row items-start gap-3.5 rounded-xl border border-border bg-background/50 p-4">
+                  <View class="size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
+                    <Icon
+                      name={resolvePluginIconName(m().icon)}
+                      size={20}
+                      tone={plugin().enabled ? "primary" : "muted"}
+                    />
+                  </View>
+                  <View class="flex-1 min-w-0 gap-1">
+                    <View class="flex-row flex-wrap items-center gap-1.5">
+                      <Text class="text-sm font-semibold text-foreground">
+                        {localizedPluginText(m().name, m().nameZh)}
+                      </Text>
+                      <Badge label={`v${m().version}`} tone="muted" />
+                      <Badge label={categoryLabel(resolvedCategory())} tone="muted" />
+                      <Badge
+                        label={
+                          m().official
+                            ? t("settings.plugins.officialBadge")
+                            : t("settings.plugins.localBadge")
+                        }
+                        tone="default"
+                      />
+                    </View>
+                    <If when={localizedPluginText(m().description, m().descriptionZh)}>
+                      {(desc) => (
+                        <Text class="text-xs text-muted-foreground">{desc()}</Text>
+                      )}
+                    </If>
+                  </View>
+                </View>
+
+                {/* Full-Width Plugin Settings Section */}
+                <View class="gap-2.5">
+                  <Text class="text-sm font-semibold text-foreground">
+                    {t("settings.plugins.pluginSettingsTitle")}
+                  </Text>
+
+                  <If
+                    when={plugin().enabled}
+                    else={
+                      <View class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/40 px-4 py-4">
+                        <Text class="flex-1 text-xs text-muted-foreground">
+                          {t("settings.plugins.disabledSettingsHint")}
+                        </Text>
+                        <Button
+                          label={t("settings.plugins.enablePluginBtn")}
+                          variant="primary"
+                          size="xs"
+                          onPress={() => setPluginEnabled(plugin().id, true)}
+                        />
+                      </View>
+                    }
+                  >
+                      <If
+                        when={plugin().id === OFFICIAL_MODEL3D_PLUGIN_ID}
+                        else={
+                          <If
+                            when={settingsList().length > 0}
+                            else={
+                              <View class="rounded-xl border border-border bg-background/40 px-4 py-4">
+                                <Text class="text-xs text-muted-foreground">
+                                  {t("settings.plugins.noPluginSettingsHint")}
+                                </Text>
+                              </View>
+                            }
+                          >
+                            <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+                              <Each of={settingsList()} key={(s) => s.key}>
+                                {(schema, idx) => (
+                                  <View
+                                    class={`flex-row items-center justify-between gap-4 px-4 py-3 ${
+                                      idx() < settingsList().length - 1
+                                        ? "border-b border-border/60"
+                                        : ""
+                                    }`}
+                                  >
+                                    <View class="flex-1 min-w-0 gap-0.5">
+                                      <Text class="text-[13px] font-medium text-foreground">
+                                        {localizedPluginText(schema().title, schema().titleZh)}
+                                      </Text>
+                                      <If
+                                        when={localizedPluginText(
+                                          schema().description,
+                                          schema().descriptionZh,
+                                        )}
+                                      >
+                                        {(d) => (
+                                          <Text class="text-xs text-muted-foreground">{d()}</Text>
+                                        )}
+                                      </If>
+                                    </View>
+                                    <PluginSettingControl plugin={plugin()} schema={schema()} />
+                                  </View>
+                                )}
+                              </Each>
+                            </View>
+                          </If>
+                        }
+                      >
+                        <Model3dPluginSettings />
+                      </If>
+                  </If>
+                </View>
+              </View>
+            );
+          }}
         </If>
 
         {/* Plugin Detail Inspection Dialog (always mounted so BaseDialog handles Escape & fade cleanly) */}
@@ -1028,7 +1183,7 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
                             : hasUpdate()
                               ? t("settings.plugins.updateBtn")
                               : t("settings.plugins.downloadInstallBtn")
-                          : t("settings.plugins.manageBtn")
+                          : t("settings.plugins.settingsBtn")
                       }
                       icon={!installed() || hasUpdate() ? "download" : "settings"}
                       variant="primary"
@@ -1038,8 +1193,9 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
                         if (!installed() || hasUpdate()) {
                           void handleInstallOfficial(item());
                         } else {
+                          const targetId = item().id;
                           inspectedItem.set(null);
-                          activeTab.set("installed");
+                          configuringPluginId.set(targetId);
                         }
                       }}
                     />

@@ -65,7 +65,7 @@ export const TERMINAL_GROUP_KEYWORDS =
   "terminal shell console command prompt cmd powershell pwsh windows terminal wt git bash nex wezterm alacritty tabby warp windterm cmder conemu hyper rio ghostty mobaxterm custom exe browse 终端 命令行 控制台 默认终端 自定义 浏览 程序";
 
 export const PREVIEW_KEYWORDS =
-  "file preview quick look space spacebar video audio autoplay mute muted silent loop repeat code wrap soft wrap markdown rendered source text limit size details pane 3d model stl obj glb gltf 3mf camera iso front top right projection perspective orthographic color material clay amber teal silver detail simplify decimate triangles high poly grid build plate wireframe auto rotate turntable background light dark webgl gpu 文件 预览 快速预览 空格 空格键 视频 音频 自动播放 静音 循环 代码 自动换行 源码 体积 上限 详细信息 窗格 模型 相机 视角 等轴测 前视图 顶视图 右视图 投影 透视 正交 配色 颜色 材质 灰模 陶瓷灰 细节 简化 面数 高模 流畅 均衡 精细 原模 网格 底板 参考底板 线框 自动旋转 旋转 背景 浅色 深色";
+  "file preview quick look space spacebar video audio autoplay mute muted silent loop repeat code wrap soft wrap markdown rendered source text limit size details pane 文件 预览 快速预览 空格 空格键 视频 音频 自动播放 静音 循环 代码 自动换行 源码 体积 上限 详细信息 窗格";
 
 export const DISK_TREE_KEYWORDS =
   "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";
@@ -74,7 +74,7 @@ export const GIT_KEYWORDS =
   "git status overlay badge tortoise branch repo repository clean ignored untracked conflict modified deleted added executable path live watch auto refresh timeout concurrency workers cache local drives 状态 角标 图标 分支 仓库 干净 忽略 冲突 修改 路径 实时 监听 自动刷新 超时 并发 缓存 本地磁盘";
 
 export const PLUGINS_KEYWORDS =
-  "plugins extensions addons marketplace store category categories download official custom install uninstall vfplugin script sidecar 3d model preview stl obj glb gltf 3mf batch number rename developer posix json organize actions context menu 插件 插件市场 扩展 官方 市场 分类 下载 安装 卸载 自定义 脚本 三维 模型 预览 编号 归档 开发者 右键 动作";
+  "plugins extensions addons marketplace store category categories download official custom install uninstall vfplugin script sidecar 3d model preview stl obj glb gltf 3mf camera iso front top right projection perspective orthographic color material clay amber teal silver detail simplify decimate triangles high poly grid build plate wireframe auto rotate turntable background light dark gpu batch number rename developer posix json organize actions context menu 插件 插件市场 扩展 官方 市场 分类 下载 安装 卸载 自定义 脚本 三维 模型 预览 相机 视角 等轴测 前视图 顶视图 右视图 投影 透视 正交 配色 颜色 材质 灰模 陶瓷灰 细节 简化 面数 高模 流畅 均衡 精细 原模 网格 底板 参考底板 线框 自动旋转 旋转 背景 浅色 深色 编号 归档 开发者 右键 动作";
 
 export const ABOUT_KEYWORDS =
   "about version build app id platform windows rust nsh velofiles github environment update updates upgrade check auto latest log logs diagnostics welcome onboarding guide setup proxy mirror route gh-proxy 关于 版本 软件 信息 环境 更新 检查 升级 自动更新 日志 诊断 欢迎 引导 向导 代理 线路 加速";

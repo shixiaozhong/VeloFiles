@@ -29,6 +29,19 @@ pub struct ScriptNotice {
     pub is_error: bool,
 }
 
+/// Recorded filesystem mutation (`rename`, `move`, or `copy`) performed by a script plugin,
+/// returned to the host so it integrates with VeloFiles' built-in Undo/Redo (`Ctrl+Z`/`Ctrl+Y`)
+/// stack, tag migration, and folder-size cache invalidation.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ScriptFsMutation {
+    /// Mutation kind: `"rename"`, `"move"`, or `"copy"`.
+    pub kind: String,
+    /// Original source path before the mutation.
+    pub from: String,
+    /// Resulting destination path after the mutation.
+    pub to: String,
+}
+
 /// Structured outcome of executing a JS script plugin inside the isolated QuickJS VM.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct ScriptPluginOutcome {
@@ -42,6 +55,8 @@ pub struct ScriptPluginOutcome {
     pub clipboard_text: Option<String>,
     /// Optional paths requested to move to the OS Recycle Bin via `velo.fs.trash`.
     pub trash_paths: Vec<String>,
+    /// Ordered filesystem mutations (`rename`, `move`, `copy`) performed by the plugin.
+    pub mutations: Vec<ScriptFsMutation>,
 }
 
 struct HostState {
@@ -51,6 +66,7 @@ struct HostState {
     notices: Vec<ScriptNotice>,
     clipboard_text: Option<String>,
     trash_paths: Vec<String>,
+    mutations: Vec<ScriptFsMutation>,
 }
 
 impl HostState {
@@ -283,9 +299,11 @@ fn dispatch_host_call(state: &mut HostState, op: &str, args_json: &str) -> Resul
                     .unwrap_or(""),
             )?;
             let target = Path::new(parent).join(name);
-            fs::create_dir(&target)
-                .map_err(|e| format!("Could not create folder “{}”: {e}", target.display()))?;
-            state.mutated = true;
+            if !target.is_dir() {
+                fs::create_dir(&target)
+                    .map_err(|e| format!("Could not create folder “{}”: {e}", target.display()))?;
+                state.mutated = true;
+            }
             Ok(serde_json::Value::String(
                 target.to_string_lossy().into_owned(),
             ))
@@ -311,10 +329,16 @@ fn dispatch_host_call(state: &mut HostState, op: &str, args_json: &str) -> Resul
             }
             fs::rename(src, &dst)
                 .map_err(|e| format!("Could not rename “{path}” to “{new_name}”: {e}"))?;
+            let dst_str = dst.to_string_lossy().into_owned();
+            if dst_str != path {
+                state.mutations.push(ScriptFsMutation {
+                    kind: "rename".to_owned(),
+                    from: path.to_owned(),
+                    to: dst_str.clone(),
+                });
+            }
             state.mutated = true;
-            Ok(serde_json::Value::String(
-                dst.to_string_lossy().into_owned(),
-            ))
+            Ok(serde_json::Value::String(dst_str))
         }
         "fs.copy" => {
             state.require_perm("fs:write")?;
@@ -335,6 +359,11 @@ fn dispatch_host_call(state: &mut HostState, op: &str, args_json: &str) -> Resul
                     if let Some(fname) = src.file_name().and_then(|n| n.to_str()) {
                         let dst = unique_dest_path(dest_dir, fname);
                         copy_entry_any(src, &dst)?;
+                        state.mutations.push(ScriptFsMutation {
+                            kind: "copy".to_owned(),
+                            from: p_str.to_owned(),
+                            to: dst.to_string_lossy().into_owned(),
+                        });
                         count += 1;
                     }
                 }
@@ -369,6 +398,14 @@ fn dispatch_host_call(state: &mut HostState, op: &str, args_json: &str) -> Resul
                             } else {
                                 let _ = fs::remove_file(src);
                             }
+                        }
+                        let dst_str = dst.to_string_lossy().into_owned();
+                        if dst_str != p_str {
+                            state.mutations.push(ScriptFsMutation {
+                                kind: "move".to_owned(),
+                                from: p_str.to_owned(),
+                                to: dst_str,
+                            });
                         }
                         count += 1;
                     }
@@ -441,6 +478,7 @@ pub fn execute_script_plugin(
         notices: Vec::new(),
         clipboard_text: None,
         trash_paths: Vec::new(),
+        mutations: Vec::new(),
     }));
 
     let state_for_bridge = Rc::clone(&shared_state);
@@ -578,5 +616,6 @@ pub fn execute_script_plugin(
         notices: st.notices.clone(),
         clipboard_text: st.clipboard_text.clone(),
         trash_paths: st.trash_paths.clone(),
+        mutations: st.mutations.clone(),
     })
 }

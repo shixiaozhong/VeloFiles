@@ -2,7 +2,7 @@
 import * as fsPromises from "fs/promises";
 import * as nodePath from "path";
 import { batch, Clipboard, signal, Storage } from "nsh";
-import type { FileEntry } from "explorer-fs";
+import type { FileEntry, TransferPair } from "explorer-fs";
 import {
   FilePreview,
   type FilePreviewResult,
@@ -15,6 +15,8 @@ import nshManifest from "../../nsh.json";
 import { locale, t } from "../i18n";
 import { logWarn } from "../logger";
 import { showNotice } from "./actionsCore";
+import { historyRecord, pushUndo } from "./actionsHistory";
+import { invalidateFolderSizesForPaths } from "./folderSizes";
 import {
   BUILTIN_UPDATE_PROXIES,
   model3dMaxTrisForDetail,
@@ -25,7 +27,8 @@ import {
   updateRouteMode,
   type PreviewModel3dDetail,
 } from "./prefs";
-import { refresh } from "./tabs";
+import { bumpTrashVersion, refresh, refreshChangedPaths } from "./tabs";
+import { migrateMovedTags } from "./tags";
 import { normalizeUpdateProxyBase } from "./updater";
 
 export type PluginPermission = "fs:read" | "fs:write" | "shell:exec";
@@ -750,13 +753,53 @@ async function applyScriptSideEffects(outcome: ScriptPluginOutcome): Promise<boo
   if (outcome.clipboardText !== null && outcome.clipboardText !== undefined) {
     await Clipboard.writeText(outcome.clipboardText);
   }
-  if (outcome.trashPaths.length > 0) {
-    await OsShell.trashEntriesAsync(outcome.trashPaths);
+
+  const affectedPaths: string[] = [];
+  const renamePairs: TransferPair[] = [];
+  const movePairs: TransferPair[] = [];
+
+  for (const m of outcome.mutations ?? []) {
+    affectedPaths.push(m.from, m.to);
+    if (m.kind === "rename") {
+      renamePairs.push({ from: m.from, to: m.to });
+    } else if (m.kind === "move") {
+      movePairs.push({ from: m.from, to: m.to });
+    }
   }
+
+  if (renamePairs.length > 0 || movePairs.length > 0) {
+    batch(() => {
+      if (renamePairs.length > 0) {
+        migrateMovedTags(renamePairs);
+        pushUndo(historyRecord("rename", renamePairs));
+      }
+      if (movePairs.length > 0) {
+        migrateMovedTags(movePairs);
+        pushUndo(historyRecord("move", movePairs));
+      }
+    });
+  }
+
+  if (outcome.trashPaths.length > 0) {
+    const trashedAtMs = Date.now();
+    await OsShell.trashEntriesAsync(outcome.trashPaths);
+    const trashPairs: TransferPair[] = outcome.trashPaths.map((p) => ({ from: p, to: p }));
+    affectedPaths.push(...outcome.trashPaths);
+    batch(() => {
+      bumpTrashVersion();
+      pushUndo(historyRecord("trash", trashPairs, trashedAtMs));
+    });
+  }
+
+  if (affectedPaths.length > 0) {
+    invalidateFolderSizesForPaths(affectedPaths);
+    refreshChangedPaths(affectedPaths, { refreshDrives: false });
+  }
+
   for (const notice of outcome.notices) {
     showNotice(notice.message, notice.isError);
   }
-  return outcome.mutated;
+  return outcome.mutated || outcome.trashPaths.length > 0;
 }
 
 interface ScriptPreviewOutput {

@@ -68,8 +68,13 @@ test("executes user JS context-menu action plugin, respects plugin settings, and
     await app.waitFor("id:settings-plugins-section");
     await app.press("id:plugins-tab-installed");
     await app.waitFor("id:installed-plugin-example.number-files");
+    expect(app.shows("id:plugin-setting-example.number-files-separator")).toBe(false);
+    await app.press("id:plugin-open-settings-btn-example.number-files");
+    await app.waitFor("id:plugin-settings-subpage");
     await app.press("id:plugin-setting-example.number-files-separator");
     await app.press("label:01_name");
+    await app.press("id:plugin-settings-back-btn");
+    await app.waitFor("id:installed-plugin-example.number-files");
     await app.press("label:Close Settings tab");
     await app.waitFor("id:settings-view", { state: "gone" });
 
@@ -91,6 +96,16 @@ test("executes user JS context-menu action plugin, respects plugin settings, and
     await app.rightClick("label:alpha.txt");
     await app.waitFor("Number Selected Items");
     await app.press("label:Number Selected Items");
+    await app.waitFor("label:01_alpha.txt");
+    await app.waitFor("label:02_beta.txt");
+
+    // 6. Verify Ctrl+Z undoes the plugin batch rename and Ctrl+Y redoes it cleanly
+    await app.keyboard.press("mod+z");
+    await app.waitFor("label:alpha.txt");
+    await app.waitFor("label:beta.txt");
+    expect(app.shows("label:01_alpha.txt")).toBe(false);
+
+    await app.keyboard.press("mod+y");
     await app.waitFor("label:01_alpha.txt");
     await app.waitFor("label:02_beta.txt");
   } finally {

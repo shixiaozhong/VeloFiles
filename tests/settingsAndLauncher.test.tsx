@@ -624,45 +624,43 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
     const app = await open(APP_ENTRY, DESKTOP);
     await app.waitFor("App.tsx");
 
-    // Open Settings -> File Preview section: without 3D plugin installed, 3D group is collapsed into optional callout
+    // Open Settings -> File Preview section: 3D plugin settings no longer clutter core File Preview
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-view");
     await app.press("id:settings-nav-preview");
     await app.waitFor("id:preview-general-group");
     await app.waitFor("id:preview-media-group");
     await app.waitFor("id:preview-code-group");
-    await app.waitFor("id:preview-3d-plugin-callout");
     expect(app.shows("id:preview-3d-group")).toBe(false);
 
-    // Toggle media defaults, code wrap, Markdown source mode, and text limit first
+    // Toggle Space Quick Look, media defaults, code wrap, Markdown source mode, and text limit
     await app.press("label:Auto-play media");
     await app.press("label:Mute by default");
     await app.press("label:Loop playback");
     await app.press("label:Soft wrap lines");
     await app.press("label:Source");
     await app.press("label:1 MB");
+    await app.press("label:Spacebar Quick Look");
 
-    // Jump to Settings -> Plugin Marketplace, install Official 3D Model Preview, open Manage -> Installed, and jump back to 3D viewport preferences
-    await app.press("id:preview-go-to-plugins-btn");
+    // Open Settings -> Plugin Marketplace, install Official 3D Model Preview, and configure all 3D settings right inside the Plugins page
+    await app.press("id:settings-nav-plugins");
     await app.waitFor("id:settings-plugins-section");
     await app.waitFor("id:plugins-marketplace-view");
     await app.press("id:official-plugin-install-btn-official.model3d-preview");
     await app.waitFor("id:official-plugin-manage-btn-official.model3d-preview");
     await app.press("id:official-plugin-manage-btn-official.model3d-preview");
-    await app.waitFor("id:installed-plugin-official.model3d-preview");
-    await app.press("id:plugin-open-3d-prefs-btn");
+    await app.waitFor("id:plugin-settings-subpage");
     await app.waitFor("id:preview-3d-group");
 
-    // Toggle 3D model defaults and disable Space Quick Look
+    // Toggle 3D plugin defaults directly inside the Installed plugin card
     await app.press("id:preview-3d-camera-front");
-  await app.press("id:preview-3d-proj-orthographic");
-  await app.press("id:preview-3d-bg-dark");
-  await app.press("id:preview-3d-color-clay");
-  await app.press("id:preview-3d-detail-high");
-  await app.press("label:Show build-plate grid");
-  await app.press("label:Wireframe mode by default");
-  await app.press("label:Auto-rotate model");
-  await app.press("label:Spacebar Quick Look");
+    await app.press("id:preview-3d-proj-orthographic");
+    await app.press("id:preview-3d-bg-dark");
+    await app.press("id:preview-3d-color-clay");
+    await app.press("id:preview-3d-detail-high");
+    await app.press("label:Show build-plate grid");
+    await app.press("label:Wireframe mode by default");
+    await app.press("label:Auto-rotate model");
   await app.waitUntil(() => {
     const raw = app.storage()["explorer.prefs.v1"];
     if (!raw) return false;

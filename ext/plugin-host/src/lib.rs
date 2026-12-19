@@ -16,7 +16,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 mod script_vm;
-pub use script_vm::{ScriptNotice, ScriptPluginOutcome};
+pub use script_vm::{ScriptFsMutation, ScriptNotice, ScriptPluginOutcome};
 
 const APP_ID: &str = "io.github.shixiaozhong.velofiles";
 const MAX_PLUGIN_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
@@ -257,6 +257,22 @@ fn copy_dir_recursive(src: &Path, dst: &Path, file_counter: &mut usize) -> Resul
     Ok(())
 }
 
+fn rename_dir_with_retry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    const DELAYS_MS: &[u64] = &[15, 35, 75, 150, 250];
+    let mut last_err = None;
+    for attempt in 0..=DELAYS_MS.len() {
+        match fs::rename(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && attempt < DELAYS_MS.len() => {
+                last_err = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(DELAYS_MS[attempt]));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::PermissionDenied, "rename failed")))
+}
+
 fn commit_staged_plugin(staging_content_dir: &Path, plugins_root: &Path) -> Result<InstalledPluginRecord, String> {
     let (minimal, manifest_json) = validate_plugin_dir(staging_content_dir)?;
     let final_dir = plugins_root.join(&minimal.id);
@@ -265,16 +281,16 @@ fn commit_staged_plugin(staging_content_dir: &Path, plugins_root: &Path) -> Resu
         let _ = fs::remove_dir_all(&backup_dir);
     }
     if final_dir.exists() {
-        fs::rename(&final_dir, &backup_dir).map_err(|e| {
+        rename_dir_with_retry(&final_dir, &backup_dir).map_err(|e| {
             format!(
                 "Could not replace existing plugin “{}” (is it currently running?): {e}",
                 minimal.id
             )
         })?;
     }
-    if let Err(e) = fs::rename(staging_content_dir, &final_dir) {
+    if let Err(e) = rename_dir_with_retry(staging_content_dir, &final_dir) {
         if backup_dir.exists() {
-            let _ = fs::rename(&backup_dir, &final_dir);
+            let _ = rename_dir_with_retry(&backup_dir, &final_dir);
         }
         return Err(format!("Could not finalize plugin installation: {e}"));
     }
