@@ -4,7 +4,7 @@ import { platform, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
-import { indexStatus } from "../../store";
+import { indexStatus, type PluginCategory } from "../../store";
 import { Icon, MOTION_CLASSES, Text, type IconName } from "../../ui";
 
 export type SettingsSectionId =
@@ -34,10 +34,21 @@ export function clearRequestedSettingsSection() {
   _requestedSettingsEntry.set(null);
 }
 
+export type PluginsViewTab = "marketplace" | "installed";
+export type MarketplaceCategoryFilter = "all" | PluginCategory;
+
+export interface SettingsPluginsTabState {
+  activeTab: PluginsViewTab;
+  selectedCategory: MarketplaceCategoryFilter;
+  searchQuery: string;
+  configuringPluginId: string | null;
+}
+
 export interface SettingsTabUiState {
   section: SettingsSectionId;
   query: string;
   scrollY: number;
+  plugins?: SettingsPluginsTabState;
 }
 
 const _settingsTabStates = new Map<string, SettingsTabUiState>();
@@ -53,6 +64,20 @@ export function saveSettingsTabState(tabKey: string, state: SettingsTabUiState) 
     const oldest = _settingsTabStates.keys().next().value;
     if (oldest !== undefined) _settingsTabStates.delete(oldest);
   }
+}
+
+export function patchSettingsTabState(
+  tabKey: string,
+  patch: Partial<SettingsTabUiState>,
+) {
+  const prev = _settingsTabStates.get(tabKey);
+  saveSettingsTabState(tabKey, {
+    section: prev?.section ?? "general",
+    query: prev?.query ?? "",
+    scrollY: prev?.scrollY ?? 0,
+    plugins: prev?.plugins,
+    ...patch,
+  });
 }
 
 export type ShowCardFn = (section: SettingsSectionId, keywords: string) => boolean;

@@ -1,6 +1,6 @@
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
 import type { ScrollRef } from "nsh";
-import { cleanup, effect, linkedSignal, Scroll, View } from "nsh";
+import { cleanup, effect, linkedSignal, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
@@ -12,10 +12,10 @@ import {
   DISK_TREE_KEYWORDS,
   getSettingsTabState,
   matchesFilter,
+  patchSettingsTabState,
   PLUGINS_KEYWORDS,
   PREVIEW_KEYWORDS,
   requestedSettingsEntry,
-  saveSettingsTabState,
   SECTIONS,
   SETTINGS_KEYWORDS,
   STARTUP_GROUP_KEYWORDS,
@@ -41,6 +41,7 @@ export function SettingsView() {
   const filterQuery = linkedSignal(() =>
     requestedSettingsEntry() ? "" : (initialSaved?.query ?? ""),
   );
+  const pluginsResetSeq = signal(0);
   const cpuCount = DiskTree.cpuCount();
   let scrollRef: ScrollRef | undefined;
   let scrollY = initialSaved?.scrollY ?? 0;
@@ -49,7 +50,7 @@ export function SettingsView() {
   let scrollTimer2: ReturnType<typeof setTimeout> | undefined;
 
   const persistCurrentState = () => {
-    saveSettingsTabState(`${currentWindowId()}:${activeTabId()}`, {
+    patchSettingsTabState(initialKey, {
       section: activeSection(),
       query: filterQuery(),
       scrollY,
@@ -176,6 +177,9 @@ export function SettingsView() {
                     clearRequestedSettingsSection();
                     filterQuery.set("");
                     activeSection.set(sec().id);
+                    if (sec().id === "plugins") {
+                      pluginsResetSeq.update((n) => n + 1);
+                    }
                     scrollY = 0;
                     scrollRef?.scrollTo({ y: 0, animated: false });
                     persistCurrentState();
@@ -256,7 +260,11 @@ export function SettingsView() {
           <SettingsPreviewSection showCard={showCard} />
           <SettingsShortcutsSection showCard={showCard} />
           <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
-          <SettingsPluginsSection showCard={showCard} />
+          <SettingsPluginsSection
+            showCard={showCard}
+            tabKey={initialKey}
+            resetSubpageSeq={pluginsResetSeq}
+          />
           <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />
 
           {/* Empty Search State */}

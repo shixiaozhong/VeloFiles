@@ -1,7 +1,7 @@
 // Settings -> Plugin Marketplace section: categorized on-demand Marketplace with live search,
 // plugin detail inspection dialog, Installed plugins manager with auto-generated settings,
 // and a compact local/developer import menu.
-import { cleanup, computed, effect, keymap, signal, View } from "nsh";
+import { cleanup, computed, effect, keymap, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton, Switch, Tab, Tabs } from "nsh/base";
 import { OsShell } from "os-shell";
 import { PluginHost } from "plugin-host";
@@ -53,16 +53,18 @@ import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings
 import { GitPluginSettings } from "./GitPluginSettings";
 import { Model3dPluginSettings } from "./Model3dPluginSettings";
 import {
+  getSettingsTabState,
+  patchSettingsTabState,
   PLUGINS_KEYWORDS,
+  requestedSettingsEntry,
+  type MarketplaceCategoryFilter,
+  type PluginsViewTab,
   type ShowCardFn,
 } from "./settingsShared";
 
 const SWITCH_TRACK_CLASS = "w-10 rounded-full bg-muted p-0.5 checked:bg-primary";
 const SWITCH_THUMB_CLASS =
   "size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5";
-
-type PluginsViewTab = "marketplace" | "installed";
-type MarketplaceCategoryFilter = "all" | PluginCategory;
 
 interface CategoryMeta {
   id: MarketplaceCategoryFilter;
@@ -402,13 +404,74 @@ function MarketplacePluginCard(props: {
   );
 }
 
-export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
-  const activeTab = signal<PluginsViewTab>("marketplace");
-  const selectedCategory = signal<MarketplaceCategoryFilter>("all");
-  const searchQuery = signal("");
+export function SettingsPluginsSection(props: {
+  showCard: ShowCardFn;
+  tabKey: string;
+  resetSubpageSeq: () => number;
+}) {
+  const initialPluginsState =
+    requestedSettingsEntry()?.section === "plugins"
+      ? undefined
+      : getSettingsTabState(props.tabKey)?.plugins;
+
+  let prevTabReqSeq = requestedSettingsEntry()?.seq ?? 0;
+  let lastActiveTab: PluginsViewTab = initialPluginsState?.activeTab ?? "marketplace";
+  const activeTab = linkedSignal<PluginsViewTab>(() => {
+    const req = requestedSettingsEntry();
+    const reqSeq = req?.seq ?? 0;
+    if (req && req.section === "plugins" && reqSeq !== prevTabReqSeq) {
+      prevTabReqSeq = reqSeq;
+      lastActiveTab = "marketplace";
+      return "marketplace";
+    }
+    prevTabReqSeq = reqSeq;
+    return lastActiveTab;
+  });
+
+  const selectedCategory = signal<MarketplaceCategoryFilter>(
+    initialPluginsState?.selectedCategory ?? "all",
+  );
+  const searchQuery = signal(initialPluginsState?.searchQuery ?? "");
   const importing = signal(false);
   const inspectedItem = signal<OfficialPluginCatalogItem | null>(null);
-  const configuringPluginId = signal<string | null>(null);
+
+  let prevConfigReqSeq = requestedSettingsEntry()?.seq ?? 0;
+  let prevResetSeq = props.resetSubpageSeq();
+  let lastConfiguringId: string | null = initialPluginsState?.configuringPluginId ?? null;
+  const configuringPluginId = linkedSignal<string | null>(() => {
+    const req = requestedSettingsEntry();
+    const resetSeq = props.resetSubpageSeq();
+    const reqSeq = req?.seq ?? 0;
+    if (req && req.section === "plugins" && reqSeq !== prevConfigReqSeq) {
+      prevConfigReqSeq = reqSeq;
+      lastConfiguringId = null;
+      return null;
+    }
+    prevConfigReqSeq = reqSeq;
+    if (resetSeq !== prevResetSeq) {
+      prevResetSeq = resetSeq;
+      lastConfiguringId = null;
+      return null;
+    }
+    return lastConfiguringId;
+  });
+
+  effect(() => {
+    const nextTab = activeTab();
+    const nextCategory = selectedCategory();
+    const nextSearch = searchQuery();
+    const nextConfiguringId = configuringPluginId();
+    lastActiveTab = nextTab;
+    lastConfiguringId = nextConfiguringId;
+    patchSettingsTabState(props.tabKey, {
+      plugins: {
+        activeTab: nextTab,
+        selectedCategory: nextCategory,
+        searchQuery: nextSearch,
+        configuringPluginId: nextConfiguringId,
+      },
+    });
+  });
 
   const configuringPlugin = computed<InstalledPlugin | null>(() => {
     const id = configuringPluginId();
@@ -418,6 +481,7 @@ export function SettingsPluginsSection(props: { showCard: ShowCardFn }) {
   const hasPluginSettings = (plugin: InstalledPlugin): boolean =>
     plugin.id === OFFICIAL_MODEL3D_PLUGIN_ID ||
     plugin.id === OFFICIAL_GIT_PLUGIN_ID ||
+    plugin.id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID ||
     (plugin.manifest.contributes?.settings?.length ?? 0) > 0;
 
   effect(() => {

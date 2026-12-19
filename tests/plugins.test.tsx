@@ -304,7 +304,15 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.waitFor("id:wallpaper-image-opacity-slider");
     await app.waitFor("id:wallpaper-surface-opacity-slider");
 
+    // Switching to another tab and back to Settings preserves the plugin settings sub-page
+    await app.press("role:tab[nsh-file-explorer]");
+    await app.waitFor("App.tsx");
+    await app.press("role:tab[Settings]");
+    await app.waitFor("id:plugin-settings-subpage");
+    await app.waitFor("id:ambient-wallpaper-settings");
+
     // Switch back to workspace folder and right-click sky.png -> Set as VeloFiles wallpaper
+    await app.press("role:tab[nsh-file-explorer]");
     await app.press("label:Home");
     await enterFolder(app, wallDir);
     await app.waitFor("label:sky.png");
@@ -313,9 +321,10 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.press("label:Set as VeloFiles wallpaper");
     await app.waitFor("id:ambient-wallpaper-layer");
 
-    // Disabling the plugin immediately unmounts the wallpaper layer
-    await app.press("label:Settings");
-    await app.waitFor("id:settings-view");
+    // Returning to the Settings tab still preserves the plugin settings sub-page,
+    // and clicking the left Plugins nav item exits back to the Installed/Marketplace view
+    await app.press("role:tab[Settings]");
+    await app.waitFor("id:plugin-settings-subpage");
     await app.press("id:settings-nav-plugins");
     await app.waitFor("id:settings-plugins-section");
     await app.press("id:plugins-tab-installed");
