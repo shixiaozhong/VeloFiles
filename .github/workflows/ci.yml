@@ -54,6 +54,14 @@ jobs:
         with:
           version: 0.10.1
 
+      - name: Provision a disposable signing identity for this CI checkout only
+        run: |
+          $key = Join-Path $env:RUNNER_TEMP "ci-plugins.dpapi"
+          $publicKey = & scripts/setup-plugin-signing.ps1 -KeyPath $key
+          $testPublisher = @{ name = "CI"; namespace = "official."; key = $publicKey }
+          ConvertTo-Json -InputObject @($testPublisher) | Set-Content -Encoding utf8NoBOM ext/plugin-host/trusted-publishers.json
+          Add-Content -Path $env:GITHUB_ENV -Value "VELOFILES_PLUGIN_KEY_FILE=$key"
+
       - name: Verify NSH CLI & Type-check
         run: |
           nsh --version

@@ -176,7 +176,8 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
-pwsh -File scripts/package-plugins.ps1
+# 将已签名发布包放入 .nsh/plugins/，或使用受信任的密钥打包（见 docs/PLUGINS.md）。
+# ./scripts/package-plugins.ps1 -KeyFile <外部密钥文件>
 nsh test tests/gitStatus.test.tsx
 nsh test tests/plugins.test.tsx
 nsh test tests/p1Productivity.test.tsx

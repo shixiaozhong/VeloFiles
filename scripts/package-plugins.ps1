@@ -9,10 +9,26 @@ param(
   [string]$OutDir = ".nsh\plugins",
   [string]$Arch = "",
   [string]$ReleaseTag = "",
+  [string]$KeyFile = $env:VELOFILES_PLUGIN_KEY_FILE,
   [switch]$RegistryOnly
 )
 
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot/plugin-signing.ps1"
+# Never pass the Actions secret through to cargo or plugin build scripts.
+$signingSeed = $env:VELOFILES_PLUGIN_SIGNING_SEED
+$env:VELOFILES_PLUGIN_SIGNING_SEED = $null
+$env:VELOFILES_PLUGIN_KEY_FILE = $null
+if (!$RegistryOnly -and !$signingSeed -and !$KeyFile) {
+  throw "Official plugins require VELOFILES_PLUGIN_SIGNING_SEED or -KeyFile."
+}
+$signer = Build-PluginSigner
+if (!$RegistryOnly) {
+  if ($signingSeed -and $KeyFile) { throw "Provide only one plugin signing key." }
+  if ($KeyFile) { $signingSeed = Read-PluginSigningSeed (Resolve-Path -LiteralPath $KeyFile).Path }
+  $signingSeed = $signingSeed.Trim()
+  Assert-OfficialPluginKey (Get-PluginPublicKey $signer $signingSeed)
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Resolve-PluginArch([string]$ExplicitArch) {
@@ -34,19 +50,18 @@ function Resolve-PluginArch([string]$ExplicitArch) {
 }
 
 function New-VfPluginZip([string]$StageDir, [string]$ArchivePath) {
-  if ($env:VELOFILES_PLUGIN_KEY_FILE) {
-    & cargo run --quiet --locked --manifest-path (Join-Path $PSScriptRoot "../ext/plugin-host/Cargo.toml") --example sign_plugin -- $StageDir
-    if ($LASTEXITCODE -ne 0) { throw "Plugin signing failed." }
-    $signed = Get-Content -LiteralPath (Join-Path $StageDir "plugin.sig") -Raw | ConvertFrom-Json
-    $trusted = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../ext/plugin-host/trusted-publishers.json") -Raw | ConvertFrom-Json
-    if (-not ($trusted | Where-Object { $_.namespace -ceq "official." -and $_.key -ceq $signed.key })) {
-      throw "Plugin signing key does not match an official publisher pinned by this app."
-    }
-  }
+  $signingSeed | & $signer --stdin $StageDir
+  if ($LASTEXITCODE -ne 0) { throw "Plugin signing failed." }
   if (Test-Path -LiteralPath $ArchivePath) {
     Remove-Item -LiteralPath $ArchivePath -Force
   }
   [System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ArchivePath)
+}
+
+function Get-VerifiedPackageHash([string]$Archive, [string]$Manifest) {
+  & $signer --verify $Archive $Manifest
+  if ($LASTEXITCODE -ne 0) { throw "Official plugin verification failed for $Archive" }
+  return (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
 $archInfo = Resolve-PluginArch $Arch
@@ -82,6 +97,10 @@ foreach ($dir in $pluginDirs) {
   $pluginId = [string]$manifest.id
   $runtime = [string]$manifest.runtime
   $entryFile = [string]$manifest.entry
+  if ($pluginId -cne "official.$($dir.Name)" -or $runtime -cnotin @("sidecar", "script") -or
+      !$entryFile -or [IO.Path]::GetFileName($entryFile) -cne $entryFile) {
+    throw "Invalid official plugin manifest in $($dir.Name)."
+  }
 
   if (-not $RegistryOnly) {
     if ($runtime -eq "sidecar") {
@@ -90,7 +109,7 @@ foreach ($dir in $pluginDirs) {
         throw "Sidecar plugin '$pluginId' is missing Cargo.toml in $($dir.FullName)"
       }
       Write-Host "Building $pluginId ($rustTarget)..."
-      & cargo build --release --manifest-path $cargoToml --target $rustTarget
+      & cargo build --locked --release --manifest-path $cargoToml --target $rustTarget
       if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed for $pluginId ($rustTarget)."
       }
@@ -133,7 +152,7 @@ foreach ($dir in $pluginDirs) {
       $candAsset = "$pluginId-windows-$candidateArch.vfplugin"
       $candPath = Join-Path $resolvedOutDir $candAsset
       if (Test-Path -LiteralPath $candPath -PathType Leaf) {
-        $candHash = (Get-FileHash -LiteralPath $candPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $candHash = Get-VerifiedPackageHash $candPath $pluginManifestPath
         $candSize = (Get-Item -LiteralPath $candPath).Length
         $packages["windows-$candidateArch"] = [ordered]@{
           assetName = $candAsset
@@ -141,13 +160,15 @@ foreach ($dir in $pluginDirs) {
           sha256    = $candHash
           size      = $candSize
         }
+      } elseif ($RegistryOnly -or $candidateArch -eq $shortArch) {
+        throw "Missing official plugin package $candAsset"
       }
     }
   } else {
     $candAsset = "$pluginId-any.vfplugin"
     $candPath = Join-Path $resolvedOutDir $candAsset
     if (Test-Path -LiteralPath $candPath -PathType Leaf) {
-      $candHash = (Get-FileHash -LiteralPath $candPath -Algorithm SHA256).Hash.ToLowerInvariant()
+      $candHash = Get-VerifiedPackageHash $candPath $pluginManifestPath
       $candSize = (Get-Item -LiteralPath $candPath).Length
       $packages["any"] = [ordered]@{
         assetName = $candAsset
@@ -155,7 +176,7 @@ foreach ($dir in $pluginDirs) {
         sha256    = $candHash
         size      = $candSize
       }
-    }
+    } else { throw "Missing official plugin package $candAsset" }
   }
 
   $extensions = [System.Collections.Generic.List[string]]::new()
@@ -211,6 +232,13 @@ foreach ($dir in $pluginDirs) {
   }
 }
 
+if (!$registryEntries.Count) { throw "No official plugins found." }
+$listedAssets = foreach ($item in $registryEntries) {
+  foreach ($package in $item.packages.Values) { $package.assetName }
+}
+foreach ($archive in Get-ChildItem -LiteralPath $resolvedOutDir -File -Filter "*.vfplugin") {
+  if ($archive.Name -cnotin $listedAssets) { throw "Unexpected plugin package $($archive.Name)" }
+}
 $registryPath = Join-Path $resolvedOutDir "plugins-registry.json"
 $registry = [ordered]@{
   schemaVersion = 1

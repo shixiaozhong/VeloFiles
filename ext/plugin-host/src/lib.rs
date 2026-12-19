@@ -340,6 +340,27 @@ fn install_archive_impl(
     expected_sha256: Option<&str>,
     approval: Option<&str>,
 ) -> Result<InstalledPluginRecord, String> {
+    install_archive_in(&resolve_plugins_root(), archive_path, expected_sha256, approval)
+}
+
+/// Release tooling uses the same extraction and validation as an install preview.
+pub fn verify_official_archive(archive: &Path, expected_manifest: &str) -> Result<(), String> {
+    let scratch = make_staging_dir(&std::env::temp_dir())?;
+    let preview = install_archive_in(&scratch, archive, None, None);
+    let _ = fs::remove_dir(&scratch);
+    let record = preview?;
+    if !record.verified_official || record.manifest_json != expected_manifest {
+        return Err("Expected an officially signed package matching the source plugin.json".into());
+    }
+    Ok(())
+}
+
+fn install_archive_in(
+    plugins_root: &Path,
+    archive_path: &Path,
+    expected_sha256: Option<&str>,
+    approval: Option<&str>,
+) -> Result<InstalledPluginRecord, String> {
     if !archive_path.is_file() {
         return Err(format!(
             "Plugin package “{}” does not exist.",
@@ -366,8 +387,7 @@ fn install_archive_impl(
         ));
     }
 
-    let plugins_root = resolve_plugins_root();
-    let staging = make_staging_dir(&plugins_root)?;
+    let staging = make_staging_dir(plugins_root)?;
     let extract_res = (|| -> Result<InstalledPluginRecord, String> {
         let mut total_bytes = 0u64;
         for i in 0..zip.len() {
@@ -416,7 +436,7 @@ fn install_archive_impl(
             }
         };
 
-        commit_staged_plugin(&content_root, &plugins_root, approval)
+        commit_staged_plugin(&content_root, plugins_root, approval)
     })();
 
     if staging.exists() {

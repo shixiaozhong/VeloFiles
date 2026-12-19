@@ -113,26 +113,12 @@ jobs:
 
       - name: Package and sign plugin payloads
         env:
-          SIGNING_SEED: ${{ secrets.VELOFILES_PLUGIN_SIGNING_SEED }}
+          VELOFILES_PLUGIN_SIGNING_SEED: ${{ secrets.VELOFILES_PLUGIN_SIGNING_SEED }}
         run: |
-          $publishers = Get-Content ext/plugin-host/trusted-publishers.json -Raw | ConvertFrom-Json
-          if (($publishers | Where-Object namespace -eq 'official.') -and !$env:SIGNING_SEED) {
-            throw "The official namespace requires VELOFILES_PLUGIN_SIGNING_SEED."
-          }
-          $keyPath = Join-Path $env:RUNNER_TEMP "vf-plugins-$([guid]::NewGuid()).key"
-          try {
-            if ($env:SIGNING_SEED) {
-              [System.IO.File]::WriteAllText($keyPath, $env:SIGNING_SEED.Trim())
-              $env:VELOFILES_PLUGIN_KEY_FILE = $keyPath
-              $env:SIGNING_SEED = $null
-            }
-            & scripts/package-plugins.ps1 `
-              -OutDir ".nsh\out\release" `
-              -Arch "${{ matrix.arch }}" `
-              -ReleaseTag "${{ steps.version.outputs.tag }}"
-          } finally {
-            if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath -Force }
-          }
+          & scripts/package-plugins.ps1 `
+            -OutDir ".nsh\out\release" `
+            -Arch "${{ matrix.arch }}" `
+            -ReleaseTag "${{ steps.version.outputs.tag }}"
 
       - name: Upload Windows (${{ matrix.arch }}) release artifacts
         uses: actions/upload-artifact@v4
@@ -186,7 +172,10 @@ jobs:
           path: .nsh/out/release
           merge-multiple: true
 
-      - name: Generate unified multi-arch official plugins registry
+      - name: Setup Rust for independent package verification
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify both architectures and generate the official plugins registry
         run: |
           & scripts/package-plugins.ps1 `
             -OutDir ".nsh\out\release" `

@@ -414,18 +414,12 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
   for (const name of assets) {
     const found = PluginHost.findLocalPluginAsset(name);
     expect(found).not.toBeNull();
-    if (name.startsWith("official.file-hasher-")) {
-      const preview = await PluginHost.installPluginArchive(found!, null, null);
-      if (!preview.publisher) {
-        let rejected = false;
-        try {
-          await installPluginFromArchive(found!, null, undefined, preview.id, true);
-        } catch { rejected = true; }
-        expect(rejected).toBe(true);
-        expect((await PluginHost.scanPlugins()).some((p) => p.id === preview.id)).toBe(false);
-      }
-    }
-    const installed = await installPluginFromArchive(found!, null);
+    const preview = await PluginHost.installPluginArchive(found!, null, null);
+    expect(preview.verifiedOfficial).toBe(true);
+    expect(!!preview.publisher).toBe(true);
+    const installed = await installPluginFromArchive(found!, null, undefined, preview.id, true);
+    expect(installed.manifest.official).toBe(true);
+    expect(installed.manifest.verifiedPublisher).toBe(preview.publisher);
     if (name.startsWith("official.file-hasher-")) {
       expect(installed.manifest.sandbox).toBe("selected-files-v1");
     }

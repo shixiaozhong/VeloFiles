@@ -38,9 +38,19 @@ Windows 发行包在主程序旁附带 `VeloFilesPluginHost.exe`。开发时使�
 
 - `plugin.sig` 为可选的 Ed25519 签名信封。签名覆盖按文件名排序的相对路径和 SHA256 清单，包括 `plugin.json`、入口和资源，排除签名本身和本地授权记录。下载包 SHA256 继续独立校验。
 - 宿主内置 `ext/plugin-host/trusted-publishers.json`。每个条目使用 `name`、以点结尾的 `namespace` 和 Base64 编码的 32 字节 Ed25519 公钥 `key`。只有绑定 `official.` 的密钥可以签名官方插件。不要把私钥写入仓库。清单中的 `official` 或作者名称不能自行授予认证标识。
-- 在线安装仅接受受信任的签名。未签名插件仅支持手动本地导入或本地开发包，并会提示未验证。信任表初始为空。首发前在外部安全环境生成专用密钥，先将验证过的公钥和命名空间加入信任表，重新构建应用，再对插件签名。注册命名空间后其中的插件必须带有效签名，旧版未签名插件需重新安装。轮换密钥时先发布同时信任两把公钥的应用版本，更新插件后移除旧钥并重新发布应用。撤销依赖应用更新。
-- 设置环境变量 `VELOFILES_PLUGIN_KEY_FILE` 指向仓库外的私钥文件（Base64 编码的 32 字节种子）。发布工作流可以通过仓库密钥 `VELOFILES_PLUGIN_SIGNING_SEED` 提供相同的内容。运行 `scripts/package-plugins.ps1` 后逐个暂存目录都会生成签名。单独签名可运行 `cargo run --locked --manifest-path ext/plugin-host/Cargo.toml --example sign_plugin -- <staging-dir>`。只对已审查的代码使用发布密钥。
+- 在线安装仅接受受信任的签名。`official.` 已绑定 VeloFiles 公钥，安装、扫描及执行都要求签名有效。旧版未签名的官方插件会保留在磁盘上，升级后需从市场重新安装已签名版本才能使用。开发自己的未签名插件时请使用未注册的 ID 前缀并通过本地导入安装。
 - 未知密钥、签名错误、签名与命名空间不匹配均拒绝安装。已签名版本拒绝未签名覆盖。签名只证明来源和内容完整性，不能取代系统级隔离。
+
+### 官方插件签名与发版
+
+Release 在 x64 和 ARM64 构建中从 GitHub Actions 仓库 Secret `VELOFILES_PLUGIN_SIGNING_SEED` 读取独立的插件密钥。打包脚本在运行 Cargo 前清除该环境变量，通过标准输入把种子交给签名工具。每个压缩包都经过安装预检和源码清单比对。合并产物时，`-RegistryOnly` 使用内置公钥重新验证两个架构的所有预期包，拒绝缺包、多余包和未通过验证的包。普通 CI 仅在临时检出目录使用一次性密钥和测试公钥。
+
+维护者在可信的 Windows 环境下使用 PowerShell 7。只对已审查的代码使用正式密钥。
+
+1. 首次部署时运行 `./scripts/setup-plugin-signing.ps1`。脚本输出公钥，将种子用当前 Windows 账户的 DPAPI 加密保存至 `%LOCALAPPDATA%\VeloFiles\Signing\official-ed25519.dpapi`。再次运行会复用现有文件。可用 `-KeyPath` 指定仓库外的新路径。
+2. 核对公钥并将其加入 `ext/plugin-host/trusted-publishers.json` 的 `official.` 命名空间。运行 `./scripts/setup-plugin-signing.ps1 -UploadToGitHub` 配置 `shixiaozhong/VeloFiles` 的仓库 Secret。脚本拒绝未固定的公钥或覆盖已有 Secret。GitHub 无法读回种子，DPAPI 文件依赖本机账户，请独立保管安全备份。
+3. 本机打包时传入 `-KeyFile` 或设置 `VELOFILES_PLUGIN_KEY_FILE`，支持上述 DPAPI 文件或仓库外的 Base64 编码 32 字节种子文件。无密钥的开发者可以使用匹配版本的已签名发布包，将其放入 `.nsh/plugins/` 后运行插件测试。
+4. 轮换时先让应用同时信任新旧公钥，再切换发布密钥、更新插件，最后通过应用更新撤销旧公钥。
 
 ## Windows 只读动作沙箱
 
@@ -178,7 +188,7 @@ exports.actions = {
 
 ```powershell
 cargo build --release --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
-pwsh -File scripts/package-plugins.ps1
+./scripts/package-plugins.ps1 -KeyFile "$env:LOCALAPPDATA\VeloFiles\Signing\official-ed25519.dpapi"
 cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_bench
 ```
 

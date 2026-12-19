@@ -176,7 +176,8 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
-pwsh -File scripts/package-plugins.ps1
+# Place signed release packages in .nsh/plugins/ or build with a pinned key (docs/PLUGINS.md).
+# ./scripts/package-plugins.ps1 -KeyFile <external-key-file>
 nsh test tests/gitStatus.test.tsx
 nsh test tests/plugins.test.tsx
 nsh test tests/p1Productivity.test.tsx

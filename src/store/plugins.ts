@@ -763,8 +763,7 @@ export function finishPluginReview(approved: boolean) {
   review?.resolve(approved);
 }
 
-async function reviewInstall(rec: Awaited<ReturnType<typeof PluginHost.installPluginFolder>>, windowId: string, expectedId?: string) {
-  if (expectedId && rec.id !== expectedId) throw new Error(t("settings.plugins.reviewMismatch"));
+async function reviewInstall(rec: Awaited<ReturnType<typeof PluginHost.installPluginFolder>>, windowId: string) {
   const manifest = parseManifestJson(rec.manifestJson);
   if (!manifest || pluginReview() || !openWindows().some((w) => w.id === windowId)) throw new Error(t("settings.plugins.reviewUnavailable"));
   manifest.official = rec.verifiedOfficial;
@@ -785,10 +784,11 @@ export async function installPluginFromArchive(
   remote = false,
 ): Promise<InstalledPlugin> {
   const preview = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, null);
-  if (remote && !preview.publisher) {
+  if (expectedId && preview.id !== expectedId) throw new Error(t("settings.plugins.reviewMismatch"));
+  if ((remote && !preview.publisher) || (expectedId?.startsWith("official.") && !preview.verifiedOfficial)) {
     throw new Error(t("settings.plugins.unsignedRemote"));
   }
-  if (reviewWindow) await reviewInstall(preview, reviewWindow, expectedId);
+  if (reviewWindow) await reviewInstall(preview, reviewWindow);
   const rec = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, preview.approval);
   setPluginEnabled(rec.id, true);
   await refreshInstalledPlugins();

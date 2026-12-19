@@ -153,6 +153,39 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     #[test]
+    fn official_identity_requires_a_pinned_signature() {
+        let dir = crate::make_staging_dir(&std::env::temp_dir()).unwrap();
+        let raw = r#"{"id":"official.test","name":"Test","version":"1","runtime":"script","entry":"main.js","official":true}"#;
+        fs::write(dir.join("plugin.json"), raw).unwrap();
+        fs::write(dir.join("main.js"), "ok").unwrap();
+        let (manifest, _) = crate::validate_plugin_dir(&dir).unwrap();
+        assert!(inspect(&dir, &manifest, false).is_err());
+        assert!(inspect(&dir, &manifest, true).is_err());
+
+        let key = SigningKey::from_bytes(&[23; 32]);
+        let publisher = Publisher {
+            key: STANDARD.encode(key.verifying_key().to_bytes()),
+            name: "Test publisher".into(),
+            namespace: "official.".into(),
+        };
+        let sig = key.sign(&payload(&dir).unwrap());
+        let envelope = serde_json::json!({
+            "key": publisher.key,
+            "signature": STANDARD.encode(sig.to_bytes()),
+        });
+        fs::write(dir.join(SIGNATURE), envelope.to_string()).unwrap();
+        assert!(inspect(&dir, &manifest, false).is_err());
+        let pins = [publisher];
+        let identity = authenticate(&dir, &manifest.id, &pins).unwrap();
+        assert!(identity.official);
+        assert_eq!(identity.publisher, "Test publisher");
+        assert!(authenticate(&dir, "local.test", &pins).is_err());
+        fs::write(dir.join("plugin.json"), "{}").unwrap();
+        assert!(authenticate(&dir, &manifest.id, &pins).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn signature_binds_namespace_manifest_entry_and_extra_files() {
         let dir = std::env::temp_dir().join(format!("vf-trust-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
