@@ -25,7 +25,7 @@ export interface DetectedTerminalApp {
   path: string;
   iconUri?: string | null;
 }
-export type WindowBackdropPreference = "none" | "window" | "sidebar";
+export type WindowBackdropPreference = "none" | "window" | "sidebar" | "popover";
 export type DiskTreeMetric = "size" | "files";
 export type DiskTreeSort = "metric" | "oldest" | "newest";
 export type DiskTreeWorkerPreset = "miser" | "balanced" | "aggressive" | "max";

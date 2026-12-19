@@ -187,7 +187,7 @@ export function DetailsPane() {
     rawEntries().reduce((acc, e) => acc + (e.isDir ? 0 : e.size), 0);
 
   return (
-    <Scroll smoothWheel={smoothScrolling()} class="flex-1 bg-card" contentClass="p-4 gap-4">
+    <Scroll smoothWheel={smoothScrolling()} class="flex-1 bg-transparent" contentClass="p-4 gap-4">
       <If
         when={primarySelectedEntry()}
         else={

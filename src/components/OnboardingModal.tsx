@@ -174,6 +174,7 @@ const BACKDROP_OPTIONS: {
 }[] = [
   { id: "window", label: () => t("settings.backdrop.mica"), testID: "onboarding-backdrop-window" },
   { id: "sidebar", label: () => t("settings.backdrop.micaAlt"), testID: "onboarding-backdrop-sidebar" },
+  { id: "popover", label: () => t("settings.backdrop.acrylic"), testID: "onboarding-backdrop-popover" },
   { id: "none", label: () => t("settings.backdrop.solid"), testID: "onboarding-backdrop-none" },
 ];
 

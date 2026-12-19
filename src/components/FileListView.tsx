@@ -946,7 +946,7 @@ export function FileListView(props: {
           onFileDragEnter={() => externalDrop.enter()}
           onFileDragLeave={externalDrop.leave}
           onFileDrop={(e) => externalDrop.drop(e.uris)}
-          class={`relative flex-1 min-w-0 bg-card focus-visible:outline-none ${
+          class={`relative flex-1 min-w-0 bg-transparent focus-visible:outline-none ${
             isDropTargetHovered(paneDropId()) ? "ring-2 ring-inset ring-primary/60" : ""
           }`}
         >

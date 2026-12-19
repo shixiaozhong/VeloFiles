@@ -33,6 +33,7 @@ import {
   parseArchiveViewPath,
   pathSegments,
   primarySelectedEntry,
+  surfaceBackdropTranslucent,
   quickSearchEnabled,
   recentPaths,
   refresh,
@@ -428,7 +429,13 @@ export function AddressBar(props: {
   };
 
   return (
-    <View class="h-11 flex-row items-center gap-2 border-b border-border bg-card px-2.5">
+    <View
+      class={
+        surfaceBackdropTranslucent()
+          ? "h-11 flex-row items-center gap-2 bg-transparent px-2.5"
+          : "h-11 flex-row items-center gap-2 border-b border-border bg-card px-2.5"
+      }
+    >
       <Toolbar accessibilityLabel={t("addressBar.navigation")} class="flex-row items-center gap-0.5">
         <IconButton
           icon="arrow-left"
@@ -462,7 +469,11 @@ export function AddressBar(props: {
       {/* Full-width Pill Omnibar: Home + Breadcrumb Path | Inline Filter/Search */}
       <View
         ref={(r) => (omnibarRef = r)}
-        class="flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input bg-background px-2.5 gap-1.5"
+        class={
+          surfaceBackdropTranslucent()
+            ? "flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input/70 bg-card/55 px-2.5 gap-1.5"
+            : "flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input bg-background px-2.5 gap-1.5"
+        }
       >
         <IconButton
           icon="home"

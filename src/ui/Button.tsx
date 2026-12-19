@@ -10,9 +10,9 @@ export type ButtonSize = "xs" | "sm" | "md";
 
 const VARIANT_BOX: Record<ButtonVariant, string> = {
   primary: "bg-primary hover:bg-primary/90 active:bg-primary/80",
-  secondary: "bg-secondary hover:bg-muted active:bg-accent",
-  outline: "border border-border bg-card hover:bg-muted active:bg-accent",
-  ghost: "bg-transparent hover:bg-muted active:bg-accent selected:bg-accent",
+  secondary: "bg-secondary/80 hover:bg-muted/85 active:bg-accent/85",
+  outline: "border border-border/80 bg-card/65 hover:bg-muted/80 active:bg-accent/85",
+  ghost: "bg-transparent hover:bg-muted/75 active:bg-accent/80 selected:bg-accent/75",
   danger: "bg-destructive hover:bg-destructive/90 active:bg-destructive/80",
 };
 

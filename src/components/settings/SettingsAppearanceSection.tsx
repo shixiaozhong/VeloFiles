@@ -114,6 +114,7 @@ const APPEARANCE_OPTIONS: {
 const BACKDROP_OPTIONS: { id: WindowBackdropPreference; label: () => string; a11y: () => string }[] = [
   { id: "window", label: () => t("settings.backdrop.mica"), a11y: () => t("settings.backdrop.micaA11y") },
   { id: "sidebar", label: () => t("settings.backdrop.micaAlt"), a11y: () => t("settings.backdrop.micaAltA11y") },
+  { id: "popover", label: () => t("settings.backdrop.acrylic"), a11y: () => t("settings.backdrop.acrylicA11y") },
   { id: "none", label: () => t("settings.backdrop.solid"), a11y: () => t("settings.backdrop.solidA11y") },
 ];
 
@@ -196,6 +197,11 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
       ? `${pref}px · ${t("settings.typography.sizeDefaultBadge")}`
       : `${pref}px`;
   };
+  const liveTypographyPreviewHeading = () => {
+    const themeOpt = APPEARANCE_OPTIONS.find((opt) => opt.id === themePref());
+    const themeLabel = themeOpt ? themeOpt.label() : t("settings.theme.system");
+    return `${themeLabel} · ${localizedAccentLabel(accentColor())} · VeloFiles 0123456789`;
+  };
   const pickIcons = (style: IconStyle) => setIconStyle(style);
 
   return (
@@ -260,8 +266,8 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               }}
               class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                 accentColor() === "system"
-                  ? "border-primary bg-accent"
-                  : "border-border bg-card hover:bg-muted"
+                  ? "border-primary bg-accent/85"
+                  : "border-border/80 bg-card/75 hover:bg-muted/80"
               } ${MOTION_CLASSES.hoverWash}`}
             >
               <View
@@ -301,8 +307,8 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                       }}
                       class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                         selected()
-                          ? "border-primary bg-accent"
-                          : "border-border bg-card hover:bg-muted"
+                          ? "border-primary bg-accent/85"
+                          : "border-border/80 bg-card/75 hover:bg-muted/80"
                       } ${MOTION_CLASSES.hoverWash}`}
                     >
                       <View
@@ -343,8 +349,8 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               }}
               class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
                 accentColor() === "custom"
-                  ? "border-primary bg-accent"
-                  : "border-border bg-card hover:bg-muted"
+                  ? "border-primary bg-accent/85"
+                  : "border-border/80 bg-card/75 hover:bg-muted/80"
               } ${MOTION_CLASSES.hoverWash}`}
             >
               <View
@@ -547,7 +553,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               <BaseButton
                 testID="color-style-dropdown"
                 accessibilityLabel={t("settings.colorStyle.triggerA11y")}
-                class={`h-9 min-w-[116px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                class={`h-9 min-w-[116px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border/80 bg-card/75 px-3 hover:bg-muted/80 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
               >
                 <View class="flex-row items-center gap-2">
                   <View class="flex-row items-center gap-0.5">
@@ -812,7 +818,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               class="gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2"
             >
               <Text class="text-sm font-semibold text-foreground">
-                {t("settings.typography.previewHeading")}
+                {liveTypographyPreviewHeading()}
               </Text>
               <Text class="text-xs text-muted-foreground">
                 {t("settings.typography.previewSample")}

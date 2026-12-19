@@ -1061,11 +1061,13 @@
     },
     "backdrop": {
       "title": "窗口材质",
-      "desc": "在 Windows 11 上将桌面壁纸柔和融入标题栏与侧边栏。",
+      "desc": "在 Windows 11 上将壁纸云母或亚克力毛玻璃效果融入标题栏、侧边栏与窗口框架。",
       "mica": "Mica 云母",
       "micaA11y": "Mica 窗口材质",
       "micaAlt": "Mica Alt",
       "micaAltA11y": "Mica Alt 窗口材质",
+      "acrylic": "亚克力",
+      "acrylicA11y": "亚克力窗口材质",
       "solid": "纯色",
       "solidA11y": "纯色窗口材质"
     },

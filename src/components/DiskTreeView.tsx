@@ -792,7 +792,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   };
 
   return (
-    <View testID="disk-tree-view" class="flex-1 min-h-0 bg-card">
+    <View testID="disk-tree-view" class="flex-1 min-h-0 bg-transparent">
       <If when={canUseDiskTreeKeys()}>
         <DiskTreeKeymap
           onGoParent={goParentNode}
@@ -964,7 +964,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         >
           {/* Left Panel: Ranked Folders / Files & Largest Files */}
           <ResizablePanel fixed size={360} minSize={260} maxSize={520}>
-            <View class="flex-1 min-h-0 border-r border-border bg-card">
+            <View class="flex-1 min-h-0 border-r border-border/70 bg-transparent">
               <View class="h-9 shrink-0 flex-row items-center gap-1 border-b border-border px-2.5">
                 <View class="flex-1 flex-row items-center gap-0.5 rounded-(--radius) bg-muted/60 p-0.5">
                   <BaseButton

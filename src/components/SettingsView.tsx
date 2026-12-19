@@ -4,7 +4,7 @@ import { cleanup, effect, linkedSignal, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
-import { activeTabId, currentWindowId, smoothScrolling } from "../store";
+import { activeTabId, currentWindowId, smoothScrolling, surfaceBackdropTranslucent } from "../store";
 import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
@@ -107,11 +107,22 @@ export function SettingsView() {
     showCard("about", ABOUT_KEYWORDS);
 
   return (
-    <View testID="settings-view" class="flex-1 min-h-0 flex-row bg-card">
+    <View
+      testID="settings-view"
+      class={
+        surfaceBackdropTranslucent()
+          ? "flex-1 min-h-0 flex-row bg-transparent"
+          : "flex-1 min-h-0 flex-row bg-card"
+      }
+    >
       {/* Left Settings Rail: Title + Live Search + Category Navigation */}
       <View
         testID="settings-nav-rail"
-        class="w-56 shrink-0 border-r border-border bg-background/50"
+        class={
+          surfaceBackdropTranslucent()
+            ? "w-56 shrink-0 border-r border-border/60 bg-transparent"
+            : "w-56 shrink-0 border-r border-border bg-background/50"
+        }
       >
         <View class="shrink-0 gap-3 px-3 pt-5 pb-3">
           <View class="flex-row items-center gap-2 px-1">
@@ -119,7 +130,13 @@ export function SettingsView() {
             <Text class="text-sm font-semibold text-foreground">{t("common.settings")}</Text>
           </View>
 
-          <View class="h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring">
+          <View
+            class={
+              surfaceBackdropTranslucent()
+                ? "h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input/75 bg-card/55 px-2.5 focus-within:border-ring"
+                : "h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring"
+            }
+          >
             <Icon name="search" size={13} tone="muted" />
             <Input
               value={filterQuery()}

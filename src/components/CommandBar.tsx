@@ -33,6 +33,7 @@ import {
   navigate,
   openDiskTree,
   openExtractCurrentArchiveDialog,
+  surfaceBackdropTranslucent,
   openExtractDialog,
   openNewFileDialog,
   openNewFolderDialog,
@@ -94,7 +95,11 @@ export function CommandBar() {
   return (
     <Toolbar
       accessibilityLabel={t("commandBar.fileActions")}
-      class="h-9 flex-row items-center justify-between gap-2 border-b border-border bg-card px-2.5"
+      class={
+        surfaceBackdropTranslucent()
+          ? "h-9 flex-row items-center justify-between gap-2 border-b border-border/60 bg-transparent px-2.5"
+          : "h-9 flex-row items-center justify-between gap-2 border-b border-border bg-card px-2.5"
+      }
     >
       <View class="flex-row items-center gap-1">
         <If

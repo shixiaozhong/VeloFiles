@@ -95,6 +95,11 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
 
   await app.press("label:Purple accent");
   await app.press("label:Solid window material");
+  await app.press("label:Acrylic window material");
+  await app.waitUntil(() => {
+    const raw = app.storage()["explorer.prefs.v1"];
+    return typeof raw === "string" && JSON.parse(raw).windowBackdrop === "popover";
+  });
   await app.press("label:Mica Alt window material");
   await app.press("label:Mica window material");
   await app.press("label:Light theme");

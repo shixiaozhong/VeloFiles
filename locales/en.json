@@ -1061,11 +1061,13 @@
     },
     "backdrop": {
       "title": "Window material",
-      "desc": "Blend desktop wallpaper softly through the title bar and sidebar on Windows 11.",
+      "desc": "Apply Windows 11 Mica wallpaper tint or frosted Acrylic blur to the title bar and sidebar.",
       "mica": "Mica",
       "micaA11y": "Mica window material",
       "micaAlt": "Mica Alt",
       "micaAltA11y": "Mica Alt window material",
+      "acrylic": "Acrylic",
+      "acrylicA11y": "Acrylic window material",
       "solid": "Solid",
       "solidA11y": "Solid window material"
     },

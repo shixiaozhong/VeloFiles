@@ -426,8 +426,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                             dropHovered()
                               ? "border-primary bg-primary/15"
                               : isActive()
-                                ? "border-border bg-card shadow-xs"
-                                : "border-transparent bg-transparent hover:bg-muted/70"
+                                ? surfaceBackdropTranslucent()
+                                  ? "border-border/70 bg-card/60 shadow-xs"
+                                  : "border-border bg-card shadow-xs"
+                                : "border-transparent bg-transparent hover:bg-muted/60"
                           } ${MOTION_CLASSES.hoverWash}`}
                         >
                           <View

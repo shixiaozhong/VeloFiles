@@ -82,7 +82,7 @@ export const SETTINGS_KEYWORDS = {
     "accent color swatch custom picker hex system windows follow blue purple green orange rose slate 强调色 颜色 自定义 取色 调色盘 跟随系统 系统",
   colorStyle:
     "color style scheme palette vibrant ambient soft monochrome material tonal 配色 配色风格 风格 鲜明 氛围 柔和 单色",
-  backdrop: "window material backdrop mica translucent solid 窗口 材质 云母 纯色",
+  backdrop: "window material backdrop mica acrylic blur translucent solid 窗口 材质 云母 亚克力 毛玻璃 透明 纯色",
   typography: "font family size typography noto sans sc system fonts 字体 字号 思源黑体 大小 微软雅黑",
   icons: "file icons lucide windows system native 图标 系统",
   smoothScrolling: "smooth scrolling wheel animation glide motion 平滑 滚动 滚轮 动画 丝滑",
@@ -246,8 +246,8 @@ export function OptionChip(props: {
       onPress={props.onPress}
       class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
         props.selected
-          ? "border-primary bg-accent"
-          : "border-border bg-card hover:bg-muted"
+          ? "border-primary bg-accent/85"
+          : "border-border/80 bg-card/75 hover:bg-muted/80"
       } ${MOTION_CLASSES.hoverWash}`}
     >
       <If when={props.icon}>

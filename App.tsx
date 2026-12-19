@@ -104,6 +104,7 @@ import {
   sidebarOpen,
   sidebarWidth,
   surfaceBackdropTranslucent,
+  windowBackdrop,
   TabsStoreProvider,
   unregisterTabsStore,
   unregisterWindowActionUi,
@@ -140,6 +141,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   });
 
   const hasBackdrop = () => surfaceBackdropTranslucent();
+  const isAcrylic = () => hasBackdrop() && windowBackdrop() === "popover";
   cleanup(() => registerWorkspaceDropRef(null));
 
   // Use onMouseUp rather than onAuxClick for window-level Back/Forward side buttons:
@@ -174,7 +176,13 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       }}
       onContextMenu={() => dismissOpenContextMenus()}
       onMouseUp={handleWindowMouseUp}
-      class={hasBackdrop() ? "relative flex-1 bg-background/65" : "relative flex-1 bg-background"}
+      class={
+        !hasBackdrop()
+          ? "relative flex-1 bg-background"
+          : isAcrylic()
+            ? "relative flex-1 bg-background/60"
+            : "relative flex-1 bg-transparent"
+      }
     >
       <If when={canNavigateFileList()}>
         <FileListKeymap />
@@ -213,7 +221,15 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         </ResizablePanel>
 
         <ResizablePanel minSize={420}>
-          <View class={hasBackdrop() ? "flex-1 min-w-0 bg-card/90" : "flex-1 min-w-0 bg-card"}>
+          <View
+            class={
+              !hasBackdrop()
+                ? "flex-1 min-w-0 bg-card"
+                : isAcrylic()
+                  ? "flex-1 min-w-0 rounded-tl-lg border-t border-l border-border/60 bg-card/65"
+                  : "flex-1 min-w-0 rounded-tl-lg border-t border-l border-border/60 bg-card/55"
+            }
+          >
             <AppErrorBoundary scope="workspace" onGoHome={() => navigate(HOME_VIEW_PATH)}>
               <If
                 when={isSettingsView(currentPath())}

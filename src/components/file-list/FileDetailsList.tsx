@@ -128,7 +128,7 @@ export function FileDetailsList(props: {
         }
       }}
     >
-      <View class="flex-row items-center border-b border-border bg-card px-2">
+      <View class="flex-row items-center border-b border-border/70 bg-transparent px-2">
         <View
           style={{ width: props.cols.rowWidth }}
           class="shrink-0 flex-row items-center px-2"

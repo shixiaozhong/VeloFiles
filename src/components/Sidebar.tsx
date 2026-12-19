@@ -66,7 +66,7 @@ export function Sidebar() {
       onFileDragEnter={() => extDragOverSidebar.set(true)}
       onFileDragLeave={() => extDragOverSidebar.set(false)}
       onFileDrop={() => extDragOverSidebar.set(false)}
-      class={surfaceBackdropTranslucent() ? "flex-1 bg-sidebar/45" : "flex-1 bg-sidebar"}
+      class={surfaceBackdropTranslucent() ? "flex-1 bg-transparent" : "flex-1 bg-sidebar"}
     >
       <If when={sidebarShortcutKeysActive()}>
         <SidebarShortcutsKeymap

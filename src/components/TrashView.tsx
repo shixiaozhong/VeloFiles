@@ -288,9 +288,9 @@ export function TrashView() {
   };
 
   return (
-    <View testID="trash-view" class="flex-1 min-h-0 bg-card">
+    <View testID="trash-view" class="flex-1 min-h-0 bg-transparent">
       {/* Top Toolbar Header */}
-      <View class="flex-row items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">
+      <View class="flex-row items-center justify-between gap-3 border-b border-border/70 bg-transparent px-4 py-2.5">
         <View class="flex-row items-center gap-2.5 min-w-0">
           <Icon name="trash-2" size={18} tone="primary" />
           <Text class="text-sm font-semibold text-foreground">{t("common.recycleBin")}</Text>
@@ -440,7 +440,7 @@ export function TrashView() {
 
       {/* Column Headers */}
       <If when={visibleItems().length > 0}>
-        <View class="flex-row items-center border-b border-border bg-card px-4 py-1.5">
+        <View class="flex-row items-center border-b border-border/70 bg-transparent px-4 py-1.5">
           <Text class="flex-1 min-w-44 text-xs font-medium text-muted-foreground">
             {t("common.name")}
           </Text>

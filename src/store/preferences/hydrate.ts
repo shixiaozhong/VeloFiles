@@ -126,7 +126,8 @@ export const prefsHydrated: Promise<void> = Promise.all([
       if (
         saved.windowBackdrop === "none" ||
         saved.windowBackdrop === "window" ||
-        saved.windowBackdrop === "sidebar"
+        saved.windowBackdrop === "sidebar" ||
+        saved.windowBackdrop === "popover"
       ) {
         applyWindowBackdropTransition(saved.windowBackdrop);
       }

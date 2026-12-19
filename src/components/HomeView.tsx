@@ -65,7 +65,7 @@ export function HomeView(props: { pane: PaneId }) {
   return (
     <Scroll
       smoothWheel={smoothScrolling()}
-      class="flex-1 bg-card"
+      class="flex-1 bg-transparent"
       contentClass="p-6 gap-6"
     >
       <Text role="header" class="text-lg font-semibold text-foreground">

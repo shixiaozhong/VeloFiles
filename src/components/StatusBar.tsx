@@ -25,6 +25,7 @@ import {
   shelfOpen,
   shortcutLabel,
   supportsColumnsViewForPath,
+  surfaceBackdropTranslucent,
   toggleDetailsPane,
   toggleDualPane,
   toggleShelf,
@@ -56,7 +57,13 @@ export function StatusBar() {
   };
 
   return (
-    <View class="h-8 flex-row items-center justify-between border-t border-border bg-background px-3">
+    <View
+      class={
+        surfaceBackdropTranslucent()
+          ? "h-8 flex-row items-center justify-between border-t border-border/60 bg-transparent px-3"
+          : "h-8 flex-row items-center justify-between border-t border-border bg-background px-3"
+      }
+    >
       {/* Left: counts & selection size */}
       <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
         <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
