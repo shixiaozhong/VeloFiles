@@ -630,11 +630,11 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     await app.waitFor("Sort by");
     await app.waitFor("Group by");
     await app.waitFor("New");
+    await app.waitFor("label:Open in Terminal");
     await app.waitFor("label:Properties");
     await app.waitFor("More options");
     expectNoBuiltIn("Open in VS Code", blankShellLabels);
     expectNoBuiltIn("Calculate all folder sizes", blankShellLabels);
-    expectNoBuiltIn("Open in Terminal", blankShellLabels);
     expectNoBuiltIn("Reveal in File Explorer", blankShellLabels);
     const blankPropsBox = app.layout("label:Properties")!;
     const blankMoreBox = app.layout("More options")!;
@@ -642,11 +642,37 @@ test("context menu shows quick-action bar, type-specific actions, and More optio
     await app.keyboard.press("Escape");
 
     // 5. Native shell menu query & release round-trip through OsShell STA thread
+    //    (legacy merged query + split fast packaged query + lazy submenu + classic query)
     const shellMenu = await OsShell.queryShellMenu([imgPath], false, false);
     expect(shellMenu.sessionId).toBeGreaterThan(0);
     const items = JSON.parse(shellMenu.itemsJson) as unknown[];
     expect(Array.isArray(items)).toBe(true);
     OsShell.releaseShellMenu(shellMenu.sessionId);
+
+    const pkgMenu = await OsShell.queryPackagedShellMenu([root], false);
+    const pkgItems = JSON.parse(pkgMenu.itemsJson) as Array<{
+      id: number;
+      hasSubmenu?: boolean;
+      children: unknown[];
+      source: string;
+    }>;
+    expect(Array.isArray(pkgItems)).toBe(true);
+    // Top-level packaged query must keep submenus deferred (children empty until hovered).
+    for (const item of pkgItems) {
+      expect(item.source).toBe("packaged");
+      expect(item.children.length).toBe(0);
+    }
+    const lazySubParent = pkgItems.find((it) => it.hasSubmenu && it.id > 0);
+    if (lazySubParent && pkgMenu.sessionId > 0) {
+      const subJson = await OsShell.queryPackagedSubmenu(pkgMenu.sessionId, lazySubParent.id);
+      const subItems = JSON.parse(subJson) as unknown[];
+      expect(Array.isArray(subItems)).toBe(true);
+    }
+    if (pkgMenu.sessionId > 0) OsShell.releaseShellMenu(pkgMenu.sessionId);
+
+    const classicMenu = await OsShell.queryClassicShellMenu([imgPath], false, false);
+    expect(Array.isArray(JSON.parse(classicMenu.itemsJson))).toBe(true);
+    if (classicMenu.sessionId > 0) OsShell.releaseShellMenu(classicMenu.sessionId);
 
     // 6. Custom reordering of pinned shell items (store logic + Settings UI card)
     clearPinnedShellVerbs();

@@ -264,6 +264,8 @@ export function MenuSub(props: {
   /** When true, opens only on explicit click/key activation (`triggerPress`), never on pointer hover. */
   clickOnly?: boolean;
   class?: string;
+  /** Fired when the pointer hovers the submenu trigger (useful for prefetching `clickOnly` submenus). */
+  onHoverTrigger?: () => void;
   onOpenChange?: (open: boolean) => void;
   children?: JSX.Element;
 }) {
@@ -278,6 +280,7 @@ export function MenuSub(props: {
       onOpenChange={(e) => {
         if (props.clickOnly) {
           if (e.open && e.reason === "hover") {
+            props.onHoverTrigger?.();
             return;
           }
           subOpen.set(e.open);
@@ -286,6 +289,7 @@ export function MenuSub(props: {
       }}
       trigger={
         <View
+          onMouseEnter={() => props.onHoverTrigger?.()}
           class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1.5 hover:bg-muted focus:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}
         >
           <View class="w-4 items-center justify-center">

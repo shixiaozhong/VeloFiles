@@ -42,6 +42,7 @@ import {
   openExtractDialog,
   openFileLocation,
   openFolderProperties,
+  openInTerminal,
   openNewFileDialog,
   shortcutLabel,
   openNewFolderDialog,
@@ -191,6 +192,12 @@ export function EntryContextMenuItems(props: {
                 label={t("common.openInNewWindow")}
                 icon="app-window"
                 onSelect={() => openExplorerWindow({ initialPath: props.entry().path })}
+              />
+              <MenuItem
+                label={t("sidebar.openInTerminal")}
+                icon="terminal"
+                shortcut={shortcutLabel("openTerminal")}
+                onSelect={() => openInTerminal(props.entry().path)}
               />
             </If>
           </>
@@ -596,6 +603,12 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
         icon="link-2"
         shortcut={shortcutLabel("copyPath")}
         onSelect={() => void copyPathsToClipboard([folderPath()])}
+      />
+      <MenuItem
+        label={t("sidebar.openInTerminal")}
+        icon="terminal"
+        shortcut={shortcutLabel("openTerminal")}
+        onSelect={() => openInTerminal(folderPath())}
       />
       <If when={diskTreeEnabled()}>
         <MenuSeparator />

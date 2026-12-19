@@ -34,7 +34,13 @@ export interface ShellMenuItem {
   enabled: boolean;
   separator: boolean;
   source: "classic" | "packaged";
+  hasSubmenu?: boolean;
   children: ShellMenuItem[];
+}
+
+export interface ShellSubmenuState {
+  loading: boolean;
+  items: ShellMenuItem[];
 }
 
 export interface ShellMenuTarget {
@@ -44,11 +50,15 @@ export interface ShellMenuTarget {
 }
 
 export interface ShellMenuController {
-  loading: () => boolean;
-  items: () => ShellMenuItem[];
-  error: () => string | null;
+  packagedLoading: () => boolean;
+  packagedItems: () => ShellMenuItem[];
+  classicLoading: () => boolean;
+  classicItems: () => ShellMenuItem[];
+  classicError: () => string | null;
   context: () => ShellMenuContextKind;
-  ensureLoaded: () => void;
+  ensureClassicLoaded: () => void;
+  loadPackagedSubmenu: (item: ShellMenuItem) => void;
+  getPackagedSubmenuState: (key: string) => ShellSubmenuState | undefined;
   invoke: (item: ShellMenuItem) => void;
   showNative: () => void;
 }
@@ -113,17 +123,100 @@ function parseShellItems(json: string): ShellMenuItem[] {
 
 let nextShellMenuHostId = 1;
 // Only one context menu can be open at a time across the app, so sharing reactive query state
-// avoids allocating 4 signals per virtualized file row during rapid scrolling.
+// avoids allocating signals per virtualized file row during rapid scrolling.
 const activeShellMenuHostId = signal<number>(0);
-const sharedShellLoading = signal(true);
-const sharedShellItems = signal<ShellMenuItem[]>([]);
-const sharedShellError = signal<string | null>(null);
+const sharedPackagedLoading = signal(true);
+const sharedPackagedItems = signal<ShellMenuItem[]>([]);
+const sharedPackagedSubmenus = signal<Record<string, ShellSubmenuState>>({});
+const sharedClassicLoading = signal(true);
+const sharedClassicItems = signal<ShellMenuItem[]>([]);
+const sharedClassicError = signal<string | null>(null);
+
+// Optimistic per-context caches for Win11 packaged verbs AND classic `More options ▸` items
+// so repeated opens render at final height on Frame 0 with zero layout jump or flash.
+const MAX_SHELL_CONTEXT_CACHE = 32;
+const packagedContextCache = new Map<string, ShellMenuItem[]>();
+const classicContextCache = new Map<string, ShellMenuItem[]>();
+
+function shellContextCacheKey(target: ShellMenuTarget): string {
+  if (target.background) return "bg";
+  if (target.context === "dir") {
+    return target.paths.length > 1 ? "dir:multi" : "dir:single";
+  }
+  if (target.paths.length > 1) return "file:multi";
+  const p = target.paths[0] ?? "";
+  const slash = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+  const name = slash >= 0 ? p.slice(slash + 1) : p;
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot).toLowerCase() : "";
+  return `file:${ext}`;
+}
+
+function toOptimisticPackagedPlaceholders(items: ShellMenuItem[]): ShellMenuItem[] {
+  return items
+    .filter((it) => !it.separator && it.source === "packaged")
+    .map((it) => ({
+      ...it,
+      id: 0,
+      hasSubmenu: Boolean(it.hasSubmenu || it.children.length > 0),
+      children: [],
+    }));
+}
+
+function toOptimisticClassicPlaceholders(items: ShellMenuItem[]): ShellMenuItem[] {
+  return items.map((it) => ({
+    ...it,
+    id: 0,
+    hasSubmenu: Boolean(it.hasSubmenu || it.children.length > 0),
+    children:
+      it.children.length > 0 ? toOptimisticClassicPlaceholders(it.children) : [],
+  }));
+}
+
+function putBoundedCache(
+  cache: Map<string, ShellMenuItem[]>,
+  key: string,
+  items: ShellMenuItem[],
+) {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_SHELL_CONTEXT_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, items);
+}
+
+function storePackagedCache(key: string, items: ShellMenuItem[]) {
+  putBoundedCache(packagedContextCache, key, toOptimisticPackagedPlaceholders(items));
+}
+
+function storeClassicCache(key: string, items: ShellMenuItem[]) {
+  putBoundedCache(classicContextCache, key, toOptimisticClassicPlaceholders(items));
+}
+
+function findShellItemByKey(items: ShellMenuItem[], wantedKey: string): ShellMenuItem | null {
+  for (const it of items) {
+    if (!it.separator && it.key === wantedKey && it.id > 0) {
+      return it;
+    }
+    if (it.children.length > 0) {
+      const nested = findShellItemByKey(it.children, wantedKey);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
 
 /**
  * ContextMenu host that adds:
- * 1. Instant 0ms NSH menu opening with async background `OsShell.queryShellMenu` population.
- * 2. Automatic `Shift + Right-Click` interception to launch the native Windows classic menu.
- * 3. Safe COM session lifecycle cleanup when the menu closes or unmounts.
+ * 1. Instant 0ms NSH menu opening with fast top-level Win11 packaged query (`queryPackagedShellMenu`)
+ *    and optimistic per-context caching.
+ * 2. On-demand lazy expansion for packaged submenus (`queryPackagedSubmenu`) and classic
+ *    Win32 `IContextMenu` extensions (`queryClassicShellMenu` only when `More options ▸` opens
+ *    or when classic verbs are pinned).
+ * 3. Automatic `Shift + Right-Click` interception to launch the native Windows classic menu.
+ * 4. Safe COM session lifecycle cleanup when the menu closes or unmounts.
  */
 export function ShellContextMenuHost(props: {
   pane: PaneId;
@@ -139,13 +232,19 @@ export function ShellContextMenuHost(props: {
   const hostId = nextShellMenuHostId++;
   const isOpen = () => activeShellMenuHostId() === hostId;
 
-  let sessionId = 0;
-  let querySeq = 0;
-  let queryStarted = false;
+  let packagedSessionId = 0;
+  let classicSessionId = 0;
+  let packagedSeq = 0;
+  let classicSeq = 0;
+  let packagedStarted = false;
+  let classicStarted = false;
   let suppressUntil = 0;
   let releaseTimer: ReturnType<typeof setTimeout> | null = null;
-  let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
+  let selectionTimer: ReturnType<typeof setTimeout> | null = null;
+  let classicPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingInvokeKey: string | null = null;
+  let pendingInvokeSource: "packaged" | "classic" | null = null;
+  let pendingSubmenuKey: string | null = null;
   let activeContext: ShellMenuContextKind = "file";
 
   const cancelPendingRelease = () => {
@@ -155,33 +254,52 @@ export function ShellContextMenuHost(props: {
     }
   };
 
-  const cancelPrewarm = () => {
-    if (prewarmTimer !== null) {
-      clearTimeout(prewarmTimer);
-      prewarmTimer = null;
+  const cancelSelectionTimer = () => {
+    if (selectionTimer !== null) {
+      clearTimeout(selectionTimer);
+      selectionTimer = null;
+    }
+  };
+
+  const cancelClassicPrefetch = () => {
+    if (classicPrefetchTimer !== null) {
+      clearTimeout(classicPrefetchTimer);
+      classicPrefetchTimer = null;
     }
   };
 
   const releaseNow = () => {
     cancelPendingRelease();
-    cancelPrewarm();
-    if (sessionId > 0) {
-      const sid = sessionId;
-      sessionId = 0;
+    cancelSelectionTimer();
+    cancelClassicPrefetch();
+    if (packagedSessionId > 0) {
+      const sid = packagedSessionId;
+      packagedSessionId = 0;
+      OsShell.releaseShellMenu(sid);
+    }
+    if (classicSessionId > 0) {
+      const sid = classicSessionId;
+      classicSessionId = 0;
       OsShell.releaseShellMenu(sid);
     }
   };
 
   const scheduleRelease = () => {
     cancelPendingRelease();
-    cancelPrewarm();
-    if (sessionId <= 0) return;
-    const sid = sessionId;
+    cancelSelectionTimer();
+    cancelClassicPrefetch();
+    if (packagedSessionId <= 0 && classicSessionId <= 0) return;
+    const pSid = packagedSessionId;
+    const cSid = classicSessionId;
     releaseTimer = setTimeout(() => {
       releaseTimer = null;
-      if (sessionId === sid) {
-        sessionId = 0;
-        OsShell.releaseShellMenu(sid);
+      if (pSid > 0 && packagedSessionId === pSid) {
+        packagedSessionId = 0;
+        OsShell.releaseShellMenu(pSid);
+      }
+      if (cSid > 0 && classicSessionId === cSid) {
+        classicSessionId = 0;
+        OsShell.releaseShellMenu(cSid);
       }
     }, 250);
   };
@@ -203,40 +321,101 @@ export function ShellContextMenuHost(props: {
       });
   };
 
-  const startQuery = () => {
-    cancelPrewarm();
-    if (queryStarted) return;
-    queryStarted = true;
+  const scheduleClassicPrefetch = (delayMs: number) => {
+    cancelClassicPrefetch();
+    if (classicStarted || !isOpen()) return;
+    classicPrefetchTimer = setTimeout(() => {
+      classicPrefetchTimer = null;
+      if (!isOpen() || classicStarted) return;
+      startClassicQuery();
+    }, delayMs);
+  };
+
+  const loadPackagedSubmenu = (item: ShellMenuItem) => {
+    if (item.source !== "packaged" || !item.key) return;
+    const existing = sharedPackagedSubmenus()[item.key];
+    if (existing) return;
+
+    // Keep packaged submenu expansion ahead of any speculative classic prefetch on the STA thread.
+    if (classicPrefetchTimer !== null) {
+      scheduleClassicPrefetch(260);
+    }
+
+    if (item.id <= 0 || packagedSessionId <= 0) {
+      // Hovered an optimistic Frame-0 cached submenu before top-level packaged query resolved.
+      pendingSubmenuKey = item.key;
+      sharedPackagedSubmenus.set({
+        ...sharedPackagedSubmenus(),
+        [item.key]: { loading: true, items: [] },
+      });
+      return;
+    }
+
+    const sid = packagedSessionId;
+    const seq = packagedSeq;
+    const key = item.key;
+    sharedPackagedSubmenus.set({
+      ...sharedPackagedSubmenus(),
+      [key]: { loading: true, items: [] },
+    });
+
+    void OsShell.queryPackagedSubmenu(sid, item.id)
+      .then((json) => {
+        if (seq !== packagedSeq || !isOpen()) return;
+        const parsed = parseShellItems(json);
+        sharedPackagedSubmenus.set({
+          ...sharedPackagedSubmenus(),
+          [key]: { loading: false, items: parsed },
+        });
+      })
+      .catch(() => {
+        if (seq !== packagedSeq || !isOpen()) return;
+        sharedPackagedSubmenus.set({
+          ...sharedPackagedSubmenus(),
+          [key]: { loading: false, items: [] },
+        });
+      });
+  };
+
+  const startClassicQuery = () => {
+    cancelClassicPrefetch();
+    if (classicStarted) return;
+    classicStarted = true;
     const target = props.getTarget();
     if (!target || target.paths.length === 0) {
       if (isOpen()) {
         batch(() => {
-          sharedShellLoading.set(false);
-          sharedShellItems.set([]);
-          sharedShellError.set(null);
+          sharedClassicLoading.set(false);
+          sharedClassicItems.set([]);
+          sharedClassicError.set(null);
         });
       }
       return;
     }
     activeContext = target.context;
-    releaseNow();
-    const seq = ++querySeq;
+    const cacheKey = shellContextCacheKey(target);
+    if (classicSessionId > 0) {
+      const old = classicSessionId;
+      classicSessionId = 0;
+      OsShell.releaseShellMenu(old);
+    }
+    const seq = ++classicSeq;
     if (isOpen()) {
       batch(() => {
-        sharedShellLoading.set(true);
-        sharedShellError.set(null);
-        sharedShellItems.set([]);
+        sharedClassicLoading.set(true);
+        sharedClassicError.set(null);
       });
     }
 
-    void OsShell.queryShellMenu(target.paths, target.background, false)
+    void OsShell.queryClassicShellMenu(target.paths, target.background, false)
       .then((res) => {
         const parsed = parseShellItems(res.itemsJson);
-        // If user clicked a Frame-0 optimistic pinned item before query finished, invoke it right away!
-        if (pendingInvokeKey !== null) {
+        storeClassicCache(cacheKey, parsed);
+        if (pendingInvokeKey !== null && pendingInvokeSource === "classic") {
           const wantedKey = pendingInvokeKey;
           pendingInvokeKey = null;
-          const hit = parsed.find((it) => !it.separator && it.key === wantedKey && it.id > 0);
+          pendingInvokeSource = null;
+          const hit = findShellItemByKey(parsed, wantedKey);
           if (hit && res.sessionId > 0) {
             runInvoke(res.sessionId, hit.id);
             return;
@@ -244,14 +423,14 @@ export function ShellContextMenuHost(props: {
           if (res.sessionId > 0) OsShell.releaseShellMenu(res.sessionId);
           return;
         }
-        if (seq !== querySeq || !isOpen()) {
+        if (seq !== classicSeq || !isOpen()) {
           if (res.sessionId > 0) OsShell.releaseShellMenu(res.sessionId);
           return;
         }
-        sessionId = res.sessionId;
+        classicSessionId = res.sessionId;
         batch(() => {
-          sharedShellItems.set(parsed);
-          sharedShellLoading.set(false);
+          sharedClassicItems.set(parsed);
+          sharedClassicLoading.set(false);
         });
         syncPinnedShellVerbMetadata(
           parsed
@@ -261,33 +440,162 @@ export function ShellContextMenuHost(props: {
               label: it.label,
               iconUri: it.iconUri,
               shortcut: it.shortcut,
-              hasSubmenu: it.children.length > 0,
+              hasSubmenu: Boolean(it.hasSubmenu || it.children.length > 0),
             })),
           target.context,
         );
       })
       .catch((err) => {
-        pendingInvokeKey = null;
-        if (seq !== querySeq || !isOpen()) return;
+        if (pendingInvokeSource === "classic") {
+          pendingInvokeKey = null;
+          pendingInvokeSource = null;
+        }
+        if (seq !== classicSeq || !isOpen()) return;
         batch(() => {
-          sharedShellLoading.set(false);
-          sharedShellError.set(err instanceof Error ? err.message : String(err));
+          sharedClassicLoading.set(false);
+          sharedClassicError.set(err instanceof Error ? err.message : String(err));
+        });
+      });
+  };
+
+  const startPackagedQuery = (target: ShellMenuTarget | null) => {
+    if (packagedStarted) return;
+    packagedStarted = true;
+    if (!target || target.paths.length === 0) {
+      if (isOpen()) {
+        batch(() => {
+          sharedPackagedLoading.set(false);
+          sharedPackagedItems.set([]);
+        });
+      }
+      return;
+    }
+    activeContext = target.context;
+    const cacheKey = shellContextCacheKey(target);
+    const seq = ++packagedSeq;
+
+    void OsShell.queryPackagedShellMenu(target.paths, target.background)
+      .then((res) => {
+        const parsed = parseShellItems(res.itemsJson);
+        storePackagedCache(cacheKey, parsed);
+
+        if (pendingInvokeKey !== null && pendingInvokeSource === "packaged") {
+          const wantedKey = pendingInvokeKey;
+          pendingInvokeKey = null;
+          pendingInvokeSource = null;
+          const hit = findShellItemByKey(parsed, wantedKey);
+          if (hit && res.sessionId > 0) {
+            runInvoke(res.sessionId, hit.id);
+            return;
+          }
+          if (res.sessionId > 0) OsShell.releaseShellMenu(res.sessionId);
+          return;
+        }
+        if (seq !== packagedSeq || !isOpen()) {
+          if (res.sessionId > 0) OsShell.releaseShellMenu(res.sessionId);
+          return;
+        }
+        packagedSessionId = res.sessionId;
+        batch(() => {
+          sharedPackagedItems.set(parsed);
+          sharedPackagedLoading.set(false);
+        });
+        syncPinnedShellVerbMetadata(
+          parsed
+            .filter((it) => !it.separator && Boolean(it.key))
+            .map((it) => ({
+              key: it.key,
+              label: it.label,
+              iconUri: it.iconUri,
+              shortcut: it.shortcut,
+              hasSubmenu: Boolean(it.hasSubmenu || it.children.length > 0),
+            })),
+          target.context,
+        );
+
+        // If user already hovered a cached optimistic submenu before query finished, load it now.
+        if (pendingSubmenuKey !== null) {
+          const wantedSub = pendingSubmenuKey;
+          pendingSubmenuKey = null;
+          const liveSub = parsed.find((it) => !it.separator && it.key === wantedSub && it.id > 0);
+          if (liveSub) {
+            const nextMap = { ...sharedPackagedSubmenus() };
+            delete nextMap[wantedSub];
+            sharedPackagedSubmenus.set(nextMap);
+            loadPackagedSubmenu(liveSub);
+          } else {
+            sharedPackagedSubmenus.set({
+              ...sharedPackagedSubmenus(),
+              [wantedSub]: { loading: false, items: [] },
+            });
+          }
+        }
+
+        // Hydrate classic IContextMenu immediately when classic verbs are pinned; otherwise
+        // warm it quietly in the background after a brief 120ms settle window so clicking
+        // "More options ▸" opens straight to live items without flashing a loading state.
+        if (pinnedShellVerbs().some((p) => !p.key.startsWith("pkg:"))) {
+          startClassicQuery();
+        } else {
+          scheduleClassicPrefetch(120);
+        }
+      })
+      .catch(() => {
+        if (pendingInvokeSource === "packaged") {
+          pendingInvokeKey = null;
+          pendingInvokeSource = null;
+        }
+        pendingSubmenuKey = null;
+        if (seq !== packagedSeq || !isOpen()) return;
+        batch(() => {
+          sharedPackagedLoading.set(false);
+          sharedPackagedItems.set([]);
         });
       });
   };
 
   const invokeItem = (item: ShellMenuItem) => {
-    // Frame-0 optimistic pinned item clicked before query resolved: queue invoke on completion!
-    if (item.id <= 0 && item.key && sharedShellLoading()) {
-      pendingInvokeKey = item.key;
-      startQuery();
+    const isPackaged = item.source === "packaged";
+    // Frame-0 optimistic placeholder clicked before query resolved: queue invoke on completion.
+    if (item.id <= 0 && item.key) {
+      if (isPackaged && sharedPackagedLoading()) {
+        pendingInvokeKey = item.key;
+        pendingInvokeSource = "packaged";
+        return;
+      }
+      if (!isPackaged) {
+        pendingInvokeKey = item.key;
+        pendingInvokeSource = "classic";
+        startClassicQuery();
+        return;
+      }
       return;
     }
-    if (item.id <= 0 || sessionId <= 0) return;
-    cancelPendingRelease();
-    const sid = sessionId;
-    sessionId = 0;
-    runInvoke(sid, item.id);
+    if (item.id <= 0) return;
+
+    if (isPackaged) {
+      if (packagedSessionId <= 0) return;
+      cancelPendingRelease();
+      const sid = packagedSessionId;
+      packagedSessionId = 0;
+      if (classicSessionId > 0) {
+        const cSid = classicSessionId;
+        classicSessionId = 0;
+        OsShell.releaseShellMenu(cSid);
+      }
+      runInvoke(sid, item.id);
+    } else {
+      if (classicSessionId <= 0) return;
+      cancelPendingRelease();
+      const sid = classicSessionId;
+      classicSessionId = 0;
+      if (packagedSessionId > 0) {
+        const pSid = packagedSessionId;
+        packagedSessionId = 0;
+        OsShell.releaseShellMenu(pSid);
+      }
+      runInvoke(sid, item.id);
+    }
   };
 
   const showNative = () => {
@@ -323,8 +631,7 @@ export function ShellContextMenuHost(props: {
 
   const handleOpenChange = (open: boolean) => {
     if (open) {
-      cancelPrewarm();
-      cancelPendingRelease();
+      releaseNow();
       if (Date.now() < suppressUntil) {
         if (isOpen()) activeShellMenuHostId.set(0);
         return;
@@ -332,36 +639,62 @@ export function ShellContextMenuHost(props: {
       const target = props.getTarget();
       if (target) activeContext = target.context;
       pendingInvokeKey = null;
-      queryStarted = false;
-      // Set loading=true BEFORE/WITH opening in one atomic batch so Frame 0 immediately
-      // includes optimistic pinned items at their final height with zero layout jump.
+      pendingInvokeSource = null;
+      pendingSubmenuKey = null;
+      packagedStarted = false;
+      classicStarted = false;
+
+      const cacheKey =
+        target && target.paths.length > 0 ? shellContextCacheKey(target) : null;
+      const optimisticPackaged = cacheKey ? (packagedContextCache.get(cacheKey) ?? []) : [];
+      const optimisticClassic = cacheKey ? (classicContextCache.get(cacheKey) ?? []) : [];
+
+      // Paint Frame 0 immediately with cached packaged & classic items at final height.
       batch(() => {
-        sharedShellLoading.set(true);
-        sharedShellError.set(null);
-        sharedShellItems.set([]);
+        sharedPackagedLoading.set(true);
+        sharedPackagedItems.set(optimisticPackaged);
+        sharedPackagedSubmenus.set({});
+        sharedClassicLoading.set(true);
+        sharedClassicItems.set(optimisticClassic);
+        sharedClassicError.set(null);
         activeShellMenuHostId.set(hostId);
       });
-      // Let Frame 0 paint the popup immediately before updating selection or starting COM query.
-      prewarmTimer = setTimeout(() => {
-        prewarmTimer = null;
+
+      // Kick off the fast top-level packaged query immediately (off-thread on Rust STA) without
+      // waiting for a setTimeout tick, while deferring row selection paint to the next tick.
+      startPackagedQuery(target);
+      selectionTimer = setTimeout(() => {
+        selectionTimer = null;
         if (!isOpen()) return;
         props.onBeforeOpen?.();
-        startQuery();
       }, 0);
     } else {
       if (isOpen()) activeShellMenuHostId.set(0);
-      queryStarted = false;
+      packagedStarted = false;
+      classicStarted = false;
+      pendingSubmenuKey = null;
       if (pendingInvokeKey === null) {
-        querySeq++;
+        packagedSeq++;
+        classicSeq++;
       }
       scheduleRelease();
     }
   };
 
   cleanup(() => {
-    if (sessionId > 0 || prewarmTimer !== null || releaseTimer !== null || isOpen()) {
+    if (
+      packagedSessionId > 0 ||
+      classicSessionId > 0 ||
+      selectionTimer !== null ||
+      classicPrefetchTimer !== null ||
+      releaseTimer !== null ||
+      isOpen()
+    ) {
       pendingInvokeKey = null;
-      querySeq++;
+      pendingInvokeSource = null;
+      pendingSubmenuKey = null;
+      packagedSeq++;
+      classicSeq++;
       if (isOpen()) {
         queueMicrotask(() => {
           if (activeShellMenuHostId() === hostId) activeShellMenuHostId.set(0);
@@ -372,11 +705,16 @@ export function ShellContextMenuHost(props: {
   });
 
   const controller: ShellMenuController = {
-    loading: () => (isOpen() ? sharedShellLoading() : true),
-    items: () => (isOpen() ? sharedShellItems() : []),
-    error: () => (isOpen() ? sharedShellError() : null),
+    packagedLoading: () => (isOpen() ? sharedPackagedLoading() : true),
+    packagedItems: () => (isOpen() ? sharedPackagedItems() : []),
+    classicLoading: () => (isOpen() ? sharedClassicLoading() : true),
+    classicItems: () => (isOpen() ? sharedClassicItems() : []),
+    classicError: () => (isOpen() ? sharedClassicError() : null),
     context: () => props.getTarget()?.context ?? activeContext,
-    ensureLoaded: startQuery,
+    ensureClassicLoaded: startClassicQuery,
+    loadPackagedSubmenu,
+    getPackagedSubmenuState: (key: string) =>
+      isOpen() ? sharedPackagedSubmenus()[key] : undefined,
     invoke: invokeItem,
     showNative,
   };
@@ -398,6 +736,8 @@ export function ShellContextMenuHost(props: {
 function ShellNodeList(props: {
   items: () => ShellMenuItem[];
   onInvoke: (item: ShellMenuItem) => void;
+  onLoadSubmenu?: (item: ShellMenuItem) => void;
+  getSubmenuState?: (key: string) => ShellSubmenuState | undefined;
   context?: () => ShellMenuContextKind;
   pinnable?: boolean;
 }) {
@@ -413,7 +753,14 @@ function ShellNodeList(props: {
         >
           <If
             when={props.pinnable && Boolean(item().key)}
-            else={<ShellSingleNode item={item} onInvoke={props.onInvoke} />}
+            else={
+              <ShellSingleNode
+                item={item}
+                onInvoke={props.onInvoke}
+                onLoadSubmenu={props.onLoadSubmenu}
+                getSubmenuState={props.getSubmenuState}
+              />
+            }
           >
             <MenuPinnableRow
               pinned={isShellVerbPinned(item().key)}
@@ -422,12 +769,17 @@ function ShellNodeList(props: {
                 togglePinnedShellVerb(item().key, item().label, {
                   iconUri: item().iconUri,
                   shortcut: item().shortcut,
-                  hasSubmenu: item().children.length > 0,
+                  hasSubmenu: Boolean(item().hasSubmenu || item().children.length > 0),
                   context: props.context?.(),
                 })
               }
             >
-              <ShellSingleNode item={item} onInvoke={props.onInvoke} />
+              <ShellSingleNode
+                item={item}
+                onInvoke={props.onInvoke}
+                onLoadSubmenu={props.onLoadSubmenu}
+                getSubmenuState={props.getSubmenuState}
+              />
             </MenuPinnableRow>
           </If>
         </If>
@@ -439,10 +791,15 @@ function ShellNodeList(props: {
 function ShellSingleNode(props: {
   item: () => ShellMenuItem;
   onInvoke: (item: ShellMenuItem) => void;
+  onLoadSubmenu?: (item: ShellMenuItem) => void;
+  getSubmenuState?: (key: string) => ShellSubmenuState | undefined;
 }) {
+  const isSubmenu = () => props.item().children.length > 0 || Boolean(props.item().hasSubmenu);
+  const lazySubmenuState = () => props.getSubmenuState?.(props.item().key);
+
   return (
     <If
-      when={props.item().children.length > 0}
+      when={isSubmenu()}
       else={
         <MenuItem
           label={props.item().label}
@@ -457,8 +814,40 @@ function ShellSingleNode(props: {
         label={props.item().label}
         iconUri={props.item().iconUri ?? undefined}
         disabled={!props.item().enabled}
+        onOpenChange={(open) => {
+          if (open && props.item().source === "packaged" && props.item().children.length === 0) {
+            props.onLoadSubmenu?.(props.item());
+          }
+        }}
       >
-        <ShellNodeList items={() => props.item().children} onInvoke={props.onInvoke} />
+        <If
+          when={props.item().children.length > 0}
+          else={
+            <If
+              when={lazySubmenuState() && !lazySubmenuState()!.loading}
+              else={<MenuItem label={t("common.loading")} disabled />}
+            >
+              <If
+                when={(lazySubmenuState()?.items.length ?? 0) > 0}
+                else={<MenuItem label={t("shellMenu.noExtensions")} disabled />}
+              >
+                <ShellNodeList
+                  items={() => lazySubmenuState()?.items ?? []}
+                  onInvoke={props.onInvoke}
+                  onLoadSubmenu={props.onLoadSubmenu}
+                  getSubmenuState={props.getSubmenuState}
+                />
+              </If>
+            </If>
+          }
+        >
+          <ShellNodeList
+            items={() => props.item().children}
+            onInvoke={props.onInvoke}
+            onLoadSubmenu={props.onLoadSubmenu}
+            getSubmenuState={props.getSubmenuState}
+          />
+        </If>
       </MenuSub>
     </If>
   );
@@ -492,20 +881,26 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
     const pinned = pinnedShellVerbs();
     if (pinned.length === 0) return [];
     const ctx = props.shell.context();
-    const liveItems = props.shell.items();
     const byKey = new Map<string, ShellMenuItem>();
-    for (const it of liveItems) {
+    for (const it of props.shell.packagedItems()) {
       if (!it.separator && it.key) {
         byKey.set(it.key, it);
       }
     }
-    const stillLoading = props.shell.loading();
+    for (const it of props.shell.classicItems()) {
+      if (!it.separator && it.key && !byKey.has(it.key)) {
+        byKey.set(it.key, it);
+      }
+    }
+    const pkgLoading = props.shell.packagedLoading();
+    const classicLoading = props.shell.classicLoading();
     const out: ShellMenuItem[] = [];
     for (const p of pinned) {
       const live = byKey.get(p.key);
+      const isPkg = p.key.startsWith("pkg:");
       if (live) {
         out.push(live);
-      } else if (stillLoading && !(p.absentContexts?.includes(ctx))) {
+      } else if ((isPkg ? pkgLoading : classicLoading) && !(p.absentContexts?.includes(ctx))) {
         out.push({
           key: p.key,
           id: 0,
@@ -515,23 +910,25 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
           iconUri: p.iconUri ?? null,
           enabled: true,
           separator: false,
-          source: "classic",
-          children: p.hasSubmenu
-            ? [
-                {
-                  key: `${p.key}:__loading__`,
-                  id: 0,
-                  label: t("common.loading"),
-                  shortcut: null,
-                  verb: "",
-                  iconUri: null,
-                  enabled: false,
-                  separator: false,
-                  source: "classic",
-                  children: [],
-                },
-              ]
-            : [],
+          source: isPkg ? "packaged" : "classic",
+          hasSubmenu: Boolean(p.hasSubmenu),
+          children:
+            !isPkg && p.hasSubmenu
+              ? [
+                  {
+                    key: `${p.key}:__loading__`,
+                    id: 0,
+                    label: t("common.loading"),
+                    shortcut: null,
+                    verb: "",
+                    iconUri: null,
+                    enabled: false,
+                    separator: false,
+                    source: "classic",
+                    children: [],
+                  },
+                ]
+              : [],
         });
       }
     }
@@ -539,7 +936,7 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
   };
 
   const packagedMatches = (): ShellMenuItem[] => {
-    const liveItems = props.shell.items();
+    const liveItems = props.shell.packagedItems();
     if (liveItems.length === 0) return [];
     const pinnedKeys = new Set(pinnedShellVerbs().map((p) => p.key));
     return liveItems.filter(
@@ -555,6 +952,8 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
         <ShellNodeList
           items={pinnedMatches}
           onInvoke={props.shell.invoke}
+          onLoadSubmenu={props.shell.loadPackagedSubmenu}
+          getSubmenuState={props.shell.getPackagedSubmenuState}
           context={props.shell.context}
           pinnable
         />
@@ -563,6 +962,8 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
         <ShellNodeList
           items={packagedMatches}
           onInvoke={props.shell.invoke}
+          onLoadSubmenu={props.shell.loadPackagedSubmenu}
+          getSubmenuState={props.shell.getPackagedSubmenuState}
           context={props.shell.context}
         />
       </If>
@@ -573,22 +974,36 @@ export function PinnedShellMenuItems(props: { shell: ShellMenuController }) {
 
 /** Async `More options ▸` submenu showing classic Windows Shell extensions (and native fallback). */
 export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
-  const classicItems = (): ShellMenuItem[] =>
-    normalizeClientSeparators(
-      props.shell.items().filter((it) => it.separator || it.source !== "packaged"),
+  const classicItems = (): ShellMenuItem[] => {
+    const packagedLabels = new Set(
+      props.shell
+        .packagedItems()
+        .filter((it) => !it.separator && Boolean(it.label))
+        .map((it) => it.label.toLowerCase()),
     );
+    return normalizeClientSeparators(
+      props.shell
+        .classicItems()
+        .filter(
+          (it) =>
+            it.separator ||
+            (it.source !== "packaged" && !packagedLabels.has(it.label.toLowerCase())),
+        ),
+    );
+  };
 
   return (
     <MenuSub
       label={t("shellMenu.moreOptions")}
       icon="more-horizontal"
       clickOnly
+      onHoverTrigger={props.shell.ensureClassicLoaded}
       onOpenChange={(open) => {
-        if (open) props.shell.ensureLoaded();
+        if (open) props.shell.ensureClassicLoaded();
       }}
     >
       <If
-        when={!props.shell.loading()}
+        when={!props.shell.classicLoading() || classicItems().length > 0}
         else={<MenuItem label={t("shellMenu.loadingExtensions")} disabled />}
       >
         <If
@@ -596,7 +1011,7 @@ export function MoreOptionsSubmenu(props: { shell: ShellMenuController }) {
           else={
             <MenuItem
               label={
-                props.shell.error()
+                props.shell.classicError()
                   ? t("shellMenu.loadError")
                   : t("shellMenu.noExtensions")
               }

@@ -166,6 +166,7 @@ pub fn applies(types: &[String], items: &[PathBuf], background: bool) -> bool {
 #[cfg(windows)]
 mod win {
     use super::*;
+    use std::collections::HashMap;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
@@ -236,10 +237,23 @@ mod win {
     struct Cache {
         at: Instant,
         declared: Vec<DeclaredVerb>,
+        blocked: Vec<String>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum ClassLoader {
+        CoCreate,
+        /// Permanently pinned `DllGetClassObject` function address (`GET_MODULE_HANDLE_EX_FLAG_PIN`).
+        PackagedDll(usize),
+        Unavailable,
     }
 
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
-    const CACHE_TTL: Duration = Duration::from_secs(60);
+    static DLL_PATH_CACHE: Mutex<Option<HashMap<String, Option<PathBuf>>>> = Mutex::new(None);
+    static CLASS_LOADER_CACHE: Mutex<Option<HashMap<String, ClassLoader>>> = Mutex::new(None);
+    static ICON_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+    const CACHE_TTL: Duration = Duration::from_secs(300);
+    const MAX_ICON_CACHE_ENTRIES: usize = 256;
 
     fn reg_subkeys(hive: HKEY, path: &str) -> Vec<String> {
         let mut hkey = HKEY::default();
@@ -375,18 +389,30 @@ mod win {
         None
     }
 
-    /// Fallback activation for in-proc `PackagedCom` `IExplorerCommand` DLLs when
-    /// `CoCreateInstance` returns `E_ACCESSDENIED` / `REGDB_E_CLASSNOTREG` for an
-    /// unpackaged desktop caller.
-    fn create_via_packaged_com_dll(
-        clsid: &GUID,
+    type DllGetClassObjectFn = unsafe extern "system" fn(
+        *const GUID,
+        *const GUID,
+        *mut *mut std::ffi::c_void,
+    ) -> HRESULT;
+
+    fn resolve_packaged_com_dll_path(
         clsid_str: &str,
         package_full: &str,
         package_root: &Path,
-    ) -> Option<IExplorerCommand> {
+    ) -> Option<PathBuf> {
+        let cache_key = format!("{package_full}\0{clsid_str}");
+        if let Some(cached) = DLL_PATH_CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| m.get(&cache_key))
+        {
+            return cached.clone();
+        }
+
         let braced = format!("{{{clsid_str}}}");
         let rel_key = format!(r"PackagedCom\Package\{package_full}\Class\{braced}");
-        let dll_rel = reg_string(HKEY_CLASSES_ROOT, &rel_key, "DllPath")
+        let resolved = reg_string(HKEY_CLASSES_ROOT, &rel_key, "DllPath")
             .or_else(|| {
                 reg_string(
                     HKEY_CURRENT_USER,
@@ -400,26 +426,70 @@ mod win {
                     &format!(r"SOFTWARE\Classes\{rel_key}"),
                     "DllPath",
                 )
-            })?;
-        let trimmed = dll_rel.trim().trim_matches('"');
-        if trimmed.is_empty() {
+            })
+            .and_then(|dll_rel| {
+                let trimmed = dll_rel.trim().trim_matches('"');
+                if trimmed.is_empty() {
+                    return None;
+                }
+                let raw_path = PathBuf::from(trimmed);
+                let dll_path = if raw_path.is_absolute() {
+                    raw_path
+                } else {
+                    let candidate = package_root.join(&raw_path);
+                    if candidate.is_file() {
+                        candidate
+                    } else {
+                        let alt = windows_apps_package_dir(package_full).join(&raw_path);
+                        if alt.is_file() { alt } else { return None }
+                    }
+                };
+                if dll_path.is_file() {
+                    Some(dll_path)
+                } else {
+                    None
+                }
+            });
+
+        let mut guard = DLL_PATH_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(cache_key, resolved.clone());
+        resolved
+    }
+
+    fn create_from_get_class_object(
+        clsid: &GUID,
+        proc_addr: usize,
+    ) -> Option<IExplorerCommand> {
+        if proc_addr == 0 {
             return None;
         }
-        let raw_path = PathBuf::from(trimmed);
-        let dll_path = if raw_path.is_absolute() {
-            raw_path
-        } else {
-            let candidate = package_root.join(&raw_path);
-            if candidate.is_file() {
-                candidate
-            } else {
-                let alt = windows_apps_package_dir(package_full).join(&raw_path);
-                if alt.is_file() { alt } else { return None }
+        unsafe {
+            let get_class_obj: DllGetClassObjectFn = std::mem::transmute(proc_addr);
+            let mut factory_raw: *mut std::ffi::c_void = std::ptr::null_mut();
+            let hr = get_class_obj(clsid, &IClassFactory::IID, &mut factory_raw);
+            if hr.is_err() || factory_raw.is_null() {
+                return None;
             }
-        };
-        if !dll_path.is_file() {
-            return None;
+            let factory = IClassFactory::from_raw(factory_raw);
+            factory.CreateInstance::<_, IExplorerCommand>(None).ok()
         }
+    }
+
+    /// Fallback activation for in-proc `PackagedCom` `IExplorerCommand` DLLs when
+    /// `CoCreateInstance` returns `E_ACCESSDENIED` / `REGDB_E_CLASSNOTREG` for an
+    /// unpackaged desktop caller. Returns the instantiated command plus its pinned
+    /// `DllGetClassObject` entry point address for instant reuse on subsequent right-clicks.
+    fn create_via_packaged_com_dll(
+        clsid: &GUID,
+        clsid_str: &str,
+        package_full: &str,
+        package_root: &Path,
+    ) -> Option<(IExplorerCommand, usize)> {
+        let dll_path = resolve_packaged_com_dll_path(clsid_str, package_full, package_root)?;
         let w = wide(&dll_path.to_string_lossy());
         unsafe {
             let hmod = LoadLibraryExW(
@@ -435,37 +505,68 @@ mod win {
                 &mut pinned,
             );
             let proc = GetProcAddress(hmod, s!("DllGetClassObject"))?;
-            type DllGetClassObjectFn = unsafe extern "system" fn(
-                *const GUID,
-                *const GUID,
-                *mut *mut std::ffi::c_void,
-            ) -> HRESULT;
-            let get_class_obj: DllGetClassObjectFn = std::mem::transmute(proc);
-            let mut factory_raw: *mut std::ffi::c_void = std::ptr::null_mut();
-            let hr = get_class_obj(clsid, &IClassFactory::IID, &mut factory_raw);
-            if hr.is_err() || factory_raw.is_null() {
-                return None;
-            }
-            let factory = IClassFactory::from_raw(factory_raw);
-            factory.CreateInstance::<_, IExplorerCommand>(None).ok()
+            let proc_addr = proc as usize;
+            let cmd = create_from_get_class_object(clsid, proc_addr)?;
+            Some((cmd, proc_addr))
         }
     }
 
     pub(super) fn create_explorer_command(d: &DeclaredVerb) -> Option<IExplorerCommand> {
         let clsid = parse_guid_str(&d.clsid_str)?;
+        let cached_loader = CLASS_LOADER_CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| m.get(&d.clsid_str).copied());
+
+        if let Some(loader) = cached_loader {
+            match loader {
+                ClassLoader::CoCreate => {
+                    if let Ok(cmd) = unsafe {
+                        CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER)
+                    } {
+                        return Some(cmd);
+                    }
+                }
+                ClassLoader::PackagedDll(proc_addr) => {
+                    if let Some(cmd) = create_from_get_class_object(&clsid, proc_addr) {
+                        return Some(cmd);
+                    }
+                }
+                ClassLoader::Unavailable => return None,
+            }
+        }
+
         let made: windows::core::Result<IExplorerCommand> = unsafe {
             CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER)
         };
         if let Ok(cmd) = made {
+            let mut guard = CLASS_LOADER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .get_or_insert_with(HashMap::new)
+                .insert(d.clsid_str.clone(), ClassLoader::CoCreate);
             return Some(cmd);
         }
-        create_via_packaged_com_dll(&clsid, &d.clsid_str, &d.package_full, &d.package_root)
+        if let Some((cmd, proc_addr)) =
+            create_via_packaged_com_dll(&clsid, &d.clsid_str, &d.package_full, &d.package_root)
+        {
+            let mut guard = CLASS_LOADER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .get_or_insert_with(HashMap::new)
+                .insert(d.clsid_str.clone(), ClassLoader::PackagedDll(proc_addr));
+            return Some(cmd);
+        }
+        let mut guard = CLASS_LOADER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .get_or_insert_with(HashMap::new)
+            .insert(d.clsid_str.clone(), ClassLoader::Unavailable);
+        None
     }
 
-    pub fn declared_verbs() -> Vec<DeclaredVerb> {
+    fn declared_and_blocked() -> (Vec<DeclaredVerb>, Vec<String>) {
         let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = guard.as_ref().filter(|c| c.at.elapsed() < CACHE_TTL) {
-            return c.declared.clone();
+            return (c.declared.clone(), c.blocked.clone());
         }
         let subkeys = reg_subkeys(HKEY_CURRENT_USER, PACKAGES_KEY);
         let mut out: Vec<DeclaredVerb> = Vec::new();
@@ -492,11 +593,22 @@ mod win {
                 }
             }
         }
+        let blocked = blocked_clsids();
         *guard = Some(Cache {
             at: Instant::now(),
             declared: out.clone(),
+            blocked: blocked.clone(),
         });
-        out
+        (out, blocked)
+    }
+
+    /// Background-safe prewarm: scans installed package manifests, blocked CLSIDs, and
+    /// `PackagedCom` DLL paths without instantiating any third-party COM objects.
+    pub fn prewarm() {
+        let (declared, _) = declared_and_blocked();
+        for d in &declared {
+            let _ = resolve_packaged_com_dll_path(&d.clsid_str, &d.package_full, &d.package_root);
+        }
     }
 
     pub fn make_item_array(items: &[PathBuf]) -> windows::core::Result<IShellItemArray> {
@@ -584,6 +696,30 @@ mod win {
         if trimmed.is_empty() {
             return None;
         }
+        let cache_key = format!("{package_full}\0{trimmed}");
+        if let Some(cached) = ICON_CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| m.get(&cache_key))
+        {
+            return cached.clone();
+        }
+        let uri = resolve_packaged_icon_uri_uncached(trimmed, package_full, package_root);
+        let mut guard = ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= MAX_ICON_CACHE_ENTRIES {
+            map.clear();
+        }
+        map.insert(cache_key, uri.clone());
+        uri
+    }
+
+    fn resolve_packaged_icon_uri_uncached(
+        trimmed: &str,
+        package_full: &str,
+        package_root: &Path,
+    ) -> Option<String> {
         let resolved = if trimmed.starts_with("@{") {
             load_indirect_string(trimmed)?
         } else if trimmed
@@ -699,12 +835,20 @@ mod win {
         None
     }
 
+    pub struct StoredPkgCmd {
+        pub cmd: IExplorerCommand,
+        pub clsid_str: String,
+        pub package_full: String,
+        pub package_root: PathBuf,
+    }
+
     pub struct PackagedShown {
         pub idx: usize,
         pub clsid_str: String,
         pub label: String,
         pub icon_uri: Option<String>,
         pub enabled: bool,
+        pub has_submenu: bool,
         pub children: Vec<PackagedShown>,
     }
 
@@ -714,10 +858,16 @@ mod win {
         array: &IShellItemArray,
         package_full: &str,
         package_root: &Path,
-        keep: &mut Vec<IExplorerCommand>,
+        keep: &mut Vec<StoredPkgCmd>,
         depth: u8,
+        expand_submenus: bool,
     ) -> Option<PackagedShown> {
-        let state = unsafe { cmd.GetState(array, true) }.unwrap_or(0);
+        // Ask with `fOkToBeSlow = false` first (matching Windows 11 Explorer's fast path),
+        // only falling back to `true` when the extension signals `E_PENDING` / error.
+        let state = match unsafe { cmd.GetState(array, false) } {
+            Ok(s) => s,
+            Err(_) => unsafe { cmd.GetState(array, true) }.unwrap_or(0),
+        };
         if state & ECS_HIDDEN != 0 {
             return None;
         }
@@ -735,8 +885,10 @@ mod win {
             .and_then(take_pwstr)
             .and_then(|spec| resolve_packaged_icon_uri(&spec, package_full, package_root));
 
+        let declares_sub = flags & ECF_HASSUBCOMMANDS != 0;
         let mut children = Vec::new();
-        if flags & ECF_HASSUBCOMMANDS != 0
+        if declares_sub
+            && expand_submenus
             && depth < 2
             && let Ok(enumerator) = unsafe { cmd.EnumSubCommands() }
         {
@@ -756,6 +908,7 @@ mod win {
                         package_root,
                         keep,
                         depth + 1,
+                        true,
                     ) {
                         children.push(shown);
                     }
@@ -767,24 +920,30 @@ mod win {
         }
 
         let idx = keep.len();
-        keep.push(cmd.clone());
+        keep.push(StoredPkgCmd {
+            cmd: cmd.clone(),
+            clsid_str: clsid_str.to_owned(),
+            package_full: package_full.to_owned(),
+            package_root: package_root.to_path_buf(),
+        });
         Some(PackagedShown {
             idx,
             clsid_str: clsid_str.to_owned(),
             label,
             icon_uri,
             enabled: state & ECS_DISABLED == 0,
+            has_submenu: declares_sub || !children.is_empty(),
             children,
         })
     }
 
-    /// Queries all matching Win11 packaged `IExplorerCommand`s on the STA thread.
-    pub fn query_for_items(
+    fn query_matching(
         items: &[PathBuf],
         background: bool,
-    ) -> (Vec<PackagedShown>, Vec<IExplorerCommand>) {
-        let blocked = blocked_clsids();
-        let wanted: Vec<DeclaredVerb> = declared_verbs()
+        expand_submenus: bool,
+    ) -> (Vec<PackagedShown>, Vec<StoredPkgCmd>) {
+        let (declared, blocked) = declared_and_blocked();
+        let wanted: Vec<DeclaredVerb> = declared
             .into_iter()
             .filter(|d| {
                 applies(&d.types, items, background)
@@ -813,12 +972,75 @@ mod win {
                     &d.package_root,
                     &mut keep,
                     0,
+                    expand_submenus,
                 ) {
                     out.push(shown);
                 }
             }
         }
         (out, keep)
+    }
+
+    /// Queries all matching Win11 packaged `IExplorerCommand`s (including submenus) on the STA thread.
+    pub fn query_for_items(
+        items: &[PathBuf],
+        background: bool,
+    ) -> (Vec<PackagedShown>, Vec<StoredPkgCmd>) {
+        query_matching(items, background, true)
+    }
+
+    /// Fast top-level query: skips `EnumSubCommands` until the user actually opens a submenu.
+    pub fn query_top_level(
+        items: &[PathBuf],
+        background: bool,
+    ) -> (Vec<PackagedShown>, Vec<StoredPkgCmd>) {
+        query_matching(items, background, false)
+    }
+
+    /// Lazily enumerates subcommands of a previously stored packaged `IExplorerCommand`.
+    pub fn query_subcommands(
+        parent_idx: usize,
+        items: &[PathBuf],
+        keep: &mut Vec<StoredPkgCmd>,
+    ) -> Vec<PackagedShown> {
+        let Some(entry) = keep.get(parent_idx) else {
+            return Vec::new();
+        };
+        let parent_cmd = entry.cmd.clone();
+        let clsid_str = entry.clsid_str.clone();
+        let package_full = entry.package_full.clone();
+        let package_root = entry.package_root.clone();
+
+        let Ok(array) = make_item_array(items) else {
+            return Vec::new();
+        };
+        let Ok(enumerator) = (unsafe { parent_cmd.EnumSubCommands() }) else {
+            return Vec::new();
+        };
+        let mut children = Vec::new();
+        loop {
+            let mut got: [Option<IExplorerCommand>; 1] = [None];
+            let mut n = 0u32;
+            if unsafe { enumerator.Next(&mut got, Some(&mut n)) }.is_err() || n == 0 {
+                break;
+            }
+            if let Some(sub_cmd) = got[0].take() {
+                let sub_key = format!("{clsid_str}:sub{}", keep.len());
+                if let Some(shown) = collect_cmd(
+                    &sub_cmd,
+                    &sub_key,
+                    &array,
+                    &package_full,
+                    &package_root,
+                    keep,
+                    1,
+                    true,
+                ) {
+                    children.push(shown);
+                }
+            }
+        }
+        children
     }
 
     /// Invokes a stored `IExplorerCommand` on the STA thread.

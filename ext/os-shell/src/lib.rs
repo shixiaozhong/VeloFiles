@@ -410,6 +410,41 @@ impl OsShell {
         }
     }
 
+    /// Prewarms the Windows shell STA thread and packaged app context-menu manifest/DLL caches
+    /// asynchronously in the background so the first right-click opens instantaneously.
+    pub fn prewarm_shell_menu() {
+        context_menu::prewarm_shell_menu();
+    }
+
+    /// Fast primary-menu query: queries ONLY top-level Windows 11 packaged `IExplorerCommand`
+    /// items (skipping classic `IContextMenu` and deferring `EnumSubCommands` until submenu open).
+    pub async fn query_packaged_shell_menu(
+        paths: Vec<String>,
+        background: bool,
+    ) -> Result<ShellMenuResult, String> {
+        blocking(move || context_menu::query_packaged_shell_menu(paths, background))
+            .await
+            .map_err(|e| format!("Packaged shell menu query task failed: {e}"))?
+    }
+
+    /// Lazily enumerates subcommands of a packaged `IExplorerCommand` submenu on an active session.
+    pub async fn query_packaged_submenu(session_id: f64, item_id: u32) -> Result<String, String> {
+        blocking(move || context_menu::query_packaged_submenu(session_id, item_id))
+            .await
+            .map_err(|e| format!("Packaged shell submenu query task failed: {e}"))?
+    }
+
+    /// Queries ONLY classic Win32 `IContextMenu` extensions (for `More options ▸` and pinned classic items).
+    pub async fn query_classic_shell_menu(
+        paths: Vec<String>,
+        background: bool,
+        extended: bool,
+    ) -> Result<ShellMenuResult, String> {
+        blocking(move || context_menu::query_classic_shell_menu(paths, background, extended))
+            .await
+            .map_err(|e| format!("Classic shell menu query task failed: {e}"))?
+    }
+
     /// Asynchronously queries third-party Windows Shell context menu extensions (`IContextMenu` + Win11 `IExplorerCommand`)
     /// on a blocking worker + dedicated STA thread so the UI thread never stalls.
     pub async fn query_shell_menu(

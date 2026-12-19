@@ -408,10 +408,26 @@ export function setupAppRuntime(options: {
     requestAppQuit();
   });
 
+  // Prewarm Windows shell STA thread & packaged app manifest/DLL caches shortly after startup
+  // so the very first right-click opens without manifest-scanning latency.
+  let prewarmShellTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    prewarmShellTimer = null;
+    if (disposed) return;
+    try {
+      OsShell.prewarmShellMenu?.();
+    } catch {
+      // ignore on non-desktop runtimes or minimal test stand-ins
+    }
+  }, 800);
+
   Application.setQuitRequestOptions({ system: true });
 
   const stopQuit = Application.on("quit", () => {
     disposed = true;
+    if (prewarmShellTimer !== null) {
+      clearTimeout(prewarmShellTimer);
+      prewarmShellTimer = null;
+    }
     clearIdleTrimTimer();
     relaunch.dispose();
     Tray.set(null);
@@ -431,6 +447,10 @@ export function setupAppRuntime(options: {
 
   cleanup(() => {
     disposed = true;
+    if (prewarmShellTimer !== null) {
+      clearTimeout(prewarmShellTimer);
+      prewarmShellTimer = null;
+    }
     clearIdleTrimTimer();
     relaunch.dispose();
     Tray.set(null);

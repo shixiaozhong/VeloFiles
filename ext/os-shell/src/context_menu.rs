@@ -34,6 +34,7 @@ pub struct ShellMenuItem {
     pub enabled: bool,
     pub separator: bool,
     pub source: &'static str,
+    pub has_submenu: bool,
     pub children: Vec<ShellMenuItem>,
 }
 
@@ -179,12 +180,12 @@ mod win {
     };
     use windows::core::{Interface, PCSTR, PCWSTR, PSTR, PWSTR, w};
 
-    use crate::packaged_verbs::{self, PackagedShown};
+    use crate::packaged_verbs::{self, PackagedShown, StoredPkgCmd};
     use crate::sta::{self, MENU_HOOK};
 
     const CMIC_MASK_UNICODE: u32 = 0x4000;
     const PKG_CMD_BASE: u32 = 0x10000;
-    const MAX_SESSIONS: usize = 4;
+    const MAX_SESSIONS: usize = 8;
 
     static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -193,7 +194,7 @@ mod win {
         cm: Option<IContextMenu>,
         dir: Option<PathBuf>,
         hmenu: Option<HMENU>,
-        pkg_cmds: Vec<IExplorerCommand>,
+        pkg_cmds: Vec<StoredPkgCmd>,
         pkg_items: Vec<PathBuf>,
     }
 
@@ -500,6 +501,7 @@ mod win {
                     enabled: false,
                     separator: true,
                     source: "classic",
+                    has_submenu: false,
                     children: Vec::new(),
                 });
                 continue;
@@ -543,6 +545,7 @@ mod win {
             let verb = pre_verb;
 
             let key = make_stable_key("verb", &verb, &label);
+            let has_submenu = !children.is_empty();
             out.push(ShellMenuItem {
                 key,
                 id,
@@ -553,6 +556,7 @@ mod win {
                 enabled: !mii.fState.contains(MFS_DISABLED),
                 separator: false,
                 source: "classic",
+                has_submenu,
                 children,
             });
         }
@@ -561,8 +565,11 @@ mod win {
 
     fn convert_packaged(p: PackagedShown) -> ShellMenuItem {
         let has_children = !p.children.is_empty();
+        let has_submenu = p.has_submenu || has_children;
         ShellMenuItem {
             key: format!("pkg:{}", p.clsid_str),
+            // Keep `PKG_CMD_BASE + idx` on lazy submenu parents (`has_submenu && !has_children`)
+            // so TSX can call `query_packaged_submenu(sessionId, item.id)` on demand.
             id: if has_children {
                 0
             } else {
@@ -575,6 +582,7 @@ mod win {
             enabled: p.enabled,
             separator: false,
             source: "packaged",
+            has_submenu,
             children: p.children.into_iter().map(convert_packaged).collect(),
         }
     }
@@ -644,16 +652,177 @@ mod win {
         }
     }
 
+    /// Warms up the STA shell thread (`OleInitialize` + owner HWND) and pre-scans installed
+    /// Windows 11 packaged app manifests & `PackagedCom` DLL paths off the UI thread.
+    pub fn prewarm_shell_menu() {
+        sta::post(|_owner| {});
+        let _ = std::thread::Builder::new()
+            .name("velofiles-shell-prewarm".into())
+            .spawn(|| {
+                packaged_verbs::prewarm();
+            });
+    }
+
+    fn normalize_paths(paths: Vec<String>) -> Vec<PathBuf> {
+        paths
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| PathBuf::from(s.replace('/', "\\")))
+            .collect()
+    }
+
+    /// Fast primary-menu query: queries ONLY top-level Windows 11 packaged `IExplorerCommand`
+    /// items (skipping classic `IContextMenu` and deferring `EnumSubCommands` until hover).
+    pub fn query_packaged_shell_menu(
+        paths: Vec<String>,
+        background: bool,
+    ) -> Result<ShellMenuResult, String> {
+        let path_bufs = normalize_paths(paths);
+        if path_bufs.is_empty() {
+            return Ok(ShellMenuResult {
+                session_id: 0.0,
+                items_json: "[]".to_owned(),
+            });
+        }
+
+        sta::call(Duration::from_secs(6), move |_owner| {
+            let (pkg_shown, pkg_cmds) = packaged_verbs::query_top_level(&path_bufs, background);
+            let items: Vec<ShellMenuItem> = pkg_shown.into_iter().map(convert_packaged).collect();
+
+            let session_id = if pkg_cmds.is_empty() {
+                0
+            } else {
+                let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+                keep_session(Session {
+                    id,
+                    cm: None,
+                    dir: working_dir(&path_bufs, background),
+                    hmenu: None,
+                    pkg_cmds,
+                    pkg_items: path_bufs,
+                });
+                id
+            };
+
+            let items_json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_owned());
+            Ok(ShellMenuResult {
+                session_id: session_id as f64,
+                items_json,
+            })
+        })
+        .ok_or_else(|| "Timed out querying packaged Windows shell menu.".to_owned())?
+    }
+
+    /// Lazily enumerates subcommands of a packaged `IExplorerCommand` submenu inside an active session.
+    pub fn query_packaged_submenu(session_id: f64, item_id: u32) -> Result<String, String> {
+        let sid = session_id as u64;
+        if sid == 0 || item_id < PKG_CMD_BASE {
+            return Ok("[]".to_owned());
+        }
+        let parent_idx = (item_id - PKG_CMD_BASE) as usize;
+        sta::call(Duration::from_secs(6), move |_owner| {
+            let children_shown = SESSIONS.with(|v| {
+                let mut v = v.borrow_mut();
+                let Some(session) = v.iter_mut().find(|s| s.id == sid) else {
+                    return Vec::new();
+                };
+                let items_snapshot = session.pkg_items.clone();
+                packaged_verbs::query_subcommands(
+                    parent_idx,
+                    &items_snapshot,
+                    &mut session.pkg_cmds,
+                )
+            });
+            let converted: Vec<ShellMenuItem> =
+                children_shown.into_iter().map(convert_packaged).collect();
+            Ok(serde_json::to_string(&converted).unwrap_or_else(|_| "[]".to_owned()))
+        })
+        .ok_or_else(|| "Timed out querying packaged shell submenu.".to_owned())?
+    }
+
+    /// Queries ONLY classic Win32 `IContextMenu` shell extensions (for `More options ▸` and
+    /// user-pinned classic verbs), leaving the primary menu completely unblocked.
+    pub fn query_classic_shell_menu(
+        paths: Vec<String>,
+        background: bool,
+        extended: bool,
+    ) -> Result<ShellMenuResult, String> {
+        let path_bufs = normalize_paths(paths);
+        if path_bufs.is_empty() {
+            return Ok(ShellMenuResult {
+                session_id: 0.0,
+                items_json: "[]".to_owned(),
+            });
+        }
+
+        sta::call(Duration::from_secs(8), move |owner| {
+            let mut items: Vec<ShellMenuItem> = Vec::new();
+            let mut classic_cm: Option<IContextMenu> = None;
+            let mut classic_hmenu: Option<HMENU> = None;
+            let cm_res = if background {
+                menu_for_background(owner, &path_bufs[0])
+            } else {
+                menu_for_items(owner, &path_bufs)
+            };
+
+            if let Ok(cm) = cm_res {
+                sta::pin_com_module(&cm);
+                if let Ok(hmenu) = unsafe { CreatePopupMenu() } {
+                    let mut flags = CMF_NORMAL | CMF_EXPLORE;
+                    if !background {
+                        flags |= CMF_CANRENAME;
+                    }
+                    if extended {
+                        flags |= CMF_EXTENDEDVERBS;
+                    }
+                    let qok =
+                        unsafe { cm.QueryContextMenu(hmenu, 0, 1, 0x7FFF, flags) }.is_ok();
+                    if qok {
+                        let cm3: Option<IContextMenu3> = cm.cast().ok();
+                        let cm2: Option<IContextMenu2> = cm.cast().ok();
+                        items = unsafe { read_hmenu(&cm, cm3.as_ref(), cm2.as_ref(), hmenu, 0) };
+                        classic_cm = Some(cm);
+                        classic_hmenu = Some(hmenu);
+                    } else {
+                        unsafe {
+                            let _ = DestroyMenu(hmenu);
+                        }
+                    }
+                }
+            }
+
+            normalize_separators(&mut items);
+
+            let session_id = if classic_cm.is_none() {
+                0
+            } else {
+                let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+                keep_session(Session {
+                    id,
+                    cm: classic_cm,
+                    dir: working_dir(&path_bufs, background),
+                    hmenu: classic_hmenu,
+                    pkg_cmds: Vec::new(),
+                    pkg_items: path_bufs,
+                });
+                id
+            };
+
+            let items_json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_owned());
+            Ok(ShellMenuResult {
+                session_id: session_id as f64,
+                items_json,
+            })
+        })
+        .ok_or_else(|| "Timed out querying classic Windows shell menu.".to_owned())?
+    }
+
     pub fn query_shell_menu(
         paths: Vec<String>,
         background: bool,
         extended: bool,
     ) -> Result<ShellMenuResult, String> {
-        let path_bufs: Vec<PathBuf> = paths
-            .into_iter()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| PathBuf::from(s.replace('/', "\\")))
-            .collect();
+        let path_bufs = normalize_paths(paths);
         if path_bufs.is_empty() {
             return Ok(ShellMenuResult {
                 session_id: 0.0,
@@ -683,6 +852,7 @@ mod win {
                     enabled: false,
                     separator: true,
                     source: "packaged",
+                    has_submenu: false,
                     children: Vec::new(),
                 });
             }
@@ -766,10 +936,10 @@ mod win {
             };
             if item_id >= PKG_CMD_BASE {
                 let idx = (item_id - PKG_CMD_BASE) as usize;
-                let Some(cmd) = session.pkg_cmds.get(idx) else {
+                let Some(entry) = session.pkg_cmds.get(idx) else {
                     return Err("Packaged shell command index out of bounds.".to_owned());
                 };
-                packaged_verbs::invoke_command(cmd, &session.pkg_items)?;
+                packaged_verbs::invoke_command(&entry.cmd, &session.pkg_items)?;
                 return Ok("invoked:packaged".to_owned());
             }
             if item_id == 0 {
@@ -901,6 +1071,37 @@ mod win {
 pub use win::*;
 
 #[cfg(not(windows))]
+pub fn prewarm_shell_menu() {}
+
+#[cfg(not(windows))]
+pub fn query_packaged_shell_menu(
+    _paths: Vec<String>,
+    _background: bool,
+) -> Result<ShellMenuResult, String> {
+    Ok(ShellMenuResult {
+        session_id: 0.0,
+        items_json: "[]".to_owned(),
+    })
+}
+
+#[cfg(not(windows))]
+pub fn query_packaged_submenu(_session_id: f64, _item_id: u32) -> Result<String, String> {
+    Ok("[]".to_owned())
+}
+
+#[cfg(not(windows))]
+pub fn query_classic_shell_menu(
+    _paths: Vec<String>,
+    _background: bool,
+    _extended: bool,
+) -> Result<ShellMenuResult, String> {
+    Ok(ShellMenuResult {
+        session_id: 0.0,
+        items_json: "[]".to_owned(),
+    })
+}
+
+#[cfg(not(windows))]
 pub fn query_shell_menu(
     _paths: Vec<String>,
     _background: bool,
@@ -970,6 +1171,7 @@ mod tests {
             enabled: false,
             separator: true,
             source: "classic",
+            has_submenu: false,
             children: Vec::new(),
         };
         let row = |id, label: &str| ShellMenuItem {
@@ -982,6 +1184,7 @@ mod tests {
             enabled: true,
             separator: false,
             source: "classic",
+            has_submenu: false,
             children: Vec::new(),
         };
 
