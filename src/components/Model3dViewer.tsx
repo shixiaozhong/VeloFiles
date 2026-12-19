@@ -382,8 +382,11 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
 
       {/* Bottom Geometry & Metadata Bar (hidden in compact Details pane mode) */}
       <If when={!props.compact}>
-        <View class="h-8 flex-row items-center justify-between gap-2 border-t border-border bg-card px-3">
-          <View class="flex-row items-center gap-2 overflow-hidden">
+        <View
+          testID="model3d-footer-bar"
+          class="min-h-8 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-1.5"
+        >
+          <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
             <Text class="text-xs font-medium text-foreground tabular-nums">
               {fmtDim(props.model.sizeX)} × {fmtDim(props.model.sizeY)} ×{" "}
               {fmtDim(props.model.sizeZ)} {props.model.unit}

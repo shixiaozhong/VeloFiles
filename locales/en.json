@@ -1309,7 +1309,7 @@
       "more3dSettings": "More 3D viewport settings…",
       "optional3dTitle": "3D Model Preview is an optional official plugin",
       "optional3dDesc": "Install “3D Model Preview” in Plugin Marketplace to preview STL, OBJ, GLB, glTF, and 3MF models.",
-      "openManagerBtn": "Manage plugins",
+      "openManagerBtn": "Open Plugin Marketplace",
       "recommendInstallHint": "Install the official “%{name}” plugin to preview this file interactively.",
       "recommendEnableHint": "Enable the installed “%{name}” plugin to preview this file.",
       "installOfficialCta": "Install plugin",

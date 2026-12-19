@@ -1309,7 +1309,7 @@
       "more3dSettings": "更多 3D 视口设置…",
       "optional3dTitle": "3D 模型预览已拆分为官方可选插件",
       "optional3dDesc": "前往“插件市场”按需安装“3D 模型预览”后，即可预览 STL、OBJ、GLB、glTF 与 3MF 三维模型并配置视口参数。",
-      "openManagerBtn": "前往插件管理",
+      "openManagerBtn": "前往插件市场",
       "recommendInstallHint": "安装官方“%{name}”插件即可开启此文件的交互式预览。",
       "recommendEnableHint": "启用已安装的“%{name}”插件即可预览此文件。",
       "installOfficialCta": "一键安装插件",
