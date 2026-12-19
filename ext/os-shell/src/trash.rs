@@ -13,6 +13,8 @@ const WINDOWS_EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
 pub struct TrashItem {
     /// Internal identifier (path to the Recycle Bin metadata file or trashed entry).
     pub id: String,
+    /// Actual trashed file or directory, distinct from its Windows $I metadata record.
+    pub stored_path: String,
     /// Original file or folder name before deletion.
     pub name: String,
     /// Full original path where the item lived before deletion.
@@ -362,6 +364,7 @@ pub fn list_trash() -> Result<Vec<TrashItem>, String> {
             };
             items.push(TrashItem {
                 id: i_path.to_string_lossy().into_owned(),
+                stored_path: r_path.to_string_lossy().into_owned(),
                 name,
                 original_path,
                 original_dir,
@@ -509,6 +512,7 @@ pub fn list_trash() -> Result<Vec<TrashItem>, String> {
             .unwrap_or(0.0);
         items.push(TrashItem {
             id: p.to_string_lossy().into_owned(),
+            stored_path: p.to_string_lossy().into_owned(),
             name,
             original_path: p.to_string_lossy().into_owned(),
             original_dir: dir.to_string_lossy().into_owned(),

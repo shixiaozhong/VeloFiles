@@ -1,6 +1,7 @@
 // E2E tests for file transfer, conflicts, undo/redo, tags, batch rename, drag & drop, and folder sizes.
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
+import type { SystemIconRequest, TrashItem } from "os-shell";
 import { renameSelectionEnd } from "../src/components/InlineRenameInput";
 import { formatBytes, pathToFileUrl } from "../src/format";
 import { createExternalDrop } from "../src/components/file-list/fileListInteractions";
@@ -1295,10 +1296,50 @@ test("supports slow-second-click inline rename while preserving double-click, mu
   }
 });
 
+test("Recycle Bin requests icons by original extension and reads embedded icons from stored files", async () => {
+  const items: TrashItem[] = ["photo.WEBP", "track.flac", "app.exe", "app.exe", "folder.exe"].map(
+    (name, i) => ({
+      id: `C:\\Bin\\$I${i}`,
+      storedPath: `C:\\Bin\\$R${i}`,
+      originalPath: `C:\\Docs\\${name}`,
+      originalDir: "C:\\Docs",
+      name,
+      isDir: i === 4,
+      size: 0,
+      deletedMs: i + 1,
+    }),
+  );
+  const requests: SystemIconRequest[] = [];
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.listTrash": async () => items,
+        "OsShell.systemIconsBatch": async (batch: SystemIconRequest[]) => {
+          requests.push(...batch);
+          return batch.map(({ key }) => ({ key, uri: null }));
+        },
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Recycle Bin");
+  await app.waitFor("id:trash-list >> label:photo.WEBP");
+  await app.waitUntil(() => requests.some((r) => r.path === items[2].storedPath));
+  const keys = requests.map((r) => r.key);
+  expect(keys).toContain("sm:ext:webp");
+  expect(keys).toContain("sm:ext:flac");
+  expect(keys).toContain("sm:file:c:\\bin\\$r2");
+  expect(keys).toContain("sm:file:c:\\bin\\$r3");
+  expect(requests.some((r) => r.path === items[4].storedPath && !r.isDir)).toBe(false);
+  expect(requests.some((r) => items.some((it) => r.path === it.originalPath || r.path === it.id))).toBe(false);
+});
+
 test("supports Ctrl+Z undo and Ctrl+Y redo after deleting files to Recycle Bin", async () => {
   // 1. Unit checks for disambiguating multiple historical Recycle Bin items for the same path
   const oldItem = {
     id: "$I_old",
+    storedPath: "$R_old",
     name: "report.txt",
     originalPath: "C:\\Work\\report.txt",
     originalDir: "C:\\Work",
@@ -1308,6 +1349,7 @@ test("supports Ctrl+Z undo and Ctrl+Y redo after deleting files to Recycle Bin",
   };
   const newItem = {
     id: "$I_new",
+    storedPath: "$R_new",
     name: "report.txt",
     originalPath: "c:\\work\\REPORT.TXT",
     originalDir: "c:\\work",
@@ -1399,8 +1441,7 @@ test("supports Ctrl+Z undo and Ctrl+Y redo after deleting files to Recycle Bin",
             }
             return count;
           },
-          "OsShell.listTrash": async () =>
-            fakeBin.map(({ storedPath: _s, ...meta }) => meta),
+          "OsShell.listTrash": async () => fakeBin.slice(),
           "OsShell.restoreTrashItem": async (id: string) => {
             const idx = fakeBin.findIndex((it) => it.id === id);
             if (idx === -1) return null;

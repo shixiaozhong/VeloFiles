@@ -2,7 +2,10 @@ import { pathConflict, withPaths } from "../store/pathConflicts";
 import type { PressEvent } from "nsh";
 import { Clipboard, computed, effect, List, resource, signal, View } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
+import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell, type TrashItem } from "os-shell";
+import { splitEntryName } from "../batchRename";
+import { FileEntryIcon } from "./FileEntryIcon";
 import { compareNatural, formatBytes, formatDate } from "../format";
 import { t } from "../i18n";
 import {
@@ -30,6 +33,21 @@ import {
 } from "../ui";
 
 type TrashSortKey = "deleted" | "name" | "size" | "location";
+
+// Use the original name for type associations and the stored file for embedded icons.
+function trashIconEntry(item: TrashItem): FileEntry {
+  const extension = splitEntryName(item.name, item.isDir).ext.slice(1).toLowerCase();
+  return {
+    name: item.name,
+    path: item.storedPath,
+    isDir: item.isDir,
+    isHidden: false,
+    size: item.size,
+    modifiedMs: 0,
+    extension,
+    kind: FileSystem.classifyKind(item.isDir, extension),
+  };
+}
 
 const SORT_OPTIONS: { id: TrashSortKey; label: () => string }[] = [
   { id: "deleted", label: () => t("trash.sortDeleted") },
@@ -489,6 +507,7 @@ export function TrashView() {
               contentClass="px-2 py-1.5 gap-0.5"
             >
               {(item) => {
+                const iconEntry = computed(() => trashIconEntry(item()));
                 const isSelected = () => selectedSet().has(item().id);
                 const contextIds = () =>
                   isSelected() && activeSelectedIds().length > 1
@@ -511,11 +530,7 @@ export function TrashView() {
                         } ${MOTION_CLASSES.hoverWash}`}
                       >
                         <View class="flex-1 min-w-44 overflow-hidden flex-row items-center gap-2 pe-2">
-                          <Icon
-                            name={item().isDir ? "folder" : "file"}
-                            size={15}
-                            tone={item().isDir ? "folder" : "muted"}
-                          />
+                          <FileEntryIcon entry={iconEntry()} size={16} showGitBadge={false} />
                           <Text class="min-w-0 flex-1 overflow-hidden truncate text-xs font-medium text-foreground">
                             {item().name}
                           </Text>

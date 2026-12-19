@@ -57,6 +57,11 @@ impl FileSystem {
         ops::quick_access()
     }
 
+    /// Classifies an entry by extension without accessing the file system.
+    pub fn classify_kind(is_dir: bool, extension: String) -> FileKind {
+        ops::classify_kind(is_dir, &extension.to_ascii_lowercase())
+    }
+
     /// Lists all files and folders inside `path`.
     pub async fn list_dir(path: String, show_hidden: bool) -> Result<DirListing, String> {
         #[cfg(not(target_arch = "wasm32"))]
