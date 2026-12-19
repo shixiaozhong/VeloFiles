@@ -40,6 +40,12 @@ pub struct InstalledPluginRecord {
     pub approval: String,
 }
 
+#[derive(Default, JsObject)]
+pub struct PluginInventory {
+    pub installed: Vec<InstalledPluginRecord>,
+    pub unsigned_official_ids: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MinimalManifest {
@@ -467,11 +473,14 @@ fn install_folder_impl(source_dir: &Path, approval: Option<&str>) -> Result<Inst
 }
 
 fn scan_plugins_impl() -> Vec<InstalledPluginRecord> {
-    let root = resolve_plugins_root();
-    let Ok(entries) = fs::read_dir(&root) else {
-        return Vec::new();
+    scan_inventory(&resolve_plugins_root()).installed
+}
+
+fn scan_inventory(root: &Path) -> PluginInventory {
+    let mut inventory = PluginInventory::default();
+    let Ok(entries) = fs::read_dir(root) else {
+        return inventory;
     };
-    let mut list = Vec::new();
     for item in entries.flatten() {
         let dir_name = item.file_name();
         let name_str = dir_name.to_string_lossy();
@@ -479,13 +488,17 @@ fn scan_plugins_impl() -> Vec<InstalledPluginRecord> {
             continue;
         }
         let path = item.path();
-        if !path.is_dir() {
+        if !item.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         if let Ok((minimal, manifest_json)) = validate_plugin_dir(&path) {
             if minimal.id == name_str.as_ref() {
+                if trust::is_unsigned_official(&path, &minimal.id) {
+                    inventory.unsigned_official_ids.push(minimal.id);
+                    continue;
+                }
                 let Ok(identity) = trust::inspect(&path, &minimal, true) else { continue; };
-                list.push(InstalledPluginRecord {
+                inventory.installed.push(InstalledPluginRecord {
                     id: minimal.id,
                     publisher: identity.publisher, verified_official: identity.official, approval: identity.approval,
                     install_dir: path.to_string_lossy().into_owned(),
@@ -494,8 +507,9 @@ fn scan_plugins_impl() -> Vec<InstalledPluginRecord> {
             }
         }
     }
-    list.sort_by(|a, b| a.id.cmp(&b.id));
-    list
+    inventory.installed.sort_by(|a, b| a.id.cmp(&b.id));
+    inventory.unsigned_official_ids.sort();
+    inventory
 }
 
 fn resolve_entry_impl(plugin_id: &str, entry_rel: &str) -> Result<PathBuf, String> {
@@ -654,6 +668,18 @@ impl PluginHost {
             Some(candidate.to_string_lossy().into_owned())
         } else {
             None
+        }
+    }
+
+    /// One snapshot. Never expose manifests or entry points for blocked plugins.
+    pub async fn scan_plugin_inventory() -> PluginInventory {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(|| scan_inventory(&resolve_plugins_root())).await.unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            scan_inventory(&resolve_plugins_root())
         }
     }
 
@@ -881,6 +907,33 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vf_plugin_host_test_{tag}_{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn legacy_inventory_excludes_invalid_signatures_and_changed_approvals() {
+        let root = make_temp_dir("legacy");
+        let dir = root.join("official.batch-number");
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("plugin.json"),
+            r#"{"id":"official.batch-number","name":"Legacy","version":"1","runtime":"script","entry":"index.js"}"#,
+        ).unwrap();
+        fs::write(dir.join("index.js"), "old").unwrap();
+        let inventory = scan_inventory(&root);
+        assert!(inventory.installed.is_empty());
+        assert_eq!(inventory.unsigned_official_ids, ["official.batch-number"]);
+        assert!(commit_staged_plugin(&dir, &root, None).is_err());
+
+        let digest = Sha256::digest(signing_payload(&dir).unwrap());
+        fs::write(dir.join(trust::RECEIPT), format!("{digest:x}")).unwrap();
+        assert_eq!(scan_inventory(&root).unsigned_official_ids.len(), 1);
+        fs::write(dir.join("plugin.sig"), "invalid").unwrap();
+        assert!(scan_inventory(&root).unsigned_official_ids.is_empty());
+        fs::remove_file(dir.join("plugin.sig")).unwrap();
+        fs::write(dir.join("index.js"), "changed").unwrap();
+        assert!(scan_inventory(&root).unsigned_official_ids.is_empty());
+        assert!(scan_inventory(&root).installed.is_empty());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

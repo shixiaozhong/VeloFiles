@@ -9,6 +9,21 @@ use std::{collections::BTreeMap, fs, path::Path};
 pub const RECEIPT: &str = ".vf-approved";
 const SIGNATURE: &str = "plugin.sig";
 
+// A migration hint never grants an identity. A broken signature or a mismatched
+// approval (including a signed install stripped of its signature) is not legacy.
+pub fn is_unsigned_official(dir: &Path, id: &str) -> bool {
+    if !id.starts_with("official.")
+        || !matches!(fs::symlink_metadata(dir.join(SIGNATURE)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return false;
+    }
+    let Ok(data) = payload(dir) else { return false };
+    match fs::read_to_string(dir.join(RECEIPT)) {
+        Ok(receipt) => receipt == format!("{:x}", Sha256::digest(data)),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Publisher {

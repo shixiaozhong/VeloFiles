@@ -9,6 +9,7 @@ import {
   currentWindowId,
   PluginReviewCancelled,
   catalogRefreshing,
+  dismissToast,
   getCatalogPackageForCurrentPlatform,
   getInstalledPlugin,
   getPluginSettingValue,
@@ -21,15 +22,18 @@ import {
   isInstallingPlugin,
   isOfficialPreviewPackId,
   localizedPluginText,
+  needsPluginMigration,
   OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID,
   OFFICIAL_GIT_PLUGIN_ID,
   officialCatalog,
   openPluginsDirectory,
+  pendingPluginMigrations,
   refreshInstalledPlugins,
   refreshOfficialPluginCatalog,
   setPluginEnabled,
   setPluginSettingValue,
   showNotice,
+  toasts,
   uninstallPluginById,
   type InstalledPlugin,
   type OfficialPluginCatalogItem,
@@ -247,7 +251,7 @@ function MarketplacePluginCard(props: {
   const showUninstall = () => installedHover() || installedFocused();
   const hasUpdate = () => {
     const inst = installed();
-    return Boolean(inst && inst.manifest.version !== props.item.version);
+    return needsPluginMigration(props.item.id) || Boolean(inst && inst.manifest.version !== props.item.version);
   };
   const pkgSize = () => formatPackageSize(getCatalogPackageForCurrentPlatform(props.item)?.size);
   const metaLine = () => {
@@ -534,6 +538,15 @@ export function SettingsPluginsSection(props: {
   const enabledInstalledCount = computed(
     () => installedPlugins().filter((p) => p.enabled).length,
   );
+  const migrations = pendingPluginMigrations;
+  const installedCount = () => installedPlugins().length + migrations().length;
+  // Once the persistent prompt is visible, the startup toast can cover a row.
+  effect(() => {
+    if (!props.showCard("plugins", PLUGINS_KEYWORDS) || !migrations().length) return;
+    const message = t("settings.plugins.migrationNotice", { count: migrations().length });
+    const notice = toasts().find((toast) => toast.message === message);
+    if (notice) queueMicrotask(() => dismissToast(notice.id));
+  });
 
   const handleImportArchive = async () => {
     if (importing()) return;
@@ -585,16 +598,18 @@ export function SettingsPluginsSection(props: {
   };
 
   const handleInstallOfficial = async (item: OfficialPluginCatalogItem) => {
+    const migrating = needsPluginMigration(item.id);
     try {
       const installed = await installOfficialPlugin(item);
       showNotice(
-        t("settings.plugins.installSuccess", {
+        t(migrating ? "settings.plugins.migrationSuccess" : "settings.plugins.installSuccess", {
           name: localizedPluginText(installed.manifest.name, installed.manifest.nameZh),
         }),
       );
     } catch (err) {
       if (err instanceof PluginReviewCancelled) return;
-      showNotice(err instanceof Error ? err.message : String(err), true);
+      const reason = err instanceof Error ? err.message : String(err);
+      showNotice(migrating ? t("settings.plugins.migrationFailed", { reason }) : reason, true);
     }
   };
 
@@ -683,15 +698,15 @@ export function SettingsPluginsSection(props: {
               </Text>
               <View
                 class={`rounded-full px-1.5 py-0.5 ${
-                  installedPlugins().length > 0 ? "bg-primary/15" : "bg-muted"
+                  installedCount() > 0 ? "bg-primary/15" : "bg-muted"
                 }`}
               >
                 <Text
                   class={`text-[10px] font-semibold tabular-nums ${
-                    installedPlugins().length > 0 ? "text-primary" : "text-muted-foreground"
+                    installedCount() > 0 ? "text-primary" : "text-muted-foreground"
                   }`}
                 >
-                  {String(installedPlugins().length)}
+                  {String(installedCount())}
                 </Text>
               </View>
             </Tab>
@@ -716,7 +731,10 @@ export function SettingsPluginsSection(props: {
               variant="outline"
               size="sm"
               disabled={catalogRefreshing()}
-              onPress={() => void refreshOfficialPluginCatalog()}
+              onPress={() => {
+                void refreshInstalledPlugins();
+                void refreshOfficialPluginCatalog();
+              }}
             />
 
             <Menu
@@ -755,6 +773,48 @@ export function SettingsPluginsSection(props: {
             </Menu>
           </View>
         </View>
+
+        <If when={migrations().length > 0 && activeTab() !== "runtime"}>
+          <View testID="plugin-migration-panel" class="gap-3 rounded-xl border border-border bg-background/50 p-3.5">
+            <View class="flex-row items-center gap-3">
+              <Icon name="shield" size={18} tone="primary" />
+              <View class="min-w-0 flex-1 gap-1">
+                <Text class="text-[13px] font-semibold text-foreground">
+                  {t("settings.plugins.migrationTitle", { count: migrations().length })}
+                </Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.plugins.migrationHint")}</Text>
+              </View>
+              <If when={activeTab() !== "installed"}>
+                <Button testID="plugin-migration-view" label={t("settings.plugins.migrationView")}
+                  variant="outline" onPress={() => activeTab.set("installed")} />
+              </If>
+            </View>
+            <If when={activeTab() === "installed"}>
+              <Each of={migrations()} key={(m) => m.item.id}>
+                {(migration) => {
+                  const item = () => migration().item;
+                  const name = () => localizedPluginText(item().name, item().nameZh);
+                  const busy = () => isInstallingPlugin(item().id);
+                  return (
+                    <View class="flex-row items-center gap-3 border-t border-border pt-3">
+                      <Icon name={resolvePluginIconName(item().icon)} size={16} tone="muted" />
+                      <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
+                        <Text class="text-[13px] font-medium text-foreground">{name()}</Text>
+                        <Text class="text-xs text-muted-foreground">
+                          {migration().wasEnabled ? t("settings.plugins.migrationEnabled") : t("settings.plugins.migrationDisabled")}
+                        </Text>
+                      </View>
+                      <Button testID={`plugin-migrate-${item().id}`} icon="download" size="xs" variant="outline"
+                        label={busy() ? t("settings.plugins.installing") : t("settings.plugins.migrationUpdate")}
+                        accessibilityLabel={t("settings.plugins.migrationUpdateA11y", { name: name() })}
+                        disabled={busy()} onPress={() => void handleInstallOfficial(item())} />
+                    </View>
+                  );
+                }}
+              </Each>
+            </If>
+          </View>
+        </If>
 
         {/* VIEW A: Categorized Plugin Marketplace */}
         <If when={activeTab() === "marketplace"}>
@@ -922,11 +982,11 @@ export function SettingsPluginsSection(props: {
         {/* VIEW B: Installed Plugins Manager */}
         <If when={activeTab() === "installed"}>
           <View testID="plugins-installed-view" class="gap-3">
-            <If when={installedPlugins().length > 0}>
+            <If when={installedCount() > 0}>
               <View class="flex-row items-center justify-between px-0.5">
                 <Text class="text-xs text-muted-foreground tabular-nums">
                   {t("settings.plugins.installedSummary", {
-                    total: installedPlugins().length,
+                    total: installedCount(),
                     enabled: enabledInstalledCount(),
                   })}
                 </Text>
@@ -934,7 +994,7 @@ export function SettingsPluginsSection(props: {
             </If>
 
             <If
-              when={installedPlugins().length > 0}
+              when={installedCount() > 0}
               else={
                 <View
                   testID="plugins-empty-installed"
@@ -1330,7 +1390,7 @@ export function SettingsPluginsSection(props: {
                 const busy = () => isInstallingPlugin(item().id);
                 const hasUpdate = () => {
                   const inst = installed();
-                  return Boolean(inst && inst.manifest.version !== item().version);
+                  return needsPluginMigration(item().id) || Boolean(inst && inst.manifest.version !== item().version);
                 };
                 return (
                   <View class="flex-row items-center gap-2">

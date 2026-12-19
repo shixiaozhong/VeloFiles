@@ -12,6 +12,107 @@ import {
 } from "../src/store";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
+function addUnsignedPlugin(root: string, id: string) {
+  const dir = FileSystem.createDir(root, id);
+  FileSystem.writeTextFile(FileSystem.createFile(dir, "plugin.json"), JSON.stringify({
+    id, version: "1.0.0", name: "Untrusted legacy name", official: true,
+    runtime: "script", entry: "index.js",
+  }));
+  FileSystem.writeTextFile(FileSystem.createFile(dir, "index.js"), "throw new Error('blocked');");
+}
+
+test("migrates unsigned official plugins only after review and keeps preferences", async () => {
+  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-legacy-${Date.now()}`);
+  const disabled = "official.batch-number";
+  const enabled = "official.dev-snippets";
+  const key = "explorer.plugins.v1";
+  const prefs = {
+    disabledIds: [disabled],
+    settings: { [disabled]: { separator: "_", startIndex: 7 }, [enabled]: { quoteStyle: "single" } },
+  };
+  PluginHost.setPluginsDirOverride(root);
+  try {
+    for (const id of [disabled, enabled, "official.unknown"]) addUnsignedPlugin(root, id);
+    expect((await PluginHost.scanPlugins()).length).toBe(0);
+    const app = await open(APP_ENTRY, { ...DESKTOP, storage: { [key]: JSON.stringify(prefs) } });
+    await app.waitFor("App.tsx");
+    await app.press("label:Settings");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:plugin-migration-view");
+    await app.press("id:plugin-migration-view");
+    await app.waitFor(`id:plugin-migrate-${disabled}`);
+    expect(app.shows("id:plugin-migrate-official.unknown")).toBe(false);
+    expect(app.shows("id:plugins-empty-installed")).toBe(false);
+    expect(app.texts().includes("Untrusted legacy name")).toBe(false);
+    expect(app.texts()).toContain("Will stay disabled");
+    expect(app.texts()).toContain("Will resume");
+    await app.press(`id:plugin-migrate-${disabled}`);
+    await app.waitFor("id:plugin-review-cancel");
+    await app.press("id:plugin-review-cancel");
+    await app.waitFor("id:plugin-access-dialog", { state: "gone" });
+    expect((await PluginHost.scanPluginInventory()).unsignedOfficialIds.includes(disabled)).toBe(true);
+    for (const id of [disabled, enabled]) {
+      await app.press(`id:plugin-migrate-${id}`);
+      await app.waitFor("id:plugin-review-approve");
+      await app.press("id:plugin-review-approve");
+      await app.waitFor(`id:installed-plugin-${id}`);
+      expect(app.accessibility(`id:plugin-enable-switch-${id}`)?.checked).toBe(String(id === enabled));
+    }
+    await app.waitFor("id:plugin-migration-panel", { state: "gone" });
+    const installed = await PluginHost.scanPlugins();
+    expect(installed.length).toBe(2);
+    expect(installed.every((p) => p.verifiedOfficial)).toBe(true);
+    expect(JSON.parse(app.storage()[key])).toEqual(prefs);
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("migrates the retired 3D plugin once, preferring an existing preview pack", async () => {
+  const oldId = "official.model3d-preview";
+  const id = OFFICIAL_PREVIEW_PACK_PLUGIN_ID;
+  const key = "explorer.plugins.v1";
+  for (const both of [false, true]) {
+    const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-3d-${Date.now()}`);
+    PluginHost.setPluginsDirOverride(root);
+    try {
+      addUnsignedPlugin(root, oldId);
+      if (both) addUnsignedPlugin(root, id);
+      const settings = { [oldId]: { detail: "fast" }, ...(both ? { [id]: { detail: "high" } } : {}) };
+      const app = await open(APP_ENTRY, {
+        ...DESKTOP,
+        storage: {
+          [key]: JSON.stringify({ disabledIds: [oldId], settings }),
+          "explorer.prefs.v1": JSON.stringify(both ? { previewModel3dDetail: "original" } : {}),
+        },
+      });
+      await app.waitFor("App.tsx");
+      await app.press("label:Settings");
+      await app.press("id:settings-nav-plugins");
+      await app.waitFor("id:plugin-migration-view");
+      await app.press("id:plugin-migration-view");
+      await app.waitFor(`id:plugin-migrate-${id}`);
+      expect(app.shows(`id:plugin-migrate-${oldId}`)).toBe(false);
+      await app.press(`id:plugin-migrate-${id}`);
+      await app.waitFor("id:plugin-review-approve");
+      await app.press("id:plugin-review-approve");
+      await app.waitFor(`id:installed-plugin-${id}`);
+      expect(app.accessibility(`id:plugin-enable-switch-${id}`)?.checked).toBe(String(both));
+      const saved = JSON.parse(app.storage()[key]);
+      expect(saved.settings[id].detail).toBe(both ? "high" : "fast");
+      expect(JSON.parse(app.storage()["explorer.prefs.v1"]).previewModel3dDetail).toBe(both ? "original" : "fast");
+      expect(saved.legacyPreviewReplaced).toBe(true);
+      await app.press(`id:plugin-uninstall-btn-${id}`);
+      await app.waitFor("id:plugins-empty-installed");
+      expect(app.shows("id:plugin-migration-panel")).toBe(false);
+    } finally {
+      PluginHost.setPluginsDirOverride(null);
+      FileSystem.deleteEntries([root]);
+    }
+  }
+});
+
 test("executes user JS context-menu action plugin, respects plugin settings, and enforces fs:write permission", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-action-e2e-${Date.now()}`);

@@ -45,12 +45,15 @@ import {
   openWindowCount,
   parseLaunchTarget,
   parseVirtualShellNamespaceArg,
+  pendingPluginMigrations,
+  pluginsHydrated,
   prefsHydrated,
   quickSearchEnabled,
   refreshGlobalDrives,
   refreshSystemClipboard,
   selectItemsInWindowFolder,
   setQuickSearchIdle,
+  showToast,
   silentTrayActive,
   singleWindowMode,
   stopDirWatchers,
@@ -74,6 +77,12 @@ export function setupAppRuntime(options: {
 }) {
   const { showActiveWindow, requestAppQuit, updateBadgeIcon, silentStartupCandidate } = options;
   let disposed = false;
+
+  void Promise.all([prefsHydrated, pluginsHydrated]).then(() => {
+    if (disposed || !hasVisibleExplorerWindow()) return;
+    const count = pendingPluginMigrations().length;
+    if (count) showToast(t("settings.plugins.migrationNotice", { count }), "info", undefined, 9000);
+  });
 
   // Re-apply theme whenever the OS accent color changes while "Follow system" is active.
   // Deferred via queueMicrotask to avoid writing theme signals synchronously inside an effect.

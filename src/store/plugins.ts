@@ -1,7 +1,7 @@
 // VeloFiles Plugin Runtime, Store, Permission-Gated JS SDK, and Official Plugin Downloader.
 import * as fsPromises from "fs/promises";
 import * as nodePath from "path";
-import { batch, Clipboard, signal, Storage } from "nsh";
+import { batch, Clipboard, computed, signal, Storage } from "nsh";
 import type { FileEntry, TransferPair } from "explorer-fs";
 import {
   FilePreview,
@@ -31,6 +31,7 @@ import {
 import { bumpTrashVersion, refresh, refreshChangedPaths } from "./tabs";
 import { migrateMovedTags } from "./tags";
 import { normalizeUpdateProxyBase } from "./updater";
+import { PREFS_KEY } from "./preferences/persistence";
 
 export type PluginPermission = "fs:read" | "fs:read-selected" | "fs:write" | "fs:delete" | "shell:exec"
   | "clipboard:read" | "clipboard:write";
@@ -172,17 +173,19 @@ export interface OfficialPluginCatalogItem {
 interface PersistedPluginPrefs {
   disabledIds?: string[];
   settings?: Record<string, Record<string, string | number | boolean>>;
+  legacyPreviewReplaced?: boolean;
 }
 
 export const OFFICIAL_PREVIEW_PACK_PLUGIN_ID = "official.file-preview-pack";
 export const OFFICIAL_MODEL3D_PLUGIN_ID = OFFICIAL_PREVIEW_PACK_PLUGIN_ID;
+const LEGACY_MODEL3D_ID = "official.model3d-preview";
 export const OFFICIAL_GIT_PLUGIN_ID = "official.git-integration";
 export const OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID = "official.ambient-wallpaper";
 
 export function isOfficialPreviewPackId(pluginId: string): boolean {
   return (
     pluginId === OFFICIAL_PREVIEW_PACK_PLUGIN_ID ||
-    pluginId === "official.model3d-preview"
+    pluginId === LEGACY_MODEL3D_ID
   );
 }
 const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
@@ -528,7 +531,10 @@ export function hasLocalOfficialPluginPackage(item: OfficialPluginCatalogItem): 
 const _rawRecords = signal<{ id: string; installDir: string; manifest: PluginManifest }[]>([]);
 const _disabledPluginIds = signal<string[]>([]);
 const _pluginSettings = signal<Record<string, Record<string, string | number | boolean>>>({});
-const _officialCatalog = signal<OfficialPluginCatalogItem[]>(buildSeedCatalog());
+const seedCatalog = buildSeedCatalog();
+const _officialCatalog = signal<OfficialPluginCatalogItem[]>(seedCatalog);
+const _unsignedOfficialIds = signal<string[]>([]);
+const _legacyPreviewReplaced = signal(false);
 const _catalogRefreshing = signal(false);
 const _installingPluginIds = signal<Record<string, boolean>>({});
 const _pluginsLoaded = signal(false);
@@ -538,6 +544,28 @@ export const catalogRefreshing = () => _catalogRefreshing();
 export const pluginsLoaded = () => _pluginsLoaded();
 export const isInstallingPlugin = (pluginId: string): boolean =>
   Boolean(_installingPluginIds()[pluginId]);
+
+// Only IDs shipped in the built-in catalog can offer a replacement. Never use
+// a name, URL, permission list or any executable contribution from an old manifest.
+export const pendingPluginMigrations = computed(() => {
+  const ids = new Set(_unsignedOfficialIds());
+  const disabled = new Set(_disabledPluginIds());
+  const pending = [];
+  for (const seed of seedCatalog) {
+    if (_rawRecords().some((p) => p.id === seed.id)) continue;
+    const replaces3d = seed.id === OFFICIAL_PREVIEW_PACK_PLUGIN_ID &&
+      ids.has(LEGACY_MODEL3D_ID) && !_legacyPreviewReplaced();
+    if (!ids.has(seed.id) && !replaces3d) continue;
+    const sourceId = ids.has(seed.id) ? seed.id : LEGACY_MODEL3D_ID;
+    const item = officialCatalog().find((entry) => entry.id === seed.id) ?? seed;
+    pending.push({ item, sourceId, wasEnabled: !disabled.has(sourceId) });
+  }
+  return pending;
+});
+
+export function needsPluginMigration(id: string): boolean {
+  return pendingPluginMigrations().some(({ item }) => item.id === id);
+}
 
 export function installedPlugins(): InstalledPlugin[] {
   const disabled = new Set(_disabledPluginIds());
@@ -597,6 +625,7 @@ function persistPluginPrefs(): void {
   const payload: PersistedPluginPrefs = {
     disabledIds: _disabledPluginIds(),
     settings: _pluginSettings(),
+    legacyPreviewReplaced: _legacyPreviewReplaced(),
   };
   void Storage.setItem(PLUGINS_STORAGE_KEY, JSON.stringify(payload)).catch((err) => {
     logWarn("plugins", "Failed to persist plugin preferences", err);
@@ -624,9 +653,9 @@ function parseManifestJson(raw: string): PluginManifest | null {
 
 export async function refreshInstalledPlugins(): Promise<InstalledPlugin[]> {
   try {
-    const records = await PluginHost.scanPlugins();
+    const inventory = await PluginHost.scanPluginInventory();
     const parsed: { id: string; installDir: string; manifest: PluginManifest }[] = [];
-    for (const rec of records) {
+    for (const rec of inventory.installed) {
       const manifest = parseManifestJson(rec.manifestJson);
       if (manifest) {
         manifest.official = rec.verifiedOfficial;
@@ -638,8 +667,11 @@ export async function refreshInstalledPlugins(): Promise<InstalledPlugin[]> {
         });
       }
     }
-    _rawRecords.set(parsed);
-    _pluginsLoaded.set(true);
+    batch(() => {
+      _rawRecords.set(parsed);
+      _unsignedOfficialIds.set(inventory.unsignedOfficialIds);
+      _pluginsLoaded.set(true);
+    });
   } catch (err) {
     logWarn("plugins", "Failed scanning installed plugins", err);
     _pluginsLoaded.set(true);
@@ -653,6 +685,7 @@ export const pluginsHydrated: Promise<void> = Storage.getItem(PLUGINS_STORAGE_KE
       try {
         const saved = JSON.parse(raw) as PersistedPluginPrefs;
         batch(() => {
+          _legacyPreviewReplaced.set(saved.legacyPreviewReplaced === true);
           if (Array.isArray(saved.disabledIds)) {
             _disabledPluginIds.set(
               saved.disabledIds.filter((id): id is string => typeof id === "string"),
@@ -776,6 +809,51 @@ export class PluginReviewCancelled extends Error {
   constructor() { super(t("settings.plugins.reviewCancelled")); }
 }
 
+async function restoreLegacyPreviewDetail() {
+  // Newer builds store detail globally. Only fill the gap in older profiles.
+  const detail = getSavedPluginSettingValue(OFFICIAL_PREVIEW_PACK_PLUGIN_ID, "detail");
+  if (detail === undefined) return;
+  try {
+    const raw = await Storage.getItem(PREFS_KEY);
+    if (!raw || JSON.parse(raw)?.previewModel3dDetail === undefined) {
+      setPluginSettingValue(OFFICIAL_PREVIEW_PACK_PLUGIN_ID, "detail", detail, { persist: false });
+    }
+  } catch (err) {
+    logWarn("plugins", "Failed to read the existing 3D preview preference", err);
+  }
+}
+
+async function commitPluginInstall(
+  id: string,
+  commit: () => ReturnType<typeof PluginHost.installPluginArchive>,
+): Promise<InstalledPlugin> {
+  // Capture the source before the host swaps directories. A concurrent refresh
+  // may already see the signed replacement by the time commit returns.
+  const migration = pendingPluginMigrations().find(({ item }) => item.id === id);
+  const replaces3d = id === OFFICIAL_PREVIEW_PACK_PLUGIN_ID && _unsignedOfficialIds().includes(LEGACY_MODEL3D_ID);
+  const existing = getInstalledPlugin(id);
+  const rec = await commit();
+  if (rec.verifiedOfficial && replaces3d) {
+    _legacyPreviewReplaced.set(true);
+    if (migration?.sourceId === LEGACY_MODEL3D_ID) {
+      _pluginSettings.update((prev) => ({
+        ...prev,
+        [id]: { ...prev[LEGACY_MODEL3D_ID], ...prev[id] },
+      }));
+      setPluginEnabled(id, migration.wasEnabled);
+      await restoreLegacyPreviewDetail();
+    } else {
+      persistPluginPrefs();
+    }
+  } else if (!migration && !existing) {
+    setPluginEnabled(id, true);
+  }
+  await refreshInstalledPlugins();
+  const installed = getInstalledPlugin(id);
+  if (!installed) throw new Error(`Plugin “${id}” installed but failed manifest verification.`);
+  return installed;
+}
+
 export async function installPluginFromArchive(
   archivePath: string,
   expectedSha256?: string | null,
@@ -783,33 +861,22 @@ export async function installPluginFromArchive(
   expectedId?: string,
   remote = false,
 ): Promise<InstalledPlugin> {
+  await pluginsHydrated;
   const preview = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, null);
   if (expectedId && preview.id !== expectedId) throw new Error(t("settings.plugins.reviewMismatch"));
   if ((remote && !preview.publisher) || (expectedId?.startsWith("official.") && !preview.verifiedOfficial)) {
     throw new Error(t("settings.plugins.unsignedRemote"));
   }
   if (reviewWindow) await reviewInstall(preview, reviewWindow);
-  const rec = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, preview.approval);
-  setPluginEnabled(rec.id, true);
-  await refreshInstalledPlugins();
-  const installed = getInstalledPlugin(rec.id);
-  if (!installed) {
-    throw new Error(`Plugin “${rec.id}” installed but failed manifest verification.`);
-  }
-  return installed;
+  return commitPluginInstall(preview.id, () =>
+    PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, preview.approval));
 }
 
 export async function installPluginFromFolder(folderPath: string, reviewWindow?: string): Promise<InstalledPlugin> {
+  await pluginsHydrated;
   const preview = await PluginHost.installPluginFolder(folderPath, null);
   if (reviewWindow) await reviewInstall(preview, reviewWindow);
-  const rec = await PluginHost.installPluginFolder(folderPath, preview.approval);
-  setPluginEnabled(rec.id, true);
-  await refreshInstalledPlugins();
-  const installed = getInstalledPlugin(rec.id);
-  if (!installed) {
-    throw new Error(`Plugin “${rec.id}” installed but failed manifest verification.`);
-  }
-  return installed;
+  return commitPluginInstall(preview.id, () => PluginHost.installPluginFolder(folderPath, preview.approval));
 }
 
 export async function openPluginsDirectory() {
