@@ -707,18 +707,18 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
   await app.keyboard.press("escape");
   await app.waitFor("id:quick-look-modal", { state: "gone" });
 
-  // Switching away from Settings tab and back preserves the selected Settings section (e.g. Git)
+  // Switching away from Settings tab and back preserves the selected Settings section (e.g. DiskTree)
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
-  await app.press("id:settings-nav-git");
-  await app.waitFor("Show Git status badges");
+  await app.press("id:settings-nav-disktree");
+  await app.waitFor("Disk Space Analyzer (DiskTree)");
 
   const workspaceTabTitle = folderTitleFromPath(FileSystem.currentDir());
   await app.press(`role:tab[${workspaceTabTitle}]`);
   await app.waitFor("id:settings-view", { state: "gone" });
   await app.press("role:tab[Settings]");
   await app.waitFor("id:settings-view");
-  await app.waitFor("Show Git status badges");
+  await app.waitFor("Disk Space Analyzer (DiskTree)");
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();

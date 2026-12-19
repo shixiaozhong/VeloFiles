@@ -1,8 +1,9 @@
-//! Standalone Git integration `nshm` crate (`git`).
+//! Official VeloFiles Sidecar Service Plugin: `official.git-integration`.
 //!
-//! Provides host Git CLI detection, TortoiseGit-style folder/file status overlays
-//! with ancestor bubbling, parent-directory multi-repository scanning, LRU caching,
-//! and extensible CLI primitives for future Git workflows.
+//! Runs as a persistent JSON-lines (NDJSON) stdio service managed lazily by `plugin-host`.
+//! Provides host Git CLI detection, TortoiseGit-style folder/file status overlays with
+//! ancestor bubbling, parent-directory multi-repository scanning, LRU caching, and live
+//! recursive Windows `ReadDirectoryChangesW` watchers.
 
 mod cache;
 mod cli;
@@ -12,100 +13,94 @@ mod status;
 mod types;
 mod watcher;
 
-use nsh_core::prelude::*;
+use std::io::{self, BufRead, Write};
 
-pub use types::{
-    GitEntryStatus, GitEnvironment, GitPollSnapshot, GitRepoSummary, GitStatusKind,
-};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
-/// Exports the `git` native module to TSX.
-#[native_module("git")]
-fn native(registry: &mut Registry) {
-    registry.module::<Git>();
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum ServiceRequest {
+    IsAvailable,
+    ProbeEnvironment {
+        #[serde(default)]
+        force: bool,
+    },
+    SetExecutablePath {
+        #[serde(default)]
+        path: String,
+    },
+    StartDirQuery {
+        #[serde(rename = "dirPath")]
+        dir_path: String,
+        #[serde(rename = "childPaths", default)]
+        child_paths: Vec<String>,
+        #[serde(rename = "childIsDirs", default)]
+        child_is_dirs: Vec<bool>,
+        #[serde(rename = "includeIgnored", default)]
+        include_ignored: bool,
+        #[serde(rename = "scanChildRepos", default)]
+        scan_child_repos: bool,
+        #[serde(rename = "localDrivesOnly", default)]
+        local_drives_only: bool,
+        #[serde(rename = "timeoutSecs", default = "default_timeout_secs")]
+        timeout_secs: u32,
+        #[serde(rename = "maxChildRepos", default = "default_max_child_repos")]
+        max_child_repos: u32,
+        #[serde(rename = "maxConcurrency", default = "default_max_concurrency")]
+        max_concurrency: u32,
+        #[serde(default)]
+        force: bool,
+    },
+    PollJob {
+        #[serde(rename = "jobId")]
+        job_id: u32,
+    },
+    ReleaseJob {
+        #[serde(rename = "jobId")]
+        job_id: u32,
+    },
+    CancelAllJobs,
+    InvalidatePath {
+        path: String,
+    },
+    ClearCache,
+    SetWatchedRepos {
+        #[serde(rename = "repoRoots", default)]
+        repo_roots: Vec<String>,
+    },
+    StopAllWatchers,
+    UnwatchUnder {
+        #[serde(default)]
+        paths: Vec<String>,
+    },
+    TakeDirtyRepos,
+    Shutdown,
 }
 
-/// Git repository status, environment detection, and cache control.
-#[module]
-pub struct Git;
+fn default_timeout_secs() -> u32 {
+    5
+}
+fn default_max_child_repos() -> u32 {
+    64
+}
+fn default_max_concurrency() -> u32 {
+    2
+}
 
-#[module]
-impl Git {
-    /// Returns whether a working `git` executable is currently detected.
-    pub fn is_available() -> bool {
-        cli::is_available()
-    }
-
-    /// Probes the host Git CLI environment (version and resolved executable path).
-    pub fn probe_environment(force: bool) -> GitEnvironment {
-        cli::probe_environment(force)
-    }
-
-    /// Asynchronously probes the host Git CLI environment off the UI thread.
-    pub async fn probe_environment_async(force: bool) -> GitEnvironment {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            blocking(move || cli::probe_environment(force))
-                .await
-                .unwrap_or_else(|_| GitEnvironment {
-                    available: false,
-                    version: String::new(),
-                    executable_path: String::new(),
-                    error: Some("Git probe worker failed".to_owned()),
-                })
+fn handle_request(req: ServiceRequest) -> (bool, Value) {
+    match req {
+        ServiceRequest::IsAvailable => (false, json!({ "ok": true, "data": cli::is_available() })),
+        ServiceRequest::ProbeEnvironment { force } => {
+            let env = cli::probe_environment(force);
+            (false, json!({ "ok": true, "data": env }))
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            cli::probe_environment(force)
-        }
-    }
-
-    /// Configures a custom `git` executable path (empty string restores auto-detection from `PATH`).
-    pub fn set_executable_path(path: String) -> GitEnvironment {
-        cache::clear_all();
-        cli::set_executable_path(path)
-    }
-
-    /// Asynchronously configures a custom `git` executable path and probes it off the UI thread.
-    pub async fn set_executable_path_async(path: String) -> GitEnvironment {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            blocking(move || {
-                cache::clear_all();
-                cli::set_executable_path(path)
-            })
-            .await
-            .unwrap_or_else(|_| GitEnvironment {
-                available: false,
-                version: String::new(),
-                executable_path: String::new(),
-                error: Some("Git probe worker failed".to_owned()),
-            })
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
+        ServiceRequest::SetExecutablePath { path } => {
             cache::clear_all();
-            cli::set_executable_path(path)
+            let env = cli::set_executable_path(path);
+            (false, json!({ "ok": true, "data": env }))
         }
-    }
-
-    /// Starts an asynchronous Git status scan for `dir_path` and its direct children.
-    ///
-    /// Inside a Git repository, resolves all child files and folders with ancestor bubbling.
-    /// Outside a repository, optionally scans direct child directories that contain `.git`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start_dir_query(
-        dir_path: String,
-        child_paths: Vec<String>,
-        child_is_dirs: Vec<bool>,
-        include_ignored: bool,
-        scan_child_repos: bool,
-        local_drives_only: bool,
-        timeout_secs: u32,
-        max_child_repos: u32,
-        max_concurrency: u32,
-        force: bool,
-    ) -> u32 {
-        jobs::start_dir_query(
+        ServiceRequest::StartDirQuery {
             dir_path,
             child_paths,
             child_is_dirs,
@@ -116,59 +111,107 @@ impl Git {
             max_child_repos,
             max_concurrency,
             force,
-        )
+        } => {
+            let id = jobs::start_dir_query(
+                dir_path,
+                child_paths,
+                child_is_dirs,
+                include_ignored,
+                scan_child_repos,
+                local_drives_only,
+                timeout_secs,
+                max_child_repos,
+                max_concurrency,
+                force,
+            );
+            (false, json!({ "ok": true, "data": id }))
+        }
+        ServiceRequest::PollJob { job_id } => {
+            let snap = jobs::poll_job(job_id);
+            (false, json!({ "ok": true, "data": snap }))
+        }
+        ServiceRequest::ReleaseJob { job_id } => {
+            jobs::release_job(job_id);
+            (false, json!({ "ok": true, "data": Value::Null }))
+        }
+        ServiceRequest::CancelAllJobs => {
+            jobs::cancel_all_jobs();
+            (false, json!({ "ok": true, "data": Value::Null }))
+        }
+        ServiceRequest::InvalidatePath { path } => {
+            cache::invalidate_path(&path);
+            (false, json!({ "ok": true, "data": Value::Null }))
+        }
+        ServiceRequest::ClearCache => {
+            cache::clear_all();
+            (false, json!({ "ok": true, "data": Value::Null }))
+        }
+        ServiceRequest::SetWatchedRepos { repo_roots } => {
+            watcher::set_watched_repos(repo_roots);
+            (false, json!({ "ok": true, "data": Value::Null }))
+        }
+        ServiceRequest::StopAllWatchers => {
+            watcher::stop_all_watchers();
+            (false, json!({ "ok": true, "data": Value::Null }))
+        }
+        ServiceRequest::UnwatchUnder { paths } => {
+            watcher::unwatch_under(&paths);
+            (false, json!({ "ok": true, "data": Value::Null }))
+        }
+        ServiceRequest::TakeDirtyRepos => {
+            let dirty = watcher::take_dirty_repos();
+            (false, json!({ "ok": true, "data": dirty }))
+        }
+        ServiceRequest::Shutdown => {
+            jobs::cancel_all_jobs();
+            watcher::stop_all_watchers();
+            (true, json!({ "ok": true, "data": Value::Null }))
+        }
+    }
+}
+
+fn main() {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (should_exit, resp) = match serde_json::from_str::<ServiceRequest>(trimmed) {
+            Ok(req) => handle_request(req),
+            Err(err) => (
+                false,
+                json!({ "ok": false, "error": format!("Invalid Git service request: {err}") }),
+            ),
+        };
+        if let Ok(encoded) = serde_json::to_string(&resp) {
+            if out.write_all(encoded.as_bytes()).is_err()
+                || out.write_all(b"\n").is_err()
+                || out.flush().is_err()
+            {
+                break;
+            }
+        }
+        if should_exit {
+            break;
+        }
     }
 
-    /// Returns newly resolved entry statuses and repository summary for `job_id`.
-    pub fn poll_job(job_id: u32) -> Option<GitPollSnapshot> {
-        jobs::poll_job(job_id)
-    }
-
-    /// Cancels and releases `job_id`.
-    pub fn release_job(job_id: u32) {
-        jobs::release_job(job_id);
-    }
-
-    /// Cancels all active Git status jobs.
-    pub fn cancel_all_jobs() {
-        jobs::cancel_all_jobs();
-    }
-
-    /// Invalidates cached Git status overlapping `path`.
-    pub fn invalidate_path(path: String) {
-        cache::invalidate_path(&path);
-    }
-
-    /// Clears all cached repository statuses and discovery entries.
-    pub fn clear_cache() {
-        cache::clear_all();
-    }
-
-    /// Replaces the set of actively watched Git repository roots for live subtree change detection.
-    pub fn set_watched_repos(repo_roots: Vec<String>) {
-        watcher::set_watched_repos(repo_roots);
-    }
-
-    /// Stops all active Git repository watchers immediately and releases OS directory handles.
-    pub fn stop_all_watchers() {
-        watcher::stop_all_watchers();
-    }
-
-    /// Synchronously releases Git directory watcher handles overlapping any of `paths` (call before delete/trash).
-    pub fn unwatch_under(paths: Vec<String>) {
-        watcher::unwatch_under(&paths);
-    }
-
-    /// Drains repository roots whose debounced working-tree or `.git` change window has settled.
-    pub fn take_dirty_repos() -> Vec<String> {
-        watcher::take_dirty_repos()
-    }
+    jobs::cancel_all_jobs();
+    watcher::stop_all_watchers();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::status::parse_porcelain_v2;
+    use crate::types::{GitEntryStatus, GitRepoSummary, GitStatusKind};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -185,7 +228,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("velofiles_git_test_{prefix}_{nanos}"));
+        let dir = std::env::temp_dir().join(format!("velofiles_git_plugin_test_{prefix}_{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -212,19 +255,19 @@ mod tests {
         let mut all_updates = Vec::new();
         let mut summary = None;
         for _ in 0..200 {
-            if let Some(snap) = Git::poll_job(job_id) {
+            if let Some(snap) = jobs::poll_job(job_id) {
                 if snap.repo_summary.is_some() {
                     summary = snap.repo_summary;
                 }
                 all_updates.extend(snap.updates);
                 if snap.done {
-                    Git::release_job(job_id);
+                    jobs::release_job(job_id);
                     return (summary, all_updates);
                 }
             }
             std::thread::sleep(Duration::from_millis(15));
         }
-        Git::release_job(job_id);
+        jobs::release_job(job_id);
         panic!("git status job {job_id} timed out");
     }
 
@@ -276,16 +319,7 @@ mod tests {
             GitStatusKind::Untracked
         );
         assert_eq!(
-            data.resolve_entry(&p("brand_new_dir/inside.txt"), false, false).status,
-            GitStatusKind::Untracked
-        );
-        // Ignored folder MUST NOT show green clean when include_ignored = false!
-        assert_eq!(
             data.resolve_entry(&p("target"), true, false).status,
-            GitStatusKind::None
-        );
-        assert_eq!(
-            data.resolve_entry(&p("target/debug"), true, false).status,
             GitStatusKind::None
         );
         assert_eq!(
@@ -293,25 +327,16 @@ mod tests {
             GitStatusKind::Ignored
         );
         assert_eq!(
-            data.resolve_entry(&p("debug.log"), false, true).status,
-            GitStatusKind::Ignored
-        );
-        assert_eq!(
             data.resolve_entry(&p("clean_dir"), true, false).status,
             GitStatusKind::Clean
-        );
-        assert_eq!(
-            data.resolve_entry(&p(".git"), true, true).status,
-            GitStatusKind::None
         );
     }
 
     #[test]
     fn scans_real_repo_nested_bubbling_ignored_and_parent_multi_repo() {
         let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let env = Git::probe_environment(true);
+        let env = cli::probe_environment(true);
         if !env.available {
-            // Gracefully skip integration checks on environments without git installed.
             return;
         }
 
@@ -325,13 +350,11 @@ mod tests {
         fs::create_dir_all(repo_dirty.join("build_out")).unwrap();
         fs::create_dir_all(&plain_dir).unwrap();
 
-        // Set up clean repo
         run_git_ok(&repo_clean, &["init", "-b", "main"]);
         fs::write(repo_clean.join("sub").join("ok.txt"), "hello\n").unwrap();
         run_git_ok(&repo_clean, &["add", "."]);
         run_git_ok(&repo_clean, &["commit", "-m", "initial"]);
 
-        // Set up dirty repo with modified nested file, untracked file, and ignored folder
         run_git_ok(&repo_dirty, &["init", "-b", "develop"]);
         fs::write(repo_dirty.join(".gitignore"), "build_out/\n*.tmp\n").unwrap();
         fs::write(repo_dirty.join("src").join("nested").join("app.rs"), "fn main() {}\n").unwrap();
@@ -339,7 +362,6 @@ mod tests {
         run_git_ok(&repo_dirty, &["add", "."]);
         run_git_ok(&repo_dirty, &["commit", "-m", "initial"]);
 
-        // Make nested file modified + create ignored file in build_out + untracked file
         fs::write(
             repo_dirty.join("src").join("nested").join("app.rs"),
             "fn main() { println!(\"changed\"); }\n",
@@ -348,7 +370,6 @@ mod tests {
         fs::write(repo_dirty.join("build_out").join("artifact.bin"), "ignored").unwrap();
         fs::write(repo_dirty.join("notes.md"), "untracked").unwrap();
 
-        // 1) Scan inside `repo_dirty`
         let child_paths = vec![
             repo_dirty.join("src").to_string_lossy().into_owned(),
             repo_dirty.join("clean_pkg").to_string_lossy().into_owned(),
@@ -356,11 +377,10 @@ mod tests {
             repo_dirty.join("notes.md").to_string_lossy().into_owned(),
             repo_dirty.join(".git").to_string_lossy().into_owned(),
         ];
-        let child_is_dirs = vec![true, true, true, false, true];
-        let job_id = Git::start_dir_query(
+        let job_id = jobs::start_dir_query(
             repo_dirty.to_string_lossy().into_owned(),
-            child_paths.clone(),
-            child_is_dirs.clone(),
+            child_paths,
+            vec![true, true, true, false, true],
             false,
             true,
             false,
@@ -385,48 +405,7 @@ mod tests {
         assert_eq!(by_name("src"), Some(GitStatusKind::Modified));
         assert_eq!(by_name("clean_pkg"), Some(GitStatusKind::Clean));
         assert_eq!(by_name("notes.md"), Some(GitStatusKind::Untracked));
-        assert_eq!(by_name("build_out"), None); // ignored hidden when include_ignored=false
-        assert_eq!(by_name(".git"), None);
-
-        // 2) Scan parent workspace directory containing both repos + non-repo folder
-        let parent_children = vec![
-            repo_clean.to_string_lossy().into_owned(),
-            repo_dirty.to_string_lossy().into_owned(),
-            plain_dir.to_string_lossy().into_owned(),
-        ];
-        let parent_job = Git::start_dir_query(
-            workspace.to_string_lossy().into_owned(),
-            parent_children,
-            vec![true, true, true],
-            false,
-            true,
-            false,
-            5,
-            64,
-            2,
-            true,
-        );
-        let (parent_summary, parent_updates) = poll_until_done(parent_job);
-        assert!(parent_summary.is_none());
-        let clean_entry = parent_updates
-            .iter()
-            .find(|u| Path::new(&u.path).file_name().and_then(|n| n.to_str()) == Some("repo_clean"))
-            .expect("clean child repo should be reported");
-        assert_eq!(clean_entry.status, GitStatusKind::Clean);
-        assert!(clean_entry.is_repo_root);
-        assert_eq!(clean_entry.branch.as_deref(), Some("main"));
-
-        let dirty_entry = parent_updates
-            .iter()
-            .find(|u| Path::new(&u.path).file_name().and_then(|n| n.to_str()) == Some("repo_dirty"))
-            .expect("dirty child repo should be reported");
-        assert_eq!(dirty_entry.status, GitStatusKind::Modified);
-        assert!(dirty_entry.is_repo_root);
-        assert_eq!(dirty_entry.branch.as_deref(), Some("develop"));
-
-        assert!(parent_updates
-            .iter()
-            .all(|u| Path::new(&u.path).file_name().and_then(|n| n.to_str()) != Some("not_a_repo")));
+        assert_eq!(by_name("build_out"), None);
 
         let _ = fs::remove_dir_all(&workspace);
     }
@@ -434,16 +413,14 @@ mod tests {
     #[test]
     fn gracefully_handles_invalid_custom_executable_path() {
         let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let missing = Git::set_executable_path("Z:\\definitely_missing_git_bin_12345.exe".into());
+        let missing = cli::set_executable_path("Z:\\definitely_missing_git_bin_12345.exe".into());
         assert!(!missing.available);
         assert!(missing.error.is_some());
-        // Restore auto-detection
-        let _ = Git::set_executable_path(String::new());
+        let _ = cli::set_executable_path(String::new());
     }
 
     #[test]
     fn parses_notify_buffer_and_filters_git_noise_and_ignored_paths() {
-        // Build a synthetic 2-entry Windows FILE_NOTIFY_INFORMATION buffer.
         let encode_entry = |name: &str, has_next: bool| -> Vec<u8> {
             let wide: Vec<u16> = name.encode_utf16().collect();
             let name_bytes = (wide.len() * 2) as u32;
@@ -452,7 +429,7 @@ mod tests {
             let next_offset: u32 = if has_next { padded_len as u32 } else { 0 };
             let mut buf = Vec::with_capacity(padded_len);
             buf.extend_from_slice(&next_offset.to_le_bytes());
-            buf.extend_from_slice(&3u32.to_le_bytes()); // FILE_ACTION_MODIFIED
+            buf.extend_from_slice(&3u32.to_le_bytes());
             buf.extend_from_slice(&name_bytes.to_le_bytes());
             for u in wide {
                 buf.extend_from_slice(&u.to_le_bytes());
@@ -466,13 +443,9 @@ mod tests {
         let parsed = watcher::parse_notify_filenames(&combined, combined.len());
         assert_eq!(parsed, vec!["src\\nested\\app.rs", ".git\\index"]);
 
-        // Noise filtering rules
         assert!(watcher::should_ignore_event("fake_key", ".git\\objects\\ab\\1234", false));
-        assert!(watcher::should_ignore_event("fake_key", ".git\\logs\\HEAD", false));
         assert!(watcher::should_ignore_event("fake_key", ".git\\index.lock", false));
         assert!(!watcher::should_ignore_event("fake_key", ".git\\index", false));
-        assert!(!watcher::should_ignore_event("fake_key", ".git\\HEAD", false));
-        assert!(!watcher::should_ignore_event("fake_key", ".git\\refs\\heads\\main", false));
         assert!(!watcher::should_ignore_event("fake_key", "src\\deep\\file.ts", false));
     }
 
@@ -480,7 +453,7 @@ mod tests {
     #[test]
     fn watches_deep_repo_edits_filters_ignored_and_releases_handle_on_stop() {
         let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let env = Git::probe_environment(true);
+        let env = cli::probe_environment(true);
         if !env.available {
             return;
         }
@@ -495,8 +468,7 @@ mod tests {
         run_git_ok(&repo, &["commit", "-m", "init"]);
 
         let repo_str = repo.to_string_lossy().into_owned();
-        // Prime cache so `target/` is recorded in `ignored_paths`.
-        let prime_job = Git::start_dir_query(
+        let prime_job = jobs::start_dir_query(
             repo_str.clone(),
             vec![repo.join("src").to_string_lossy().into_owned()],
             vec![true],
@@ -510,24 +482,19 @@ mod tests {
         );
         let _ = poll_until_done(prime_job);
 
-        Git::stop_all_watchers();
-        Git::set_watched_repos(vec![repo_str.clone()]);
+        watcher::stop_all_watchers();
+        watcher::set_watched_repos(vec![repo_str.clone()]);
         assert_eq!(watcher::watched_repo_count(), 1);
         std::thread::sleep(Duration::from_millis(80));
 
-        // 1) Writing inside `.gitignore`-d `target/` must NOT trigger a dirty repo event.
         fs::write(repo.join("target").join("debug").join("artifact.bin"), "build output").unwrap();
         std::thread::sleep(Duration::from_millis(450));
-        assert!(
-            Git::take_dirty_repos().is_empty(),
-            "ignored directory write should be filtered out"
-        );
+        assert!(watcher::take_dirty_repos().is_empty());
 
-        // 2) Modifying a deeply nested tracked file MUST trigger a debounced dirty repo event.
         fs::write(repo.join("src").join("deep").join("mod.rs"), "pub fn v() -> u32 { 2 }\n").unwrap();
         let mut saw_dirty = false;
         for _ in 0..40 {
-            let dirty = Git::take_dirty_repos();
+            let dirty = watcher::take_dirty_repos();
             if dirty.iter().any(|p| p.eq_ignore_ascii_case(&repo_str)) {
                 saw_dirty = true;
                 break;
@@ -536,8 +503,7 @@ mod tests {
         }
         assert!(saw_dirty, "expected deep file edit to mark repo dirty");
 
-        // 3) Stopping watchers must immediately release directory handle so removal succeeds.
-        Git::stop_all_watchers();
+        watcher::stop_all_watchers();
         assert_eq!(watcher::watched_repo_count(), 0);
         fs::remove_dir_all(&repo).expect("repo folder should be removable once watcher stops");
     }

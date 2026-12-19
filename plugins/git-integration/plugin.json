@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "official.git-integration",
+  "name": "Git Integration",
+  "nameZh": "Git 仓库集成",
+  "version": "1.0.0",
+  "author": "VeloFiles Official",
+  "description": "TortoiseGit-style file & folder status badges with ancestor bubbling, StatusBar branch pill, parent-folder multi-repo scanning, and live recursive watchers.",
+  "descriptionZh": "提供类似 TortoiseGit 的文件/文件夹状态角标与目录冒泡、状态栏分支胶囊、多仓库父目录扫描及实时递归监听。",
+  "icon": "git-branch",
+  "category": "developer",
+  "tags": ["git", "vcs", "status", "badge", "branch", "repo", "tortoise", "仓库", "分支", "角标"],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "sidecar",
+  "entry": "velofiles-git-integration.exe",
+  "permissions": ["fs:read", "shell:exec"],
+  "contributes": {}
+}

@@ -170,6 +170,7 @@ interface PersistedPluginPrefs {
 }
 
 export const OFFICIAL_MODEL3D_PLUGIN_ID = "official.model3d-preview";
+export const OFFICIAL_GIT_PLUGIN_ID = "official.git-integration";
 const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
 const GITHUB_PLUGINS_REGISTRY_URL = `${GITHUB_REPO_URL}/releases/latest/download/plugins-registry.json`;
@@ -206,6 +207,38 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
         "windows-arm64": {
           assetName: "official.model3d-preview-windows-arm64.vfplugin",
           url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.model3d-preview-windows-arm64.vfplugin`,
+        },
+      },
+    },
+    {
+      id: OFFICIAL_GIT_PLUGIN_ID,
+      name: "Git Integration",
+      nameZh: "Git 仓库集成",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description:
+        "TortoiseGit-style file & folder status badges with ancestor bubbling, StatusBar branch pill, parent-folder multi-repo scanning, and live recursive watchers.",
+      descriptionZh:
+        "提供类似 TortoiseGit 的文件/文件夹状态角标与目录冒泡、状态栏分支胶囊、多仓库父目录扫描及实时递归监听。",
+      icon: "git-branch",
+      category: "developer",
+      tags: ["git", "vcs", "status", "badge", "branch", "repo", "tortoise", "仓库", "分支", "角标"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "sidecar",
+      permissions: ["fs:read", "shell:exec"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 0,
+      packages: {
+        "windows-x64": {
+          assetName: "official.git-integration-windows-x64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.git-integration-windows-x64.vfplugin`,
+          size: 213439,
+        },
+        "windows-arm64": {
+          assetName: "official.git-integration-windows-arm64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.git-integration-windows-arm64.vfplugin`,
         },
       },
     },
@@ -308,6 +341,17 @@ export function getCatalogPackageForCurrentPlatform(
   );
 }
 
+/** True when a prebuilt `.vfplugin` package for `item` already exists locally (no network download needed). */
+export function hasLocalOfficialPluginPackage(item: OfficialPluginCatalogItem): boolean {
+  const pkg = getCatalogPackageForCurrentPlatform(item);
+  if (!pkg) return false;
+  try {
+    return Boolean(PluginHost.findLocalPluginAsset(pkg.assetName));
+  } catch {
+    return false;
+  }
+}
+
 const _rawRecords = signal<{ id: string; installDir: string; manifest: PluginManifest }[]>([]);
 const _disabledPluginIds = signal<string[]>([]);
 const _pluginSettings = signal<Record<string, Record<string, string | number | boolean>>>({});
@@ -344,6 +388,17 @@ export function isPluginActive(pluginId: string): boolean {
 /** True when an enabled plugin provides 3D model preview (e.g. `official.model3d-preview`). */
 export function isModel3dPluginActive(): boolean {
   return findPreviewPluginForExt("stl") !== null;
+}
+
+/** Returns the active `official.git-integration` plugin record when installed and enabled. */
+export function getActiveGitPlugin(): InstalledPlugin | null {
+  const found = getInstalledPlugin(OFFICIAL_GIT_PLUGIN_ID);
+  return found && found.enabled ? found : null;
+}
+
+/** True when the optional `official.git-integration` plugin is installed and enabled. */
+export function isGitPluginActive(): boolean {
+  return getActiveGitPlugin() !== null;
 }
 
 export function localizedPluginText(enText?: string, zhText?: string): string {
@@ -435,6 +490,11 @@ export function setPluginEnabled(pluginId: string, enabled: boolean): void {
     cur.delete(pluginId);
   } else {
     cur.add(pluginId);
+    try {
+      PluginHost.stopService(pluginId);
+    } catch {
+      // Non-service plugins have no running daemon.
+    }
   }
   _disabledPluginIds.set(Array.from(cur));
   persistPluginPrefs();

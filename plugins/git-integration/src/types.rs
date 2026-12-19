@@ -1,9 +1,10 @@
-//! Exported FFI types for the `git` nshm crate.
+//! Serializable DTO types for the `official.git-integration` sidecar service plugin.
 
-use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// TortoiseGit-style status classification for a file or folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PropEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GitStatusKind {
     /// Not inside a Git repository, skipped, or status unavailable.
     #[default]
@@ -48,7 +49,8 @@ impl GitStatusKind {
 }
 
 /// Detected host Git CLI environment details.
-#[derive(Debug, Clone, Default, JsObject)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitEnvironment {
     /// Whether a working `git` executable is available.
     pub available: bool,
@@ -61,7 +63,8 @@ pub struct GitEnvironment {
 }
 
 /// Resolved Git status for a single file or directory entry.
-#[derive(Debug, Clone, JsObject)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitEntryStatus {
     /// Original entry path supplied by the caller.
     pub path: String,
@@ -78,7 +81,8 @@ pub struct GitEntryStatus {
 }
 
 /// Repository-level branch and change counts for the currently browsed directory.
-#[derive(Debug, Clone, Default, JsObject)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitRepoSummary {
     /// Canonical repository working-tree root path.
     pub repo_root: String,
@@ -103,7 +107,8 @@ pub struct GitRepoSummary {
 }
 
 /// Incremental poll snapshot returned for an active directory Git status job.
-#[derive(Debug, Clone, JsObject)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitPollSnapshot {
     /// Identifier of the polled job.
     pub job_id: u32,

@@ -3,9 +3,8 @@
 // space so icons stay razor-sharp and dead-center at every size without CSS border drift.
 import { View } from "nsh";
 import { Icon as NshIcon } from "nsh-icon";
-import type { GitStatusKind } from "git";
 import { t } from "../i18n";
-import { gitVisibleBadgeFor } from "../store";
+import { gitVisibleBadgeFor, type GitStatusKind } from "../store";
 
 function svg16(body: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">${body}</svg>`;

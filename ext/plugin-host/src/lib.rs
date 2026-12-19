@@ -16,6 +16,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 mod script_vm;
+mod service;
 pub use script_vm::{ScriptFsMutation, ScriptNotice, ScriptPluginOutcome};
 
 const APP_ID: &str = "io.github.shixiaozhong.velofiles";
@@ -275,6 +276,7 @@ fn rename_dir_with_retry(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 fn commit_staged_plugin(staging_content_dir: &Path, plugins_root: &Path) -> Result<InstalledPluginRecord, String> {
     let (minimal, manifest_json) = validate_plugin_dir(staging_content_dir)?;
+    service::stop_service(&minimal.id);
     let final_dir = plugins_root.join(&minimal.id);
     let backup_dir = plugins_root.join(format!("._backup_{}", minimal.id));
     if backup_dir.exists() {
@@ -651,6 +653,7 @@ impl PluginHost {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
+                service::stop_service(&plugin_id);
                 let target = resolve_plugins_root().join(&plugin_id);
                 if target.exists() {
                     fs::remove_dir_all(&target).map_err(|e| {
@@ -699,6 +702,48 @@ impl PluginHost {
     /// Resolves and validates the absolute path of a plugin's entry executable.
     pub fn resolve_plugin_entry(plugin_id: String, entry_rel: String) -> Result<String, String> {
         resolve_entry_impl(&plugin_id, &entry_rel).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// Sends a single JSON-lines request to a persistent `"sidecar"` service plugin synchronously.
+    pub fn service_call(
+        plugin_id: String,
+        entry_rel: String,
+        request_json: String,
+    ) -> Result<String, String> {
+        let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
+        service::call_service(&plugin_id, &exe_path, &request_json)
+    }
+
+    /// Sends a single JSON-lines request to a persistent `"sidecar"` service plugin off the UI thread.
+    pub async fn service_call_async(
+        plugin_id: String,
+        entry_rel: String,
+        request_json: String,
+    ) -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || {
+                let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
+                service::call_service(&plugin_id, &exe_path, &request_json)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let exe_path = resolve_entry_impl(&plugin_id, &entry_rel)?;
+            service::call_service(&plugin_id, &exe_path, &request_json)
+        }
+    }
+
+    /// Stops and reaps the persistent `"sidecar"` service process for `plugin_id`, if running.
+    pub fn stop_service(plugin_id: String) {
+        service::stop_service(&plugin_id);
+    }
+
+    /// Stops and reaps all running persistent `"sidecar"` service processes.
+    pub fn stop_all_services() {
+        service::stop_all_services();
     }
 
     /// Executes an installed `"sidecar"` plugin for a context-menu action and returns its JSON stdout.

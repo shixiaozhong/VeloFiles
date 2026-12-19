@@ -1,13 +1,16 @@
-// Live debounced recursive watcher coordinator for active Git repositories across open windows.
-import { Git } from "git";
+// Live debounced recursive watcher coordinator for active Git repositories across open windows,
+// routed through the optional `official.git-integration` sidecar service plugin.
 import {
+  callGitServiceSync,
   discoveredChildReposFor,
   gitEnvironment,
   gitRepoSummaryFor,
   gitStatusVersion,
   handleWatchedReposDirty,
+  isGitStatusActive,
 } from "./gitStatus";
-import { gitLiveWatchEnabled, gitScanChildRepos, gitStatusEnabled } from "./prefs";
+import { isGitPluginActive } from "./plugins";
+import { gitLiveWatchEnabled, gitScanChildRepos } from "./prefs";
 import { getAllTabsStores, isNonDirectoryPath } from "./tabs";
 
 const MAX_CHILD_REPO_WATCHES = 12;
@@ -23,6 +26,12 @@ function normalizeWatchKey(path: string): string {
 let gitWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastWatchedRepoSignature = "";
 
+/** Synchronously releases Git directory watcher handles overlapping any of `paths` (call before delete/trash). */
+export function unwatchGitPaths(paths: string[]) {
+  if (paths.length === 0 || !isGitPluginActive()) return;
+  callGitServiceSync({ op: "unwatchUnder", paths });
+}
+
 /** Stops all active Git repository watchers and clears the poll interval. */
 export function stopGitWatchers() {
   if (gitWatchTimer !== null) {
@@ -30,15 +39,17 @@ export function stopGitWatchers() {
     gitWatchTimer = null;
   }
   lastWatchedRepoSignature = "";
-  Git.stopAllWatchers();
+  if (isGitPluginActive()) {
+    callGitServiceSync({ op: "stopAllWatchers" });
+  }
 }
 
 /**
  * Syncs recursive Git repository watchers with the active tab's visible pane(s) across windows.
- * Pauses cleanly when the app goes to background or when Git status / live watching is disabled.
+ * Pauses cleanly when the app goes to background or when the Git plugin / live watching is disabled.
  */
 export function syncGitWatchers(paused = false) {
-  const enabled = gitStatusEnabled() && gitLiveWatchEnabled();
+  const enabled = isGitStatusActive() && gitLiveWatchEnabled();
   const env = enabled ? gitEnvironment() : null;
   if (paused || !enabled || !env?.available) {
     if (lastWatchedRepoSignature !== "" || gitWatchTimer !== null) {
@@ -88,7 +99,7 @@ export function syncGitWatchers(paused = false) {
   const sig = repoRoots.map(normalizeWatchKey).sort().join("|");
   if (sig !== lastWatchedRepoSignature) {
     lastWatchedRepoSignature = sig;
-    Git.setWatchedRepos(repoRoots);
+    callGitServiceSync({ op: "setWatchedRepos", repoRoots });
   }
 
   if (repoRoots.length === 0) {
@@ -101,7 +112,11 @@ export function syncGitWatchers(paused = false) {
 
   if (gitWatchTimer === null) {
     gitWatchTimer = setInterval(() => {
-      const dirty = Git.takeDirtyRepos();
+      if (!isGitStatusActive()) {
+        stopGitWatchers();
+        return;
+      }
+      const dirty = callGitServiceSync<string[]>({ op: "takeDirtyRepos" }) ?? [];
       if (dirty.length === 0) return;
       handleWatchedReposDirty(dirty);
     }, GIT_WATCH_POLL_MS);

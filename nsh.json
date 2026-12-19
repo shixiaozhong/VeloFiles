@@ -123,9 +123,6 @@
     "disk-tree": {
       "path": "ext/disk-tree"
     },
-    "git": {
-      "path": "ext/git"
-    },
     "plugin-host": {
       "path": "ext/plugin-host"
     }

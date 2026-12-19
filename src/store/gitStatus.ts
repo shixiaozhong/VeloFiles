@@ -1,14 +1,22 @@
-// Reactive Git repository status & TortoiseGit-style folder overlay cache store.
-import { createJobChannels } from "./jobChannels";
+// Reactive Git repository status & TortoiseGit-style folder overlay cache store,
+// backed by the optional `official.git-integration` persistent sidecar service plugin.
 import { batch, signal } from "nsh";
 import type { FileEntry } from "explorer-fs";
+import { PluginHost } from "plugin-host";
+import type {
+  GitEntryStatus,
+  GitEnvironment,
+  GitPollSnapshot,
+  GitRepoSummary,
+  GitStatusKind,
+} from "./gitTypes";
+import { createJobChannels } from "./jobChannels";
 import {
-  Git,
-  type GitEntryStatus,
-  type GitEnvironment,
-  type GitRepoSummary,
-  type GitStatusKind,
-} from "git";
+  getActiveGitPlugin,
+  isGitPluginActive,
+  OFFICIAL_GIT_PLUGIN_ID,
+  pluginsHydrated,
+} from "./plugins";
 import {
   gitExecutablePath,
   gitLocalDrivesOnly,
@@ -17,7 +25,6 @@ import {
   gitScanChildRepos,
   gitShowCleanBadge,
   gitShowIgnoredBadge,
-  gitStatusEnabled,
   gitTimeoutSecs,
   prefsHydrated,
   setGitExecutablePathPref,
@@ -40,7 +47,52 @@ const _gitEnv = signal<GitEnvironment>({
   error: null,
 });
 let envInitialized = false;
+let envProbed = false;
+let envProbeGen = 0;
 const channels = createJobChannels("gitStatus", GIT_POLL_MS);
+
+/** True when the optional Git plugin is installed and enabled. */
+export const isGitStatusActive = (): boolean => isGitPluginActive();
+
+interface ServiceEnvelope<T> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+export function callGitServiceSync<T>(req: Record<string, unknown>): T | null {
+  const plugin = getActiveGitPlugin();
+  if (!plugin) return null;
+  try {
+    const raw = PluginHost.serviceCall(
+      plugin.id,
+      plugin.manifest.entry,
+      JSON.stringify(req),
+    );
+    const parsed = JSON.parse(raw) as ServiceEnvelope<T>;
+    if (!parsed || !parsed.ok) return null;
+    return parsed.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function callGitServiceAsync<T>(req: Record<string, unknown>): Promise<T | null> {
+  const plugin = getActiveGitPlugin();
+  if (!plugin) return null;
+  try {
+    const raw = await PluginHost.serviceCallAsync(
+      plugin.id,
+      plugin.manifest.entry,
+      JSON.stringify(req),
+    );
+    const parsed = JSON.parse(raw) as ServiceEnvelope<T>;
+    if (!parsed || !parsed.ok) return null;
+    return parsed.data ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function normalizeKey(path: string): string {
   const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
@@ -86,9 +138,6 @@ function recordDiscoveredChildRepo(dirKey: string, repoPath: string) {
   }
 }
 
-let envProbed = false;
-let envProbeGen = 0;
-
 function applyProbedEnvironment(env: GitEnvironment, clearCaches: boolean) {
   envProbed = true;
   batch(() => {
@@ -104,19 +153,41 @@ function applyProbedEnvironment(env: GitEnvironment, clearCaches: boolean) {
   });
 }
 
-function runAsyncEnvProbe(savedPath: string, force: boolean, clearCaches: boolean): Promise<GitEnvironment> {
+function runAsyncEnvProbe(
+  savedPath: string,
+  force: boolean,
+  clearCaches: boolean,
+  explicitSetPath = false,
+): Promise<GitEnvironment> {
+  if (!isGitPluginActive()) {
+    envInitialized = false;
+    envProbed = false;
+    const inactive: GitEnvironment = {
+      available: false,
+      version: "",
+      executablePath: savedPath,
+      error: null,
+    };
+    _gitEnv.set(inactive);
+    return Promise.resolve(inactive);
+  }
   const gen = ++envProbeGen;
-  const promise = Promise.resolve(
-    savedPath
-      ? Git.setExecutablePathAsync(savedPath)
-      : Git.probeEnvironmentAsync(force),
-  );
-  return promise
+  const req =
+    explicitSetPath || savedPath
+      ? { op: "setExecutablePath", path: savedPath }
+      : { op: "probeEnvironment", force };
+  return callGitServiceAsync<GitEnvironment>(req)
     .then((env) => {
+      const resolved: GitEnvironment = env ?? {
+        available: false,
+        version: "",
+        executablePath: savedPath,
+        error: "Git plugin service unavailable",
+      };
       if (gen === envProbeGen) {
-        applyProbedEnvironment(env, clearCaches);
+        applyProbedEnvironment(resolved, clearCaches);
       }
-      return env;
+      return resolved;
     })
     .catch((err) => {
       const fallback: GitEnvironment = {
@@ -132,8 +203,13 @@ function runAsyncEnvProbe(savedPath: string, force: boolean, clearCaches: boolea
     });
 }
 
-/** Ensures the host Git CLI environment probe has been kicked off off the UI thread. */
+/** Ensures the host Git CLI environment probe has been kicked off off the UI thread (only when plugin is active). */
 export function ensureGitEnvironmentProbed(): GitEnvironment {
+  if (!isGitPluginActive()) {
+    envInitialized = false;
+    envProbed = false;
+    return _gitEnv();
+  }
   if (!envInitialized) {
     envInitialized = true;
     void runAsyncEnvProbe(gitExecutablePath(), false, false);
@@ -141,8 +217,9 @@ export function ensureGitEnvironmentProbed(): GitEnvironment {
   return _gitEnv();
 }
 
-// Re-sync custom Git path once persistent preferences hydrate on startup.
-void prefsHydrated.then(() => {
+// Re-sync custom Git path once both persistent preferences and installed plugins hydrate on startup.
+void Promise.all([prefsHydrated, pluginsHydrated]).then(() => {
+  if (!isGitPluginActive()) return;
   const saved = gitExecutablePath();
   if (saved) {
     envInitialized = true;
@@ -154,6 +231,11 @@ void prefsHydrated.then(() => {
 
 /** Reactive detected host Git environment (availability, version, executable path). */
 export const gitEnvironment = () => {
+  if (!isGitPluginActive()) {
+    envInitialized = false;
+    envProbed = false;
+    return _gitEnv();
+  }
   if (!envInitialized) {
     ensureGitEnvironmentProbed();
   }
@@ -162,6 +244,11 @@ export const gitEnvironment = () => {
 
 /** Re-probes the host Git CLI environment asynchronously and refreshes visible directories if available. */
 export function refreshGitEnvironment(): Promise<GitEnvironment> {
+  if (!isGitPluginActive()) {
+    envInitialized = false;
+    envProbed = false;
+    return Promise.resolve(_gitEnv());
+  }
   envInitialized = true;
   return runAsyncEnvProbe(gitExecutablePath(), true, true);
 }
@@ -170,8 +257,11 @@ export function refreshGitEnvironment(): Promise<GitEnvironment> {
 export function applyGitExecutablePath(path: string): Promise<GitEnvironment> {
   const trimmed = path.trim();
   setGitExecutablePathPref(trimmed);
+  if (!isGitPluginActive()) {
+    return Promise.resolve(_gitEnv());
+  }
   envInitialized = true;
-  return runAsyncEnvProbe(trimmed, true, true);
+  return runAsyncEnvProbe(trimmed, true, true, true);
 }
 
 /** Reactive signal incremented whenever Git status data updates. */
@@ -182,7 +272,7 @@ export const gitRefreshSeq = () => _gitRefreshSeq();
 
 /** Returns the raw cached Git entry status for `path`, or `null` when unavailable/disabled. */
 export function gitEntryStatusFor(path: string): GitEntryStatus | null {
-  if (!gitStatusEnabled()) return null;
+  if (!isGitStatusActive()) return null;
   void _gitStatusVersion();
   const key = normalizeKey(path);
   if (!key) return null;
@@ -200,7 +290,7 @@ export function gitVisibleBadgeFor(path: string): GitStatusKind {
 
 /** Returns the cached enclosing Git repository summary for directory `dirPath`, if any. */
 export function gitRepoSummaryFor(dirPath: string): GitRepoSummary | null {
-  if (!gitStatusEnabled()) return null;
+  if (!isGitStatusActive()) return null;
   void _gitStatusVersion();
   const key = normalizeKey(dirPath);
   if (!key) return null;
@@ -209,21 +299,18 @@ export function gitRepoSummaryFor(dirPath: string): GitRepoSummary | null {
 
 /** Returns discovered child Git repository root paths directly under `dirPath`. */
 export function discoveredChildReposFor(dirPath: string): string[] {
-  if (!gitStatusEnabled()) return [];
+  if (!isGitStatusActive()) return [];
   void _gitStatusVersion();
   const key = normalizeKey(dirPath);
   if (!key) return [];
   return dirChildReposCache.get(key) ?? [];
 }
 
-/** Triggers a stale-while-revalidate rescan for repositories reported dirty by the live Rust watcher. */
+/** Triggers a stale-while-revalidate rescan for repositories reported dirty by the live watcher. */
 export function handleWatchedReposDirty(repoRoots: string[]) {
-  if (repoRoots.length === 0) return;
+  if (repoRoots.length === 0 || !isGitStatusActive()) return;
   const dirtyKeys = repoRoots.map(normalizeKey).filter(Boolean);
   if (dirtyKeys.length === 0) return;
-
-  // Keep existing `dirSummaryCache` and `entryStatusCache` entries until the rescan completes
-  // so live watchers are not torn down mid-scan and the StatusBar Git pill does not flicker.
   _gitRefreshSeq.update((n) => n + 1);
 }
 
@@ -233,15 +320,20 @@ export function cancelGitStatusChannel(channel: string) {
 }
 
 /** A refreshed file list triggers its own Git scan. Avoid broadcasting a second scan to other panes. */
-export function invalidateGitStatusForDir(dirPath: string, options?: { listingWillReload?: boolean }) {
-  if (!normalizeKey(dirPath)) return;
-  Git.invalidatePath(dirPath);
+export function invalidateGitStatusForDir(
+  dirPath: string,
+  options?: { listingWillReload?: boolean },
+) {
+  if (!isGitPluginActive() || !normalizeKey(dirPath)) return;
+  callGitServiceSync({ op: "invalidatePath", path: dirPath });
   if (!options?.listingWillReload) _gitRefreshSeq.update((n) => n + 1);
 }
 
-/** Clears all Rust and JS Git status caches and triggers active panes to re-scan. */
+/** Clears all sidecar and JS Git status caches and triggers active panes to re-scan. */
 export function clearGitStatusCache() {
-  Git.clearCache();
+  if (isGitPluginActive()) {
+    callGitServiceSync({ op: "clearCache" });
+  }
   batch(() => {
     entryStatusCache.clear();
     dirSummaryCache.clear();
@@ -253,6 +345,7 @@ export function clearGitStatusCache() {
 
 /** Triggers a forced Git status re-scan for currently visible panes (e.g. from StatusBar click). */
 export function triggerGitStatusRefresh(dirPath?: string) {
+  if (!isGitStatusActive()) return;
   if (dirPath) {
     invalidateGitStatusForDir(dirPath);
   } else {
@@ -262,15 +355,21 @@ export function triggerGitStatusRefresh(dirPath?: string) {
 
 /** Triggers a lightweight non-forced re-check (uses `.git/HEAD` & `.git/index` fingerprint). */
 export function bumpGitRefreshSeq() {
-  if (!gitStatusEnabled()) return;
+  if (!isGitStatusActive()) return;
   _gitRefreshSeq.update((n) => n + 1);
 }
 
-/** Stops all active Git status poll timers and cancels Rust background jobs cleanly. */
+/** Stops all active Git status poll timers, cancels background jobs, and stops sidecar services cleanly. */
 export function cleanupGitStatusJobs() {
   channels.stopAll();
-  Git.cancelAllJobs();
-  Git.stopAllWatchers();
+  envInitialized = false;
+  envProbed = false;
+  try {
+    PluginHost.stopService(OFFICIAL_GIT_PLUGIN_ID);
+    PluginHost.stopAllServices();
+  } catch {
+    // Ignore during headless teardown if mocked.
+  }
 }
 
 /** Starts an asynchronous Git status scan for `dirPath` and its direct `entries` on `channel`. */
@@ -282,7 +381,7 @@ export function requestGitStatusForDir(
   const { channel, force = false } = options;
   channels.stop(channel);
 
-  if (!gitStatusEnabled()) return;
+  if (!isGitStatusActive()) return;
   const env = ensureGitEnvironmentProbed();
   if (!envProbed || !env.available) return;
   const trimmedDir = dirPath.trim();
@@ -292,27 +391,32 @@ export function requestGitStatusForDir(
   const childPaths = entries.map((e) => e.path);
   const childIsDirs = entries.map((e) => e.isDir);
 
-  const args = [
-    trimmedDir,
+  const reqPayload = {
+    op: "startDirQuery",
+    dirPath: trimmedDir,
     childPaths,
     childIsDirs,
-    gitShowIgnoredBadge(),
-    gitScanChildRepos(),
-    gitLocalDrivesOnly(),
-    gitTimeoutSecs(),
-    gitMaxChildRepos(),
-    gitMaxConcurrency(),
+    includeIgnored: gitShowIgnoredBadge(),
+    scanChildRepos: gitScanChildRepos(),
+    localDrivesOnly: gitLocalDrivesOnly(),
+    timeoutSecs: gitTimeoutSecs(),
+    maxChildRepos: gitMaxChildRepos(),
+    maxConcurrency: gitMaxConcurrency(),
     force,
-  ] as const;
+  };
+
   channels.start(channel, {
     label: trimmedDir,
-    open: () => Git.startDirQuery(...args),
+    open: () => callGitServiceSync<number>(reqPayload) ?? 0,
     immediate: true,
     release: (id) => {
-      if (id !== undefined) Git.releaseJob(id);
+      if (id !== undefined && id > 0) {
+        callGitServiceSync({ op: "releaseJob", jobId: id });
+      }
     },
     poll(_task, jobId) {
-      const snap = Git.pollJob(jobId);
+      if (!jobId || !isGitStatusActive()) return "completed";
+      const snap = callGitServiceSync<GitPollSnapshot>({ op: "pollJob", jobId });
       if (!snap) return "failed";
       let changed = false;
       if (snap.repoSummary !== undefined) {

@@ -32,8 +32,8 @@ import {
   gitRefreshSeq,
   gitScanChildRepos,
   gitShowIgnoredBadge,
-  gitStatusEnabled,
   gitTimeoutSecs,
+  isGitStatusActive,
   HOME_VIEW_PATH,
   inlineRename,
   isArchiveView,
@@ -563,7 +563,7 @@ export function FileListView(props: {
 
   // Scan TortoiseGit-style folder/file Git statuses for the visible filesystem directory.
   effect(() => {
-    const enabled = gitStatusEnabled();
+    const enabled = isGitStatusActive();
     void gitShowIgnoredBadge();
     void gitScanChildRepos();
     void gitLocalDrivesOnly();

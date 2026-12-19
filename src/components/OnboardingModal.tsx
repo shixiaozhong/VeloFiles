@@ -23,7 +23,6 @@ import {
   completeOnboarding,
   defaultOpenLocation,
   diskTreeEnabled,
-  gitStatusEnabled,
   globalViewMode,
   iconStyle,
   indexStatus,
@@ -38,7 +37,6 @@ import {
   setAutostartOpenWindow,
   setDefaultOpenLocation,
   setDiskTreeEnabled,
-  setGitStatusEnabled,
   setGlobalViewMode,
   setIconStyle,
   setLanguagePreference,
@@ -985,29 +983,22 @@ export function OnboardingModal() {
                   />
                 </View>
 
-                {/* Git Status Badges */}
+                {/* Optional Plugins Marketplace Tip */}
                 <View class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/50 p-4">
                   <View class="flex-1 min-w-0 flex-row items-center gap-3">
                     <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-accent">
-                      <Icon name="git-branch" size={15} tone="primary" />
+                      <Icon name="puzzle" size={15} tone="primary" />
                     </View>
                     <View class="flex-1 min-w-0 gap-0.5">
                       <Text class="text-[13px] font-semibold text-foreground">
-                        {t("onboarding.tools.gitTitle")}
+                        {t("onboarding.tools.pluginsTitle")}
                       </Text>
                       <Text class="text-xs text-muted-foreground">
-                        {t("onboarding.tools.gitDesc")}
+                        {t("onboarding.tools.pluginsDesc")}
                       </Text>
                     </View>
                   </View>
-                  <Switch
-                    testID="onboarding-git-switch"
-                    checked={gitStatusEnabled()}
-                    onChange={(e) => setGitStatusEnabled(e.checked)}
-                    accessibilityLabel={t("onboarding.tools.gitTitle")}
-                    trackClass={ONBOARDING_SWITCH_TRACK}
-                    thumbClass={ONBOARDING_SWITCH_THUMB}
-                  />
+                  <Badge label={t("onboarding.tools.optionalBadge")} tone="muted" />
                 </View>
               </View>
             </If>

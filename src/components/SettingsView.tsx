@@ -11,7 +11,6 @@ import {
   clearRequestedSettingsSection,
   DISK_TREE_KEYWORDS,
   getSettingsTabState,
-  GIT_KEYWORDS,
   matchesFilter,
   PLUGINS_KEYWORDS,
   PREVIEW_KEYWORDS,
@@ -28,7 +27,6 @@ import { SettingsAboutSection } from "./settings/SettingsAboutSection";
 import { SettingsAppearanceSection } from "./settings/SettingsAppearanceSection";
 import { SettingsFilesSection } from "./settings/SettingsFilesSection";
 import { SettingsGeneralSection } from "./settings/SettingsGeneralSection";
-import { SettingsGitSection } from "./settings/SettingsGitSection";
 import { SettingsPluginsSection } from "./settings/SettingsPluginsSection";
 import { SettingsPreviewSection } from "./settings/SettingsPreviewSection";
 import { SettingsShortcutsSection } from "./settings/SettingsShortcutsSection";
@@ -104,7 +102,6 @@ export function SettingsView() {
     showCard("shortcuts", SETTINGS_KEYWORDS.shortcuts) ||
     showCard("launcher", SETTINGS_KEYWORDS.launcher) ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
-    showCard("git", GIT_KEYWORDS) ||
     showCard("plugins", PLUGINS_KEYWORDS) ||
     showCard("about", ABOUT_KEYWORDS);
 
@@ -241,7 +238,6 @@ export function SettingsView() {
           <SettingsPreviewSection showCard={showCard} />
           <SettingsShortcutsSection showCard={showCard} />
           <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
-          <SettingsGitSection showCard={showCard} />
           <SettingsPluginsSection showCard={showCard} />
           <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />
 

@@ -1,157 +1,93 @@
-// E2E tests for the dedicated Git settings section, TortoiseGit badge controls, and StatusBar Git branch pill.
+// E2E tests for the optional `official.git-integration` sidecar plugin:
+// zero-cost absence before install, one-click install from Plugin Marketplace, dedicated Git
+// settings sub-page, StatusBar live branch pill, invalid CLI degradation, and clean uninstall.
 import { expect, open, test } from "nsh/test";
+import { FileSystem } from "explorer-fs";
+import { PluginHost } from "plugin-host";
+import {
+  applyGitExecutablePath,
+  cleanupGitStatusJobs,
+  refreshInstalledPlugins,
+} from "../src/store";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
-test("opens dedicated Git settings section, shows StatusBar branch pill, adjusts parameters, and clears cache", async () => {
-  // Plain-value stand-ins return synchronously for sync Rust module methods.
-  const app = await open(APP_ENTRY, {
-    ...DESKTOP,
-    modules: {
-      git: {
-        "Git.isAvailable": true,
-        "Git.probeEnvironment": {
-          available: true,
-          version: "2.47.1.windows.1",
-          executablePath: "C:\\Program Files\\Git\\cmd\\git.exe",
-          error: null,
-        },
-        "Git.probeEnvironmentAsync": {
-          available: true,
-          version: "2.47.1.windows.1",
-          executablePath: "C:\\Program Files\\Git\\cmd\\git.exe",
-          error: null,
-        },
-        "Git.setExecutablePath": {
-          available: true,
-          version: "2.47.1.windows.1",
-          executablePath: "C:\\Program Files\\Git\\cmd\\git.exe",
-          error: null,
-        },
-        "Git.setExecutablePathAsync": {
-          available: true,
-          version: "2.47.1.windows.1",
-          executablePath: "C:\\Program Files\\Git\\cmd\\git.exe",
-          error: null,
-        },
-        "Git.startDirQuery": 1,
-        "Git.pollJob": {
-          jobId: 1,
-          done: true,
-          repoSummary: {
-            repoRoot: "C:\\VeloFiles",
-            branch: "main",
-            detached: false,
-            ahead: 1,
-            behind: 0,
-            modifiedCount: 2,
-            stagedCount: 0,
-            untrackedCount: 1,
-            conflictCount: 0,
-            isClean: false,
-          },
-          updates: [],
-        },
-        "Git.releaseJob": null,
-        "Git.cancelAllJobs": null,
-        "Git.invalidatePath": null,
-        "Git.clearCache": null,
-        "Git.setWatchedRepos": null,
-        "Git.stopAllWatchers": null,
-        "Git.unwatchUnder": null,
-        "Git.takeDirtyRepos": [],
-      },
-    },
-  });
+test("keeps Git inactive until installed from Plugin Marketplace, then enables live StatusBar branch pill and dedicated Git settings subpage", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `git-plugin-e2e-${Date.now()}`);
+  const pluginsDir = FileSystem.createDir(root, "_plugins");
+  PluginHost.setPluginsDirOverride(pluginsDir);
+  await refreshInstalledPlugins();
 
-  await app.waitFor("App.tsx");
-  // Status bar shows the Git branch pill
-  await app.waitFor("id:statusbar-git-pill");
-  await app.waitFor("main");
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
 
-  // Open Settings -> Git dedicated section
-  await app.press("label:Settings");
-  await app.waitFor("id:settings-view");
-  await app.press("id:settings-nav-git");
-  await app.waitFor("id:settings-git-section");
-  await app.waitFor("Git 2.47.1.windows.1");
-  await app.waitFor("Show green checkmark on clean items");
-  await app.waitFor("Scan child Git repositories in parent folders");
+    // 1. Without the Git plugin installed, StatusBar shows no Git pill and Settings has no top-level Git nav item
+    expect(app.shows("id:statusbar-git-pill")).toBe(false);
 
-  // Toggle options and adjust scan parameters
-  await app.press("id:settings-git-show-clean-switch");
-  await app.press("id:settings-git-show-ignored-switch");
-  await app.press("id:settings-git-live-watch-switch");
-  await app.press("id:settings-git-live-watch-switch");
-  await app.press("label:Set Git query timeout to 10 seconds");
-  await app.press("label:Use 4 worker threads for child repositories");
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    expect(app.shows("id:settings-nav-git")).toBe(false);
 
-  // Clear cache button gives confirmation feedback
-  await app.press("id:settings-git-clear-cache-btn");
-  await app.waitFor("Cleared");
+    // 2. Open Plugin Marketplace -> Developer, install official Git Integration
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:plugins-marketplace-view");
+    await app.press("id:plugins-category-developer");
+    await app.waitFor("id:official-plugin-official.git-integration");
+    await app.press("id:official-plugin-install-btn-official.git-integration");
+    await app.waitFor("id:official-plugin-manage-btn-official.git-integration");
 
-  // Turning off Git status hides the status bar branch pill cleanly
-  await app.press("id:settings-git-enabled-switch");
-  await app.press("label:Close Settings tab");
-  await app.waitFor("id:settings-view", { state: "gone" });
-  expect(app.shows("id:statusbar-git-pill")).toBe(false);
-});
+    // 3. Close Settings immediately -> real `velofiles-git-integration.exe` auto-probes and populates StatusBar branch pill live!
+    await app.press("label:Close Settings tab");
+    await app.waitFor("id:settings-view", { state: "gone" });
+    await app.waitFor("id:statusbar-git-pill");
 
-test("gracefully degrades when Git CLI is unavailable", async () => {
-  const app = await open(APP_ENTRY, {
-    ...DESKTOP,
-    modules: {
-      git: {
-        "Git.isAvailable": false,
-        "Git.probeEnvironment": {
-          available: false,
-          version: "",
-          executablePath: "",
-          error: "Failed to spawn git",
-        },
-        "Git.probeEnvironmentAsync": {
-          available: false,
-          version: "",
-          executablePath: "",
-          error: "Failed to spawn git",
-        },
-        "Git.setExecutablePath": {
-          available: false,
-          version: "",
-          executablePath: "",
-          error: "Failed to spawn git",
-        },
-        "Git.setExecutablePathAsync": {
-          available: false,
-          version: "",
-          executablePath: "",
-          error: "Failed to spawn git",
-        },
-        "Git.startDirQuery": 1,
-        "Git.pollJob": { jobId: 1, done: true, repoSummary: null, updates: [] },
-        "Git.releaseJob": null,
-        "Git.cancelAllJobs": null,
-        "Git.invalidatePath": null,
-        "Git.clearCache": null,
-        "Git.setWatchedRepos": null,
-        "Git.stopAllWatchers": null,
-        "Git.unwatchUnder": null,
-        "Git.takeDirtyRepos": [],
-      },
-    },
-  });
+    // 4. Open dedicated Git plugin settings subpage via Marketplace gear icon and verify detected Git CLI + settings
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-plugins");
+    await app.waitFor("id:official-plugin-manage-btn-official.git-integration");
+    await app.press("id:official-plugin-manage-btn-official.git-integration");
+    await app.waitFor("id:plugin-settings-subpage");
+    await app.waitFor("id:settings-git-section");
+    await app.waitUntil(() =>
+      app.texts().some((txt) => /^Git \d+\./.test(txt)),
+    );
+    await app.waitFor("Show green checkmark on clean items");
+    await app.waitFor("Scan child Git repositories in parent folders");
 
-  await app.waitFor("App.tsx");
-  expect(app.shows("id:statusbar-git-pill")).toBe(false);
+    // 5. Wait for any transient install toast to clear, then toggle options, adjust scan parameters, and clear cache
+    await app.waitUntil(() =>
+      !app.texts().some((txt) => txt.includes("Installed plugin")),
+    );
+    await app.press("id:settings-git-show-clean-switch");
+    await app.press("id:settings-git-show-ignored-switch");
+    await app.press("id:settings-git-live-watch-switch");
+    await app.press("id:settings-git-live-watch-switch");
+    await app.press("label:Set Git query timeout to 10 seconds");
+    await app.press("label:Use 4 worker threads for child repositories");
+    await app.press("id:settings-git-clear-cache-btn");
+    await app.waitFor("Cleared");
 
-  await app.press("label:Settings");
-  await app.waitFor("id:settings-view");
-  await app.press("id:settings-nav-git");
-  await app.waitFor("Git not detected");
-});
+    // 6. Test graceful degradation with invalid Git executable path, then restore auto-detection
+    await app.type("id:settings-git-exe-input", "Z:\\missing_git_bin_99999.exe");
+    await app.press("id:settings-git-exe-apply-btn");
+    await app.waitFor("Git not detected");
 
-test("scans live workspace repository via real ext/git native module", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
-  await app.waitFor("App.tsx");
-  // Real ext/git module detects this workspace repo and populates the StatusBar branch pill
-  await app.waitFor("id:statusbar-git-pill");
+    // Restore auto-detection and disable the Git plugin via its top switch -> hides StatusBar branch pill cleanly
+    await app.press("id:settings-git-exe-reset-btn");
+    await app.waitUntil(() =>
+      app.texts().some((txt) => /^Git \d+\./.test(txt)),
+    );
+    await app.press("id:plugin-subpage-enable-switch-official.git-integration");
+    await app.press("label:Close Settings tab");
+    await app.waitFor("id:settings-view", { state: "gone" });
+    expect(app.shows("id:statusbar-git-pill")).toBe(false);
+  } finally {
+    await applyGitExecutablePath("");
+    cleanupGitStatusJobs();
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
 });

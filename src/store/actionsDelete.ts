@@ -4,12 +4,12 @@ import { runFileJob } from "./fileJobs";
 import { batch } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
-import { Git } from "git";
 import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
+import { unwatchGitPaths } from "./gitWatch";
 import { clearTagsUnderPaths } from "./tags";
 import { bumpTrashVersion, refreshChangedPaths } from "./tabs";
 import { beginOperation, captureActionOrigin, showNotice, type ActionOrigin } from "./actionsCore";
@@ -85,9 +85,9 @@ export async function runPermanentDeleteJob(
       label: targetLabel ?? paths[0],
       start: () => {
         try {
-          Git.unwatchUnder(paths);
+          unwatchGitPaths(paths);
         } catch {
-          // The Git extension is optional.
+          // The Git plugin is optional.
         }
         return FileSystem.startDeleteJob(paths);
       },
@@ -134,9 +134,9 @@ export async function runTrashJob(
       label: targetLabel ?? paths[0],
       start: () => {
         try {
-          Git.unwatchUnder(paths);
+          unwatchGitPaths(paths);
         } catch {
-          // The Git extension is optional.
+          // The Git plugin is optional.
         }
         return OsShell.startTrashJob(paths);
       },

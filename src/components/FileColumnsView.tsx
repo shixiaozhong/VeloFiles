@@ -26,8 +26,8 @@ import {
   gitRefreshSeq,
   gitScanChildRepos,
   gitShowIgnoredBadge,
-  gitStatusEnabled,
   gitTimeoutSecs,
+  isGitStatusActive,
   isInlineRenaming,
   isNonDirectoryPath,
   navigate,
@@ -88,7 +88,7 @@ function AncestorColumn(props: {
   let colDisposed = false;
   let colGitSeq = 0;
   effect(() => {
-    const enabled = gitStatusEnabled();
+    const enabled = isGitStatusActive();
     void gitShowIgnoredBadge();
     void gitScanChildRepos();
     void gitLocalDrivesOnly();

@@ -11,7 +11,7 @@ import {
   folderSizeFor,
   gitRepoSummaryFor,
   gitShowStatusBarBranch,
-  gitStatusEnabled,
+  isGitStatusActive,
   isDraggingForShelf,
   isDropTargetHovered,
   isNonDirectoryPath,
@@ -49,7 +49,7 @@ export function StatusBar() {
       0,
     );
   const gitSummary = () => {
-    if (!gitStatusEnabled() || !gitShowStatusBarBranch()) return null;
+    if (!isGitStatusActive() || !gitShowStatusBarBranch()) return null;
     const p = currentPath();
     if (!p || isNonDirectoryPath(p)) return null;
     return gitRepoSummaryFor(p);

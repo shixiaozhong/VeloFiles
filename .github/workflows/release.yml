@@ -67,10 +67,10 @@ jobs:
             ext/disk-tree
             ext/explorer-fs
             ext/file-preview
-            ext/git
             ext/os-shell
             ext/plugin-host
             ext/quick-search
+            plugins/git-integration
             plugins/model3d-preview
 
       - name: Setup NSH CLI
@@ -261,6 +261,7 @@ jobs:
             ### Optional Official Plugins (On-Demand Install in Settings -> Plugin Marketplace)
             - **Unified Marketplace Registry**: `plugins-registry.json`
             - **3D Model Preview (`STL` / `OBJ` / `GLB` / `glTF` / `3MF`)**: `official.model3d-preview-windows-x64.vfplugin`, `official.model3d-preview-windows-arm64.vfplugin`
+            - **Git Integration (Status Badges, Branch Pill & Live Watch)**: `official.git-integration-windows-x64.vfplugin`, `official.git-integration-windows-arm64.vfplugin`
             - **Official Script Plugins (Cross-Platform)**: `official.batch-number-any.vfplugin`, `official.dev-snippets-any.vfplugin`, `official.smart-organize-any.vfplugin`
 
             ### Auto-Update & Verification
