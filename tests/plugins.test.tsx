@@ -231,6 +231,8 @@ test("renders custom JS previewer plugin in Quick Look, toggles enable switch, a
       JSON.stringify({
         id: "user.spec-inspector",
         name: "Spec Inspector",
+        official: true,
+        verifiedPublisher: "VeloFiles",
         version: "1.0.0",
         runtime: "script",
         entry: "index.js",
@@ -283,6 +285,8 @@ test("renders custom JS previewer plugin in Quick Look, toggles enable switch, a
     await app.waitFor("id:settings-plugins-section");
     await app.press("id:plugins-tab-installed");
     await app.waitFor("id:installed-plugin-user.spec-inspector");
+    expect(app.accessibility("id:plugin-trust-user.spec-inspector")?.label).toBe("Unsigned");
+    expect(app.accessibility("id:plugin-trust-user.spec-inspector")?.description).toContain("No digital signature");
     await app.press("id:plugin-enable-switch-user.spec-inspector");
 
     // Uninstall plugin and verify empty state appears
@@ -294,6 +298,36 @@ test("renders custom JS previewer plugin in Quick Look, toggles enable switch, a
     await refreshInstalledPlugins();
     FileSystem.deleteEntries([root]);
   }
+});
+
+test("distinguishes a verified third-party publisher from an official plugin", async () => {
+  const id = "example.notes";
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "plugin-host": {
+        "PluginHost.scanPluginInventory": {
+          installed: [{
+            id, installDir: "", approval: "", verifiedOfficial: false, publisher: "Example Studio",
+            manifestJson: JSON.stringify({
+              id, version: "1.0.0", name: "Notes", runtime: "script", entry: "index.js",
+              official: true, author: "VeloFiles", verifiedPublisher: "Untrusted name",
+            }),
+          }],
+          unsignedOfficialIds: [],
+        },
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-plugins");
+  await app.press("id:plugins-tab-installed");
+  await app.waitFor(`id:plugin-trust-${id}`);
+  const badge = app.accessibility(`id:plugin-trust-${id}`);
+  expect(badge?.label).toBe("Verified");
+  expect(badge?.description).toContain("Example Studio");
+  expect(app.texts().some((text) => text.includes("Untrusted name"))).toBe(false);
 });
 
 test("opens the plugins folder in a new VeloFiles tab and keeps Settings available", async () => {
@@ -360,6 +394,7 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.waitFor("id:official-plugin-official.image-tools");
     await app.waitFor("id:official-plugin-official.batch-number");
     await app.waitFor("id:official-plugin-official.dev-snippets");
+    expect(app.shows("id:market-trust-official.dev-snippets")).toBe(false);
     await app.waitFor("id:official-plugin-official.smart-organize");
 
     // Filter by Preview category
@@ -374,10 +409,12 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.press("id:official-plugin-details-btn-official.dev-snippets");
     await app.waitFor("id:plugin-detail-dialog");
     expect(app.texts()).toContain("VeloFiles Official");
+    expect(app.texts()).toContain("Checked before installation");
 
     // Install directly from Detail Dialog and verify Installed tab
     await app.press("id:plugin-detail-install-btn");
     await app.waitFor("id:plugin-review-approve");
+    expect(app.accessibility("id:plugin-review-trust")?.label).toBe("Official");
     await app.press("id:plugin-review-cancel");
     await app.waitFor("id:plugin-review-approve", { state: "gone" });
     expect(app.shows("id:official-plugin-installed-badge-official.dev-snippets")).toBe(false);
@@ -385,8 +422,10 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.waitFor("id:plugin-review-approve");
     await app.press("id:plugin-review-approve");
     await app.waitFor("id:official-plugin-installed-badge-official.dev-snippets");
+    expect(app.accessibility("id:plugin-detail-trust")?.label).toBe("Official");
     await app.keyboard.press("escape");
     await app.waitFor("id:plugin-detail-dialog", { state: "gone" });
+    expect(app.accessibility("id:market-trust-official.dev-snippets")?.label).toBe("Official");
 
     // Filter by Media category (shows official Ambient Wallpaper & Batch Image Converter plugins)
     await app.press("id:plugins-category-media");
@@ -446,6 +485,7 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.waitFor("id:installed-plugin-official.ambient-wallpaper");
     await app.press("id:plugin-open-settings-btn-official.ambient-wallpaper");
     await app.waitFor("id:ambient-wallpaper-settings");
+    expect(app.accessibility("id:plugin-trust-official.ambient-wallpaper")?.label).toBe("Official");
     await app.waitFor("id:wallpaper-image-opacity-slider");
     await app.waitFor("id:wallpaper-surface-opacity-slider");
 
@@ -628,6 +668,7 @@ test("a runaway script cannot block navigation or a second invocation", async ()
     await app.press("id:settings-nav-plugins");
     await app.press("id:plugins-tab-runtime");
     await app.waitFor("id:runtime-stop-test.isolation");
+    expect(app.accessibility("id:runtime-trust-test.isolation")?.label).toBe("Unsigned");
     await app.press("id:runtime-stop-test.isolation");
     await app.waitFor("id:plugin-runtime-test.isolation");
     expect(JSON.parse(await PluginHost.runtimeSnapshot()).find((r: {id:string}) => r.id === "test.isolation").workers.length).toBe(0);

@@ -38,6 +38,7 @@ import {
   type InstalledPlugin,
   type OfficialPluginCatalogItem,
   type PluginCategory,
+  type PluginManifest,
   type PluginSettingSchema,
 } from "../../store";
 import {
@@ -57,6 +58,7 @@ import {
 import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings";
 import { permissionLabel } from "./PluginAccessDialog";
 import { PluginRuntime } from "./PluginRuntime";
+import { PluginTrustBadge } from "./PluginTrustBadge";
 import { GitPluginSettings } from "./GitPluginSettings";
 import { Model3dPluginSettings } from "./Model3dPluginSettings";
 import {
@@ -130,6 +132,30 @@ function categoryLabel(cat: PluginCategory): string {
     case "automation":
       return t("settings.plugins.catAutomation");
   }
+}
+
+function InstalledPluginHeading(props: { manifest: PluginManifest; detail?: boolean }) {
+  const m = () => props.manifest;
+  const metadata = () => [
+    `v${m().version}`,
+    categoryLabel(inferPluginCategory(m())),
+    m().runtime === "sidecar" ? t("settings.plugins.runtimeSidecar") : t("settings.plugins.runtimeScript"),
+    m().official ? undefined : m().verifiedPublisher,
+  ].filter(Boolean).join(" · ");
+  return (
+    <View class="gap-1">
+      <View class="flex-row flex-wrap items-center gap-1.5">
+        <Text class={`font-semibold text-foreground ${props.detail ? "text-sm" : "text-[13px]"}`}>
+          {localizedPluginText(m().name, m().nameZh)}
+        </Text>
+        <PluginTrustBadge testID={`plugin-trust-${m().id}`} manifest={m()} />
+      </View>
+      <Text class="text-[11px] text-muted-foreground tabular-nums">{metadata()}</Text>
+      <If when={localizedPluginText(m().description, m().descriptionZh)}>
+        {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+      </If>
+    </View>
+  );
 }
 
 function formatPackageSize(bytes?: number | null): string | null {
@@ -274,11 +300,11 @@ function MarketplacePluginCard(props: {
           </View>
           <View class="flex-1 min-w-0 gap-0.5">
             <View class="flex-row items-center gap-1.5">
-              <Text class="flex-1 truncate text-[13px] font-semibold text-foreground">
+              <Text class="min-w-0 shrink truncate text-[13px] font-semibold text-foreground">
                 {localizedPluginText(props.item.name, props.item.nameZh)}
               </Text>
-              <If when={installed()?.manifest.official}>
-                <Badge label={t("settings.plugins.officialBadge")} tone="default" />
+              <If when={hasUpdate() ? null : installed()?.manifest}>
+                {(manifest) => <PluginTrustBadge testID={`market-trust-${props.item.id}`} manifest={manifest()} />}
               </If>
             </View>
             <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
@@ -384,7 +410,7 @@ function MarketplacePluginCard(props: {
               busy()
                 ? t("settings.plugins.installing")
                 : hasUpdate()
-                  ? t("settings.plugins.updateBtn")
+                  ? t(needsPluginMigration(props.item.id) ? "settings.plugins.migrationUpdate" : "settings.plugins.updateBtn")
                   : isLocalPkg()
                     ? t("settings.plugins.installBtn")
                     : t("settings.plugins.downloadBtn")
@@ -1036,7 +1062,6 @@ export function SettingsPluginsSection(props: {
                     const settingsList = () => m().contributes?.settings ?? [];
                     const previewExts = () =>
                       (m().contributes?.previewers ?? []).flatMap((pr) => pr.extensions);
-                    const resolvedCategory = () => inferPluginCategory(m());
                     const pendingUpdate = () => findCatalogUpdate(plugin());
                     const updating = () => isInstallingPlugin(plugin().id);
 
@@ -1055,34 +1080,7 @@ export function SettingsPluginsSection(props: {
                               />
                             </View>
                             <View class="flex-1 min-w-0 gap-1">
-                              <View class="flex-row flex-wrap items-center gap-1.5">
-                                <Text class="text-[13px] font-semibold text-foreground">
-                                  {localizedPluginText(m().name, m().nameZh)}
-                                </Text>
-                                <Badge label={`v${m().version}`} tone="muted" />
-                                <Badge label={categoryLabel(resolvedCategory())} tone="muted" />
-                                <Badge
-                                  label={
-                                    m().official
-                                      ? t("settings.plugins.officialBadge")
-                                      : m().verifiedPublisher ? t("settings.plugins.signedBadge", {name: m().verifiedPublisher!}) : t("settings.plugins.unsigned")
-                                  }
-                                  tone="default"
-                                />
-                                <Badge
-                                  label={
-                                    m().runtime === "sidecar"
-                                      ? t("settings.plugins.runtimeSidecar")
-                                      : t("settings.plugins.runtimeScript")
-                                  }
-                                  tone="muted"
-                                />
-                              </View>
-                              <If when={localizedPluginText(m().description, m().descriptionZh)}>
-                                {(desc) => (
-                                  <Text class="text-xs text-muted-foreground">{desc()}</Text>
-                                )}
-                              </If>
+                              <InstalledPluginHeading manifest={m()} />
                               <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
                                 <If when={m().sandbox === "selected-files-v1"}>
                                   <Badge label={t("settings.plugins.sandboxFiles")} tone="muted" />
@@ -1166,7 +1164,6 @@ export function SettingsPluginsSection(props: {
           {(plugin) => {
             const m = () => plugin().manifest;
             const settingsList = () => m().contributes?.settings ?? [];
-            const resolvedCategory = () => inferPluginCategory(m());
             return (
               <View testID="plugin-settings-subpage" class="gap-4">
                 {/* Back Navigation Row */}
@@ -1215,26 +1212,7 @@ export function SettingsPluginsSection(props: {
                     />
                   </View>
                   <View class="flex-1 min-w-0 gap-1">
-                    <View class="flex-row flex-wrap items-center gap-1.5">
-                      <Text class="text-sm font-semibold text-foreground">
-                        {localizedPluginText(m().name, m().nameZh)}
-                      </Text>
-                      <Badge label={`v${m().version}`} tone="muted" />
-                      <Badge label={categoryLabel(resolvedCategory())} tone="muted" />
-                      <Badge
-                        label={
-                          m().official
-                            ? t("settings.plugins.officialBadge")
-                            : m().verifiedPublisher ? t("settings.plugins.signedBadge", {name: m().verifiedPublisher!}) : t("settings.plugins.unsigned")
-                        }
-                        tone="default"
-                      />
-                    </View>
-                    <If when={localizedPluginText(m().description, m().descriptionZh)}>
-                      {(desc) => (
-                        <Text class="text-xs text-muted-foreground">{desc()}</Text>
-                      )}
-                    </If>
+                    <InstalledPluginHeading manifest={m()} detail />
                   </View>
                 </View>
 
@@ -1408,7 +1386,7 @@ export function SettingsPluginsSection(props: {
                           ? busy()
                             ? t("settings.plugins.installing")
                             : hasUpdate()
-                              ? t("settings.plugins.updateBtn")
+                              ? t(needsPluginMigration(item().id) ? "settings.plugins.migrationUpdate" : "settings.plugins.updateBtn")
                               : hasLocalOfficialPluginPackage(item())
                                 ? t("settings.plugins.installBtn")
                                 : t("settings.plugins.downloadBtn")
@@ -1442,6 +1420,7 @@ export function SettingsPluginsSection(props: {
         >
           <If when={inspectedItem()}>
             {(item) => {
+              const local = () => getInstalledPlugin(item().id)?.manifest;
               const pkgSize = () =>
                 formatPackageSize(getCatalogPackageForCurrentPlatform(item())?.size);
               return (
@@ -1457,6 +1436,17 @@ export function SettingsPluginsSection(props: {
                         {t("settings.plugins.detailAuthor")}
                       </Text>
                       <Text class="text-xs font-medium text-foreground">{item().author}</Text>
+                    </View>
+                    <View class="flex-row flex-wrap items-center justify-between gap-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {local() ? t("settings.plugins.installedSignature", { version: local()!.version })
+                          : t("settings.plugins.signatureLabel")}
+                      </Text>
+                      <If when={local()} else={
+                        <Text class="text-xs text-muted-foreground">{t("settings.plugins.signaturePending")}</Text>
+                      }>
+                        {(manifest) => <PluginTrustBadge testID="plugin-detail-trust" manifest={manifest()} />}
+                      </If>
                     </View>
                     <View class="flex-row items-center justify-between gap-2">
                       <Text class="text-xs text-muted-foreground">

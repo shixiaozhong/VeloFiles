@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
+  BadgeCheck,
   Bell,
   BookOpen,
   Box,
@@ -95,6 +96,7 @@ import {
   Search,
   Settings,
   Shield,
+  ShieldCheck,
   Star,
   Sun,
   Tag,
@@ -184,6 +186,8 @@ export type IconName =
   | "zap"
   | "calculator"
   | "shield"
+  | "badge-check"
+  | "shield-check"
   | "command"
   | "corner-down-left"
   | "app-window"
@@ -228,6 +232,7 @@ export type IconTone =
   | "media"
   | "archive"
   | "success"
+  | "official"
   | "warning"
   | "inverse";
 
@@ -313,6 +318,8 @@ const ICONS: Record<IconName, string> = {
   zap: Zap,
   calculator: Calculator,
   shield: Shield,
+  "badge-check": BadgeCheck,
+  "shield-check": ShieldCheck,
   command: Command,
   "corner-down-left": CornerDownLeft,
   "app-window": AppWindow,
@@ -358,6 +365,7 @@ const TONE_CLASS: Record<IconTone, string> = {
   media: "text-media",
   archive: "text-archive",
   success: "text-success",
+  official: "text-official",
   warning: "text-warning",
   inverse: "text-white",
 };

@@ -3,6 +3,7 @@ import { t } from "../../i18n";
 import { finishPluginReview, pluginReview, localizedPluginText } from "../../store";
 import type { PluginPermission } from "../../store/plugins";
 import { Badge, Button, Dialog, Text } from "../../ui";
+import { PluginTrustBadge } from "./PluginTrustBadge";
 
 export function permissionLabel(perm: PluginPermission): string {
   switch (perm) {
@@ -35,11 +36,16 @@ export function PluginAccessDialog(props: { windowId: string }) {
       <If when={current()}>
         {(m) => (
           <View class="gap-3">
-            <Text class="text-sm font-semibold text-foreground">{localizedPluginText(m().name, m().nameZh)}</Text>
-            <Text class="text-xs text-muted-foreground">{m().id} · v{m().version}</Text>
-            <Text class="text-xs text-foreground">
-              {m().verifiedPublisher ? t("settings.plugins.verifiedPublisher", {name: m().verifiedPublisher!}) : t("settings.plugins.reviewWarning")}
-            </Text>
+            <View class="gap-1">
+              <Text class="text-sm font-semibold text-foreground">{localizedPluginText(m().name, m().nameZh)}</Text>
+              <Text class="text-xs text-muted-foreground">{m().id} · v{m().version}</Text>
+            </View>
+            <View class="flex-row items-center gap-2">
+              <PluginTrustBadge testID="plugin-review-trust" manifest={m()} />
+              <Text class="flex-1 text-xs text-foreground">
+                {m().verifiedPublisher ? t("settings.plugins.verifiedPublisher", {name: m().verifiedPublisher!}) : t("settings.plugins.reviewWarning")}
+              </Text>
+            </View>
             <If when={m().runtime === "sidecar"}>
               <Text class="text-xs text-foreground">{m().sandbox === "selected-files-v1" ? t("settings.plugins.sandboxFiles") : t("settings.plugins.nativeAccess")}</Text>
             </If>
