@@ -81,7 +81,8 @@ enum CompiledCondition {
 }
 
 fn normalize_key(path: &str) -> String {
-    let trimmed = path.trim().replace('/', "\\").to_ascii_lowercase();
+    // Match normalizeTagKey in the host, including non-ASCII path components.
+    let trimmed = path.trim().replace('/', "\\").to_lowercase();
     if trimmed.len() <= 3 {
         trimmed
     } else {
@@ -811,6 +812,44 @@ mod tests {
         assert_eq!(res3.entries[0].name, "top.stl");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unicode_case_variants_keep_their_tags_in_collections_and_rules() {
+        let root = make_temp_dir("unicode-tags");
+        write_bytes(&root.join("Été.pdf"), 1);
+        let untagged = SmartConditionInput {
+            field: SmartConditionField::Tag,
+            op: SmartConditionOp::Untagged,
+            value: String::new(),
+            number_value: None,
+            case_sensitive: None,
+        };
+        let mut req = base_req(
+            vec![root.to_string_lossy().into_owned()],
+            vec![untagged.clone()],
+        );
+        req.tagged_entries.push(SmartTaggedEntry {
+            path: root.join("été.pdf").to_string_lossy().into_owned(),
+            tags: vec!["red".into()],
+        });
+        let collection = query_smart_collection(&req).unwrap();
+        req.rules = [SmartConditionOp::Untagged, SmartConditionOp::HasColor]
+            .map(|op| crate::types::RuleFilter {
+                max_depth: 1,
+                match_mode: SmartMatchMode::All,
+                conditions: vec![SmartConditionInput {
+                    op,
+                    value: "red".into(),
+                    ..untagged.clone()
+                }],
+            })
+            .to_vec();
+        let organized = query_smart_collection(&req).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(collection.entries.is_empty());
+        assert_eq!(organized.entries.len(), 1);
+        assert_eq!(organized.entries[0].matched_rules, [1]);
     }
 
     #[test]

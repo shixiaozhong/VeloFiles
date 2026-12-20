@@ -10,7 +10,7 @@ export {
 } from "./tidyTemplates";
 import { applyTidyTags, replayTidyFiles } from "./tidyReplay";
 import { inSmartScope } from "./smartScope";
-import { batch, signal, Storage } from "nsh";
+import { batch, computed, linkedSignal, signal, Storage } from "nsh";
 import {
   FileSystem,
   type ConflictPolicy,
@@ -1023,6 +1023,14 @@ export function openEditTidyRuleDialog(ruleId: string) {
 
 export function closeTidyRuleDialog() {
   _ruleDialog.set(null);
+}
+
+export function createTidyDryRunSelection() {
+  // A failed commit updates the dialog state but keeps the same preview.
+  const plan = computed(() => tidyDryRunDialog()?.plan);
+  return linkedSignal(() => new Set(
+    (plan()?.items ?? []).filter((item) => !item.willSkip).map((item) => item.id),
+  ));
 }
 
 export function closeTidyDryRunDialog() {

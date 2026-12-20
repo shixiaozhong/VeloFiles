@@ -1,11 +1,12 @@
 // Dry-Run preview dialog showing every planned Auto-Tidy action before applying with atomic Ctrl+Z undo.
-import { linkedSignal, Scroll, View } from "nsh";
+import { Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { folderTitleFromPath } from "../format";
 import { t } from "../i18n";
 import {
   closeTidyDryRunDialog,
   commitTidyDryRunDialog,
+  createTidyDryRunSelection,
   normalizePathKey,
   tagDef,
   tidyDryRunDialog,
@@ -46,9 +47,7 @@ function describeTarget(item: TidyPlanItem, folderPath: string): string {
 }
 
 export function TidyDryRunDialog() {
-  const selectedIds = linkedSignal(() => new Set(
-    (tidyDryRunDialog()?.plan?.items ?? []).filter((item) => !item.willSkip).map((item) => item.id),
-  ));
+  const selectedIds = createTidyDryRunSelection();
 
   const dlg = () => tidyDryRunDialog();
   const plan = () => dlg()?.plan ?? null;
@@ -153,12 +152,14 @@ export function TidyDryRunDialog() {
                   <View class="flex-row items-center gap-1.5">
                     <Button
                       label={t("tidyRules.dryRun.selectAll")}
+                      disabled={executing()}
                       variant="ghost"
                       size="xs"
                       onPress={selectAll}
                     />
                     <Button
                       label={t("tidyRules.dryRun.deselectAll")}
+                      disabled={executing()}
                       variant="ghost"
                       size="xs"
                       onPress={deselectAll}
@@ -176,7 +177,7 @@ export function TidyDryRunDialog() {
                       return (
                         <BaseButton
                           testID={`tidy-plan-row-${source()}`}
-                          disabled={item().willSkip}
+                          disabled={executing() || item().willSkip}
                           selected={checked()}
                           accessibilityLabel={`${source()} ${targetText()}`}
                           onPress={() => toggleItem(item().id)}

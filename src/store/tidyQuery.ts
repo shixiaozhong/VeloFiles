@@ -35,15 +35,18 @@ export function organizerQuery(path: string, rules: TidyRule[], snapshot: boolea
     if (filter.conditions.some((c) => c.field === "tag")) tagDepth = Math.max(tagDepth, filter.maxDepth);
   }
   return {
+    tagDepth,
     roots: [path], recursive: maxDepth > 1, maxDepth, includeHidden: false,
     conditions: [], matchMode: "all", maxResults: 10000, rules: filters, snapshot,
     taggedEntries: tagDepth ? allTaggedRecords().filter((r) => inSmartScope(r.path, path, tagDepth)) : [],
   };
 }
 
-export async function scanOrganizer(path: string, rules: TidyRule[], snapshot: boolean, current: () => boolean) {
-  const request = organizerQuery(path, rules, snapshot);
-  const result = await queryCollection(activeOrganizerPlugin, request, current);
+export async function scanOrganizer(
+  path: string, rules: TidyRule[], snapshot: boolean, current: () => boolean, query = queryCollection,
+) {
+  const { tagDepth, ...request } = organizerQuery(path, rules, snapshot);
+  const result = await query(activeOrganizerPlugin, request, current);
   if (result.missingRoots.length || result.truncated) {
     throw new Error(t("tidyRules.watchIncomplete", { folder: folderTitleFromPath(path) }));
   }
@@ -52,13 +55,14 @@ export async function scanOrganizer(path: string, rules: TidyRule[], snapshot: b
       throw new Error(t("tidyRules.stale"));
     }
   }
-  // Use the tags actually sent to the provider, including files with no tags.
-  // A higher-priority tag rule can also change which rule wins.
-  if (!request.rules.some((r) => r.conditions.some((c) => c.field === "tag"))) {
-    return result.entries as Match[];
-  }
+  if (!tagDepth) return result.entries as Match[];
+  // Within tag scope even an untagged file can change rule priority. Beyond
+  // that depth tags were never queried and cannot affect the winning rule.
   const tags = new Map(request.taggedEntries.map((r) => [normalizePathKey(r.path), tagKey(r.tags)]));
-  return result.entries.map((e) => ({ ...e, queryTags: tags.get(normalizePathKey(e.path)) ?? "" })) as Match[];
+  return result.entries.map((entry): Match => {
+    if (tagDepth < request.maxDepth && !inSmartScope(entry.path, path, tagDepth)) return entry;
+    return { ...entry, queryTags: tags.get(normalizePathKey(entry.path)) ?? "" };
+  });
 }
 
 /** Only new paths count against a watch rule's limit. Preserve first-applicable

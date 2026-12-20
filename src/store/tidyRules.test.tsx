@@ -5,11 +5,14 @@ import { stopDirWatchers, syncDirWatchers } from "./directoryWatch";
 import { setTidyAutoWatchDebounceSec } from "./tidySettings";
 import { draftItem, finalizeTidyItems, resolveTidyDestinations } from "./tidyPlan";
 import { createDefaultCondition, sizePatch, type SmartCondition } from "./smartCollections";
-import { organizerQuery, scanOrganizer } from "./tidyQuery";
+import { organizerQuery, scanOrganizer, tidyTagsMatch } from "./tidyQuery";
 import { addTagToPaths, tagsVersion } from "./tags";
 import { actionToStepDraft, stepDraftToAction } from "../components/tidyActionEditor";
 import { applyTidyTags, replayTidyFiles } from "./tidyReplay";
-import type { TidyRunLogEntry } from "./tidyRules";
+import {
+  closeTidyDryRunDialog, commitTidyDryRunDialog, createTidyDryRunSelection,
+  openTidyDryRunForFolder, tidyDryRunDialog, type TidyRule, type TidyRunLogEntry,
+} from "./tidyRules";
 import { withQuerySlot } from "./smartQueryService";
 import { inSmartScope } from "./smartScope";
 import { expect, test } from "nsh/test";
@@ -1189,6 +1192,64 @@ test("Windows destination roots survive rule editing and unsafe paths are reject
     try { resolveTidyDestDir(path, {name: "a.pdf", modifiedMs: 1} as FileEntry, "C:\\"); }
     catch { rejected = true; }
     expect(rejected).toBe(true);
+  }
+});
+
+function pdfEntry(path: string): FileEntry {
+  return {
+    path, name: path.slice(path.lastIndexOf("\\") + 1), extension: "pdf", kind: "document",
+    isDir: false, isHidden: false, size: 10, modifiedMs: 1,
+  };
+}
+
+test("dry-run retry preserves exclusions until a different plan opens", async () => {
+  const root = "C:\\Inbox";
+  const items = await resolveTidyDestinations(["a", "b", "c"].map((name) =>
+    draftItem(pdfEntry(root + "\\" + name + ".pdf"), root, [{ kind: "trash" }], "test", "Test")));
+  items[2].willSkip = true;
+  // A stale version fails before any filesystem operation and keeps the preview open.
+  const plan = { folderPath: root, rulesVersion: -1, items, matchedRuleNames: [], skippedTempCount: 0, elapsedMs: 0 };
+  const selection = createTidyDryRunSelection();
+  try {
+    await openTidyDryRunForFolder(root, plan);
+    expect([...selection()]).toEqual([items[0].id, items[1].id]);
+    selection.set(new Set([items[0].id]));
+    await commitTidyDryRunDialog(selection());
+    expect(Boolean(tidyDryRunDialog()?.error)).toBe(true);
+    expect([...selection()]).toEqual([items[0].id]);
+    await openTidyDryRunForFolder(root, { ...plan });
+    expect([...selection()]).toEqual([items[0].id, items[1].id]);
+  } finally {
+    closeTidyDryRunDialog();
+  }
+});
+
+test("mixed-depth rules only recheck tags within the tag filter's scope", async () => {
+  const root = "C:\\mixed_" + Date.now();
+  const direct = pdfEntry(root + "\\first.pdf"), nested = pdfEntry(root + "\\sub\\second.pdf");
+  const shallow: TidyRule = {
+    id: "tag", name: "Tag", targetFolder: root, enabled: true, recursive: false, maxDepth: 1,
+    matchMode: "all", conditions: [{ id: "tag", field: "tag", op: "hasAny", value: "" }],
+    action: { kind: "tag", color: "green" },
+  };
+  const deep: TidyRule = {
+    ...shallow, id: "pdf", recursive: true, maxDepth: 2,
+    conditions: [{ id: "ext", field: "extension", op: "in", value: "pdf" }],
+  };
+  try {
+    addTagToPaths([nested.path], "red");
+    for (const snapshot of [false, true]) {
+      const [first, second] = await scanOrganizer(root, [shallow, deep], snapshot, () => true, async () => ({
+        entries: [direct, nested], missingRoots: [], truncated: false, elapsedMs: 0, scannedCount: 2,
+      }));
+      expect(tidyTagsMatch(nested.path, second.queryTags)).toBe(true);
+      expect(first.queryTags).toBe("");
+      addTagToPaths([direct.path], "blue");
+      expect(tidyTagsMatch(direct.path, first.queryTags)).toBe(false);
+      clearTagsOnPaths([direct.path]);
+    }
+  } finally {
+    clearTagsOnPaths([direct.path, nested.path]);
   }
 });
 
