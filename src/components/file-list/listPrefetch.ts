@@ -2,6 +2,7 @@
 // Warms raster images, SVG thumbnails, Windows Shell video/media posters, and batched system icons
 // a few rows ahead of the viewport to eliminate placeholder flicker during fast scrolling.
 import { Image } from "nsh";
+import { FilePreview } from "file-preview";
 import type { FileEntry } from "explorer-fs";
 import {
   canShowShellThumbnail,
@@ -11,7 +12,7 @@ import {
 } from "../../format";
 import { iconStyle, isArchiveView } from "../../store";
 import { prewarmSystemIconPaths } from "../FileEntryIcon";
-import { failedThumbnails } from "./fileListInteractions";
+import { imageRevision } from "../preview/rasterSource";
 import {
   getCachedShellThumbnail,
   GRID_THUMBNAIL_EDGE,
@@ -93,7 +94,6 @@ export function prefetchListEntryIcons(entries: readonly FileEntry[], iconSize =
  */
 export function prefetchGridEntries(entries: readonly FileEntry[], iconSize: number): void {
   if (entries.length === 0) return;
-  const failed = failedThumbnails();
   const useSystemIcons = iconStyle() === "system";
   const iconBatch: FileEntry[] = [];
   const limit = Math.min(entries.length, MAX_PREFETCH_ENTRIES_PER_BATCH);
@@ -120,10 +120,14 @@ export function prefetchGridEntries(entries: readonly FileEntry[], iconSize: num
       }
       continue;
     }
-    if (!inArchive && isPreviewableImage(entry) && !failed[entry.path]) {
-      const url = pathToFileUrl(entry.path);
-      if (rememberPrefetchedImage(url) && typeof Image.prefetch === "function") {
-        void Image.prefetch(url).catch(() => {});
+    if (!inArchive && isPreviewableImage(entry)) {
+      const key = imageRevision(entry);
+      if (rememberPrefetchedImage(key) && typeof Image.prefetch === "function") {
+        void FilePreview.prepareRaster(entry.path, true)
+          .then((bytes) => {
+            if (bytes?.length === 0) return Image.prefetch(pathToFileUrl(entry.path));
+          })
+          .catch(() => prefetchedImageUrls.delete(key));
       }
       continue;
     }

@@ -1,13 +1,13 @@
 // Virtualized Grid view for FileListView with responsive icon size presets, grouping, and drag/drop.
 import type { ListRef } from "nsh";
-import { cleanup, effect, Image, List, View } from "nsh";
+import { cleanup, effect, Image, List, signal, View } from "nsh";
+import { createRasterSource } from "../preview/rasterSource";
 import type { FileEntry } from "explorer-fs";
 import {
   canShowShellThumbnail,
   displayEntryName,
   isPreviewableImage,
   isSvgEntry,
-  pathToFileUrl,
 } from "../../format";
 import {
   cancelFileDrag,
@@ -42,11 +42,9 @@ import { ArchiveEntryContextMenuItems, EntryContextMenuItems } from "./FileListC
 import {
   allocateDropSlotId,
   type ExternalDrop,
-  failedThumbnails,
   FileEntryTooltip,
   handleItemAuxClick,
   handleItemPress,
-  markThumbnailFailed,
   TagDots,
 } from "./fileListInteractions";
 import {
@@ -72,6 +70,24 @@ import {
   wasMarqueeJustEnded,
 } from "./marqueeSelection";
 import { collectEntriesInRange, prefetchGridEntries } from "./listPrefetch";
+
+function RasterGridThumbnail(props: { entry: FileEntry; iconSize: number }) {
+  const source = createRasterSource(() => props.entry);
+  const failed = signal("");
+  return (
+    <If
+      when={source() && source() !== failed()}
+      else={<FileEntryIcon entry={props.entry} size={props.iconSize} />}
+    >
+      <Image
+        testID="grid-raster-thumbnail"
+        src={source()}
+        onError={() => failed.set(source() ?? "")}
+        class="size-full object-contain"
+      />
+    </If>
+  );
+}
 
 function SvgGridThumbnail(props: {
   entry: FileEntry;
@@ -454,8 +470,7 @@ export function FileGridList(props: {
                                         <If
                                           when={
                                             isPreviewableImage(entry()) &&
-                                            !isArchiveView(entry().path) &&
-                                            !failedThumbnails()[entry().path]
+                                            !isArchiveView(entry().path)
                                           }
                                           else={
                                             <View
@@ -476,10 +491,9 @@ export function FileGridList(props: {
                                                 entry().isHidden ? "opacity-50" : ""
                                               }`}
                                             >
-                                              <Image
-                                                src={pathToFileUrl(entry().path)}
-                                                onError={() => markThumbnailFailed(entry().path)}
-                                                class="size-full object-contain"
+                                              <RasterGridThumbnail
+                                                entry={entry()}
+                                                iconSize={gridMetrics().iconSize}
                                               />
                                             </View>
                                             <GitStatusBadgeOverlay

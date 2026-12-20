@@ -12,6 +12,7 @@ mod inspect;
 mod markdown;
 mod model3d;
 mod pdf;
+mod raster;
 mod sidecar;
 mod svg;
 mod table;
@@ -80,6 +81,21 @@ impl FilePreview {
     /// Returns `true` when `extension` is a raster image directly renderable by NSH `<Image>`.
     pub fn can_preview_image(extension: String) -> bool {
         inspect::is_previewable_image_ext(&extension)
+    }
+
+    /// Check a local image before giving it to NSH. Null means retry later, empty bytes
+    /// allow the native file URL, otherwise the bytes are a fresh image for a Blob URL.
+    pub async fn prepare_raster(path: String, prefetch: bool) -> Result<Option<Vec<u8>>, String> {
+        let prepare =
+            move || raster::prepare(Path::new(&path), prefetch).map_err(|e| e.to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(prepare).await.map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            prepare()
+        }
     }
 
     /// Renders a local `.svg` file to a cached PNG image and returns its `file:///` URL and intrinsic dimensions.
@@ -255,6 +271,69 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nsh_preview_test_{tag}_{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn raster_rejects_partial_and_preallocated_png_until_complete() {
+        let root = make_temp_dir("partial_png");
+        let path = root.join("test.PNG");
+        let image = include_bytes!("../../../assets/icon.png");
+        for len in [0, 12, image.len() / 2, image.len() - 1] {
+            fs::write(&path, &image[..len]).unwrap();
+            assert_eq!(raster::prepare(&path, false).unwrap(), None);
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(image.len() as u64)
+                .unwrap();
+            assert_eq!(raster::prepare(&path, true).unwrap(), None);
+            assert_eq!(raster::prepare(&path, false).unwrap(), None);
+        }
+        fs::write(&path, image).unwrap();
+        assert_eq!(raster::prepare(&path, false).unwrap(), Some(vec![]));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn raster_waits_for_the_png_writer_to_close() {
+        let root = make_temp_dir("writing_png");
+        let path = root.join("test.png");
+        let mut writer = fs::File::create(&path).unwrap();
+        writer
+            .write_all(include_bytes!("../../../assets/icon-update.png"))
+            .unwrap();
+        assert_eq!(raster::prepare(&path, false).unwrap(), None);
+        drop(writer);
+        assert_eq!(raster::prepare(&path, false).unwrap(), Some(vec![]));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn raster_replacement_bypasses_native_prefetch_and_returns_new_bytes() {
+        let root = make_temp_dir("overwritten_png");
+        let path = root.join("test.png");
+        let first = nsh_core::image::rgba_png(1, 1, &[255, 0, 0, 255]);
+        let second = nsh_core::image::rgba_png(1, 1, &[0, 0, 255, 255]);
+        assert_eq!(first.len(), second.len());
+        fs::write(&path, &first).unwrap();
+        assert_eq!(raster::prepare(&path, true).unwrap(), Some(vec![]));
+        assert_eq!(raster::prepare(&path, false).unwrap(), Some(vec![]));
+        let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::write(&path, &second).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp + std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(raster::prepare(&path, true).unwrap(), None);
+        assert_eq!(raster::prepare(&path, false).unwrap(), Some(second));
+        let third = include_bytes!("../../../assets/icon-update.png");
+        fs::write(&path, third).unwrap();
+        assert_eq!(raster::prepare(&path, false).unwrap(), Some(third.to_vec()));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

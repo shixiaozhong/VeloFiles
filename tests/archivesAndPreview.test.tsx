@@ -4,6 +4,7 @@ import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { FilePreview } from "file-preview";
 import { PluginHost } from "plugin-host";
+import { formatBytes } from "../src/format";
 import { installPluginFromArchive, refreshInstalledPlugins } from "../src/store";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
@@ -905,6 +906,52 @@ test("3D model preview plugin applies persisted File Preview 3D defaults on open
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("raster preview follows incomplete writes and same-path replacements (#24)", async () => {
+  const dir = FileSystem.currentDir();
+  const root = FileSystem.createDir(dir + "\\.nsh", "raster-e2e-" + Date.now());
+  try {
+    const stage = FileSystem.createDir(root, "stage");
+    FileSystem.createFile(root, "photo.png");
+    const assets = (await FileSystem.listDir(dir + "\\assets", false)).entries;
+    const replace = (name: string) => {
+      FileSystem.copyEntries([dir + "\\assets\\" + name], stage);
+      const source = FileSystem.renameEntry(stage + "\\" + name, "photo.png");
+      FileSystem.transferEntryWithPolicy(source, root, "move", "overwrite");
+      return formatBytes(assets.find((e) => e.name === name)!.size);
+    };
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:photo.png");
+    await app.press("id:view-menu-trigger");
+    await app.press("label:Large icons");
+    await app.press("label:Show details pane");
+    await app.press("label:photo.png");
+    await app.wait(350);
+    expect(app.shows("id:grid-raster-thumbnail")).toBe(false);
+    expect(app.shows("id:details-image-preview")).toBe(false);
+
+    const originalSize = replace("icon.png");
+    await app.waitFor("id:grid-raster-thumbnail");
+    await app.waitFor("id:details-image-preview");
+    await app.waitFor(originalSize);
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-image-preview");
+    // The headless renderer does not decode image pixels. Fail the original
+    // file URL so a replacement must use a fresh source in all three views.
+    await app.failImages("file:*photo.png");
+    const replacementSize = replace("icon-update.png");
+    await app.waitFor("id:quick-look-modal >> text:" + replacementSize);
+    await app.waitFor("id:quick-look-image-preview");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.waitFor("id:details-image-preview");
+    await app.waitFor("id:grid-raster-thumbnail");
+  } finally {
     FileSystem.deleteEntries([root]);
   }
 });

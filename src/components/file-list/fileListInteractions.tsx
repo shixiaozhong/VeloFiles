@@ -151,13 +151,6 @@ export function TagDots(props: { path: string }) {
 // Lightweight double-press tracker (module-scoped, never per-row signal).
 let lastPress = { pane: "" as string, path: "", at: 0 };
 
-// Tracks image paths that failed thumbnail decode, keyed by path so recycled List cells stay accurate.
-export const failedThumbnails = signal<Record<string, boolean>>({});
-export function markThumbnailFailed(path: string) {
-  if (failedThumbnails()[path]) return;
-  failedThumbnails.update((m) => ({ ...m, [path]: true }));
-}
-
 let nextDropSlot = 1;
 export function allocateDropSlotId(pane: PaneId, mode: "grid" | "list"): string {
   return `folder:${pane}:${mode}:${nextDropSlot++}`;

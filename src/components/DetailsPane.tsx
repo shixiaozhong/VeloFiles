@@ -10,11 +10,11 @@ import {
   isPreviewableImage,
   isSvgEntry,
   kindLabel,
-  pathToFileUrl,
 } from "../format";
 import { t } from "../i18n";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
+import { createRasterSource, imageRevision } from "./preview/rasterSource";
 import { DETAILS_THUMBNAIL_EDGE } from "./file-list/shellThumbnailCache";
 import { requestSettingsSection } from "./settings/settingsShared";
 import {
@@ -148,6 +148,12 @@ export function DetailsPane() {
     return inspectFileWithPlugins(entry, 1024);
   });
 
+  const rasterSource = createRasterSource(() => {
+    const entry = primarySelectedEntry();
+    return entry && isPreviewableImage(entry) && !isSvgEntry(entry) && !isArchiveView(entry.path)
+      ? entry : null;
+  });
+
   const previewImageSrc = (entry: FileEntry) => {
     if (isArchiveView(entry.path)) {
       return isPreviewableImage(entry) ? (archiveImageRes()?.fileUrl ?? "") : "";
@@ -155,7 +161,7 @@ export function DetailsPane() {
     if (isSvgEntry(entry)) {
       return svgPreview()?.imageUrl ?? "";
     }
-    if (isPreviewableImage(entry)) return pathToFileUrl(entry.path);
+    if (isPreviewableImage(entry)) return rasterSource() ?? "";
     if (canShowShellThumbnail(entry)) return shellThumb() ?? "";
     if (!entry.isDir && entry.extension.toLowerCase() === "3mf") {
       return embeddedThumb() ?? "";
@@ -178,7 +184,7 @@ export function DetailsPane() {
       }
       return undefined;
     }
-    return imageMeta()[entry.path];
+    return imageMeta()[imageRevision(entry)];
   };
 
   const folderCount = () => rawEntries().filter((e) => e.isDir).length;
@@ -227,7 +233,7 @@ export function DetailsPane() {
                   when={previewDetailsPane3d() && isModel3dPluginActive() && is3dModelEntry(entry())}
                   else={
                     <If
-                      when={previewImageSrc(entry()).length > 0 && !imageFailed()[entry().path]}
+                      when={previewImageSrc(entry()).length > 0 && !imageFailed()[imageRevision(entry())]}
                       else={
                         <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
                           <FileEntryIcon entry={entry()} size={32} />
@@ -244,13 +250,13 @@ export function DetailsPane() {
                           src={previewImageSrc(entry())}
                           onLoad={({ size }) => {
                             if (isSvgEntry(entry())) return;
-                            const p = entry().path;
+                            const p = imageRevision(entry());
                             if (size.width > 0 && size.height > 0) {
                               imageMeta.update((m) => ({ ...m, [p]: size }));
                             }
                           }}
                           onError={() => {
-                            const p = entry().path;
+                            const p = imageRevision(entry());
                             imageFailed.update((m) => ({ ...m, [p]: true }));
                           }}
                           class="size-full object-contain"

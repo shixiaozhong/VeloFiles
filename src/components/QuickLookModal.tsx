@@ -3,7 +3,15 @@ import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview, type FilePreviewResult } from "file-preview";
 import { is3mfPath } from "../archivePath";
-import { formatBytes, formatDate, isSvgEntry, kindLabel } from "../format";
+import {
+  formatBytes,
+  formatDate,
+  isPreviewableImage,
+  isSvgEntry,
+  kindLabel,
+  pathToFileUrl,
+} from "../format";
+import { createRasterSource, imageRevision } from "./preview/rasterSource";
 import { t } from "../i18n";
 import {
   archivePasswordsVersion,
@@ -64,8 +72,15 @@ export function QuickLookModal() {
   const imageFailed = signal<Record<string, boolean>>({});
   const svgCanvasTone = signal<"light" | "dark">("light");
 
-  const previewRes = computed(async (): Promise<QuickLookSnapshot | null> => {
+  // A Quick Look target is a snapshot. Follow its listing revision while it stays open.
+  const liveTarget = computed((prev: FileEntry | null | undefined) => {
     const target = quickLookEntry();
+    if (!target || !isPreviewableImage(target) || parseArchiveViewPath(target.path)) return target;
+    const latest = visibleEntries().find((e) => e.path === target.path) ?? target;
+    return prev && imageRevision(prev) === imageRevision(latest) ? prev : latest;
+  });
+  const previewRes = computed(async (): Promise<QuickLookSnapshot | null> => {
+    const target = liveTarget();
     if (!target) return null;
     // Re-evaluate automatically when plugins are installed/toggled or 3D detail changes.
     void installedPlugins();
@@ -113,7 +128,7 @@ export function QuickLookModal() {
     const current = committed()?.entry;
     if (!current) return false;
     if (current.extension.toLowerCase() === "ico") return true;
-    const dims = imageDims()[current.path];
+    const dims = imageDims()[imageRevision(current)];
     return Boolean(dims && Math.max(dims.width, dims.height) <= 512);
   });
 
@@ -124,7 +139,7 @@ export function QuickLookModal() {
     const current = committed()?.entry;
     if (!current) return false;
     if (current.extension.toLowerCase() === "ico") return true;
-    const dims = imageDims()[current.path];
+    const dims = imageDims()[imageRevision(current)];
     return Boolean(dims && Math.max(dims.width, dims.height) <= 128);
   });
 
@@ -223,6 +238,21 @@ export function QuickLookModal() {
     return committed()?.data;
   };
 
+  // Archive and plugin-generated URLs already identify their own output.
+  const localRaster = computed(() => {
+    const snap = committed();
+    if (
+      !snap ||
+      snap.data.mode !== "image" ||
+      !isPreviewableImage(snap.entry) ||
+      isSvgEntry(snap.entry) ||
+      parseArchiveViewPath(snap.entry.path)
+    ) return null;
+    return snap.data.fileUrl === pathToFileUrl(snap.entry.path) ? snap.entry : null;
+  });
+  const rasterSource = createRasterSource(localRaster);
+  const imageUrl = () => (localRaster() ? rasterSource() : activeData()?.fileUrl);
+
   const showMarkdownSource = () =>
     activeData()?.mode === "markdown" && previewMarkdownMode() === "source";
 
@@ -235,7 +265,7 @@ export function QuickLookModal() {
         data.mode === "svg" &&
         svgViewMode() === "rendered" &&
         data.fileUrl.length > 0 &&
-        !imageFailed()[entry.path],
+        !imageFailed()[imageRevision(entry)],
     );
   };
 
@@ -246,7 +276,7 @@ export function QuickLookModal() {
       data &&
         entry &&
         data.mode === "svg" &&
-        (svgViewMode() === "source" || imageFailed()[entry.path] || !data.fileUrl),
+        (svgViewMode() === "source" || imageFailed()[imageRevision(entry)] || !data.fileUrl),
     );
   };
 
@@ -313,7 +343,7 @@ export function QuickLookModal() {
                       (activeData()?.svgHeight ?? 0) > 0
                     }
                     else={
-                      <If when={imageDims()[entry().path]}>
+                      <If when={imageDims()[imageRevision(entry())]}>
                         {(dims) => (
                           <Text class="text-xs text-muted-foreground tabular-nums">
                             {dims().width} × {dims().height} px
@@ -475,11 +505,11 @@ export function QuickLookModal() {
                 when={isPasswordBlocked()}
                 else={
                   <If
-                    when={showSlowLoading() || !activeData()}
+                    when={showSlowLoading() || !activeData() || (localRaster() && imageUrl() === undefined)}
                     else={
                       <If
                         when={
-                          (activeData()?.mode === "image" && !imageFailed()[entry().path]) ||
+                          (activeData()?.mode === "image" && imageUrl() && !imageFailed()[imageRevision(entry())]) ||
                           showSvgRendered()
                         }
                         else={
@@ -771,7 +801,8 @@ export function QuickLookModal() {
                             <If
                               when={
                                 loadedImageUrl().length > 0 &&
-                                loadedImageUrl() !== (activeData()?.fileUrl ?? "")
+                                !loadedImageUrl().startsWith("blob:") &&
+                                loadedImageUrl() !== imageUrl()
                               }
                             >
                               <Image
@@ -786,7 +817,7 @@ export function QuickLookModal() {
                               />
                             </If>
                             <Image
-                              src={activeData()?.fileUrl ?? ""}
+                              src={imageUrl() ?? ""}
                               fadeDuration={0}
                               style={
                                 activeData()?.mode === "image"
@@ -794,16 +825,16 @@ export function QuickLookModal() {
                                   : undefined
                               }
                               onLoad={({ size }) => {
-                                const url = activeData()?.fileUrl ?? "";
+                                const url = imageUrl() ?? "";
                                 if (url) loadedImageUrl.set(url);
                                 if (activeData()?.mode === "svg") return;
-                                const p = entry().path;
+                                const p = imageRevision(entry());
                                 if (size.width > 0 && size.height > 0) {
                                   imageDims.update((m) => ({ ...m, [p]: size }));
                                 }
                               }}
                               onError={() => {
-                                const p = entry().path;
+                                const p = imageRevision(entry());
                                 imageFailed.update((m) => ({ ...m, [p]: true }));
                               }}
                               class="size-full object-contain"
@@ -814,7 +845,7 @@ export function QuickLookModal() {
                     }
                   >
                     <View class="flex-1 items-center justify-center">
-                      <If when={showSlowLoading()}>
+                      <If when={showSlowLoading() || (localRaster() && imageUrl() === undefined)}>
                         <Text class="text-sm text-muted-foreground">{t("quickLook.loading")}</Text>
                       </If>
                     </View>
