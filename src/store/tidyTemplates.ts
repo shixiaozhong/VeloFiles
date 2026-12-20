@@ -54,17 +54,14 @@ function expandTemplateTokens(template: string, entry: FileEntry, now: Date): st
   const { stem, ext } = splitFileStemAndExt(entry);
   const category = CATEGORY_FOLDER_NAME[entry.kind] ?? "Other";
 
-  return template
-    .replace(/\{nowYear\}/gi, nowYear)
-    .replace(/\{nowMonth\}/gi, nowMonth)
-    .replace(/\{nowDay\}/gi, nowDay)
-    .replace(/\{year\}/gi, year)
-    .replace(/\{month\}/gi, month)
-    .replace(/\{day\}/gi, day)
-    .replace(/\{category\}/gi, category)
-    .replace(/\{ext\}/gi, ext || "no-ext")
-    .replace(/\{name\}/gi, stem)
-    .replace(/\{filename\}/gi, entry.name);
+  // Substitute once so dollar sequences and token-like text in a file
+  // name remain literal, even when another token follows it.
+  const values: Record<string, string> = {
+    nowyear: nowYear, nowmonth: nowMonth, nowday: nowDay, year, month, day,
+    category, ext: ext || "no-ext", name: stem, filename: entry.name,
+  };
+  return template.replace(/\{(nowYear|nowMonth|nowDay|year|month|day|category|ext|name|filename)\}/gi,
+    (_, token: string) => values[token.toLowerCase()]);
 }
 
 export function isAbsoluteWindowsPath(p: string): boolean {

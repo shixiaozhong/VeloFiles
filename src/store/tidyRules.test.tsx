@@ -5,7 +5,7 @@ import { stopDirWatchers, syncDirWatchers } from "./directoryWatch";
 import { setTidyAutoWatchDebounceSec } from "./tidySettings";
 import { draftItem, finalizeTidyItems, resolveTidyDestinations } from "./tidyPlan";
 import { createDefaultCondition, sizePatch, type SmartCondition } from "./smartCollections";
-import { organizerQuery } from "./tidyQuery";
+import { organizerQuery, scanOrganizer } from "./tidyQuery";
 import { addTagToPaths, tagsVersion } from "./tags";
 import { actionToStepDraft, stepDraftToAction } from "../components/tidyActionEditor";
 import { applyTidyTags, replayTidyFiles } from "./tidyReplay";
@@ -136,6 +136,17 @@ test("template resolvers expand date/category/ext/name tokens and skip temp down
   };
   expect(isTempDownloadEntry(tempEntry)).toBe(true);
   expect(isTempDownloadEntry(sample)).toBe(false);
+});
+
+test("template expansion treats dollar sequences and token-like file names literally", () => {
+  const root = "C:\\Inbox";
+  for (const stem of ["A$&B", "100$$", "$'", "$`", "x{filename}"]) {
+    const entry = { name: stem + ".pdf", isDir: false, modifiedMs: 1 } as FileEntry;
+    expect(resolveTidyRenameTarget("done_{name}", entry)).toBe("done_" + entry.name);
+    expect(resolveTidyDestDir("{NaMe}\\{filename}", entry, root)).toBe(root + "\\" + stem + "\\" + entry.name);
+  }
+  const entry = { name: "test.$&", isDir: false, modifiedMs: 1 } as FileEntry;
+  expect(resolveTidyDestDir("{ext}", entry, root)).toBe(root + "\\$&");
 });
 
 test("validateTidyRuleDraft enforces folder, name, destination, and regex validity", () => withProvider(async () => {
@@ -1426,6 +1437,43 @@ test("a path vacated in the same batch supports undo and redo but not external o
   }
 }));
 
+test("a vacated file path cannot become a directory that blocks batch undo", () => withProvider(async () => {
+  const root = makeTempFixture("file_as_dir");
+  const source = root + "\\report";
+  const pdf = source + ".pdf";
+  try {
+    FileSystem.writeTextFile(source, "first");
+    FileSystem.writeTextFile(pdf, "second");
+    const [file, document] = await FileSystem.statEntries([source, pdf]);
+    const move = { kind: "move", destTemplate: "Other", conflictPolicy: "keepBoth" } as const;
+    const first = draftItem(file, root, [move], "first", "First");
+    const second = draftItem(document, root, [{ ...move, destTemplate: "{name}" }], "second", "Second");
+    const items = await finalizeTidyItems([first, second]);
+    expect(items.map((item) => item.willSkip)).toEqual([false, true]);
+    expect(items[1].conflict).toBe(true);
+    const result = await executeTidyPlan({
+      folderPath: root, items, matchedRuleNames: [], skippedTempCount: 0, elapsedMs: 0,
+    });
+    expect(result.movedCount).toBe(1);
+    expect(result.errors.length).toBe(0);
+    expect(await rollbackTidyAuditEntry(result.auditLogId!)).toBe(true);
+    expect((await FileSystem.statEntries([source, pdf])).map((e) => e.size)).toEqual([5, 6]);
+
+    // Check every ancestor and intermediate step, regardless of row order or case.
+    const nested = draftItem(document, root, [
+      { ...move, destTemplate: "REPORT\\Staging" }, move,
+    ], "nested", "Nested");
+    const archive = { ...document, name: "report.zip", path: source + ".zip" };
+    const extraction = draftItem(archive, root, [
+      { kind: "extract", destTemplate: "{name}", trashArchiveAfter: true },
+    ], "extract", "Extract");
+    const more = await resolveTidyDestinations([nested, first, extraction]);
+    expect(more.map((item) => item.willSkip)).toEqual([true, false, true]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
 test("retry after a chain interruption refuses an external file in the vacated slot", async () => {
   const root = makeTempFixture("chain_retry");
   try {
@@ -1628,6 +1676,43 @@ test("auto-watch distinguishes same-path arrivals from edits and its own outputs
     await flushAutoWatchFolderNow(root);
     expect((await FileSystem.statEntries([source, root + "\\Sorted\\history.txt"])).length).toBe(2);
     expect(tidyAuditLog().length).toBe(3);
+  } finally {
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("a scan finishing after undo preserves the restored file and still processes new arrivals", () => withProvider(async () => {
+  const root = makeTempFixture("watch_undo");
+  const restored = root + "\\undo.txt";
+  const fresh = root + "\\fresh.txt";
+  try {
+    setTidyRulesForTest([]);
+    clearTidyAuditLog();
+    createTidyRule({
+      name: "Incoming", enabled: true, autoWatch: true, targetFolder: root, recursive: false, maxDepth: 1,
+      matchMode: "all", conditions: [], action: { kind: "move", destTemplate: "Sorted", conflictPolicy: "skip" },
+    });
+    setTidyAutoWatchEnabled(true);
+    await flushAutoWatchFolderNow(root);
+    FileSystem.writeTextFile(restored, "undo");
+    await flushAutoWatchFolderNow(root);
+    const run = tidyAuditLog()[0];
+    expect(run.pairs[0].from).toBe(restored);
+
+    // Return the real pre-undo listing after the rollback, without a timing race.
+    let rolledBack = false;
+    await flushAutoWatchFolderNow(root, async (...args) => {
+      const beforeUndo = await scanOrganizer(...args);
+      rolledBack = await rollbackTidyAuditEntry(run.id);
+      FileSystem.writeTextFile(fresh, "new");
+      return beforeUndo;
+    });
+    expect(rolledBack).toBe(true);
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([restored, root + "\\Sorted\\fresh.txt"])).map((e) => e.size)).toEqual([4, 3]);
+    expect(tidyAuditLog()[0].pairs.map((pair) => pair.from)).toEqual([fresh]);
   } finally {
     stopTidyAutoWatch();
     setTidyAutoWatchEnabled(false);

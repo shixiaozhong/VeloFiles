@@ -163,10 +163,24 @@ export async function resolveTidyDestinations(
 
 function planDestinations(drafts: Draft[], exists: (path: string) => boolean): TidyPlanItem[] {
   const key = normalizePathKey;
+  const sources = new Set(drafts.map((draft) => key(draft.entry.path)));
   const occupied = new Set<string>();
   const released = new Set<string>();
   const cursors = new Map<string, number>();
   const taken = (path: string) => occupied.has(key(path)) || (!released.has(key(path)) && exists(path));
+  // Undo can reverse file-to-file chains, but a directory created at an
+  // original file path would block restoration before cleanup can run.
+  function directoryConflict(target: string, extract: boolean) {
+    const path = key(target);
+    let end = extract ? path.length : path.lastIndexOf("\\");
+    while (end > 0) {
+      const dir = path.slice(0, end);
+      if (sources.has(dir) || occupied.has(dir)) return true;
+      end = path.lastIndexOf("\\", end - 1);
+    }
+    return false;
+  }
+
   function freeCopy(path: string) {
     const start = cursors.get(key(path)) ?? 1;
     for (let n = start; ; n++) {
@@ -190,6 +204,10 @@ function planDestinations(drafts: Draft[], exists: (path: string) => boolean): T
     for (let i = 0; i < draft.steps.length; i++) {
       const { action, target, index } = draft.steps[i];
       if (!target) continue;
+      if (directoryConflict(target, action.kind === "extract")) {
+        conflict = willSkip = true;
+        break;
+      }
       if (!taken(target)) continue;
       conflict = true;
       if (action.kind !== "move" || action.conflictPolicy !== "keepBoth") {

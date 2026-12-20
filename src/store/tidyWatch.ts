@@ -21,6 +21,7 @@ import { tidyAutoWatchDebounceSec, tidyAutoWatchEnabled } from "./tidySettings";
 interface Watch {
   path: string;
   version: number;
+  outputVersion: number;
   rootId?: string;
   known?: Map<string, string>;
   retries: Map<string, number>;
@@ -47,19 +48,22 @@ export function rememberTidyOutput(from: string, to: string, stamp: string) {
   const source = normalizePathKey(from);
   const target = normalizePathKey(to);
   for (const w of watches.values()) {
+    const prefix = normalizePathKey(w.path) + "\\";
+    if (!source.startsWith(prefix) && !target.startsWith(prefix)) continue;
+    w.outputVersion++;
     w.known?.delete(source);
     w.retries.delete(source);
     w.retries.delete(target);
-    if (target.startsWith(normalizePathKey(w.path) + "\\")) {
+    if (target.startsWith(prefix)) {
       w.known?.set(target, tidyFileIdentity(stamp));
     }
   }
 }
 
-async function readSnapshot(w: Watch) {
+async function readSnapshot(w: Watch, enumerate: typeof scanOrganizer) {
   const rules = autoWatchTidyRulesForFolder(w.path);
   if (!rules.length || !current(w)) return;
-  const entries = (await scanOrganizer(w.path, rules, true, () => current(w))).filter((e) => !e.isDir);
+  const entries = (await enumerate(w.path, rules, true, () => current(w))).filter((e) => !e.isDir);
   if (!current(w)) return;
   // One batch, no file contents. Compare identities, not mtimes or sizes.
   const stamps = entries.length ? await FileSystem.fileStamps(entries.map((e) => e.path)) : [];
@@ -71,15 +75,22 @@ async function readSnapshot(w: Watch) {
   return { entries, stamps, rootId };
 }
 
-async function scan(w: Watch) {
+async function scan(w: Watch, enumerate: typeof scanOrganizer) {
+  const outputVersion = w.outputVersion;
   // Only an incomplete scan or a different root invalidates the baseline.
   // Execution and planning errors must not swallow the following arrivals.
-  const snapshot = await readSnapshot(w).catch((err) => {
+  const snapshot = await readSnapshot(w, enumerate).catch((err) => {
     w.known = undefined;
     w.retries.clear();
     throw err;
   });
   if (!snapshot || !current(w)) return;
+  // A move or undo updated the baseline while the provider was scanning.
+  // Keep those identities and retry so unrelated arrivals are still handled.
+  if (w.outputVersion !== outputVersion) {
+    w.dirty = true;
+    return;
+  }
   const { entries, stamps, rootId } = snapshot;
   const previous = w.rootId === rootId ? w.known : undefined;
   const retries = w.retries;
@@ -132,13 +143,13 @@ async function scan(w: Watch) {
   if (exhausted) showNotice(t("actions.pathBusy", { path: exhausted }), true);
 }
 
-function run(w: Watch): Promise<void> {
+function run(w: Watch, enumerate = scanOrganizer): Promise<void> {
   if (w.running) {
     w.dirty = true;
     return w.running;
   }
   w.retryDelay = undefined;
-  w.running = scan(w).catch((err) => {
+  w.running = scan(w, enumerate).catch((err) => {
     logWarn("tidy-watch", w.path, err);
     if (current(w)) {
       showNotice(w.known ? String(err) : t("tidyRules.watchIncomplete", { folder: folderTitleFromPath(w.path) }), true);
@@ -166,7 +177,7 @@ export function syncTidyAutoWatch() {
   if (watches.size && [...watches.values()].every((w) => w.version === version)) return;
   stopTidyAutoWatch();
   for (const { path } of autoWatchTargets()) {
-    const w: Watch = { path, version, retries: new Map(), dirty: false };
+    const w: Watch = { path, version, outputVersion: 0, retries: new Map(), dirty: false };
     watches.set(normalizePathKey(path), w);
     void run(w);
   }
@@ -179,7 +190,7 @@ export function resetTidyWatchBaselines(paths: string[]) {
     const old = watches.get(key);
     if (!old || !current(old)) continue;
     if (old.timer !== undefined) clearTimeout(old.timer);
-    const next: Watch = { path: old.path, version: old.version, retries: new Map(), dirty: false };
+    const next: Watch = { path: old.path, version: old.version, outputVersion: 0, retries: new Map(), dirty: false };
     watches.set(key, next);
     void run(next);
   }
@@ -192,11 +203,11 @@ export function notifyTidyWatchedDirChanges(changedKeys: ReadonlySet<string>, de
   }
 }
 
-export async function flushAutoWatchFolderNow(path: string) {
+export async function flushAutoWatchFolderNow(path: string, enumerate = scanOrganizer) {
   syncTidyAutoWatch();
   const w = watches.get(normalizePathKey(path));
   if (!w) return;
   if (w.running) await w.running;
   if (w.timer !== undefined) clearTimeout(w.timer);
-  await run(w);
+  await run(w, enumerate);
 }
