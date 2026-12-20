@@ -6,7 +6,7 @@ import { FilePreview } from "file-preview";
 import { PluginHost } from "plugin-host";
 import { formatBytes } from "../src/format";
 import { installPluginFromArchive, refreshInstalledPlugins } from "../src/store";
-import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
+import { APP_ENTRY, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
 
 test("opens Quick Look preview via Spacebar on Markdown and Code files with Wrap toggle", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
@@ -839,7 +839,7 @@ test("renders STL 3D models via optional official plugin + native nsh-gpu viewpo
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([root]);
+    await deletePluginFixture(root);
   }
 });
 
@@ -906,7 +906,7 @@ test("3D model preview plugin applies persisted File Preview 3D defaults on open
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([root]);
+    await deletePluginFixture(root);
   }
 });
 
