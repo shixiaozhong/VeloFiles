@@ -27,9 +27,14 @@ export async function replayTidyFiles(
   move: (from: string, to: string, stamp: string) => Promise<string>,
 ) {
   const stale = () => new Error(t("tidyRules.stale"));
-  const done = entry.progress?.completed ?? 0;
-  if (entry.progress && (entry.progress.undo !== undo || !Number.isInteger(done) ||
-      done < 0 || done > pairs.length)) throw stale();
+  const completed = entry.progress?.completed ?? 0;
+  if (!Number.isInteger(completed) || completed < 0 || completed > pairs.length) throw stale();
+  // Undo receives the moves in reverse order. An interrupted redo only
+  // committed the last 'completed' rows in this order, and no tag actions.
+  const reversingRedo = undo && entry.progress?.undo === false;
+  if (reversingRedo) pairs = pairs.slice(pairs.length - completed);
+  else if (entry.progress && entry.progress.undo !== undo) throw stale();
+  const done = reversingRedo ? 0 : completed;
   // Validate every real file first, then simulate the remaining moves in order.
   // A path occupied by an earlier step becomes available once that step runs.
   const locations = pairs.map((step, i) => i < done ? step.to : step.from);
@@ -51,7 +56,7 @@ export async function replayTidyFiles(
     tagPaths.set(key, current);
     finalPaths.set(key, to);
   });
-  const tags = entry.tagOps ?? [];
+  const tags = reversingRedo ? [] : entry.tagOps ?? [];
   const standalone = tags.filter((op) => !tagPaths.has(normalizePathKey(op.path)));
   if (standalone.length) {
     const stamps = await FileSystem.fileStamps(standalone.map((op) => op.path));
@@ -67,7 +72,10 @@ export async function replayTidyFiles(
       const snapshot = step.snapshot!;
       snapshot.stamp = await move(step.from, step.to, snapshot.stamp);
       committed.push(step);
-      entry.progress = { undo, completed: i + 1 };
+      // If rollback itself stops, the remaining prefix is still recoverable.
+      entry.progress = reversingRedo
+        ? { undo: false, completed: completed - i - 1 }
+        : { undo, completed: i + 1 };
     }
   } finally {
     if (committed.length) migrateMovedTags(committed);

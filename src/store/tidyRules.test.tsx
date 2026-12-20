@@ -1,6 +1,9 @@
 // Unit tests for Auto-Tidy template expansion, Dry-Run planning, execution, and atomic Ctrl+Z batch undo/redo.
 import { confirmedTidyPaths, moveTidyFile } from "./tidyIdentity";
 import { reservePaths } from "./pathConflicts";
+import { pushUndo } from "./actionsHistory";
+import { calculateFolderSizes, cleanupFolderSizeJobs, clearFolderSizeCache, folderSizeFor } from "./folderSizes";
+import { OsShell } from "os-shell";
 import { stopDirWatchers, syncDirWatchers } from "./directoryWatch";
 import { setTidyAutoWatchDebounceSec } from "./tidySettings";
 import { draftItem, finalizeTidyItems, resolveTidyDestinations } from "./tidyPlan";
@@ -20,6 +23,7 @@ import { deletePluginFixture } from "../../tests/testHelpers";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import {
   autoWatchTargets,
+  canRedo,
   clearTagsOnPaths,
   clearTidyAuditLog,
   createSmartCollection,
@@ -150,6 +154,19 @@ test("template expansion treats dollar sequences and token-like file names liter
   }
   const entry = { name: "test.$&", isDir: false, modifiedMs: 1 } as FileEntry;
   expect(resolveTidyDestDir("{ext}", entry, root)).toBe(root + "\\$&");
+});
+
+test("explicit extension tokens do not stack rename prefixes or suffixes", () => {
+  const entry = pdfEntry("C:\\Downloads\\invoice.v2.pdf");
+  for (const [template, expected] of [
+    ["done_{name}.{ext}", "done_invoice.v2.pdf"],
+    ["{name}_done.{EXT}", "invoice.v2_done.pdf"],
+    ["done_{name}_ok.{ext}", "done_invoice.v2_ok.pdf"],
+  ]) {
+    const name = resolveTidyRenameTarget(template, entry);
+    expect(name).toBe(expected);
+    expect(resolveTidyRenameTarget(template, { ...entry, name })).toBe(expected);
+  }
 });
 
 test("validateTidyRuleDraft enforces folder, name, destination, and regex validity", () => withProvider(async () => {
@@ -1133,6 +1150,104 @@ test("retry resumes a partially completed replay without moving the committed pr
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("audit can undo only the completed part of a redo after the redo stack is cleared", () => withProvider(async () => {
+  const root = makeTempFixture("partial_redo");
+  const a = root + "\\a.txt", b = root + "\\b.txt";
+  const moved = root + "\\First\\a.txt", blocker = root + "\\Second";
+  try {
+    FileSystem.writeTextFile(a, "a");
+    FileSystem.writeTextFile(b, "bb");
+    const files = await FileSystem.statEntries([a, b]);
+    const items = await finalizeTidyItems(files.map((file, i) => draftItem(file, root, [
+      { kind: "move", destTemplate: i ? "Second" : "First", conflictPolicy: "skip" },
+      { kind: "tag", color: "blue" },
+    ], "move", "Move")));
+    const result = await executeTidyPlan({ folderPath: root, items, matchedRuleNames: ["Move"],
+      skippedTempCount: 0, elapsedMs: 0 });
+    expect(result.movedCount).toBe(2);
+    await undoLastAction();
+    // The second leaf is free at preflight, but its parent cannot be created.
+    FileSystem.writeTextFile(blocker, "keep");
+    await redoLastAction();
+    const audit = () => tidyAuditLog().find((entry) => entry.id === result.auditLogId)!;
+    expect(audit().progress).toEqual({ undo: false, completed: 1 });
+    expect(audit().rolledBack).toBe(false);
+    expect(hasTag(moved, "blue")).toBe(false);
+    expect(canRedo()).toBe(true);
+    pushUndo(null);
+    expect(canRedo()).toBe(false);
+    // The uncommitted suffix no longer belongs to this rollback.
+    FileSystem.writeTextFile(b, "edited");
+    const release = reservePaths({ write: [b] });
+    if (typeof release === "string") throw new Error(release);
+    try {
+      expect(await rollbackTidyAuditEntry(result.auditLogId!)).toBe(true);
+    } finally {
+      release();
+    }
+    expect(audit().rolledBack).toBe(true);
+    expect(audit().progress).toBeUndefined();
+    expect((await FileSystem.statEntries([a, b, blocker, moved])).map((e) => e.size)).toEqual([1, 6, 4]);
+    expect((await FileSystem.statEntries([root + "\\First"])).length).toBe(0);
+  } finally {
+    clearTagsOnPaths([a, b, moved, blocker + "\\b.txt"]);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("extraction and partial recycling invalidate ancestor sizes without evicting siblings", () => withProvider(async () => {
+  const root = makeTempFixture("size_cache");
+  const input = FileSystem.createDir(root, "Input");
+  const output = FileSystem.createDir(root, "Output");
+  const sibling = FileSystem.createDir(root, "Sibling");
+  const first = input + "\\a.txt", second = input + "\\b.txt";
+  const trash = OsShell.trashEntriesAsync;
+  const warm = async () => {
+    const paths = [root, input, output, sibling];
+    calculateFolderSizes(await FileSystem.statEntries(paths), { force: true, channel: "tidy-test" });
+    const deadline = Date.now() + 5000;
+    while (paths.some((p) => !folderSizeFor(p)) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(paths.every((p) => !!folderSizeFor(p))).toBe(true);
+  };
+  try {
+    FileSystem.writeTextFile(first, "a");
+    FileSystem.writeTextFile(second, "bb");
+    const zip = await FileSystem.compressToZip([first], input);
+    const plan = { folderPath: input, matchedRuleNames: ["Test"], skippedTempCount: 0, elapsedMs: 0 };
+    const [archive] = await FileSystem.statEntries([zip]);
+    const extract = draftItem(archive, input, [
+      { kind: "extract", destTemplate: output + "\\Extracted", trashArchiveAfter: false },
+    ], "test", "Test");
+    await warm();
+    expect((await executeTidyPlan({ ...plan, items: await finalizeTidyItems([extract]) })).extractedCount).toBe(1);
+    expect(folderSizeFor(root)).toBeNull();
+    expect(folderSizeFor(output)).toBeNull();
+    expect(folderSizeFor(input)).not.toBeNull();
+    expect(folderSizeFor(sibling)).not.toBeNull();
+
+    await warm();
+    const files = await FileSystem.statEntries([first, second]);
+    const items = await finalizeTidyItems(files.map((file) =>
+      draftItem(file, input, [{ kind: "trash" }], "test", "Test")));
+    OsShell.trashEntriesAsync = async () => {
+      FileSystem.renameEntry(first, "recycled.tmp");
+      throw new Error("Second item is locked");
+    };
+    expect((await executeTidyPlan({ ...plan, items })).trashedCount).toBe(1);
+    expect(folderSizeFor(root)).toBeNull();
+    expect(folderSizeFor(input)).toBeNull();
+    expect(folderSizeFor(output)).not.toBeNull();
+    expect(folderSizeFor(sibling)).not.toBeNull();
+  } finally {
+    OsShell.trashEntriesAsync = trash;
+    cleanupFolderSizeJobs();
+    clearFolderSizeCache();
+    FileSystem.deleteEntries([root]);
+  }
+}));
 
 test("rollback refuses a replacement file at a tag-only path", () => withProvider(async () => {
   const root = makeTempFixture("replaced_tag");

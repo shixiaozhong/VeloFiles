@@ -466,6 +466,10 @@ function loadAudit() {
           typeof item.folderPath === "string" &&
           Array.isArray(item.pairs),
       );
+      // Earlier versions left interrupted redos marked as fully rolled back.
+      for (const entry of clean) {
+        if (entry.progress?.undo === false && entry.progress.completed > 0) entry.rolledBack = false;
+      }
       _auditLog.set(clean.slice(0, MAX_AUDIT_LOG_ENTRIES));
     })
     .catch(() => {});
@@ -1144,6 +1148,7 @@ export async function executeTidyPlan(
   const deferredPaths: string[] = [];
   const operation = beginOperation("operation", { hidden: true });
   const movedPairs: TransferPair[] = [];
+  const affectedPaths = new Set<string>();
   const pendingTags: TidyTagUndoOp[] = [];
   let tagOps: TidyTagUndoOp[] = [];
   const createdDirs: CreatedDir[] = [];
@@ -1216,6 +1221,8 @@ export async function executeTidyPlan(
             if (!active()) break;
             checkTags();
             stamp = await moveTidyFile(curPath, target, stamp);
+            affectedPaths.add(curPath);
+            affectedPaths.add(target);
             curPath = target;
             if (step.kind === "move") movedCount++;
             else renamedCount++;
@@ -1233,6 +1240,8 @@ export async function executeTidyPlan(
             await assertTidySource(curPath, stamp);
             if (!active()) break;
             checkTags();
+            // Extraction can leave partial output even when it reports an error.
+            affectedPaths.add(destDir);
             await FileSystem.extractArchiveFresh(curPath, destDir);
             extractedCount += 1;
             stepApplied = true;
@@ -1301,6 +1310,7 @@ export async function executeTidyPlan(
             partial = true;
           }
           const removed = new Set(await FileSystem.confirmedMissingPaths(confirmed));
+          for (const path of removed) affectedPaths.add(path);
           if (partial) trashedCount = removed.size;
           clearTagsOnPaths([...removed]);
           for (let i = movedPairs.length - 1; i >= 0; i--) {
@@ -1317,15 +1327,14 @@ export async function executeTidyPlan(
   } finally {
     release();
     operation.finish(errors.length > 0 ? "failed" : "completed");
+    // The undo list excludes recycled files and extracted directories.
+    invalidateFolderSizesForPaths([...affectedPaths]);
   }
 
   const appliedCount = movedCount + renamedCount + taggedCount + extractedCount + trashedCount;
   const undoable = movedPairs.length > 0 || tagOps.length > 0;
   let auditLogId: string | undefined;
 
-  if (movedPairs.length > 0) {
-    invalidateFolderSizesForPaths(movedPairs.flatMap((p) => [p.from, p.to]));
-  }
   if (appliedCount > 0) {
     const entry: TidyRunLogEntry = {
       id: `audit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1423,17 +1432,22 @@ async function replayTidy(record: TidyRunLogEntry, undo: boolean): Promise<boole
     if (complete) {
       entry.rolledBack = undo;
       entry.progress = undefined;
+    } else if (entry.progress?.undo === false && entry.progress.completed > 0) {
+      entry.rolledBack = false;
     }
     Object.assign(record, entry);
     const log = _auditLog().map((e) => e.id === entry.id ? { ...entry } : e);
     _auditLog.set(log);
     persistAuditLog(log);
   };
-  const paths = entry.pairs.flatMap((p) => [p.from, p.to]);
+  const undoingRedo = undo && entry.progress?.undo === false;
+  const affected = undoingRedo ? entry.pairs.slice(0, entry.progress!.completed) : entry.pairs;
+  const tags = undoingRedo ? [] : entry.tagOps ?? [];
+  const paths = affected.flatMap((p) => [p.from, p.to]);
   // Older audit entries only stored strings and cannot establish ownership.
   const owned = (entry.createdDirs ?? []).filter((dir) => dir?.path && dir.identity);
   const release = reservePaths({
-    write: [...paths, ...(entry.tagOps ?? []).map((op) => op.path), ...owned.map((dir) => dir.path)],
+    write: [...paths, ...tags.map((op) => op.path), ...owned.map((dir) => dir.path)],
   });
   if (typeof release === "string") {
     showNotice(release, true);
@@ -1468,7 +1482,7 @@ async function replayTidy(record: TidyRunLogEntry, undo: boolean): Promise<boole
     }
     save(true);
     showNotice(t(undo ? "tidyRules.rollbackSuccess" : "tidyRules.execSuccessUndoable", {
-      count: pairs.length + (entry.tagOps?.length ?? 0),
+      count: affected.length + tags.length,
       folder: folderTitleFromPath(entry.folderPath),
     }));
     return true;

@@ -111,7 +111,8 @@ export function resolveTidyRenameTarget(nameTemplate: string, entry: FileEntry, 
   if (nameTokenMatches && nameTokenMatches.length === 1) {
     const tokenIdx = rawTemplate.toLowerCase().indexOf("{name}");
     const rawPrefix = rawTemplate.slice(0, tokenIdx);
-    const rawSuffix = rawTemplate.slice(tokenIdx + "{name}".length);
+    // Compare against the stem, which excludes the final extension.
+    const rawSuffix = rawTemplate.slice(tokenIdx + "{name}".length).replace(/\.\{ext\}$/i, "");
     const resolvedPrefix = sanitizeSegment(
       expandTemplateTokens(rawPrefix, entry, now).replace(/[\\/]/g, "_"),
     );
