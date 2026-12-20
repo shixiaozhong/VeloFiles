@@ -15,6 +15,7 @@ import {
   isArchiveView,
   isDropTargetHovered,
   isFolderSizeCalculating,
+  isSmartView,
   isInlineRenaming,
   isPathBeingDragged,
   navigateAndSelect,
@@ -114,6 +115,8 @@ export function FileDetailsList(props: {
     measuredRowHeights.clear();
   });
 
+  const showLocationCols = () => paneIsGlobalSearch(pane()) || isSmartView(state().path);
+
   return (
     <Scroll
       horizontal
@@ -140,7 +143,7 @@ export function FileDetailsList(props: {
             col="name"
             width={() => props.cols.name}
           />
-          <If when={paneIsGlobalSearch(pane())}>
+          <If when={showLocationCols()}>
             <View
               style={{ width: props.cols.location }}
               class="h-7 shrink-0 flex-row items-center px-2"
@@ -157,7 +160,7 @@ export function FileDetailsList(props: {
             col="modified"
             width={() => props.cols.modified}
           />
-          <If when={!dualPaneEnabled() && !paneIsGlobalSearch(pane())}>
+          <If when={!dualPaneEnabled() && !showLocationCols()}>
             <ColumnHeader
               pane={pane()}
               label={t("common.type")}
@@ -174,7 +177,7 @@ export function FileDetailsList(props: {
             width={() => props.cols.size}
             alignEnd
           />
-          <If when={paneIsGlobalSearch(pane())}>
+          <If when={showLocationCols()}>
             <View
               style={{ width: props.cols.actions }}
               class="h-7 shrink-0 flex-row items-center justify-end pe-1"
@@ -368,7 +371,7 @@ export function FileDetailsList(props: {
                               </If>
                               <TagDots path={entry().path} />
                             </View>
-                            <If when={paneIsGlobalSearch(pane())}>
+                            <If when={showLocationCols()}>
                               <View
                                 style={{ width: props.cols.location }}
                                 class="shrink-0 overflow-hidden flex-row items-center px-2"
@@ -386,7 +389,7 @@ export function FileDetailsList(props: {
                             >
                               {formatDate(entry().modifiedMs)}
                             </Text>
-                            <If when={!dualPaneEnabled() && !paneIsGlobalSearch(pane())}>
+                            <If when={!dualPaneEnabled() && !showLocationCols()}>
                               <Text
                                 style={{ width: props.cols.kind }}
                                 class="shrink-0 truncate px-2 text-xs text-muted-foreground"
@@ -409,7 +412,7 @@ export function FileDetailsList(props: {
                                   })()
                                 : formatBytes(entry().size)}
                             </Text>
-                            <If when={paneIsGlobalSearch(pane())}>
+                            <If when={showLocationCols()}>
                               <View
                                 style={{ width: props.cols.actions }}
                                 class="shrink-0 flex-row items-center justify-end gap-0.5"

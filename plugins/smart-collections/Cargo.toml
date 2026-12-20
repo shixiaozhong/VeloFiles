@@ -1,0 +1,17 @@
+[package]
+name = "velofiles-smart-collections"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+smart-rules-core = { path = "../../ext/smart-rules-core" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

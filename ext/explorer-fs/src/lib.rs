@@ -90,6 +90,91 @@ impl FileSystem {
         }
     }
 
+    /// Capture the identity immediately after creation. A directory without an
+    /// identity can still receive files but is never removed automatically.
+    pub async fn create_tidy_dir(path: String) -> Result<Option<String>, String> {
+        let create = move || {
+            let target = std::path::Path::new(&path);
+            let parent = target.parent().and_then(|p| p.to_str()).ok_or("Invalid parent")?;
+            let name = target.file_name().and_then(|s| s.to_str()).ok_or("Invalid name")?;
+            let created = ops::create_dir(parent, name)?;
+            if std::path::Path::new(&created) != target {
+                return Err("Unexpected directory name".to_owned());
+            }
+            Ok(copy_snapshot::directory_identity(target))
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(create).await.map_err(|e| e.to_string())? }
+        #[cfg(target_arch = "wasm32")]
+        { create() }
+    }
+
+    /// Optional undo cleanup. If identity or emptiness cannot be verified, keep it.
+    pub async fn remove_created_dir(path: String, expected: String) -> bool {
+        #[cfg(windows)]
+        {
+            blocking(move || {
+                copy_snapshot::remove_created_dir(std::path::Path::new(&path), &expected)
+                    .unwrap_or(false)
+            }).await.unwrap_or(false)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (path, expected);
+            false
+        }
+    }
+
+    /// Move a previewed regular file without replacing a late arrival. Return
+    /// the destination stamp for undo, or None if the source is stale.
+    pub async fn move_tidy_file(
+        from: String, to: String, expected: String,
+    ) -> Result<Option<String>, String> {
+        let run = move || ops::move_tidy_file(&from, &to, &expected);
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(run).await.map_err(|e| e.to_string())? }
+        #[cfg(target_arch = "wasm32")]
+        { run() }
+    }
+
+    /// Revalidate the physical source before an organizer rule can move or recycle
+    /// it. A subdirectory may have become a junction since the preview.
+    pub async fn stat_scoped_file(root: String, path: String) -> Vec<FileEntry> {
+        let check = move || {
+            let Ok(base) = std::fs::canonicalize(root) else { return vec![] };
+            let Ok(actual) = std::fs::canonicalize(&path) else { return vec![] };
+            if actual == base || !actual.starts_with(base) {
+                return vec![];
+            }
+            ops::stat_entries(&[path])
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(check).await.unwrap_or_default() }
+        #[cfg(target_arch = "wasm32")]
+        { check() }
+    }
+
+    /// Compare a completed scan with the previous root even when a notification
+    /// from the old handle was already waiting in a debounce timer.
+    pub async fn directory_identity(path: String) -> Option<String> {
+        let read = move || copy_snapshot::directory_identity(std::path::Path::new(&path));
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(read).await.ok().flatten() }
+        #[cfg(target_arch = "wasm32")]
+        { read() }
+    }
+
+    /// Stable file identity plus metadata, without reading file contents.
+    pub async fn file_stamps(paths: Vec<String>) -> Vec<String> {
+        let read = move || paths.iter().map(|path| {
+            copy_snapshot::file_stamp(std::path::Path::new(path)).unwrap_or_default()
+        }).collect::<Vec<_>>();
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(read).await.unwrap_or_default() }
+        #[cfg(target_arch = "wasm32")]
+        { read() }
+    }
+
     /// Only paths confirmed absent after a partial move. An access error must not discard tags.
     pub async fn confirmed_missing_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
         let check = move || {
@@ -365,6 +450,16 @@ impl FileSystem {
         }
     }
 
+    /// Organizer extractions never merge into an existing directory. Claim the
+    /// leaf atomically even if it appeared between preview and execution.
+    pub async fn extract_archive_fresh(archive_path: String, dest_dir: String) -> Result<(), String> {
+        let extract = move || archive::extract_fresh(&archive_path, &dest_dir);
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(extract).await.map_err(|e| e.to_string())? }
+        #[cfg(target_arch = "wasm32")]
+        { extract() }
+    }
+
     /// Extracts an archive (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`) into `dest_dir`
     /// (or into a new subfolder when `into_subfolder` is `true`).
     pub async fn extract_archive(
@@ -613,6 +708,16 @@ impl FileSystem {
         watch::set_watched_dirs(paths);
     }
 
+    /// Watch visible directories and recursive roots together.
+    pub fn set_watched_dirs_ex(paths: Vec<String>, recursive_paths: Vec<String>) {
+        watch::set_watched_dirs_ex(paths, recursive_paths);
+    }
+
+    /// Roots that need a fresh baseline after a disconnection or handle change.
+    pub fn take_rebound_dirs() -> Vec<String> {
+        watch::take_rebound_dirs()
+    }
+
     /// Drains and returns normalized paths of watched directories that changed since the last call.
     pub fn take_dir_changes() -> Vec<String> {
         watch::take_dir_changes()
@@ -662,6 +767,76 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nsh_fs_test_{tag}_{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tidy_cleanup_only_removes_the_original_empty_directory() {
+        let root = make_temp_dir("tidy_owned_dir");
+        let dir = root.join("Out");
+        fs::create_dir(&dir).unwrap();
+        let expected = copy_snapshot::directory_identity(&dir).unwrap();
+        let child = dir.join("user.txt");
+        fs::write(&child, "keep").unwrap();
+        assert!(!copy_snapshot::remove_created_dir(&dir, &expected).unwrap_or(false));
+        assert_eq!(fs::read_to_string(&child).unwrap(), "keep");
+        fs::remove_file(child).unwrap();
+        let original = root.join("original");
+        fs::rename(&dir, &original).unwrap();
+        fs::create_dir(&dir).unwrap();
+        assert!(!copy_snapshot::remove_created_dir(&dir, &expected).unwrap());
+        assert!(dir.is_dir());
+        assert!(copy_snapshot::remove_created_dir(&original, &expected).unwrap());
+        assert!(!original.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tidy_move_rejects_equal_metadata_replacements_and_late_collisions() {
+        let root = make_temp_dir("tidy_identity");
+        let src = root.join("src.txt");
+        let dst = root.join("dst.txt");
+        fs::write(&src, "AAA").unwrap();
+        let time = fs::metadata(&src).unwrap().modified().unwrap();
+        let stamp = copy_snapshot::file_stamp(&src).unwrap();
+        fs::rename(&src, root.join("original.txt")).unwrap();
+        fs::write(&src, "BBB").unwrap();
+        fs::File::options().write(true).open(&src).unwrap().set_modified(time).unwrap();
+        assert_eq!(fs::metadata(&src).unwrap().modified().unwrap(), time);
+        let run = |stamp: &str| ops::move_tidy_file(src.to_str().unwrap(), dst.to_str().unwrap(), stamp);
+        assert_eq!(run(&stamp).unwrap(), None);
+        assert!(!dst.exists());
+        let replacement = copy_snapshot::file_stamp(&src).unwrap();
+        fs::write(&dst, "existing").unwrap();
+        assert!(run(&replacement).is_err());
+        assert_eq!(fs::read_to_string(&src).unwrap(), "BBB");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "existing");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tidy_round_trip_records_each_destination_identity() {
+        let root = make_temp_dir("tidy_move");
+        // Set a scratch folder on a different volume to exercise copy + verified cleanup.
+        let other = std::env::var_os("VELOFILES_TEST_SECOND_VOLUME").map(PathBuf::from);
+        let dir = other.as_deref().unwrap_or(&root).join(root.file_name().unwrap());
+        fs::create_dir(&dir).unwrap();
+        let src = root.join("src.txt");
+        let dst = dir.join("dest.txt");
+        fs::write(&src, "content").unwrap();
+        let mut stamp = copy_snapshot::file_stamp(&src).unwrap();
+        for (from, to) in [(&src, &dst), (&dst, &src), (&src, &dst)] {
+            let actual = ops::move_tidy_file(from.to_str().unwrap(), to.to_str().unwrap(), &stamp)
+                .unwrap().unwrap();
+            assert_eq!(actual, copy_snapshot::file_stamp(to).unwrap());
+            assert_eq!(stamp != actual, other.is_some());
+            assert!(!from.exists());
+            assert_eq!(fs::read_to_string(to).unwrap(), "content");
+            stamp = actual;
+        }
+        fs::remove_file(dst).unwrap();
+        fs::remove_dir(dir).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]
@@ -1316,8 +1491,12 @@ mod tests {
     }
 
     #[cfg(windows)]
+    static WATCH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(windows)]
     #[test]
     fn watches_directory_changes_and_releases_handle_on_stop() {
+        let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = make_temp_dir("watch");
         let dir_str = dir.to_string_lossy().into_owned();
         let expected_key = dir_str.replace('/', "\\").trim_end_matches('\\').to_lowercase();
@@ -1346,6 +1525,81 @@ mod tests {
         // Stopping watchers must release the directory handle immediately so removal succeeds.
         FileSystem::stop_all_watchers();
         fs::remove_dir_all(&dir).expect("watched directory handle should be released on stop");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn watcher_recovers_missing_and_replaced_root_without_manual_refresh() {
+        let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let parent = make_temp_dir("rebind");
+        let dir = parent.join("inbox");
+        let old = parent.join("old");
+        let path = dir.to_string_lossy().into_owned();
+        let key = path.replace('/', "\\").to_lowercase();
+        let wait = |take: fn() -> Vec<String>| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+            while std::time::Instant::now() < deadline {
+                if take().contains(&key) { return; }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("missing watcher notification for {key}");
+        };
+        FileSystem::stop_all_watchers();
+        let _ = FileSystem::take_dir_changes();
+        FileSystem::set_watched_dirs_ex(vec![], vec![path]);
+        wait(FileSystem::take_dir_changes);
+        fs::create_dir(&dir).unwrap();
+        wait(FileSystem::take_rebound_dirs);
+        let _ = FileSystem::take_dir_changes();
+        fs::write(dir.join("first.txt"), "first").unwrap();
+        wait(FileSystem::take_dir_changes);
+
+        fs::rename(&dir, &old).unwrap();
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("historical.txt"), "old").unwrap();
+        wait(FileSystem::take_rebound_dirs);
+        let _ = FileSystem::take_dir_changes();
+        fs::write(old.join("ignore.txt"), "other").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert!(!FileSystem::take_dir_changes().contains(&key));
+        fs::write(dir.join("new.txt"), "new").unwrap();
+        wait(FileSystem::take_dir_changes);
+        FileSystem::stop_all_watchers();
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn watches_recursive_subtree_changes_and_releases_handle_on_stop() {
+        let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = make_temp_dir("watch_rec");
+        let sub = dir.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let expected_key = dir_str.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+
+        FileSystem::stop_all_watchers();
+        let _ = FileSystem::take_dir_changes();
+        FileSystem::set_watched_dirs_ex(vec![], vec![dir_str.clone()]);
+
+        std::thread::sleep(std::time::Duration::from_millis(40));
+
+        let probe = sub.join("nested_probe.txt");
+        fs::write(&probe, "hello recursive watch").unwrap();
+
+        let mut detected = false;
+        for _ in 0..30 {
+            let changes = FileSystem::take_dir_changes();
+            if changes.iter().any(|c| c == &expected_key) {
+                detected = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(detected, "expected recursive ReadDirectoryChangesW to detect nested file creation");
+
+        FileSystem::stop_all_watchers();
+        fs::remove_dir_all(&dir).expect("recursive watched directory handle should be released on stop");
     }
 
     #[test]

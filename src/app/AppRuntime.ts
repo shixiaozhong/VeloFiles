@@ -59,6 +59,17 @@ import {
   stopDirWatchers,
   stopGitWatchers,
   stopTabSessionTimer,
+  loadSmartCollections,
+  loadTidyRules,
+  closeAllSmartTabs,
+  closeSmartCollectionDialog,
+  cancelDeleteSmartCollection,
+  cancelDeleteTidyRule,
+  closeTidyRuleDialog,
+  closeTidyDryRunDialog,
+  closeSmartRulesTransferDialog,
+  tidyEnabled,
+  smartCollectionsEnabled,
   syncDirWatchers,
   syncGitWatchers,
   syncQuickSearchLifecycle,
@@ -133,6 +144,31 @@ export function setupAppRuntime(options: {
       });
     }
     prevLifecycle = cur;
+  });
+
+  let organizerWasEnabled = false;
+  effect(() => {
+    const enabled = tidyEnabled();
+    if (enabled) void loadTidyRules();
+    if (organizerWasEnabled && !enabled) {
+      closeTidyRuleDialog();
+      closeTidyDryRunDialog();
+      closeSmartRulesTransferDialog();
+      cancelDeleteTidyRule();
+    }
+    organizerWasEnabled = enabled;
+  });
+
+  let smartWasEnabled = false;
+  effect(() => {
+    const enabled = smartCollectionsEnabled();
+    if (enabled) void loadSmartCollections();
+    if (smartWasEnabled && !enabled) {
+      closeSmartCollectionDialog();
+      cancelDeleteSmartCollection();
+      closeAllSmartTabs();
+    }
+    smartWasEnabled = enabled;
   });
 
   // Watch open pane folder(s) across all windows via ReadDirectoryChangesW for live auto-refresh.

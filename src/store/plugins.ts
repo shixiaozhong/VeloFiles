@@ -1,3 +1,4 @@
+import { organizeSelectedFiles } from "./tidyRules";
 // VeloFiles Plugin Runtime, Store, Permission-Gated JS SDK, and Official Plugin Downloader.
 import * as fsPromises from "fs/promises";
 import * as nodePath from "path";
@@ -129,6 +130,7 @@ export interface PluginManifest {
   entry: string;
   permissions?: PluginPermission[];
   contributes?: {
+    virtualFolders?: { scheme: string; protocol: string }[];
     previewers?: PluginPreviewerContribution[];
     actions?: PluginActionContribution[];
     settings?: PluginSettingSchema[];
@@ -179,6 +181,8 @@ interface PersistedPluginPrefs {
 export const OFFICIAL_PREVIEW_PACK_PLUGIN_ID = "official.file-preview-pack";
 export const OFFICIAL_MODEL3D_PLUGIN_ID = OFFICIAL_PREVIEW_PACK_PLUGIN_ID;
 const LEGACY_MODEL3D_ID = "official.model3d-preview";
+export const OFFICIAL_SMART_ORGANIZE_PLUGIN_ID = "official.smart-organize";
+export const OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID = "official.smart-collections";
 export const OFFICIAL_GIT_PLUGIN_ID = "official.git-integration";
 export const OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID = "official.ambient-wallpaper";
 
@@ -348,6 +352,35 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       },
     },
     {
+      id: OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID,
+      name: "Smart Collections",
+      nameZh: "智能合集",
+      version: "1.0.0",
+      author: "VeloFiles Official",
+      description: "Browse live collections across folders by name, type, size, date or tag without moving files.",
+      descriptionZh: "按名称、类型、大小、日期或标签跨目录查看文件，自动刷新，不移动原文件。",
+      icon: "sparkles",
+      category: "files",
+      tags: ["search", "collections", "filter", "合集", "筛选"],
+      official: true,
+      minAppVersion: "0.5.0",
+      runtime: "sidecar",
+      permissions: ["fs:read"],
+      extensions: [],
+      previewersCount: 0,
+      actionsCount: 0,
+      packages: {
+        "windows-x64": {
+          assetName: "official.smart-collections-windows-x64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.smart-collections-windows-x64.vfplugin`,
+        },
+        "windows-arm64": {
+          assetName: "official.smart-collections-windows-arm64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.smart-collections-windows-arm64.vfplugin`,
+        },
+      },
+    },
+    {
       id: OFFICIAL_GIT_PLUGIN_ID,
       name: "Git Integration",
       nameZh: "Git 仓库集成",
@@ -436,30 +469,31 @@ function buildSeedCatalog(): OfficialPluginCatalogItem[] {
       },
     },
     {
-      id: "official.smart-organize",
-      name: "Smart Folder Organizer",
-      nameZh: "按类型自动归档",
-      version: "1.0.0",
+      id: OFFICIAL_SMART_ORGANIZE_PLUGIN_ID,
+      name: "Smart Organizer",
+      nameZh: "自动整理",
+      version: "2.0.0",
       author: "VeloFiles Official",
-      description:
-        "Automatically sorts selected files into clean subfolders by category (Images, Documents, Archives, Media, Code) or by extension.",
-      descriptionZh:
-        "右键将选中的文件按类型（图片、文档、压缩包、音视频、代码等）或按扩展名自动归档到对应子文件夹。",
+      description: "Preview and run folder rules, watch for new files, or group selected files by category or extension.",
+      descriptionZh: "预览并执行文件夹规则，可监听新增文件，也可右键按类型或扩展名归档。",
       icon: "zap",
       category: "automation",
       tags: ["organize", "sort", "tidy", "archive", "cleanup", "归档", "整理", "分类"],
       official: true,
       minAppVersion: "0.5.0",
-      runtime: "script",
-      permissions: ["fs:write"],
+      runtime: "sidecar",
+      permissions: ["fs:read", "fs:write"],
       extensions: [],
       previewersCount: 0,
       actionsCount: 1,
       packages: {
-        any: {
-          assetName: "official.smart-organize-any.vfplugin",
-          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.smart-organize-any.vfplugin`,
-          size: 2048,
+        "windows-x64": {
+          assetName: "official.smart-organize-windows-x64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.smart-organize-windows-x64.vfplugin`,
+        },
+        "windows-arm64": {
+          assetName: "official.smart-organize-windows-arm64.vfplugin",
+          url: `${GITHUB_REPO_URL}/releases/download/${tag}/official.smart-organize-windows-arm64.vfplugin`,
         },
       },
     },
@@ -580,6 +614,30 @@ export function installedPlugins(): InstalledPlugin[] {
 export function getInstalledPlugin(pluginId: string): InstalledPlugin | null {
   return installedPlugins().find((p) => p.id === pluginId) ?? null;
 }
+
+/** Only verified providers can own a built-in scheme or receive file metadata. */
+export function activeVirtualFolderProvider(id: string, scheme: string, protocol: string) {
+  const plugin = getInstalledPlugin(id);
+  if (!plugin?.enabled || !plugin.manifest.official || plugin.manifest.runtime !== "sidecar" ||
+      !plugin.manifest.permissions?.includes("fs:read")) return null;
+  const providers = plugin.manifest.contributes?.virtualFolders;
+  return Array.isArray(providers) && providers.some((v) => v?.scheme === scheme && v.protocol === protocol)
+    ? plugin : null;
+}
+
+export const activeSmartCollectionsPlugin = () =>
+  activeVirtualFolderProvider(OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID, "smart", "collections-v1");
+export const smartCollectionsEnabled = () => activeSmartCollectionsPlugin() !== null;
+
+export function activeOrganizerPlugin() {
+  const plugin = getInstalledPlugin(OFFICIAL_SMART_ORGANIZE_PLUGIN_ID);
+  if (!plugin?.enabled || !plugin.manifest.official || plugin.manifest.runtime !== "sidecar" ||
+      !plugin.manifest.permissions?.includes("fs:read") ||
+      !plugin.manifest.permissions.includes("fs:write")) return null;
+  return plugin;
+}
+
+export const tidyEnabled = () => activeOrganizerPlugin() !== null;
 
 export function isPluginActive(pluginId: string): boolean {
   const found = getInstalledPlugin(pluginId);
@@ -1432,6 +1490,11 @@ export async function invokePluginAction(
   };
 
   try {
+    if (plugin.id === OFFICIAL_SMART_ORGANIZE_PLUGIN_ID &&
+        plugin.manifest.runtime === "sidecar" && action.id === "organize-selected") {
+      if (activeOrganizerPlugin()) await organizeSelectedFiles(entries, currentDir, String(settings.mode));
+      return;
+    }
     if (plugin.manifest.runtime === "sidecar") {
       let clipboardText = "";
       if (plugin.manifest.permissions?.includes("clipboard:read") && action.id.includes("clipboard")) {

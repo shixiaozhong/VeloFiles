@@ -36,6 +36,9 @@ jobs:
             ext/file-preview
             ext/plugin-host
             plugins/git-integration
+            plugins/smart-collections
+            plugins/smart-organize
+            ext/smart-rules-core
             ext/os-shell
             ext/quick-search
 
@@ -78,13 +81,13 @@ jobs:
 
       - name: Run Rust crate unit tests
         run: |
-          $crates = @("disk-tree", "explorer-fs", "file-preview", "plugin-host", "plugin-process", "quick-search")
+          $crates = @("disk-tree", "explorer-fs", "file-preview", "plugin-host", "plugin-process", "quick-search", "smart-rules-core")
           foreach ($crate in $crates) {
             Write-Host "=== cargo test ext/$crate ==="
             cargo test --manifest-path "ext/$crate/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          foreach ($plugin in @("git-integration", "file-preview-pack", "file-hasher", "image-tools")) {
+          foreach ($plugin in @("smart-collections", "smart-organize", "git-integration", "file-preview-pack", "file-hasher", "image-tools")) {
             cargo test --manifest-path "plugins/$plugin/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -101,6 +104,8 @@ jobs:
             "src/archivePath.test.tsx",
             "src/components/file-list/listSources.test.tsx",
             "src/store/actions.test.tsx",
+            "src/store/smartCollections.test.tsx",
+            "src/store/tidyRules.test.tsx",
             "src/store/updater.test.tsx"
           )
           foreach ($suite in $unitSuites) {
@@ -118,6 +123,8 @@ jobs:
             "tests/fileOps.test.tsx",
             "tests/gitStatus.test.tsx",
             "tests/plugins.test.tsx",
+            "tests/smartCollections.test.tsx",
+            "tests/smartOrganize.test.tsx",
             "tests/p1Productivity.test.tsx",
             "tests/diskDedupeHealth.test.tsx",
             "App.test.tsx"
@@ -153,6 +160,9 @@ jobs:
             ext/file-preview
             ext/plugin-host
             plugins/git-integration
+            plugins/smart-collections
+            plugins/smart-organize
+            ext/smart-rules-core
             ext/os-shell
             ext/quick-search
 

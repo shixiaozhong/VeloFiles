@@ -3,6 +3,8 @@ import { Storage } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { logWarn } from "../logger";
 import { prefsHydrated, restoreTabsOnStartup } from "./prefs";
+import { pluginsHydrated, smartCollectionsEnabled } from "./plugins";
+import { isSmartView, loadSmartCollections } from "./smartCollections";
 import {
   HOME_VIEW_PATH,
   isNonDirectoryPath,
@@ -48,6 +50,15 @@ export async function loadValidatedSavedTabs(
     const parsed = JSON.parse(raw) as Partial<SavedTabSession>;
     if (!Array.isArray(parsed?.tabs) || parsed.tabs.length === 0) return null;
 
+    // Normal sessions need not wait for the plugin inventory.
+    if (parsed.tabs.some((tab) =>
+      (typeof tab?.leftPath === "string" && isSmartView(tab.leftPath)) ||
+      (typeof tab?.rightPath === "string" && isSmartView(tab.rightPath))
+    )) {
+      await pluginsHydrated;
+      if (smartCollectionsEnabled()) await loadSmartCollections();
+    }
+
     const realPathSet = new Set<string>();
     for (const snap of parsed.tabs) {
       if (
@@ -80,6 +91,7 @@ export async function loadValidatedSavedTabs(
     const resolveValidPath = (rawPath: unknown): string => {
       if (typeof rawPath !== "string" || !rawPath.trim()) return HOME_VIEW_PATH;
       if (isTransientPath(rawPath)) return HOME_VIEW_PATH;
+      if (isSmartView(rawPath) && !smartCollectionsEnabled()) return HOME_VIEW_PATH;
       if (isNonDirectoryPath(rawPath)) return rawPath;
       return validDirs.has(rawPath.toLowerCase()) ? rawPath : HOME_VIEW_PATH;
     };

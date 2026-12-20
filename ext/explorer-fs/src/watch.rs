@@ -25,6 +25,21 @@ fn dirty_dirs() -> &'static Mutex<HashSet<String>> {
     DIRTY.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+// A reconnected directory may contain files that predate the new subscription.
+// Consumers must rebuild their baseline before acting on further arrivals.
+fn rebound_dirs() -> &'static Mutex<HashSet<String>> {
+    static REBOUND: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    REBOUND.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn take_rebound_dirs() -> Vec<String> {
+    rebound_dirs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .collect()
+}
+
 fn normalize_key(path: &str) -> String {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -66,7 +81,8 @@ mod win {
         | 0x0000_0008 // FILE_NOTIFY_CHANGE_SIZE
         | 0x0000_0010; // FILE_NOTIFY_CHANGE_LAST_WRITE
     const WAIT_OBJECT_0: u32 = 0;
-    const INFINITE: u32 = 0xFFFF_FFFF;
+    const WAIT_TIMEOUT: u32 = 258;
+    const HEALTH_INTERVAL: u32 = if cfg!(test) { 100 } else { 2_000 };
 
     #[repr(C)]
     struct Overlapped {
@@ -122,38 +138,21 @@ mod win {
     }
 
     pub(super) struct DirWatcher {
+        pub(super) recursive: bool,
         stop_flag: Arc<AtomicBool>,
         stop_event: isize,
         thread: Option<JoinHandle<()>>,
     }
 
     impl DirWatcher {
-        pub(super) fn spawn(path: String, key: String) -> Option<Self> {
-            let p = Path::new(&path);
-            if !p.is_dir() {
-                return None;
-            }
-            let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
-            let dir_handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    FILE_LIST_DIRECTORY,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    std::ptr::null_mut(),
-                    OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
-                    std::ptr::null_mut(),
-                )
-            };
-            if dir_handle == INVALID_HANDLE_VALUE || dir_handle == 0 {
-                return None;
-            }
-
+        pub(super) fn spawn(path: String, key: String, recursive: bool) -> Option<Self> {
+            let wide: Vec<u16> = Path::new(&path)
+                .as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
             let io_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
             if io_event == 0 {
-                unsafe {
-                    CloseHandle(dir_handle);
-                }
                 return None;
             }
 
@@ -161,7 +160,6 @@ mod win {
             if stop_event == 0 {
                 unsafe {
                     CloseHandle(io_event);
-                    CloseHandle(dir_handle);
                 }
                 return None;
             }
@@ -172,20 +170,57 @@ mod win {
             let thread = match thread::Builder::new()
                 .name("velofiles-dir-watch".into())
                 .spawn(move || {
-                    watch_loop(dir_handle, io_event, stop_event, loop_stop_flag, key);
+                    // The stop event interrupts both a pending read and retry backoff.
+                    let mut retry = 0u32;
+                    while !loop_stop_flag.load(Ordering::Acquire) {
+                        if let Some(dir) = open_dir(&wide) {
+                            let armed = watch_loop(
+                                dir,
+                                io_event,
+                                stop_event,
+                                &loop_stop_flag,
+                                &key,
+                                recursive,
+                                &wide,
+                                retry != 0,
+                            );
+                            unsafe {
+                                CloseHandle(dir);
+                            }
+                            if armed {
+                                retry = 0;
+                            }
+                        }
+                        if loop_stop_flag.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if retry == 0 {
+                            mark_dirty(&key);
+                        }
+                        let delay = (250u32 << retry.min(5)).min(8_000);
+                        retry = retry.saturating_add(1);
+                        if unsafe { WaitForMultipleObjects(1, &stop_event, 0, delay) }
+                            != WAIT_TIMEOUT
+                        {
+                            break;
+                        }
+                    }
+                    unsafe {
+                        CloseHandle(io_event);
+                    }
                 }) {
                 Ok(t) => t,
                 Err(_) => {
                     unsafe {
                         CloseHandle(stop_event);
                         CloseHandle(io_event);
-                        CloseHandle(dir_handle);
                     }
                     return None;
                 }
             };
 
             Some(Self {
+                recursive,
                 stop_flag,
                 stop_event,
                 thread: Some(thread),
@@ -210,13 +245,59 @@ mod win {
         }
     }
 
+    fn open_dir(wide: &[u16]) -> Option<isize> {
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_LIST_DIRECTORY,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        (handle != INVALID_HANDLE_VALUE && handle != 0).then_some(handle)
+    }
+
+    fn directory_id(handle: isize) -> Option<(u32, u32, u32)> {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(HANDLE(handle as *mut c_void), &mut info) }.ok()?;
+        Some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    }
+
+    fn still_bound(wide: &[u16], original: Option<(u32, u32, u32)>) -> bool {
+        let Some(current) = open_dir(wide) else {
+            return false;
+        };
+        let id = directory_id(current);
+        unsafe {
+            CloseHandle(current);
+        }
+        id == original
+    }
+
     fn watch_loop(
         dir_handle: isize,
         io_event: isize,
         stop_event: isize,
-        stop_flag: Arc<AtomicBool>,
-        key: String,
-    ) {
+        stop_flag: &AtomicBool,
+        key: &str,
+        recursive: bool,
+        wide: &[u16],
+        reconnecting: bool,
+    ) -> bool {
+        let identity = directory_id(dir_handle);
+        let mut armed = false;
+        let mut checked = std::time::Instant::now();
         let mut buf = vec![0u8; 16 * 1024];
         let mut overlapped = Box::new(Overlapped {
             internal: 0,
@@ -248,7 +329,7 @@ mod win {
                     dir_handle,
                     buf.as_mut_ptr().cast::<c_void>(),
                     buf.len() as u32,
-                    0, // immediate directory only
+                    if recursive { 1 } else { 0 },
                     NOTIFY_FILTER,
                     std::ptr::null_mut(),
                     &mut *overlapped as *mut Overlapped,
@@ -259,7 +340,34 @@ mod win {
                 break;
             }
 
-            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+            if !armed && reconnecting {
+                rebound_dirs()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key.to_owned());
+                mark_dirty(key);
+            }
+            armed = true;
+            // Keep the same overlapped read alive across health checks. A renamed
+            // directory handle still reports changes, but now at the wrong path.
+            let wait = loop {
+                let result =
+                    unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, HEALTH_INTERVAL) };
+                if result == WAIT_OBJECT_0 {
+                    break result;
+                }
+                if result == WAIT_TIMEOUT
+                    || checked.elapsed().as_millis() >= HEALTH_INTERVAL as u128
+                {
+                    if !still_bound(wide, identity) {
+                        break WAIT_TIMEOUT;
+                    }
+                    checked = std::time::Instant::now();
+                }
+                if result != WAIT_TIMEOUT {
+                    break result;
+                }
+            };
             if wait == WAIT_OBJECT_0 + 1 && !stop_flag.load(Ordering::Acquire) {
                 let mut transferred: u32 = 0;
                 let got = unsafe {
@@ -271,12 +379,11 @@ mod win {
                     )
                 };
                 if got == 0 {
-                    // Directory may have been deleted/unmounted; signal once and stop.
-                    mark_dirty(&key);
+                    // Reopen after the failed read.
                     break;
                 }
                 // Even if transferred == 0 (kernel buffer overflow), directory changed.
-                mark_dirty(&key);
+                mark_dirty(key);
             } else {
                 // Stop requested (WAIT_OBJECT_0) or unexpected wait error: cancel pending I/O
                 // and wait for completion so the kernel never writes into freed `buf`/`overlapped`.
@@ -294,10 +401,7 @@ mod win {
             }
         }
 
-        unsafe {
-            CloseHandle(io_event);
-            CloseHandle(dir_handle);
-        }
+        armed
     }
 
     fn mark_dirty(key: &str) {
@@ -340,14 +444,29 @@ mod win {
 /// Replaces the active set of watched directories, starting new watchers and stopping
 /// obsolete ones cleanly so handles are never leaked when navigating away.
 pub fn set_watched_dirs(paths: Vec<String>) {
+    set_watched_dirs_ex(paths, Vec::new());
+}
+
+/// Replaces the active set of watched directories, supporting both immediate-only (`paths`)
+/// and subtree-recursive (`recursive_paths`) OS directory watchers.
+pub fn set_watched_dirs_ex(paths: Vec<String>, recursive_paths: Vec<String>) {
     #[cfg(windows)]
     {
         let epoch = win::WATCHER_GEN.fetch_add(1, Ordering::AcqRel) + 1;
-        let mut desired: HashMap<String, String> = HashMap::new();
+        let mut desired: HashMap<String, (String, bool)> = HashMap::new();
         for p in paths {
             let key = normalize_key(&p);
             if !key.is_empty() {
-                desired.entry(key).or_insert(p);
+                desired.entry(key).or_insert((p, false));
+            }
+        }
+        for p in recursive_paths {
+            let key = normalize_key(&p);
+            if !key.is_empty() {
+                desired
+                    .entry(key)
+                    .and_modify(|e| e.1 = true)
+                    .or_insert((p, true));
             }
         }
 
@@ -356,18 +475,21 @@ pub fn set_watched_dirs(paths: Vec<String>) {
 
         if let Ok(mut map) = win::watchers().lock() {
             let obsolete: Vec<String> = map
-                .keys()
-                .filter(|k| !desired.contains_key(*k))
-                .cloned()
+                .iter()
+                .filter(|(k, w)| match desired.get(*k) {
+                    Some((_, rec)) => w.recursive != *rec,
+                    None => true,
+                })
+                .map(|(k, _)| k.clone())
                 .collect();
             for k in obsolete {
                 if let Some(w) = map.remove(&k) {
                     to_stop.push(w);
                 }
             }
-            for (k, raw) in desired {
+            for (k, (raw, rec)) in desired {
                 if !map.contains_key(&k) {
-                    to_start.push((k, raw));
+                    to_start.push((k, raw, rec));
                 }
             }
         }
@@ -381,11 +503,11 @@ pub fn set_watched_dirs(paths: Vec<String>) {
 
         let spawn_and_insert = move || {
             let mut started = Vec::new();
-            for (k, raw) in to_start {
+            for (k, raw, rec) in to_start {
                 if win::WATCHER_GEN.load(Ordering::Acquire) != epoch {
                     break;
                 }
-                if let Some(w) = win::DirWatcher::spawn(raw, k.clone()) {
+                if let Some(w) = win::DirWatcher::spawn(raw, k.clone(), rec) {
                     started.push((k, w));
                 }
             }
@@ -421,7 +543,7 @@ pub fn set_watched_dirs(paths: Vec<String>) {
     }
     #[cfg(not(windows))]
     {
-        let _ = paths;
+        let _ = (paths, recursive_paths);
     }
 }
 
@@ -471,6 +593,10 @@ pub fn unwatch_under(paths: &[String]) {
                 .collect();
             for k in matching {
                 if let Some(w) = map.remove(&k) {
+                    rebound_dirs()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(k);
                     to_stop.push(w);
                 }
             }
@@ -485,6 +611,7 @@ pub fn unwatch_under(paths: &[String]) {
 
 /// Stops all active directory watchers and releases their OS handles immediately.
 pub fn stop_all_watchers() {
+    let _ = take_rebound_dirs();
     #[cfg(windows)]
     {
         win::WATCHER_GEN.fetch_add(1, Ordering::AcqRel);
