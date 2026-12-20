@@ -43,8 +43,7 @@ function splitFileStemAndExt(entry: FileEntry): { stem: string; ext: string } {
   };
 }
 
-function expandTemplateTokens(template: string, entry: FileEntry): string {
-  const now = new Date();
+function expandTemplateTokens(template: string, entry: FileEntry, now: Date): string {
   const nowYear = String(now.getFullYear());
   const nowMonth = String(now.getMonth() + 1).padStart(2, "0");
   const nowDay = String(now.getDate()).padStart(2, "0");
@@ -79,8 +78,8 @@ export function joinPath(base: string, rel: string): string {
   return `${cleanBase}\\${cleanRel}`;
 }
 
-export function resolveTidyDestDir(template: string, entry: FileEntry, baseDir: string): string {
-  const expanded = expandTemplateTokens(template.trim(), entry);
+export function resolveTidyDestDir(template: string, entry: FileEntry, baseDir: string, now = new Date()): string {
+  const expanded = expandTemplateTokens(template.trim(), entry, now);
   const normalized = expanded.replace(/\//g, "\\");
   const absolute = isAbsoluteWindowsPath(normalized);
   if (!absolute && /^(?:\\|[a-z]:)/i.test(normalized)) throw new Error(t("tidyRules.errors.destRequired"));
@@ -97,7 +96,7 @@ export function resolveTidyDestDir(template: string, entry: FileEntry, baseDir: 
   return joinPath(baseDir, clean.join("\\"));
 }
 
-export function resolveTidyRenameTarget(nameTemplate: string, entry: FileEntry): string {
+export function resolveTidyRenameTarget(nameTemplate: string, entry: FileEntry, now = new Date()): string {
   const rawTemplate = nameTemplate.trim();
   if (!rawTemplate) return entry.name;
   const { stem, ext } = splitFileStemAndExt(entry);
@@ -111,10 +110,10 @@ export function resolveTidyRenameTarget(nameTemplate: string, entry: FileEntry):
     const rawPrefix = rawTemplate.slice(0, tokenIdx);
     const rawSuffix = rawTemplate.slice(tokenIdx + "{name}".length);
     const resolvedPrefix = sanitizeSegment(
-      expandTemplateTokens(rawPrefix, entry).replace(/[\\/]/g, "_"),
+      expandTemplateTokens(rawPrefix, entry, now).replace(/[\\/]/g, "_"),
     );
     const resolvedSuffix = sanitizeSegment(
-      expandTemplateTokens(rawSuffix, entry).replace(/[\\/]/g, "_"),
+      expandTemplateTokens(rawSuffix, entry, now).replace(/[\\/]/g, "_"),
     );
     const lowerStem = stem.toLowerCase();
     const hasPrefix = !resolvedPrefix || lowerStem.startsWith(resolvedPrefix.toLowerCase());
@@ -125,7 +124,7 @@ export function resolveTidyRenameTarget(nameTemplate: string, entry: FileEntry):
   }
 
   const hasExtToken = /\{ext\}|\{filename\}/i.test(rawTemplate);
-  const expanded = expandTemplateTokens(rawTemplate, entry);
+  const expanded = expandTemplateTokens(rawTemplate, entry, now);
   let clean = sanitizeSegment(expanded.replace(/[\\/]/g, "_"));
   if (!clean) return entry.name;
   if (!entry.isDir && ext && !hasExtToken && !clean.toLowerCase().endsWith(`.${ext}`)) {

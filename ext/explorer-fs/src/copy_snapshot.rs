@@ -102,6 +102,14 @@ pub(crate) struct Stamp {
     link: Option<blake3::Hash>,
 }
 
+/// A directory's mtime changes on every arrival, its identity only on replacement.
+pub(crate) fn directory_identity(path: &Path) -> Option<String> {
+    let ((volume, index), Entry::Directory) = inspect(path, false).ok()? else {
+        return None;
+    };
+    Some(format!("{volume}-{index}"))
+}
+
 pub(crate) fn file_stamp(path: &Path) -> Option<String> {
     let stamp = stamp(path).ok()?;
     let (size, modified) = stamp.file?;

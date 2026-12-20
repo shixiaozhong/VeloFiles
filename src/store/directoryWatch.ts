@@ -9,7 +9,7 @@ import {
 } from "./smartCollections";
 import { getAllTabsStores, isNonDirectoryPath } from "./tabs";
 import { autoWatchTargets, tidyRulesVersion } from "./tidyRules";
-import { notifyTidyWatchedDirChanges, stopTidyAutoWatch, syncTidyAutoWatch } from "./tidyWatch";
+import { resetTidyWatchBaselines, notifyTidyWatchedDirChanges, stopTidyAutoWatch, syncTidyAutoWatch } from "./tidyWatch";
 
 const SMART_LIVE_REFRESH_DEBOUNCE_MS = 450;
 
@@ -21,6 +21,7 @@ function normalizeWatchKey(path: string): string {
 
 let dirWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastWatchedKeySignature = "";
+let registered = { immediate: [] as string[], recursive: [] as string[] };
 const smartRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function clearSmartRefreshTimers() {
@@ -61,6 +62,7 @@ export function stopDirWatchers() {
     dirWatchTimer = null;
   }
   lastWatchedKeySignature = "";
+  registered = { immediate: [], recursive: [] };
   clearSmartRefreshTimers();
   stopTidyAutoWatch();
   FileSystem.stopAllWatchers();
@@ -145,6 +147,7 @@ export function syncDirWatchers(paused = false) {
 
   if (sig !== lastWatchedKeySignature) {
     lastWatchedKeySignature = sig;
+    registered = { immediate: filteredImmediate, recursive: recursivePaths };
     FileSystem.setWatchedDirsEx(filteredImmediate, recursivePaths);
   }
 
@@ -159,8 +162,15 @@ export function syncDirWatchers(paused = false) {
   if (dirWatchTimer === null) {
     dirWatchTimer = setInterval(() => {
       const changed = FileSystem.takeDirChanges();
-      if (changed.length === 0) return;
-      const dirty = new Set(changed);
+      const rebound = FileSystem.takeReboundDirs();
+      if (rebound.length) {
+        // Explicit deletion releases handles synchronously. Re-register any
+        // missing subscriptions even if the list of desired paths is unchanged.
+        FileSystem.setWatchedDirsEx(registered.immediate, registered.recursive);
+        resetTidyWatchBaselines(rebound);
+      }
+      if (!changed.length && !rebound.length) return;
+      const dirty = new Set([...changed, ...rebound]);
       const currentStores = getAllTabsStores();
 
       const smartPaneDirty = (panePath: string): boolean => {
@@ -195,6 +205,7 @@ export function syncDirWatchers(paused = false) {
           }
         }
       });
+      for (const key of rebound) dirty.delete(key);
       notifyTidyWatchedDirChanges(dirty);
     }, 250);
   }

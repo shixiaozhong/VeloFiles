@@ -25,6 +25,21 @@ fn dirty_dirs() -> &'static Mutex<HashSet<String>> {
     DIRTY.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+// A reconnected directory may contain files that predate the new subscription.
+// Consumers must rebuild their baseline before acting on further arrivals.
+fn rebound_dirs() -> &'static Mutex<HashSet<String>> {
+    static REBOUND: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    REBOUND.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn take_rebound_dirs() -> Vec<String> {
+    rebound_dirs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .collect()
+}
+
 fn normalize_key(path: &str) -> String {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -66,7 +81,8 @@ mod win {
         | 0x0000_0008 // FILE_NOTIFY_CHANGE_SIZE
         | 0x0000_0010; // FILE_NOTIFY_CHANGE_LAST_WRITE
     const WAIT_OBJECT_0: u32 = 0;
-    const INFINITE: u32 = 0xFFFF_FFFF;
+    const WAIT_TIMEOUT: u32 = 258;
+    const HEALTH_INTERVAL: u32 = if cfg!(test) { 100 } else { 2_000 };
 
     #[repr(C)]
     struct Overlapped {
@@ -130,31 +146,13 @@ mod win {
 
     impl DirWatcher {
         pub(super) fn spawn(path: String, key: String, recursive: bool) -> Option<Self> {
-            let p = Path::new(&path);
-            if !p.is_dir() {
-                return None;
-            }
-            let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
-            let dir_handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    FILE_LIST_DIRECTORY,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    std::ptr::null_mut(),
-                    OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
-                    std::ptr::null_mut(),
-                )
-            };
-            if dir_handle == INVALID_HANDLE_VALUE || dir_handle == 0 {
-                return None;
-            }
-
+            let wide: Vec<u16> = Path::new(&path)
+                .as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
             let io_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
             if io_event == 0 {
-                unsafe {
-                    CloseHandle(dir_handle);
-                }
                 return None;
             }
 
@@ -162,7 +160,6 @@ mod win {
             if stop_event == 0 {
                 unsafe {
                     CloseHandle(io_event);
-                    CloseHandle(dir_handle);
                 }
                 return None;
             }
@@ -173,21 +170,50 @@ mod win {
             let thread = match thread::Builder::new()
                 .name("velofiles-dir-watch".into())
                 .spawn(move || {
-                    watch_loop(
-                        dir_handle,
-                        io_event,
-                        stop_event,
-                        loop_stop_flag,
-                        key,
-                        recursive,
-                    );
+                    // The stop event interrupts both a pending read and retry backoff.
+                    let mut retry = 0u32;
+                    while !loop_stop_flag.load(Ordering::Acquire) {
+                        if let Some(dir) = open_dir(&wide) {
+                            let armed = watch_loop(
+                                dir,
+                                io_event,
+                                stop_event,
+                                &loop_stop_flag,
+                                &key,
+                                recursive,
+                                &wide,
+                                retry != 0,
+                            );
+                            unsafe {
+                                CloseHandle(dir);
+                            }
+                            if armed {
+                                retry = 0;
+                            }
+                        }
+                        if loop_stop_flag.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if retry == 0 {
+                            mark_dirty(&key);
+                        }
+                        let delay = (250u32 << retry.min(5)).min(8_000);
+                        retry = retry.saturating_add(1);
+                        if unsafe { WaitForMultipleObjects(1, &stop_event, 0, delay) }
+                            != WAIT_TIMEOUT
+                        {
+                            break;
+                        }
+                    }
+                    unsafe {
+                        CloseHandle(io_event);
+                    }
                 }) {
                 Ok(t) => t,
                 Err(_) => {
                     unsafe {
                         CloseHandle(stop_event);
                         CloseHandle(io_event);
-                        CloseHandle(dir_handle);
                     }
                     return None;
                 }
@@ -219,14 +245,59 @@ mod win {
         }
     }
 
+    fn open_dir(wide: &[u16]) -> Option<isize> {
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_LIST_DIRECTORY,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        (handle != INVALID_HANDLE_VALUE && handle != 0).then_some(handle)
+    }
+
+    fn directory_id(handle: isize) -> Option<(u32, u32, u32)> {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(HANDLE(handle as *mut c_void), &mut info) }.ok()?;
+        Some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    }
+
+    fn still_bound(wide: &[u16], original: Option<(u32, u32, u32)>) -> bool {
+        let Some(current) = open_dir(wide) else {
+            return false;
+        };
+        let id = directory_id(current);
+        unsafe {
+            CloseHandle(current);
+        }
+        id == original
+    }
+
     fn watch_loop(
         dir_handle: isize,
         io_event: isize,
         stop_event: isize,
-        stop_flag: Arc<AtomicBool>,
-        key: String,
+        stop_flag: &AtomicBool,
+        key: &str,
         recursive: bool,
-    ) {
+        wide: &[u16],
+        reconnecting: bool,
+    ) -> bool {
+        let identity = directory_id(dir_handle);
+        let mut armed = false;
+        let mut checked = std::time::Instant::now();
         let mut buf = vec![0u8; 16 * 1024];
         let mut overlapped = Box::new(Overlapped {
             internal: 0,
@@ -269,7 +340,34 @@ mod win {
                 break;
             }
 
-            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+            if !armed && reconnecting {
+                rebound_dirs()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key.to_owned());
+                mark_dirty(key);
+            }
+            armed = true;
+            // Keep the same overlapped read alive across health checks. A renamed
+            // directory handle still reports changes, but now at the wrong path.
+            let wait = loop {
+                let result =
+                    unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, HEALTH_INTERVAL) };
+                if result == WAIT_OBJECT_0 {
+                    break result;
+                }
+                if result == WAIT_TIMEOUT
+                    || checked.elapsed().as_millis() >= HEALTH_INTERVAL as u128
+                {
+                    if !still_bound(wide, identity) {
+                        break WAIT_TIMEOUT;
+                    }
+                    checked = std::time::Instant::now();
+                }
+                if result != WAIT_TIMEOUT {
+                    break result;
+                }
+            };
             if wait == WAIT_OBJECT_0 + 1 && !stop_flag.load(Ordering::Acquire) {
                 let mut transferred: u32 = 0;
                 let got = unsafe {
@@ -281,12 +379,11 @@ mod win {
                     )
                 };
                 if got == 0 {
-                    // Directory may have been deleted/unmounted; signal once and stop.
-                    mark_dirty(&key);
+                    // Reopen after the failed read.
                     break;
                 }
                 // Even if transferred == 0 (kernel buffer overflow), directory changed.
-                mark_dirty(&key);
+                mark_dirty(key);
             } else {
                 // Stop requested (WAIT_OBJECT_0) or unexpected wait error: cancel pending I/O
                 // and wait for completion so the kernel never writes into freed `buf`/`overlapped`.
@@ -304,10 +401,7 @@ mod win {
             }
         }
 
-        unsafe {
-            CloseHandle(io_event);
-            CloseHandle(dir_handle);
-        }
+        armed
     }
 
     fn mark_dirty(key: &str) {
@@ -499,6 +593,10 @@ pub fn unwatch_under(paths: &[String]) {
                 .collect();
             for k in matching {
                 if let Some(w) = map.remove(&k) {
+                    rebound_dirs()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(k);
                     to_stop.push(w);
                 }
             }
@@ -513,6 +611,7 @@ pub fn unwatch_under(paths: &[String]) {
 
 /// Stops all active directory watchers and releases their OS handles immediately.
 pub fn stop_all_watchers() {
+    let _ = take_rebound_dirs();
     #[cfg(windows)]
     {
         win::WATCHER_GEN.fetch_add(1, Ordering::AcqRel);

@@ -33,15 +33,8 @@ function formatRelativeTarget(destPath: string, folderPath: string): string {
 
 function describeTarget(item: TidyPlanItem, folderPath: string): string {
   const parts: string[] = [];
-  if (item.extractDestDir) {
-    for (const dest of item.extractTargets ?? [item.extractDestDir]) {
-      parts.push(formatRelativeTarget(dest, folderPath));
-    }
-  }
-  if (item.destPath && item.destPath !== item.extractDestDir) {
-    parts.push(formatRelativeTarget(item.destPath, folderPath));
-  } else if (item.newName) {
-    parts.push(item.newName);
+  for (const { target } of item.steps) {
+    if (target) parts.push(formatRelativeTarget(target, folderPath));
   }
   if (item.tagColors && item.tagColors.length > 0 && !item.willTrash) {
     parts.push(item.tagColors.map((c) => `+${t(`tags.${c}`)}`).join(" "));

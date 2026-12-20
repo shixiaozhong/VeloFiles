@@ -1,3 +1,4 @@
+import type { TidySnapshot } from "./tidyIdentity";
 import { FileSystem } from "explorer-fs";
 import { t } from "../i18n";
 import { normalizePathKey } from "./tabsHelpers";
@@ -17,27 +18,35 @@ export function applyTidyTags(tags: { path: string; color: TagColor }[], undo: b
   }
 }
 
-type Step = { from: string; to: string; snapshot?: { size: number; modifiedMs: number } };
+type Step = { from: string; to: string; snapshot?: TidySnapshot };
 
 /** On a retry validate the committed prefix at its destination, and move only
  * the remaining suffix. Tag actions are deferred until every move has succeeded. */
 export async function replayTidyFiles(
   entry: TidyRunLogEntry, pairs: Step[], undo: boolean,
-  move: (from: string, to: string) => Promise<void>,
+  move: (from: string, to: string, stamp: string) => Promise<string>,
 ) {
   const stale = () => new Error(t("tidyRules.stale"));
   const done = entry.progress?.completed ?? 0;
   if (entry.progress && (entry.progress.undo !== undo || !Number.isInteger(done) ||
       done < 0 || done > pairs.length)) throw stale();
-  const paths = pairs.flatMap((p) => [p.from, p.to]);
-  const existing = new Map((await FileSystem.statEntries(paths)).map((e) => [normalizePathKey(e.path), e]));
+  // Validate every real file first, then simulate the remaining moves in order.
+  // A path occupied by an earlier step becomes available once that step runs.
+  const locations = pairs.map((step, i) => i < done ? step.to : step.from);
+  const stamps = await FileSystem.fileStamps(locations);
+  const paths = [...new Set(pairs.flatMap((p) => [p.from, p.to]))];
+  const occupied = new Set((await FileSystem.statEntries(paths)).map((e) => normalizePathKey(e.path)));
   const tagPaths = new Map<string, string>();
   const finalPaths = new Map<string, string>();
   pairs.forEach(({ from, to, snapshot }, i) => {
     const current = i < done ? to : from;
-    const file = existing.get(normalizePathKey(current));
-    if (!file || file.isDir || existing.has(normalizePathKey(i < done ? from : to)) ||
-        !snapshot || file.size !== snapshot.size || file.modifiedMs !== snapshot.modifiedMs) throw stale();
+    if (!snapshot?.stamp || stamps[i] !== snapshot.stamp) throw stale();
+    if (i >= done) {
+      const source = normalizePathKey(from);
+      const dest = normalizePathKey(to);
+      if (!occupied.delete(source) || occupied.has(dest)) throw stale();
+      occupied.add(dest);
+    }
     const key = normalizePathKey(undo ? from : to);
     tagPaths.set(key, current);
     finalPaths.set(key, to);
@@ -55,7 +64,8 @@ export async function replayTidyFiles(
   try {
     for (let i = done; i < pairs.length; i++) {
       const step = pairs[i];
-      await move(step.from, step.to);
+      const snapshot = step.snapshot!;
+      snapshot.stamp = await move(step.from, step.to, snapshot.stamp);
       committed.push(step);
       entry.progress = { undo, completed: i + 1 };
     }

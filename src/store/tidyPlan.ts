@@ -1,12 +1,13 @@
-import { FileSystem, type ConflictPolicy, type FileEntry } from "explorer-fs";
+import { FileSystem, type FileEntry } from "explorer-fs";
 import { archiveStemName } from "../archivePath";
 import { folderTitleFromPath } from "../format";
 import { t } from "../i18n";
+import { numberedCopyVariant } from "./pathConflicts";
 import { inSmartScope } from "./smartScope";
 import { normalizePathKey } from "./tabsHelpers";
 import { hasTag, type TagColor } from "./tags";
 import { byRule, scanOrganizer } from "./tidyQuery";
-import type { TidyAction, TidyPlan, TidyPlanItem, TidyRule } from "./tidyRules";
+import type { TidyAction, TidyPlan, TidyPlanItem, TidyRule, TidyStep } from "./tidyRules";
 import {
   getTidyRuleActions, isTempDownloadEntry, joinPath, resolveTidyDestDir,
   resolveTidyRenameTarget, tidyRuleDisplayName,
@@ -14,6 +15,7 @@ import {
 
 export async function buildTidyPlan(folderPath: string, rules: TidyRule[], version: () => number, snapshot?: FileEntry[], current = () => true): Promise<TidyPlan> {
   const started = Date.now();
+  const now = new Date(started);
   const rulesVersion = version();
   if (rules.length === 0) {
     return {
@@ -26,7 +28,7 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
   }
 
   const claimedPaths = new Set<string>();
-  const rawItems: Omit<TidyPlanItem, "conflict" | "willSkip">[] = [];
+  const rawItems: Draft[] = [];
   const matchedRuleNames: string[] = [];
   let skippedTempCount = 0;
 
@@ -48,96 +50,11 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
         continue;
       }
 
-      const ruleActions = getTidyRuleActions(rule);
-      const effectiveActions: TidyAction[] = [];
-      let curParent = FileSystem.parentDir(entry.path) ?? rule.targetFolder;
-      let curName = entry.name;
-      let curPath = entry.path;
-      let curEntry: FileEntry = entry;
-      let pathChanged = false;
-      let renamedName: string | undefined;
-      let movedDestDir: string | undefined;
-      let moveConflictPolicy: ConflictPolicy | undefined;
-      let extractDestDir: string | undefined;
-      const extractTargets: string[] = [];
-      let willTrash = false;
-      const plannedTags: TagColor[] = [];
-
-      for (const act of ruleActions) {
-        if (act.kind === "move") {
-          const destDir = resolveTidyDestDir(act.destTemplate, curEntry, rule.targetFolder);
-          const nextPath = joinPath(destDir, curName);
-          if (
-            normalizePathKey(nextPath) === normalizePathKey(curPath) ||
-            normalizePathKey(destDir) === normalizePathKey(curParent)
-          ) {
-            continue;
-          }
-          if (
-            curEntry.isDir &&
-            (normalizePathKey(destDir) === normalizePathKey(curPath) ||
-              normalizePathKey(destDir).startsWith(`${normalizePathKey(curPath)}\\`))
-          ) {
-            continue;
-          }
-          curParent = destDir;
-          curPath = nextPath;
-          curEntry = { ...curEntry, path: curPath };
-          pathChanged = true;
-          movedDestDir = destDir;
-          moveConflictPolicy = act.conflictPolicy;
-          effectiveActions.push(act);
-        } else if (act.kind === "rename") {
-          const newName = resolveTidyRenameTarget(act.nameTemplate, curEntry);
-          if (!newName || newName === curName) continue;
-          curName = newName;
-          curPath = joinPath(curParent, curName);
-          curEntry = { ...curEntry, name: curName, path: curPath };
-          pathChanged = true;
-          renamedName = curName;
-          effectiveActions.push(act);
-        } else if (act.kind === "tag") {
-          if (hasTag(entry.path, act.color) || plannedTags.includes(act.color)) continue;
-          plannedTags.push(act.color);
-          effectiveActions.push(act);
-        } else if (act.kind === "extract") {
-          if (curEntry.isDir || !FileSystem.isSupportedArchive(entry.path)) continue;
-          const tpl = act.destTemplate.trim() || archiveStemName(curName);
-          const destDir = resolveTidyDestDir(tpl, curEntry, curParent);
-          extractDestDir = destDir;
-          extractTargets.push(destDir);
-          effectiveActions.push(act);
-          if (act.trashArchiveAfter) {
-            willTrash = true;
-            break;
-          }
-        } else if (act.kind === "trash") {
-          willTrash = true;
-          effectiveActions.push(act);
-          break;
-        }
-      }
-
-      if (effectiveActions.length === 0) continue;
-
+      const draft = draftItem(entry, rule.targetFolder, getTidyRuleActions(rule), rule.id, ruleDisplay, now);
+      if (!draft.steps.length) continue;
       claimedPaths.add(entryKey);
       ruleMatchedAny = true;
-      rawItems.push({
-        id: `${rule.id}::${entryKey}`,
-        ruleId: rule.id,
-        ruleName: ruleDisplay,
-        entry,
-        action: effectiveActions[0],
-        actions: effectiveActions,
-        destDir: movedDestDir ?? (renamedName ? curParent : extractDestDir),
-        destPath: pathChanged ? curPath : extractDestDir,
-        newName: renamedName,
-        tagColors: plannedTags.length > 0 ? plannedTags : undefined,
-        extractDestDir,
-        extractTargets,
-        willTrash: willTrash || undefined,
-        moveConflictPolicy,
-      });
+      rawItems.push(draft);
     }
 
     if (ruleMatchedAny) {
@@ -145,51 +62,7 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
     }
   }
 
-  // Batch check existing destination paths for accurate conflict badges.
-  const checkPaths = rawItems
-    .flatMap((item) => [item.destPath, ...(item.extractTargets ?? [])])
-    .filter((p): p is string => typeof p === "string" && p.length > 0);
-  const existingKeys = new Set<string>();
-  if (checkPaths.length > 0) {
-    const existing = await FileSystem.statEntries(checkPaths);
-    for (const e of existing) {
-      existingKeys.add(normalizePathKey(e.path));
-    }
-  }
-
-  // Also detect intra-batch target collisions (two planned items targeting the same destPath)
-  const plannedDestCounts = new Map<string, number>();
-  const extractCounts = new Map<string, number>();
-  for (const item of rawItems) {
-    for (const dest of item.extractTargets ?? []) {
-      const key = normalizePathKey(dest);
-      extractCounts.set(key, (extractCounts.get(key) ?? 0) + 1);
-    }
-    if (!item.destPath || (item.extractDestDir && item.destPath === item.extractDestDir)) continue;
-    const k = normalizePathKey(item.destPath);
-    plannedDestCounts.set(k, (plannedDestCounts.get(k) ?? 0) + 1);
-  }
-
-  const items: TidyPlanItem[] = rawItems.map((item) => {
-    const key = item.destPath ? normalizePathKey(item.destPath) : "";
-    const isExtractOnly = Boolean(item.extractDestDir && item.destPath === item.extractDestDir);
-    const diskConflict = key.length > 0 && existingKeys.has(key);
-    const batchConflict =
-      key.length > 0 && !isExtractOnly && (plannedDestCounts.get(key) ?? 0) > 1;
-    const extractConflict = (item.extractTargets ?? []).some((path) => {
-      const dest = normalizePathKey(path);
-      return existingKeys.has(dest) || (extractCounts.get(dest) ?? 0) > 1 || plannedDestCounts.has(dest);
-    });
-    const conflict = diskConflict || batchConflict || extractConflict;
-    const willSkip = extractConflict || conflict && (item.moveConflictPolicy === "skip" ||
-      (!item.moveConflictPolicy && !!item.newName));
-    return {
-      ...item,
-      conflict,
-      willSkip,
-    };
-  });
-
+  const items = await finalizeTidyItems(rawItems);
   return {
     folderPath,
     rulesVersion,
@@ -198,4 +71,128 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
     skippedTempCount,
     elapsedMs: Date.now() - started,
   };
+}
+
+type Draft = Pick<TidyPlanItem, "id" | "entry" | "ruleId" | "ruleName" | "steps" | "willTrash" | "tagColors" | "destPath" | "extractDestDir"> & {
+  base: string;
+  now: Date;
+  actions: TidyAction[];
+};
+
+/** Expand templates in order, including the actual keep-both name of earlier moves. */
+export function draftItem(
+  entry: FileEntry, base: string, actions: TidyAction[], ruleId: string, ruleName: string,
+  now = new Date(), copies = new Map<number, string>(),
+): Draft {
+  const steps: TidyStep[] = [];
+  const tagColors: TagColor[] = [];
+  let current = entry;
+  let willTrash = false;
+  let extractDestDir: string | undefined;
+  for (const [index, action] of actions.entries()) {
+    const from = current.path;
+    const parent = FileSystem.parentDir(from) ?? base;
+    let target: string | undefined;
+    if (action.kind === "move" || action.kind === "rename") {
+      target = action.kind === "move"
+        ? copies.get(index) ?? joinPath(resolveTidyDestDir(action.destTemplate, current, base, now), current.name)
+        : joinPath(parent, resolveTidyRenameTarget(action.nameTemplate, current, now));
+      if (normalizePathKey(from) === normalizePathKey(target)) continue;
+      current = { ...current, path: target, name: folderTitleFromPath(target) };
+    } else if (action.kind === "extract") {
+      if (!FileSystem.isSupportedArchive(from)) continue;
+      const template = action.destTemplate.trim() || archiveStemName(current.name);
+      target = extractDestDir = resolveTidyDestDir(template, current, parent, now);
+      willTrash = action.trashArchiveAfter;
+    } else if (action.kind === "tag") {
+      if (hasTag(entry.path, action.color) || tagColors.includes(action.color)) continue;
+      tagColors.push(action.color);
+    } else {
+      willTrash = true;
+    }
+    steps.push({ index, action, from, target });
+    if (willTrash) break;
+  }
+  return {
+    id: ruleId + "::" + normalizePathKey(entry.path), entry, ruleId, ruleName, base, now, actions, steps,
+    tagColors, willTrash, extractDestDir,
+    destPath: current.path !== entry.path ? current.path : extractDestDir,
+  };
+}
+
+/** Read destinations in batches. Only collisions and the paths derived from
+ * renamed copies need additional lookups. Never pick a new name during execution. */
+export async function finalizeTidyItems(drafts: Draft[]): Promise<TidyPlanItem[]> {
+  const key = normalizePathKey;
+  const disk = new Map<string, boolean>();
+  const occupied = new Set<string>();
+  const released = new Set<string>();
+  const cursors = new Map<string, number>();
+  async function inspect(paths: string[]) {
+    const missing = paths.filter((p) => !disk.has(key(p)));
+    if (!missing.length) return;
+    const found = await FileSystem.statEntries([...new Set(missing)]);
+    for (const path of missing) disk.set(key(path), false);
+    for (const entry of found) disk.set(key(entry.path), true);
+  }
+  const taken = (path: string) => occupied.has(key(path)) || (!released.has(key(path)) && disk.get(key(path)));
+  async function freeCopy(path: string) {
+    let n = cursors.get(key(path)) ?? 1;
+    for (;;) {
+      const candidates = Array.from({ length: 16 }, (_, i) => numberedCopyVariant(path, n + i));
+      await inspect(candidates);
+      for (const candidate of candidates) {
+        n++;
+        if (!taken(candidate)) {
+          cursors.set(key(path), n);
+          return candidate;
+        }
+      }
+    }
+  }
+
+  await inspect(drafts.flatMap((d) => d.steps.flatMap((s) => s.target ? [s.target] : [])));
+  const items: TidyPlanItem[] = [];
+  for (let draft of drafts) {
+    const copies = new Map<number, string>();
+    let conflict = false, willSkip = false;
+    for (let i = 0; i < draft.steps.length; i++) {
+      const { action, target, index } = draft.steps[i];
+      if (!target) continue;
+      if (!disk.has(key(target))) await inspect([target]);
+      if (!taken(target)) continue;
+      conflict = true;
+      if (action.kind !== "move" || action.conflictPolicy !== "keepBoth") {
+        willSkip = true;
+        break;
+      }
+      copies.set(index, await freeCopy(target));
+      draft = draftItem(draft.entry, draft.base, draft.actions, draft.ruleId, draft.ruleName, draft.now, copies);
+    }
+    const { base, now, actions: original, ...plan } = draft;
+    const actions = plan.steps.map((step) => step.action);
+    items.push({ ...plan, actions, action: actions[0], conflict, willSkip, stamp: "" });
+    if (!willSkip && plan.destPath && plan.destPath !== plan.extractDestDir) {
+      released.add(key(plan.entry.path));
+      occupied.add(key(plan.destPath));
+    }
+  }
+
+  // Reject every participant in a shared extraction target, including collisions
+  // with intermediate moves. This remains safe when the user deselects a row.
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    for (const { target } of item.steps) {
+      if (target) counts.set(key(target), (counts.get(key(target)) ?? 0) + 1);
+    }
+  }
+  const stamps = items.length ? await FileSystem.fileStamps(items.map((item) => item.entry.path)) : [];
+  items.forEach((item, i) => {
+    item.stamp = stamps[i];
+    if (item.steps.some(({ action, target }) =>
+      action.kind === "extract" && target && (counts.get(key(target)) ?? 0) > 1)) {
+      item.conflict = item.willSkip = true;
+    }
+  });
+  return items;
 }

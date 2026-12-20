@@ -1,5 +1,6 @@
 // Use a complete snapshot per watched root. A directory notification alone cannot
 // distinguish an existing file from a newly downloaded file.
+import { FileSystem } from "explorer-fs";
 import { folderTitleFromPath } from "../format";
 import { t } from "../i18n";
 import { logWarn } from "../logger";
@@ -19,6 +20,7 @@ import { tidyAutoWatchDebounceSec, tidyAutoWatchEnabled } from "./tidySettings";
 interface Watch {
   path: string;
   version: number;
+  rootId?: string;
   known?: Set<string>;
   recovering?: boolean;
   running?: Promise<void>;
@@ -52,8 +54,14 @@ async function scan(w: Watch) {
   if (!rules.length || !current(w)) return;
   const entries = await scanOrganizer(w.path, rules, true, () => current(w));
   if (!current(w)) return;
+  // A notification from the old handle may already be queued when a new
+  // directory appears at this path, before the native health check runs.
+  const rootId = await FileSystem.directoryIdentity(w.path);
+  if (!current(w)) return;
+  if (!rootId) throw new Error(t("tidyRules.watchIncomplete", { folder: folderTitleFromPath(w.path) }));
   const next = new Set(entries.map((e) => normalizePathKey(e.path)));
-  const previous = w.known;
+  const previous = w.rootId === rootId ? w.known : undefined;
+  w.rootId = rootId;
   if (w.recovering || !previous || ![...next].some((key) => !previous.has(key))) {
     w.recovering = false;
     w.known = next;
@@ -115,6 +123,19 @@ export function syncTidyAutoWatch() {
     const w: Watch = { path, version, retry: 0, dirty: false };
     watches.set(normalizePathKey(path), w);
     void run(w);
+  }
+}
+
+/** Invalidate in-flight work from the previous directory even if its path is unchanged. */
+export function resetTidyWatchBaselines(paths: string[]) {
+  for (const path of paths) {
+    const key = normalizePathKey(path);
+    const old = watches.get(key);
+    if (!old || !current(old)) continue;
+    if (old.timer !== undefined) clearTimeout(old.timer);
+    const next: Watch = { path: old.path, version: old.version, retry: 0, dirty: false };
+    watches.set(key, next);
+    void run(next);
   }
 }
 

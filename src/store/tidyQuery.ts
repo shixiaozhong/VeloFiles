@@ -10,7 +10,24 @@ import type { TidyRule } from "./tidyRules";
 
 type Match = FileEntry & { matchedRules?: number[] };
 
+/** An intentionally empty condition list is different from a disabled selection. */
+export function tidyConditionError(rule: Pick<TidyRule, "conditions" | "selectConditions">): string | null {
+  const active = activeSmartConditions(rule.conditions, rule.selectConditions);
+  if (rule.conditions.length && !active.length) return t("smartCollections.errors.noSelectedConditions");
+  for (const cond of active) {
+    if (cond.field === "extension" && !cond.value.trim()) return t("smartCollections.errors.extensionEmpty");
+    if (cond.field === "name" && cond.op === "regex" && !cond.value.trim()) {
+      return t("smartCollections.errors.regexEmpty");
+    }
+  }
+  return null;
+}
+
 export function organizerQuery(path: string, rules: TidyRule[], snapshot: boolean) {
+  for (const rule of rules) {
+    const error = tidyConditionError(rule);
+    if (error) throw new Error(error);
+  }
   const filters = rules.map((rule) => ({
     maxDepth: rule.recursive ? rule.maxDepth : 1,
     matchMode: rule.matchMode,

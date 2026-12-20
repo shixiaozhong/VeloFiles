@@ -128,9 +128,14 @@ export function childPath(parent: string, name: string) {
 
 // Mirrors ops::unique_destination, including extensionless names and dotfiles.
 export function copyVariant(path: string) {
+  return numberedCopyVariant(path, 1);
+}
+
+export function numberedCopyVariant(path: string, number: number) {
+  const suffix = number === 1 ? " - Copy" : " - Copy (" + number + ")";
   const dot = path.lastIndexOf(".");
   const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return dot > slash + 1 && dot < path.length - 1
-    ? path.slice(0, dot) + " - Copy" + path.slice(dot)
-    : path + " - Copy";
+    ? path.slice(0, dot) + suffix + path.slice(dot)
+    : path + suffix;
 }

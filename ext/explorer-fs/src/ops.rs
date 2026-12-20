@@ -676,6 +676,52 @@ pub(crate) fn move_exact_detailed(from: &str, to: &str) -> Result<Option<Transfe
     .map(|(cleanup, _)| cleanup)
 }
 
+/// Move a single regular file. Do not let a late destination collision turn
+/// into an overwrite between preview, checking the path and issuing the rename.
+pub(crate) fn move_tidy_file(from: &str, to: &str, expected: &str) -> Result<Option<String>, String> {
+    use crate::copy_snapshot::file_stamp;
+    let src = Path::new(from);
+    let dst = Path::new(to);
+    validate_entry_name(dst.file_name().and_then(|s| s.to_str()).unwrap_or_default())?;
+    if file_stamp(src).as_deref() != Some(expected) {
+        return Ok(None);
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::ERROR_NOT_SAME_DEVICE;
+        use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+        use windows::core::{HRESULT, HSTRING};
+        // No REPLACE_EXISTING and no COPY_ALLOWED. The latter would bypass
+        // verification of the copied data before removing the original.
+        match unsafe { MoveFileExW(&HSTRING::from(from), &HSTRING::from(to), MOVE_FILE_FLAGS(0)) } {
+            Ok(()) => return Ok(Some(expected.to_owned())),
+            Err(err) if err.code() == HRESULT::from_win32(ERROR_NOT_SAME_DEVICE.0) => {}
+            Err(err) => return Err(format!("Could not move “{from}” to “{to}”: {err}")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if entry_exists(dst)? {
+            return Err(format!("Destination “{to}” already exists."));
+        }
+        match fs::rename(src, dst) {
+            Ok(()) => return Ok(Some(expected.to_owned())),
+            Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {}
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    // A cross-volume copy creates a new identity. Keep both files on any
+    // uncertainty, and only store the identity verified before source cleanup.
+    let manifest = MoveManifest::new();
+    copy_file(src, dst, &CopyLog::Move(&manifest))?;
+    let stamp = file_stamp(dst).ok_or_else(|| format!("Could not verify “{to}”"))?;
+    if file_stamp(src).as_deref() != Some(expected) {
+        return Ok(None);
+    }
+    manifest.remove_sources(src, dst).map_err(|e| e.to_string())?;
+    Ok(Some(stamp))
+}
+
 pub(crate) enum Placement {
     Complete,
     CopiedAcrossVolumes(MoveManifest),
