@@ -13,9 +13,9 @@
     } catch {}
   </script>
   <title>VeloFiles — Fast, Native Windows File Explorer</title>
-  <meta name="description" content="A fast, lightweight native Windows file explorer built with Native Shell (NSH) and Rust. Dual pane, Git overlays, 3D Quick Look, DiskTree, and zero-UAC full-disk search.">
+  <meta name="description" content="A native Windows file manager with dual panes, Quick Look, DiskTree and optional plugins for Git, 3D models and batch operations.">
   <meta property="og:title" content="VeloFiles — Fast, Native Windows File Explorer">
-  <meta property="og:description" content="Tabbed workspace, Dual Pane, File Shelf, Git overlays, 3D/PDF Quick Look, DiskTree, and zero-UAC full-disk search — built with NSH & Rust.">
+  <meta property="og:description" content="A native Windows file manager with dual panes, Quick Look, DiskTree and optional plugins for Git, 3D models and batch operations.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://shixiaozhong.github.io/VeloFiles/">
   <link rel="icon" type="image/png" href="./assets/icon.png">
@@ -40,6 +40,7 @@
       <nav class="nav-links" aria-label="Section navigation">
         <a href="#showcase" data-i18n="nav.showcase">Preview</a>
         <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#plugins" data-i18n="nav.plugins">Plugins</a>
         <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
         <a href="#architecture" data-i18n="nav.architecture">Architecture</a>
       </nav>
@@ -92,12 +93,8 @@
       </div>
       <h1 class="hero-title">VeloFiles</h1>
       <div class="hero-text">
-        <p class="what" data-i18n="hero.what">
-          A fast, lightweight native Windows file explorer.
-        </p>
-        <p class="sub" data-i18n-html="hero.sub">
-          Built with <a href="https://nsh.dev" target="_blank" rel="noopener">Native Shell (NSH)</a> and <a href="https://www.rust-lang.org" target="_blank" rel="noopener">Rust</a> — dual pane, Git overlays, native wgpu 3D Quick Look, DiskTree, and zero-UAC full-disk search.
-        </p>
+        <p class="what" data-i18n="hero.what">A native file manager for Windows.</p>
+        <p class="sub" data-i18n-html="hero.sub">Organize files across two panes, preview with Space and search your drives. Add <a href="#plugins">plugins</a> for Git status, 3D models and batch tools.</p>
       </div>
 
       <div class="pane">
@@ -109,7 +106,7 @@
           </div>
 
           <div class="pane-actions">
-            <span class="version-tag" id="version-badge">v0.5.0</span>
+            <span class="version-tag" id="version-badge">GitHub</span>
             <button type="button" id="copy-cmd" class="icon-control copy-btn" aria-label="Copy command">
               <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="9" y="9" width="13" height="13" rx="2"/>
@@ -129,18 +126,16 @@
                 <div class="download-meta">
                   <div class="download-file">
                     <span class="prompt-sigil">&gt;</span>
-                    <span id="installer-filename">VeloFiles-v0.5.0-windows-x64-setup.exe</span>
+                    <span id="installer-filename">Windows x64 / ARM64 · .exe</span>
                   </div>
-                  <p class="download-hint" data-i18n="install.installerHint">
-                    Standard Windows 10 / 11 (x64 &amp; ARM64) setup with Start Menu shortcut &amp; clean uninstaller.
-                  </p>
+                  <p class="download-hint" data-i18n="install.installerHint">Includes a Start menu shortcut and an uninstaller. Choose x64 or ARM64 for your PC.</p>
                 </div>
                 <a class="pill primary-cta" id="installer-link" href="https://github.com/shixiaozhong/VeloFiles/releases/latest" target="_blank" rel="noopener" data-i18n="install.downloadExe">
                   Download Installer
                 </a>
               </div>
               <div class="pane-note">
-                <span data-i18n="install.verifyNote">Click copy to get the PowerShell SHA-256 checksum command.</span>
+                <span data-i18n="install.verifyNote">Copy the PowerShell command to check the SHA-256 hash.</span>
                 <a href="https://github.com/shixiaozhong/VeloFiles/releases/latest" target="_blank" rel="noopener" data-i18n="install.allAssets">All release assets &amp; SHA256SUMS</a>
               </div>
             </div>
@@ -152,18 +147,16 @@
                 <div class="download-meta">
                   <div class="download-file">
                     <span class="prompt-sigil">&gt;</span>
-                    <span id="portable-filename">VeloFiles-0.5.0-windows-x86_64.zip</span>
+                    <span id="portable-filename">Windows x64 / ARM64 · .zip</span>
                   </div>
-                  <p class="download-hint" data-i18n="install.portableHint">
-                    Unzip and run anywhere — also powers built-in signed auto-updates.
-                  </p>
+                  <p class="download-hint" data-i18n="install.portableHint">Portable Windows build for x64 or ARM64.</p>
                 </div>
                 <a class="pill primary-cta" id="portable-link" href="https://github.com/shixiaozhong/VeloFiles/releases/latest" target="_blank" rel="noopener" data-i18n="install.downloadZip">
                   Download ZIP
                 </a>
               </div>
               <div class="pane-note">
-                <span data-i18n="install.portableNote">Zero registry clutter. Optional index service is never installed automatically.</span>
+                <span data-i18n="install.portableNote">Launch VeloFiles.exe after extracting the entire ZIP. Indexing is optional.</span>
                 <a href="https://github.com/shixiaozhong/VeloFiles/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="install.changelog">Changelog</a>
               </div>
             </div>
@@ -171,10 +164,10 @@
 
           <div role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden="until-found">
             <div class="pane-inner">
-              <pre class="cmd-box"><code id="source-cmd"><span class="cmd-line">git clone https://github.com/shixiaozhong/VeloFiles.git &amp;&amp; cd VeloFiles</span><span class="cmd-line">nsh check &amp;&amp; nsh build &amp;&amp; nsh run</span></code></pre>
+              <pre class="cmd-box"><code id="source-cmd"><span class="cmd-line">git clone https://github.com/shixiaozhong/VeloFiles.git</span><span class="cmd-line">cd VeloFiles</span><span class="cmd-line">cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost</span><span class="cmd-line">nsh check</span><span class="cmd-line">nsh build</span><span class="cmd-line">nsh run</span></code></pre>
               <div class="pane-note">
-                <span data-i18n="install.sourceNote">Requires Windows 10/11 (x64 or ARM64), Rust MSVC toolchain, and NSH CLI 0.10.1+.</span>
-                <a href="https://github.com/shixiaozhong/VeloFiles#development" target="_blank" rel="noopener" data-i18n="install.devGuide">Build guide</a>
+                <span data-i18n="install.sourceNote">Windows 10/11 · Rust 1.100+ (MSVC) · NSH CLI 0.10.1+</span>
+                <a href="https://github.com/shixiaozhong/VeloFiles/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener" data-i18n="install.devGuide">Build guide</a>
               </div>
             </div>
           </div>
@@ -183,7 +176,7 @@
     </section>
 
     <!-- 3. Interactive Product Showcase inside Windows 11 Bloom Stage -->
-    <section class="shell shots" id="showcase" aria-label="Product showcase">
+    <section class="shell shots" id="showcase" aria-label="Product demos">
       <div class="segmented" id="shot-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Feature previews">
         <button type="button" role="tab" id="shot-tab-workspace" aria-selected="true" focusgroupstart data-i18n="shots.workspace">Workspace &amp; Dual Pane</button>
         <button type="button" role="tab" id="shot-tab-preview" aria-selected="false" data-i18n="shots.preview">Quick Look &amp; 3D</button>
@@ -255,10 +248,10 @@
                           <span>Git: clean + 2 modified</span>
                         </div>
                         <div class="vf-rows" id="mock-ws-rows">
-                          <button type="button" class="vf-row" data-ws-item="ext/ · 6 Rust crates">
+                          <button type="button" class="vf-row" data-ws-item="ext/ · 7 Rust crates">
                             <span class="vf-glyph folder">D<i class="vf-git-dot mod"></i></span>
                             <span class="vf-row-name">ext/</span>
-                            <span class="vf-row-meta">6 crates</span>
+                            <span class="vf-row-meta">7 crates</span>
                           </button>
                           <button type="button" class="vf-row selected" data-ws-item="src/ · 1.4 MB · Git modified">
                             <span class="vf-glyph folder">D<i class="vf-git-dot mod"></i></span>
@@ -354,7 +347,7 @@
           <!-- Shot 2: Interactive Quick Look & Native wgpu 3D Viewport -->
           <div role="tabpanel" id="shot-panel-preview" aria-labelledby="shot-tab-preview" hidden="until-found">
             <div class="shot-inner" data-shot-slot="preview">
-              <div class="vf-window" aria-label="VeloFiles native wgpu 3D Quick Look preview">
+              <div class="vf-window" aria-label="3D preview with File Preview Extensions">
                 <div class="vf-titlebar">
                   <div class="vf-tabs">
                     <div class="vf-tab active"><span class="vf-tab-dot"></span>Quick Look — voron-extruder.stl</div>
@@ -407,15 +400,15 @@
                   </div>
                   <aside class="vf-ql-meta">
                     <div class="vf-meta-block">
-                      <div class="vf-meta-title" data-i18n="mock.inspectorTitle">Native GPU 3D Viewport</div>
-                      <div class="vf-kv"><span>Renderer</span><span>nsh-gpu (wgpu 30)</span></div>
+                      <div class="vf-meta-title" data-i18n="mock.inspectorTitle">File Preview Extensions · 3D</div>
+                      <div class="vf-kv"><span>Renderer</span><span>nsh-gpu</span></div>
                       <div class="vf-kv"><span>Anti-Aliasing</span><span>4x MSAA + Depth</span></div>
                       <div class="vf-kv"><span>Dimensions</span><span>64.2 &times; 58.0 &times; 41.5 mm</span></div>
-                      <div class="vf-kv"><span>Full-Res Limit</span><span>&le; 400K tris (auto-decimate)</span></div>
+                      <div class="vf-kv"><span>Plugin</span><span>File Preview Extensions</span></div>
                     </div>
                     <div class="vf-meta-block">
                       <div class="vf-meta-title" data-i18n="mock.formatsTitle">Also Instant via Spacebar</div>
-                      <div class="vf-kv"><span>3D Models</span><span>.stl .obj .glb .gltf</span></div>
+                      <div class="vf-kv"><span>3D Models</span><span>.stl .obj .glb .gltf .3mf</span></div>
                       <div class="vf-kv"><span>Docs &amp; Vector</span><span>WinRT PDF · SVG · MD</span></div>
                       <div class="vf-kv"><span>Code &amp; Data</span><span>Syntax · CSV/TSV · Hex</span></div>
                       <div class="vf-kv"><span>Media</span><span>Images · Audio · Video</span></div>
@@ -513,7 +506,7 @@
             </div>
           </div>
 
-          <!-- Shot 4: Interactive Quick Launcher & Zero-UAC Search -->
+          <!-- Shot 4: Interactive Quick Launcher & Search -->
           <div role="tabpanel" id="shot-panel-launcher" aria-labelledby="shot-tab-launcher" hidden="until-found">
             <div class="shot-inner" data-shot-slot="launcher">
               <div class="vf-window" aria-label="VeloFiles Quick Launcher full-disk search preview">
@@ -538,7 +531,7 @@
                     <div class="vf-launcher-input">
                       <span class="vf-launcher-prefix" id="lq-prefix">ext:stl</span>
                       <span id="lq-query">bracket</span>
-                      <span class="vf-launcher-metric" id="lq-metric">2.84M indexed · 1.8 ms</span>
+                      <span class="vf-launcher-metric" id="lq-metric">ext:stl</span>
                     </div>
                     <div class="vf-launcher-results" id="lq-results">
                       <div class="vf-l-row active">
@@ -581,8 +574,8 @@
                   </div>
                 </div>
                 <div class="vf-statusbar">
-                  <div class="vf-status-group"><span>VeloFilesIndexService.exe · 0% idle CPU · ~8 MB sleep RAM</span></div>
-                  <div class="vf-status-group"><span>Zero UAC per launch</span></div>
+                  <div class="vf-status-group"><span>VeloFilesIndexService.exe · NTFS / USN</span></div>
+                  <div class="vf-status-group"><span>Ctrl+K</span></div>
                 </div>
               </div>
             </div>
@@ -590,23 +583,23 @@
         </div>
       </div>
 
-      <!-- 3.5 Performance Metrics Glass Ribbon -->
-      <div class="metrics-ribbon" aria-label="Key performance metrics">
+      <!-- Keyboard highlights -->
+      <div class="metrics-ribbon">
         <div class="metric-card">
-          <span class="metric-num">Zero <em>UAC</em></span>
-          <span class="metric-label" data-i18n="metrics.m1">Full-disk NTFS MFT + USN instant search</span>
+          <span class="metric-num">Alt+Space</span>
+          <span class="metric-label" data-i18n="metrics.m1">Open the Quick Launcher</span>
         </div>
         <div class="metric-card">
-          <span class="metric-num">0<em>%</em></span>
-          <span class="metric-label" data-i18n="metrics.m2">Idle CPU usage in background service</span>
+          <span class="metric-num">Space</span>
+          <span class="metric-label" data-i18n="metrics.m2">Preview the selected file</span>
         </div>
         <div class="metric-card">
-          <span class="metric-num">5–15 <em>MB</em></span>
-          <span class="metric-label" data-i18n="metrics.m3">Light-sleep RAM footprint</span>
+          <span class="metric-num">Alt+Shift+P</span>
+          <span class="metric-label" data-i18n="metrics.m3">Toggle Dual Pane</span>
         </div>
         <div class="metric-card">
-          <span class="metric-num">6 <em>Crates</em></span>
-          <span class="metric-label" data-i18n="metrics.m4">Native Rust subsystems, zero Electron</span>
+          <span class="metric-num">Alt+Shift+S</span>
+          <span class="metric-label" data-i18n="metrics.m4">Open the File Shelf</span>
         </div>
       </div>
     </section>
@@ -616,19 +609,19 @@
       <div class="section-head">
         <div>
           <span class="section-kicker" data-i18n="features.kicker">Capabilities</span>
-          <h2 data-i18n="features.heading">Everything a power explorer should have</h2>
-          <p class="section-sub" data-i18n="features.sub">Engineered for daily Windows workflows — from rapid multi-folder staging and Git repos to 3D models and disk hygiene.</p>
+          <h2 data-i18n="features.heading">Find, preview and organize files</h2>
+          <p class="section-sub" data-i18n="features.sub">Switch between folders, inspect archives and manage transfers from one workspace.</p>
         </div>
       </div>
 
       <div class="bento-grid">
-        <!-- Wide Card 1: Zero-UAC Full-Disk Search -->
+        <!-- Wide Card 1: Full-Disk Search -->
         <article class="bento-card span-3">
           <div class="bento-icon tone-blue" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>
           </div>
-          <h3 data-i18n="features.f2t">Zero-UAC Full-Disk Search &amp; Quick Launcher</h3>
-          <p data-i18n="features.f2d">Optional LocalSystem NTFS MFT + USN Journal service scales effortlessly to millions of files with 0% idle CPU and ~5–15 MB sleep RAM. Search apps, files, pinyin, acronyms, tags, or inline math from Alt+Space or Ctrl+K.</p>
+          <h3 data-i18n="features.f2t">Quick Launcher and full-disk search</h3>
+          <p data-i18n="features.f2d">Press Alt+Space for apps and calculations, or Ctrl+K to search your drives. Narrow results with pinyin initials, extensions or tags. Enable the optional index service under Settings → Search &amp; Launcher.</p>
           <div class="bento-visual" aria-hidden="true">
             <span class="micro-pill">NTFS MFT</span>
             <span class="micro-arrow">&rarr;</span>
@@ -636,7 +629,7 @@
             <span class="micro-arrow">&rarr;</span>
             <span class="micro-pill">Named Pipe</span>
             <span class="micro-arrow">&rarr;</span>
-            <span class="micro-pill accent">1.8 ms</span>
+            <span class="micro-pill accent">Ctrl+K</span>
           </div>
         </article>
 
@@ -645,10 +638,10 @@
           <div class="bento-icon tone-violet" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
           </div>
-          <h3 data-i18n="features.f3t">Spacebar Quick Look &amp; Native GPU 3D</h3>
-          <p data-i18n="features.f3d">Press Space to preview syntax-highlighted code, Markdown, CSV, SVG (resvg), WinRT PDFs, media, and interactive 3D models rendered directly via native wgpu (nsh-gpu) with 4x MSAA, zero-copy 12B quantized buffers, 3-point studio lighting, and watertight simplification above 400K tris.</p>
+          <h3 data-i18n="features.f3t">Quick Look and 3D previews</h3>
+          <p data-i18n="features.f3d">Preview code, Markdown, images, media and PDFs with Space. Add File Preview Extensions for 3D models, spreadsheets and Word documents. Use the arrow keys to move between files.</p>
           <div class="bento-visual" aria-hidden="true">
-            <span class="micro-pill accent">wgpu 4x MSAA</span>
+            <span class="micro-pill accent">.3mf</span>
             <span class="micro-pill accent">.stl / .obj</span>
             <span class="micro-pill accent">.glb / .gltf</span>
             <span class="micro-pill">WinRT PDF</span>
@@ -662,7 +655,7 @@
           <div class="bento-icon tone-indigo" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/><path d="M3 9h18"/></svg>
           </div>
-          <h3 data-i18n="features.f1t">Tabs, Dual Pane &amp; File Shelf</h3>
+          <h3 data-i18n="features.f1t">Tabs, Dual Pane and File Shelf</h3>
           <p data-i18n="features.f1d">Titlebar tabs with drag-to-detach windows, side-by-side Dual Pane, Miller Columns, per-folder view memory, and a cross-folder File Shelf staging dock.</p>
           <div class="bento-visual" aria-hidden="true">
             <span class="micro-pill">Alt+Shift+P</span>
@@ -675,7 +668,7 @@
           <div class="bento-icon tone-orange" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
           </div>
-          <h3 data-i18n="features.f4t">Virtual Archives &amp; .3mf Inspector</h3>
+          <h3 data-i18n="features.f4t">Virtual archives and .3mf inspector</h3>
           <p data-i18n="features.f4d">Browse .zip, .7z, .rar, .3mf, and .tar.* like folders with Spacebar preview and drag-out extraction, plus embedded slicer metadata for .3mf files.</p>
           <div class="bento-visual" aria-hidden="true">
             <span class="micro-pill">archive://</span>
@@ -690,7 +683,7 @@
           <div class="bento-icon tone-teal" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="10" rx="1.5"/><rect x="13" y="3" width="8" height="6" rx="1.5"/><rect x="13" y="11" width="8" height="10" rx="1.5"/><rect x="3" y="15" width="8" height="6" rx="1.5"/></svg>
           </div>
-          <h3 data-i18n="features.f5t">Built-In DiskTree &amp; Dedupe</h3>
+          <h3 data-i18n="features.f5t">Built-in DiskTree and dedupe</h3>
           <p data-i18n="features.f5d">Multi-threaded Rust CSR Arena scanner with interactive Squarified Treemap, duplicate finder, NTFS hardlink merge, and instant RAM release on tab close.</p>
           <div class="bento-visual" aria-hidden="true">
             <div class="micro-bar">
@@ -707,8 +700,8 @@
           <div class="bento-icon tone-green" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 9v6"/></svg>
           </div>
-          <h3 data-i18n="features.f6t">TortoiseGit-Style Git Overlays</h3>
-          <p data-i18n="features.f6d">Fluent status badges on files and ancestor folders, multi-repo parent scanning, .gitignore-aware watching, and Status Bar branch ahead/behind pill.</p>
+          <h3 data-i18n="features.f6t">Git Integration plugin</h3>
+          <p data-i18n="features.f6d">Install Git Integration to see changes on files and parent folders. Check the current branch and how far it is ahead or behind from the status bar.</p>
           <div class="bento-visual" aria-hidden="true">
             <span class="micro-pill"><i class="micro-dot" style="background:var(--git-clean)"></i>Clean</span>
             <span class="micro-pill"><i class="micro-dot" style="background:var(--git-mod)"></i>Modified</span>
@@ -721,7 +714,7 @@
           <div class="bento-icon tone-blue" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
           </div>
-          <h3 data-i18n="features.f7t">Cloud Drives &amp; Zero-Boot WSL</h3>
+          <h3 data-i18n="features.f7t">Cloud drives and zero-boot WSL</h3>
           <p data-i18n="features.f7d">Detects OneDrive, iCloud, Dropbox, Google Drive, Nutstore, Nextcloud, and CfApi sync roots alongside registry-discovered WSL distros without waking VMs.</p>
           <div class="bento-visual" aria-hidden="true">
             <span class="micro-pill">OneDrive</span>
@@ -730,18 +723,76 @@
           </div>
         </article>
 
-        <!-- Card 8: Resilient Transfers, Batch Rename & Mica -->
+        <!-- Card 8: Transfer queue and batch rename -->
         <article class="bento-card">
           <div class="bento-icon tone-amber" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
           </div>
-          <h3 data-i18n="features.f8t">Resilient Ops &amp; Native Mica Polish</h3>
-          <p data-i18n="features.f8d">Concurrent Pause/Resume transfers, Ctrl+Z undo stack, F2 Batch Rename with collision preview, colored file tags, Mica backdrop, and signed auto-updates.</p>
+          <h3 data-i18n="features.f8t">Transfer queue and batch rename</h3>
+          <p data-i18n="features.f8d">Pause or resume transfers from the bottom bar. Preview name conflicts with F2, identify deleted files by icon and restore them in the Recycle Bin.</p>
           <div class="bento-visual" aria-hidden="true">
             <span class="micro-pill">Pause/Resume</span>
             <span class="micro-pill">F2 Batch</span>
-            <span class="micro-pill">Mica</span>
+            <span class="micro-pill">Ctrl+Z</span>
           </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="shell plugins" id="plugins">
+      <div class="section-head">
+        <div>
+          <span class="section-kicker" data-i18n="plugins.kicker">Plugin Marketplace</span>
+          <h2 data-i18n="plugins.title">Nine official plugins</h2>
+          <p class="section-sub" data-i18n="plugins.intro">The Plugin Marketplace is still in development. Here’s a preview of the official plugins.</p>
+        </div>
+        <a class="pill" href="https://github.com/shixiaozhong/VeloFiles/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener" data-i18n="plugins.guide">Plugin guide (中文) ↗</a>
+      </div>
+      <div class="plugin-grid">
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7L12 2Zm0 10L3 7m9 5 9-5m-9 5v10"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/file-preview-pack" target="_blank" rel="noopener" data-i18n="plugins.file-preview-pack">File Preview Extensions</a></h3>
+          <p data-i18n="plugins.file-preview-pack.desc">Inspect STL, OBJ, GLB, glTF and 3MF models. Preview XLSX, DOCX and JSONL with Space.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 6-6 8-9 8"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/git-integration" target="_blank" rel="noopener" data-i18n="plugins.git-integration">Git Integration</a></h3>
+          <p data-i18n="plugins.git-integration.desc">See file and folder status, the current branch and commits ahead or behind.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6L12 2ZM8 12l3 3 5-6"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/file-hasher" target="_blank" rel="noopener" data-i18n="plugins.file-hasher">File Hasher &amp; Verifier</a></h3>
+          <p data-i18n="plugins.file-hasher.desc">Calculate MD5, SHA-1, SHA-256 or SHA-512 and compare with a copied checksum.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-6 5 7M9 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/image-tools" target="_blank" rel="noopener" data-i18n="plugins.image-tools">Batch Image Converter &amp; Optimizer</a></h3>
+          <p data-i18n="plugins.image-tools.desc">Convert or resize images in batches, adjust JPEG quality and strip EXIF metadata.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/ambient-wallpaper" target="_blank" rel="noopener" data-i18n="plugins.ambient-wallpaper">Ambient Wallpaper &amp; Opacity</a></h3>
+          <p data-i18n="plugins.ambient-wallpaper.desc">Pick a local image or rotate a folder of wallpapers. Adjust blur and panel opacity.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3v16h7M4 9h7M11 6h9v6h-9zM11 16h9v6h-9z"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/export-tree" target="_blank" rel="noopener" data-i18n="plugins.export-tree">Directory Tree Exporter</a></h3>
+          <p data-i18n="plugins.export-tree.desc">Copy a folder tree as Markdown or ASCII with a depth limit and ignore rules.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M3 9h18M2 15h18"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/batch-number" target="_blank" rel="noopener" data-i18n="plugins.batch-number">Batch Number Files</a></h3>
+          <p data-i18n="plugins.batch-number.desc">Prefix files or folders with sequential numbers, starting at a number you choose.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6ZM8 13h8m-3-3 3 3-3 3"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/smart-organize" target="_blank" rel="noopener" data-i18n="plugins.smart-organize">Smart Folder Organizer</a></h3>
+          <p data-i18n="plugins.smart-organize.desc">Move selected files into subfolders by category or extension.</p>
+        </article>
+        <article class="plugin">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
+          <h3><a href="https://github.com/shixiaozhong/VeloFiles/tree/main/plugins/dev-snippets" target="_blank" rel="noopener" data-i18n="plugins.dev-snippets">Developer Path Snippets</a></h3>
+          <p data-i18n="plugins.dev-snippets.desc">Copy selection paths as POSIX paths, a JSON array or Markdown links.</p>
         </article>
       </div>
     </section>
@@ -806,7 +857,7 @@
               </tr>
               <tr data-km-cat="nav">
                 <th scope="row" data-i18n="keymaps.r8a">New / Close / Reopen tab</th>
-                <td><kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>T</kbd> <span class="kbd-sep">/</span> <kbd>W</kbd> <span class="kbd-sep">/</span> <kbd>Shift</kbd><span class="kbd-sep">+</span><kbd>T</kbd></td>
+                <td><kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>T</kbd> <span class="kbd-sep">/</span> <kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>W</kbd> <span class="kbd-sep">/</span> <kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>Shift</kbd><span class="kbd-sep">+</span><kbd>T</kbd></td>
                 <td data-i18n="keymaps.r8s">Workspace</td>
               </tr>
               <tr data-km-cat="ops">
@@ -815,7 +866,7 @@
                 <td data-i18n="keymaps.r7s">1 item / 2+ items</td>
               </tr>
               <tr data-km-cat="ops">
-                <th scope="row" data-i18n="keymaps.r9a">Open in Windows Terminal</th>
+                <th scope="row" data-i18n="keymaps.r9a">Open the configured terminal</th>
                 <td><kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>`</kbd></td>
                 <td data-i18n="keymaps.r9s">Current folder</td>
               </tr>
@@ -830,13 +881,13 @@
       </div>
     </section>
 
-    <!-- 6. Native Rust Architecture (6 Crates Grid) -->
+    <!-- 6. Native Rust modules -->
     <section class="shell architecture" id="architecture">
       <div class="section-head">
         <div>
           <span class="section-kicker" data-i18n="arch.kicker">Architecture</span>
-          <h2 data-i18n="arch.heading">Six native Rust crates under the hood</h2>
-          <p class="section-sub" data-i18n="arch.sub">Performance-critical filesystem, indexing, 3D parsing, and Win32 shell operations run directly in compiled Rust — paired with Native Shell's lightweight desktop UI.</p>
+          <h2 data-i18n="arch.heading">Inside VeloFiles</h2>
+          <p class="section-sub" data-i18n="arch.sub">Native Shell powers the desktop interface. Rust modules handle file operations, search and previews. Plugins run in separate processes.</p>
         </div>
       </div>
 
@@ -853,14 +904,14 @@
             <span class="crate-name">ext/quick-search</span>
             <span class="crate-tag">NTFS MFT</span>
           </div>
-          <p class="crate-desc" data-i18n="arch.c2">Zero-UAC LocalSystem index service using FSCTL_ENUM_USN_DATA + USN Journal over a local-only Named Pipe with pinyin and acronym ranking.</p>
+          <p class="crate-desc" data-i18n="arch.c2">An optional local service tracks NTFS changes through the USN Journal. Installation needs administrator approval. Everyday searches run as a regular user.</p>
         </li>
         <li class="crate-card">
           <div class="crate-head">
             <span class="crate-name">ext/file-preview</span>
-            <span class="crate-tag">wgpu &amp; PDF</span>
+            <span class="crate-tag">PDF &amp; SVG</span>
           </div>
-          <p class="crate-desc" data-i18n="arch.c3">Native wgpu (nsh-gpu) 4x MSAA 3D renderer for .stl/.obj/.glb/.gltf with 12B quantized zero-copy mesh cache and >400K watertight simplification, resvg SVG, and WinRT PDF rendering.</p>
+          <p class="crate-desc" data-i18n="arch.c3">Renders PDF pages and SVG images. File Preview Extensions supplies 3D geometry for the native GPU viewer.</p>
         </li>
         <li class="crate-card">
           <div class="crate-head">
@@ -871,10 +922,10 @@
         </li>
         <li class="crate-card">
           <div class="crate-head">
-            <span class="crate-name">ext/git</span>
-            <span class="crate-tag">Overlays</span>
+            <span class="crate-name">ext/plugin-host</span>
+            <span class="crate-tag">Plugins</span>
           </div>
-          <p class="crate-desc" data-i18n="arch.c5">Concurrent multi-repo status scanner with ancestor directory bubbling, .gitignore-aware debounced watching, and branch ahead/behind inspection.</p>
+          <p class="crate-desc" data-i18n="arch.c5">Verifies plugin signatures and runs scripts in VeloFilesPluginHost.exe. The plugin-process module reuses workers and stops unresponsive processes.</p>
         </li>
         <li class="crate-card">
           <div class="crate-head">
@@ -884,6 +935,31 @@
           <p class="crate-desc" data-i18n="arch.c6">Native STA COM shell icons, Open with… dialogs, CfApi cloud sync roots, HKCU zero-boot WSL discovery, and Windows Recycle Bin integration.</p>
         </li>
       </ul>
+    </section>
+
+    <section class="shell help" id="help">
+      <h2 data-i18n="help.heading">Installation and troubleshooting</h2>
+      <details id="help-install">
+        <summary data-i18n="help.install">Why can’t I find the Plugin Marketplace in Settings?</summary>
+        <p data-i18n="help.installText">The Plugin Marketplace isn’t available in the public release yet. The plugin descriptions on this page refer to the development build.</p>
+      </details>
+      <details id="help-trust">
+        <summary data-i18n="help.trust">What does a verified signature mean?</summary>
+        <p data-i18n="help.trustText">It verifies who signed the plugin and that its contents are unchanged. Online installs require a trusted signature. Local imports accept .vfplugin, ZIP and plugin folders. Native plugins may have your account’s permissions, so check the source before importing.</p>
+      </details>
+      <details id="help-monitor">
+        <summary data-i18n="help.monitor">Where can I check plugin activity?</summary>
+        <p data-i18n="help.monitorText">Open Settings → Plugin Marketplace → Activity to check response times, timeouts, CPU and memory. Stop idle processes here or disable a plugin under Installed.</p>
+      </details>
+      <details id="help-appearance">
+        <summary data-i18n="help.appearance">How do I change the window background?</summary>
+        <p data-i18n="help.appearanceText">In Settings → Appearance, choose an accent color and a window material such as Mica or Acrylic on supported systems. Install Ambient Wallpaper &amp; Opacity to use local photos or adjust panel transparency.</p>
+      </details>
+      <details id="help-explorer">
+        <summary data-i18n="help.explorer">Folders or Win+E stopped working after uninstall. What can I do?</summary>
+        <p data-i18n="help.explorerText">Sign in to the affected Windows account. Install the updated version with the setup.exe installer in the original folder, then uninstall it from Windows Settings → Apps. You can skip launching VeloFiles. The portable ZIP has no uninstaller.</p>
+        <p><a href="#download" data-i18n="help.download">Get the installer</a> · <a href="https://github.com/shixiaozhong/VeloFiles/issues/23" target="_blank" rel="noopener">GitHub #23</a></p>
+      </details>
     </section>
 
     <!-- 7. Open-Source & Local-First Privacy Callout Banner -->
@@ -905,6 +981,7 @@
     <span class="footer-links">
       <a href="https://github.com/shixiaozhong/VeloFiles/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="footer.changelog">Changelog</a>
       <a href="https://github.com/shixiaozhong/VeloFiles/blob/main/DESIGN.md" target="_blank" rel="noopener" data-i18n="footer.design">Design Notes</a>
+      <a href="#help" data-i18n="help.heading">Installation and troubleshooting</a>
       <a href="https://github.com/shixiaozhong/VeloFiles/issues" target="_blank" rel="noopener">Issues</a>
       <a href="https://github.com/shixiaozhong/VeloFiles" target="_blank" rel="noopener">GitHub</a>
     </span>

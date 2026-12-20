@@ -265,7 +265,8 @@ kbd {
   margin-inline: auto;
 }
 
-section[id] {
+section[id],
+details[id] {
   scroll-margin-top: 76px;
 }
 
@@ -529,6 +530,7 @@ section[id] {
 }
 
 .hero-badge-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -615,6 +617,7 @@ section[id] {
 
 .pane-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -650,6 +653,7 @@ section[id] {
 .pane-panels > [role="tabpanel"],
 .shot-stage > [role="tabpanel"] {
   grid-area: 1 / 1;
+  min-inline-size: 0;
 }
 
 .pane-panels > [role="tabpanel"]:not([hidden]),
@@ -689,7 +693,7 @@ section[id] {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .download-file .prompt-sigil {
@@ -715,7 +719,8 @@ section[id] {
 
 .cmd-line {
   display: block;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .cmd-line::before {
@@ -740,6 +745,7 @@ section[id] {
 /* 3. Showcase Section with Windows 11 Bloom Desktop Stage */
 .shots {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 18px;
 }
@@ -1530,11 +1536,6 @@ button.vf-tm-cell.active {
   font-variant-numeric: tabular-nums;
 }
 
-.metric-num em {
-  font-style: normal;
-  color: var(--accent);
-}
-
 .metric-label {
   font-size: 13px;
   color: var(--ink-soft);
@@ -1981,6 +1982,85 @@ h2 {
   flex-wrap: wrap;
 }
 
+/* Plugin directory */
+.plugins, .help {
+  padding-block-end: 76px;
+}
+
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--seam);
+  border-radius: 18px;
+  background: var(--seam);
+  box-shadow: var(--card-shadow);
+  overflow: clip;
+}
+
+.plugin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 6px 14px;
+  padding: 22px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.plugin svg {
+  grid-row: span 2;
+  inline-size: 40px;
+  block-size: 40px;
+  padding: 9px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.plugin:nth-child(3n + 2) svg { color: var(--media); }
+.plugin:nth-child(3n) svg { color: var(--accent-2); }
+
+.plugin h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.plugin a { text-decoration: none; }
+.plugin a:is(:hover, :focus-visible), .help a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.plugin p, .help p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.help h2 { margin-block-end: 20px; }
+.help details { border-block-start: 1px solid var(--seam-strong); }
+.help details:last-child { border-block-end: 1px solid var(--seam-strong); }
+.help summary {
+  padding-block: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.help summary::marker { color: var(--accent); }
+.help p {
+  max-inline-size: 82ch;
+  margin-block-end: 16px;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 960px) {
   .bento-card,
@@ -1990,6 +2070,14 @@ h2 {
 
   .crate-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .plugin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .plugin:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 
   .metrics-ribbon {
@@ -2016,7 +2104,7 @@ h2 {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   .nav-links {
     display: none;
   }
@@ -2026,6 +2114,19 @@ h2 {
   .shell {
     width: calc(100% - 32px);
   }
+
+  .pane-bar .segmented {
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 16px;
+  }
+
+  .pane-bar .segmented > button {
+    padding-inline: 9px;
+  }
+
+  .pane-actions { margin-inline-start: auto; }
+  .download-file { font-size: 13px; }
 
   .nav-hide-sm {
     display: none;
@@ -2052,8 +2153,13 @@ h2 {
   }
 
   .crate-grid,
-  .metrics-ribbon {
+  .metrics-ribbon,
+  .plugin-grid {
     grid-template-columns: 1fr;
+  }
+
+  .plugin:last-child:nth-child(odd) {
+    grid-column: auto;
   }
 
   .vf-split {
@@ -2072,6 +2178,12 @@ h2 {
   .features {
     padding-block: 56px 52px;
   }
+}
+
+@media (max-width: 360px) {
+  .bar { gap: 6px; }
+  .brand, .nav-controls { gap: 4px; }
+  .nav-controls .segmented > button { padding-inline: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

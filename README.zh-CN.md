@@ -6,7 +6,8 @@
 
 **基于 Native Shell (NSH) 与 Rust 构建的轻量级原生 Windows 文件管理器。**
 
-标签页工作区 · 双栏与文件暂存架 · Git 状态角标 · 云盘与 WSL · 3D/PDF 快速预览 · 压缩包虚拟浏览 · DiskTree · 零 UAC 全盘秒搜
+多标签与双栏 · 文件暂存架 · 空格预览 · 拼音搜索 · 批量重命名 · 压缩包浏览 · 云盘与 WSL · 磁盘空间分析<br>
+**插件市场（开发版预览）**　按需安装插件，预览 3D 模型、批量转换图片或显示 Git 状态角标。
 
 [English](README.md) · 简体中文
 
@@ -14,195 +15,134 @@
 [![Release](https://img.shields.io/github/v/release/shixiaozhong/VeloFiles?display_name=tag)](https://github.com/shixiaozhong/VeloFiles/releases)
 [![Downloads](https://img.shields.io/github/downloads/shixiaozhong/VeloFiles/total?color=8B5CF6)](https://github.com/shixiaozhong/VeloFiles/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64%20%26%20ARM64)-0078D6)](#下载与安装)
-[![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](#开发与构建)
+[![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](docs/DEVELOPMENT.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-[下载与安装](#下载与安装) · [核心特性](#核心特性) · [快捷键](#快捷键速查) · [开发与构建](#开发与构建) · [更新日志](CHANGELOG.zh-CN.md)
+[下载 Windows 版](https://github.com/shixiaozhong/VeloFiles/releases/latest) · [官网](https://shixiaozhong.github.io/VeloFiles/) · [主要功能](#主要功能) · [界面截图](#界面截图) · [插件市场（预览）](#插件市场) · [开发指南](docs/DEVELOPMENT.zh-CN.md) · [更新日志](CHANGELOG.zh-CN.md)
 
 </div>
 
 ---
 
-## 核心特性
+## 主要功能
 
-### 🗂️ 标签页工作区、双栏分屏与文件暂存架
-- **自定义标题栏标签页与多窗口**：支持固定/复制标签页、将标签页拖出窗口独立成新窗口、启动会话恢复、`Ctrl+Shift+T` 恢复已关闭标签页、主页总览以及相互隔离的多窗口实例（`Ctrl+N`）。
-- **多视图与按目录记忆**：支持详细信息、网格（**超大 / 大 / 中 / 小图标**）、分栏（Miller Columns）、紧凑视图以及按名称 / 修改日期 / 类型 / 大小分组，并自动按目录记忆布局、图标大小、排序与分组方式。
-- **左右双栏分屏（`Alt+Shift+P`）与文件暂存架（`Alt+Shift+S`）**：支持直接将顶部标签页拖拽到另一标签页或工作区左/右半区完成分屏，一键拆回独立标签页，支持互换/同步路径、`Tab` 切换活动面板；底部可折叠**文件暂存架**支持跨目录暂存文件并一键批量复制/移动/压缩。
-- **智能地址栏与实时刷新**：`Ctrl+L` 编辑路径时提供实时路径自动补全与 `Tab` 最长公共前缀补全；基于 `ReadDirectoryChangesW` 实时监听目录变更；详细信息视图支持按需或自动计算文件夹大小（带 LRU 缓存）。
+- **多标签与双栏**　在标签页之间切换文件夹，或把两个文件夹并排打开，直接在左右两栏之间拖放文件。
+- **文件暂存架**　从不同文件夹挑选文件，收集到暂存架后，一次复制、移动或打包。
+- **文件搜索**　输入拼音首字母查找文件，按扩展名或标签筛选结果。启用索引服务后，还能搜索整个磁盘。
+- **空格预览**　选中文件按空格，直接查看图片、视频、PDF 或代码，用方向键切换到下一个文件。
+- **批量重命名**　一次替换多个文件名中的文字，或给整组照片连续编号。应用前可预览新名称，检查是否重名。
+- **压缩包浏览**　像打开文件夹一样浏览 ZIP、7z 和 RAR，拖出需要的文件即可解压。
+- **磁盘空间分析**　通过色块大小看出哪些文件夹最占空间，逐层查找大文件，或扫描重复文件。
+- **[插件市场](#插件市场)（开发版预览）**　通过插件预览 3D 模型、批量转换图片或查看 Git 文件状态。
 
-### 🔀 Git 状态角标、云盘与 WSL 发现
-- **TortoiseGit 风格 Git 状态叠加（`plugins/git-integration`）**：文件与文件夹左下角展示 Fluent 状态角标，支持祖先目录状态向上冒泡、父目录多仓库并发扫描、状态栏分支与领先/落后状态胶囊、带 `.gitignore` 过滤的防抖实时仓库监听，以及独立 Git 设置页。
-- **云盘与零唤醒 WSL 探测**：侧边栏自动识别 OneDrive、iCloud、Dropbox、Google Drive、Proton、MEGA、坚果云、Nextcloud、Synology 及 Windows CfApi 同步根目录，并直接从 HKCU 注册表发现已安装的 WSL 发行版（`\\wsl.localhost\...`），不唤醒已休眠的虚拟机。
+## 界面截图
 
-### 👁️ 空格键 Quick Look 与交互式 3D 预览
-- **极速空格预览（`Space`）**：预览时可用 `←` / `→` 快速切换文件，支持代码/文本语法高亮（含行号与折叠）、Markdown（自动解析本地相对图片）、CSV/TSV 表格、图片、原生音视频内联播放，以及基于 Windows WinRT 的原生 PDF 多页预览。
-- **交互式 3D 模型（`.stl`、`.obj`、`.glb`、`.gltf`）**：纯 Rust 解析器配合水密 O(N) 顶点聚类简化算法，在 Quick Look 与右侧详细信息面板中均提供离线 WebGL2 3D 视口（旋转/平移/缩放、线框模式、打印平台网格）。
-- **文件属性（`Alt+Enter`）**：支持查看详细属性并按需计算 SHA-256 校验和。
+<p align="center">
+  <a href="docs/shots/readme/workspace-zh-CN.png"><img src="docs/shots/readme/workspace-zh-CN.png" alt="双栏文件管理界面，底部暂存架中有三幅插画" width="560"></a>
+</p>
 
-### 📦 压缩包虚拟目录与 `.3mf` 检视器
-- **像普通文件夹一样浏览压缩包（`archive://`）**：原生只读浏览 `.zip`、`.7z`、`.3mf`、`.tar`、`.tar.gz`/`.tgz`、`.tar.bz2`/`.tbz2`、`.tar.xz`/`.txz`、`.tar.zst`/`.tzst` 与 `.rar`，支持面包屑导航、空格键直接预览内部文件、外部程序打开临时文件、按选区解压以及拖出即解压。
-- **专属 `.3mf` 3D 打印包检视器**：顶部横幅展示内嵌缩略图、切片软件/设计师/标题等元数据、模型/G-code/图片数量，一键跳转 `3D` / `Metadata`，对大型 `.model` XML 提供流式结构摘要，支持原生「在应用中打开」与「打开方式…」。
-- **多格式异步压缩与解压**：支持 `.zip`、`.7z`、`.tar.*`、`.gz`、`.rar`，提供顶部进度横幅、Windows 任务栏进度与中途取消。
+<details>
+<summary>更多截图 · 空格预览、批量重命名与磁盘空间分析</summary>
 
-### 📊 磁盘空间分析（`DiskTree`）
-- **按需启用的内置分析器**：在设置（`Ctrl+,`）中开启后，可从命令栏、目录/磁盘右键菜单或快速启动器一键扫描。
-- **紧凑 Rust CSR Arena 扫描引擎**：多线程扫描并内置性能预设（`Miser` / `Balanced` / `Aggressive` / `Drain My Battery`），支持瞬时下钻、删除到回收站后的增量树更新，以及关闭标签页时的即时内存释放与空闲 LRU/TTL 清理。
-- **交互式矩形树图（Treemap）**：支持 `Depth 1–3` 下钻与右键菜单、分类胶囊筛选、子树文件搜索、`大小` / `文件数` 指标切换、`最大` / `最旧` / `最新` 排序以及 `项目` / `最大文件` / `最多文件` 视图。
+<table>
+<tr>
+<td width="33%" valign="top">
+  <p><a href="docs/shots/readme/preview-zh-CN.png"><img src="docs/shots/readme/preview-zh-CN.png" alt="深色模式下预览 Alpine.svg 山景插画" width="100%"></a></p>
+  <strong>按空格预览</strong>
+</td>
+<td width="33%" valign="top">
+  <p><a href="docs/shots/readme/rename-zh-CN.png"><img src="docs/shots/readme/rename-zh-CN.png" alt="预览九幅插画从 Landscape_01 开始的连续编号" width="100%"></a></p>
+  <strong>批量重命名</strong>
+</td>
+<td width="33%" valign="top">
+  <p><a href="docs/shots/readme/disk-zh-CN.png"><img src="docs/shots/readme/disk-zh-CN.png" alt="磁盘分析图中，视频素材占用的空间最大" width="100%"></a></p>
+  <strong>查看磁盘占用</strong>
+</td>
+</tr>
+</table>
 
-### ⚡ 快速启动器与零 UAC 全盘秒搜
-- **快速启动器（`Alt+Space`）与窗口内全盘搜索（`Ctrl+K`）**：同时索引开始菜单、桌面快捷方式、系统工具与全盘文件；支持 MRU 频次排序、中文拼音全拼/首字母匹配、首字母缩写（`vcode`、`vscode`、`vs`）、前缀筛选（`a:`、`f:`、`d:`、`in:`、`ext:stl`、`tag:red`、`>`）以及内联计算器（`= (128 + 32) * 2`）。
-- **零 UAC 后台索引服务（`VeloFilesIndexService.exe`）**：一次性 UAC 安装为 `LocalSystem` 服务后，利用 NTFS MFT（`FSCTL_ENUM_USN_DATA`）+ 实时 USN 日志（`FSCTL_READ_USN_JOURNAL`）与 ReFS / exFAT 并行 `ReadDirectoryChangesW` 维护索引，通过仅限本机的命名管道提供毫秒级查询——可承载 280 万+ 文件，空闲 0% CPU，轻睡眠内存仅约 5–15 MB。
-- **全局唤醒快捷键**：支持自定义系统级热键（`Alt+Space`、`Ctrl+Shift+Space`、`Ctrl+Alt+Space`、`Alt+Q`）与最小化到系统托盘。
+</details>
 
-### 🛡️ 可靠文件操作与 Windows 原生集成
-- **并发传输（暂停/恢复）与安全删除**：支持多组异步分块复制/移动任务并发、**暂停/恢复**与取消；永久删除与回收站均提供非阻塞进度横幅及超限防静默永久删除确认；基于原子备份交换的命名冲突处理（覆盖 / 跳过 / 保留两者 + 应用到剩余冲突），以及完整的 `Ctrl+Z` / `Ctrl+Y` 撤销/重做栈。
-- **拖拽操作与批量重命名**：支持跨目录、跨标签页、双栏、文件暂存架、侧边栏收藏夹/标签/磁盘及顶部标签栏拖拽（支持将文件夹拖入收藏夹固定、拖到标签打标、拖到顶部标签栏新建标签页，也支持从收藏夹拖出；默认移动，按住 `Ctrl` 复制，压缩包内拖出解压）；选中 2 个及以上文件按 `F2` 进入两阶段批量重命名（查找替换、前后缀、编号、大小写/扩展名），实时预览重名冲突。
-- **原生 Windows 体验**：应用内回收站（`trash://`）、Finder 风格彩色文件标签（`tag:`，移动/撤销自动迁移）、实时磁盘容量刷新、一键导入 Windows 快速访问、STA COM 原生系统图标与「打开方式…」、Windows Terminal（`` Ctrl+` ``）/ VS Code 集成、内置整包自动更新（**设置 → 关于** + 侧栏更新图标、后台自动下载、更新内容弹窗与旧版索引服务同步提醒）、中英双语（`zh-CN` / `en`）、Windows Mica / Mica Alt 材质、4 套主题预设与 6 种强调色。
+## 插件市场
 
----
+插件市场尚未正式发布。下图展示的是开发版界面。搜索 `.stl` 可以找到「文件预览扩展」，安装后按空格即可预览 3D 模型。
+
+<p align="center">
+  <a href="docs/shots/readme/plugins-zh-CN.png"><img src="docs/shots/readme/plugins-zh-CN.png" alt="插件市场中的文件预览扩展和图片批量转换工具" width="560"></a>
+</p>
+
+<details>
+<summary>查看全部官方插件</summary>
+
+| 官方插件 | 用途 |
+| --- | --- |
+| [文件预览扩展](plugins/file-preview-pack) | 按空格查看 STL、OBJ、GLB、glTF 和 3MF 模型，预览 XLSX、DOCX 和 JSONL。 |
+| [Git 仓库集成](plugins/git-integration) | 查看文件和目录状态角标、当前分支及领先或落后的提交数。 |
+| [文件哈希校验](plugins/file-hasher) | 计算 MD5、SHA-1、SHA-256 或 SHA-512，与剪贴板中的校验值比对。 |
+| [图片批量转换与压缩](plugins/image-tools) | 批量转换图片格式和尺寸，调整 JPEG 质量或移除 EXIF 信息。 |
+| [个性壁纸与透明度](plugins/ambient-wallpaper) | 选用本地图片或轮换文件夹中的壁纸，调整模糊度和面板透明度。 |
+| [目录树导出](plugins/export-tree) | 以 Markdown 或 ASCII 复制目录树，可限制层级并设置忽略规则。 |
+| [批量顺序编号](plugins/batch-number) | 给文件或文件夹添加连续编号前缀，可指定起始值和分隔符。 |
+| [按类型自动归档](plugins/smart-organize) | 将选中的文件按类别或扩展名移入对应子文件夹。 |
+| [开发者路径复制工具](plugins/dev-snippets) | 把选中项的路径复制为 POSIX 路径、JSON 数组或 Markdown 链接。 |
+
+</details>
+
+<details>
+<summary>如何查看插件运行状态或导入本地插件？</summary>
+
+- 在「运行监控」中查看耗时、CPU 和内存占用，在「已安装」中停用插件。
+- 在线安装要求受信任的签名。「本地导入」支持 `.vfplugin`、ZIP 或含 `plugin.json` 的文件夹。原生插件可能拥有当前账户的系统权限，请仅导入可信来源的插件。
+
+</details>
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases) 下载最新 **Windows 10 / 11（x64 与 ARM64）** 版本：
+在 [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases/latest) 选择适合你的 Windows 10 或 11 电脑的版本。
 
-| 安装包类型 | 文件命名格式 | 适用场景 |
-| :--- | :--- | :--- |
-| **Windows x64 安装包** | `VeloFiles-v*-windows-x64-setup.exe` | 适用于 Intel / AMD 设备的标准安装（自动创建快捷方式与卸载程序） |
-| **Windows ARM64 安装包** | `VeloFiles-v*-windows-arm64-setup.exe` | 适用于骁龙 / Copilot+ PC 等 Windows ARM64 设备的原生安装 |
-| **绿色便携 / 自动更新 ZIP** | `VeloFiles-*-windows-x86_64.zip` / `VeloFiles-*-windows-aarch64.zip` | 解压即用，同时供内置整包自动更新（`latest.json`）拉取 |
-| **校验和文件** | `SHA256SUMS.txt` | 用于校验下载文件完整性 |
+- 使用 Intel 或 AMD 电脑，选择 `x64-setup.exe` 结尾的安装包。使用 ARM 电脑，选择 `arm64-setup.exe`。
+- 想用**便携版**，请下载对应的 ZIP（x64 选 `x86_64`，ARM64 选 `aarch64`），完整解压后运行 `VeloFiles.exe`。
 
-在 PowerShell 中校验 SHA-256：
+<details>
+<summary>如何验证安装包是否完整？</summary>
+
+在下载目录中运行以下命令，将对应安装包的哈希值与同一版本的 `SHA256SUMS.txt` 比对。
 
 ```powershell
-Get-FileHash .\VeloFiles-v0.2.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\VeloFiles-v*-windows-*-setup.exe -Algorithm SHA256
 ```
 
-> **关于 `VeloFilesIndexService.exe`（可选组件）：** 安装包与便携版均已内置 `VeloFilesIndexService.exe`，但**不会**在安装或启动时自动注册服务。如需在不以管理员身份运行 VeloFiles 的前提下享受全盘 NTFS/ReFS 秒搜，请在 **设置（`Ctrl+,`）→ 工具** 中启用快速搜索并点击一次 **安装服务**。该服务仅通过本机 Named Pipe 通信，无任何网络访问。
+</details>
 
-### 卸载旧版后无法打开文件夹或使用 Win+E
+## 常见问题
+
+<details>
+<summary>怎么搜索整个磁盘？</summary>
+
+默认搜索范围是常用文件夹。打开「设置 → 搜索与启动器」，启用搜索并选择「安装服务」。安装时需要管理员批准，之后可以用普通账户搜索。安装版和便携版都支持这项功能。
+
+</details>
+
+<details>
+<summary>卸载旧版后，打不开文件夹或 Win+E 失效怎么办？</summary>
 
 1. 登录出现问题的 Windows 账户，从 [GitHub Releases](https://github.com/shixiaozhong/VeloFiles/releases) 下载新版 `setup.exe` 安装包。便携 ZIP 不含卸载程序。
 2. 将 VeloFiles 安装到**原安装目录**，默认是 `%LOCALAPPDATA%\Programs\VeloFiles`。无需启动应用或重新启用文件夹和 Win+E 接管。
 3. 在 Windows「设置 → 应用」中卸载 VeloFiles，再试试打开文件夹和按 `Win+E`。如仍有问题，请在 [#23](https://github.com/shixiaozhong/VeloFiles/issues/23) 反馈。
 
----
+</details>
 
-## 快捷键速查
+## 反馈与贡献
 
-| 快捷键 | 功能说明 |
-| :--- | :--- |
-| `Alt+Space` | 打开/关闭快速启动器（可配置为全局唤醒热键） |
-| `Ctrl+K` | 聚焦搜索框并切换至 **全盘搜索** 模式 |
-| `Ctrl+F` | 在当前目录内过滤/搜索 |
-| `Ctrl+L` | 编辑地址栏路径（支持实时补全与 `Tab` 补全） |
-| `Space` | 打开/关闭 Quick Look 快速预览（`←` / `→` 切换相邻文件） |
-| `Alt+Enter` | 打开文件属性弹窗（支持按需计算 SHA-256） |
-| `Alt+Shift+P` | 开启/关闭左右双栏分屏（`Tab` 切换活动面板） |
-| `Alt+Shift+S` | 开启/关闭跨目录 **文件暂存架** |
-| `Ctrl+N` | 新建独立窗口 |
-| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | 新建标签页 / 关闭标签页 / 恢复上次关闭的标签页 |
-| `Alt+←` / `Alt+→` / `Alt+↑`（`Backspace`） | 后退 / 前进 / 返回上级目录 |
-| `F5` / `Ctrl+R` | 刷新当前目录 |
-| `Ctrl+Shift+N` | 新建文件夹 |
-| `F2` | 单个文件内联重命名 / 选中 2+ 项打开 **批量重命名** |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | 复制 / 剪切 / 粘贴 |
-| `Ctrl+Shift+C` | 复制选中文件的完整路径 |
-| `Ctrl+Z` / `Ctrl+Y`（`Ctrl+Shift+Z`） | 撤销 / 重做文件操作 |
-| `Delete`（`Ctrl+D`）/ `Shift+Delete` | 移至回收站 / 永久删除 |
-| `` Ctrl+` `` | 在 Windows Terminal 中打开当前目录 |
-| `Ctrl+,` | 打开设置 |
+遇到问题时，请在[问题反馈](https://github.com/shixiaozhong/VeloFiles/issues/new?template=bug_report.yml)中说明 Windows 版本、VeloFiles 版本和复现步骤。也欢迎[提出功能建议](https://github.com/shixiaozhong/VeloFiles/issues/new?template=feature_request.yml)。
 
----
+想参与开发？请参阅[开发指南](docs/DEVELOPMENT.zh-CN.md)、[插件开发协议](docs/PLUGINS.md)和[设计说明](DESIGN.md)。
 
-## 开发与构建
+## 致谢
 
-### 环境要求
-- **Windows 10 / 11（x64 或 ARM64）**
-- **Rust 1.100+ 工具链**（`rustup` / `cargo`，MSVC 目标）
-- **NSH CLI**（`nsh 0.10.1+`）：
-  ```powershell
-  irm https://nsh.dev/install.ps1 | iex
-  ```
-- *（可选）* **Inno Setup 6**（`iscc`），用于生成 `.exe` 安装包
+感谢 [Native Shell (NSH)](https://nsh.dev/) 团队提供原生桌面框架，感谢 [Rust](https://www.rust-lang.org/) 社区维护 VeloFiles 所依赖的工具和库，也感谢 [Lucide](https://lucide.dev/) 贡献界面图标。
 
-### 编译与运行
-
-```powershell
-# 开发和测试 JS 插件前，先构建独立宿主
-cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
-
-# 1. 编译可选的后台全盘索引服务二进制
-cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin VeloFilesIndexService
-
-# 2. 对 Rust 扩展与 TSX 代码进行类型检查
-nsh check
-
-# 3. 打包桌面应用
-nsh build
-
-# 4. 启动 VeloFiles
-nsh run
-```
-
-### 状态与任务归属
-
-- `src/store/prefs.ts` 和 `src/store/tabsFactory.ts` 保留原有接口。偏好设置和持久化逻辑放在 `preferences/`，每个窗口从 `tabs/` 组合独立的导航、选择、列表和搜索状态。
-- `ext/explorer-fs/src/transfer.rs` 管理任务句柄和进度，`transfer/` 下的模块分别负责目标规划、数据复制和任务执行。
-- 需要退出确认的操作用 `beginOperation`，可直接丢弃的后台工作用 `registerTask`。收到结果后调用 `finish`，放弃任务时调用 `dispose`。请求取消后仍可能收到部分结果。文件操作复用 `runFileJob`，按通道替换的扫描复用 `createJobChannels`。
-- 窗口底部的任务条显示文件操作进度，支持取消排队、暂停和恢复传输。已结束的任务默认只显示最新一条，可展开查看其余结果，手动清除或退出应用后移除。关闭原窗口时，任务会转到剩余的主窗口。Git 状态查询、自动统计文件夹大小、搜索索引和应用更新不出现在任务条中。
-- 所有窗口共用一个队列。在「设置 → 文件与文件夹」中调整并发上限（1–6，默认 3）。前台操作优先，其次是磁盘和重复文件扫描，最后是后台维护。同级按入队顺序执行。上限大于 1 时为前台预留一个名额。暂停仍占用名额，调低上限不会中断正在执行的任务。
-- 同一实例的所有窗口共享路径占用信息。复制任务可以同时读取同一来源。涉及写入时，若路径与其他任务的路径相同或有父子关系，会立即拦截并提示，需在任务结束后手动重试。等待、暂停和取消过程中仍保留占用。整包直接解压到现有目录时会保护整个目标目录。跨盘移动在清理前核对文件标识、大小和修改时间，只删除本次已复制的条目。
-- 复制时保留符号链接和 Windows 目录联接，包括目标已失效的链接，不复制链接指向的内容。相对链接会从新位置解析。无法创建链接时可跳过或取消。复制到新目录时可单独跳过失败的链接，跨盘移动或覆盖时跳过并回滚受影响的整个项目，保护源文件和原目标。
-- 需要调度的任务指定 `priority`，在启动原生操作前等待 `task.ready`，若返回 `false` 或句柄已释放则退出。上限按任务计数，不限制单项任务内部的线程数，也不控制共享搜索索引服务。Windows 上的磁盘扫描、查重和目录大小统计线程还会请求系统后台模式。
-
-### 运行测试
-
-```powershell
-# Rust 单元测试
-cargo test --manifest-path ext/disk-tree/Cargo.toml
-cargo test --manifest-path ext/explorer-fs/Cargo.toml
-cargo test --manifest-path ext/file-preview/Cargo.toml
-cargo test --manifest-path ext/plugin-host/Cargo.toml
-cargo test --manifest-path plugins/git-integration/Cargo.toml
-cargo test --manifest-path ext/os-shell/Cargo.toml
-cargo test --manifest-path ext/quick-search/Cargo.toml
-
-# TSX 单元测试（每次运行单个测试文件）
-nsh test src/archivePath.test.tsx
-nsh test src/batchRename.test.tsx
-nsh test src/format.test.tsx
-nsh test src/pathAutocomplete.test.tsx
-nsh test src/store/actions.test.tsx
-
-# 无头桌面 UI 端到端测试套件
-nsh test App.test.tsx
-nsh test tests/fileOps.test.tsx
-nsh test tests/archivesAndPreview.test.tsx
-nsh test tests/viewsAndTabs.test.tsx
-nsh test tests/settingsAndLauncher.test.tsx
-# 将已签名发布包放入 .nsh/plugins/，或使用受信任的密钥打包（见 docs/PLUGINS.md）。
-# ./scripts/package-plugins.ps1 -KeyFile <外部密钥文件>
-nsh test tests/gitStatus.test.tsx
-nsh test tests/plugins.test.tsx
-nsh test tests/p1Productivity.test.tsx
-```
-
-### 发版打包
-
-```powershell
-# 在 .nsh/out/release/ 下生成便携版 ZIP、Inno Setup 安装包与 SHA256SUMS.txt
-pwsh -File scripts/package-windows.ps1
-```
-
----
-
-## 参与贡献与文档
-
-- 查看 [CHANGELOG.md](CHANGELOG.md) 了解版本变更，查看 [DESIGN.md](DESIGN.md) 了解设计说明。
-- 欢迎通过 [Bug 反馈](https://github.com/shixiaozhong/VeloFiles/issues/new?template=bug_report.yml) 或 [功能建议](https://github.com/shixiaozhong/VeloFiles/issues/new?template=feature_request.yml) 提交 Issue。
-- 欢迎提交 Pull Request——请在提交前运行 `nsh check` 及相关单元/E2E 测试。
+感谢每一位[贡献者](https://github.com/shixiaozhong/VeloFiles/graphs/contributors)，也感谢所有提交问题、分享复现步骤、测试新版本和提出改进建议的用户。
 
 ## 开源协议
 

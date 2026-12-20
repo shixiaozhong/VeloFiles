@@ -1,0 +1,95 @@
+# VeloFiles 开发指南
+
+[返回项目首页](../README.zh-CN.md) · [English](DEVELOPMENT.md) · [插件开发协议](PLUGINS.md)
+
+以下命令均在仓库根目录执行。
+
+## 环境要求
+- **Windows 10 / 11（x64 或 ARM64）**
+- **Rust 1.100+ 工具链**（`rustup` / `cargo`，MSVC 目标）
+- **NSH CLI**（`nsh 0.10.1+`）：
+  ```powershell
+  irm https://nsh.dev/install.ps1 | iex
+  ```
+- *（可选）* **Inno Setup 6**（`iscc`），用于生成 `.exe` 安装包
+
+## 编译与运行
+
+```powershell
+# 开发和测试 JS 插件前，先构建独立宿主
+cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
+
+# 1. 编译可选的后台全盘索引服务二进制
+cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin VeloFilesIndexService
+
+# 2. 对 Rust 扩展与 TSX 代码进行类型检查
+nsh check
+
+# 3. 打包桌面应用
+nsh build
+
+# 4. 启动 VeloFiles
+nsh run
+```
+
+## 窗口状态与文件任务调度
+
+- `src/store/prefs.ts` 和 `src/store/tabsFactory.ts` 保留原有接口。偏好设置和持久化逻辑放在 `preferences/`，每个窗口从 `tabs/` 组合独立的导航、选择、列表和搜索状态。
+- `ext/explorer-fs/src/transfer.rs` 管理任务句柄和进度，`transfer/` 下的模块分别负责目标规划、数据复制和任务执行。
+- 需要退出确认的操作用 `beginOperation`，可直接丢弃的后台工作用 `registerTask`。收到结果后调用 `finish`，放弃任务时调用 `dispose`。请求取消后仍可能收到部分结果。文件操作复用 `runFileJob`，按通道替换的扫描复用 `createJobChannels`。
+- 窗口底部的任务条显示文件操作进度，支持取消排队、暂停和恢复传输。已结束的任务默认只显示最新一条，可展开查看其余结果，手动清除或退出应用后移除。关闭原窗口时，任务会转到剩余的主窗口。Git 状态查询、自动统计文件夹大小、搜索索引和应用更新不出现在任务条中。
+- 所有窗口共用一个队列。在「设置 → 文件与文件夹」中调整并发上限（1–6，默认 3）。前台操作优先，其次是磁盘和重复文件扫描，最后是后台维护。同级按入队顺序执行。上限大于 1 时为前台预留一个名额。暂停仍占用名额，调低上限不会中断正在执行的任务。
+- 同一实例的所有窗口共享路径占用信息。复制任务可以同时读取同一来源。涉及写入时，若路径与其他任务的路径相同或有父子关系，会立即拦截并提示，需在任务结束后手动重试。等待、暂停和取消过程中仍保留占用。整包直接解压到现有目录时会保护整个目标目录。跨盘移动在清理前核对文件标识、大小和修改时间，只删除本次已复制的条目。
+- 复制时保留符号链接和 Windows 目录联接，包括目标已失效的链接，不复制链接指向的内容。相对链接会从新位置解析。无法创建链接时可跳过或取消。复制到新目录时可单独跳过失败的链接，跨盘移动或覆盖时跳过并回滚受影响的整个项目，保护源文件和原目标。
+- 需要调度的任务指定 `priority`，在启动原生操作前等待 `task.ready`，若返回 `false` 或句柄已释放则退出。上限按任务计数，不限制单项任务内部的线程数，也不控制共享搜索索引服务。Windows 上的磁盘扫描、查重和目录大小统计线程还会请求系统后台模式。
+
+## 运行测试
+
+```powershell
+# Rust 单元测试
+cargo test --manifest-path ext/disk-tree/Cargo.toml
+cargo test --manifest-path ext/explorer-fs/Cargo.toml
+cargo test --manifest-path ext/file-preview/Cargo.toml
+cargo test --manifest-path ext/plugin-host/Cargo.toml
+cargo test --manifest-path ext/plugin-process/Cargo.toml
+cargo test --manifest-path plugins/git-integration/Cargo.toml
+cargo test --manifest-path plugins/file-preview-pack/Cargo.toml
+cargo test --manifest-path plugins/file-hasher/Cargo.toml
+cargo test --manifest-path plugins/image-tools/Cargo.toml
+cargo test --manifest-path ext/os-shell/Cargo.toml
+cargo test --manifest-path ext/quick-search/Cargo.toml
+
+# TSX 单元测试（每次运行单个测试文件）
+nsh test src/archivePath.test.tsx
+nsh test src/batchRename.test.tsx
+nsh test src/format.test.tsx
+nsh test src/pathAutocomplete.test.tsx
+nsh test src/store/actions.test.tsx
+
+# 无头桌面 UI 端到端测试套件
+nsh test App.test.tsx
+nsh test tests/fileOps.test.tsx
+nsh test tests/archivesAndPreview.test.tsx
+nsh test tests/viewsAndTabs.test.tsx
+nsh test tests/settingsAndLauncher.test.tsx
+# 将已签名发布包放入 .nsh/plugins/，或使用受信任的密钥打包（见 docs/PLUGINS.md）。
+# ./scripts/package-plugins.ps1 -KeyFile <外部密钥文件>
+nsh test tests/gitStatus.test.tsx
+nsh test tests/plugins.test.tsx
+nsh test tests/p1Productivity.test.tsx
+nsh test tests/diskDedupeHealth.test.tsx
+```
+
+## 发版打包
+
+```powershell
+# 在 .nsh/out/release/ 下生成便携版 ZIP、Inno Setup 安装包与 SHA256SUMS.txt
+pwsh -File scripts/package-windows.ps1 -SkipUpdateManifest
+
+# 需要 Inno Setup 6。在隔离的注册表目录中测试重装和卸载。
+pwsh -File tests/windows-explorer-uninstall.ps1
+```
+
+## 提交改动
+
+提交 Pull Request 前请运行 `nsh check` 及相关单元测试和端到端测试。

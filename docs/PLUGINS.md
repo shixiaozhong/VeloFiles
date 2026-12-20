@@ -26,7 +26,7 @@ Windows 发行包在主程序旁附带 `VeloFilesPluginHost.exe`。开发时使�
 
 ## 运行监控
 
-在「设置 → 插件 → 运行监控」查看本次应用会话的数据。打开页面后每两秒采样一次，关闭页面后停止采样。监控不会记录文件路径、请求内容和插件输出。
+在「设置 → 插件市场 → 运行监控」查看本次应用会话的数据。打开页面后每两秒采样一次，关闭页面后停止采样。监控不会记录文件路径、请求内容和插件输出。
 
 - 每个插件显示已完成的调用数、复用率、平均耗时、最近 100 次调用的 P95、传输失败数、其中的超时数及熔断次数。传输成功但业务返回错误仍算成功传输。
 - 每个进程显示 PID、存活时间、进程工作集，以及 Windows 作业对象的 CPU、峰值提交内存和累计 I/O。I/O 包含管道通信，CPU 从第二次采样开始显示。短任务结束后只保留调用统计。
@@ -38,14 +38,16 @@ Windows 发行包在主程序旁附带 `VeloFilesPluginHost.exe`。开发时使�
 
 - `plugin.sig` 为可选的 Ed25519 签名信封。签名覆盖按文件名排序的相对路径和 SHA256 清单，包括 `plugin.json`、入口和资源，排除签名本身和本地授权记录。下载包 SHA256 继续独立校验。
 - 宿主内置 `ext/plugin-host/trusted-publishers.json`。每个条目使用 `name`、以点结尾的 `namespace` 和 Base64 编码的 32 字节 Ed25519 公钥 `key`。只有绑定 `official.` 的密钥可以签名官方插件。不要把私钥写入仓库。清单中的 `official` 或作者名称不能自行授予认证标识。
-- 在线安装仅接受受信任的签名。`official.` 已绑定 VeloFiles 公钥，安装、扫描及执行都要求签名有效。旧版未签名的官方插件会保留在磁盘上，升级后需从市场重新安装已签名版本才能使用。开发自己的未签名插件时请使用未注册的 ID 前缀并通过本地导入安装。
+- 在线安装仅接受受信任的签名。`official.` 已绑定 VeloFiles 公钥，安装、扫描及执行都要求签名有效。开发自己的未签名插件时请使用未注册的 ID 前缀并通过本地导入安装。
 - 未知密钥、签名错误、签名与命名空间不匹配均拒绝安装。已签名版本拒绝未签名覆盖。签名只证明来源和内容完整性，不能取代系统级隔离。
 
-### 旧版官方插件迁移
+### 早期开发版的插件迁移测试
+
+以下场景仅适用于曾在开发版中安装过未签名官方插件的测试环境。
 
 启动时，宿主将未签名插件的 ID 与已验证的插件分开返回。只有内置目录中已知的旧 ID 会显示更新提示。旧插件不能参与预览、右键动作或后台服务。签名损坏、授权摘要不符的目录也会被阻止，不会作为普通旧版列出。
 
-在「设置 > 插件市场 > 已安装」中选择「更新至签名版」，逐项核对发布者和权限。同版本也可以更新。用户取消或验签失败时保留旧目录和偏好。安装成功后按插件 ID 沿用设置和启用状态。
+在「设置 → 插件市场 → 已安装」中选择「更新至签名版」，逐项核对发布者和权限。同版本也可以更新。用户取消或验签失败时保留旧目录和偏好。安装成功后按插件 ID 沿用设置和启用状态。
 
 旧的 `official.model3d-preview` 由 `official.file-preview-pack` 替代。两者并存时只提示一次，优先使用预览扩展的设置和状态。只有旧 3D 插件时复制设置并沿用原开关，已有的全局画质设置优先。旧 3D 目录保留在磁盘上，不会执行。
 
@@ -70,9 +72,9 @@ Release 在 x64 和 ARM64 构建中从 GitHub Actions 仓库 Secret `VELOFILES_P
 
 每个插件包含一个根目录 `plugin.json` 与入口文件（如 `index.js` 或 `my-plugin.exe`）：
 
-- **本地开发调试**：在 **设置 → 插件** 点击「从文件夹安装…」，直接选中包含 `plugin.json` 的文件夹即可安装。
-- **分发打包**：将插件目录内的文件压缩为标准 `.zip` 并改后缀为 `.vfplugin`，用户点击「安装插件包…」即可导入。
-- **安装位置**：`%APPDATA%\io.github.shixiaozhong.velofiles\plugins\<plugin-id>\`。
+- **本地开发调试**：在「设置 → 插件市场 → 本地导入」选择「从本地文件夹安装…」，选中包含 `plugin.json` 的目录。
+- **分发打包**：将插件目录内的文件压缩为标准 `.zip` 并改后缀为 `.vfplugin`，在「本地导入」中选择「安装 .vfplugin 插件包…」。
+- **安装位置**：在「本地导入」中选择「打开插件目录」，VeloFiles 会在新标签页中打开 `%APPDATA%\io.github.shixiaozhong.velofiles\plugins\`。每个插件有独立的 ID 子目录。
 
 ---
 
@@ -228,4 +230,4 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 {"ok":true,"kind":"mesh3d","vertexByteLen":36000,"model":{"format":"STL","triangleCount":1000,"vertexCount":3000,"objectCount":1,"sizeX":40.0,"sizeY":30.0,"sizeZ":20.0,"heightYup":20.0,"quantScale":20.0,"unit":"mm","generator":"","thumbnailUrl":"","decimated":false,"renderedTriangles":1000,"radius":26.9}}\n<raw binary vertex bytes>
 ```
 
-宿主在 Rust 层直接从管道将顶点流送入 `nsh-gpu` 4x MSAA 硬件加速 3D 视口渲染，见官方插件实现 [`plugins/model3d-preview/`](../plugins/model3d-preview/src/main.rs)。
+宿主在 Rust 层直接从管道将顶点流送入 `nsh-gpu` 4x MSAA 硬件加速 3D 视口渲染，见官方插件实现 [`plugins/file-preview-pack/`](../plugins/file-preview-pack/src/main.rs)。

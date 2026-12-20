@@ -14,13 +14,12 @@ const SHOT_IMAGES = {
 };
 
 const REPO = "shixiaozhong/VeloFiles";
-const FALLBACK_VERSION = "0.5.0";
 
 const I18N = {
   en: {
     _title: "VeloFiles — Fast, Native Windows File Explorer",
     _desc:
-      "A fast, lightweight native Windows file explorer built with Native Shell (NSH) and Rust. Dual pane, Git overlays, 3D Quick Look, DiskTree, and zero-UAC full-disk search.",
+      "A native Windows file manager with dual panes, Quick Look, DiskTree and optional plugins for Git, 3D models and batch operations.",
     "nav.skip": "Skip to content",
     "nav.showcase": "Preview",
     "nav.features": "Features",
@@ -30,25 +29,25 @@ const I18N = {
     "theme.toDark": "Switch to dark theme",
     "theme.toLight": "Switch to light theme",
     "hero.badge": "Windows 10 / 11 (x64 & ARM64) · Native Rust + NSH · MIT",
-    "hero.what": "A fast, lightweight native Windows file explorer.",
+    "hero.what": "A native file manager for Windows.",
     "hero.sub":
-      'Built with <a href="https://nsh.dev" target="_blank" rel="noopener">Native Shell (NSH)</a> and <a href="https://www.rust-lang.org" target="_blank" rel="noopener">Rust</a> — dual pane, Git overlays, native wgpu 3D Quick Look, DiskTree, and zero-UAC full-disk search.',
+      "Organize files across two panes, preview with Space and search your drives. Add <a href=\"#plugins\">plugins</a> for Git status, 3D models and batch tools.",
     "install.tabInstaller": "Installer (.exe)",
     "install.tabPortable": "Portable (.zip)",
     "install.tabSource": "Build from Source",
     "install.installerHint":
-      "Standard Windows 10 / 11 (x64 & ARM64) setup with Start Menu shortcut & clean uninstaller.",
+      "Includes a Start menu shortcut and an uninstaller. Choose x64 or ARM64 for your PC.",
     "install.downloadExe": "Download Installer",
-    "install.verifyNote": "Click copy to get the PowerShell SHA-256 checksum command.",
+    "install.verifyNote": "Copy the PowerShell command to check the SHA-256 hash.",
     "install.allAssets": "All release assets & SHA256SUMS",
     "install.portableHint":
-      "Unzip and run anywhere — also powers built-in signed auto-updates.",
+      "Portable Windows build for x64 or ARM64.",
     "install.downloadZip": "Download ZIP",
     "install.portableNote":
-      "Zero registry clutter. Optional index service is never installed automatically.",
+      "Launch VeloFiles.exe after extracting the entire ZIP. Indexing is optional.",
     "install.changelog": "Changelog",
     "install.sourceNote":
-      "Requires Windows 10/11 (x64 or ARM64), Rust MSVC toolchain, and NSH CLI 0.10.1+.",
+      "Windows 10/11 · Rust 1.100+ (MSVC) · NSH CLI 0.10.1+",
     "install.devGuide": "Build guide",
     "shots.workspace": "Workspace & Dual Pane",
     "shots.preview": "Quick Look & 3D",
@@ -62,43 +61,78 @@ const I18N = {
     "mock.shelfLabel": "Shelf",
     "mock.copyHere": "Copy Here",
     "mock.compress": "Compress",
-    "mock.inspectorTitle": "Native GPU 3D Viewport",
+    "mock.inspectorTitle": "File Preview Extensions · 3D",
     "mock.formatsTitle": "Also Instant via Spacebar",
     "mock.dtAnalyzer": "Analyzer",
     "mock.dtDuplicates": "Duplicates",
     "mock.dtHealth": "Space Health",
-    "metrics.m1": "Full-disk NTFS MFT + USN instant search",
-    "metrics.m2": "Idle CPU usage in background service",
-    "metrics.m3": "Light-sleep RAM footprint",
-    "metrics.m4": "Native Rust subsystems, zero Electron",
+    "metrics.m1": "Open the Quick Launcher",
+    "metrics.m2": "Preview the selected file",
+    "metrics.m3": "Toggle Dual Pane",
+    "metrics.m4": "Open the File Shelf",
     "features.kicker": "Capabilities",
-    "features.heading": "Everything a power explorer should have",
+    "features.heading": "Find, preview and organize files",
     "features.sub":
-      "Engineered for daily Windows workflows — from rapid multi-folder staging and Git repos to 3D models and disk hygiene.",
-    "features.f1t": "Tabs, Dual Pane & File Shelf",
+      "Switch between folders, inspect archives and manage transfers from one workspace.",
+    "features.f1t": "Tabs, Dual Pane and File Shelf",
     "features.f1d":
       "Titlebar tabs with drag-to-detach windows, side-by-side Dual Pane, Miller Columns, per-folder view memory, and a cross-folder File Shelf staging dock.",
-    "features.f2t": "Zero-UAC Full-Disk Search & Quick Launcher",
+    "features.f2t": "Quick Launcher and full-disk search",
     "features.f2d":
-      "Optional LocalSystem NTFS MFT + USN Journal service scales effortlessly to millions of files with 0% idle CPU and ~5–15 MB sleep RAM. Search apps, files, pinyin, acronyms, tags, or inline math from Alt+Space or Ctrl+K.",
-    "features.f3t": "Spacebar Quick Look & Native GPU 3D",
+      "Press Alt+Space for apps and calculations, or Ctrl+K to search your drives. Narrow results with pinyin initials, extensions or tags. Enable the optional index service under Settings → Search & Launcher.",
+    "features.f3t": "Quick Look and 3D previews",
     "features.f3d":
-      "Press Space to preview syntax-highlighted code, Markdown, CSV, SVG (resvg), WinRT PDFs, media, and interactive 3D models rendered directly via native wgpu (nsh-gpu) with 4x MSAA, zero-copy 12B quantized buffers, 3-point studio lighting, and watertight simplification above 400K tris.",
-    "features.f4t": "Virtual Archives & .3mf Inspector",
+      "Preview code, Markdown, images, media and PDFs with Space. Add File Preview Extensions for 3D models, spreadsheets and Word documents. Use the arrow keys to move between files.",
+    "features.f4t": "Virtual archives and .3mf inspector",
     "features.f4d":
       "Browse .zip, .7z, .rar, .3mf, and .tar.* like folders with Spacebar preview and drag-out extraction, plus embedded slicer metadata for .3mf files.",
-    "features.f5t": "Built-In DiskTree & Dedupe",
+    "features.f5t": "Built-in DiskTree and dedupe",
     "features.f5d":
       "Multi-threaded Rust CSR Arena scanner with interactive Squarified Treemap, duplicate finder, NTFS hardlink merge, and instant RAM release on tab close.",
-    "features.f6t": "TortoiseGit-Style Git Overlays",
+    "features.f6t": "Git Integration plugin",
     "features.f6d":
-      "Fluent status badges on files and ancestor folders, multi-repo parent scanning, .gitignore-aware watching, and Status Bar branch ahead/behind pill.",
-    "features.f7t": "Cloud Drives & Zero-Boot WSL",
+      "Install Git Integration to see changes on files and parent folders. Check the current branch and how far it is ahead or behind from the status bar.",
+    "features.f7t": "Cloud drives and zero-boot WSL",
     "features.f7d":
       "Detects OneDrive, iCloud, Dropbox, Google Drive, Nutstore, Nextcloud, and CfApi sync roots alongside registry-discovered WSL distros without waking VMs.",
-    "features.f8t": "Resilient Ops & Native Mica Polish",
+    "features.f8t": "Transfer queue and batch rename",
     "features.f8d":
-      "Concurrent Pause/Resume transfers, Ctrl+Z undo stack, F2 Batch Rename with collision preview, colored file tags, Mica backdrop, and signed auto-updates.",
+      "Pause or resume transfers from the bottom bar. Preview name conflicts with F2, identify deleted files by icon and restore them in the Recycle Bin.",
+    "nav.plugins": "Plugins",
+    "plugins.kicker": "Plugin Marketplace",
+    "plugins.title": "Nine official plugins",
+    "plugins.intro": "The Plugin Marketplace is still in development. Here’s a preview of the official plugins.",
+    "plugins.guide": "Plugin guide (中文) ↗",
+    "help.heading": "Installation and troubleshooting",
+    "help.appearance": "How do I change the window background?",
+    "help.appearanceText": "In Settings → Appearance, choose an accent color and a window material such as Mica or Acrylic on supported systems. Install Ambient Wallpaper & Opacity to use local photos or adjust panel transparency.",
+    "help.install": "Why can’t I find the Plugin Marketplace in Settings?",
+    "help.installText": "The Plugin Marketplace isn’t available in the public release yet. The plugin descriptions on this page refer to the development build.",
+    "help.trust": "What does a verified signature mean?",
+    "help.trustText": "It verifies who signed the plugin and that its contents are unchanged. Online installs require a trusted signature. Local imports accept .vfplugin, ZIP and plugin folders. Native plugins may have your account’s permissions, so check the source before importing.",
+    "help.monitor": "Where can I check plugin activity?",
+    "help.monitorText": "Open Settings → Plugin Marketplace → Activity to check response times, timeouts, CPU and memory. Stop idle processes here or disable a plugin under Installed.",
+    "help.explorer": "Folders or Win+E stopped working after uninstall. What can I do?",
+    "help.explorerText": "Sign in to the affected Windows account. Install the updated version with the setup.exe installer in the original folder, then uninstall it from Windows Settings → Apps. You can skip launching VeloFiles. The portable ZIP has no uninstaller.",
+    "help.download": "Get the installer",
+    "plugins.file-preview-pack": "File Preview Extensions",
+    "plugins.file-preview-pack.desc": "Inspect STL, OBJ, GLB, glTF and 3MF models. Preview XLSX, DOCX and JSONL with Space.",
+    "plugins.git-integration": "Git Integration",
+    "plugins.git-integration.desc": "See file and folder status, the current branch and commits ahead or behind.",
+    "plugins.file-hasher": "File Hasher & Verifier",
+    "plugins.file-hasher.desc": "Calculate MD5, SHA-1, SHA-256 or SHA-512 and compare with a copied checksum.",
+    "plugins.image-tools": "Batch Image Converter & Optimizer",
+    "plugins.image-tools.desc": "Convert or resize images in batches, adjust JPEG quality and strip EXIF metadata.",
+    "plugins.ambient-wallpaper": "Ambient Wallpaper & Opacity",
+    "plugins.ambient-wallpaper.desc": "Pick a local image or rotate a folder of wallpapers. Adjust blur and panel opacity.",
+    "plugins.export-tree": "Directory Tree Exporter",
+    "plugins.export-tree.desc": "Copy a folder tree as Markdown or ASCII with a depth limit and ignore rules.",
+    "plugins.batch-number": "Batch Number Files",
+    "plugins.batch-number.desc": "Prefix files or folders with sequential numbers, starting at a number you choose.",
+    "plugins.smart-organize": "Smart Folder Organizer",
+    "plugins.smart-organize.desc": "Move selected files into subfolders by category or extension.",
+    "plugins.dev-snippets": "Developer Path Snippets",
+    "plugins.dev-snippets.desc": "Copy selection paths as POSIX paths, a JSON array or Markdown links.",
     "keymaps.kicker": "Keyboard-First",
     "keymaps.heading": "Instant flow, hands on keys",
     "keymaps.fAll": "All",
@@ -125,24 +159,24 @@ const I18N = {
     "keymaps.r7s": "1 item / 2+ items",
     "keymaps.r8a": "New / Close / Reopen tab",
     "keymaps.r8s": "Workspace",
-    "keymaps.r9a": "Open in Windows Terminal",
+    "keymaps.r9a": "Open the configured terminal",
     "keymaps.r9s": "Current folder",
     "keymaps.r10a": "Undo / Redo file ops",
     "keymaps.r10s": "Copy, move, rename",
     "arch.kicker": "Architecture",
-    "arch.heading": "Six native Rust crates under the hood",
+    "arch.heading": "Inside VeloFiles",
     "arch.sub":
-      "Performance-critical filesystem, indexing, 3D parsing, and Win32 shell operations run directly in compiled Rust — paired with Native Shell's lightweight desktop UI.",
+      "Native Shell powers the desktop interface. Rust modules handle file operations, search and previews. Plugins run in separate processes.",
     "arch.c1":
       "Directory listing, ReadDirectoryChangesW live watching, virtual archive:// browsing, chunked Pause/Resume transfers, and SHA-256 hashing.",
     "arch.c2":
-      "Zero-UAC LocalSystem index service using FSCTL_ENUM_USN_DATA + USN Journal over a local-only Named Pipe with pinyin and acronym ranking.",
+      "An optional local service tracks NTFS changes through the USN Journal. Installation needs administrator approval. Everyday searches run as a regular user.",
     "arch.c3":
-      "Native wgpu (nsh-gpu) 4x MSAA 3D renderer for .stl/.obj/.glb/.gltf with 12B quantized zero-copy mesh cache and >400K watertight simplification, resvg SVG, and WinRT PDF rendering.",
+      "Renders PDF pages and SVG images. File Preview Extensions supplies 3D geometry for the native GPU viewer.",
     "arch.c4":
       "Multi-threaded storage scanner with compact CSR arena memory layout, squarified treemap layout, funnel deduplication, and NTFS hardlink merge.",
     "arch.c5":
-      "Concurrent multi-repo status scanner with ancestor directory bubbling, .gitignore-aware debounced watching, and branch ahead/behind inspection.",
+      "Verifies plugin signatures and runs scripts in VeloFilesPluginHost.exe. The plugin-process module reuses workers and stops unresponsive processes.",
     "arch.c6":
       "Native STA COM shell icons, Open with… dialogs, CfApi cloud sync roots, HKCU zero-boot WSL discovery, and Windows Recycle Bin integration.",
     "callout.title": "Open source, MIT licensed, and strictly local-first.",
@@ -158,7 +192,7 @@ const I18N = {
   "zh-CN": {
     _title: "VeloFiles — 轻量级原生 Windows 文件管理器",
     _desc:
-      "基于 Native Shell (NSH) 与 Rust 构建的轻量级原生 Windows 文件管理器。支持双栏分屏、Git 角标、离线 3D 快速预览、DiskTree 与零 UAC 全盘秒搜。",
+      "原生 Windows 文件管理器，支持双栏、空格预览和磁盘分析，可按需安装 Git、3D 模型预览与批量处理插件。",
     "nav.skip": "跳到正文",
     "nav.showcase": "界面预览",
     "nav.features": "核心特性",
@@ -168,22 +202,22 @@ const I18N = {
     "theme.toDark": "切换到深色模式",
     "theme.toLight": "切换到浅色模式",
     "hero.badge": "Windows 10 / 11 (x64 / ARM64) · Rust + NSH 原生构建 · MIT 开源",
-    "hero.what": "基于 Native Shell (NSH) 与 Rust 构建的轻量级原生 Windows 文件管理器。",
+    "hero.what": "原生 Windows 文件管理器",
     "hero.sub":
-      '采用 <a href="https://nsh.dev" target="_blank" rel="noopener">Native Shell (NSH)</a> 与 <a href="https://www.rust-lang.org" target="_blank" rel="noopener">Rust</a> 原生编译 — 集双栏与文件暂存架、Git 状态角标、原生 wgpu 3D 预览、DiskTree 与零 UAC 全盘秒搜于一身。',
+      "用双栏整理文件，按空格快速预览，跨磁盘搜索。通过<a href=\"#plugins\">插件市场</a>按需添加 Git 角标、3D 模型预览与批量工具。",
     "install.tabInstaller": "安装包 (.exe)",
     "install.tabPortable": "便携版 (.zip)",
     "install.tabSource": "源码构建",
     "install.installerHint":
-      "标准 Windows 10 / 11（x64 与 ARM64）安装程序，自动创建开始菜单快捷方式与干净卸载程序。",
+      "包含开始菜单快捷方式和卸载程序。请按设备选择 x64 或 ARM64。",
     "install.downloadExe": "下载安装包",
-    "install.verifyNote": "点击右上角复制按钮即可获取 PowerShell SHA-256 校验命令。",
+    "install.verifyNote": "点击复制按钮获取 PowerShell SHA-256 校验命令。",
     "install.allAssets": "查看全部安装包与 SHA256SUMS",
-    "install.portableHint": "解压即用，同时也是内置整包签名自动更新的拉取包。",
+    "install.portableHint": "适用于 Windows x64 或 ARM64 的便携版。",
     "install.downloadZip": "下载便携版 ZIP",
-    "install.portableNote": "不写入多余注册表；可选全盘索引服务默认不会自动安装。",
+    "install.portableNote": "完整解压后运行 VeloFiles.exe。可按需启用索引服务。",
     "install.changelog": "更新日志",
-    "install.sourceNote": "需要 Windows 10/11（x64 或 ARM64）、Rust MSVC 工具链以及 NSH CLI 0.10.1+。",
+    "install.sourceNote": "Windows 10/11 · Rust 1.100+（MSVC）· NSH CLI 0.10.1+",
     "install.devGuide": "开发与构建文档",
     "shots.workspace": "工作区与双栏",
     "shots.preview": "3D & 空格预览",
@@ -197,43 +231,78 @@ const I18N = {
     "mock.shelfLabel": "暂存架",
     "mock.copyHere": "复制到此",
     "mock.compress": "打包压缩",
-    "mock.inspectorTitle": "原生 GPU 3D 视口",
+    "mock.inspectorTitle": "文件预览扩展 · 3D",
     "mock.formatsTitle": "空格键同时秒开",
     "mock.dtAnalyzer": "空间分析",
     "mock.dtDuplicates": "重复文件",
     "mock.dtHealth": "空间健康",
-    "metrics.m1": "免提权 NTFS MFT + USN 全盘百万级秒搜",
-    "metrics.m2": "后台索引服务空闲 CPU 占用",
-    "metrics.m3": "后台服务轻睡眠内存占用",
-    "metrics.m4": "原生 Rust 扩展模块，告别 Electron",
+    "metrics.m1": "打开快速启动器",
+    "metrics.m2": "预览选中文件",
+    "metrics.m3": "切换左右双栏",
+    "metrics.m4": "打开文件暂存架",
     "features.kicker": "核心能力",
-    "features.heading": "为效率而生的全能桌面文件管理器",
+    "features.heading": "查找、预览与整理文件",
     "features.sub":
-      "从日常跨目录暂存、多仓库 Git 开发，到离线 3D 模型预览与磁盘空间治理，一站式原生解决。",
+      "在同一个工作区切换目录、查看压缩包内容并管理传输任务。",
     "features.f1t": "标签页、双栏与文件暂存架",
     "features.f1d":
       "自定义标题栏标签页支持拖出成独立窗口，内置左右双栏分屏、Miller 分栏、按目录记忆视图以及跨目录文件暂存架。",
-    "features.f2t": "零 UAC 全盘秒搜与快速启动器",
+    "features.f2t": "快速启动器与全盘搜索",
     "features.f2d":
-      "可选 LocalSystem NTFS MFT + USN 日志服务，轻松承载百万级全盘文件，空闲 0% CPU、休眠仅 5–15 MB 内存。Alt+Space / Ctrl+K 支持拼音、缩写、标签与内联计算器。",
-    "features.f3t": "空格 Quick Look 与原生 GPU 3D 预览",
+      "用 Alt+Space 启动应用或计算算式，按 Ctrl+K 搜索全盘。用拼音首字母、扩展名或标签缩小范围。可在「设置 → 搜索与启动器」中启用索引服务。",
+    "features.f3t": "空格预览与 3D 模型",
     "features.f3d":
-      "按空格即可预览代码高亮、Markdown、CSV、SVG（resvg）、原生 WinRT PDF 与音视频；3D 模型基于原生 wgpu（nsh-gpu）独立渲染线程直出，支持 4x MSAA、零拷贝 12 字节量化顶点缓存、三点影棚光照，40 万面内 100% 全分辨率渲染，超限自动水密体素简化。",
+      "按空格预览代码、Markdown、图片、音视频和 PDF。安装「文件预览扩展」后还能查看 3D 模型、电子表格和 Word 文档。用左右方向键切换文件。",
     "features.f4t": "压缩包虚拟浏览与 .3mf 检视器",
     "features.f4d":
       "像普通文件夹一样只读浏览 .zip、.7z、.rar、.3mf 与 .tar.*，支持空格预览与拖出即解压；内置 .3mf 专属切片元数据检视。",
     "features.f5t": "内置 DiskTree 空间分析与去重",
     "features.f5d":
       "多线程 Rust CSR Arena 扫描引擎，支持交互式矩形树图、重复文件查找与 NTFS 硬链接合并，关闭标签页即刻释放内存。",
-    "features.f6t": "TortoiseGit 风格 Git 状态角标",
+    "features.f6t": "Git 仓库集成插件",
     "features.f6d":
-      "文件与祖先文件夹左下角展示 Fluent 状态角标，支持父目录多仓库并发扫描、.gitignore 监听及状态栏分支领先/落后胶囊。",
+      "安装「Git 仓库集成」后，文件和上级文件夹会显示状态角标。底部状态栏可查看当前分支和领先或落后的提交数。",
     "features.f7t": "云盘识别与零唤醒 WSL 浏览",
     "features.f7d":
       "侧边栏自动识别 OneDrive、iCloud、Dropbox、Google Drive、坚果云、Nextcloud 与 CfApi 同步根目录，并免唤醒直连 WSL 发行版。",
-    "features.f8t": "可靠传输、批量重命名与 Mica 质感",
+    "features.f8t": "传输队列与批量重命名",
     "features.f8d":
-      "异步并发传输支持暂停/恢复与完整 Ctrl+Z 撤销栈，F2 批量重命名带重名预览，配合彩色标签、Mica 材质与整包签名自动更新。",
+      "在底部任务栏暂停或恢复传输。按 F2 批量重命名并预览冲突，在回收站通过文件类型图标识别并还原文件。",
+    "nav.plugins": "插件市场",
+    "plugins.kicker": "插件市场",
+    "plugins.title": "九款官方插件",
+    "plugins.intro": "插件市场尚未正式发布。以下是开发版中的官方插件预览。",
+    "plugins.guide": "插件开发指南 ↗",
+    "help.heading": "安装与常见问题",
+    "help.appearance": "如何自定义窗口背景？",
+    "help.appearanceText": "在「设置 → 外观」中自定义强调色，并在支持的系统上选择 Mica 或 Acrylic 窗口材质。若要使用本地照片或调节面板透明度，可安装「个性壁纸与透明度」插件。",
+    "help.install": "为什么设置里找不到插件市场？",
+    "help.installText": "当前正式版尚未提供插件市场。本页展示的插件功能来自开发版。",
+    "help.trust": "签名验证能确认什么？",
+    "help.trustText": "签名用于确认发布者和内容完整性。在线安装要求受信任的签名。本地导入支持 .vfplugin、ZIP 和插件目录。原生插件可能拥有当前账户的系统权限，请核实来源后再导入。",
+    "help.monitor": "如何查看插件的资源占用？",
+    "help.monitorText": "进入「设置 → 插件市场 → 运行监控」，查看响应耗时、超时次数、CPU 和内存占用。可停止空闲进程，或在「已安装」中禁用插件。",
+    "help.explorer": "卸载旧版后无法打开文件夹或使用 Win+E，怎么办？",
+    "help.explorerText": "用原 Windows 账户运行新版 setup.exe 安装包，安装到原目录，再从 Windows「设置 → 应用」卸载。无需启动 VeloFiles。便携 ZIP 不含卸载程序。",
+    "help.download": "下载安装包",
+    "plugins.file-preview-pack": "文件预览扩展",
+    "plugins.file-preview-pack.desc": "按空格查看 STL、OBJ、GLB、glTF 和 3MF 模型，预览 XLSX、DOCX 和 JSONL。",
+    "plugins.git-integration": "Git 仓库集成",
+    "plugins.git-integration.desc": "查看文件和目录状态角标、当前分支及领先或落后的提交数。",
+    "plugins.file-hasher": "文件哈希校验",
+    "plugins.file-hasher.desc": "计算 MD5、SHA-1、SHA-256 或 SHA-512，与剪贴板中的校验值比对。",
+    "plugins.image-tools": "图片批量转换与压缩",
+    "plugins.image-tools.desc": "批量转换图片格式和尺寸，调整 JPEG 质量或移除 EXIF 信息。",
+    "plugins.ambient-wallpaper": "个性壁纸与透明度",
+    "plugins.ambient-wallpaper.desc": "选用本地图片或轮换文件夹中的壁纸，调整模糊度和面板透明度。",
+    "plugins.export-tree": "目录树导出",
+    "plugins.export-tree.desc": "以 Markdown 或 ASCII 复制目录树，可限制层级并设置忽略规则。",
+    "plugins.batch-number": "批量顺序编号",
+    "plugins.batch-number.desc": "给文件或文件夹添加连续编号前缀，可指定起始值和分隔符。",
+    "plugins.smart-organize": "按类型自动归档",
+    "plugins.smart-organize.desc": "将选中的文件按类别或扩展名移入对应子文件夹。",
+    "plugins.dev-snippets": "开发者路径复制工具",
+    "plugins.dev-snippets.desc": "把选中项的路径复制为 POSIX 路径、JSON 数组或 Markdown 链接。",
     "keymaps.kicker": "键盘优先",
     "keymaps.heading": "双手不离键盘的高效流",
     "keymaps.fAll": "全部",
@@ -260,24 +329,24 @@ const I18N = {
     "keymaps.r7s": "1 项 / 2 项及以上",
     "keymaps.r8a": "新建 / 关闭 / 恢复标签页",
     "keymaps.r8s": "标签页工作区",
-    "keymaps.r9a": "在 Windows Terminal 打开",
+    "keymaps.r9a": "打开默认终端",
     "keymaps.r9s": "当前目录",
     "keymaps.r10a": "撤销 / 重做文件操作",
     "keymaps.r10s": "复制、移动、重命名",
     "arch.kicker": "底层架构",
-    "arch.heading": "6 个原生 Rust Crate 驱动核心性能",
+    "arch.heading": "VeloFiles 的工作原理",
     "arch.sub":
-      "所有性能敏感的文件 I/O、全盘索引、3D 解析与 Win32 Shell 集成全部使用原生 Rust 编译，搭配 Native Shell 轻量桌面渲染。",
+      "Native Shell 构建桌面界面，Rust 模块负责文件操作、搜索和预览。插件在独立进程中运行。",
     "arch.c1":
       "高速目录遍历、ReadDirectoryChangesW 实时监听、archive:// 虚拟压缩包浏览、分块暂停/恢复传输与按需 SHA-256 校验。",
     "arch.c2":
-      "零 UAC 后台索引服务，利用 FSCTL_ENUM_USN_DATA 与实时 USN 日志通过本机命名管道提供拼音与缩写毫秒级检索。",
+      "可选的本地索引服务通过 USN 日志跟踪 NTFS 变更。安装服务时需要管理员批准，日常搜索可使用普通账户。",
     "arch.c3":
-      "基于原生 wgpu（nsh-gpu）的 4x MSAA 3D 渲染器（.stl / .obj / .glb / .gltf，零拷贝 12B 量化缓存与 >40 万面水密简化），并内置 resvg SVG 与原生 WinRT PDF 渲染。",
+      "渲染 PDF 页面和 SVG 图像。文件预览扩展负责解析 3D 模型，并将几何数据交给原生 GPU 视口。",
     "arch.c4":
       "多线程紧凑 CSR Arena 内存池扫描引擎，驱动交互式矩形树图、漏斗式重复文件排查与 NTFS 硬链接去重合并。",
     "arch.c5":
-      "父目录多仓库并发扫描、祖先文件夹状态冒泡、带 .gitignore 过滤的防抖仓库监听及分支领先/落后检测。",
+      "校验插件签名，由 VeloFilesPluginHost.exe 执行脚本。plugin-process 模块负责复用工作进程和终止超时进程。",
     "arch.c6":
       "STA COM 原生系统图标与「打开方式…」、CfApi 云盘同步根目录、HKCU 零唤醒 WSL 探测与应用内回收站集成。",
     "callout.title": "MIT 开源免费，坚持纯粹的本地优先。",
@@ -377,6 +446,19 @@ function applyLang(lang, persist = false) {
   for (const el of document.querySelectorAll("[data-i18n-html]")) {
     const key = el.getAttribute("data-i18n-html");
     if (key && key in dict) el.innerHTML = dict[key];
+  }
+
+  const changelog = lang === "zh-CN" ? "CHANGELOG.zh-CN.md" : "CHANGELOG.md";
+  for (const link of document.querySelectorAll('a[data-i18n$=".changelog"]')) {
+    link.href = `https://github.com/${REPO}/blob/main/${changelog}`;
+  }
+
+  const devGuideHref =
+    lang === "zh-CN"
+      ? `https://github.com/${REPO}/blob/main/docs/DEVELOPMENT.zh-CN.md`
+      : `https://github.com/${REPO}/blob/main/docs/DEVELOPMENT.md`;
+  for (const link of document.querySelectorAll('a[data-i18n="install.devGuide"]')) {
+    link.href = devGuideHref;
   }
 
   const keymapTable = document.getElementById("keymap-table");
@@ -483,6 +565,24 @@ initTabs("install-tabs", (tab) => {
   activeInstallTab = tab.id;
 });
 initTabs("shot-tabs");
+document.querySelector("#help-explorer a[href='#download']")?.addEventListener("click", () => {
+  document.getElementById("tab-installer")?.click();
+});
+
+function openTargetedDetails() {
+  if (!location.hash) return;
+  let id = location.hash.slice(1);
+  try {
+    id = decodeURIComponent(id);
+  } catch {}
+  const target = document.getElementById(id);
+  if (target?.tagName === "DETAILS") {
+    target.open = true;
+  }
+}
+
+openTargetedDetails();
+window.addEventListener("hashchange", openTargetedDetails);
 
 /* ============================================================================
  * 4. Interactive Showcase Demos (Workspace, 3D Viewport, DiskTree, Launcher)
@@ -531,7 +631,7 @@ const LAUNCHER_PRESETS = {
   stl: {
     prefix: "ext:stl",
     query: "bracket",
-    metric: "2.84M indexed · 1.8 ms",
+    metric: "ext:stl",
     rows: [
       { glyph: "3D", cls: "archive", title: 'fan_<mark>bracket</mark>_v3.<mark>stl</mark>', path: "F:\\3D-Models\\Voron\\StealthBurner\\fan_bracket_v3.stl", meta: "4.2 MB", tag: "var(--git-mod)" },
       { glyph: "3D", cls: "archive", title: 'cable_chain_<mark>bracket</mark>.<mark>stl</mark>', path: "F:\\3D-Models\\Voron\\Frame\\cable_chain_bracket.stl", meta: "1.9 MB" },
@@ -542,7 +642,7 @@ const LAUNCHER_PRESETS = {
   math: {
     prefix: "=",
     query: "(128 + 32) * 2",
-    metric: "Inline Calculator · 0.1 ms",
+    metric: "Inline Calculator",
     rows: [
       { glyph: "=", cls: "code", title: 'Result: <mark>320</mark>  <span style="opacity:.65">(Press Enter to copy)</span>', path: "Expression: (128 + 32) * 2 · Supports +, -, *, /, ^, %, parentheses", meta: "Copy" },
       { glyph: "JS", cls: "code", title: "0x140 (Hex) · 0b101000000 (Bin)", path: "Instant expression evaluation right inside Alt+Space", meta: "Calc" },
@@ -551,7 +651,7 @@ const LAUNCHER_PRESETS = {
   tag: {
     prefix: "tag:red",
     query: "",
-    metric: "3 tagged items · 0.6 ms",
+    metric: "3 tagged items",
     rows: [
       { glyph: "3D", cls: "archive", title: "fan_bracket_v3.stl", path: "F:\\3D-Models\\Voron\\StealthBurner\\fan_bracket_v3.stl", meta: "4.2 MB", tag: "var(--git-mod)" },
       { glyph: "PF", cls: "media", title: "Q4_release_checklist.pdf", path: "C:\\Users\\dev\\Documents\\Work\\Q4_release_checklist.pdf", meta: "1.4 MB", tag: "var(--git-mod)" },
@@ -561,7 +661,7 @@ const LAUNCHER_PRESETS = {
   app: {
     prefix: "a:",
     query: "vscode",
-    metric: "Start Menu + MRU · 0.4 ms",
+    metric: "Start Menu + MRU",
     rows: [
       { glyph: "VS", cls: "code", title: '<mark>V</mark>isual <mark>S</mark>tudio <mark>Code</mark>', path: "App · Start Menu Shortcut · Acronym match (vcode / vscode / vs)", meta: "Launch" },
       { glyph: "D", cls: "folder", title: "VeloFiles (.vscode workspace)", path: "F:\\repos\\VeloFiles", meta: "Folder" },
@@ -650,12 +750,10 @@ hydrateRealScreenshots();
 /* ============================================================================
  * 6. GitHub Releases Auto-Sync & Copy Command Button
  * ============================================================================ */
+// Keep release links usable when the GitHub API is unavailable.
 const releaseState = {
-  tag: `v${FALLBACK_VERSION}`,
-  installerName: `VeloFiles-v${FALLBACK_VERSION}-windows-x64-setup.exe`,
-  installerUrl: `https://github.com/${REPO}/releases/latest`,
-  portableName: `VeloFiles-${FALLBACK_VERSION}-windows-x86_64.zip`,
-  portableUrl: `https://github.com/${REPO}/releases/latest`,
+  installerName: "VeloFiles-v*-windows-*-setup.exe",
+  portableName: "VeloFiles-*-windows-*.zip",
 };
 
 async function detectArm64Visitor() {
@@ -684,26 +782,18 @@ async function hydrateLatestRelease() {
     const data = await res.json();
     if (!data?.tag_name) return;
 
-    releaseState.tag = data.tag_name;
     const versionBadge = document.getElementById("version-badge");
     if (versionBadge) versionBadge.textContent = data.tag_name;
 
-    const assets = Array.isArray(data.assets) ? data.assets : [];
-    const exeAsset =
-      (isArm64
-        ? assets.find((a) => /windows-arm64-setup\.exe$/i.test(a.name))
-        : assets.find((a) => /windows-x64-setup\.exe$/i.test(a.name))) ||
-      assets.find((a) => /windows-x64-setup\.exe$/i.test(a.name)) ||
-      assets.find((a) => /setup\.exe$/i.test(a.name));
-    const zipAsset =
-      (isArm64
-        ? assets.find((a) => /windows-aarch64\.zip$/i.test(a.name))
-        : assets.find((a) => /windows-x86_64\.zip$/i.test(a.name))) ||
-      assets.find((a) => /windows-x86_64\.zip$/i.test(a.name));
+    // Only copy canonical asset names into the PowerShell command.
+    const assets = (Array.isArray(data.assets) ? data.assets : []).filter(
+      (asset) => /^VeloFiles-v?[\w.-]+-windows-[\w-]+\.(exe|zip)$/i.test(asset?.name)
+    );
+    const exeAsset = assets.find((a) => a.name.endsWith(isArm64 ? "-arm64-setup.exe" : "-x64-setup.exe"));
+    const zipAsset = assets.find((a) => a.name.endsWith(isArm64 ? "-aarch64.zip" : "-x86_64.zip"));
 
     if (exeAsset) {
       releaseState.installerName = exeAsset.name;
-      releaseState.installerUrl = exeAsset.browser_download_url;
       const fn = document.getElementById("installer-filename");
       const link = document.getElementById("installer-link");
       if (fn) fn.textContent = exeAsset.name;
@@ -712,7 +802,6 @@ async function hydrateLatestRelease() {
 
     if (zipAsset) {
       releaseState.portableName = zipAsset.name;
-      releaseState.portableUrl = zipAsset.browser_download_url;
       const fn = document.getElementById("portable-filename");
       const link = document.getElementById("portable-link");
       if (fn) fn.textContent = zipAsset.name;
@@ -735,7 +824,7 @@ function getCopyPayload() {
   if (activeInstallTab === "tab-portable") {
     return `Get-FileHash .\\${releaseState.portableName} -Algorithm SHA256`;
   }
-  return `git clone https://github.com/${REPO}.git && cd VeloFiles\nnsh check && nsh build && nsh run`;
+  return [...document.querySelectorAll("#source-cmd .cmd-line")].map(line => line.textContent).join("\n");
 }
 
 copyBtn?.addEventListener("click", async () => {
