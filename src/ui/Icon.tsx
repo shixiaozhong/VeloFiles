@@ -22,6 +22,7 @@ import {
   CircleArrowDown,
   CircleArrowUp,
   ClipboardPaste,
+  Clock,
   Cloud,
   CloudDownload,
   Columns2,
@@ -52,6 +53,7 @@ import {
   FileType,
   FileVideo,
   Film,
+  Filter,
   Folder,
   FolderInput,
   FolderOpen,
@@ -97,6 +99,8 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Star,
   Sun,
   Tag,
@@ -219,7 +223,11 @@ export type IconName =
   | "box"
   | "package"
   | "puzzle"
-  | "linux";
+  | "linux"
+  | "sparkles"
+  | "clock"
+  | "filter"
+  | "sliders-horizontal";
 
 export type IconTone =
   | "default"
@@ -352,6 +360,10 @@ const ICONS: Record<IconName, string> = {
   package: Package,
   puzzle: Puzzle,
   linux: LinuxPenguin,
+  sparkles: Sparkles,
+  clock: Clock,
+  filter: Filter,
+  "sliders-horizontal": SlidersHorizontal,
 };
 
 const TONE_CLASS: Record<IconTone, string> = {

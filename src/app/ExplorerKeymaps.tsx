@@ -21,6 +21,17 @@ import {
   closeLauncher,
   closeProperties,
   closeQuickLook,
+  cancelDeleteTidyRule,
+  closeTidyRuleDialog,
+  closeTidyDryRunDialog,
+  closeSmartRulesTransferDialog,
+  pendingDeleteTidyRule,
+  tidyRuleDialog,
+  tidyDryRunDialog,
+  smartRulesTransferDialog,
+  closeSmartCollectionDialog,
+  cancelDeleteSmartCollection,
+  pendingDeleteSmartCollection,
   closeTab,
   completeOnboarding,
   confirmDelete,
@@ -76,6 +87,7 @@ import {
   settingsOpen,
   shortcutKey,
   shortcutRecording,
+  smartCollectionDialog,
   stepQuickLook,
   switchActivePane,
   tabs,
@@ -312,6 +324,12 @@ export function canNavigateFileList(): boolean {
   return (
     shortcutRecording() === null &&
     !activeDialog() &&
+    !pendingDeleteTidyRule() &&
+    !tidyRuleDialog() &&
+    !tidyDryRunDialog() &&
+    !smartRulesTransferDialog() &&
+    !smartCollectionDialog() &&
+    !pendingDeleteSmartCollection() &&
     !inlineRename() &&
     !conflictPrompt() &&
     !editingPath() &&
@@ -329,6 +347,12 @@ export function canToggleQuickLook(): boolean {
   if (
     shortcutRecording() !== null ||
     activeDialog() ||
+    pendingDeleteTidyRule() ||
+    tidyRuleDialog() ||
+    tidyDryRunDialog() ||
+    smartRulesTransferDialog() ||
+    smartCollectionDialog() ||
+    pendingDeleteSmartCollection() ||
     inlineRename() ||
     conflictPrompt() ||
     settingsOpen() ||
@@ -470,6 +494,12 @@ export function bindExplorerWindowKeymaps(options: {
       () => {
         if (
           activeDialog() ||
+          pendingDeleteTidyRule() ||
+          tidyRuleDialog() ||
+          tidyDryRunDialog() ||
+          smartRulesTransferDialog() ||
+          smartCollectionDialog() ||
+          pendingDeleteSmartCollection() ||
           conflictPrompt() ||
           settingsOpen() ||
           quickLookEntry() ||
@@ -521,6 +551,18 @@ export function bindExplorerWindowKeymaps(options: {
           cancelConflictPrompt();
         } else if (activeDialog()) {
           closeDialog();
+        } else if (pendingDeleteTidyRule()) {
+          cancelDeleteTidyRule();
+        } else if (tidyRuleDialog()) {
+          closeTidyRuleDialog();
+        } else if (tidyDryRunDialog()) {
+          closeTidyDryRunDialog();
+        } else if (smartRulesTransferDialog()) {
+          closeSmartRulesTransferDialog();
+        } else if (pendingDeleteSmartCollection()) {
+          cancelDeleteSmartCollection();
+        } else if (smartCollectionDialog()) {
+          closeSmartCollectionDialog();
         } else if (editingPath()) {
           setEditingPath(false);
         } else if (searchQuery()) {

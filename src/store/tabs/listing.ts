@@ -1,6 +1,7 @@
 import { computed, resource } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { archivePasswordsVersion } from "../archivePasswords";
+import { isSmartView, smartCollectionForPath, smartCollectionsVersion, smartCollectionUsesTags } from "../smartCollections";
 import { showHidden } from "../prefs";
 import { isTagView, tagsVersion } from "../tags";
 import {
@@ -28,10 +29,14 @@ export function createPaneListings(
     if (isVirtualView(path)) return undefined;
     const hidden = showHidden() ? 1 : 0;
     const tick = _leftRefreshTick();
-    const tagVer = isTagView(path) ? tagsVersion() : 0;
+    const tagVer =
+      isTagView(path) || (isSmartView(path) && smartCollectionUsesTags(smartCollectionForPath(path)))
+        ? tagsVersion()
+        : 0;
+    const smartVer = isSmartView(path) ? smartCollectionsVersion() : 0;
     const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
     const wslVer = isLinuxView(path) ? wslVersion() : 0;
-    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}`;
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${smartVer}`;
   });
 
   const _leftListing = resource(
@@ -49,10 +54,14 @@ export function createPaneListings(
     if (isVirtualView(path)) return undefined;
     const hidden = showHidden() ? 1 : 0;
     const tick = _rightRefreshTick();
-    const tagVer = isTagView(path) ? tagsVersion() : 0;
+    const tagVer =
+      isTagView(path) || (isSmartView(path) && smartCollectionUsesTags(smartCollectionForPath(path)))
+        ? tagsVersion()
+        : 0;
+    const smartVer = isSmartView(path) ? smartCollectionsVersion() : 0;
     const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
     const wslVer = isLinuxView(path) ? wslVersion() : 0;
-    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}`;
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${smartVer}`;
   });
 
   const _rightListing = resource(

@@ -237,7 +237,8 @@ export function ensureGitEnvironmentProbed(): GitEnvironment {
 }
 
 // Re-sync custom Git path once both persistent preferences and installed plugins hydrate on startup.
-void Promise.all([prefsHydrated, pluginsHydrated]).then(() => {
+// The plugin store also imports tab actions. Read both promises after module initialization.
+void Promise.resolve().then(() => Promise.all([prefsHydrated, pluginsHydrated])).then(() => {
   if (!isGitPluginActive()) return;
   const saved = gitExecutablePath();
   if (saved) {

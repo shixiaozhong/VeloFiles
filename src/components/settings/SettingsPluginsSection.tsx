@@ -25,6 +25,15 @@ import {
   needsPluginMigration,
   OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID,
   OFFICIAL_GIT_PLUGIN_ID,
+  OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID,
+  tidyEnabled,
+  tidyRuleDialog,
+  pendingDeleteTidyRule,
+  tidyDryRunDialog,
+  smartRulesTransferDialog,
+  pendingDeleteSmartCollection,
+  smartCollectionDialog,
+  OFFICIAL_SMART_ORGANIZE_PLUGIN_ID,
   officialCatalog,
   openPluginsDirectory,
   pendingPluginMigrations,
@@ -59,6 +68,8 @@ import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings
 import { permissionLabel } from "./PluginAccessDialog";
 import { PluginRuntime } from "./PluginRuntime";
 import { PluginTrustBadge } from "./PluginTrustBadge";
+import { SmartOrganizePluginSettings } from "./SmartOrganizePluginSettings";
+import { SmartCollectionsPluginSettings } from "./SmartCollectionsPluginSettings";
 import { GitPluginSettings } from "./GitPluginSettings";
 import { Model3dPluginSettings } from "./Model3dPluginSettings";
 import {
@@ -91,6 +102,7 @@ const MARKETPLACE_CATEGORIES: CategoryMeta[] = [
 ];
 
 const KNOWN_PLUGIN_ICONS = new Set<string>([
+  "sparkles",
   "box",
   "package",
   "puzzle",
@@ -460,15 +472,16 @@ export function SettingsPluginsSection(props: {
 
   let prevConfigReqSeq = requestedSettingsEntry()?.seq ?? 0;
   let prevResetSeq = props.resetSubpageSeq();
-  let lastConfiguringId: string | null = initialPluginsState?.configuringPluginId ?? null;
+  let lastConfiguringId: string | null =
+    requestedSettingsEntry()?.pluginId ?? initialPluginsState?.configuringPluginId ?? null;
   const configuringPluginId = linkedSignal<string | null>(() => {
     const req = requestedSettingsEntry();
     const resetSeq = props.resetSubpageSeq();
     const reqSeq = req?.seq ?? 0;
     if (req && req.section === "plugins" && reqSeq !== prevConfigReqSeq) {
       prevConfigReqSeq = reqSeq;
-      lastConfiguringId = null;
-      return null;
+      lastConfiguringId = req.pluginId ?? null;
+      return lastConfiguringId;
     }
     prevConfigReqSeq = reqSeq;
     if (resetSeq !== prevResetSeq) {
@@ -503,6 +516,7 @@ export function SettingsPluginsSection(props: {
 
   const hasPluginSettings = (plugin: InstalledPlugin): boolean =>
     isOfficialPreviewPackId(plugin.id) ||
+    plugin.id === OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID ||
     plugin.id === OFFICIAL_GIT_PLUGIN_ID ||
     plugin.id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID ||
     (plugin.manifest.contributes?.settings?.length ?? 0) > 0;
@@ -517,7 +531,8 @@ export function SettingsPluginsSection(props: {
   });
 
   effect(() => {
-    if (!configuringPluginId() || inspectedItem()) return;
+    if (!configuringPluginId() || inspectedItem() || tidyRuleDialog() || pendingDeleteTidyRule() ||
+        tidyDryRunDialog() || smartRulesTransferDialog() || smartCollectionDialog() || pendingDeleteSmartCollection()) return;
     const unbind = keymap.bind("escape", () => configuringPluginId.set(null), {
       when: "always",
       overFocused: true,
@@ -1238,11 +1253,15 @@ export function SettingsPluginsSection(props: {
                       </View>
                     }
                   >
+                    <View class="gap-3">
+                      <If when={plugin().id === OFFICIAL_SMART_ORGANIZE_PLUGIN_ID && tidyEnabled()}>
+                        <SmartOrganizePluginSettings />
+                      </If>
                       <If
                         when={isOfficialPreviewPackId(plugin().id)}
                         else={
                           <If
-                            when={plugin().id === OFFICIAL_GIT_PLUGIN_ID}
+                            when={plugin().id === OFFICIAL_GIT_PLUGIN_ID || plugin().id === OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID}
                             else={
                               <If
                                 when={plugin().id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID}
@@ -1294,7 +1313,9 @@ export function SettingsPluginsSection(props: {
                               </If>
                             }
                           >
-                            <GitPluginSettings />
+                            <If when={plugin().id === OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID} else={<GitPluginSettings />}>
+                              <SmartCollectionsPluginSettings />
+                            </If>
                           </If>
                         }
                       >
@@ -1338,6 +1359,7 @@ export function SettingsPluginsSection(props: {
                           </If>
                         </View>
                       </If>
+                    </View>
                   </If>
                 </View>
               </View>

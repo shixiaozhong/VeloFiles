@@ -1,6 +1,7 @@
 // Floating bottom-right Toast notification stack for file operation & app feedback.
 // Supports up to 3 stacked toasts per window, semantic icons, pause-on-hover, and 1-click error copy.
 import { cleanup, Clipboard, signal, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { t } from "../i18n";
 import {
   dismissToast,
@@ -14,7 +15,7 @@ import {
   type ToastItem,
   type ToastTone,
 } from "../store";
-import { Icon, IconButton, Text, type IconName, type IconTone } from "../ui";
+import { Icon, IconButton, MOTION_CLASSES, Text, type IconName, type IconTone } from "../ui";
 
 const TONE_BADGE_BG: Record<ToastTone, string> = {
   success: "bg-success/15",
@@ -87,6 +88,21 @@ function ToastCard(props: { item: ToastItem }) {
       </Text>
 
       <View class="shrink-0 flex-row items-center gap-0.5">
+        <If when={props.item.action}>
+          {(act) => (
+            <BaseButton
+              testID={`toast-action-${props.item.id}`}
+              accessibilityLabel={act().label}
+              onPress={() => {
+                dismissToast(props.item.id);
+                act().onPress();
+              }}
+              class={`h-6 items-center justify-center rounded-(--radius) border border-primary/40 bg-primary/12 px-2 hover:bg-primary/20 active:bg-primary/25 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Text class="text-[11px] font-semibold text-primary">{act().label}</Text>
+            </BaseButton>
+          )}
+        </If>
         <If when={props.item.tone === "error"}>
           <IconButton
             icon={copied() ? "check" : "copy"}

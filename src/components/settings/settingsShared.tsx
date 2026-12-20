@@ -19,15 +19,15 @@ export type SettingsSectionId =
   | "about";
 
 let _requestedSettingsSeq = 0;
-const _requestedSettingsEntry = signal<{ section: SettingsSectionId; seq: number } | null>(null);
+const _requestedSettingsEntry = signal<{ section: SettingsSectionId; seq: number; pluginId?: string } | null>(null);
 
 export const requestedSettingsEntry = () => _requestedSettingsEntry();
 export const requestedSettingsSection = (): SettingsSectionId | null =>
   _requestedSettingsEntry()?.section ?? null;
 
-export function requestSettingsSection(section: SettingsSectionId) {
+export function requestSettingsSection(section: SettingsSectionId, pluginId?: string) {
   _requestedSettingsSeq += 1;
-  _requestedSettingsEntry.set({ section, seq: _requestedSettingsSeq });
+  _requestedSettingsEntry.set({ section, seq: _requestedSettingsSeq, pluginId });
 }
 
 export function clearRequestedSettingsSection() {

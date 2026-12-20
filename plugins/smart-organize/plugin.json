@@ -1,20 +1,32 @@
 {
   "schemaVersion": 1,
   "id": "official.smart-organize",
-  "name": "Smart Folder Organizer",
-  "nameZh": "按类型自动归档",
-  "version": "1.0.0",
+  "name": "Smart Organizer",
+  "nameZh": "自动整理",
+  "version": "2.0.0",
   "author": "VeloFiles Official",
-  "description": "Automatically sorts selected files into clean subfolders by category (Images, Documents, Archives, Media, Code) or by extension.",
-  "descriptionZh": "右键将选中的文件按类型（图片、文档、压缩包、音视频、代码等）或按扩展名自动归档到对应子文件夹。",
+  "description": "Preview and run folder rules, watch for new files, or group selected files by category or extension.",
+  "descriptionZh": "预览并执行文件夹规则，可监听新增文件，也可右键按类型或扩展名归档。",
   "icon": "zap",
   "category": "automation",
-  "tags": ["organize", "sort", "tidy", "archive", "cleanup", "归档", "整理", "分类"],
+  "tags": [
+    "organize",
+    "sort",
+    "tidy",
+    "archive",
+    "cleanup",
+    "归档",
+    "整理",
+    "分类"
+  ],
   "official": true,
   "minAppVersion": "0.5.0",
-  "runtime": "script",
-  "entry": "index.js",
-  "permissions": ["fs:write"],
+  "runtime": "sidecar",
+  "entry": "velofiles-smart-organize.exe",
+  "permissions": [
+    "fs:read",
+    "fs:write"
+  ],
   "contributes": {
     "actions": [
       {
@@ -22,7 +34,9 @@
         "title": "Organize Files into Subfolders",
         "titleZh": "按类型自动归档到子文件夹",
         "icon": "zap",
-        "contexts": ["file"],
+        "contexts": [
+          "file"
+        ],
         "selection": "any"
       }
     ],
@@ -36,8 +50,16 @@
         "descriptionZh": "按常见文件大类（如图片、文档、压缩包）或按具体扩展名创建子文件夹。",
         "default": "category",
         "options": [
-          { "value": "category", "label": "By file category", "labelZh": "按文件大类（图片/文档/压缩包等）" },
-          { "value": "extension", "label": "By file extension", "labelZh": "按扩展名（PDF/PNG/ZIP 等）" }
+          {
+            "value": "category",
+            "label": "By file category",
+            "labelZh": "按文件大类（图片/文档/压缩包等）"
+          },
+          {
+            "value": "extension",
+            "label": "By file extension",
+            "labelZh": "按扩展名（PDF/PNG/ZIP 等）"
+          }
         ]
       }
     ]

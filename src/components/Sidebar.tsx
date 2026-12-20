@@ -18,6 +18,7 @@ import {
   settingsOpen,
   smoothScrolling,
   chromeTranslucent,
+  smartCollectionDialog,
   TRASH_VIEW_PATH,
 } from "../store";
 import { ContextMenu, Icon, MenuItem, MOTION_CLASSES, Separator, Text } from "../ui";
@@ -47,6 +48,7 @@ export function Sidebar() {
 
   const sidebarOverlaysIdle = () =>
     !activeDialog() &&
+    !smartCollectionDialog() &&
     !settingsOpen() &&
     !quickLookEntry() &&
     !propertiesEntry() &&
@@ -114,7 +116,7 @@ export function Sidebar() {
 
         <Separator class="my-0" />
 
-        {/* Draggable Favorites / Tags Tabbed Section */}
+        {/* Draggable Favorites / Tags / Smart Collections Tabbed Section */}
         <SidebarFavoritesSection
           drag={drag}
           favoritesOpen={() => favoritesOpen()}

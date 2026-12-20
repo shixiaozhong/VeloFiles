@@ -1,5 +1,7 @@
 import { batch } from "nsh";
 import { FileSystem } from "explorer-fs";
+import { isSmartView } from "../smartCollections";
+import { smartCollectionsEnabled } from "../plugins";
 import { diskTreeEnabled } from "../prefs";
 import {
   diskTreeTargetFromPath,
@@ -140,6 +142,44 @@ export function createTabActions(
         _tabs.set(remaining);
         if (!remaining.some((t) => t.id === _activeTabId())) {
           _activeTabId.set(remaining[0].id);
+        }
+      }
+    });
+    schedulePersistTabSession();
+  }
+
+  function closeOwnSmartTabs() {
+    const list = _tabs();
+    const cleanPane = (pane: ExplorerTab["left"]) => {
+      if (isSmartView(pane.path)) return makePane(HOME_VIEW_PATH);
+      if (!pane.history.some(isSmartView)) return pane;
+      const history = pane.history.filter((path) => !isSmartView(path));
+      const removed = pane.history.slice(0, pane.historyIndex).filter(isSmartView).length;
+      return { ...pane, history, historyIndex: pane.historyIndex - removed };
+    };
+    const nextList: ExplorerTab[] = [];
+    for (const tab of list) {
+      if (!tab.dualPane && isSmartView(tab.left.path)) continue;
+      const left = cleanPane(tab.left);
+      const right = cleanPane(tab.right);
+      nextList.push(left === tab.left && right === tab.right ? tab : { ...tab, left, right });
+    }
+    if (nextList.length === list.length && nextList.every((tab, i) => tab === list[i])) return;
+    batch(() => {
+      if (nextList.length === 0) {
+        const first = list[0];
+        const resetTab: ExplorerTab = {
+          ...first,
+          left: makePane(HOME_VIEW_PATH),
+          dualPane: false,
+          activePane: "left",
+        };
+        _tabs.set([resetTab]);
+        _activeTabId.set(resetTab.id);
+      } else {
+        _tabs.set(nextList);
+        if (!nextList.some((t) => t.id === _activeTabId())) {
+          _activeTabId.set(nextList[0].id);
         }
       }
     });
@@ -311,6 +351,7 @@ export function createTabActions(
     if (stack.length === 0) return;
     const entry = stack[stack.length - 1];
     const resolvePath = (p: string): string => {
+      if (isSmartView(p) && !smartCollectionsEnabled()) return HOME_VIEW_PATH;
       if (isDiskTreeView(p) && !diskTreeEnabled()) {
         return diskTreeTargetFromPath(p) ?? HOME_VIEW_PATH;
       }
@@ -415,6 +456,7 @@ export function createTabActions(
     openDiskTree,
     closeDiskTree,
     closeOwnDiskTreeTabs,
+    closeOwnSmartTabs,
     closeTab,
     closeOtherTabs,
     closeTabsToLeft,

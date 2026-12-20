@@ -1,6 +1,6 @@
 # VeloFiles 插件开发协议指南 (Plugin Protocol Guide)
 
-VeloFiles 提供轻量的**双轨插件系统**，插件按需启动。Git 集成使用常驻子进程。脚本、文件预览扩展 1.3.0 和图片工具 1.2.0 支持复用独立子进程。
+VeloFiles 提供轻量的**双轨插件系统**，插件按需启动。Git 集成和智能合集使用按需启动的常驻子进程。脚本、文件预览扩展 1.3.0 和图片工具 1.2.0 支持复用独立子进程。
 
 1. **`script`（JS 脚本插件）**：免编译，编写单个 `index.js` 即可扩展右键菜单动作、自定义文件预览与设置项。
 2. **`sidecar`（独立二进制插件）**：使用 Rust / Go / C++ / C# / Python 等任意语言编译为可执行程序，通过 `stdin/stdout` JSON（及二进制 `mesh3d` 顶点流）与宿主通信，适合 **3D 模型预览**、CAD/RAW 解码等重型扩展。
@@ -16,7 +16,7 @@ Windows 发行包在主程序旁附带 `VeloFilesPluginHost.exe`。开发时使�
 | 脚本预览 / 动作 | 15 秒 / 30 秒 | 16 MiB，包含脚本返回值和文件变更记录 |
 | 二进制预览 | 20 秒 | 64 MiB，包含模型顶点数据 |
 | 二进制动作 | 30 秒 | 4 MiB |
-| Git 服务 | 每条请求 5 秒 | 每行 8 MiB |
+| Git 和智能合集服务 | 每条请求 5 秒 | 每行 8 MiB |
 
 - 脚本每次调用重新创建 QuickJS 运行时，插件之间不共享进程。预览进程空闲 30 秒后回收，脚本和动作进程空闲 60 秒后回收，每秒检查一次。每个进程最多处理 256 次请求。
 - 进程池最多保留 8 个进程，满时先回收最久未用的空闲进程。同一插件最多同时执行两个复用请求，每个进程一次只处理一个。达到并发上限时新请求会收到忙碌错误。
@@ -231,3 +231,45 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 ```
 
 宿主在 Rust 层直接从管道将顶点流送入 `nsh-gpu` 4x MSAA 硬件加速 3D 视口渲染，见官方插件实现 [`plugins/file-preview-pack/`](../plugins/file-preview-pack/src/main.rs)。
+
+## 智能合集与虚拟目录
+
+在「设置 → 插件市场 → 文件效率」中安装智能合集。侧边栏的「合集」选项卡可打开预设或新建规则。在普通文件夹中输入筛选词后，也可将当前筛选保存为合集。停用插件会停止服务并关闭合集视图，已保存的规则保留在本机。
+
+`official.smart-collections` 是首个虚拟目录提供者。宿主只为已启用、签名通过验证、声明了 `fs:read` 且 ID 对应的官方 Sidecar 注册内置视图。当前只接入 `smart://<collection-id>`，第三方插件不能自行注册任意 URI 或注入 UI。
+
+```json
+{
+  "contributes": {
+    "virtualFolders": [{ "scheme": "smart", "protocol": "collections-v1" }]
+  }
+}
+```
+
+宿主管理规则、标签页、前台目录监听和结果展示。插件通过 NDJSON 接收请求。每个请求返回一行 JSON，错误使用 `error` 字段。
+
+| 操作 | 请求与响应 |
+| --- | --- |
+| `validate` | 输入正则 `pattern` 和 `sensitive`，返回错误说明或 `error: null`。 |
+| `start` | 输入 `query`，返回后台任务 `id`。查询包含目录、递归深度、隐藏项选项、匹配模式、条件和结果上限。只有按标签查询时才附带范围内的标签记录。 |
+| `poll` | 输入任务 `id`，扫描中返回 `pending: true`，完成后按页返回 `entries`、`more`、`scannedCount`、`elapsedMs`、`missingRoots` 和 `truncated`。每页最多 512 项，最后一页读完后任务释放。 |
+
+宿主每次查询最多展示 2,000 项。共享 Rust 库见 [smart-rules-core](../ext/smart-rules-core/src/lib.rs)，分页与异步查询协议见 [service.rs](../ext/smart-rules-core/src/service.rs)。查询引擎只读取目录和元数据，普通 Sidecar 仍具有当前用户的系统权限。
+
+验证时先按上文为测试环境构建签名插件包，再运行 `nsh test src/store/smartCollections.test.tsx` 和 `nsh test tests/smartCollections.test.tsx`。Rust 单元测试可直接在这两个 crate 中分别运行 `cargo test`。
+
+## 自动整理插件
+
+`official.smart-organize` 2.0 将原脚本升级为 Windows x64 和 ARM64 的官方 Sidecar。保留 `organize-selected` 右键操作与 `mode` 分组偏好（按类别或扩展名）。旧脚本仍走原有脚本执行路径。只有已启用、签名验证通过并声明 `fs:read` 和 `fs:write` 的新版插件才能打开规则功能。
+
+在“设置 → 插件市场 → 自动化 → 自动整理”中管理规则。插件内置五条下载目录预设。拖动调整优先级，每个文件只执行首条适用规则。可以先在预览中取消勾选部分文件，再执行。移动时可以跳过同名文件或保留两份。
+
+- 新文件自动整理默认关闭。需同时打开插件内的总开关与对应规则的监听开关。导入规则后需重新开启单条监听。
+- 监听仅在应用运行时生效。开启或更改规则时建立目录快照，后续变化只处理新增文件。支持递归深度、延迟和完成通知。临时下载文件会跳过，占用文件最多再试两次。
+- 单条规则最多查询 2,000 项，监听快照最多 10,000 项。查询被截断或根目录不可访问时跳过该次整理。文件夹本身不参与整理。
+- 移动、重命名和标签可整批撤销或重做，也可从执行日志回滚。解压和移入回收站只允许手动预览后执行，这两种操作不会随整理批次撤销。多步操作出错时先前成功的步骤可能已生效。
+- 禁用插件会停止新任务、关闭规则界面并保留规则及历史。正在提交的单步文件操作可能会完成。
+
+两个插件独立打包，各自链接 `smart-rules-core`。服务复用 `validate`、`start` 和 `poll`，整理插件额外支持 `group`（右键分组）、`writable`（检查占用）和 `removeEmptyDir`（撤销时只移除空目录）。宿主负责生成预览、监听、路径占用检查、文件操作和撤销。无需安装智能合集。
+
+[插件入口](../plugins/smart-organize/src/main.rs) · [执行与日志](../src/store/tidyRules.ts) · [目录监听](../src/store/tidyWatch.ts)

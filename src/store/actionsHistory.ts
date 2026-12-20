@@ -284,6 +284,21 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
   const action = stack[stack.length - 1];
   if (!action) return;
 
+  if (action.replayTidy) {
+    isReplayingHistory = true;
+    try {
+      if (await action.replayTidy(undo)) {
+        batch(() => {
+          source.update((stack) => stack.filter((entry) => entry !== action));
+          target.update((stack) => [...stack.slice(-(MAX_UNDO_STACK - 1)), action]);
+        });
+      }
+    } finally {
+      isReplayingHistory = false;
+    }
+    return;
+  }
+
   const from = action.pairs.map((pair) => pair.from);
   const to = action.pairs.map((pair) => pair.to);
   // Redo calls transferEntriesAsync, which recomputes the destination from
@@ -501,12 +516,17 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
   }
 }
 
+export function discardTidyHistory(id: string) {
+  _undoStack.update((stack) => stack.filter((entry) => entry.tidyId !== id));
+  _redoStack.update((stack) => stack.filter((entry) => entry.tidyId !== id));
+}
+
 export function undoLastAction() {
-  void replayHistory("undo");
+  return replayHistory("undo");
 }
 
 export function redoLastAction() {
-  void replayHistory("redo");
+  return replayHistory("redo");
 }
 
 export function createFolder(name: string): string | null {

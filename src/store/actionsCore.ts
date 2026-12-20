@@ -64,7 +64,13 @@ export interface Notice {
   isError?: boolean;
 }
 
+interface ToastAction {
+  label: string;
+  onPress: () => void;
+}
+
 export interface ToastItem {
+  action?: ToastAction;
   id: string;
   message: string;
   tone: ToastTone;
@@ -74,12 +80,15 @@ export interface ToastItem {
 }
 
 export interface ShowNoticeOptions {
+  action?: ToastAction;
   tone?: ToastTone;
   durationMs?: number;
 }
 
 export interface UndoRecord {
-  kind: TransferKind | "rename" | "trash";
+  kind: TransferKind | "rename" | "trash" | "tidy";
+  tidyId?: string;
+  replayTidy?: (undo: boolean) => Promise<boolean>;
   pairs: TransferPair[];
   label: string;
   /** Epoch timestamp captured right before moving entries to the Recycle Bin. */
@@ -642,7 +651,7 @@ export function showNotice(
   // Deduplicate identical active toasts by refreshing their timer and moving them to the front.
   const dup = existing.find((item) => item.message === displayMessage && item.tone === tone);
   if (dup) {
-    const reordered = [...existing.filter((item) => item.id !== dup.id), { ...dup, durationMs }];
+    const reordered = [...existing.filter((item) => item.id !== dup.id), { ...dup, durationMs, action: options?.action }];
     ui.toasts.set(reordered);
     syncLatestNotice(ui);
     scheduleToastDismiss(ui, dup.id, durationMs);
@@ -653,6 +662,7 @@ export function showNotice(
     id: `toast-${nextToastSeq++}`,
     message: displayMessage,
     tone,
+    action: options?.action,
     isError: errFlag,
     durationMs,
     createdAt: Date.now(),

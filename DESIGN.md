@@ -51,6 +51,10 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | DiskTree NTFS Hardlink merge confirmation modal | `Dialog` `animation="fade"` | Instant |
 | 3D model turntable auto-rotate (`Model3dViewer`) | Continuous `requestAnimationFrame` yaw orbit (`0.45 rad/s`) when enabled; pauses while dragging | Disabled (`reduceMotion()` suppresses turntable rotation) |
 | Live / continuous indicator | None (directory listing is fast local I/O; brief text loading state if pending; deterministic `ProgressBar` during funnel dedupe / hardlink merge) | None |
+| Smart Collections plugin tab, sidebar rows and results banner | Existing hover wash and selected states, list refresh without row animation | Instant |
+| Collection rule dialog and deletion confirmation | Dialog fade, focus returns on dismissal, menu and chip transitions follow shared controls | Instant |
+| Organizer plugin settings, rules & folder banner | Existing settings rows, switch and button state transitions. Show counts after preview. | No layout animation or repeated motion. |
+| Organizer editor, transfer and preview | Standard modal and focus behavior, static affected paths and conflict markers. | Respect reduced motion via shared controls. |
 
 ## Keyboard & Accessibility Contract
 

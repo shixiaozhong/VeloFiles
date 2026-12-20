@@ -36,6 +36,10 @@ import { ServiceUpdateBanner } from "./src/components/ServiceUpdateBanner";
 import { SettingsView } from "./src/components/SettingsView";
 import { ShelfPanel } from "./src/components/ShelfPanel";
 import { Sidebar } from "./src/components/Sidebar";
+import { TidyRuleDialog } from "./src/components/TidyRuleDialog";
+import { TidyDryRunDialog } from "./src/components/TidyDryRunDialog";
+import { SmartRulesTransferDialog } from "./src/components/SmartRulesTransferDialog";
+import { SmartCollectionDialog } from "./src/components/SmartCollectionDialog";
 import { StatusBar } from "./src/components/StatusBar";
 import { ToastStack } from "./src/components/ToastStack";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
@@ -110,6 +114,8 @@ import {
   shortcutRecording,
   sidebarOpen,
   sidebarWidth,
+  smartCollectionsEnabled,
+  tidyEnabled,
   surfaceBackdropTranslucent,
   windowBackdrop,
   TabsStoreProvider,
@@ -409,6 +415,14 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
 
       <ExplorerDialogs />
       <BatchRenameDialog />
+      <If when={tidyEnabled()}>
+        <TidyRuleDialog />
+        <TidyDryRunDialog />
+        <SmartRulesTransferDialog />
+      </If>
+      <If when={smartCollectionsEnabled()}>
+        <SmartCollectionDialog />
+      </If>
       <TransferConflictDialog />
       <FileDragGhost />
       <PropertiesDialog />
