@@ -1,4 +1,5 @@
 import { assertTidySource, confirmedTidyPaths, moveTidyFile, type TidySnapshot } from "./tidyIdentity";
+import { tidyTagsMatch } from "./tidyQuery";
 import { buildTidyPlan, draftItem, finalizeTidyItems } from "./tidyPlan";
 import {
   getTidyRuleActions, isAbsoluteWindowsPath, isTempDownloadEntry, joinPath,
@@ -154,6 +155,8 @@ export interface TidyPlanItem {
   ruleName: string;
   entry: FileEntry;
   stamp: string;
+  queryTags?: string;
+  requiresVacated?: string[];
   action: TidyAction;
   /** Effective ordered action steps planned for this item. */
   actions: TidyAction[];
@@ -168,6 +171,7 @@ export interface TidyPlanItem {
 
 export interface TidyPlan {
   rulesVersion?: number;
+  invalidDestinations?: string[];
   folderPath: string;
   items: TidyPlanItem[];
   matchedRuleNames: string[];
@@ -474,13 +478,25 @@ function persistTidyRules(list: TidyRule[]) {
 let hydration: Promise<void> | undefined;
 export function loadTidyRules(): Promise<void> {
   return hydration ??= Promise.all([loadAudit(), Storage.getItem(TIDY_STORAGE_KEY)])
-    .then(([, raw]) => {
+    .then(async ([, raw]) => {
       if (_tidyRulesVersion()) return;
       const parsed = raw ? JSON.parse(raw) : buildDefaultTidyRules();
       if (!Array.isArray(parsed)) return;
       const clean = parsed
         .map((item) => sanitizeTidyRule(item))
         .filter((r): r is TidyRule => r !== null);
+      // Older imports may contain a broken regex. Keep the rule editable,
+      // but keep it out of shared directory scans until it has been fixed.
+      for (const rule of clean) {
+        if (!rule.enabled || !rule.conditions.some((c) => c.op === "regex")) continue;
+        const error = await validateRuleRegex(rule);
+        if (_tidyRulesVersion()) return;
+        if (error) {
+          rule.enabled = false;
+          rule.autoWatch = false;
+          showNotice(tidyRuleDisplayName(rule) + " — " + error, true);
+        }
+      }
       batch(() => {
         _tidyRules.set(clean);
         _tidyRulesVersion.update((v) => v + 1);
@@ -783,14 +799,9 @@ function validateAutoWatchLoopSafety(
   return validateAutoWatchLoopSafetyAgainst(candidate, _tidyRules(), editingRuleId);
 }
 
-export async function validateTidyRuleDraft(
-  draft: TidyRuleDraft,
-  editingRuleId?: string,
+async function validateRuleRegex(
+  draft: Pick<TidyRuleDraft, "conditions" | "selectConditions">,
 ): Promise<string | null> {
-  if (!draft.name.trim()) return t("tidyRules.errors.nameRequired");
-  if (!isAbsoluteWindowsPath(draft.targetFolder.trim())) return t("tidyRules.errors.folderRequired");
-  const conditionError = smartConditionError(draft);
-  if (conditionError) return conditionError;
   const active = activeSmartConditions(draft.conditions, draft.selectConditions);
   for (const cond of active) {
     if (cond.field === "name" && cond.op === "regex") {
@@ -804,6 +815,26 @@ export async function validateTidyRuleDraft(
       if (err) return t("smartCollections.errors.regexInvalid", { detail: err });
     }
   }
+  return null;
+}
+
+async function validateImportedRegex(rules: TidyRule[]) {
+  for (const rule of rules) {
+    const error = await validateRuleRegex(rule);
+    if (error) throw new Error(tidyRuleDisplayName(rule) + " — " + error);
+  }
+}
+
+export async function validateTidyRuleDraft(
+  draft: TidyRuleDraft,
+  editingRuleId?: string,
+): Promise<string | null> {
+  if (!draft.name.trim()) return t("tidyRules.errors.nameRequired");
+  if (!isAbsoluteWindowsPath(draft.targetFolder.trim())) return t("tidyRules.errors.folderRequired");
+  const conditionError = smartConditionError(draft);
+  if (conditionError) return conditionError;
+  const regexError = await validateRuleRegex(draft);
+  if (regexError) return regexError;
   const actions = getTidyRuleActions(draft);
   if (actions.length === 0) return t("tidyRules.errors.actionsRequired");
   for (let i = 0; i < actions.length; i++) {
@@ -907,18 +938,19 @@ export function updateTidyRule(id: string, draft: TidyRuleDraft): TidyRule | und
   return updated;
 }
 
-export function toggleTidyRuleEnabled(id: string, enabled: boolean): boolean {
-  if (enabled) {
-    const existing = getTidyRule(id);
-    if (existing) {
-      const err = smartConditionError(existing) ?? validateAutoWatchLoopSafety({ ...existing, enabled: true }, id);
-      if (err) {
-        showNotice(err, true);
-        return false;
-      }
+async function setRuleFlag(id: string, flag: "enabled" | "autoWatch", value: boolean): Promise<boolean> {
+  const existing = getTidyRule(id);
+  if (!existing) return false;
+  if (value) {
+    const err = smartConditionError(existing) ?? await validateRuleRegex(existing);
+    if (getTidyRule(id) !== existing) return false;
+    const problem = err ?? validateAutoWatchLoopSafety({ ...existing, [flag]: true }, id);
+    if (problem) {
+      showNotice(problem, true);
+      return false;
     }
   }
-  const next = _tidyRules().map((r) => (r.id === id ? { ...r, enabled } : r));
+  const next = _tidyRules().map((r) => r.id === id ? { ...r, [flag]: value } : r);
   batch(() => {
     _tidyRules.set(next);
     _tidyRulesVersion.update((v) => v + 1);
@@ -927,24 +959,12 @@ export function toggleTidyRuleEnabled(id: string, enabled: boolean): boolean {
   return true;
 }
 
-export function toggleTidyRuleAutoWatch(id: string, autoWatch: boolean): boolean {
-  if (autoWatch) {
-    const existing = getTidyRule(id);
-    if (existing) {
-      const err = smartConditionError(existing) ?? validateAutoWatchLoopSafety({ ...existing, autoWatch: true }, id);
-      if (err) {
-        showNotice(err, true);
-        return false;
-      }
-    }
-  }
-  const next = _tidyRules().map((r) => (r.id === id ? { ...r, autoWatch } : r));
-  batch(() => {
-    _tidyRules.set(next);
-    _tidyRulesVersion.update((v) => v + 1);
-  });
-  persistTidyRules(next);
-  return true;
+export function toggleTidyRuleEnabled(id: string, enabled: boolean) {
+  return setRuleFlag(id, "enabled", enabled);
+}
+
+export function toggleTidyRuleAutoWatch(id: string, autoWatch: boolean) {
+  return setRuleFlag(id, "autoWatch", autoWatch);
 }
 
 export function deleteTidyRule(id: string): boolean {
@@ -1059,6 +1079,7 @@ export async function executeTidyPlan(
     (trigger !== "auto" || (tidyAutoWatchEnabled() && (options?.isCurrent?.() ?? true)));
   const write = trigger === "auto" ? [] : [plan.folderPath];
   const busyPaths: string[] = [];
+  const busySources = new Set<string>();
   const targets = plan.items.filter((item) => {
     if (!active() || item.willSkip || item.entry.isDir) return false;
     if (trigger === "auto" && (!getTidyRule(item.ruleId)?.autoWatch ||
@@ -1080,7 +1101,9 @@ export async function executeTidyPlan(
       if (parent) paths.push(parent);
       paths.push(target);
     }
-    if (trigger === "auto" && pathConflict({ write: paths })) {
+    if (trigger === "auto" && (pathConflict({ write: paths }) ||
+        item.requiresVacated?.some((path) => busySources.has(normalizePathKey(path))))) {
+      busySources.add(normalizePathKey(item.entry.path));
       busyPaths.push(item.entry.path);
       return false;
     }
@@ -1118,6 +1141,8 @@ export async function executeTidyPlan(
   const createdDirs: CreatedDir[] = [];
   const errors: string[] = [];
   const trashQueue = new Map<string, string>();
+  const expectedTags = new Map<string, string>();
+  const vacated = new Set<string>();
   let movedCount = 0;
   let renamedCount = 0;
   let taggedCount = 0;
@@ -1134,6 +1159,18 @@ export async function executeTidyPlan(
       let curPath = origPath;
       let stamp = item.stamp;
       try {
+        // Never start a rename/extract chain if its prerequisite was deselected,
+        // deferred or failed. Only a completed move can release a path.
+        if (item.requiresVacated && (item.requiresVacated.some((p) => !vacated.has(normalizePathKey(p))) ||
+            (await FileSystem.statEntries(item.requiresVacated)).length)) {
+          skippedCount++;
+          if (trigger === "auto") deferredPaths.push(origPath);
+          else errors.push(t("tidyRules.dependencySkipped", { name: item.entry.name }));
+          continue;
+        }
+        const checkTags = () => {
+          if (!tidyTagsMatch(origPath, item.queryTags)) throw new Error(t("tidyRules.stale"));
+        };
         const [live] = plan.rulesVersion === undefined
           ? await FileSystem.statEntries([origPath])
           : await FileSystem.statScopedFile(plan.folderPath, origPath);
@@ -1155,6 +1192,7 @@ export async function executeTidyPlan(
 
         for (const { action: step, from, target } of item.steps) {
           if (!active()) break;
+          checkTags();
           if (from !== curPath) throw new Error(t("tidyRules.stale"));
           if (step.kind === "move" || step.kind === "rename") {
             const parent = target && FileSystem.parentDir(target);
@@ -1162,11 +1200,13 @@ export async function executeTidyPlan(
             if (step.kind === "move") {
               await ensureDirTracked(parent, createdDirs);
               if (step.conflictPolicy === "skip" && (await FileSystem.statEntries([target])).length) {
+                if (stepApplied) errors.push(t("tidyRules.stale"));
                 skippedByConflict = true;
                 break;
               }
             }
             if (!active()) break;
+            checkTags();
             stamp = await moveTidyFile(curPath, target, stamp);
             curPath = target;
             if (step.kind === "move") movedCount++;
@@ -1184,6 +1224,7 @@ export async function executeTidyPlan(
             if (!active()) break;
             await assertTidySource(curPath, stamp);
             if (!active()) break;
+            checkTags();
             await FileSystem.extractArchiveFresh(curPath, destDir);
             extractedCount += 1;
             stepApplied = true;
@@ -1200,6 +1241,9 @@ export async function executeTidyPlan(
           }
         }
 
+        if (item.queryTags !== undefined && (queuedForTrash || pendingTagsForItem.length)) {
+          expectedTags.set(curPath, item.queryTags);
+        }
         if (active() && !queuedForTrash && !skippedByConflict && pendingTagsForItem.length) {
           for (const color of pendingTagsForItem) {
             pendingTags.push({ path: curPath, color, added: true, stamp });
@@ -1213,6 +1257,7 @@ export async function executeTidyPlan(
       } finally {
         // Keep earlier successful steps undoable even when a later step fails.
         if (normalizePathKey(curPath) !== normalizePathKey(origPath)) {
+          vacated.add(normalizePathKey(origPath));
           rememberTidyOutput(origPath, curPath, stamp);
           const pair = { from: origPath, to: curPath };
           movedPairs.push(pair);
@@ -1225,7 +1270,7 @@ export async function executeTidyPlan(
     // Never undo an existing tag we did not add ourselves.
     if (pendingTags.length) {
       const expected = new Map(pendingTags.map((op) => [op.path, op.stamp!]));
-      const confirmed = new Set(await confirmedTidyPaths(expected));
+      const confirmed = new Set(await confirmedTidyPaths(expected, expectedTags));
       if (confirmed.size !== expected.size) errors.push(t("tidyRules.stale"));
       tagOps = pendingTags.filter((op) => confirmed.has(op.path) && !hasTag(op.path, op.color));
     }
@@ -1235,7 +1280,7 @@ export async function executeTidyPlan(
     if (trashQueue.size && active()) {
       try {
         // A long extraction or another item in this batch can outlive the previewed source.
-        const confirmed = await confirmedTidyPaths(trashQueue);
+        const confirmed = await confirmedTidyPaths(trashQueue, expectedTags);
         if (confirmed.length !== trashQueue.size) errors.push(t("tidyRules.stale"));
         if (confirmed.length && active()) trashedCount = await OsShell.trashEntriesAsync(confirmed);
         const removed = new Set(await FileSystem.confirmedMissingPaths(confirmed));
@@ -1493,7 +1538,7 @@ function extractImportArrays(parsed: unknown): {
   return { collections, tidyRules };
 }
 
-export function previewSmartRulesJson(raw: string): SmartRulesImportPreview {
+export async function previewSmartRulesJson(raw: string): Promise<SmartRulesImportPreview> {
   const trimmed = raw.trim();
   if (!trimmed) {
     return {
@@ -1518,6 +1563,7 @@ export function previewSmartRulesJson(raw: string): SmartRulesImportPreview {
       };
     }
     const { collections, tidyRules } = extractImportArrays(parsed);
+    await validateImportedRegex(tidyRules);
     if (collections.length === 0 && tidyRules.length === 0) {
       return {
         valid: false,
@@ -1585,21 +1631,25 @@ export function previewImportAutoWatchConflicts(
     .autoWatchDisabledNames;
 }
 
-export function importSmartRulesJson(
+export async function importSmartRulesJson(
   raw: string,
   mode: "merge" | "replace",
   scope: SmartRulesTransferScope = "all",
-): {
+  current = () => true,
+): Promise<{
   collectionsImported: number;
   rulesImported: number;
   autoWatchDisabledCount: number;
   autoWatchDisabledNames: string[];
-} {
+}> {
   const parsed = JSON.parse(raw.trim());
   if (!parsed || typeof parsed !== "object") {
     throw new Error(t("tidyRules.transfer.invalidJson"));
   }
   const { collections: cleanCols, tidyRules: cleanRules } = extractImportArrays(parsed);
+  // Validate the entire batch before replacing either store, even without a UI preview.
+  if (scope !== "smart") await validateImportedRegex(cleanRules);
+  if (!current()) throw new Error(t("tidyRules.stale"));
 
   if (!(scope !== "tidy" && cleanCols.length) && !(scope !== "smart" && cleanRules.length)) {
     throw new Error(t("tidyRules.transfer.emptyBundle"));

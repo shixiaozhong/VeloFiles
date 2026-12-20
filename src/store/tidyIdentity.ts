@@ -1,5 +1,6 @@
 import { FileSystem } from "explorer-fs";
 import { t } from "../i18n";
+import { tidyTagsMatch } from "./tidyQuery";
 
 export interface TidySnapshot {
   stamp: string;
@@ -23,8 +24,11 @@ export async function moveTidyFile(from: string, to: string, stamp: string): Pro
   return next;
 }
 
-export async function confirmedTidyPaths(items: ReadonlyMap<string, string>) {
+export async function confirmedTidyPaths(
+  items: ReadonlyMap<string, string>, expectedTags?: ReadonlyMap<string, string>,
+) {
   const paths = [...items.keys()];
   const stamps = await FileSystem.fileStamps(paths);
-  return paths.filter((path, i) => !!stamps[i] && stamps[i] === items.get(path));
+  return paths.filter((path, i) => !!stamps[i] && stamps[i] === items.get(path) &&
+    tidyTagsMatch(path, expectedTags?.get(path)));
 }

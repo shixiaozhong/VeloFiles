@@ -22,7 +22,7 @@ import {
   TruncatedText,
 } from "../ui";
 
-function formatRelativeTarget(destPath: string, folderPath: string): string {
+function formatRelativePath(destPath: string, folderPath: string): string {
   const normDest = destPath.replace(/\//g, "\\");
   const normBase = folderPath.replace(/\//g, "\\").replace(/\\+$/, "");
   if (normalizePathKey(normDest).startsWith(`${normalizePathKey(normBase)}\\`)) {
@@ -34,7 +34,7 @@ function formatRelativeTarget(destPath: string, folderPath: string): string {
 function describeTarget(item: TidyPlanItem, folderPath: string): string {
   const parts: string[] = [];
   for (const { target } of item.steps) {
-    if (target) parts.push(formatRelativeTarget(target, folderPath));
+    if (target) parts.push(formatRelativePath(target, folderPath));
   }
   if (item.tagColors && item.tagColors.length > 0 && !item.willTrash) {
     parts.push(item.tagColors.map((c) => `+${t(`tags.${c}`)}`).join(" "));
@@ -171,13 +171,14 @@ export function TidyDryRunDialog() {
                   <Each of={p().items} key={(item) => item.id}>
                     {(item) => {
                       const checked = () => selectedIds().has(item().id);
+                      const source = () => formatRelativePath(item().entry.path, p().folderPath);
                       const targetText = () => describeTarget(item(), p().folderPath);
                       return (
                         <BaseButton
-                          testID={`tidy-plan-row-${item().entry.name}`}
+                          testID={`tidy-plan-row-${source()}`}
                           disabled={item().willSkip}
                           selected={checked()}
-                          accessibilityLabel={`${item().entry.name} ${targetText()}`}
+                          accessibilityLabel={`${source()} ${targetText()}`}
                           onPress={() => toggleItem(item().id)}
                           class={`flex-row items-center gap-2.5 rounded-(--radius) border px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-ring ${
                             checked()
@@ -207,7 +208,8 @@ export function TidyDryRunDialog() {
                           <View class="flex-1 min-w-0 gap-0.5">
                             <View class="min-w-0 flex-row items-center gap-2">
                               <TruncatedText
-                                text={item().entry.name}
+                                text={source()}
+                                tooltipText={item().entry.path}
                                 class="min-w-0 shrink truncate text-xs font-medium text-foreground"
                               />
                               <Each of={item().actions} key={(a, i) => `${a.kind}-${i}`}>

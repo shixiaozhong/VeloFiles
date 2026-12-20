@@ -103,7 +103,13 @@ async function scan(w: Watch) {
   w.known = next;
   if (!arrivals.length) return;
   const plan = await planAutoWatchFolderTidy(w.path, arrivals);
-  if (!current(w) || !plan.items.length) return;
+  if (!current(w)) return;
+  if (plan.invalidDestinations?.length) {
+    showNotice(t("tidyRules.invalidDestinations", {
+      count: plan.invalidDestinations.length, path: plan.invalidDestinations[0],
+    }), true);
+  }
+  if (!plan.items.length) return;
   const result = await executeTidyPlan(plan, undefined, {
     trigger: "auto",
     checkWritable: true,

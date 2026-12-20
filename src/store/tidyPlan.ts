@@ -9,7 +9,7 @@ import { hasTag, type TagColor } from "./tags";
 import { byRule, scanOrganizer } from "./tidyQuery";
 import type { TidyAction, TidyPlan, TidyPlanItem, TidyRule, TidyStep } from "./tidyRules";
 import {
-  getTidyRuleActions, isTempDownloadEntry, joinPath, resolveTidyDestDir,
+  getTidyRuleActions, InvalidTidyDestination, isTempDownloadEntry, joinPath, resolveTidyDestDir,
   resolveTidyRenameTarget, tidyRuleDisplayName,
 } from "./tidyTemplates";
 
@@ -29,6 +29,7 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
 
   const claimedPaths = new Set<string>();
   const rawItems: Draft[] = [];
+  const invalidDestinations: string[] = [];
   const matchedRuleNames: string[] = [];
   let skippedTempCount = 0;
 
@@ -50,7 +51,18 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
         continue;
       }
 
-      const draft = draftItem(entry, rule.targetFolder, getTidyRuleActions(rule), rule.id, ruleDisplay, now);
+      let draft: Draft;
+      try {
+        draft = draftItem(entry, rule.targetFolder, getTidyRuleActions(rule), rule.id, ruleDisplay, now);
+      } catch (error) {
+        // An invalid expansion must neither discard other arrivals nor fall
+        // through to a lower-priority rule. Manual previews still fail closed.
+        if (!snapshot || !(error instanceof InvalidTidyDestination)) throw error;
+        claimedPaths.add(entryKey);
+        invalidDestinations.push(entry.path);
+        continue;
+      }
+      draft.queryTags = entry.queryTags;
       if (!draft.steps.length) continue;
       claimedPaths.add(entryKey);
       ruleMatchedAny = true;
@@ -66,6 +78,7 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
   return {
     folderPath,
     rulesVersion,
+    invalidDestinations,
     items,
     matchedRuleNames,
     skippedTempCount,
@@ -74,6 +87,7 @@ export async function buildTidyPlan(folderPath: string, rules: TidyRule[], versi
 }
 
 type Draft = Pick<TidyPlanItem, "id" | "entry" | "ruleId" | "ruleName" | "steps" | "willTrash" | "tagColors" | "destPath" | "extractDestDir"> & {
+  queryTags?: string;
   base: string;
   now: Date;
   actions: TidyAction[];
@@ -170,6 +184,7 @@ function planDestinations(drafts: Draft[], exists: (path: string) => boolean): T
 
   const items: TidyPlanItem[] = [];
   for (let draft of drafts) {
+    const queryTags = draft.queryTags;
     const copies = new Map<number, string>();
     let conflict = false, willSkip = false;
     for (let i = 0; i < draft.steps.length; i++) {
@@ -186,7 +201,11 @@ function planDestinations(drafts: Draft[], exists: (path: string) => boolean): T
     }
     const { base, now, actions: original, ...plan } = draft;
     const actions = plan.steps.map((step) => step.action);
-    items.push({ ...plan, actions, action: actions[0], conflict, willSkip, stamp: "" });
+    // A target can be free only because a previous row will vacate it.
+    const requiresVacated = plan.steps.flatMap(({ target }) =>
+      target && released.has(key(target)) ? [target] : []);
+    items.push({ ...plan, queryTags, actions, action: actions[0], conflict, willSkip, stamp: "",
+      requiresVacated: requiresVacated.length ? requiresVacated : undefined });
     if (!willSkip && plan.destPath && plan.destPath !== plan.extractDestDir) {
       released.add(key(plan.entry.path));
       occupied.add(key(plan.destPath));

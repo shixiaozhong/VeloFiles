@@ -22,14 +22,24 @@ test("Folder Auto-Tidy banner previews Dry-Run plan, skips unchecked items, appl
     FileSystem.writeTextFile(`${fixture}\\installer_b.exe`, "exe-b");
     FileSystem.writeTextFile(`${fixture}\\keep.txt`, "keep");
 
+    const left = FileSystem.createDir(fixture, "Left") + "\\same.exe";
+    const right = FileSystem.createDir(fixture, "Right") + "\\same.exe";
+    FileSystem.writeTextFile(left, "keep");
+    FileSystem.writeTextFile(right, "move");
+
     const customTidyRules = [
+      {
+        id: "legacy-invalid", name: "Old broken pattern", targetFolder: fixture, enabled: true,
+        conditions: [{ id: "invalid", field: "name", op: "regex", value: "[" }],
+        action: { kind: "move", destTemplate: "Wrong" },
+      },
       {
         id: "e2e-tidy-exe",
         name: "Sort EXE",
         enabled: true,
         targetFolder: fixture,
-        recursive: false,
-        maxDepth: 1,
+        recursive: true,
+        maxDepth: 2,
         matchMode: "all",
         conditions: [{ id: "tc1", field: "extension", op: "in", value: "exe" }],
         action: { kind: "move", destTemplate: "SortedExe", conflictPolicy: "keepBoth" },
@@ -71,6 +81,9 @@ test("Folder Auto-Tidy banner previews Dry-Run plan, skips unchecked items, appl
     await app.waitFor("id:tidy-plan-row-installer_a.exe");
     await app.waitFor("id:tidy-plan-row-installer_b.exe");
     await app.press("id:tidy-plan-row-installer_b.exe");
+    await app.waitFor("Left\\same.exe");
+    await app.waitFor("Right\\same.exe");
+    await app.press("id:tidy-plan-row-Left\\same.exe");
     await app.press("id:tidy-dryrun-apply-btn");
     await app.waitFor("id:tidy-dryrun-dialog", { state: "gone" });
 
@@ -78,11 +91,13 @@ test("Folder Auto-Tidy banner previews Dry-Run plan, skips unchecked items, appl
     await app.waitFor("SortedExe");
     await app.waitFor("installer_b.exe");
     expect(await app.count("installer_a.exe")).toBe(0);
+    expect((await FileSystem.statEntries([left, right])).map((e) => e.path)).toEqual([left]);
 
     // Ctrl+Z atomically restores installer_a.exe and removes empty SortedExe/ folder
     await app.keyboard.press("mod+z");
     await app.waitFor("installer_a.exe");
     await app.waitFor("SortedExe", { state: "gone" });
+    expect((await FileSystem.statEntries([left, right])).length).toBe(2);
   } finally {
     PluginHost.stopService("official.smart-organize");
     PluginHost.setPluginsDirOverride(null);
@@ -123,7 +138,7 @@ test("Settings supports Auto-Watch toggle, JSON rule import/export dialog, and A
           recursive: false,
           maxDepth: 1,
           matchMode: "all",
-          conditions: [{ id: "ir1", field: "extension", op: "in", value: "pdf" }],
+          conditions: [{ id: "ir1", field: "name", op: "regex", value: "\\.pdf$" }],
           action: { kind: "move", destTemplate: "ImportedDocs", conflictPolicy: "keepBoth" },
         },
       ],
@@ -151,6 +166,7 @@ test("Settings supports Auto-Watch toggle, JSON rule import/export dialog, and A
     await app.press("id:settings-rules-import-btn");
     await app.waitFor("id:smart-rules-transfer-dialog");
     await app.type("id:rules-import-input", bundle);
+    await app.waitFor("Imported PDF Tidy");
     await app.press("id:rules-import-commit-btn");
     await app.waitFor("id:smart-rules-transfer-dialog", { state: "gone" });
 

@@ -2328,6 +2328,8 @@
       "invalidJson": "Unrecognized rule format. Please check the pasted content.",
       "emptyBundle": "No valid organizer rules found."
     },
+    "dependencySkipped": "Skipped %{name}. Another item did not free its destination. Preview your selection again.",
+    "invalidDestinations": "Skipped %{count} files with invalid destination paths. Check the template for %{path}.",
     "watchIncomplete": "Could not fully scan %{folder}. Check the folder or narrow the scope.",
     "manualOnly": "Extraction and recycling require manual preview. Turn off automatic execution for this rule.",
     "stale": "The file or rule has changed. Preview again."

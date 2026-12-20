@@ -78,21 +78,27 @@ export function joinPath(base: string, rel: string): string {
   return `${cleanBase}\\${cleanRel}`;
 }
 
+export class InvalidTidyDestination extends Error {
+  constructor() {
+    super(t("tidyRules.errors.destRequired"));
+  }
+}
+
 export function resolveTidyDestDir(template: string, entry: FileEntry, baseDir: string, now = new Date()): string {
   const expanded = expandTemplateTokens(template.trim(), entry, now);
   const normalized = expanded.replace(/\//g, "\\");
   const absolute = isAbsoluteWindowsPath(normalized);
-  if (!absolute && /^(?:\\|[a-z]:)/i.test(normalized)) throw new Error(t("tidyRules.errors.destRequired"));
+  if (!absolute && /^(?:\\|[a-z]:)/i.test(normalized)) throw new InvalidTidyDestination();
   const unc = normalized.startsWith("\\\\");
   const parts = normalized.slice(unc ? 2 : absolute ? 3 : 0).split("\\");
-  if (parts.some((part) => /^\.{1,2}$/.test(part.trim()))) throw new Error(t("tidyRules.errors.destRequired"));
+  if (parts.some((part) => /^\.{1,2}$/.test(part.trim()))) throw new InvalidTidyDestination();
   const clean = parts.map(sanitizeSegment).filter(Boolean);
   if (unc) {
-    if (clean[0] !== parts[0] || clean[1] !== parts[1]) throw new Error(t("tidyRules.errors.destRequired"));
+    if (clean[0] !== parts[0] || clean[1] !== parts[1]) throw new InvalidTidyDestination();
     return "\\\\" + clean.join("\\");
   }
   if (absolute) return normalized.slice(0, 3) + clean.join("\\");
-  if (!clean.length) throw new Error(t("tidyRules.errors.destRequired"));
+  if (!clean.length) throw new InvalidTidyDestination();
   return joinPath(baseDir, clean.join("\\"));
 }
 

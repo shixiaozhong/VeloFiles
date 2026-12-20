@@ -6,6 +6,10 @@ import { installPluginFromArchive, pluginsHydrated, refreshInstalledPlugins, set
 import { FileSystem } from "explorer-fs";
 import {
   buildDefaultSmartCollections,
+  createDefaultCondition,
+  sanitizeCondition,
+  sizeInput,
+  sizePatch,
   createSmartCollection,
   deleteSmartCollection,
   duplicateSmartCollection,
@@ -292,3 +296,19 @@ test("leaving a pane cancels its query without exhausting other readers", () => 
     FileSystem.deleteEntries([root]);
   }
 }));
+
+test("both size editors retain the chosen unit across clearing, zero, decimals and reload", () => {
+  const initial = createDefaultCondition("size");
+  expect(sizeInput(initial)).toEqual({ amount: "100", unit: "MB" });
+  for (const unit of ["MB", "GB", "KB"] as const) {
+    const cleared = { ...initial, ...sizePatch("", unit) };
+    expect(sizeInput(cleared)).toEqual({ amount: "", unit });
+    for (const amount of ["0", "0.5", "20", "1024", "1."]) {
+      const typed = { ...cleared, ...sizePatch(amount, sizeInput(cleared).unit) };
+      expect(typed.numberValue).toBe(sizePatch(amount, unit).numberValue);
+      const saved = sanitizeCondition(JSON.parse(JSON.stringify(typed)))!;
+      expect(sizeInput(saved)).toEqual({ amount, unit });
+    }
+  }
+  expect(sizePatch("20", "MB").numberValue).toBe(20 * 1024 * 1024);
+});

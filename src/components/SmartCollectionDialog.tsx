@@ -7,6 +7,8 @@ import {
   type SmartConditionField,
   SMART_OPS_BY_FIELD,
   parseConditionNumber,
+  sizeInput,
+  sizePatch,
   type SmartMatchMode,
 } from "../store/smartCollections";
 import { OsShell } from "os-shell";
@@ -79,35 +81,6 @@ const CATEGORY_OPTIONS = [
   "folder",
   "file",
 ] as const;
-
-type SizeUnit = "KB" | "MB" | "GB";
-
-const SIZE_UNIT_MULTIPLIER: Record<SizeUnit, number> = {
-  KB: 1024,
-  MB: 1024 * 1024,
-  GB: 1024 * 1024 * 1024,
-};
-
-function decomposeBytes(bytes: number): { amount: string; unit: SizeUnit } {
-  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  if (safe === 0) return { amount: "0", unit: "KB" };
-  if (safe >= SIZE_UNIT_MULTIPLIER.GB && safe % SIZE_UNIT_MULTIPLIER.GB === 0) {
-    return { amount: String(safe / SIZE_UNIT_MULTIPLIER.GB), unit: "GB" };
-  }
-  if (safe >= SIZE_UNIT_MULTIPLIER.MB && safe % SIZE_UNIT_MULTIPLIER.MB === 0) {
-    return { amount: String(safe / SIZE_UNIT_MULTIPLIER.MB), unit: "MB" };
-  }
-  if (safe >= SIZE_UNIT_MULTIPLIER.KB && safe % SIZE_UNIT_MULTIPLIER.KB === 0) {
-    return { amount: String(safe / SIZE_UNIT_MULTIPLIER.KB), unit: "KB" };
-  }
-  if (safe >= SIZE_UNIT_MULTIPLIER.GB) {
-    return { amount: (safe / SIZE_UNIT_MULTIPLIER.GB).toFixed(1), unit: "GB" };
-  }
-  if (safe >= SIZE_UNIT_MULTIPLIER.MB) {
-    return { amount: (safe / SIZE_UNIT_MULTIPLIER.MB).toFixed(1), unit: "MB" };
-  }
-  return { amount: String(Math.max(1, Math.round(safe / SIZE_UNIT_MULTIPLIER.KB))), unit: "KB" };
-}
 
 const DEPTH_CHOICES = [1, 2, 3, 4] as const;
 
@@ -250,6 +223,7 @@ export function SmartCollectionDialog() {
       op: defaultOpForField(nextField),
       value: fresh.value,
       numberValue: fresh.numberValue,
+      sizeUnit: undefined,
       caseSensitive: fresh.caseSensitive,
     });
   };
@@ -675,7 +649,7 @@ export function SmartCollectionDialog() {
               <Each of={conditions()} key={(c) => c.id}>
                 {(cond) => {
                   const opsForRow = () => SMART_OPS_BY_FIELD[cond().field];
-                  const sizeParts = () => decomposeBytes(cond().numberValue ?? 100 * 1024 * 1024);
+                  const sizeParts = () => sizeInput(cond());
                   const isRowSelected = () => cond().enabled !== false;
 
                   return (
@@ -829,14 +803,8 @@ export function SmartCollectionDialog() {
 
                         <If when={cond().field === "size"}>
                           <Input
-                            value={Number.isFinite(cond().numberValue) ? sizeParts().amount : cond().value}
-                            onChange={(val) => {
-                              const parsed = parseConditionNumber(val);
-                              const mult = SIZE_UNIT_MULTIPLIER[sizeParts().unit];
-                              updateCondition(cond().id, {
-                                value: val, numberValue: parsed * mult,
-                              });
-                            }}
+                            value={sizeParts().amount}
+                            onChange={(val) => updateCondition(cond().id, sizePatch(val, sizeParts().unit))}
                             placeholder="100"
                             accessibilityLabel={t("smartCollections.editor.sizeAmountA11y")}
                             class="h-7 flex-1 text-xs tabular-nums"
@@ -849,14 +817,7 @@ export function SmartCollectionDialog() {
                                   <BaseButton
                                     selected={selected()}
                                     accessibilityLabel={u()}
-                                    onPress={() => {
-                                      if (!Number.isFinite(cond().numberValue)) return;
-                                      const curVal = Number.parseFloat(sizeParts().amount);
-                                      const num = Number.isFinite(curVal) && curVal >= 0 ? curVal : 1;
-                                      updateCondition(cond().id, {
-                                        numberValue: num * SIZE_UNIT_MULTIPLIER[u()],
-                                      });
-                                    }}
+                                    onPress={() => updateCondition(cond().id, sizePatch(sizeParts().amount, u()))}
                                     class={`h-7 px-1.5 items-center justify-center rounded-(--radius) border focus-visible:outline-none ${
                                       selected()
                                         ? "border-primary bg-accent"

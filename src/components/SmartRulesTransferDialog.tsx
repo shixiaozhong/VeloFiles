@@ -1,5 +1,5 @@
 // Modal dialog for exporting (single / selected / all) and importing Smart Collections & Auto-Tidy Rules.
-import { Clipboard, linkedSignal, Scroll, View } from "nsh";
+import { Clipboard, linkedSignal, resource, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import { t } from "../i18n";
@@ -109,8 +109,16 @@ export function SmartRulesTransferDialog() {
     return exportSmartRulesJson({ collectionIds, tidyRuleIds });
   };
 
+  const importing = resetOnOpen(false);
+  const checked = resource(
+    () => tab() === "import" && importText().trim() ? importText() : undefined,
+    async (text) => ({ text, result: await previewSmartRulesJson(text) }),
+  );
   const preview = () => {
-    const result = previewSmartRulesJson(importText());
+    const last = checked();
+    const result = last?.text === importText() ? last.result : {
+      valid: false, tidyRules: [], collections: [], tidyRulesCount: 0, collectionsCount: 0, error: null,
+    };
     if (scope() !== "tidy") return result;
     return {
       ...result,
@@ -163,15 +171,22 @@ export function SmartRulesTransferDialog() {
     return previewImportAutoWatchConflicts(p.tidyRules, importMode(), dlg.scope);
   };
 
-  const handleImport = () => {
+  const handleImport = async () => {
+    if (importing()) return;
     const dlg = smartRulesTransferDialog();
     const p = preview();
     if (!dlg || !p.valid) {
       importError.set(p.error ?? t("tidyRules.transfer.invalidJson"));
       return;
     }
+    const text = importText();
+    const mode = importMode();
+    const current = () => smartRulesTransferDialog() === dlg && tab() === "import" &&
+      importText() === text && importMode() === mode;
+    importing.set(true);
     try {
-      const res = importSmartRulesJson(importText(), importMode(), dlg.scope);
+      const res = await importSmartRulesJson(text, mode, dlg.scope, current);
+      if (!current()) return;
       closeSmartRulesTransferDialog();
       if (res.autoWatchDisabledCount > 0) {
         showNotice(
@@ -195,7 +210,9 @@ export function SmartRulesTransferDialog() {
         );
       }
     } catch (err) {
-      importError.set(err instanceof Error ? err.message : String(err));
+      if (current()) importError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (smartRulesTransferDialog() === dlg) importing.set(false);
     }
   };
 
@@ -244,7 +261,7 @@ export function SmartRulesTransferDialog() {
               icon="check"
               variant="primary"
               size="sm"
-              disabled={!preview().valid}
+              disabled={importing() || !preview().valid}
               onPress={handleImport}
             />
           </If>

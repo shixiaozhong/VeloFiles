@@ -16,7 +16,7 @@ export async function enterFolder(app: Awaited<ReturnType<typeof open>>, path: s
 
 /** Windows may still hold the sidecar image briefly after stopService returns. */
 export async function deletePluginFixture(path: string) {
-  for (const wait of [20, 50, 100, 200]) {
+  for (const wait of [20, 50, 100, 200, 400, 800, 1600]) {
     try {
       FileSystem.deleteEntries([path]);
       return;

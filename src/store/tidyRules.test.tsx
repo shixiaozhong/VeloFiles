@@ -4,7 +4,7 @@ import { reservePaths } from "./pathConflicts";
 import { stopDirWatchers, syncDirWatchers } from "./directoryWatch";
 import { setTidyAutoWatchDebounceSec } from "./tidySettings";
 import { draftItem, finalizeTidyItems, resolveTidyDestinations } from "./tidyPlan";
-import { createDefaultCondition, type SmartCondition } from "./smartCollections";
+import { createDefaultCondition, sizePatch, type SmartCondition } from "./smartCollections";
 import { organizerQuery } from "./tidyQuery";
 import { addTagToPaths, tagsVersion } from "./tags";
 import { actionToStepDraft, stepDraftToAction } from "../components/tidyActionEditor";
@@ -351,7 +351,7 @@ test("background Auto-Watch respects opt-in gates, writes audit log, and support
   }
 }));
 
-test("exportSmartRulesJson / previewSmartRulesJson / importSmartRulesJson round-trips cleanly", () => {
+test("exportSmartRulesJson / previewSmartRulesJson / importSmartRulesJson round-trips cleanly", async () => {
   const cur = FileSystem.currentDir();
   setSmartCollectionsForTest([]);
   setTidyRulesForTest([]);
@@ -378,23 +378,23 @@ test("exportSmartRulesJson / previewSmartRulesJson / importSmartRulesJson round-
   });
 
   const json = exportSmartRulesJson();
-  const prev = previewSmartRulesJson(json);
+  const prev = await previewSmartRulesJson(json);
   expect(prev.valid).toBe(true);
   expect(prev.collectionsCount).toBe(1);
   expect(prev.tidyRulesCount).toBe(1);
 
-  expect(previewSmartRulesJson("{bad json").valid).toBe(false);
-  expect(previewSmartRulesJson(JSON.stringify({ version: 1, collections: [], tidyRules: [] })).valid).toBe(false);
+  expect((await previewSmartRulesJson("{bad json")).valid).toBe(false);
+  expect((await previewSmartRulesJson(JSON.stringify({ version: 1, collections: [], tidyRules: [] }))).valid).toBe(false);
 
   // Merge duplicates with fresh IDs
-  const merged = importSmartRulesJson(json, "merge");
+  const merged = await importSmartRulesJson(json, "merge");
   expect(merged.collectionsImported).toBe(1);
   expect(merged.rulesImported).toBe(1);
   expect(smartCollections().length).toBe(2);
   expect(tidyRules().length).toBe(2);
 
   // Replace resets back to exact bundle count
-  const replaced = importSmartRulesJson(json, "replace");
+  const replaced = await importSmartRulesJson(json, "replace");
   expect(replaced.collectionsImported).toBe(1);
   expect(replaced.rulesImported).toBe(1);
   expect(smartCollections().length).toBe(1);
@@ -406,12 +406,12 @@ test("exportSmartRulesJson / previewSmartRulesJson / importSmartRulesJson round-
     collectionIds: [smartCollections()[0].id],
     tidyRuleIds: [],
   });
-  const onlyColPrev = previewSmartRulesJson(onlyColJson);
+  const onlyColPrev = await previewSmartRulesJson(onlyColJson);
   expect(onlyColPrev.valid).toBe(true);
   expect(onlyColPrev.collectionsCount).toBe(1);
   expect(onlyColPrev.tidyRulesCount).toBe(0);
 
-  importSmartRulesJson(onlyColJson, "replace", "smart");
+  await importSmartRulesJson(onlyColJson, "replace", "smart");
   expect(smartCollections().length).toBe(1);
   expect(tidyRules().length).toBe(1);
 });
@@ -553,7 +553,7 @@ test("cycle protection applies only to Auto-Watch rules and never blocks manual 
     expect(await validateTidyRuleDraft(bounceMoveDraft)).toBe(null);
     expect(await validateTidyRuleDraft({ ...bounceMoveDraft, autoWatch: true })).not.toBe(null);
     const savedManualBounce = createTidyRule(bounceMoveDraft);
-    expect(toggleTidyRuleAutoWatch(savedManualBounce.id, true)).toBe(false);
+    expect(await toggleTidyRuleAutoWatch(savedManualBounce.id, true)).toBe(false);
 
     // Consecutive duplicate move (A -> B -> B) is blocked for autoWatch as a no-op move
     expect(
@@ -617,7 +617,7 @@ test("cycle protection applies only to Auto-Watch rules and never blocks manual 
 
     // Saving B -> A as manual succeeds, then flipping its autoWatch ON via toggleTidyRuleAutoWatch is blocked
     const savedManualBA = createTidyRule(manualBA);
-    expect(toggleTidyRuleAutoWatch(savedManualBA.id, true)).toBe(false);
+    expect(await toggleTidyRuleAutoWatch(savedManualBA.id, true)).toBe(false);
     expect(tidyRules().find((r) => r.id === savedManualBA.id)?.autoWatch).toBe(false);
 
     // 5. Cross-rule 3-cycle among Auto-Watch rules: A -> B, B -> C, C -> A
@@ -669,11 +669,11 @@ test("cycle protection applies only to Auto-Watch rules and never blocks manual 
     // 6. Disabled Auto C -> A cannot be re-enabled while A -> B is auto-watching,
     //    but succeeds once A -> B turns off autoWatch (switches to manual)
     const disabledAutoCA = createTidyRule({ ...autoCADraft, enabled: false });
-    expect(toggleTidyRuleEnabled(disabledAutoCA.id, true)).toBe(false);
+    expect(await toggleTidyRuleEnabled(disabledAutoCA.id, true)).toBe(false);
     expect(tidyRules().find((r) => r.id === disabledAutoCA.id)?.enabled).toBe(false);
 
-    expect(toggleTidyRuleAutoWatch(autoAB.id, false)).toBe(true);
-    expect(toggleTidyRuleEnabled(disabledAutoCA.id, true)).toBe(true);
+    expect(await toggleTidyRuleAutoWatch(autoAB.id, false)).toBe(true);
+    expect(await toggleTidyRuleEnabled(disabledAutoCA.id, true)).toBe(true);
     expect(tidyRules().find((r) => r.id === disabledAutoCA.id)?.enabled).toBe(true);
   } finally {
     setTidyRulesForTest([]);
@@ -783,7 +783,7 @@ test("reorderTidyRule updates rule priority order and changes first-match winner
   }
 }));
 
-test("importSmartRulesJson auto-pauses Auto-Watch on imported rules that would close a loop", () => {
+test("importSmartRulesJson auto-pauses Auto-Watch on imported rules that would close a loop", async () => {
   const dirA = "C:\\TidyImportCycle\\FolderA";
   const dirB = "C:\\TidyImportCycle\\FolderB";
   setSmartCollectionsForTest([]);
@@ -821,13 +821,13 @@ test("importSmartRulesJson auto-pauses Auto-Watch on imported rules that would c
       ],
     });
 
-    const prev = previewSmartRulesJson(cycleBundle);
+    const prev = await previewSmartRulesJson(cycleBundle);
     expect(prev.valid).toBe(true);
     expect(previewImportAutoWatchConflicts(prev.tidyRules, "replace", "tidy")).toEqual([
       "Imp A to B", "Imp B to A",
     ]);
 
-    const repRes = importSmartRulesJson(cycleBundle, "replace", "tidy");
+    const repRes = await importSmartRulesJson(cycleBundle, "replace", "tidy");
     expect(repRes.rulesImported).toBe(2);
     expect(repRes.autoWatchDisabledCount).toBe(2);
     expect(repRes.autoWatchDisabledNames).toEqual(["Imp A to B", "Imp B to A"]);
@@ -853,7 +853,7 @@ test("importSmartRulesJson auto-pauses Auto-Watch on imported rules that would c
         },
       ],
     });
-    const mergeRes = importSmartRulesJson(singleBA, "merge", "tidy");
+    const mergeRes = await importSmartRulesJson(singleBA, "merge", "tidy");
     expect(mergeRes.autoWatchDisabledCount).toBe(1);
     expect(tidyRules().find((r) => r.name === "Imp B to A Merge")?.autoWatch).toBe(false);
 
@@ -888,7 +888,7 @@ test("importSmartRulesJson auto-pauses Auto-Watch on imported rules that would c
         },
       ],
     });
-    const manRes = importSmartRulesJson(manualBundle, "replace", "tidy");
+    const manRes = await importSmartRulesJson(manualBundle, "replace", "tidy");
     expect(manRes.autoWatchDisabledCount).toBe(0);
   } finally {
     setTidyRulesForTest([]);
@@ -1212,7 +1212,11 @@ test("2000 historical matches do not block a single new arrival", () => withProv
   const root = makeTempFixture("many");
   try {
     setTidyRulesForTest([]);
-    for (let i = 0; i < 2000; i++) FileSystem.writeTextFile(root + "\\" + i + ".txt", "");
+    // Keep slow Windows file creation outside a single JS execution slice.
+    for (let i = 0; i < 2000; i++) {
+      FileSystem.writeTextFile(root + "\\" + i + ".txt", "");
+      if (i % 100 === 99) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
     createTidyRule({
       name: "All", targetFolder: root, enabled: true, autoWatch: true, recursive: false,
       maxDepth: 1, matchMode: "all", conditions: [],
@@ -1243,15 +1247,15 @@ test("import, editing, activation and query reject a disabled selection without 
     expect(await validateTidyRuleDraft(invalid)).not.toBe(null);
     for (const input of [invalid, { tidyRules: [existing, invalid] }]) {
       const text = JSON.stringify(input);
-      expect(previewSmartRulesJson(text).valid).toBe(false);
+      expect((await previewSmartRulesJson(text)).valid).toBe(false);
       let rejected = false;
-      try { importSmartRulesJson(text, "replace", "tidy"); } catch { rejected = true; }
+      try { await importSmartRulesJson(text, "replace", "tidy"); } catch { rejected = true; }
       expect(rejected).toBe(true);
       expect(tidyRules().map((r) => r.id)).toEqual([existing.id]);
     }
     setTidyRulesForTest([{ ...invalid, enabled: false }]);
-    expect(toggleTidyRuleEnabled(invalid.id, true)).toBe(false);
-    expect(toggleTidyRuleAutoWatch(invalid.id, true)).toBe(false);
+    expect(await toggleTidyRuleEnabled(invalid.id, true)).toBe(false);
+    expect(await toggleTidyRuleAutoWatch(invalid.id, true)).toBe(false);
     let blocked = false;
     try { organizerQuery(root, [invalid], true); } catch { blocked = true; }
     expect(blocked).toBe(true);
@@ -1260,14 +1264,14 @@ test("import, editing, activation and query reject a disabled selection without 
     FileSystem.writeTextFile(root + "\\b.pdf", "b");
     const selected = { ...disabled, id: "txt", value: "txt", enabled: true };
     for (const bundled of [false, true]) {
-      const load = (rule: typeof invalid) => {
+      const load = async (rule: typeof invalid) => {
         const text = JSON.stringify(bundled ? { tidyRules: [rule] } : rule);
-        expect(previewSmartRulesJson(text).valid).toBe(true);
-        importSmartRulesJson(text, "replace", "tidy");
+        expect((await previewSmartRulesJson(text)).valid).toBe(true);
+        await importSmartRulesJson(text, "replace", "tidy");
       };
-      load({ ...invalid, conditions: [disabled, selected] });
+      await load({ ...invalid, conditions: [disabled, selected] });
       expect((await planFolderTidy(root)).items.map((i) => i.entry.name)).toEqual(["a.txt"]);
-      load({ ...invalid, conditions: [] });
+      await load({ ...invalid, conditions: [] });
       expect((await planFolderTidy(root)).items.length).toBe(2);
     }
   } finally {
@@ -1527,24 +1531,24 @@ test("an enabled blank OR clause cannot broaden a PDF rule on edit, import, or a
     for (const condition of invalid) {
       const rule = { ...base, conditions: [pdf, condition] };
       expect(await validateTidyRuleDraft(rule)).not.toBe(null);
-      expect(previewSmartRulesJson(JSON.stringify(rule)).valid).toBe(false);
+      expect((await previewSmartRulesJson(JSON.stringify(rule))).valid).toBe(false);
       let rejected = false;
-      try { importSmartRulesJson(JSON.stringify({ tidyRules: [base, rule] }), "replace", "tidy"); }
+      try { await importSmartRulesJson(JSON.stringify({ tidyRules: [base, rule] }), "replace", "tidy"); }
       catch { rejected = true; }
       expect(rejected).toBe(true);
       expect(tidyRules().length).toBe(1);
       setTidyRulesForTest([{ ...rule, enabled: false }]);
-      expect(toggleTidyRuleEnabled(rule.id, true)).toBe(false);
-      expect(toggleTidyRuleAutoWatch(rule.id, true)).toBe(false);
+      expect(await toggleTidyRuleEnabled(rule.id, true)).toBe(false);
+      expect(await toggleTidyRuleAutoWatch(rule.id, true)).toBe(false);
       let blocked = false;
       try { organizerQuery(root, [rule], true); } catch { blocked = true; }
       expect(blocked).toBe(true);
     }
     const selected = { ...base, selectConditions: true, conditions: [pdf, { ...invalid[0], enabled: false }] };
-    importSmartRulesJson(JSON.stringify(selected), "replace", "tidy");
+    await importSmartRulesJson(JSON.stringify(selected), "replace", "tidy");
     expect((await planFolderTidy(root)).items.map((i) => i.entry.name)).toEqual(["invoice.pdf"]);
     const zero = { ...base, conditions: [{ id: "zero", field: "size", op: "lte", value: "", numberValue: 0 }] };
-    importSmartRulesJson(JSON.stringify(zero), "replace", "tidy");
+    await importSmartRulesJson(JSON.stringify(zero), "replace", "tidy");
     expect((await planFolderTidy(root)).items.map((i) => i.entry.name)).toEqual(["invoice.pdf"]);
   } finally {
     FileSystem.deleteEntries([root]);
@@ -1703,3 +1707,143 @@ test("keep-both batches 2000 conflicts, then checks only the remaining occupied 
   expect(seen.has(root + "\\Out\\file2 - Copy.txt")).toBe(false);
   expect(seen.has(root + "\\Out\\file1 - Copy (2).txt")).toBe(false);
 });
+
+test("a tag change invalidates the matching row and a pending recycle request only", () => withProvider(async () => {
+  const root = makeTempFixture("tag_changes");
+  const first = root + "\\first.txt", other = root + "\\other.txt";
+  try {
+    FileSystem.writeTextFile(first, "keep");
+    FileSystem.writeTextFile(other, "move");
+    setTidyRulesForTest([]);
+    createTidyRule({
+      name: "Untagged", enabled: true, targetFolder: root, recursive: false, maxDepth: 1,
+      matchMode: "all", conditions: [{ id: "tag", field: "tag", op: "untagged", value: "" }],
+      action: { kind: "move", destTemplate: "Out", conflictPolicy: "skip" },
+    });
+    const plan = await planFolderTidy(root);
+    expect(plan.items.length).toBe(2);
+    const stamps = new Map(plan.items.map((i) => [i.entry.path, i.stamp]));
+    const tags = new Map(plan.items.map((i) => [i.entry.path, i.queryTags!]));
+    addTagToPaths([first], "red");
+    expect(await confirmedTidyPaths(stamps, tags)).toEqual([other]);
+    const result = await executeTidyPlan(plan);
+    expect(result.errors.length).toBe(1);
+    expect(result.movedCount).toBe(1);
+    expect((await FileSystem.statEntries([first, root + "\\Out\\other.txt"])).length).toBe(2);
+    expect(hasTag(first, "red")).toBe(true);
+    await undoLastAction();
+  } finally {
+    clearTagsOnPaths([first, other]);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("deselecting or blocking a prerequisite cannot leave a dependent file renamed", () => withProvider(async () => {
+  const root = makeTempFixture("dependency");
+  const old = FileSystem.createDir(root, "B") + "\\final.txt";
+  const incoming = root + "\\incoming.txt";
+  try {
+    FileSystem.writeTextFile(old, "old");
+    FileSystem.writeTextFile(incoming, "new");
+    setTidyRulesForTest([]);
+    for (const [name, dest] of [["final", "C"], ["incoming", "B"]]) {
+      const move = { kind: "move", destTemplate: dest, conflictPolicy: "skip" } as const;
+      createTidyRule({
+        name, enabled: true, autoWatch: true, targetFolder: root, recursive: true, maxDepth: 2,
+        matchMode: "all", conditions: [{ id: name, field: "name", op: "startsWith", value: name }],
+        action: move, actions: dest === "B" ? [{ kind: "rename", nameTemplate: "final" }, move] : [move],
+      });
+    }
+    const plan = await planFolderTidy(root);
+    expect(plan.items[1].requiresVacated).toEqual([old]);
+    const result = await executeTidyPlan(plan, new Set([plan.items[1].id]));
+    expect(result.appliedCount).toBe(0);
+    expect(result.errors.length).toBe(1);
+    setTidyAutoWatchEnabled(true);
+    // The second row does not touch C. It must inherit the first row's deferral.
+    const release = reservePaths({ read: [root + "\\C\\final.txt"] });
+    if (typeof release === "string") throw new Error(release);
+    try {
+      const blocked = await executeTidyPlan(plan, undefined, { trigger: "auto" });
+      expect(blocked.busyPaths).toEqual([old, incoming]);
+    } finally {
+      release();
+    }
+    expect((await FileSystem.statEntries([old, incoming])).length).toBe(2);
+    const parked = FileSystem.renameEntry(old, "parked.txt");
+    const stale = await executeTidyPlan(plan);
+    expect(stale.appliedCount).toBe(0);
+    expect((await FileSystem.statEntries([incoming])).length).toBe(1);
+    FileSystem.renameEntry(parked, "final.txt");
+    expect((await executeTidyPlan(plan)).movedCount).toBe(2);
+    await undoLastAction();
+    expect((await FileSystem.statEntries([old, incoming])).length).toBe(2);
+  } finally {
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("a bad template expansion cannot swallow other arrivals or fall through to a later rule", () => withProvider(async () => {
+  const root = makeTempFixture("template");
+  try {
+    setTidyRulesForTest([]);
+    for (const destTemplate of ["{name}", "Fallback"]) {
+      createTidyRule({
+        name: destTemplate, enabled: true, autoWatch: true, targetFolder: root, recursive: false,
+        maxDepth: 1, matchMode: "all", conditions: [],
+        action: { kind: "move", destTemplate, conflictPolicy: "skip" },
+      });
+    }
+    setTidyAutoWatchEnabled(true);
+    await flushAutoWatchFolderNow(root);
+    const bad = root + "\\..txt";
+    FileSystem.writeTextFile(bad, "bad stem");
+    FileSystem.writeTextFile(root + "\\good.txt", "good");
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([bad, root + "\\good\\good.txt"])).length).toBe(2);
+    FileSystem.writeTextFile(root + "\\next.txt", "next");
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([bad, root + "\\next\\next.txt"])).length).toBe(2);
+  } finally {
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("Rust regex validation rejects the entire import and activation before changing rules", () => withProvider(async () => {
+  const root = makeTempFixture("regex_import");
+  try {
+    setTidyRulesForTest([]);
+    const good = createTidyRule({
+      name: "Good", enabled: true, targetFolder: root, recursive: false, maxDepth: 1, matchMode: "all",
+      conditions: [{ id: "rx", field: "name", op: "regex", value: "^report" },
+        { ...createDefaultCondition("size"), ...sizePatch("20", "MB") }],
+      action: { kind: "move", destTemplate: "Out", conflictPolicy: "skip" },
+    });
+    // This compiles in JS but not in the Rust engine used to scan the folder.
+    const broken = { ...good, id: "bad-regex", name: "Bad pattern",
+      conditions: [{ ...good.conditions[0], value: "(?=pdf)" }] };
+    const text = JSON.stringify({ tidyRules: [good, broken] });
+    const preview = await previewSmartRulesJson(text);
+    expect(preview.valid).toBe(false);
+    expect(preview.error?.includes(broken.name)).toBe(true);
+    for (const mode of ["merge", "replace"] as const) {
+      let rejected = false;
+      try { await importSmartRulesJson(text, mode, "tidy"); } catch { rejected = true; }
+      expect(rejected).toBe(true);
+      expect(tidyRules()).toEqual([good]);
+    }
+    setTidyRulesForTest([{ ...broken, enabled: false }]);
+    expect(await toggleTidyRuleEnabled(broken.id, true)).toBe(false);
+    expect(await toggleTidyRuleAutoWatch(broken.id, true)).toBe(false);
+    const selected = { ...good, selectConditions: true,
+      conditions: [...good.conditions, { ...broken.conditions[0], id: "off", enabled: false }] };
+    await importSmartRulesJson(JSON.stringify(selected), "replace", "tidy");
+    FileSystem.writeTextFile(root + "\\report.txt", "x".repeat(25 * 1024));
+    expect((await planFolderTidy(root)).items.length).toBe(0);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+}));

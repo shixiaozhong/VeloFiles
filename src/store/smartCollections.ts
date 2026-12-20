@@ -83,6 +83,7 @@ export interface SmartCondition {
   op: SmartConditionOp;
   value: string;
   numberValue?: number;
+  sizeUnit?: SizeUnit;
   caseSensitive?: boolean;
   /** Used when `selectConditions` is enabled on the collection/rule (default `true`). */
   enabled?: boolean;
@@ -428,6 +429,26 @@ export function parseConditionNumber(text: string): number {
   return /^\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ? Number(raw) : NaN;
 }
 
+type SizeUnit = "KB" | "MB" | "GB";
+const SIZE_MULTIPLIERS = { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 };
+
+export function sizeInput(cond: SmartCondition): { amount: string; unit: SizeUnit } {
+  const bytes = cond.numberValue;
+  if (bytes === undefined || !Number.isFinite(bytes)) {
+    return { amount: cond.value, unit: cond.sizeUnit ?? "MB" };
+  }
+  // Older rules only stored the byte count. Infer an exact unit once, before editing.
+  const unit = cond.sizeUnit ?? (bytes >= 1024 ** 3 && bytes % (1024 ** 3) === 0 ? "GB"
+    : bytes >= 1024 ** 2 && bytes % (1024 ** 2) === 0 ? "MB" : "KB");
+  const mult = SIZE_MULTIPLIERS[unit];
+  const amount = parseConditionNumber(cond.value) * mult === bytes ? cond.value : String(bytes / mult);
+  return { amount, unit };
+}
+
+export function sizePatch(value: string, sizeUnit: SizeUnit) {
+  return { value, sizeUnit, numberValue: parseConditionNumber(value) * SIZE_MULTIPLIERS[sizeUnit] };
+}
+
 export function sanitizeCondition(raw: unknown): SmartCondition | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -446,7 +467,9 @@ export function sanitizeCondition(raw: unknown): SmartCondition | null {
     : numeric && value.trim() ? parseConditionNumber(value) : undefined;
   const caseSensitive = typeof obj.caseSensitive === "boolean" ? obj.caseSensitive : undefined;
   const enabled = typeof obj.enabled === "boolean" ? obj.enabled : undefined;
-  return { id, field, op, value, numberValue, caseSensitive, enabled };
+  const sizeUnit = field === "size" && (obj.sizeUnit === "KB" || obj.sizeUnit === "MB" || obj.sizeUnit === "GB")
+    ? obj.sizeUnit : undefined;
+  return { id, field, op, value, numberValue, sizeUnit, caseSensitive, enabled };
 }
 
 export function sanitizeSmartCollection(raw: unknown): SmartCollection | null {

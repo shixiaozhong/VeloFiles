@@ -2328,6 +2328,8 @@
       "invalidJson": "规则格式无法识别，请检查粘贴内容。",
       "emptyBundle": "未识别到有效的整理规则。"
     },
+    "dependencySkipped": "已跳过“%{name}”，目标路径尚未腾出。请重新检查所选文件。",
+    "invalidDestinations": "已跳过 %{count} 个目标路径无效的文件，请检查“%{path}”的目标模板。",
     "watchIncomplete": "无法完整扫描“%{folder}”，已跳过本次整理。请检查目录或缩小范围。",
     "manualOnly": "解压和移入回收站需要手动预览。请先关闭这条规则的自动整理。",
     "stale": "文件或规则已发生变化，请重新预览。"

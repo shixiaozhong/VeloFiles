@@ -51,6 +51,8 @@ import {
   type SmartConditionField,
   SMART_OPS_BY_FIELD,
   parseConditionNumber,
+  sizeInput,
+  sizePatch,
   type SmartMatchMode,
   type SmartCondition,
   type TidyActionKind,
@@ -143,31 +145,6 @@ function formatPreviewDest(resolvedDir: string, baseFolder: string, fileName?: s
     displayDir = `${baseLabel}\\${normDir.slice(normBase.length + 1)}`;
   }
   return fileName ? `${displayDir}\\${fileName}` : `${displayDir}\\`;
-}
-
-type SizeUnit = "KB" | "MB" | "GB";
-const SIZE_UNIT_MULTIPLIER: Record<SizeUnit, number> = {
-  KB: 1024,
-  MB: 1024 * 1024,
-  GB: 1024 * 1024 * 1024,
-};
-
-function decomposeBytes(bytes: number): { amount: string; unit: SizeUnit } {
-  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  if (safe === 0) return { amount: "0", unit: "KB" };
-  if (safe >= SIZE_UNIT_MULTIPLIER.GB && safe % SIZE_UNIT_MULTIPLIER.GB === 0) {
-    return { amount: String(safe / SIZE_UNIT_MULTIPLIER.GB), unit: "GB" };
-  }
-  if (safe >= SIZE_UNIT_MULTIPLIER.MB && safe % SIZE_UNIT_MULTIPLIER.MB === 0) {
-    return { amount: String(safe / SIZE_UNIT_MULTIPLIER.MB), unit: "MB" };
-  }
-  if (safe >= SIZE_UNIT_MULTIPLIER.KB && safe % SIZE_UNIT_MULTIPLIER.KB === 0) {
-    return { amount: String(safe / SIZE_UNIT_MULTIPLIER.KB), unit: "KB" };
-  }
-  if (safe >= SIZE_UNIT_MULTIPLIER.MB) {
-    return { amount: (safe / SIZE_UNIT_MULTIPLIER.MB).toFixed(1), unit: "MB" };
-  }
-  return { amount: String(Math.max(1, Math.round(safe / SIZE_UNIT_MULTIPLIER.KB))), unit: "KB" };
 }
 
 const MAX_ACTION_STEPS = 5;
@@ -504,6 +481,7 @@ export function TidyRuleDialog() {
       op: defaultOpForField(nextField),
       value: fresh.value,
       numberValue: fresh.numberValue,
+      sizeUnit: undefined,
       caseSensitive: fresh.caseSensitive,
     });
   };
@@ -884,7 +862,7 @@ export function TidyRuleDialog() {
             <Each of={conditions()} key={(c) => c.id}>
               {(cond) => {
                 const opsForRow = () => SMART_OPS_BY_FIELD[cond().field];
-                const sizeParts = () => decomposeBytes(cond().numberValue ?? 100 * 1024 * 1024);
+                const sizeParts = () => sizeInput(cond());
                 const isRowSelected = () => cond().enabled !== false;
                 return (
                   <View
@@ -1003,14 +981,8 @@ export function TidyRuleDialog() {
                       </If>
                       <If when={cond().field === "size"}>
                         <Input
-                          value={Number.isFinite(cond().numberValue) ? sizeParts().amount : cond().value}
-                          onChange={(val) => {
-                            const parsed = parseConditionNumber(val);
-                            const mult = SIZE_UNIT_MULTIPLIER[sizeParts().unit];
-                            updateCondition(cond().id, {
-                              value: val, numberValue: parsed * mult,
-                            });
-                          }}
+                          value={sizeParts().amount}
+                          onChange={(val) => updateCondition(cond().id, sizePatch(val, sizeParts().unit))}
                           placeholder="100"
                           accessibilityLabel={t("smartCollections.editor.sizeAmountA11y")}
                           class="h-7 flex-1 text-xs tabular-nums"
@@ -1020,13 +992,7 @@ export function TidyRuleDialog() {
                             <BaseButton
                               selected={sizeParts().unit === u()}
                               accessibilityLabel={u()}
-                              onPress={() => {
-                                if (!Number.isFinite(cond().numberValue)) return;
-                                const cur = Number.parseFloat(sizeParts().amount);
-                                updateCondition(cond().id, {
-                                  numberValue: (Number.isFinite(cur) && cur >= 0 ? cur : 1) * SIZE_UNIT_MULTIPLIER[u()],
-                                });
-                              }}
+                              onPress={() => updateCondition(cond().id, sizePatch(sizeParts().amount, u()))}
                               class={`h-7 px-1.5 items-center justify-center rounded-(--radius) border ${
                                 sizeParts().unit === u()
                                   ? "border-primary bg-accent"

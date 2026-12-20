@@ -5,10 +5,19 @@ import { activeOrganizerPlugin } from "./plugins";
 import { activeSmartConditions, smartConditionError, toRustCondition } from "./smartCollections";
 import { queryCollection } from "./smartQueryService";
 import { inSmartScope } from "./smartScope";
-import { allTaggedRecords } from "./tags";
+import { allTaggedRecords, tagsForPath, type TagColor } from "./tags";
+import { normalizePathKey } from "./tabsHelpers";
 import type { TidyRule } from "./tidyRules";
 
-type Match = FileEntry & { matchedRules?: number[] };
+type Match = FileEntry & { matchedRules?: number[]; queryTags?: string };
+
+function tagKey(tags: readonly TagColor[]) {
+  return [...tags].sort().join(",");
+}
+
+export function tidyTagsMatch(path: string, expected?: string) {
+  return expected === undefined || tagKey(tagsForPath(path)) === expected;
+}
 
 export function organizerQuery(path: string, rules: TidyRule[], snapshot: boolean) {
   for (const rule of rules) {
@@ -43,13 +52,19 @@ export async function scanOrganizer(path: string, rules: TidyRule[], snapshot: b
       throw new Error(t("tidyRules.stale"));
     }
   }
-  return result.entries as Match[];
+  // Use the tags actually sent to the provider, including files with no tags.
+  // A higher-priority tag rule can also change which rule wins.
+  if (!request.rules.some((r) => r.conditions.some((c) => c.field === "tag"))) {
+    return result.entries as Match[];
+  }
+  const tags = new Map(request.taggedEntries.map((r) => [normalizePathKey(r.path), tagKey(r.tags)]));
+  return result.entries.map((e) => ({ ...e, queryTags: tags.get(normalizePathKey(e.path)) ?? "" })) as Match[];
 }
 
 /** Only new paths count against a watch rule's limit. Preserve first-applicable
  * semantics when the first matching rule would not change a file. */
 export function byRule(entries: Match[], count: number, path: string) {
-  const groups = Array.from({ length: count }, () => [] as FileEntry[]);
+  const groups = Array.from({ length: count }, () => [] as Match[]);
   for (const entry of entries) {
     if (entry.isDir) continue;
     for (const index of entry.matchedRules ?? []) {
