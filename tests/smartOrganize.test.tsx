@@ -13,6 +13,78 @@ function makeTempFixture(tag: string): string {
   );
 }
 
+async function installOrganizer(app: Awaited<ReturnType<typeof open>>) {
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-plugins");
+  await app.waitFor("id:plugins-marketplace-view");
+  await app.press("id:plugins-category-automation");
+  await app.press("id:official-plugin-install-btn-official.smart-organize");
+  await app.waitFor("id:plugin-review-approve");
+  await app.press("id:plugin-review-approve");
+  await app.waitFor("id:official-plugin-manage-btn-official.smart-organize");
+  await app.press("id:official-plugin-manage-btn-official.smart-organize");
+  await app.waitFor("id:settings-tidy-new-btn");
+}
+
+test("partial recycling keeps surviving moves undoable and removes only recycled tags", async () => {
+  const fixture = makeTempFixture("partial_trash");
+  PluginHost.setPluginsDirOverride(FileSystem.createDir(fixture, "_plugins"));
+  await refreshInstalledPlugins();
+  try {
+    const first = fixture + "\\first.txt", second = fixture + "\\second.txt";
+    const removed = fixture + "\\Out\\first.txt", survivor = fixture + "\\Out\\second.txt";
+    FileSystem.writeTextFile(first, "first");
+    FileSystem.writeTextFile(second, "second");
+    const tagged = [first, second].map((path) => [path.toLowerCase(), { path, tags: ["red"] }]);
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        "explorer.tags.v1": JSON.stringify(Object.fromEntries(tagged)),
+        "explorer.tidyRules.v1": JSON.stringify([{
+          id: "partial", name: "Move and recycle", targetFolder: fixture, conditions: [],
+          actions: [{ kind: "move", destTemplate: "Out" }, { kind: "trash" }],
+        }]),
+      },
+      modules: {
+        "os-shell": {
+          "OsShell.trashEntriesAsync": (paths: string[]) => {
+            if (paths.length !== 2 || !paths.includes(removed) || !paths.includes(survivor)) {
+              throw new Error("Unexpected recycle request");
+            }
+            FileSystem.renameEntry(removed, "recycled.tmp");
+            throw new Error("Second item is locked");
+          },
+        },
+      },
+    });
+    await installOrganizer(app);
+    await app.press("label:Close Settings tab");
+    await enterFolder(app, fixture);
+    await app.waitFor("id:tidy-banner-run-btn");
+    await app.press("id:tidy-banner-run-btn");
+    await app.waitFor("id:tidy-plan-row-first.txt");
+    await app.press("id:tidy-dryrun-apply-btn");
+    await app.waitFor("id:tidy-dryrun-dialog", { state: "gone" });
+    const audit = () => JSON.parse(app.storage()["explorer.tidyAudit.v1"] ?? "[]")[0];
+    const tags = () => Object.keys(JSON.parse(app.storage()["explorer.tags.v1"] ?? "{}"));
+    await app.waitUntil(() => !!audit());
+    expect(audit().appliedCount).toBe(3);
+    expect(audit().pairs).toEqual([{ from: second, to: survivor }]);
+    expect(tags()).toEqual([survivor.toLowerCase()]);
+    await app.keyboard.press("mod+z");
+    await app.waitFor("second.txt");
+    expect((await FileSystem.statEntries([first, second, survivor])).map((e) => e.path)).toEqual([second]);
+    expect(tags()).toEqual([second.toLowerCase()]);
+  } finally {
+    PluginHost.stopService("official.smart-organize");
+    PluginHost.setPluginsDirOverride(null);
+    await refreshInstalledPlugins();
+    await deletePluginFixture(fixture);
+  }
+});
+
 test("Folder Auto-Tidy banner previews Dry-Run plan, skips unchecked items, applies tidy, and undoes atomically with Ctrl+Z", async () => {
   const fixture = makeTempFixture("tidy");
   PluginHost.setPluginsDirOverride(FileSystem.createDir(fixture, "_plugins"));
@@ -52,19 +124,7 @@ test("Folder Auto-Tidy banner previews Dry-Run plan, skips unchecked items, appl
         "explorer.tidyRules.v1": JSON.stringify(customTidyRules),
       },
     });
-    await app.waitFor("App.tsx");
-
-    await app.press("label:Settings");
-    await app.waitFor("id:settings-view");
-    await app.press("id:settings-nav-plugins");
-    await app.waitFor("id:plugins-marketplace-view");
-    await app.press("id:plugins-category-automation");
-    await app.press("id:official-plugin-install-btn-official.smart-organize");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
-    await app.waitFor("id:official-plugin-manage-btn-official.smart-organize");
-    await app.press("id:official-plugin-manage-btn-official.smart-organize");
-    await app.waitFor("id:settings-tidy-new-btn");
+    await installOrganizer(app);
     await app.press("label:Close Settings tab");
     // Sidebar Smart Collections tab stays hidden when only Auto-Tidy is enabled
     expect(await app.count("id:sidebar-smart-tab-btn")).toBe(0);
@@ -145,18 +205,7 @@ test("Settings supports Auto-Watch toggle, JSON rule import/export dialog, and A
     });
 
     const app = await open(APP_ENTRY, DESKTOP);
-    await app.waitFor("App.tsx");
-    await app.press("label:Settings");
-    await app.waitFor("id:settings-view");
-    await app.press("id:settings-nav-plugins");
-    await app.waitFor("id:plugins-marketplace-view");
-    await app.press("id:plugins-category-automation");
-    await app.press("id:official-plugin-install-btn-official.smart-organize");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
-    await app.waitFor("id:official-plugin-manage-btn-official.smart-organize");
-    await app.press("id:official-plugin-manage-btn-official.smart-organize");
-    await app.waitFor("id:settings-tidy-new-btn");
+    await installOrganizer(app);
     await app.press("id:settings-tidy-new-btn");
     await app.waitFor("id:tidy-rule-dialog");
     await app.keyboard.press("escape");

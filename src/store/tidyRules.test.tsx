@@ -1570,6 +1570,71 @@ test("retry after a chain interruption refuses an external file in the vacated s
   }
 });
 
+test("a root replaced during enumeration cannot donate its listing to the new baseline", () => withProvider(async () => {
+  const root = makeTempFixture("mid_scan");
+  const inbox = FileSystem.createDir(root, "inbox");
+  try {
+    setTidyRulesForTest([]);
+    createTidyRule({
+      name: "Watch", enabled: true, autoWatch: true, targetFolder: inbox, recursive: false,
+      maxDepth: 1, matchMode: "all", conditions: [],
+      action: { kind: "move", destTemplate: "Sorted", conflictPolicy: "skip" },
+    });
+    setTidyAutoWatchEnabled(true);
+    await flushAutoWatchFolderNow(inbox);
+    const historical = inbox + "\\historical.txt";
+    await flushAutoWatchFolderNow(inbox, async (...args) => {
+      const oldListing = await scanOrganizer(...args);
+      FileSystem.renameEntry(inbox, "old");
+      FileSystem.createDir(root, "inbox");
+      FileSystem.writeTextFile(historical, "old");
+      return oldListing;
+    });
+    // No rebound notification. The next complete scan must only rebuild the baseline.
+    await flushAutoWatchFolderNow(inbox);
+    FileSystem.writeTextFile(inbox + "\\fresh.txt", "new");
+    await flushAutoWatchFolderNow(inbox);
+    expect((await FileSystem.statEntries([historical, inbox + "\\Sorted\\fresh.txt"])).length).toBe(2);
+  } finally {
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("a new file can grow into a size rule while historical and settled edits stay put", () => withProvider(async () => {
+  const root = makeTempFixture("growing");
+  try {
+    setTidyRulesForTest([]);
+    createTidyRule({
+      name: "Large", enabled: true, autoWatch: true, targetFolder: root, recursive: false,
+      maxDepth: 1, matchMode: "all",
+      conditions: [{ id: "size", field: "size", op: "gt", value: "10", numberValue: 10 }],
+      action: { kind: "move", destTemplate: "Sorted", conflictPolicy: "skip" },
+    });
+    const old = root + "\\old.txt", growing = root + "\\growing.txt", settled = root + "\\settled.txt";
+    FileSystem.writeTextFile(old, "a");
+    setTidyAutoWatchEnabled(true);
+    await flushAutoWatchFolderNow(root);
+    FileSystem.writeTextFile(growing, "a");
+    FileSystem.writeTextFile(settled, "b");
+    await flushAutoWatchFolderNow(root);
+    for (const chunk of ["abc", "abcdef", "abcdefghijkl"]) {
+      FileSystem.writeTextFile(growing, chunk);
+      await flushAutoWatchFolderNow(root);
+    }
+    FileSystem.writeTextFile(old, "new contents");
+    FileSystem.writeTextFile(settled, "new contents");
+    await flushAutoWatchFolderNow(root);
+    const files = await FileSystem.statEntries([old, settled, root + "\\Sorted\\growing.txt"]);
+    expect(files.map((e) => e.size)).toEqual([12, 12, 12]);
+  } finally {
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
 test("a rebound root discards its old baseline before sorting later arrivals", () => withProvider(async () => {
   const root = makeTempFixture("rebound");
   try {

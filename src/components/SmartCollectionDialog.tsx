@@ -1,6 +1,6 @@
 // Visual editor dialog for creating and editing multi-directory Smart Collections (`smart://`).
 import type { InputRef } from "nsh";
-import { effect, Scroll, signal, View } from "nsh";
+import { effect, Scroll, signal, untracked, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import {
@@ -143,8 +143,9 @@ export function SmartCollectionDialog() {
       name.set(init?.name ?? "");
       icon.set(init?.icon ?? "sparkles");
       roots.set(init?.roots && init.roots.length > 0 ? [...init.roots] : [defaultDownloads]);
-      recursive.set(init?.recursive ?? smartCollectionsDefaultRecursive());
-      maxDepth.set(Math.min(4, Math.max(1, init?.maxDepth ?? smartCollectionsMaxDepth())));
+      // Quick folders share the settings signal. Read defaults only when opening the draft.
+      recursive.set(init?.recursive ?? untracked(smartCollectionsDefaultRecursive));
+      maxDepth.set(Math.min(4, Math.max(1, init?.maxDepth ?? untracked(smartCollectionsMaxDepth))));
       matchMode.set(init?.matchMode ?? "all");
       selectConditions.set(Boolean(init?.selectConditions));
       const initialConds =

@@ -1290,13 +1290,24 @@ export async function executeTidyPlan(
         // A long extraction or another item in this batch can outlive the previewed source.
         const confirmed = await confirmedTidyPaths(trashQueue, expectedTags);
         if (confirmed.length !== trashQueue.size) errors.push(t("tidyRules.stale"));
-        if (confirmed.length && active()) trashedCount = await OsShell.trashEntriesAsync(confirmed);
-        const removed = new Set(await FileSystem.confirmedMissingPaths(confirmed));
-        clearTagsOnPaths([...removed]);
-        for (let i = movedPairs.length - 1; i >= 0; i--) {
-          if (removed.has(movedPairs[i].to)) {
-            movedPairs.splice(i, 1);
-            snapshots.splice(i, 1);
+        if (confirmed.length && active()) {
+          // The shell can fail after recycling a prefix. Reconcile even on error,
+          // or one missing destination will prevent undo of every surviving move.
+          let partial = false;
+          try {
+            trashedCount = await OsShell.trashEntriesAsync(confirmed);
+          } catch (err) {
+            errors.push(String(err));
+            partial = true;
+          }
+          const removed = new Set(await FileSystem.confirmedMissingPaths(confirmed));
+          if (partial) trashedCount = removed.size;
+          clearTagsOnPaths([...removed]);
+          for (let i = movedPairs.length - 1; i >= 0; i--) {
+            if (removed.has(movedPairs[i].to)) {
+              movedPairs.splice(i, 1);
+              snapshots.splice(i, 1);
+            }
           }
         }
       } catch (err) {

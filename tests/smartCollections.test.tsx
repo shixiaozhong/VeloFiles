@@ -41,6 +41,7 @@ test("Smart Collections are opt-in: hidden by default, enabled via Settings, and
 
     const app = await open(APP_ENTRY, {
       ...DESKTOP,
+      modules: { "os-shell": { "OsShell.pickFolder": () => dirA } },
       storage: {
         "explorer.smartCollections.v1": JSON.stringify(customCollections),
       },
@@ -62,6 +63,21 @@ test("Smart Collections are opt-in: hidden by default, enabled via Settings, and
     await app.press("label:Close Settings tab");
     await app.waitFor("id:sidebar-smart-tab-btn");
     await app.press("id:sidebar-smart-tab-btn");
+    // Changing saved quick folders must not reinitialize the open creation form.
+    await app.press("id:sidebar-smart-add-btn");
+    await app.waitFor("id:smart-dialog-name-input");
+    await app.type("id:smart-dialog-name-input", "Unfinished draft");
+    await app.press("id:smart-dialog-add-cond-btn");
+    await app.press("id:smart-quick-add-custom-btn");
+    await app.waitFor("label:Remove folderA from quick add");
+    expect(app.value("id:smart-dialog-name-input")).toBe("Unfinished draft");
+    await app.press("label:Remove folderA from quick add");
+    await app.waitFor("label:Remove folderA from quick add", { state: "gone" });
+    expect(app.value("id:smart-dialog-name-input")).toBe("Unfinished draft");
+    expect(app.shows("label:Remove folderA")).toBe(true);
+    expect(await app.count("label:Remove rule")).toBe(2);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:smart-collection-dialog", { state: "gone" });
     await app.waitFor("id:sidebar-smart-e2e-reports");
     await app.press("id:sidebar-smart-e2e-reports");
     await app.waitFor("id:smart-collection-banner");

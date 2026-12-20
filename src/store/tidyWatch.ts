@@ -6,8 +6,10 @@ import { t } from "../i18n";
 import { logWarn } from "../logger";
 import { showNotice } from "./actionsCore";
 import { tidyEnabled } from "./plugins";
+import { activeSmartConditions } from "./smartCollections";
 import { tidyFileIdentity } from "./tidyIdentity";
 import { scanOrganizer } from "./tidyQuery";
+import { isTempDownloadEntry } from "./tidyTemplates";
 import { normalizePathKey } from "./tabs";
 import {
   autoWatchTargets,
@@ -18,12 +20,17 @@ import {
 } from "./tidyRules";
 import { tidyAutoWatchDebounceSec, tidyAutoWatchEnabled } from "./tidySettings";
 
+interface KnownFile {
+  id: string;
+  growing?: { size: number; quietScans: number };
+}
+
 interface Watch {
   path: string;
   version: number;
   outputVersion: number;
   rootId?: string;
-  known?: Map<string, string>;
+  known?: Map<string, KnownFile>;
   retries: Map<string, number>;
   retryDelay?: number;
   running?: Promise<void>;
@@ -55,7 +62,7 @@ export function rememberTidyOutput(from: string, to: string, stamp: string) {
     w.retries.delete(source);
     w.retries.delete(target);
     if (target.startsWith(prefix)) {
-      w.known?.set(target, tidyFileIdentity(stamp));
+      w.known?.set(target, { id: tidyFileIdentity(stamp) });
     }
   }
 }
@@ -63,6 +70,9 @@ export function rememberTidyOutput(from: string, to: string, stamp: string) {
 async function readSnapshot(w: Watch, enumerate: typeof scanOrganizer) {
   const rules = autoWatchTidyRulesForFolder(w.path);
   if (!rules.length || !current(w)) return;
+  const before = await FileSystem.directoryIdentity(w.path);
+  if (!current(w)) return;
+  if (!before) throw new Error(t("tidyRules.watchIncomplete", { folder: folderTitleFromPath(w.path) }));
   const entries = (await enumerate(w.path, rules, true, () => current(w))).filter((e) => !e.isDir);
   if (!current(w)) return;
   // One batch, no file contents. Compare identities, not mtimes or sizes.
@@ -72,7 +82,24 @@ async function readSnapshot(w: Watch, enumerate: typeof scanOrganizer) {
   if (!rootId || stamps.length !== entries.length) {
     throw new Error(t("tidyRules.watchIncomplete", { folder: folderTitleFromPath(w.path) }));
   }
-  return { entries, stamps, rootId };
+  if (before !== rootId) {
+    // Never pair a listing from the old directory with the replacement's ID.
+    w.known = undefined;
+    w.retries.clear();
+    w.dirty = true;
+    return;
+  }
+  // Match indices are relative to this exact scan's ordered list of rules.
+  const sizeLimits = rules.map((rule) => {
+    let limit = 0;
+    for (const c of activeSmartConditions(rule.conditions, rule.selectConditions)) {
+      if (c.field !== "size" || (c.op !== "gt" && c.op !== "gte")) continue;
+      const bytes = c.numberValue ?? Number(c.value);
+      limit = Math.max(limit, c.op === "gt" ? Math.floor(bytes) + 1 : Math.ceil(bytes));
+    }
+    return limit;
+  });
+  return { entries, stamps, rootId, sizeLimits };
 }
 
 async function scan(w: Watch, enumerate: typeof scanOrganizer) {
@@ -91,24 +118,37 @@ async function scan(w: Watch, enumerate: typeof scanOrganizer) {
     w.dirty = true;
     return;
   }
-  const { entries, stamps, rootId } = snapshot;
+  const { entries, stamps, rootId, sizeLimits } = snapshot;
   const previous = w.rootId === rootId ? w.known : undefined;
   const retries = w.retries;
   w.retries = new Map();
-  const next = new Map<string, string>();
+  const next = new Map<string, KnownFile>();
   const arrivals = entries.filter((entry, i) => {
     const key = normalizePathKey(entry.path);
     const old = previous?.get(key);
     const id = tidyFileIdentity(stamps[i]);
     // Losing read access temporarily must not turn an old file into a new one.
-    next.set(key, id || old || "");
+    const file: KnownFile = { id: id || old?.id || "" };
+    next.set(key, file);
     if (!previous) return false;
-    if (old === undefined || (id && old && id !== old)) {
-      // A new file at a deferred path gets its own retry budget.
-      retries.delete(key);
-      return true;
+    const fresh = !old || !!(id && old.id && id !== old.id);
+    if (fresh) retries.delete(key);
+    const pending = fresh ? undefined : old?.growing;
+    if (!fresh && !pending && !retries.has(key)) return false;
+
+    // A writer may pause below a size threshold. Only track unmatched arrivals,
+    // and retire them after two quiet scans so later edits stay out of scope.
+    if (entry.matchedRules?.length) {
+      return !pending || (entry.size > pending.size &&
+        entry.matchedRules.some((index) => pending.size < sizeLimits[index]));
     }
-    return retries.has(key);
+    if (isTempDownloadEntry(entry)) return false;
+    const quietScans = pending && entry.size === pending.size ? pending.quietScans + 1 : 0;
+    if (quietScans < 2 && sizeLimits.some((limit) => entry.size < limit)) {
+      file.growing = { size: entry.size, quietScans };
+      w.retryDelay = Math.min(w.retryDelay ?? Infinity, tidyAutoWatchDebounceSec() * 1000);
+    }
+    return false;
   });
   w.rootId = rootId;
   w.known = next;
