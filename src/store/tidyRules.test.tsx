@@ -3,7 +3,8 @@ import { confirmedTidyPaths, moveTidyFile } from "./tidyIdentity";
 import { reservePaths } from "./pathConflicts";
 import { stopDirWatchers, syncDirWatchers } from "./directoryWatch";
 import { setTidyAutoWatchDebounceSec } from "./tidySettings";
-import { draftItem, finalizeTidyItems } from "./tidyPlan";
+import { draftItem, finalizeTidyItems, resolveTidyDestinations } from "./tidyPlan";
+import { createDefaultCondition, type SmartCondition } from "./smartCollections";
 import { organizerQuery } from "./tidyQuery";
 import { addTagToPaths, tagsVersion } from "./tags";
 import { actionToStepDraft, stepDraftToAction } from "../components/tidyActionEditor";
@@ -1502,3 +1503,203 @@ test("a rebound root discards its old baseline before sorting later arrivals", (
     FileSystem.deleteEntries([root]);
   }
 }));
+
+test("an enabled blank OR clause cannot broaden a PDF rule on edit, import, or activation", () => withProvider(async () => {
+  const root = makeTempFixture("invalid_predicate");
+  try {
+    FileSystem.writeTextFile(root + "\\photo.jpg", "jpg");
+    FileSystem.writeTextFile(root + "\\invoice.pdf", "");
+    setTidyRulesForTest([]);
+    const pdf: SmartCondition = { id: "pdf", field: "extension", op: "in", value: "pdf" };
+    const base = createTidyRule({
+      name: "PDF", enabled: true, targetFolder: root, recursive: false, maxDepth: 1, matchMode: "any",
+      conditions: [pdf], action: { kind: "move", destTemplate: "Out", conflictPolicy: "skip" },
+    });
+    const invalid: SmartCondition[] = [
+      createDefaultCondition("name"),
+      { id: "blank", field: "name", op: "glob", value: "  " },
+      { id: "ext", field: "extension", op: "notIn", value: " ,; ... " },
+      { id: "size", field: "size", op: "gte", value: "bad" },
+      { id: "op", field: "size", op: "contains", value: "1" },
+      { id: "negative", field: "size", op: "gte", value: "0", numberValue: -1 },
+      { id: "days", field: "modified", op: "olderThanDays", value: "" },
+    ];
+    for (const condition of invalid) {
+      const rule = { ...base, conditions: [pdf, condition] };
+      expect(await validateTidyRuleDraft(rule)).not.toBe(null);
+      expect(previewSmartRulesJson(JSON.stringify(rule)).valid).toBe(false);
+      let rejected = false;
+      try { importSmartRulesJson(JSON.stringify({ tidyRules: [base, rule] }), "replace", "tidy"); }
+      catch { rejected = true; }
+      expect(rejected).toBe(true);
+      expect(tidyRules().length).toBe(1);
+      setTidyRulesForTest([{ ...rule, enabled: false }]);
+      expect(toggleTidyRuleEnabled(rule.id, true)).toBe(false);
+      expect(toggleTidyRuleAutoWatch(rule.id, true)).toBe(false);
+      let blocked = false;
+      try { organizerQuery(root, [rule], true); } catch { blocked = true; }
+      expect(blocked).toBe(true);
+    }
+    const selected = { ...base, selectConditions: true, conditions: [pdf, { ...invalid[0], enabled: false }] };
+    importSmartRulesJson(JSON.stringify(selected), "replace", "tidy");
+    expect((await planFolderTidy(root)).items.map((i) => i.entry.name)).toEqual(["invoice.pdf"]);
+    const zero = { ...base, conditions: [{ id: "zero", field: "size", op: "lte", value: "", numberValue: 0 }] };
+    importSmartRulesJson(JSON.stringify(zero), "replace", "tidy");
+    expect((await planFolderTidy(root)).items.map((i) => i.entry.name)).toEqual(["invoice.pdf"]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("undo preserves a replaced staging directory and redo does not claim a user directory", () => withProvider(async () => {
+  const root = makeTempFixture("owned");
+  try {
+    const source = root + "\\a.txt";
+    const stage = root + "\\Stage";
+    const out = root + "\\Out";
+    FileSystem.writeTextFile(source, "move");
+    setTidyRulesForTest([]);
+    const first = { kind: "move" as const, destTemplate: "Stage", conflictPolicy: "skip" as const };
+    createTidyRule({
+      name: "Stage", enabled: true, targetFolder: root, recursive: false, maxDepth: 1,
+      matchMode: "all", conditions: [], action: first,
+      actions: [first, { ...first, destTemplate: "Out\\Nested" }],
+    });
+    expect((await executeTidyPlan(await planFolderTidy(root))).movedCount).toBe(2);
+    FileSystem.renameEntry(stage, "old-stage");
+    FileSystem.createDir(root, "Stage");
+    const userStage = await FileSystem.directoryIdentity(stage);
+    const release = reservePaths({ read: [stage] });
+    if (typeof release === "string") throw new Error(release);
+    try {
+      await undoLastAction();
+      expect((await FileSystem.statEntries([source])).length).toBe(0);
+    } finally { release(); }
+    await undoLastAction();
+    expect((await FileSystem.statEntries([source])).length).toBe(1);
+    expect(await FileSystem.directoryIdentity(stage)).toBe(userStage);
+    expect(await FileSystem.directoryIdentity(out)).toBe(null);
+
+    FileSystem.createDir(root, "Out");
+    const userOut = await FileSystem.directoryIdentity(out);
+    await redoLastAction();
+    expect((await FileSystem.statEntries([out + "\\Nested\\a.txt"])).length).toBe(1);
+    await undoLastAction();
+    expect(await FileSystem.directoryIdentity(out)).toBe(userOut);
+    expect(await FileSystem.directoryIdentity(out + "\\Nested")).toBe(null);
+    expect((await FileSystem.statEntries([source, stage, out])).length).toBe(3);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("auto-watch distinguishes same-path arrivals from edits and its own outputs", () => withProvider(async () => {
+  const root = makeTempFixture("arrivals");
+  try {
+    const history = root + "\\history.txt";
+    const source = root + "\\a.txt";
+    FileSystem.writeTextFile(history, "before");
+    setTidyRulesForTest([]);
+    clearTidyAuditLog();
+    createTidyRule({
+      name: "New files", enabled: true, autoWatch: true, targetFolder: root, recursive: true, maxDepth: 2,
+      matchMode: "all", conditions: [], action: { kind: "move", destTemplate: "Sorted", conflictPolicy: "keepBoth" },
+    });
+    setTidyAutoWatchEnabled(true);
+    await flushAutoWatchFolderNow(root);
+    FileSystem.writeTextFile(history, "edited in place");
+    FileSystem.writeTextFile(source, "first");
+    await flushAutoWatchFolderNow(root);
+    // No empty snapshot in between these two arrivals.
+    FileSystem.writeTextFile(source, "second");
+    await flushAutoWatchFolderNow(root);
+    const first = root + "\\Sorted\\a.txt", second = root + "\\Sorted\\a - Copy.txt";
+    expect((await FileSystem.statEntries([history, first, second])).map((e) => e.size)).toEqual([15, 5, 6]);
+    await undoLastAction();
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([source])).length).toBe(1);
+    // A different file replaces a known path before the next scan.
+    FileSystem.renameEntry(history, "parked.tmp");
+    FileSystem.writeTextFile(history, "different file");
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([source, root + "\\Sorted\\history.txt"])).length).toBe(2);
+    expect(tidyAuditLog().length).toBe(3);
+  } finally {
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("auto-watch retries a busy path without another notification and preserves later arrivals", () => withProvider(async () => {
+  const root = makeTempFixture("watch_busy");
+  const busy = root + "\\first.txt";
+  const unrelated = root + "\\other.tmp";
+  let release: (() => void) | undefined;
+  try {
+    setTidyRulesForTest([]);
+    clearTidyAuditLog();
+    createTidyRule({
+      name: "Incoming", enabled: true, autoWatch: true, targetFolder: root, recursive: false, maxDepth: 1,
+      matchMode: "all", conditions: [], action: { kind: "move", destTemplate: "Out", conflictPolicy: "skip" },
+    });
+    setTidyAutoWatchEnabled(true);
+    // No OS watcher: only the bounded retry timer can pick up the deferred item.
+    await flushAutoWatchFolderNow(root);
+    const held = reservePaths({ read: [busy, unrelated] });
+    if (typeof held === "string") throw new Error(held);
+    release = held;
+    FileSystem.writeTextFile(busy, "first");
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([busy])).length).toBe(1);
+    FileSystem.writeTextFile(root + "\\second.txt", "second");
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([busy, root + "\\Out\\second.txt"])).length).toBe(2);
+    release();
+    release = undefined;
+    for (let i = 0; i < 60 && tidyAuditLog().length < 2; i++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    }
+    expect((await FileSystem.statEntries([root + "\\Out\\first.txt"])).length).toBe(1);
+    expect(tidyAuditLog().length).toBe(2);
+    await flushAutoWatchFolderNow(root);
+    expect(tidyAuditLog().length).toBe(2);
+  } finally {
+    release?.();
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("keep-both batches 2000 conflicts, then checks only the remaining occupied names", async () => {
+  const root = "C:\\Inbox";
+  const move = { kind: "move" as const, destTemplate: "Out", conflictPolicy: "keepBoth" as const };
+  const drafts = Array.from({ length: 2000 }, (_, n) => {
+    const name = "file" + n + ".txt";
+    const entry = { name, path: root + "\\" + name, extension: "txt", isDir: false, kind: "document" } as FileEntry;
+    return draftItem(entry, root, [move], "test", "Test");
+  });
+  const sizes: number[] = [];
+  const items = await resolveTidyDestinations(drafts, async (paths) => {
+    sizes.push(paths.length);
+    return sizes.length === 1 ? paths.map((path) => ({ path })) : [];
+  });
+  expect(sizes).toEqual([2000, 2000]);
+  expect(items.every((item, i) => item.conflict && !item.willSkip &&
+    item.destPath === root + "\\Out\\file" + i + " - Copy.txt")).toBe(true);
+
+  const seen = new Set<string>();
+  const more = await resolveTidyDestinations(drafts.slice(0, 3), async (paths) => {
+    for (const path of paths) {
+      expect(seen.has(path)).toBe(false);
+      seen.add(path);
+    }
+    return paths.filter((path) => /file[01]\.txt$|file0 - Copy\.txt$/.test(path)).map((path) => ({ path }));
+  });
+  expect(more.map((i) => i.destPath)).toEqual([
+    root + "\\Out\\file0 - Copy (2).txt", root + "\\Out\\file1 - Copy.txt", root + "\\Out\\file2.txt",
+  ]);
+  expect(seen.has(root + "\\Out\\file2 - Copy.txt")).toBe(false);
+  expect(seen.has(root + "\\Out\\file1 - Copy (2).txt")).toBe(false);
+});

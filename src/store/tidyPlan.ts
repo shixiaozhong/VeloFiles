@@ -91,16 +91,16 @@ export function draftItem(
   let extractDestDir: string | undefined;
   for (const [index, action] of actions.entries()) {
     const from = current.path;
-    const parent = FileSystem.parentDir(from) ?? base;
     let target: string | undefined;
     if (action.kind === "move" || action.kind === "rename") {
       target = action.kind === "move"
         ? copies.get(index) ?? joinPath(resolveTidyDestDir(action.destTemplate, current, base, now), current.name)
-        : joinPath(parent, resolveTidyRenameTarget(action.nameTemplate, current, now));
+        : joinPath(FileSystem.parentDir(from) ?? base, resolveTidyRenameTarget(action.nameTemplate, current, now));
       if (normalizePathKey(from) === normalizePathKey(target)) continue;
       current = { ...current, path: target, name: folderTitleFromPath(target) };
     } else if (action.kind === "extract") {
       if (!FileSystem.isSupportedArchive(from)) continue;
+      const parent = FileSystem.parentDir(from) ?? base;
       const template = action.destTemplate.trim() || archiveStemName(current.name);
       target = extractDestDir = resolveTidyDestDir(template, current, parent, now);
       willTrash = action.trashArchiveAfter;
@@ -120,38 +120,54 @@ export function draftItem(
   };
 }
 
-/** Read destinations in batches. Only collisions and the paths derived from
- * renamed copies need additional lookups. Never pick a new name during execution. */
-export async function finalizeTidyItems(drafts: Draft[]): Promise<TidyPlanItem[]> {
-  const key = normalizePathKey;
+/** Resolve all missing paths in a round together. Tentative decisions are
+ * replayed in the original order after reading the disk. A changed copy name
+ * can produce more paths through later templates. No guesses reach execution. */
+export async function resolveTidyDestinations(
+  drafts: Draft[],
+  stat: (paths: string[]) => Promise<{ path: string }[]> = (paths) => FileSystem.statEntries(paths),
+): Promise<TidyPlanItem[]> {
   const disk = new Map<string, boolean>();
+  for (;;) {
+    const missing = new Map<string, string>();
+    const exists = (path: string) => {
+      const k = normalizePathKey(path);
+      if (!disk.has(k)) missing.set(k, path);
+      return disk.get(k) === true;
+    };
+    const items = planDestinations(drafts, exists);
+    if (!missing.size) return items;
+    const paths = [...missing.values()];
+    for (let offset = 0; offset < paths.length; offset += 4096) {
+      const batch = paths.slice(offset, offset + 4096);
+      const found = await stat(batch);
+      for (const path of batch) disk.set(normalizePathKey(path), false);
+      for (const entry of found) disk.set(normalizePathKey(entry.path), true);
+    }
+  }
+}
+
+function planDestinations(drafts: Draft[], exists: (path: string) => boolean): TidyPlanItem[] {
+  const key = normalizePathKey;
   const occupied = new Set<string>();
   const released = new Set<string>();
   const cursors = new Map<string, number>();
-  async function inspect(paths: string[]) {
-    const missing = paths.filter((p) => !disk.has(key(p)));
-    if (!missing.length) return;
-    const found = await FileSystem.statEntries([...new Set(missing)]);
-    for (const path of missing) disk.set(key(path), false);
-    for (const entry of found) disk.set(key(entry.path), true);
-  }
-  const taken = (path: string) => occupied.has(key(path)) || (!released.has(key(path)) && disk.get(key(path)));
-  async function freeCopy(path: string) {
-    let n = cursors.get(key(path)) ?? 1;
-    for (;;) {
-      const candidates = Array.from({ length: 16 }, (_, i) => numberedCopyVariant(path, n + i));
-      await inspect(candidates);
-      for (const candidate of candidates) {
-        n++;
-        if (!taken(candidate)) {
-          cursors.set(key(path), n);
-          return candidate;
-        }
+  const taken = (path: string) => occupied.has(key(path)) || (!released.has(key(path)) && exists(path));
+  function freeCopy(path: string) {
+    const start = cursors.get(key(path)) ?? 1;
+    for (let n = start; ; n++) {
+      const candidate = numberedCopyVariant(path, n);
+      if (taken(candidate)) continue;
+      // Only read ahead after the first alternate has also collided. This
+      // bounds round trips for long runs of existing numbered copies.
+      if (n > start) {
+        for (let i = 1; i <= Math.min(16, n - start); i++) exists(numberedCopyVariant(path, n + i));
       }
+      cursors.set(key(path), n + 1);
+      return candidate;
     }
   }
 
-  await inspect(drafts.flatMap((d) => d.steps.flatMap((s) => s.target ? [s.target] : [])));
   const items: TidyPlanItem[] = [];
   for (let draft of drafts) {
     const copies = new Map<number, string>();
@@ -159,14 +175,13 @@ export async function finalizeTidyItems(drafts: Draft[]): Promise<TidyPlanItem[]
     for (let i = 0; i < draft.steps.length; i++) {
       const { action, target, index } = draft.steps[i];
       if (!target) continue;
-      if (!disk.has(key(target))) await inspect([target]);
       if (!taken(target)) continue;
       conflict = true;
       if (action.kind !== "move" || action.conflictPolicy !== "keepBoth") {
         willSkip = true;
         break;
       }
-      copies.set(index, await freeCopy(target));
+      copies.set(index, freeCopy(target));
       draft = draftItem(draft.entry, draft.base, draft.actions, draft.ruleId, draft.ruleName, draft.now, copies);
     }
     const { base, now, actions: original, ...plan } = draft;
@@ -178,6 +193,12 @@ export async function finalizeTidyItems(drafts: Draft[]): Promise<TidyPlanItem[]
     }
   }
 
+  return items;
+}
+
+export async function finalizeTidyItems(drafts: Draft[]): Promise<TidyPlanItem[]> {
+  const items = await resolveTidyDestinations(drafts);
+  const key = normalizePathKey;
   // Reject every participant in a shared extraction target, including collisions
   // with intermediate moves. This remains safe when the user deselects a row.
   const counts = new Map<string, number>();

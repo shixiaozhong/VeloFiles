@@ -5,7 +5,8 @@ import { Button as BaseButton, Switch } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import {
   type SmartConditionField,
-  type SmartConditionOp,
+  SMART_OPS_BY_FIELD,
+  parseConditionNumber,
   type SmartMatchMode,
 } from "../store/smartCollections";
 import { OsShell } from "os-shell";
@@ -67,16 +68,6 @@ const FIELD_OPTIONS: readonly SmartConditionField[] = [
   "tag",
 ];
 
-const OPS_BY_FIELD: Record<SmartConditionField, readonly SmartConditionOp[]> = {
-  name: ["contains", "notContains", "startsWith", "endsWith", "equals", "glob", "regex"],
-  extension: ["in", "notIn"],
-  category: ["is", "isNot"],
-  size: ["gte", "gt", "lte", "lt"],
-  modified: ["withinDays", "olderThanDays"],
-  entryType: ["is", "isNot"],
-  tag: ["hasAny", "hasColor", "untagged"],
-};
-
 const CATEGORY_OPTIONS = [
   "image",
   "video",
@@ -99,6 +90,7 @@ const SIZE_UNIT_MULTIPLIER: Record<SizeUnit, number> = {
 
 function decomposeBytes(bytes: number): { amount: string; unit: SizeUnit } {
   const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safe === 0) return { amount: "0", unit: "KB" };
   if (safe >= SIZE_UNIT_MULTIPLIER.GB && safe % SIZE_UNIT_MULTIPLIER.GB === 0) {
     return { amount: String(safe / SIZE_UNIT_MULTIPLIER.GB), unit: "GB" };
   }
@@ -682,7 +674,7 @@ export function SmartCollectionDialog() {
             <View class="gap-1.5">
               <Each of={conditions()} key={(c) => c.id}>
                 {(cond) => {
-                  const opsForRow = () => OPS_BY_FIELD[cond().field];
+                  const opsForRow = () => SMART_OPS_BY_FIELD[cond().field];
                   const sizeParts = () => decomposeBytes(cond().numberValue ?? 100 * 1024 * 1024);
                   const isRowSelected = () => cond().enabled !== false;
 
@@ -837,12 +829,12 @@ export function SmartCollectionDialog() {
 
                         <If when={cond().field === "size"}>
                           <Input
-                            value={sizeParts().amount}
+                            value={Number.isFinite(cond().numberValue) ? sizeParts().amount : cond().value}
                             onChange={(val) => {
-                              const parsed = Number.parseFloat(val);
+                              const parsed = parseConditionNumber(val);
                               const mult = SIZE_UNIT_MULTIPLIER[sizeParts().unit];
                               updateCondition(cond().id, {
-                                numberValue: Number.isFinite(parsed) && parsed >= 0 ? parsed * mult : 0,
+                                value: val, numberValue: parsed * mult,
                               });
                             }}
                             placeholder="100"
@@ -858,6 +850,7 @@ export function SmartCollectionDialog() {
                                     selected={selected()}
                                     accessibilityLabel={u()}
                                     onPress={() => {
+                                      if (!Number.isFinite(cond().numberValue)) return;
                                       const curVal = Number.parseFloat(sizeParts().amount);
                                       const num = Number.isFinite(curVal) && curVal >= 0 ? curVal : 1;
                                       updateCondition(cond().id, {
@@ -888,11 +881,11 @@ export function SmartCollectionDialog() {
 
                         <If when={cond().field === "modified"}>
                           <Input
-                            value={String(Math.round(cond().numberValue ?? 7))}
+                            value={Number.isFinite(cond().numberValue) ? String(cond().numberValue) : cond().value}
                             onChange={(val) => {
-                              const parsed = Number.parseInt(val, 10);
+                              const parsed = parseConditionNumber(val);
                               updateCondition(cond().id, {
-                                numberValue: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0,
+                                value: val, numberValue: parsed,
                               });
                             }}
                             placeholder="7"

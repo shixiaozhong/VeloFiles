@@ -1,4 +1,4 @@
-//! Plans group names, checks locks and removes empty directories during undo.
+//! Plans group names and checks locks. The host owns all file mutations.
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -54,13 +54,6 @@ pub fn is_file_writable(path: &str) -> bool {
 
 fn organizer(request: &Value) -> Option<Result<Value, String>> {
     match request["op"].as_str()? {
-        // Atomic empty-directory removal only. Never recursively delete on undo.
-        "removeEmptyDir" => {
-            let path = Path::new(request["path"].as_str()?);
-            let removed = fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.is_symlink())
-                && fs::remove_dir(path).is_ok();
-            Some(Ok(json!({"removed": removed})))
-        }
         "group" => {
             let by_extension = request["mode"] == "extension";
             let groups: Vec<_> = request["extensions"]
@@ -98,6 +91,7 @@ mod tests {
             json!(["PNG", "PDF", "STL", "Other", "ABC"])
         );
         assert!(organizer(&json!({"op":"start"})).is_none());
+        assert!(organizer(&json!({"op":"removeEmptyDir","path":"unused"})).is_none());
     }
 
     #[test]

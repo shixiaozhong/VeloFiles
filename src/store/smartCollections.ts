@@ -378,6 +378,56 @@ const OPS = [
 export type SmartConditionOp = typeof OPS[number];
 const VALID_OPS = new Set<string>(OPS);
 
+export const SMART_OPS_BY_FIELD: Record<SmartConditionField, readonly SmartConditionOp[]> = {
+  name: ["contains", "notContains", "startsWith", "endsWith", "equals", "glob", "regex"],
+  extension: ["in", "notIn"],
+  category: ["is", "isNot"],
+  size: ["gte", "gt", "lte", "lt"],
+  modified: ["withinDays", "olderThanDays"],
+  entryType: ["is", "isNot"],
+  tag: ["hasAny", "hasColor", "untagged"],
+};
+
+/** Do not let a missing value silently turn a predicate into a match-all. */
+export function smartConditionError(rule: Pick<SmartCollection, "conditions" | "selectConditions">): string | null {
+  const active = activeSmartConditions(rule.conditions, rule.selectConditions);
+  if (rule.conditions.length && !active.length) return t("smartCollections.errors.noSelectedConditions");
+  for (const cond of active) {
+    const value = cond.value.trim().toLowerCase();
+    if (!SMART_OPS_BY_FIELD[cond.field]?.includes(cond.op)) return t("smartCollections.errors.invalidCondition");
+    switch (cond.field) {
+      case "name":
+        if (!value) return t(cond.op === "regex" ? "smartCollections.errors.regexEmpty" : "smartCollections.errors.nameEmpty");
+        break;
+      case "extension":
+        if (!value.split(/[,;\s]+/).some((part) => part.replace(/^\.+/, ""))) {
+          return t("smartCollections.errors.extensionEmpty");
+        }
+        break;
+      case "modified":
+      case "size": {
+        const n = cond.numberValue ?? parseConditionNumber(value);
+        if (!Number.isFinite(n) || n < 0) return t("smartCollections.errors.numberInvalid");
+        break;
+      }
+      case "category":
+        if (!VALID_CATEGORY_SET.has(value)) return t("smartCollections.errors.invalidCondition");
+        break;
+      case "entryType":
+        if (!["file", "folder", "dir", "directory"].includes(value)) return t("smartCollections.errors.invalidCondition");
+        break;
+      case "tag":
+        if (cond.op === "hasColor" && !isTagColor(value)) return t("smartCollections.errors.invalidCondition");
+    }
+  }
+  return null;
+}
+
+export function parseConditionNumber(text: string): number {
+  const raw = text.trim();
+  return /^\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ? Number(raw) : NaN;
+}
+
 export function sanitizeCondition(raw: unknown): SmartCondition | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -390,10 +440,10 @@ export function sanitizeCondition(raw: unknown): SmartCondition | null {
   if (!field || !op) return null;
   const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : nextConditionId();
   const value = typeof obj.value === "string" ? obj.value : "";
-  const numberValue =
-    typeof obj.numberValue === "number" && Number.isFinite(obj.numberValue)
-      ? Math.max(0, obj.numberValue)
-      : undefined;
+  const numeric = field === "size" || field === "modified";
+  const numberValue = typeof obj.numberValue === "number" ? obj.numberValue
+    : numeric && obj.numberValue != null ? NaN
+    : numeric && value.trim() ? parseConditionNumber(value) : undefined;
   const caseSensitive = typeof obj.caseSensitive === "boolean" ? obj.caseSensitive : undefined;
   const enabled = typeof obj.enabled === "boolean" ? obj.enabled : undefined;
   return { id, field, op, value, numberValue, caseSensitive, enabled };
@@ -581,25 +631,18 @@ export async function validateSmartCollectionDraft(draft: SmartCollectionDraft):
   if (cleanRoots.length === 0) {
     return t("smartCollections.errors.rootsRequired");
   }
+  const error = smartConditionError(draft);
+  if (error) return error;
   const active = activeSmartConditions(draft.conditions, draft.selectConditions);
-  if (draft.selectConditions && draft.conditions.length > 0 && active.length === 0) {
-    return t("smartCollections.errors.noSelectedConditions");
-  }
   for (const cond of active) {
     if (cond.field === "name" && cond.op === "regex") {
       const pattern = cond.value.trim();
-      if (!pattern) {
-        return t("smartCollections.errors.regexEmpty");
-      }
       try {
         const reply = await callProvider(activeSmartCollectionsPlugin, { op: "validate", pattern, sensitive: !!cond.caseSensitive });
         if (reply.error) return t("smartCollections.errors.regexInvalid", { detail: reply.error });
       } catch (err) {
         return String(err);
       }
-    }
-    if (cond.field === "extension" && !cond.value.trim()) {
-      return t("smartCollections.errors.extensionEmpty");
     }
   }
   return null;
@@ -813,6 +856,8 @@ export async function executeSmartCollectionQuery(
     : [];
 
   try {
+    const error = smartConditionError(col);
+    if (error) throw new Error(error);
     const res = await queryCollection(activeSmartCollectionsPlugin, {
       roots: col.roots,
       recursive: col.recursive,

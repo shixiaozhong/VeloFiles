@@ -1,4 +1,3 @@
-import { tidyConditionError } from "./tidyQuery";
 import { assertTidySource, confirmedTidyPaths, moveTidyFile, type TidySnapshot } from "./tidyIdentity";
 import { buildTidyPlan, draftItem, finalizeTidyItems } from "./tidyPlan";
 import {
@@ -24,7 +23,7 @@ import {
   beginOperation,
   showNotice,
 } from "./actionsCore";
-import { reservePaths } from "./pathConflicts";
+import { pathConflict, reservePaths } from "./pathConflicts";
 import { rememberTidyOutput } from "./tidyWatch";
 import { discardTidyHistory, pushUndo } from "./actionsHistory";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
@@ -40,6 +39,7 @@ interface TidyTagUndoOp {
 }
 import {
   activeSmartConditions,
+  smartConditionError,
   importSmartCollectionsData,
   sanitizeCondition,
   sanitizeSmartCollection,
@@ -191,10 +191,13 @@ export interface TidyExecutionResult {
   skippedCount: number;
   deferredLockedCount: number;
   deferredPaths?: string[];
+  busyPaths?: string[];
   undoable: boolean;
   auditLogId?: string;
   errors: string[];
 }
+
+type CreatedDir = { path: string; identity: string };
 
 export interface TidyRunLogEntry {
   id: string;
@@ -205,7 +208,7 @@ export interface TidyRunLogEntry {
   ruleNames: string[];
   pairs: TransferPair[];
   tagOps?: TidyTagUndoOp[];
-  createdDirs?: string[];
+  createdDirs?: CreatedDir[];
   rolledBack?: boolean;
   progress?: { undo: boolean; completed: number };
   snapshots?: TidySnapshot[];
@@ -405,7 +408,7 @@ function sanitizeTidyRule(raw: unknown, importing = false): TidyRule | null {
   const conditions = obj.conditions.map(sanitizeCondition).filter((c): c is SmartCondition => !!c);
   // Never turn a malformed filter into a match-all rule.
   if (conditions.length !== obj.conditions.length) return null;
-  const conditionError = tidyConditionError({ conditions, selectConditions: obj.selectConditions === true });
+  const conditionError = smartConditionError({ conditions, selectConditions: obj.selectConditions === true });
   if (conditionError && importing) throw new Error(conditionError);
   const presetNameKey =
     typeof obj.presetNameKey === "string" && isTidyPresetNameKey(obj.presetNameKey)
@@ -786,7 +789,7 @@ export async function validateTidyRuleDraft(
 ): Promise<string | null> {
   if (!draft.name.trim()) return t("tidyRules.errors.nameRequired");
   if (!isAbsoluteWindowsPath(draft.targetFolder.trim())) return t("tidyRules.errors.folderRequired");
-  const conditionError = tidyConditionError(draft);
+  const conditionError = smartConditionError(draft);
   if (conditionError) return conditionError;
   const active = activeSmartConditions(draft.conditions, draft.selectConditions);
   for (const cond of active) {
@@ -836,7 +839,7 @@ function generateTidyRuleId(name: string): string {
 }
 
 export function createTidyRule(draft: TidyRuleDraft): TidyRule {
-  const conditionError = tidyConditionError(draft);
+  const conditionError = smartConditionError(draft);
   if (conditionError) throw new Error(conditionError);
   const actionList = getTidyRuleActions(draft).map((a) => ({ ...a }));
   const created: TidyRule = {
@@ -868,7 +871,7 @@ export function createTidyRule(draft: TidyRuleDraft): TidyRule {
 export function updateTidyRule(id: string, draft: TidyRuleDraft): TidyRule | undefined {
   const existing = getTidyRule(id);
   if (!existing) return undefined;
-  const conditionError = tidyConditionError(draft);
+  const conditionError = smartConditionError(draft);
   if (conditionError) throw new Error(conditionError);
   const trimmedName = draft.name.trim();
   const keepPresetKey =
@@ -908,7 +911,7 @@ export function toggleTidyRuleEnabled(id: string, enabled: boolean): boolean {
   if (enabled) {
     const existing = getTidyRule(id);
     if (existing) {
-      const err = tidyConditionError(existing) ?? validateAutoWatchLoopSafety({ ...existing, enabled: true }, id);
+      const err = smartConditionError(existing) ?? validateAutoWatchLoopSafety({ ...existing, enabled: true }, id);
       if (err) {
         showNotice(err, true);
         return false;
@@ -928,7 +931,7 @@ export function toggleTidyRuleAutoWatch(id: string, autoWatch: boolean): boolean
   if (autoWatch) {
     const existing = getTidyRule(id);
     if (existing) {
-      const err = tidyConditionError(existing) ?? validateAutoWatchLoopSafety({ ...existing, autoWatch: true }, id);
+      const err = smartConditionError(existing) ?? validateAutoWatchLoopSafety({ ...existing, autoWatch: true }, id);
       if (err) {
         showNotice(err, true);
         return false;
@@ -1023,9 +1026,7 @@ export async function planSingleRuleTidy(ruleId: string, current = () => true): 
   return buildTidyPlan(rule.targetFolder, [rule], tidyRulesVersion, undefined, current);
 }
 
-async function ensureDirTracked(dirPath: string, createdDirs: Set<string>): Promise<void> {
-  const existing = await FileSystem.statEntries([dirPath]);
-  if (existing.length > 0 && existing[0].isDir) return;
+async function ensureDirTracked(dirPath: string, createdDirs?: CreatedDir[]): Promise<void> {
   const missingChain: string[] = [];
   let cur: string | null = dirPath;
   while (cur) {
@@ -1038,9 +1039,8 @@ async function ensureDirTracked(dirPath: string, createdDirs: Set<string>): Prom
     const target = missingChain[i];
     const parent = FileSystem.parentDir(target);
     if (!parent) continue;
-    const created = await FileSystem.createDirAsync(parent, folderTitleFromPath(target));
-    if (normalizePathKey(created) !== normalizePathKey(target)) throw new Error(t("tidyRules.stale"));
-    createdDirs.add(created);
+    const identity = await FileSystem.createTidyDir(target);
+    if (identity) createdDirs?.push({ path: target, identity });
   }
 }
 
@@ -1057,6 +1057,8 @@ export async function executeTidyPlan(
   }
   const active = () => tidyEnabled() && version === tidyRulesVersion() &&
     (trigger !== "auto" || (tidyAutoWatchEnabled() && (options?.isCurrent?.() ?? true)));
+  const write = trigger === "auto" ? [] : [plan.folderPath];
+  const busyPaths: string[] = [];
   const targets = plan.items.filter((item) => {
     if (!active() || item.willSkip || item.entry.isDir) return false;
     if (trigger === "auto" && (!getTidyRule(item.ruleId)?.autoWatch ||
@@ -1068,7 +1070,21 @@ export async function executeTidyPlan(
         throw new Error(t("tidyRules.stale"));
       }
     }
-    if (selectedIds) return selectedIds.has(item.id);
+    if (selectedIds && !selectedIds.has(item.id)) return false;
+    // Check and reserve synchronously. A busy file must not block unrelated
+    // arrivals in this root, and each intermediate destination stays protected.
+    const paths = [item.entry.path];
+    for (const { action, target } of item.steps) {
+      if (!target) continue;
+      const parent = action.kind === "move" && FileSystem.parentDir(target);
+      if (parent) paths.push(parent);
+      paths.push(target);
+    }
+    if (trigger === "auto" && pathConflict({ write: paths })) {
+      busyPaths.push(item.entry.path);
+      return false;
+    }
+    write.push(...paths);
     return true;
   });
 
@@ -1081,6 +1097,7 @@ export async function executeTidyPlan(
       extractedCount: 0,
       trashedCount: 0,
       skippedCount: plan.items.length,
+      busyPaths,
       deferredLockedCount: 0,
       undoable: false,
       errors: [],
@@ -1088,14 +1105,7 @@ export async function executeTidyPlan(
   }
 
   const release = reservePaths({
-    write: [plan.folderPath, ...targets.flatMap((item) => [
-      item.entry.path,
-      ...item.steps.flatMap(({ action, target }) => {
-        if (!target) return [];
-        const parent = FileSystem.parentDir(target);
-        return action.kind === "move" && parent ? [parent, target] : [target];
-      }),
-    ])],
+    write,
     trash: targets.some((i) => i.willTrash) ? "add" : undefined,
   });
   if (typeof release === "string") throw new Error(release);
@@ -1105,7 +1115,7 @@ export async function executeTidyPlan(
   const movedPairs: TransferPair[] = [];
   const pendingTags: TidyTagUndoOp[] = [];
   let tagOps: TidyTagUndoOp[] = [];
-  const createdDirs = new Set<string>();
+  const createdDirs: CreatedDir[] = [];
   const errors: string[] = [];
   const trashQueue = new Map<string, string>();
   let movedCount = 0;
@@ -1203,7 +1213,7 @@ export async function executeTidyPlan(
       } finally {
         // Keep earlier successful steps undoable even when a later step fails.
         if (normalizePathKey(curPath) !== normalizePathKey(origPath)) {
-          rememberTidyOutput(curPath);
+          rememberTidyOutput(origPath, curPath, stamp);
           const pair = { from: origPath, to: curPath };
           movedPairs.push(pair);
           snapshots.push({ stamp });
@@ -1263,7 +1273,7 @@ export async function executeTidyPlan(
       pairs: movedPairs,
       snapshots,
       tagOps: tagOps.length > 0 ? tagOps : undefined,
-      createdDirs: createdDirs.size > 0 ? Array.from(createdDirs) : undefined,
+      createdDirs: createdDirs.length ? createdDirs : undefined,
       rolledBack: false,
     };
     auditLogId = entry.id;
@@ -1336,6 +1346,7 @@ export async function executeTidyPlan(
     skippedCount,
     deferredLockedCount,
     deferredPaths,
+    busyPaths,
     undoable,
     auditLogId,
     errors,
@@ -1355,7 +1366,11 @@ async function replayTidy(record: TidyRunLogEntry, undo: boolean): Promise<boole
     persistAuditLog(log);
   };
   const paths = entry.pairs.flatMap((p) => [p.from, p.to]);
-  const release = reservePaths({ write: [...paths, ...(entry.tagOps ?? []).map((op) => op.path)] });
+  // Older audit entries only stored strings and cannot establish ownership.
+  const owned = (entry.createdDirs ?? []).filter((dir) => dir?.path && dir.identity);
+  const release = reservePaths({
+    write: [...paths, ...(entry.tagOps ?? []).map((op) => op.path), ...owned.map((dir) => dir.path)],
+  });
   if (typeof release === "string") {
     showNotice(release, true);
     return false;
@@ -1370,17 +1385,22 @@ async function replayTidy(record: TidyRunLogEntry, undo: boolean): Promise<boole
       snapshot: entry.snapshots?.[i],
     }));
     if (undo) pairs.reverse();
+    // A redo may reuse directories created by the user after undo. Retain only
+    // those we actually created in this redo, including its completed prefix.
+    const created = !undo && entry.progress ? owned : [];
     await replayTidyFiles(entry, pairs, undo, async (from, to, stamp) => {
       const parent = FileSystem.parentDir(to);
-      if (parent) await ensureDirTracked(parent, new Set());
+      if (parent) await ensureDirTracked(parent, undo ? undefined : created);
       const next = await moveTidyFile(from, to, stamp);
-      rememberTidyOutput(to);
+      if (!undo) entry.createdDirs = created;
+      rememberTidyOutput(from, to, next);
       return next;
     });
-    if (undo && tidyEnabled()) {
-      for (const path of [...(entry.createdDirs ?? [])].sort((a, b) => b.length - a.length)) {
-        await callProvider(activeOrganizerPlugin, { op: "removeEmptyDir", path }).catch(() => {});
+    if (undo) {
+      for (const dir of owned.sort((a, b) => b.path.length - a.path.length)) {
+        await FileSystem.removeCreatedDir(dir.path, dir.identity).catch(() => false);
       }
+      entry.createdDirs = undefined;
     }
     save(true);
     showNotice(t(undo ? "tidyRules.rollbackSuccess" : "tidyRules.execSuccessUndoable", {

@@ -5,6 +5,12 @@ export interface TidySnapshot {
   stamp: string;
 }
 
+// file_stamp is volume-fileId-size-mtime. Edits change the latter two
+// fields, but only replacement should count as a new arrival.
+export function tidyFileIdentity(stamp: string): string {
+  return stamp.split("-", 2).join("-");
+}
+
 export async function assertTidySource(path: string, stamp: string) {
   if (!stamp || (await FileSystem.fileStamps([path]))[0] !== stamp) {
     throw new Error(t("tidyRules.stale"));

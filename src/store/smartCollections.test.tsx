@@ -123,6 +123,22 @@ test("validateSmartCollectionDraft enforces name, roots, extensions, and regex s
   ).toBe(null);
 }));
 
+test("collection editor rejects ineffective conditions but accepts zero thresholds", async () => {
+  const base = {
+    name: "Documents", icon: "sparkles" as const, roots: [FileSystem.currentDir()],
+    recursive: false, maxDepth: 1, matchMode: "any" as const,
+  };
+  const pdf = { id: "pdf", field: "extension" as const, op: "in" as const, value: "pdf" };
+  const blank = { id: "blank", field: "name" as const, op: "contains" as const, value: "  " };
+  expect(await validateSmartCollectionDraft({ ...base, conditions: [pdf, blank] })).not.toBe(null);
+  expect(await validateSmartCollectionDraft({
+    ...base, conditions: [{ id: "zero", field: "size", op: "lte", value: "", numberValue: 0 }],
+  })).toBe(null);
+  expect(await validateSmartCollectionDraft({
+    ...base, selectConditions: true, conditions: [pdf, { ...blank, enabled: false }],
+  })).toBe(null);
+});
+
 test("CRUD operations and executeSmartCollectionQuery match real files across multiple roots", () => withProvider(async () => {
   const fixture = makeTempFixture("crud");
   try {

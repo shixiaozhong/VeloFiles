@@ -2,7 +2,7 @@ import { type FileEntry } from "explorer-fs";
 import { t } from "../i18n";
 import { folderTitleFromPath } from "../format";
 import { activeOrganizerPlugin } from "./plugins";
-import { activeSmartConditions, toRustCondition } from "./smartCollections";
+import { activeSmartConditions, smartConditionError, toRustCondition } from "./smartCollections";
 import { queryCollection } from "./smartQueryService";
 import { inSmartScope } from "./smartScope";
 import { allTaggedRecords } from "./tags";
@@ -10,22 +10,9 @@ import type { TidyRule } from "./tidyRules";
 
 type Match = FileEntry & { matchedRules?: number[] };
 
-/** An intentionally empty condition list is different from a disabled selection. */
-export function tidyConditionError(rule: Pick<TidyRule, "conditions" | "selectConditions">): string | null {
-  const active = activeSmartConditions(rule.conditions, rule.selectConditions);
-  if (rule.conditions.length && !active.length) return t("smartCollections.errors.noSelectedConditions");
-  for (const cond of active) {
-    if (cond.field === "extension" && !cond.value.trim()) return t("smartCollections.errors.extensionEmpty");
-    if (cond.field === "name" && cond.op === "regex" && !cond.value.trim()) {
-      return t("smartCollections.errors.regexEmpty");
-    }
-  }
-  return null;
-}
-
 export function organizerQuery(path: string, rules: TidyRule[], snapshot: boolean) {
   for (const rule of rules) {
-    const error = tidyConditionError(rule);
+    const error = smartConditionError(rule);
     if (error) throw new Error(error);
   }
   const filters = rules.map((rule) => ({

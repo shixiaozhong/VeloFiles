@@ -90,12 +90,39 @@ impl FileSystem {
         }
     }
 
-    /// Keep directory creation and renames off the UI thread on slow drives.
-    pub async fn create_dir_async(parent: String, name: String) -> Result<String, String> {
+    /// Capture the identity immediately after creation. A directory without an
+    /// identity can still receive files but is never removed automatically.
+    pub async fn create_tidy_dir(path: String) -> Result<Option<String>, String> {
+        let create = move || {
+            let target = std::path::Path::new(&path);
+            let parent = target.parent().and_then(|p| p.to_str()).ok_or("Invalid parent")?;
+            let name = target.file_name().and_then(|s| s.to_str()).ok_or("Invalid name")?;
+            let created = ops::create_dir(parent, name)?;
+            if std::path::Path::new(&created) != target {
+                return Err("Unexpected directory name".to_owned());
+            }
+            Ok(copy_snapshot::directory_identity(target))
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        { blocking(move || ops::create_dir(&parent, &name)).await.map_err(|e| e.to_string())? }
+        { blocking(create).await.map_err(|e| e.to_string())? }
         #[cfg(target_arch = "wasm32")]
-        { ops::create_dir(&parent, &name) }
+        { create() }
+    }
+
+    /// Optional undo cleanup. If identity or emptiness cannot be verified, keep it.
+    pub async fn remove_created_dir(path: String, expected: String) -> bool {
+        #[cfg(windows)]
+        {
+            blocking(move || {
+                copy_snapshot::remove_created_dir(std::path::Path::new(&path), &expected)
+                    .unwrap_or(false)
+            }).await.unwrap_or(false)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (path, expected);
+            false
+        }
     }
 
     /// Move a previewed regular file without replacing a late arrival. Return
@@ -740,6 +767,28 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nsh_fs_test_{tag}_{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tidy_cleanup_only_removes_the_original_empty_directory() {
+        let root = make_temp_dir("tidy_owned_dir");
+        let dir = root.join("Out");
+        fs::create_dir(&dir).unwrap();
+        let expected = copy_snapshot::directory_identity(&dir).unwrap();
+        let child = dir.join("user.txt");
+        fs::write(&child, "keep").unwrap();
+        assert!(!copy_snapshot::remove_created_dir(&dir, &expected).unwrap_or(false));
+        assert_eq!(fs::read_to_string(&child).unwrap(), "keep");
+        fs::remove_file(child).unwrap();
+        let original = root.join("original");
+        fs::rename(&dir, &original).unwrap();
+        fs::create_dir(&dir).unwrap();
+        assert!(!copy_snapshot::remove_created_dir(&dir, &expected).unwrap());
+        assert!(dir.is_dir());
+        assert!(copy_snapshot::remove_created_dir(&original, &expected).unwrap());
+        assert!(!original.exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

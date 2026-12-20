@@ -70,7 +70,7 @@ enum CompiledCondition {
         cutoff_ms: f64,
     },
     EntryType {
-        want_dir: Option<bool>,
+        want_dir: bool,
         negate: bool,
     },
     TagHasAny,
@@ -114,7 +114,7 @@ fn compile_regex(pattern: &str, case_sensitive: bool) -> Result<Regex, String> {
 
 /// Validates a regular expression pattern using the same settings as smart collection queries.
 pub fn validate_smart_regex(pattern: &str, case_sensitive: bool) -> Result<(), String> {
-    if pattern.is_empty() {
+    if pattern.trim().is_empty() {
         return Err("Regular expression cannot be empty.".to_owned());
     }
     compile_regex(pattern, case_sensitive).map(|_| ())
@@ -128,108 +128,118 @@ fn parse_extension_list(raw: &str) -> HashSet<String> {
 }
 
 fn compile_condition(cond: &SmartConditionInput, now_ms: f64) -> Result<CompiledCondition, String> {
+    use SmartConditionOp::*;
+    let invalid = || format!("Invalid {:?} condition for {:?}", cond.op, cond.field);
+    let number = || {
+        cond.number_value
+            .or_else(|| cond.value.trim().parse::<f64>().ok())
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .ok_or_else(invalid)
+    };
     let case_sensitive = cond.case_sensitive.unwrap_or(false);
     match cond.field {
         SmartConditionField::Name => {
             let raw = cond.value.trim();
+            if raw.is_empty() {
+                return Err(invalid());
+            }
             let needle = if case_sensitive {
                 raw.to_owned()
             } else {
                 raw.to_lowercase()
             };
             match cond.op {
-                SmartConditionOp::Contains => Ok(CompiledCondition::NameContains {
+                Contains => Ok(CompiledCondition::NameContains {
                     needle,
                     case_sensitive,
                 }),
-                SmartConditionOp::NotContains => Ok(CompiledCondition::NameNotContains {
+                NotContains => Ok(CompiledCondition::NameNotContains {
                     needle,
                     case_sensitive,
                 }),
-                SmartConditionOp::StartsWith => Ok(CompiledCondition::NameStartsWith {
+                StartsWith => Ok(CompiledCondition::NameStartsWith {
                     needle,
                     case_sensitive,
                 }),
-                SmartConditionOp::EndsWith => Ok(CompiledCondition::NameEndsWith {
+                EndsWith => Ok(CompiledCondition::NameEndsWith {
                     needle,
                     case_sensitive,
                 }),
-                SmartConditionOp::Equals => Ok(CompiledCondition::NameEquals {
+                Equals => Ok(CompiledCondition::NameEquals {
                     needle,
                     case_sensitive,
                 }),
-                SmartConditionOp::Glob => Ok(CompiledCondition::NameGlob {
+                Glob => Ok(CompiledCondition::NameGlob {
                     pattern: needle,
                     case_sensitive,
                 }),
-                SmartConditionOp::Regex => {
+                Regex => {
                     let regex = compile_regex(raw, case_sensitive)?;
                     Ok(CompiledCondition::NameRegex { regex })
                 }
-                _ => Ok(CompiledCondition::NameContains {
-                    needle,
-                    case_sensitive,
-                }),
+                _ => Err(invalid()),
             }
         }
         SmartConditionField::Extension => {
             let exts = parse_extension_list(&cond.value);
+            if exts.is_empty() {
+                return Err(invalid());
+            }
             match cond.op {
-                SmartConditionOp::NotIn => Ok(CompiledCondition::ExtensionNotIn { exts }),
-                _ => Ok(CompiledCondition::ExtensionIn { exts }),
+                NotIn => Ok(CompiledCondition::ExtensionNotIn { exts }),
+                In => Ok(CompiledCondition::ExtensionIn { exts }),
+                _ => Err(invalid()),
             }
         }
         SmartConditionField::Category => {
-            let kind = parse_file_kind(&cond.value).unwrap_or(FileKind::File);
+            let kind = parse_file_kind(&cond.value).ok_or_else(invalid)?;
             match cond.op {
-                SmartConditionOp::IsNot => Ok(CompiledCondition::CategoryIsNot { kind }),
-                _ => Ok(CompiledCondition::CategoryIs { kind }),
+                IsNot => Ok(CompiledCondition::CategoryIsNot { kind }),
+                Is => Ok(CompiledCondition::CategoryIs { kind }),
+                _ => Err(invalid()),
             }
         }
-        SmartConditionField::Size => {
-            let bytes = cond
-                .number_value
-                .or_else(|| cond.value.trim().parse::<f64>().ok())
-                .unwrap_or(0.0)
-                .max(0.0);
-            let op = match cond.op {
-                SmartConditionOp::Gt
-                | SmartConditionOp::Gte
-                | SmartConditionOp::Lt
-                | SmartConditionOp::Lte => cond.op,
-                _ => SmartConditionOp::Gte,
-            };
-            Ok(CompiledCondition::SizeCmp { op, bytes })
-        }
+        SmartConditionField::Size => match cond.op {
+            Gt | Gte | Lt | Lte => Ok(CompiledCondition::SizeCmp {
+                op: cond.op,
+                bytes: number()?,
+            }),
+            _ => Err(invalid()),
+        },
         SmartConditionField::Modified => {
-            let days = cond
-                .number_value
-                .or_else(|| cond.value.trim().parse::<f64>().ok())
-                .unwrap_or(7.0)
-                .max(0.0);
-            let cutoff_ms = (now_ms - days * MS_PER_DAY).max(0.0);
+            let cutoff_ms = (now_ms - number()? * MS_PER_DAY).max(0.0);
             match cond.op {
-                SmartConditionOp::OlderThanDays => {
-                    Ok(CompiledCondition::ModifiedOlderThanDays { cutoff_ms })
-                }
-                _ => Ok(CompiledCondition::ModifiedWithinDays { cutoff_ms }),
+                OlderThanDays => Ok(CompiledCondition::ModifiedOlderThanDays { cutoff_ms }),
+                WithinDays => Ok(CompiledCondition::ModifiedWithinDays { cutoff_ms }),
+                _ => Err(invalid()),
             }
         }
         SmartConditionField::EntryType => {
+            if !matches!(cond.op, Is | IsNot) {
+                return Err(invalid());
+            }
             let want_dir = match cond.value.trim().to_ascii_lowercase().as_str() {
-                "folder" | "dir" | "directory" => Some(true),
-                "file" => Some(false),
-                _ => None,
+                "folder" | "dir" | "directory" => true,
+                "file" => false,
+                _ => return Err(invalid()),
             };
-            let negate = cond.op == SmartConditionOp::IsNot;
+            let negate = cond.op == IsNot;
             Ok(CompiledCondition::EntryType { want_dir, negate })
         }
         SmartConditionField::Tag => match cond.op {
-            SmartConditionOp::Untagged => Ok(CompiledCondition::TagUntagged),
-            SmartConditionOp::HasColor => Ok(CompiledCondition::TagHasColor {
-                color: cond.value.trim().to_ascii_lowercase(),
-            }),
-            _ => Ok(CompiledCondition::TagHasAny),
+            Untagged => Ok(CompiledCondition::TagUntagged),
+            HasColor => {
+                let color = cond.value.trim().to_ascii_lowercase();
+                if !matches!(
+                    color.as_str(),
+                    "red" | "orange" | "yellow" | "green" | "blue" | "purple"
+                ) {
+                    return Err(invalid());
+                }
+                Ok(CompiledCondition::TagHasColor { color })
+            }
+            HasAny => Ok(CompiledCondition::TagHasAny),
+            _ => Err(invalid()),
         },
     }
 }
@@ -277,9 +287,6 @@ fn eval_condition(
             needle,
             case_sensitive,
         } => {
-            if needle.is_empty() {
-                return true;
-            }
             if *case_sensitive {
                 entry.name.contains(needle.as_str())
             } else {
@@ -290,9 +297,6 @@ fn eval_condition(
             needle,
             case_sensitive,
         } => {
-            if needle.is_empty() {
-                return true;
-            }
             if *case_sensitive {
                 !entry.name.contains(needle.as_str())
             } else {
@@ -303,9 +307,6 @@ fn eval_condition(
             needle,
             case_sensitive,
         } => {
-            if needle.is_empty() {
-                return true;
-            }
             if *case_sensitive {
                 entry.name.starts_with(needle.as_str())
             } else {
@@ -316,9 +317,6 @@ fn eval_condition(
             needle,
             case_sensitive,
         } => {
-            if needle.is_empty() {
-                return true;
-            }
             if *case_sensitive {
                 entry.name.ends_with(needle.as_str())
             } else {
@@ -339,9 +337,6 @@ fn eval_condition(
             pattern,
             case_sensitive,
         } => {
-            if pattern.is_empty() {
-                return true;
-            }
             let target = if *case_sensitive {
                 entry.name.as_str()
             } else {
@@ -377,10 +372,7 @@ fn eval_condition(
             entry.modified_ms > 0.0 && entry.modified_ms < *cutoff_ms
         }
         CompiledCondition::EntryType { want_dir, negate } => {
-            let matched = match want_dir {
-                Some(dir) => entry.is_dir == *dir,
-                None => true,
-            };
+            let matched = entry.is_dir == *want_dir;
             if *negate { !matched } else { matched }
         }
         CompiledCondition::TagHasAny => tag_map
@@ -690,6 +682,53 @@ mod tests {
             max_results: 100,
             tagged_entries: Vec::new(),
         }
+    }
+
+    #[test]
+    fn invalid_predicates_never_broaden_an_organizer_query() {
+        use SmartConditionField::*;
+        use SmartConditionOp::*;
+        let check = |field, op, value: &str, number_value| {
+            compile_condition(
+                &SmartConditionInput {
+                    field,
+                    op,
+                    value: value.into(),
+                    number_value,
+                    case_sensitive: None,
+                },
+                1000.0,
+            )
+            .is_ok()
+        };
+        for op in [
+            Contains,
+            NotContains,
+            StartsWith,
+            EndsWith,
+            Equals,
+            Glob,
+            Regex,
+        ] {
+            assert!(!check(Name, op, "  ", None));
+        }
+        for op in [In, NotIn] {
+            assert!(!check(Extension, op, " , ; ... ", None));
+            assert!(check(Extension, op, ".pdf; jpg", None));
+        }
+        for (field, op) in [(Size, Gte), (Modified, OlderThanDays)] {
+            for bad in ["", "bad", "-1", "NaN", "inf"] {
+                assert!(!check(field, op, bad, None));
+            }
+            assert!(!check(field, op, "0", Some(-1.0)));
+            assert!(check(field, op, "0", None));
+            assert!(check(field, op, "", Some(0.0)));
+        }
+        assert!(!check(Size, Contains, "1", None));
+        assert!(!check(Category, IsNot, "unknown", None));
+        assert!(!check(EntryType, Is, "", None));
+        assert!(!check(Tag, HasColor, "", None));
+        assert!(check(Tag, Untagged, "", None));
     }
 
     #[test]

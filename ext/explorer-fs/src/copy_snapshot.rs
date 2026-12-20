@@ -110,6 +110,48 @@ pub(crate) fn directory_identity(path: &Path) -> Option<String> {
     Some(format!("{volume}-{index}"))
 }
 
+/// Check and remove the same directory through a single handle. Windows rejects
+/// disposition of a nonempty directory. Never follow a junction during undo.
+#[cfg(windows)]
+pub(crate) fn remove_created_dir(path: &Path, expected: &str) -> io::Result<bool> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{BOOLEAN, HANDLE};
+    use windows::Win32::Storage::FileSystem::{
+        DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FileDispositionInfo, SetFileInformationByHandle,
+    };
+
+    let handle = fs::OpenOptions::new()
+        .access_mode((DELETE | FILE_READ_ATTRIBUTES).0)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(path)?;
+    let meta = handle.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Ok(false);
+    }
+    let (volume, index) = identity(&handle, &meta)?;
+    if format!("{volume}-{index}") != expected {
+        return Ok(false);
+    }
+    let disposition = FILE_DISPOSITION_INFO {
+        DeleteFile: BOOLEAN(1),
+    };
+    // The handle and disposition stay alive for the entire synchronous call.
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(handle.as_raw_handle()),
+            FileDispositionInfo,
+            std::ptr::from_ref(&disposition).cast(),
+            std::mem::size_of_val(&disposition) as u32,
+        )
+    }
+    .map_err(io::Error::other)?;
+    Ok(true)
+}
+
 pub(crate) fn file_stamp(path: &Path) -> Option<String> {
     let stamp = stamp(path).ok()?;
     let (size, modified) = stamp.file?;
