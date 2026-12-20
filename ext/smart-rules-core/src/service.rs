@@ -1,6 +1,6 @@
 //! NDJSON service. Scans run off the request loop so polling never waits on disk I/O.
 use crate::{
-    query_smart_collection,
+    query::query_with_cancel,
     types::{SmartQueryRequest, SmartQueryResult},
     validate_smart_regex,
 };
@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{self, BufRead, Write},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -17,19 +21,23 @@ use std::{
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Request {
     Validate { pattern: String, sensitive: bool },
-    Start { query: SmartQueryRequest },
+    Start { id: u64, query: SmartQueryRequest },
+    Cancel { id: u64 },
     Poll { id: u64 },
 }
 
 enum Job {
-    Running(JoinHandle<Result<SmartQueryResult, String>>, Instant),
+    Running(
+        JoinHandle<Result<SmartQueryResult, String>>,
+        Instant,
+        Arc<AtomicBool>,
+    ),
     Ready(SmartQueryResult, Instant),
 }
 
 #[derive(Default)]
 struct Service {
     jobs: HashMap<u64, Job>,
-    next_id: u64,
 }
 
 impl Service {
@@ -38,32 +46,52 @@ impl Service {
             Request::Validate { pattern, sensitive } => {
                 Ok(json!({"error":validate_smart_regex(&pattern, sensitive).err()}))
             }
-            Request::Start { query } => {
+            Request::Cancel { id } => {
+                if let Some(Job::Running(handle, _, flag)) = self.jobs.get(&id) {
+                    flag.store(true, Ordering::Relaxed);
+                    if !handle.is_finished() {
+                        return Ok(json!({"pending":true}));
+                    }
+                }
+                self.jobs.remove(&id);
+                Ok(json!({"pending":false}))
+            }
+            Request::Start { id, query } => {
                 self.jobs.retain(|_, job| match job {
                     Job::Ready(_, since) => since.elapsed() < Duration::from_secs(60),
-                    Job::Running(handle, since) => {
-                        !handle.is_finished() || since.elapsed() < Duration::from_secs(60)
+                    Job::Running(handle, since, cancel) => {
+                        !handle.is_finished()
+                            || (!cancel.load(Ordering::Relaxed)
+                                && since.elapsed() < Duration::from_secs(130))
                     }
                 });
                 if self.jobs.len() >= 8 {
                     return Err("Too many active collection queries".into());
                 }
-                self.next_id += 1;
+                // IDs belong to the host, which outlives a service restart.
+                if id == 0 || self.jobs.contains_key(&id) {
+                    return Err("Invalid or duplicate collection query".into());
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                let worker = cancel.clone();
                 let handle = thread::Builder::new()
-                    .spawn(move || query_smart_collection(&query))
+                    .spawn(move || query_with_cancel(&query, &worker))
                     .map_err(|e| e.to_string())?;
                 self.jobs
-                    .insert(self.next_id, Job::Running(handle, Instant::now()));
-                Ok(json!({"id":self.next_id}))
+                    .insert(id, Job::Running(handle, Instant::now(), cancel));
+                Ok(json!({"id":id}))
             }
             Request::Poll { id } => {
-                if let Some(Job::Running(handle, _)) = self.jobs.get(&id) {
+                if let Some(Job::Running(handle, _, cancel)) = self.jobs.get(&id) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("Cancelled collection query".into());
+                    }
                     if !handle.is_finished() {
                         return Ok(json!({"pending":true}));
                     }
                 }
                 let mut result = match self.jobs.remove(&id).ok_or("Unknown collection query")? {
-                    Job::Running(handle, _) => {
+                    Job::Running(handle, _, _) => {
                         handle.join().map_err(|_| "Query worker stopped")??
                     }
                     Job::Ready(result, _) => result,
@@ -72,7 +100,11 @@ impl Service {
                 let mut bytes = 0;
                 let mut count = 0;
                 for entry in result.entries.iter().take(512) {
-                    bytes += entry.path.len() + entry.name.len() + entry.extension.len() + 256;
+                    bytes += entry.path.len()
+                        + entry.name.len()
+                        + entry.extension.len()
+                        + 256
+                        + entry.matched_rules.len() * 8;
                     if count > 0 && bytes > 1_000_000 {
                         break;
                     }
@@ -124,7 +156,7 @@ mod tests {
                 .unwrap();
         assert!(service.call(invalid).unwrap()["error"].is_string());
         let query = json!({
-            "op": "start",
+            "op": "start", "id": 41,
             "query": {
                 "roots": [env!("CARGO_MANIFEST_DIR")], "recursive":false, "includeHidden":false,
                 "maxDepth":1,"matchMode":"all","maxResults":100,"taggedEntries":[],
@@ -132,9 +164,16 @@ mod tests {
             }
         });
         let reply = service
-            .call(serde_json::from_value(query).unwrap())
+            .call(serde_json::from_value(query.clone()).unwrap())
             .unwrap();
         let id = reply["id"].as_u64().unwrap();
+        assert_eq!(id, 41);
+        assert!(service.call(Request::Poll { id: 40 }).is_err());
+        assert!(
+            service
+                .call(serde_json::from_value(query.clone()).unwrap())
+                .is_err()
+        );
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let page = service.call(Request::Poll { id }).unwrap();
@@ -148,6 +187,15 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(service.call(Request::Poll { id }).is_err());
+        let mut restarted = Service::default();
+        let mut next = query;
+        next["id"] = json!(42);
+        restarted
+            .call(serde_json::from_value(next).unwrap())
+            .unwrap();
+        assert!(restarted.call(Request::Poll { id: 41 }).is_err());
+        restarted.call(Request::Cancel { id: 42 }).unwrap();
+        assert!(restarted.call(Request::Poll { id: 42 }).is_err());
     }
 
     #[test]
@@ -155,6 +203,7 @@ mod tests {
         let mut service = Service::default();
         let entries = (0..513)
             .map(|i| FileEntry {
+                matched_rules: vec![],
                 name: i.to_string(),
                 path: i.to_string(),
                 is_dir: false,

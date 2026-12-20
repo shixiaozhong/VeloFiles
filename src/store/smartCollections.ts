@@ -1,3 +1,4 @@
+import { inSmartScope } from "./smartScope";
 // Dynamic multi-directory Smart Collections (`smart://`) store, presets, query runner, and editor state.
 import { batch, signal, Storage } from "nsh";
 import {
@@ -783,6 +784,7 @@ const latestQueries = new Map<string, symbol>();
 export async function executeSmartCollectionQuery(
   id: string,
   globalShowHidden: boolean,
+  current = () => true,
 ): Promise<DirListing> {
   const col = getSmartCollection(id);
   const path = smartViewPath(id);
@@ -805,12 +807,9 @@ export async function executeSmartCollectionQuery(
   const token = Symbol();
   latestQueries.set(id, token);
   const usesTags = smartCollectionUsesTags(col);
-  const roots = col.roots.map((root) => root.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() + "/");
   const taggedEntries = usesTags
-    ? allTaggedRecords().filter((r) => {
-        const key = r.path.replace(/\\/g, "/").toLowerCase();
-        return roots.some((root) => key.startsWith(root));
-      }).map((r) => ({ path: r.path, tags: r.tags }))
+    ? allTaggedRecords().filter((r) => col.roots.some((root) =>
+        inSmartScope(r.path, root, col.recursive ? col.maxDepth : 1)))
     : [];
 
   try {
@@ -823,8 +822,12 @@ export async function executeSmartCollectionQuery(
       conditions: activeSmartConditions(col.conditions, col.selectConditions).map(toRustCondition),
       maxResults: 2000,
       taggedEntries,
-    });
-    if (latestQueries.get(id) !== token || getSmartCollection(id) !== col) {
+    }, () => current() && getSmartCollection(id) === col);
+    if (res.entries.some((entry) => !col.roots.some((root) =>
+      inSmartScope(entry.path, root, col.recursive ? col.maxDepth : 1)))) {
+      throw new Error(t("smartCollections.errors.unavailable"));
+    }
+    if (!current() || latestQueries.get(id) !== token || getSmartCollection(id) !== col) {
       return { path, entries: res.entries };
     }
     _queryMetaMap.update((m) => ({
@@ -841,7 +844,7 @@ export async function executeSmartCollectionQuery(
     }));
     return { path, entries: res.entries };
   } catch (err) {
-    if (latestQueries.get(id) !== token || getSmartCollection(id) !== col) throw err;
+    if (!current() || latestQueries.get(id) !== token || getSmartCollection(id) !== col) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     _queryMetaMap.update((m) => ({
       ...m,

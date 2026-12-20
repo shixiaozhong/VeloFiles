@@ -1,5 +1,13 @@
 // Unit tests for Auto-Tidy template expansion, Dry-Run planning, execution, and atomic Ctrl+Z batch undo/redo.
+import { organizerQuery } from "./tidyQuery";
+import { addTagToPaths, tagsVersion } from "./tags";
+import { actionToStepDraft, stepDraftToAction } from "../components/tidyActionEditor";
+import { applyTidyTags, replayTidyFiles } from "./tidyReplay";
+import type { TidyRunLogEntry } from "./tidyRules";
+import { withQuerySlot } from "./smartQueryService";
+import { inSmartScope } from "./smartScope";
 import { expect, test } from "nsh/test";
+import { deletePluginFixture } from "../../tests/testHelpers";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import {
   autoWatchTargets,
@@ -70,7 +78,7 @@ async function withProvider(run: () => Promise<void>) {
     PluginHost.stopService("official.smart-organize");
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([dir]);
+    await deletePluginFixture(dir);
   }
 }
 
@@ -96,6 +104,12 @@ test("template resolvers expand date/category/ext/name tokens and skip temp down
   expect(resolveTidyDestDir("{category}\\{year}-{month}", sample, "C:\\Downloads")).toBe(
     "C:\\Downloads\\Documents\\2026-12",
   );
+  expect(resolveTidyDestDir("\\\\nas.example\\share\\{category}", sample, "C:\\")).toBe("\\\\nas.example\\share\\Documents");
+  expect(resolveTidyDestDir("D:\\", sample, "C:\\")).toBe("D:\\");
+  expect(inSmartScope("C:\\a\\b.txt", "C:\\a", 1)).toBe(true);
+  expect(inSmartScope("C:\\ab\\b.txt", "C:\\a", 1)).toBe(false);
+  expect(inSmartScope("C:\\a\\sub\\b.txt", "C:\\a", 1)).toBe(false);
+  expect(inSmartScope("C:\\a\\..\\b.txt", "C:\\a", 3)).toBe(false);
   const now = new Date();
   const nowYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const nowYmd = `${nowYm}-${String(now.getDate()).padStart(2, "0")}`;
@@ -909,6 +923,15 @@ test("changed files and disabled providers are skipped after preview", () => wit
     });
     const plan = await planFolderTidy(root);
     expect(plan.items.length).toBe(1);
+    const nested = FileSystem.createDir(root, "nested") + "\\demo.txt";
+    FileSystem.writeTextFile(nested, "initial");
+    const [outside] = await FileSystem.statEntries([nested]);
+    let refused = false;
+    try {
+      await executeTidyPlan({ ...plan, items: [{ ...plan.items[0], entry: outside }] });
+    } catch { refused = true; }
+    expect(refused).toBe(true);
+    expect((await FileSystem.statEntries([nested])).length).toBe(1);
     FileSystem.writeTextFile(path, "changed content");
     expect((await executeTidyPlan(plan)).appliedCount).toBe(0);
     const updated = await planFolderTidy(root);
@@ -953,6 +976,229 @@ test("a conflicting rename keeps the earlier move undoable and preserves unrelat
     await undoLastAction();
     expect((await FileSystem.statEntries([source, conflict])).length).toBe(2);
   } finally {
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("organizer keeps an archive if its output exists or appears after preview", () => withProvider(async () => {
+  const root = makeTempFixture("archive");
+  try {
+    const input = root + "\\a.txt";
+    FileSystem.writeTextFile(input, "archive");
+    const zip = await FileSystem.compressToZip([input], root);
+    setTidyRulesForTest([]);
+    createTidyRule({
+      name: "Extract", enabled: true, targetFolder: root, recursive: false,
+      maxDepth: 1, matchMode: "all", conditions: [],
+      action: { kind: "extract", destTemplate: "Out", trashArchiveAfter: true },
+    });
+    const plan = await planFolderTidy(root);
+    expect(plan.items.length).toBe(1);
+    const dest = FileSystem.createDir(root, "Out");
+    const other = dest + "\\a.txt";
+    FileSystem.writeTextFile(other, "original");
+    expect((await executeTidyPlan(plan)).appliedCount).toBe(0);
+    expect((await planFolderTidy(root)).items[0].willSkip).toBe(true);
+    expect((await FileSystem.statEntries([other]))[0].size).toBe(8);
+    expect((await FileSystem.statEntries([zip])).length).toBe(1);
+    FileSystem.deleteEntries([dest]);
+    const second = root + "\\b.txt";
+    FileSystem.writeTextFile(second, "another");
+    const zip2 = await FileSystem.compressToZip([second], root);
+    const collision = await planFolderTidy(root);
+    expect(collision.items.length).toBe(2);
+    expect(collision.items.every((item) => item.willSkip && item.conflict)).toBe(true);
+    expect((await executeTidyPlan(collision)).appliedCount).toBe(0);
+    expect((await FileSystem.statEntries([dest])).length).toBe(0);
+    expect((await FileSystem.statEntries([zip, zip2])).length).toBe(2);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("a failed extraction never schedules its archive for recycling", () => withProvider(async () => {
+  const root = makeTempFixture("badzip");
+  try {
+    const path = root + "\\broken.zip";
+    FileSystem.writeTextFile(path, "invalid zip");
+    setTidyRulesForTest([]);
+    createTidyRule({
+      name: "Unpack", targetFolder: root, enabled: true, recursive: false,
+      maxDepth: 1, matchMode: "all", conditions: [],
+      action: { kind: "extract", destTemplate: "{name}", trashArchiveAfter: true },
+    });
+    const result = await executeTidyPlan(await planFolderTidy(root));
+    expect(result.errors.length).toBe(1);
+    expect(result.trashedCount).toBe(0);
+    expect((await FileSystem.statEntries([path])).length).toBe(1);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("query slots apply backpressure and release on failure", async () => {
+  let peak = 0, running = 0;
+  const finished = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+    withQuerySlot("test", async () => {
+      peak = Math.max(peak, ++running);
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      running--;
+      if (i === 2) throw new Error("test failure");
+      return i;
+    }).catch(() => -1)));
+  expect(peak).toBe(4);
+  expect(finished[2]).toBe(-1);
+  expect(finished[11]).toBe(11);
+});
+
+test("retry resumes a partially completed replay without moving the committed prefix twice", async () => {
+  const root = makeTempFixture("retry");
+  try {
+    const dest = FileSystem.createDir(root, "out");
+    const names = ["a.txt", "b.txt"];
+    for (const name of names) FileSystem.writeTextFile(root + "\\" + name, name);
+    const files = await FileSystem.statEntries(names.map((name) => root + "\\" + name));
+    const steps = files.map((f) => ({ from: f.path, to: dest + "\\" + f.name, snapshot: f }));
+    const record: TidyRunLogEntry = {
+      id: "retry", trigger: "manual", folderPath: root, timestampMs: 1, appliedCount: 2,
+      pairs: steps.map(({ from, to }) => ({ from: to, to: from })), ruleNames: [],
+      tagOps: steps.map(({ from }) => ({ path: from, color: "blue", added: true })),
+    };
+    addTagToPaths(steps.map((s) => s.from), "blue");
+    let calls = 0;
+    const run = async () => replayTidyFiles(record, steps, true, async (from, to) => {
+      if (++calls === 2) throw new Error("locked");
+      await FileSystem.moveExactAsync(from, to);
+    });
+    let error = "";
+    try { await run(); } catch (e) { error = String(e); }
+    expect(error.includes("locked")).toBe(true);
+    expect(record.progress?.completed).toBe(1);
+    expect(hasTag(steps[0].to, "blue")).toBe(true);
+    expect(hasTag(steps[1].from, "blue")).toBe(true);
+    await run();
+    expect(calls).toBe(3);
+    expect((await FileSystem.statEntries(steps.map((s) => s.to))).length).toBe(2);
+    expect(steps.every((s) => !hasTag(s.to, "blue"))).toBe(true);
+
+    record.progress = undefined;
+    const redo = steps.map(({ from, to, snapshot }) => ({ from: to, to: from, snapshot }));
+    await replayTidyFiles(record, redo, false, async (from, to) => {
+      await FileSystem.moveExactAsync(from, to);
+    });
+    expect(steps.every((s) => hasTag(s.from, "blue"))).toBe(true);
+  } finally {
+    clearTagsOnPaths([root]);
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("rollback refuses a replacement file at a tag-only path", () => withProvider(async () => {
+  const root = makeTempFixture("replaced_tag");
+  const path = root + "\\one.txt";
+  try {
+    FileSystem.writeTextFile(path, "one");
+    setTidyRulesForTest([]);
+    createTidyRule({
+      name: "Tag", enabled: true, targetFolder: root, recursive: false,
+      maxDepth: 1, matchMode: "all", conditions: [], action: { kind: "tag", color: "red" },
+    });
+    const result = await executeTidyPlan(await planFolderTidy(root));
+    FileSystem.renameEntry(path, "old.txt");
+    FileSystem.writeTextFile(path, "two");
+    expect(await rollbackTidyAuditEntry(result.auditLogId!)).toBe(false);
+    expect(hasTag(path, "red")).toBe(true);
+  } finally {
+    clearTagsOnPaths([path]);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("watch re-baselines after an unreadable root and processes only later arrivals", () => withProvider(async () => {
+  const root = makeTempFixture("recovery");
+  const dir = FileSystem.createDir(root, "incoming");
+  try {
+    setTidyRulesForTest([]);
+    createTidyRule({
+      name: "Sort", enabled: true, autoWatch: true, targetFolder: dir, recursive: true,
+      maxDepth: 2, matchMode: "all", conditions: [],
+      action: { kind: "move", destTemplate: "Sorted", conflictPolicy: "skip" },
+    });
+    setTidyAutoWatchEnabled(true);
+    await flushAutoWatchFolderNow(dir);
+    const offline = FileSystem.renameEntry(dir, "offline");
+    await flushAutoWatchFolderNow(dir);
+    FileSystem.writeTextFile(offline + "\\old.txt", "old");
+    FileSystem.renameEntry(offline, "incoming");
+    await flushAutoWatchFolderNow(dir);
+    FileSystem.writeTextFile(dir + "\\new.txt", "new");
+    await flushAutoWatchFolderNow(dir);
+    expect((await FileSystem.statEntries([dir + "\\old.txt", dir + "\\Sorted\\new.txt"])).length).toBe(2);
+  } finally {
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
+    FileSystem.deleteEntries([root]);
+  }
+}));
+
+test("Windows destination roots survive rule editing and unsafe paths are rejected", () => {
+  for (const path of ["D:\\", "D:\\{ext}", "\\\\server\\share\\out", "\\\\host.example\\share\\{ext}"]) {
+    const action = stepDraftToAction(actionToStepDraft({kind: "move", destTemplate: path, conflictPolicy: "skip"}));
+    expect(action.kind === "move" && action.destTemplate).toBe(path);
+  }
+  for (const path of ["D:archive", "\\server\\share", "..\\out", "\\\\host"]) {
+    let rejected = false;
+    try { resolveTidyDestDir(path, {name: "a.pdf", modifiedMs: 1} as FileEntry, "C:\\"); }
+    catch { rejected = true; }
+    expect(rejected).toBe(true);
+  }
+});
+
+test("tag requests respect directory boundaries and batch updates bump the version once", () => {
+  const root = "D:\\test_" + Date.now();
+  const paths = Array.from({ length: 2000 }, (_, i) => root + "\\" + i + ".txt");
+  const others = [root + "2\\other.txt", root + "\\sub\\old.txt"];
+  const ops = paths.map((path) => ({ path, color: "green" as const }));
+  try {
+    const before = tagsVersion();
+    applyTidyTags(ops, false);
+    expect(tagsVersion()).toBe(before + 1);
+    addTagToPaths(others, "blue");
+    setTidyRulesForTest([]);
+    const rule = createTidyRule({
+      name: "Tag", targetFolder: root, enabled: true, recursive: false,
+      maxDepth: 1, matchMode: "all", conditions: [{ id:"t", field:"tag", op:"hasAny", value:"" }],
+      action: { kind: "tag", color: "red" },
+    });
+    expect(organizerQuery(root, [rule], false).taggedEntries.length).toBe(2000);
+    expect(organizerQuery(root, [{ ...rule, conditions: [] }], false).taggedEntries.length).toBe(0);
+    const middle = tagsVersion();
+    applyTidyTags(ops, true);
+    expect(tagsVersion()).toBe(middle + 1);
+    expect(hasTag(paths[1999], "green")).toBe(false);
+  } finally {
+    clearTagsOnPaths([root, ...others]);
+  }
+});
+
+test("2000 historical matches do not block a single new arrival", () => withProvider(async () => {
+  const root = makeTempFixture("many");
+  try {
+    setTidyRulesForTest([]);
+    for (let i = 0; i < 2000; i++) FileSystem.writeTextFile(root + "\\" + i + ".txt", "");
+    createTidyRule({
+      name: "All", targetFolder: root, enabled: true, autoWatch: true, recursive: false,
+      maxDepth: 1, matchMode: "all", conditions: [],
+      action: { kind: "move", destTemplate: "Out", conflictPolicy: "skip" },
+    });
+    setTidyAutoWatchEnabled(true);
+    await flushAutoWatchFolderNow(root);
+    FileSystem.writeTextFile(root + "\\new.txt", "new");
+    await flushAutoWatchFolderNow(root);
+    expect((await FileSystem.statEntries([root + "\\0.txt", root + "\\Out\\new.txt"])).length).toBe(2);
+  } finally {
+    stopTidyAutoWatch();
+    setTidyAutoWatchEnabled(false);
     FileSystem.deleteEntries([root]);
   }
 }));

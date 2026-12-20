@@ -45,7 +45,7 @@ export function TidyFolderBanner(props: { path: string; entryKey: string }) {
     () => planKey(),
     async (key) => {
       const [dir] = key.split("\0");
-      return planFolderTidy(dir);
+      return planFolderTidy(dir, () => planKey() === key);
     },
   );
 

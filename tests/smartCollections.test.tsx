@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { PluginHost } from "plugin-host";
 import { refreshInstalledPlugins } from "../src/store";
-import { APP_ENTRY, DESKTOP } from "./testHelpers";
+import { APP_ENTRY, deletePluginFixture, DESKTOP } from "./testHelpers";
 
 function makeTempFixture(tag: string): string {
   const base = FileSystem.currentDir();
@@ -91,6 +91,6 @@ test("Smart Collections are opt-in: hidden by default, enabled via Settings, and
     PluginHost.stopService("official.smart-collections");
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([fixture]);
+    await deletePluginFixture(fixture);
   }
 });

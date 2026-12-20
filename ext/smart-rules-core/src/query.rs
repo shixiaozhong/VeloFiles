@@ -452,6 +452,7 @@ fn build_file_entry(item: &fs::DirEntry, meta: Option<&fs::Metadata>) -> FileEnt
     let has_custom_icon = has_custom_folder_icon(is_dir, meta);
 
     FileEntry {
+        matched_rules: vec![],
         name,
         path: entry_path.to_string_lossy().into_owned(),
         is_dir,
@@ -466,7 +467,21 @@ fn build_file_entry(item: &fs::DirEntry, meta: Option<&fs::Metadata>) -> FileEnt
 
 /// Evaluates a multi-directory smart collection query off the UI thread.
 pub fn query_smart_collection(req: &SmartQueryRequest) -> Result<SmartQueryResult, String> {
+    query_with_cancel(req, &std::sync::atomic::AtomicBool::new(false))
+}
+
+pub(crate) fn query_with_cancel(
+    req: &SmartQueryRequest,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<SmartQueryResult, String> {
     let started = Instant::now();
+    let checkpoint = || {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) || started.elapsed().as_secs() >= 120 {
+            return Err("Collection query cancelled or timed out".to_owned());
+        }
+        Ok(())
+    };
+    checkpoint()?;
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as f64)
@@ -479,6 +494,19 @@ pub fn query_smart_collection(req: &SmartQueryRequest) -> Result<SmartQueryResul
             need_tags = true;
         }
         compiled.push(compile_condition(cond, now_ms)?);
+    }
+
+    let mut filters = Vec::with_capacity(req.rules.len());
+    for rule in &req.rules {
+        checkpoint()?;
+        let mut predicates = Vec::with_capacity(rule.conditions.len());
+        let mut uses_tags = false;
+        for cond in &rule.conditions {
+            uses_tags |= cond.field == SmartConditionField::Tag;
+            predicates.push(compile_condition(cond, now_ms)?);
+        }
+        need_tags |= uses_tags;
+        filters.push((rule, predicates, uses_tags));
     }
 
     let mut tag_map: HashMap<String, Vec<String>> = HashMap::new();
@@ -519,6 +547,7 @@ pub fn query_smart_collection(req: &SmartQueryRequest) -> Result<SmartQueryResul
     let mut seen_roots: HashSet<String> = HashSet::new();
 
     for raw_root in &req.roots {
+        checkpoint()?;
         let trimmed = raw_root.trim();
         if trimmed.is_empty() {
             continue;
@@ -541,26 +570,32 @@ pub fn query_smart_collection(req: &SmartQueryRequest) -> Result<SmartQueryResul
     let mut truncated = false;
 
     'walk: while let Some((dir, depth)) = queue.pop_front() {
+        checkpoint()?;
         let Ok(read_dir) = fs::read_dir(&dir) else {
-            if depth == 0 {
-                missing_roots.push(dir.to_string_lossy().into_owned());
-            }
+            // A missing subtree is as important as an unavailable root to a watcher.
+            missing_roots.push(dir.to_string_lossy().into_owned());
             continue;
         };
 
-        for item in read_dir.flatten() {
-            let file_type = item.file_type().ok();
-            let is_symlink = file_type
-                .as_ref()
-                .map(|ft| ft.is_symlink())
-                .unwrap_or(false);
-            let meta = item.metadata().ok();
-
+        for result in read_dir {
+            checkpoint()?;
+            let item = result.map_err(|e| format!("Cannot enumerate {}: {e}", dir.display()))?;
+            let metadata = item
+                .metadata()
+                .map_err(|e| format!("Cannot inspect {}: {e}", item.path().display()))?;
+            let is_symlink = metadata.file_type().is_symlink();
+            let meta = Some(metadata);
+            #[cfg(windows)]
+            let is_symlink = is_symlink
+                || meta.as_ref().is_some_and(|m| {
+                    use std::os::windows::fs::MetadataExt;
+                    m.file_attributes() & 0x400 != 0 // directory junctions as well as symlinks
+                });
             if is_protected_system_entry(meta.as_ref()) {
                 continue;
             }
 
-            let entry = build_file_entry(&item, meta.as_ref());
+            let mut entry = build_file_entry(&item, meta.as_ref());
             if !req.include_hidden && entry.is_hidden {
                 continue;
             }
@@ -574,7 +609,27 @@ pub fn query_smart_collection(req: &SmartQueryRequest) -> Result<SmartQueryResul
                 }
             }
 
-            if matches_all_conditions(req.match_mode, &compiled, &entry, &tag_map, need_tags) {
+            let include = if filters.is_empty() {
+                matches_all_conditions(req.match_mode, &compiled, &entry, &tag_map, need_tags)
+            } else {
+                if !entry.is_dir {
+                    for (index, (rule, predicates, tags)) in filters.iter().enumerate() {
+                        if depth < rule.max_depth
+                            && matches_all_conditions(
+                                rule.match_mode,
+                                predicates,
+                                &entry,
+                                &tag_map,
+                                *tags,
+                            )
+                        {
+                            entry.matched_rules.push(index);
+                        }
+                    }
+                }
+                req.snapshot || !entry.matched_rules.is_empty()
+            };
+            if include {
                 let entry_key = normalize_key(&entry.path);
                 if seen_entries.insert(entry_key) {
                     if entries.len() >= max_results {
@@ -624,6 +679,8 @@ mod tests {
 
     fn base_req(roots: Vec<String>, conditions: Vec<SmartConditionInput>) -> SmartQueryRequest {
         SmartQueryRequest {
+            rules: vec![],
+            snapshot: false,
             roots,
             recursive: true,
             max_depth: 4,
@@ -633,6 +690,30 @@ mod tests {
             max_results: 100,
             tagged_entries: Vec::new(),
         }
+    }
+
+    #[test]
+    fn one_walk_matches_all_rules_at_their_own_depth_and_can_be_cancelled() {
+        let root = make_temp_dir("rule-depth");
+        write_bytes(&root.join("one.txt"), 2);
+        write_bytes(&root.join("sub/two.txt"), 2);
+        let mut req = base_req(vec![root.to_string_lossy().into_owned()], vec![]);
+        req.rules = [1, 2]
+            .map(|max_depth| crate::types::RuleFilter {
+                max_depth,
+                match_mode: SmartMatchMode::All,
+                conditions: vec![],
+            })
+            .to_vec();
+        let result = query_smart_collection(&req).unwrap();
+        assert_eq!(result.scanned_count, 3);
+        assert_eq!(result.entries.len(), 2);
+        assert_eq!(result.entries[0].matched_rules, [0, 1]);
+        assert_eq!(result.entries[1].matched_rules, [1]);
+        req.snapshot = true;
+        assert_eq!(query_smart_collection(&req).unwrap().entries.len(), 3);
+        assert!(query_with_cancel(&req, &std::sync::atomic::AtomicBool::new(true)).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

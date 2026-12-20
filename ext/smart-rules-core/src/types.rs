@@ -28,6 +28,9 @@ pub enum FileKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {
+    /// Indices in the ordered rule set, never written for ordinary collections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_rules: Vec<usize>,
     /// Display file name.
     pub name: String,
     /// Full canonical or normalized path.
@@ -152,10 +155,23 @@ pub struct SmartTaggedEntry {
     pub tags: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleFilter {
+    pub max_depth: u32,
+    pub match_mode: SmartMatchMode,
+    pub conditions: Vec<SmartConditionInput>,
+}
+
 /// Query request describing a multi-directory smart collection scan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SmartQueryRequest {
+    #[serde(default)]
+    pub rules: Vec<RuleFilter>,
+    /// Include non-matching entries for the watcher baseline.
+    #[serde(default)]
+    pub snapshot: bool,
     /// One or more absolute directory roots to scan.
     pub roots: Vec<String>,
     /// Whether to recurse into subdirectories.

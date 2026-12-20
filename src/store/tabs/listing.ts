@@ -43,7 +43,7 @@ export function createPaneListings(
     () => _leftListingKey(),
     async (key) => {
       const [path, hiddenFlag] = key.split("\0");
-      return loadPaneListing(path, hiddenFlag === "1");
+      return loadPaneListing(path, hiddenFlag === "1", () => _leftListingKey() === key);
     },
   );
 
@@ -68,7 +68,7 @@ export function createPaneListings(
     () => _rightListingKey(),
     async (key) => {
       const [path, hiddenFlag] = key.split("\0");
-      return loadPaneListing(path, hiddenFlag === "1");
+      return loadPaneListing(path, hiddenFlag === "1", () => _rightListingKey() === key);
     },
   );
 

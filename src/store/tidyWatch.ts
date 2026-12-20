@@ -4,8 +4,8 @@ import { folderTitleFromPath } from "../format";
 import { t } from "../i18n";
 import { logWarn } from "../logger";
 import { showNotice } from "./actionsCore";
-import { activeOrganizerPlugin, tidyEnabled } from "./plugins";
-import { queryCollection } from "./smartQueryService";
+import { tidyEnabled } from "./plugins";
+import { scanOrganizer } from "./tidyQuery";
 import { normalizePathKey } from "./tabs";
 import {
   autoWatchTargets,
@@ -20,6 +20,7 @@ interface Watch {
   path: string;
   version: number;
   known?: Set<string>;
+  recovering?: boolean;
   running?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
   retry: number;
@@ -49,34 +50,18 @@ export function rememberTidyOutput(path: string) {
 async function scan(w: Watch) {
   const rules = autoWatchTidyRulesForFolder(w.path);
   if (!rules.length || !current(w)) return;
-  const listing = await queryCollection(activeOrganizerPlugin, {
-    roots: [w.path],
-    recursive: rules.some((r) => r.recursive),
-    maxDepth: Math.max(...rules.map((r) => r.recursive ? r.maxDepth : 1)),
-    includeHidden: false,
-    conditions: [],
-    matchMode: "all",
-    maxResults: 10000,
-    taggedEntries: [],
-  });
+  const entries = await scanOrganizer(w.path, rules, true, () => current(w));
   if (!current(w)) return;
-  if (listing.truncated || listing.missingRoots.length) {
-    w.known = undefined;
-    showNotice(t("tidyRules.watchIncomplete", { folder: folderTitleFromPath(w.path) }), true);
-    return;
-  }
-  const next = new Set(listing.entries.map((e) => normalizePathKey(e.path)));
+  const next = new Set(entries.map((e) => normalizePathKey(e.path)));
   const previous = w.known;
-  if (!previous || ![...next].some((key) => !previous.has(key))) {
+  if (w.recovering || !previous || ![...next].some((key) => !previous.has(key))) {
+    w.recovering = false;
     w.known = next;
     return;
   }
-  const plan = await planAutoWatchFolderTidy(w.path);
+  const arrivals = entries.filter((entry) => !entry.isDir && !previous.has(normalizePathKey(entry.path)));
+  const plan = await planAutoWatchFolderTidy(w.path, arrivals);
   if (!current(w)) return;
-  plan.items = plan.items.filter(({ entry }) => {
-    const key = normalizePathKey(entry.path);
-    return !entry.isDir && next.has(key) && !previous.has(key);
-  });
   w.known = next;
   if (!plan.items.length) return;
   const result = await executeTidyPlan(plan, undefined, {
@@ -101,7 +86,7 @@ function run(w: Watch): Promise<void> {
   w.running = scan(w).catch((err) => {
     logWarn("tidy-watch", w.path, err);
     if (current(w)) {
-      w.known = undefined;
+      w.recovering = true;
       showNotice(t("tidyRules.watchIncomplete", { folder: folderTitleFromPath(w.path) }), true);
     }
   }).finally(() => {

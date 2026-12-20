@@ -90,6 +90,50 @@ impl FileSystem {
         }
     }
 
+    /// Keep directory creation and renames off the UI thread on slow drives.
+    pub async fn create_dir_async(parent: String, name: String) -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(move || ops::create_dir(&parent, &name)).await.map_err(|e| e.to_string())? }
+        #[cfg(target_arch = "wasm32")]
+        { ops::create_dir(&parent, &name) }
+    }
+
+    /// Rename without blocking the UI while a remote filesystem responds.
+    pub async fn rename_entry_async(path: String, name: String) -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(move || ops::rename_entry(&path, &name)).await.map_err(|e| e.to_string())? }
+        #[cfg(target_arch = "wasm32")]
+        { ops::rename_entry(&path, &name) }
+    }
+
+    /// Revalidate the physical source before an organizer rule can move or recycle
+    /// it. A subdirectory may have become a junction since the preview.
+    pub async fn stat_scoped_file(root: String, path: String) -> Vec<FileEntry> {
+        let check = move || {
+            let Ok(base) = std::fs::canonicalize(root) else { return vec![] };
+            let Ok(actual) = std::fs::canonicalize(&path) else { return vec![] };
+            if actual == base || !actual.starts_with(base) {
+                return vec![];
+            }
+            ops::stat_entries(&[path])
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(check).await.unwrap_or_default() }
+        #[cfg(target_arch = "wasm32")]
+        { check() }
+    }
+
+    /// Stable identity plus metadata for tag-only undo, without reading file contents.
+    pub async fn file_stamps(paths: Vec<String>) -> Vec<String> {
+        let read = move || paths.iter().map(|path| {
+            copy_snapshot::file_stamp(std::path::Path::new(path)).unwrap_or_default()
+        }).collect::<Vec<_>>();
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(read).await.unwrap_or_default() }
+        #[cfg(target_arch = "wasm32")]
+        { read() }
+    }
+
     /// Only paths confirmed absent after a partial move. An access error must not discard tags.
     pub async fn confirmed_missing_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
         let check = move || {
@@ -363,6 +407,16 @@ impl FileSystem {
         {
             archive::compress_to_zip(&sources, &dest_dir)
         }
+    }
+
+    /// Organizer extractions never merge into an existing directory. Claim the
+    /// leaf atomically even if it appeared between preview and execution.
+    pub async fn extract_archive_fresh(archive_path: String, dest_dir: String) -> Result<(), String> {
+        let extract = move || archive::extract_fresh(&archive_path, &dest_dir);
+        #[cfg(not(target_arch = "wasm32"))]
+        { blocking(extract).await.map_err(|e| e.to_string())? }
+        #[cfg(target_arch = "wasm32")]
+        { extract() }
     }
 
     /// Extracts an archive (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`) into `dest_dir`

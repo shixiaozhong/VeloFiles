@@ -303,7 +303,7 @@ export function pathSegmentsForPath(cur: string): PathSegment[] {
   return segs;
 }
 
-export async function loadPaneListing(path: string, hidden: boolean): Promise<DirListing> {
+export async function loadPaneListing(path: string, hidden: boolean, current = () => true): Promise<DirListing> {
   if (isLinuxView(path)) {
     const entries: FileEntry[] = wslDistros().map((d) => ({
       name: d.name,
@@ -327,7 +327,7 @@ export async function loadPaneListing(path: string, hidden: boolean): Promise<Di
   }
   const smartId = smartIdFromPath(path);
   if (smartId) {
-    return executeSmartCollectionQuery(smartId, hidden);
+    return executeSmartCollectionQuery(smartId, hidden, current);
   }
   const tagColor = tagColorFromPath(path);
   if (tagColor) {

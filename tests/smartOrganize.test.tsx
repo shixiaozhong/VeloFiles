@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { PluginHost } from "plugin-host";
 import { refreshInstalledPlugins } from "../src/store";
-import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
+import { APP_ENTRY, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
 
 function makeTempFixture(tag: string): string {
   const base = FileSystem.currentDir();
@@ -87,7 +87,7 @@ test("Folder Auto-Tidy banner previews Dry-Run plan, skips unchecked items, appl
     PluginHost.stopService("official.smart-organize");
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([fixture]);
+    await deletePluginFixture(fixture);
   }
 });
 
@@ -206,6 +206,6 @@ test("Settings supports Auto-Watch toggle, JSON rule import/export dialog, and A
     PluginHost.stopService("official.smart-organize");
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([fixture]);
+    await deletePluginFixture(fixture);
   }
 });

@@ -15,7 +15,6 @@ use crate::types::{ArchiveJobKind, ArchiveJobProgress, TransferJobState};
 
 pub use browse::{extract_archive_entries, list_archive_dir};
 pub use compress::{compress_entries, compress_to_zip, start_compress_job};
-#[cfg(test)]
 pub use extract::extract_archive_with_conflicts;
 pub use extract::{
     extract_archive, inspect_extract_conflicts, start_extract_job, start_extract_job_with_conflicts,
@@ -666,4 +665,35 @@ pub fn cancel_all_archive_jobs() {
             job.ctx.cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+pub(crate) fn extract_fresh(source: &str, dest: &str) -> Result<(), String> {
+    std::fs::create_dir(dest).map_err(|e| format!("Cannot reserve {dest}: {e}"))?;
+    let result = extract_archive_with_conflicts(
+        source, dest, false, vec![], crate::types::ConflictPolicy::KeepBoth, None,
+    );
+    if result.is_err() {
+        // Never recursively remove output that may already contain user data.
+        let _ = std::fs::remove_dir(dest);
+    }
+    result.map(|_| ())
+}
+
+#[cfg(test)]
+#[test]
+fn organizer_never_overwrites_an_existing_or_newly_claimed_destination() {
+    let root = std::env::temp_dir().join(format!("vf-fresh-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let input = root.join("item.txt");
+    std::fs::write(&input, "archive").unwrap();
+    let zip = compress_to_zip(&[input.to_str().unwrap().into()], root.to_str().unwrap()).unwrap();
+    let target = root.join("unpacked");
+    extract_fresh(&zip, target.to_str().unwrap()).unwrap();
+    let output = target.join("item.txt");
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "archive");
+    std::fs::write(&output, "original").unwrap();
+    assert!(extract_fresh(&zip, target.to_str().unwrap()).is_err());
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "original");
+    assert!(std::path::Path::new(&zip).is_file());
+    std::fs::remove_dir_all(root).unwrap();
 }

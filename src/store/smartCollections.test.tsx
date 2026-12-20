@@ -1,5 +1,6 @@
 // Unit tests for Smart Collections (`smart://`) store, validation, CRUD, and Rust query execution.
 import { expect, test } from "nsh/test";
+import { deletePluginFixture } from "../../tests/testHelpers";
 import { PluginHost } from "plugin-host";
 import { installPluginFromArchive, pluginsHydrated, refreshInstalledPlugins, setPluginEnabled, smartCollectionsEnabled } from "./plugins";
 import { FileSystem } from "explorer-fs";
@@ -41,7 +42,7 @@ async function withProvider(run: () => Promise<void>) {
     PluginHost.stopService("official.smart-collections");
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([dir]);
+    await deletePluginFixture(dir);
   }
 }
 
@@ -249,4 +250,29 @@ test("disabling the provider blocks queries and keeps collections available afte
   expect(smartCollectionsEnabled()).toBe(true);
   const listing = await executeSmartCollectionQuery(preset.id, false);
   expect(listing.path).toBe(smartViewPath(preset.id));
+}));
+
+test("leaving a pane cancels its query without exhausting other readers", () => withProvider(async () => {
+  const root = makeTempFixture("cancel");
+  try {
+    FileSystem.writeTextFile(root + "\\only.txt", "data");
+    setSmartCollectionsForTest([]);
+    const col = createSmartCollection({
+      name: "Concurrent", icon: "sparkles", roots: [root], recursive: false,
+      maxDepth: 1, matchMode: "all",
+      conditions: [{ id: "txt", field: "extension", op: "in", value: "txt" }],
+    });
+    // The first check admits the request. The pane is gone before the first poll.
+    let checks = 0;
+    const cancelled = executeSmartCollectionQuery(col.id, false, () => ++checks === 1)
+      .then(() => false, () => true);
+    const readers = Array.from({ length: 12 }, () => executeSmartCollectionQuery(col.id, false));
+    expect(await cancelled).toBe(true);
+    expect(checks).toBeGreaterThan(1);
+    const results = await Promise.all(readers);
+    expect(results.every((r) => r.entries.length === 1 && r.entries[0].name === "only.txt")).toBe(true);
+    expect(smartQueryMetaFor(col.id)?.error).toBe(null);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
 }));

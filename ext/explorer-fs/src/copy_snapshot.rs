@@ -102,6 +102,12 @@ pub(crate) struct Stamp {
     link: Option<blake3::Hash>,
 }
 
+pub(crate) fn file_stamp(path: &Path) -> Option<String> {
+    let stamp = stamp(path).ok()?;
+    let (size, modified) = stamp.file?;
+    Some(format!("{}-{}-{size}-{modified:?}", stamp.identity.0, stamp.identity.1))
+}
+
 fn stamp(path: &Path) -> io::Result<Stamp> {
     let (identity, entry) = inspect(path, false)?;
     let (file, link) = match entry {

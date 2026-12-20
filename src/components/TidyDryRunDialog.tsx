@@ -34,8 +34,11 @@ function formatRelativeTarget(destPath: string, folderPath: string): string {
 function describeTarget(item: TidyPlanItem, folderPath: string): string {
   const parts: string[] = [];
   if (item.extractDestDir) {
-    parts.push(formatRelativeTarget(item.extractDestDir, folderPath));
-  } else if (item.destPath) {
+    for (const dest of item.extractTargets ?? [item.extractDestDir]) {
+      parts.push(formatRelativeTarget(dest, folderPath));
+    }
+  }
+  if (item.destPath && item.destPath !== item.extractDestDir) {
     parts.push(formatRelativeTarget(item.destPath, folderPath));
   } else if (item.newName) {
     parts.push(item.newName);
@@ -70,7 +73,7 @@ export function TidyDryRunDialog() {
   };
 
   const selectAll = () => {
-    selectedIds.set(new Set(items().map((i) => i.id)));
+    selectedIds.set(new Set(items().filter((i) => !i.willSkip).map((i) => i.id)));
   };
 
   const deselectAll = () => {
@@ -179,6 +182,7 @@ export function TidyDryRunDialog() {
                       return (
                         <BaseButton
                           testID={`tidy-plan-row-${item().entry.name}`}
+                          disabled={item().willSkip}
                           selected={checked()}
                           accessibilityLabel={`${item().entry.name} ${targetText()}`}
                           onPress={() => toggleItem(item().id)}
