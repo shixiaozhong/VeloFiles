@@ -452,6 +452,14 @@ fn install_archive_in(
 }
 
 fn install_folder_impl(source_dir: &Path, approval: Option<&str>) -> Result<InstalledPluginRecord, String> {
+    install_folder_in(&resolve_plugins_root(), source_dir, approval)
+}
+
+fn install_folder_in(
+    plugins_root: &Path,
+    source_dir: &Path,
+    approval: Option<&str>,
+) -> Result<InstalledPluginRecord, String> {
     if !source_dir.is_dir() {
         return Err(format!(
             "Plugin folder “{}” does not exist.",
@@ -459,12 +467,11 @@ fn install_folder_impl(source_dir: &Path, approval: Option<&str>) -> Result<Inst
         ));
     }
     let _ = validate_plugin_dir(source_dir)?;
-    let plugins_root = resolve_plugins_root();
-    let staging = make_staging_dir(&plugins_root)?;
+    let staging = make_staging_dir(plugins_root)?;
     let res = (|| -> Result<InstalledPluginRecord, String> {
         let mut count = 0usize;
         copy_dir_recursive(source_dir, &staging, &mut count)?;
-        commit_staged_plugin(&staging, &plugins_root, approval)
+        commit_staged_plugin(&staging, plugins_root, approval)
     })();
     if staging.exists() {
         let _ = fs::remove_dir_all(&staging);
@@ -521,9 +528,17 @@ fn resolve_entry_impl(plugin_id: &str, entry_rel: &str) -> Result<PathBuf, Strin
 }
 
 fn checked_entry(plugin_id: &str, entry_rel: &str) -> Result<(PathBuf, MinimalManifest), String> {
+    checked_entry_in(&resolve_plugins_root(), plugin_id, entry_rel)
+}
+
+fn checked_entry_in(
+    plugins_root: &Path,
+    plugin_id: &str,
+    entry_rel: &str,
+) -> Result<(PathBuf, MinimalManifest), String> {
     validate_plugin_id(plugin_id)?;
     let rel = validate_relative_subpath(entry_rel)?;
-    let plugin_dir = resolve_plugins_root().join(plugin_id);
+    let plugin_dir = plugins_root.join(plugin_id);
     if !plugin_dir.is_dir() {
         return Err(format!("Plugin “{plugin_id}” is not installed."));
     }
@@ -955,7 +970,11 @@ mod tests {
     fn installs_folder_and_archive_plugins_verifies_sha256_and_uninstalls() {
         let root = make_temp_dir("lifecycle");
         let plugins_dir = root.join("plugins");
-        PluginHost::set_plugins_dir_override(Some(plugins_dir.to_string_lossy().into_owned()));
+        // The application-wide override stops every worker, including those
+        // owned by concurrent tests. Exercise installs in an isolated root.
+        let neighbor = service::slot_for("test.install-neighbor");
+        let installed = || scan_inventory(&plugins_dir).installed;
+        let entry = || checked_entry_in(&plugins_dir, "demo.hello", "index.js");
 
         // 1. Folder installation
         let src_folder = root.join("sample-script");
@@ -967,14 +986,14 @@ mod tests {
         .unwrap();
         fs::write(src_folder.join("index.js"), "exports.actions = {};").unwrap();
 
-        let preview = install_folder_impl(&src_folder, None).unwrap();
+        let preview = install_folder_in(&plugins_dir, &src_folder, None).unwrap();
         assert!(!preview.verified_official);
         assert!(!plugins_dir.join("demo.hello").exists());
-        assert!(install_folder_impl(&src_folder, Some("wrong")).is_err());
-        let rec = install_folder_impl(&src_folder, Some(&preview.approval)).unwrap();
+        assert!(install_folder_in(&plugins_dir, &src_folder, Some("wrong")).is_err());
+        let rec = install_folder_in(&plugins_dir, &src_folder, Some(&preview.approval)).unwrap();
         assert_eq!(rec.id, "demo.hello");
-        assert_eq!(scan_plugins_impl().len(), 1);
-        let script = fs::read_to_string(resolve_entry_impl("demo.hello", "index.js").unwrap()).unwrap();
+        assert_eq!(installed().len(), 1);
+        let script = fs::read_to_string(entry().unwrap().0).unwrap();
         assert!(script.contains("exports.actions"));
 
         // 2. Zip (.vfplugin) installation + SHA-256 verification
@@ -994,23 +1013,24 @@ mod tests {
         }
 
         // Wrong SHA-256 must fail cleanly without installing
-        assert!(install_archive_impl(&zip_path, Some("0000000000000000"), None).is_err());
+        assert!(install_archive_in(&plugins_dir, &zip_path, Some("0000000000000000"), None).is_err());
 
         let sha = compute_file_sha256_hex(&zip_path).unwrap();
-        let preview = install_archive_impl(&zip_path, Some(&sha), None).unwrap();
-        let zip_rec = install_archive_impl(&zip_path, Some(&sha), Some(&preview.approval)).unwrap();
+        let preview = install_archive_in(&plugins_dir, &zip_path, Some(&sha), None).unwrap();
+        let zip_rec = install_archive_in(&plugins_dir, &zip_path, Some(&sha), Some(&preview.approval)).unwrap();
         assert_eq!(zip_rec.id, "demo.zipped");
-        assert_eq!(scan_plugins_impl().len(), 2);
+        assert_eq!(installed().len(), 2);
 
         fs::write(plugins_dir.join("demo.hello/index.js"), "changed").unwrap();
-        assert!(resolve_entry_impl("demo.hello", "index.js").is_err());
-        assert_eq!(scan_plugins_impl().len(), 1);
+        assert!(entry().is_err());
+        assert_eq!(installed().len(), 1);
 
         // Uninstall removes directory cleanly
         fs::remove_dir_all(plugins_dir.join("demo.hello")).unwrap();
-        assert_eq!(scan_plugins_impl().len(), 1);
+        assert_eq!(installed().len(), 1);
 
-        PluginHost::set_plugins_dir_override(None);
+        assert!(std::sync::Arc::ptr_eq(&neighbor, &service::slot_for("test.install-neighbor")));
+        service::stop_service("test.install-neighbor");
         let _ = fs::remove_dir_all(&root);
     }
 }
