@@ -79,7 +79,7 @@ jobs:
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.10.1
+          version: 0.11.0
 
       - name: Ensure Inno Setup 6 is available
         run: |
@@ -169,7 +169,7 @@ jobs:
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.10.1
+          version: 0.11.0
 
       - name: Download x64 & ARM64 build artifacts
         uses: actions/download-artifact@v4

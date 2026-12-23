@@ -8,8 +8,8 @@ publish = false
 
 [dependencies]
 plugin-host = { path = "../plugin-host" }
-nsh-core = "0.10.1"
-nsh-gpu = "0.10.1"
+nsh-core = "0.11.0"
+nsh-gpu = "0.11.0"
 zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }
 tar = "0.4"
 flate2 = "1"

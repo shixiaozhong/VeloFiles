@@ -167,7 +167,7 @@ mod win {
     use windows::Win32::UI::Shell::{
         CMF_CANRENAME, CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
         CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, GCS_VERBW, IContextMenu,
-        IContextMenu2, IContextMenu3, IExplorerCommand, ILFindLastID, IQueryAssociations,
+        IContextMenu2, IContextMenu3, ILFindLastID, IQueryAssociations,
         IShellFolder, SHBindToObject, SHBindToParent, SHCreateDefaultContextMenu,
         SHGetDesktopFolder, SHParseDisplayName,
     };

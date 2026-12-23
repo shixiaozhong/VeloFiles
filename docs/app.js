@@ -47,7 +47,7 @@ const I18N = {
       "Launch VeloFiles.exe after extracting the entire ZIP. Indexing is optional.",
     "install.changelog": "Changelog",
     "install.sourceNote":
-      "Windows 10/11 · Rust 1.100+ (MSVC) · NSH CLI 0.10.1+",
+      "Windows 10/11 · Rust 1.100+ (MSVC) · NSH CLI 0.11.0+",
     "install.devGuide": "Build guide",
     "shots.workspace": "Workspace & Dual Pane",
     "shots.preview": "Quick Look & 3D",
@@ -217,7 +217,7 @@ const I18N = {
     "install.downloadZip": "下载便携版 ZIP",
     "install.portableNote": "完整解压后运行 VeloFiles.exe。可按需启用索引服务。",
     "install.changelog": "更新日志",
-    "install.sourceNote": "Windows 10/11 · Rust 1.100+（MSVC）· NSH CLI 0.10.1+",
+    "install.sourceNote": "Windows 10/11 · Rust 1.100+（MSVC）· NSH CLI 0.11.0+",
     "install.devGuide": "开发与构建文档",
     "shots.workspace": "工作区与双栏",
     "shots.preview": "3D & 空格预览",

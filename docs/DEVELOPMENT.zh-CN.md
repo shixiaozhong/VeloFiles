@@ -7,7 +7,7 @@
 ## 环境要求
 - **Windows 10 / 11（x64 或 ARM64）**
 - **Rust 1.100+ 工具链**（`rustup` / `cargo`，MSVC 目标）
-- **NSH CLI**（`nsh 0.10.1+`）：
+- **NSH CLI**（`nsh 0.11.0+`）：
   ```powershell
   irm https://nsh.dev/install.ps1 | iex
   ```
@@ -28,6 +28,15 @@ nsh build
 
 # 4. 启动 VeloFiles
 nsh run
+```
+
+### 从 NSH 0.10.1 升级已有工作区
+
+如果生成的宿主因两份 `nsh-core` 出现 Rust 类型不匹配，请检查 `.nsh/rust/Cargo.lock`。仅当其中同时存在 0.10.1 和 0.11.0 时，执行以下命令统一版本。此操作只更新本地宿主锁文件，保留编译缓存。
+
+```powershell
+cargo update --manifest-path .nsh/rust/Cargo.toml -p nsh-core@0.10.1 --precise 0.11.0
+nsh check
 ```
 
 ## 窗口状态与文件任务调度

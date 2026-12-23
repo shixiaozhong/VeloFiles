@@ -10,7 +10,7 @@ publish = false
 tempfile = "3"
 plugin-io = { path = "../plugin-io", features = ["host"] }
 plugin-process = { path = "../plugin-process" }
-nsh-core = "0.10.1"
+nsh-core = "0.11.0"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

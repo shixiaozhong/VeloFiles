@@ -28,6 +28,31 @@ test("opens Quick Look preview via Spacebar on Markdown and Code files with Wrap
   await app.waitFor("id:quick-look-modal", { state: "gone" });
 });
 
+test("opens CSV previews with auto-fit columns and row headers", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  const dir = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "csv-preview-" + Date.now());
+  try {
+    const csv = FileSystem.createFile(dir, "scores.csv");
+    FileSystem.writeTextFile(csv, 'Name,Role,Score\nAlice,"Lead, Engineering and Design",98\nBob,Designer,95\n');
+    await enterFolder(app, dir);
+    await app.waitFor("label:scores.csv");
+    await app.press("label:scores.csv");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("Lead, Engineering and Design");
+    await app.waitFor("95");
+    // The long role should expand beyond the initial 140-point column width.
+    const role = app.layout("text:Designer")!;
+    const score = app.layout("text:95")!;
+    expect(score.x - role.x).toBeGreaterThan(140);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([dir]);
+  }
+});
+
 test("previews audio and video files in Quick Look with native players", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
   await app.waitFor("App.tsx");

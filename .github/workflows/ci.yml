@@ -48,14 +48,14 @@ jobs:
           path: |
             target/debug
             target/describe
-          key: ${{ runner.os }}-nsh-target-0.10.1-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml') }}
+          key: ${{ runner.os }}-nsh-target-0.11.0-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-nsh-target-0.10.1-
+            ${{ runner.os }}-nsh-target-0.11.0-
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.10.1
+          version: 0.11.0
 
       - name: Provision a disposable signing identity for this CI checkout only
         run: |
@@ -173,7 +173,7 @@ jobs:
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.10.1
+          version: 0.11.0
 
       - name: Verify NSH CLI, Rust extensions & bundle on ARM64
         run: |

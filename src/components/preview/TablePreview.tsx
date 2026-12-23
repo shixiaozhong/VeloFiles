@@ -19,9 +19,8 @@ export function TablePreviewBody(props: { table: TablePreview }) {
       minWidth: 64,
       maxWidth: 480,
       sortable: true,
-      // NSH 0.10.1 autoFit re-borrows row-header state during measurement.
-      // Keep the declared initial width and allow manual resizing.
-      autoFit: false,
+      autoFit: true,
+      fitPadding: 32,
       resizable: true,
       movable: true,
     })),
