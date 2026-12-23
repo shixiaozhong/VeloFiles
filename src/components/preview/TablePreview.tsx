@@ -1,25 +1,31 @@
-import { computed, linkedSignal, View } from "nsh";
-import { DataTable, type DataTableColumn, type DataTableSort } from "nsh/base";
+import { computed, signal, View } from "nsh";
+import { DataTable, type DataTableColumn, type DataTableRef, type DataTableSort } from "nsh/base";
 import type { TablePreview } from "file-preview";
 import { compareNatural } from "../../format";
 import { t } from "../../i18n";
 import { Text } from "../../ui";
+import { previewPosition, rememberScroll } from "./previewPosition";
 
-export function TablePreviewBody(props: { table: TablePreview }) {
-  const sort = linkedSignal<DataTableSort | null>(() => {
-    void props.table;
-    return null;
-  });
+export function TablePreviewBody(props: { table: TablePreview; revision: string }) {
+  const position = previewPosition(props.revision);
+  const sort = signal<DataTableSort | null>(position.sort ?? null);
+  let table: DataTableRef;
+  const onScroll = rememberScroll(position, (offset) => table.scrollToOffset(offset, false));
 
+  // The native table handles moves while mounted. On remount its array data
+  // must follow the restored columns, while sort keys keep their original index.
+  const order = position.order?.length === props.table.headers.length
+    ? position.order.map(Number)
+    : null;
   const columns = computed<DataTableColumn[]>(() =>
-    props.table.headers.map((h, i) => ({
+    (order ?? props.table.headers.map((_, i) => i)).map((i) => ({
       key: String(i),
-      title: h || t("quickLook.tableCol", { index: i + 1 }),
-      width: 140,
+      title: props.table.headers[i] || t("quickLook.tableCol", { index: i + 1 }),
+      width: position.widths?.[i] ?? 140,
       minWidth: 64,
       maxWidth: 480,
       sortable: true,
-      autoFit: true,
+      autoFit: position.widths?.[i] === undefined,
       fitPadding: 32,
       resizable: true,
       movable: true,
@@ -40,6 +46,10 @@ export function TablePreviewBody(props: { table: TablePreview }) {
     });
   });
 
+  const rows = computed(() => order
+    ? sortedRows().map((row) => order.map((i) => row[i] ?? ""))
+    : sortedRows());
+
   return (
     <View class="flex-1 min-h-0">
       <View class="h-8 flex-row items-center justify-between border-b border-border bg-card px-4">
@@ -56,10 +66,18 @@ export function TablePreviewBody(props: { table: TablePreview }) {
         </If>
       </View>
       <DataTable
+        testID="quick-look-table"
+        ref={(ref) => { table = ref; }}
+        onScroll={onScroll}
+        onColumnMove={({ order }) => { position.order = order; }}
+        onColumnResize={({ key, width }) => { (position.widths ??= {})[key] = width; }}
         columns={columns()}
-        data={sortedRows()}
+        data={rows()}
         sort={sort()}
-        onSortChange={(e) => sort.set(e.sort)}
+        onSortChange={(e) => {
+          position.sort = e.sort;
+          sort.set(e.sort);
+        }}
         stripe
         rowHeader
         cellSelectable

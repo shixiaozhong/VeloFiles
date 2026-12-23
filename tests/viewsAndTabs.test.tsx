@@ -1613,6 +1613,11 @@ test("type-ahead quick jump highlights and selects matching files when typing in
   });
   const list = [mk("alpha.txt"), mk("apple.txt"), mk("archive.txt"), mk("my doc.txt"), mk("zebra.txt")];
   expect(matchTypeAheadEntry(list, null, "", "a", true)).toEqual({ query: "a", match: list[0] });
+  const report = mk("工作报告.xlsx");
+  expect(matchTypeAheadEntry([mk("工单.txt"), report], null, "", "工作", true)).toEqual({
+    query: "工作",
+    match: report,
+  });
   // Multi-char continuation narrows directly to apple.txt
   expect(matchTypeAheadEntry(list, list[0].path, "a", "p", false)).toEqual({
     query: "ap",

@@ -55,6 +55,7 @@ import {
   isVirtualView,
   keyboardZone,
   launcherOpen,
+  paneTextFocus,
   listRowCount,
   moveSelection,
   onboardingModalOpen,
@@ -132,29 +133,49 @@ const TYPE_AHEAD_KEYSTROKES: readonly [string, string][] = [
   ["shift+0", ")"],
 ];
 
+// A focused onTextInput view counts as editing in NSH. Restore file commands
+// only for that exact focus, leaving text fields and IME candidates alone.
+function fileKeyWhen() {
+  return paneTextFocus() ? "always" : "notEditing";
+}
+
+function bindFileKeys(bindings: Record<string, () => void>, options: KeyBindingOptions = {}) {
+  effect(() => {
+    if (paneTextFocus()?.composing) return;
+    const keys = { ...bindings };
+    for (const stroke of Object.keys(keys)) {
+      if (stroke === "space" || (stroke === "backspace" && typeAheadState())) continue;
+      if (isKeystrokeBound(stroke)) delete keys[stroke];
+    }
+    return keymap.bind(keys, { when: fileKeyWhen(), overFocused: true, ...options });
+  });
+}
+
 /** Active while an incremental type-ahead prefix is in progress so Space extends multi-word filenames instead of opening Quick Look. */
 function TypeAheadSpaceKey() {
-  keymap.bind(
-    "space",
-    () => {
-      cancelPendingRename();
-      typeAheadChar(" ");
+  bindFileKeys(
+    {
+      space: () => {
+        cancelPendingRename();
+        typeAheadChar(" ");
+      },
     },
-    { when: "notEditing", forFocus: true, overFocused: true },
+    { forFocus: true },
   );
   return null;
 }
 
 /** Active only when at least one file/folder is selected in the file list so Enter opens it instead of re-clicking a focused row. */
 function SelectedEntryOpenKey() {
-  keymap.bind(
-    "enter",
-    () => {
-      clearTypeAhead();
-      const entry = primarySelectedEntry();
-      if (entry) openEntry(entry);
+  bindFileKeys(
+    {
+      enter: () => {
+        clearTypeAhead();
+        const entry = primarySelectedEntry();
+        if (entry) openEntry(entry);
+      },
     },
-    { when: "notEditing", forFocus: true, overFocused: true },
+    { forFocus: true },
   );
   return null;
 }
@@ -197,7 +218,7 @@ export function FileListKeymap() {
     });
   });
 
-  keymap.bind(
+  bindFileKeys(
     {
       up: () => {
         clearTypeAhead();
@@ -216,10 +237,10 @@ export function FileListKeymap() {
         moveSelection(verticalStep(), true);
       },
     },
-    { when: "notEditing", repeat: true, overFocused: true },
+    { repeat: true },
   );
 
-  keymap.bind(
+  bindFileKeys(
     {
       left: () => {
         clearTypeAhead();
@@ -285,7 +306,6 @@ export function FileListKeymap() {
         if (dualPaneEnabled()) switchActivePane();
       },
     },
-    { when: "notEditing", overFocused: true },
   );
 
   return (
@@ -304,11 +324,12 @@ export function FileListKeymap() {
 export function QuickLookSpaceKey() {
   effect(() => {
     if (shortcutRecording() !== null) return;
+    if (paneTextFocus()?.composing) return;
     const stroke = shortcutKey("quickLook");
     if (!stroke) return;
     try {
       const unbind = keymap.bind(stroke, () => toggleQuickLook(), {
-        when: "notEditing",
+        when: fileKeyWhen(),
         forFocus: true,
         overFocused: true,
       });
@@ -383,6 +404,8 @@ export function bindExplorerWindowKeymaps(options: {
     if (shortcutRecording() !== null) return;
 
     const unbinds: (() => void)[] = [];
+    if (paneTextFocus()?.composing) return;
+    const when = fileKeyWhen();
     const bindOne = (
       stroke: string | null | undefined,
       handler: () => void,
@@ -397,7 +420,7 @@ export function bindExplorerWindowKeymaps(options: {
               cancelPendingRename();
               handler();
             },
-            opts,
+            when === "always" ? { ...opts, when } : opts,
           ),
         );
       } catch {
@@ -514,20 +537,10 @@ export function bindExplorerWindowKeymaps(options: {
     );
 
     // Fixed built-in Quick Look stepping and Escape dismissal
-    bindOne(
-      "left",
-      () => {
-        if (quickLookEntry()) stepQuickLook(-1);
-      },
-      { when: "notEditing" },
-    );
-    bindOne(
-      "right",
-      () => {
-        if (quickLookEntry()) stepQuickLook(1);
-      },
-      { when: "notEditing" },
-    );
+    if (quickLookEntry()) {
+      bindOne("left", () => stepQuickLook(-1), { when: "notEditing" });
+      bindOne("right", () => stepQuickLook(1), { when: "notEditing" });
+    }
     bindOne(
       "escape",
       () => {

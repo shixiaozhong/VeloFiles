@@ -70,6 +70,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     selectionScrollSeq: state.selectionScrollSeq,
     focusPaneSeq: state.focusPaneSeq,
     keyboardZone: state.keyboardZone,
+    paneTextFocus: state.paneTextFocus,
     setKeyboardZone: state.setKeyboardZone,
     requestPaneFocus: state.requestPaneFocus,
     updateActiveTab: state.updateActiveTab,

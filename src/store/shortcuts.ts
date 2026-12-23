@@ -1,5 +1,5 @@
 // Customizable keyboard shortcut registry, validation, conflict detection, and NSH Storage persistence.
-import type { KeyEvent, Modifiers } from "nsh";
+import type { Modifiers } from "nsh";
 import { keymap, platform, signal, Storage } from "nsh";
 import type { t } from "../i18n";
 import type { IconName } from "../ui";
@@ -342,48 +342,6 @@ const STANDALONE_KEYS = new Set<string>([
   "f24",
 ]);
 
-const MODIFIER_ONLY_KEYS = new Set<string>([
-  "control",
-  "shift",
-  "alt",
-  "meta",
-  "os",
-  "altgraph",
-  "capslock",
-  "numlock",
-  "scrolllock",
-]);
-
-const CODE_TO_KEY: Record<string, string> = {
-  Space: "space",
-  Enter: "enter",
-  NumpadEnter: "enter",
-  Escape: "escape",
-  Tab: "tab",
-  Backspace: "backspace",
-  Delete: "delete",
-  Insert: "insert",
-  ArrowUp: "up",
-  ArrowDown: "down",
-  ArrowLeft: "left",
-  ArrowRight: "right",
-  Home: "home",
-  End: "end",
-  PageUp: "pageup",
-  PageDown: "pagedown",
-  Backquote: "`",
-  Minus: "minus",
-  Equal: "plus",
-  BracketLeft: "[",
-  BracketRight: "]",
-  Backslash: "\\",
-  Semicolon: ";",
-  Quote: "'",
-  Comma: ",",
-  Period: ".",
-  Slash: "/",
-};
-
 const KEY_TO_CANONICAL: Record<string, string> = {
   " ": "space",
   space: "space",
@@ -553,82 +511,22 @@ export function formatModifierPreview(modifiers: Modifiers): string {
   return parts.join("+");
 }
 
-function extractMainKeyFromEvent(e: KeyEvent): string | null {
-  const code = e.code || "";
-  if (code) {
-    if (/^Key([A-Z])$/.test(code)) return code.slice(3).toLowerCase();
-    if (/^Digit([0-9])$/.test(code)) return code.slice(5);
-    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code.toLowerCase();
-    if (CODE_TO_KEY[code]) return CODE_TO_KEY[code];
-  }
-  return canonicalMainKey(e.key || "");
-}
-
 export type RecordedKeyResult =
-  | { kind: "cancel" }
-  | { kind: "modifier-only"; preview: string }
   | { kind: "reserved"; label: string }
   | { kind: "needs-modifier"; keyLabel: string }
   | { kind: "unsupported" }
   | { kind: "ok"; keystroke: string; label: string };
 
-/** Converts a hardware `KeyEvent` into a validated canonical NSH keystroke or structured feedback. */
-export function parseKeyEventToShortcut(e: KeyEvent): RecordedKeyResult {
-  const keyLower = (e.key || "").trim().toLowerCase();
-  const codeLower = (e.code || "").trim().toLowerCase();
-  const mods = e.modifiers;
-
-  if (
-    MODIFIER_ONLY_KEYS.has(keyLower) ||
-    codeLower.startsWith("control") ||
-    codeLower.startsWith("shift") ||
-    codeLower.startsWith("alt") ||
-    codeLower.startsWith("meta") ||
-    codeLower.startsWith("os")
-  ) {
-    return { kind: "modifier-only", preview: formatModifierPreview(mods) };
-  }
-
-  // Plain Escape cancels shortcut recording.
-  if (
-    (keyLower === "escape" || keyLower === "esc" || e.code === "Escape") &&
-    !mods.control &&
-    !mods.alt &&
-    !mods.shift &&
-    !mods.platform
-  ) {
-    return { kind: "cancel" };
-  }
-
-  // Reject AltGr text-entry chords and Windows/Super key combinations on non-macOS.
-  if (mods.altGraph) return { kind: "unsupported" };
-  if (!isMacPlatform() && mods.platform) return { kind: "unsupported" };
-
-  const mainKey = extractMainKeyFromEvent(e);
-  if (!mainKey || mainKey === "escape") {
-    return { kind: "unsupported" };
-  }
-
-  const hasPrimaryModifier = isMacPlatform()
-    ? mods.platform || mods.control || mods.alt
-    : mods.control || mods.alt;
-
-  if (!hasPrimaryModifier && !STANDALONE_KEYS.has(mainKey)) {
+/** Validate and normalize the keystroke emitted by NSH ShortcutInput. */
+export function validateRecordedShortcut(raw: string): RecordedKeyResult {
+  const stroke = normalizeKeystroke(raw);
+  if (!stroke) return { kind: "unsupported" };
+  const parts = stroke.split("+");
+  const mainKey = parts.pop()!;
+  if (mainKey === "escape") return { kind: "unsupported" };
+  if (!parts.some((part) => part !== "shift") && !STANDALONE_KEYS.has(mainKey)) {
     return { kind: "needs-modifier", keyLabel: formatShortcutLabel(mainKey) };
   }
-
-  const parts: string[] = [];
-  if (isMacPlatform()) {
-    if (mods.platform) parts.push("mod");
-    if (mods.control) parts.push("ctrl");
-  } else if (mods.control) {
-    parts.push("mod");
-  }
-  if (mods.alt) parts.push("alt");
-  if (mods.shift) parts.push("shift");
-  parts.push(mainKey);
-
-  const stroke = parts.join("+");
   const label = formatShortcutLabel(stroke);
   if (isReservedKeystroke(stroke)) {
     return { kind: "reserved", label };
@@ -638,57 +536,6 @@ export function parseKeyEventToShortcut(e: KeyEvent): RecordedKeyResult {
   }
 
   return { kind: "ok", keystroke: stroke, label };
-}
-
-let cachedRecordableKeystrokes: readonly string[] | null = null;
-
-/**
- * Returns the cached list of all valid, non-reserved canonical NSH keystrokes
- * suitable for `keymap.bind` capture while the user is recording a shortcut.
- */
-export function getRecordableKeystrokes(): readonly string[] {
-  if (cachedRecordableKeystrokes) return cachedRecordableKeystrokes;
-
-  const fnKeys = ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"];
-  const standaloneKeys = [
-    ...fnKeys,
-    "space",
-    "delete",
-    "backspace",
-    "insert",
-    "home",
-    "end",
-    "pageup",
-    "pagedown",
-  ];
-  const letters = "abcdefghijklmnopqrstuvwxyz".split("");
-  const digits = "0123456789".split("");
-  const punctuation = ["`", "minus", "plus", "[", "]", "\\", ";", "'", ",", ".", "/"];
-  const navAndEdit = ["enter", "tab", "up", "down", "left", "right"];
-  const comboMains = [...letters, ...digits, ...punctuation, ...standaloneKeys, ...navAndEdit];
-  const modifierPrefixes = ["mod", "alt", "mod+shift", "alt+shift", "mod+alt", "mod+alt+shift"];
-
-  const candidates: string[] = [];
-  for (const key of standaloneKeys) {
-    candidates.push(key);
-    candidates.push(`shift+${key}`);
-  }
-  for (const prefix of modifierPrefixes) {
-    for (const key of comboMains) {
-      candidates.push(`${prefix}+${key}`);
-    }
-  }
-
-  const valid: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of candidates) {
-    const norm = normalizeKeystroke(raw);
-    if (!norm || seen.has(norm) || !isBindableKeystroke(norm)) continue;
-    seen.add(norm);
-    valid.push(norm);
-  }
-  cachedRecordableKeystrokes = valid;
-  return valid;
 }
 
 function persistOverrides(overrides: ShortcutOverrides) {

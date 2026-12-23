@@ -180,12 +180,13 @@ export function createTypeAhead(
       return false;
     }
 
-    if (prev.query.length <= 1) {
+    const characters = Array.from(prev.query);
+    if (characters.length <= 1) {
       clearTypeAhead();
       return true;
     }
 
-    const nextQuery = prev.query.slice(0, -1);
+    const nextQuery = characters.slice(0, -1).join("");
     const entries = paneVisibleEntries(pane);
     const focusPath = p.selectionFocus ?? p.selectedPaths[p.selectedPaths.length - 1] ?? null;
     const curIdx = focusPath ? entries.findIndex((e) => pathsEqual(e.path, focusPath)) : -1;

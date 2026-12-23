@@ -1,12 +1,74 @@
 // E2E tests for Quick Look previews, DiskTree storage analyzer, and multi-format archive operations.
+import type { MediaSessionAction, MediaSessionModule } from "nsh";
 import { expect, open, test } from "nsh/test";
 import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
 import { FilePreview } from "file-preview";
 import { PluginHost } from "plugin-host";
+import { attachMediaSession } from "../src/components/preview/mediaSession";
+import { previewPosition, rememberScroll } from "../src/components/preview/previewPosition";
 import { formatBytes } from "../src/format";
 import { installPluginFromArchive, refreshInstalledPlugins } from "../src/store";
 import { APP_ENTRY, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
+
+test("preview transport handles duplicate commands, replacement and disposal", () => {
+  const actions: Partial<Record<MediaSessionAction, (() => void) | null>> = {};
+  const session: MediaSessionModule = {
+    metadata: null,
+    playbackState: "none",
+    setActionHandler(action, handler) { actions[action] = handler; },
+  };
+  let playing = false;
+  let rewinds = 0;
+  const controls = {
+    playing: () => playing,
+    toggle: () => { playing = !playing; },
+    rewind: () => { rewinds++; },
+  };
+  const audio = attachMediaSession("song.mp3", controls, session);
+  actions.play!();
+  actions.play!();
+  expect(playing).toBe(true);
+  audio.update(playing);
+  expect(session.playbackState).toBe("playing");
+  const staleStop = actions.stop!;
+  const video = attachMediaSession("film.mp4", controls, session);
+  audio.release();
+  staleStop();
+  expect(playing).toBe(true);
+  expect(session.metadata).toEqual({ title: "film.mp4" });
+  actions.pause!();
+  actions.pause!();
+  expect(playing).toBe(false);
+  video.update(playing);
+  expect(session.playbackState).toBe("paused");
+  actions.play!();
+  actions.stop!();
+  expect(playing).toBe(false);
+  expect(rewinds).toBe(1);
+  video.release();
+  expect(session.metadata).toBe(null);
+  expect(session.playbackState).toBe("none");
+  expect(actions).toEqual({ play: null, pause: null, stop: null });
+});
+
+test("preview position restores both axes once, clamps to the viewport and ignores older revisions", () => {
+  const position = previewPosition("1:64:demo.ts");
+  position.offset = { x: 30, y: 2100 };
+  const restored: { x: number; y: number }[] = [];
+  const onScroll = rememberScroll(position, (point) => restored.push(point));
+  const event = {
+    size: { width: 900, height: 500 },
+    contentSize: { width: 1200, height: 2000 },
+    offset: { x: 0, y: 0 },
+  };
+  onScroll({ ...event, size: { width: 0, height: 0 } });
+  onScroll(event);
+  onScroll({ ...event, offset: { x: 25, y: 95 } });
+  expect(restored).toEqual([{ x: 30, y: 1500 }]);
+  expect(previewPosition("1:64:demo.ts").offset).toEqual({ x: 25, y: 95 });
+  expect(previewPosition("2:64:demo.ts").offset).toEqual({ x: 0, y: 0 });
+});
 
 test("opens Quick Look preview via Spacebar on Markdown and Code files with Wrap toggle", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
@@ -48,6 +110,34 @@ test("opens CSV previews with auto-fit columns and row headers", async () => {
     expect(score.x - role.x).toBeGreaterThan(140);
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([dir]);
+  }
+});
+
+test("Quick Look restores table scroll after reopening a file", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  const dir = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "table-scroll-" + Date.now());
+  try {
+    const csv = FileSystem.createFile(dir, "rows.csv");
+    const rows = Array.from({ length: 200 }, (_, i) => "item-" + i + "," + i);
+    FileSystem.writeTextFile(csv, ["Name,Index", ...rows].join("\n"));
+    await enterFolder(app, dir);
+    await app.waitFor("label:rows.csv");
+    await app.press("label:rows.csv");
+    await app.keyboard.press("space");
+    await app.waitFor("item-0");
+    await app.wheel("id:quick-look-table", { y: 960 });
+    await app.wait(400);
+    const visible = app.texts().filter((s) => /^item-/.test(s));
+    expect(visible.length).toBeGreaterThan(0);
+    expect(visible.includes("item-0")).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.keyboard.press("space");
+    await app.waitFor(visible[Math.floor(visible.length / 2)]);
+    expect(app.shows("item-0")).toBe(false);
   } finally {
     FileSystem.deleteEntries([dir]);
   }

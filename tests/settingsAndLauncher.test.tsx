@@ -12,7 +12,7 @@ import {
   isReservedKeystroke,
   nativeWindowBackdrop,
   normalizeKeystroke,
-  parseKeyEventToShortcut,
+  validateRecordedShortcut,
   refreshInstalledPlugins,
   resetAllShortcuts,
   setShortcutKey,
@@ -783,38 +783,13 @@ test("shortcut registry normalizes keys, validates reserved/standalone keys, and
   expect(isReservedKeystroke("f11")).toBe(true);
   expect(isReservedKeystroke("mod+k")).toBe(false);
 
-  const baseModifiers = {
-    control: false,
-    alt: false,
-    shift: false,
-    platform: false,
-    altGraph: false,
-  };
-  const makeKeyEvent = (
-    key: string,
-    code: string,
-    mods: Partial<typeof baseModifiers> = {},
-  ) => ({
-    key,
-    code,
-    modifiers: { ...baseModifiers, ...mods },
-    repeat: false,
-    isComposing: false,
-    defaultPrevented: false,
-    timestamp: 0,
-    cancelled: false,
-  });
-
-  expect(parseKeyEventToShortcut(makeKeyEvent("Escape", "Escape"))).toEqual({ kind: "cancel" });
-  expect(parseKeyEventToShortcut(makeKeyEvent("Control", "ControlLeft", { control: true }))).toEqual({
-    kind: "modifier-only",
-    preview: "Ctrl",
-  });
-  expect(parseKeyEventToShortcut(makeKeyEvent("a", "KeyA")).kind).toBe("needs-modifier");
-  expect(parseKeyEventToShortcut(makeKeyEvent("F4", "F4", { alt: true })).kind).toBe("reserved");
-  expect(parseKeyEventToShortcut(makeKeyEvent("d", "KeyD", { alt: true, shift: true }))).toMatchObject({
+  expect(validateRecordedShortcut("a").kind).toBe("needs-modifier");
+  expect(validateRecordedShortcut("shift+a").kind).toBe("needs-modifier");
+  expect(validateRecordedShortcut("alt+f4").kind).toBe("reserved");
+  expect(validateRecordedShortcut("super+d").kind).toBe("unsupported");
+  expect(validateRecordedShortcut("ctrl+shift+d")).toMatchObject({
     kind: "ok",
-    keystroke: "alt+shift+d",
+    keystroke: "mod+shift+d",
   });
 
   // Conflict detection and replacement
@@ -831,7 +806,8 @@ test("shortcut registry normalizes keys, validates reserved/standalone keys, and
 });
 
 test("Settings Shortcuts section records custom keybindings, resolves conflicts, rebinds live keys, and resets", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  // NSH 0.11 only dispatches raw view key events on its Linux headless driver.
+  const app = await open(APP_ENTRY, { ...DESKTOP, platform: "linux" });
   await app.waitFor("App.tsx");
 
   // Open Settings -> Shortcuts section
@@ -858,8 +834,25 @@ test("Settings Shortcuts section records custom keybindings, resolves conflicts,
   await app.waitFor("id:shortcuts-recording-banner");
   await app.waitFor("id:shortcut-capture-dualPane");
   await app.wait(40);
+  await app.keyboard.press("a");
+  await app.waitFor("id:shortcut-error-dualPane");
   await app.keyboard.press("escape");
   await app.waitFor("id:shortcuts-recording-banner", { state: "gone" });
+
+  // Native ShortcutInput normally clears on either key. Both remain assignable here.
+  for (const key of ["delete", "backspace"]) {
+    await app.press("id:shortcut-edit-dualPane");
+    await app.waitFor("id:shortcut-capture-dualPane");
+    await app.wait(40);
+    await app.keyboard.press(key);
+    await app.waitFor("id:shortcut-edit-dualPane");
+    if (key === "delete") {
+      await app.waitFor("id:shortcut-conflict-dualPane");
+      await app.press("id:shortcut-conflict-cancel-dualPane");
+    } else {
+      await app.waitFor("Backspace");
+    }
+  }
 
   // Record a conflicting shortcut (Ctrl+T, owned by New Tab) -> inline conflict bar appears -> Replace
   await app.press("id:shortcut-edit-dualPane");

@@ -1,5 +1,5 @@
-import { cleanup, computed, effect, Image, linkedSignal, platform, Scroll, signal, View } from "nsh";
-import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
+import { cleanup, computed, effect, Image, linkedSignal, platform, reduceMotion, Scroll, signal, View } from "nsh";
+import { Dialog as BaseDialog, TextView } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview, type FilePreviewResult } from "file-preview";
 import { is3mfPath } from "../archivePath";
@@ -11,10 +11,13 @@ import {
   kindLabel,
   pathToFileUrl,
 } from "../format";
+import { createImageTransition, imageTransition, thumbnailKey } from "./preview/imageTransition";
 import { createRasterSource, imageRevision } from "./preview/rasterSource";
 import { t } from "../i18n";
 import {
+  activePane,
   archivePasswordsVersion,
+  currentWindowId,
   classifyArchivePasswordError,
   closeQuickLook,
   findRecommendedPluginForExt,
@@ -47,6 +50,7 @@ import {
 import { Badge, Button, Icon, IconButton, Text } from "../ui";
 import { FileEntryIcon, prewarmSystemIconPaths } from "./FileEntryIcon";
 import { Model3dViewer } from "./Model3dViewer";
+import { CodePreviewBody } from "./preview/CodePreview";
 import { TablePreviewBody } from "./preview/TablePreview";
 import { PdfPreviewBody } from "./preview/PdfPreview";
 import { AudioPreviewBody, VideoPreviewBody } from "./preview/MediaPreview";
@@ -253,6 +257,18 @@ export function QuickLookModal() {
   const rasterSource = createRasterSource(localRaster);
   const imageUrl = () => (localRaster() ? rasterSource() : activeData()?.fileUrl);
 
+  const windowId = currentWindowId();
+  const transition = createImageTransition(
+    isOpen,
+    () => {
+      const image = localRaster();
+      if (!image) return "";
+      const revision = imageRevision(image);
+      return imageFailed()[revision] ? "" : thumbnailKey(windowId, activePane(), revision);
+    },
+    imageUrl,
+  );
+
   const showMarkdownSource = () =>
     activeData()?.mode === "markdown" && previewMarkdownMode() === "source";
 
@@ -284,23 +300,27 @@ export function QuickLookModal() {
 
   return (
     <BaseDialog
-      open={isOpen()}
+      open={isOpen() || !!transition.origin()}
+      closeOnEscape={false}
+      closeOnBackdropPress={false}
+      onCancel={closeQuickLook}
       onOpenChange={(e) => {
         if (!e.open) closeQuickLook();
       }}
       accessibilityLabel={t("common.quickLook")}
-      animation="fade"
+      animation={reduceMotion() || transition.origin() ? "none" : "fade"}
       backdropClass={platform.desktop ? "bg-black/35" : "bg-black/55"}
-      class="m-auto w-[860px] max-w-[92%] h-[620px] max-h-[88%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+      class="relative m-auto w-[860px] max-w-[92%] h-[620px] max-h-[88%]"
     >
       <If when={isOpen()}>
         <View
           testID="quick-look-modal"
+          ref={transition.setPanel}
           focusable
-          class="flex-1 min-h-0 focus-visible:outline-none"
+          class={`flex-1 min-h-0 rounded-xl border border-border bg-popover shadow-2xl focus-visible:outline-none ${transition.origin() ? "" : "overflow-hidden"}`}
         >
             {/* Header Bar */}
-            <View class="h-12 flex-row items-center justify-between gap-3 border-b border-border bg-card px-4">
+            <View class="h-12 flex-row items-center justify-between gap-3 rounded-t-xl border-b border-border bg-card px-4">
               <View class="flex-1 min-w-0 flex-row items-center gap-2 overflow-hidden">
                 <View class="shrink-0">
                   <FileEntryIcon entry={entry()} size={16} />
@@ -500,7 +520,7 @@ export function QuickLookModal() {
             </View>
 
             {/* Preview Body */}
-            <View class="flex-1 min-h-0 bg-background">
+            <View class="flex-1 min-h-0 rounded-b-xl bg-background">
               <If
                 when={isPasswordBlocked()}
                 else={
@@ -714,20 +734,15 @@ export function QuickLookModal() {
                                                           </Text>
                                                         </View>
                                                       </If>
-                                                      <Editor
-                                                        value={activeData()?.content ?? ""}
-                                                        language={activeData()?.language || entry().name}
-                                                        readOnly
-                                                        lineNumbers
-                                                        softWrap={previewCodeWrap()}
-                                                        folding
-                                                        indentGuides
-                                                        activeLine={false}
-                                                        scrollBeyondLastLine={false}
-                                                        fontSize={12.5}
-                                                        lineHeight={19}
-                                                        class="flex-1"
-                                                      />
+                                                      <Each of={[imageRevision(entry())]} key={(key) => key}>
+                                                        {(revision) => (
+                                                          <CodePreviewBody
+                                                            revision={revision()}
+                                                            content={activeData()?.content ?? ""}
+                                                            language={activeData()?.language || entry().name}
+                                                          />
+                                                        )}
+                                                      </Each>
                                                     </View>
                                                   }
                                                 >
@@ -742,7 +757,11 @@ export function QuickLookModal() {
                                               </If>
                                             }
                                           >
-                                            <TablePreviewBody table={activeData()!.table!} />
+                                            <Each of={[imageRevision(entry())]} key={(key) => key}>
+                                              {(revision) => (
+                                                <TablePreviewBody revision={revision()} table={activeData()!.table!} />
+                                              )}
+                                            </Each>
                                           </If>
                                         }
                                       >
@@ -816,29 +835,39 @@ export function QuickLookModal() {
                                 }
                               />
                             </If>
-                            <Image
-                              src={imageUrl() ?? ""}
-                              fadeDuration={0}
-                              style={
-                                activeData()?.mode === "image"
-                                  ? { imageRendering: isPixelatedImage() ? "pixelated" : "auto" }
-                                  : undefined
-                              }
-                              onLoad={({ size }) => {
-                                const url = imageUrl() ?? "";
-                                if (url) loadedImageUrl.set(url);
-                                if (activeData()?.mode === "svg") return;
-                                const p = imageRevision(entry());
-                                if (size.width > 0 && size.height > 0) {
-                                  imageDims.update((m) => ({ ...m, [p]: size }));
-                                }
-                              }}
-                              onError={() => {
-                                const p = imageRevision(entry());
-                                imageFailed.update((m) => ({ ...m, [p]: true }));
-                              }}
-                              class="size-full object-contain"
-                            />
+                            <If when={transition.showImage()}>
+                              <View
+                                testID={transition.origin() ? "quick-look-shared" : "quick-look-static"}
+                                sharedElement={transition.origin()?.key}
+                                sharedResize="scale"
+                                sharedTransition={imageTransition}
+                                class="size-full"
+                              >
+                                <Image
+                                  src={imageUrl() ?? ""}
+                                  fadeDuration={0}
+                                  style={
+                                    activeData()?.mode === "image"
+                                      ? { imageRendering: isPixelatedImage() ? "pixelated" : "auto" }
+                                      : undefined
+                                  }
+                                  onLoad={({ size }) => {
+                                    const url = imageUrl() ?? "";
+                                    if (url) loadedImageUrl.set(url);
+                                    if (activeData()?.mode === "svg") return;
+                                    const p = imageRevision(entry());
+                                    if (size.width > 0 && size.height > 0) {
+                                      imageDims.update((m) => ({ ...m, [p]: size }));
+                                    }
+                                  }}
+                                  onError={() => {
+                                    const p = imageRevision(entry());
+                                    imageFailed.update((m) => ({ ...m, [p]: true }));
+                                  }}
+                                  class="size-full object-contain"
+                                />
+                              </View>
+                            </If>
                           </View>
                         </View>
                       </If>
@@ -883,6 +912,27 @@ export function QuickLookModal() {
               </If>
             </View>
           </View>
+      </If>
+      <If when={transition.proxy()}>
+        {(origin) => (
+          <Image
+            testID="quick-look-thumbnail-transition"
+            src={origin().src}
+            sharedElement={origin().key}
+            sharedResize="scale"
+            sharedTransition={imageTransition}
+            onLayout={transition.expand}
+            fadeDuration={0}
+            class="absolute object-contain"
+            style={{
+              pointerEvents: "none",
+              left: origin().left,
+              top: origin().top,
+              width: origin().width,
+              height: origin().height,
+            }}
+          />
+        )}
       </If>
     </BaseDialog>
   );

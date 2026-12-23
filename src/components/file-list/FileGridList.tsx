@@ -1,7 +1,8 @@
 // Virtualized Grid view for FileListView with responsive icon size presets, grouping, and drag/drop.
-import type { ListRef } from "nsh";
+import type { ListRef, ViewRef } from "nsh";
 import { cleanup, effect, Image, List, signal, View } from "nsh";
-import { createRasterSource } from "../preview/rasterSource";
+import { registerThumbnail, thumbnailKey } from "../preview/imageTransition";
+import { createRasterSource, imageRevision } from "../preview/rasterSource";
 import type { FileEntry } from "explorer-fs";
 import {
   canShowShellThumbnail,
@@ -14,6 +15,7 @@ import {
   clearSelection,
   clearTypeAhead,
   compactView,
+  currentWindowId,
   finishFileDrag,
   isArchiveView,
   isDropTargetHovered,
@@ -71,7 +73,23 @@ import {
 } from "./marqueeSelection";
 import { collectEntriesInRange, prefetchGridEntries } from "./listPrefetch";
 
-function RasterGridThumbnail(props: { entry: FileEntry; iconSize: number }) {
+function RasterGridThumbnail(props: {
+  entry: FileEntry;
+  iconSize: number;
+  pane: PaneId;
+  viewport: () => ViewRef | undefined;
+}) {
+  const windowId = currentWindowId();
+  const image = signal<ViewRef | undefined>(undefined);
+  const ready = signal("");
+  effect(() => {
+    const ref = image();
+    const viewport = props.viewport();
+    const revision = imageRevision(props.entry);
+    if (ref && viewport && ready() === revision) {
+      return registerThumbnail(thumbnailKey(windowId, props.pane, revision), ref, viewport);
+    }
+  });
   const source = createRasterSource(() => props.entry);
   const failed = signal("");
   return (
@@ -81,6 +99,8 @@ function RasterGridThumbnail(props: { entry: FileEntry; iconSize: number }) {
     >
       <Image
         testID="grid-raster-thumbnail"
+        ref={(ref) => image.set(ref)}
+        onLoad={() => ready.set(imageRevision(props.entry))}
         src={source()}
         onError={() => failed.set(source() ?? "")}
         class="size-full object-contain"
@@ -239,6 +259,7 @@ export function FileGridList(props: {
   const pane = () => props.pane;
   const state = () => paneState(pane());
   const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
+  let viewport: ViewRef | undefined;
   let localListRef: ListRef | undefined;
   cleanup(() => {
     localListRef = undefined;
@@ -283,7 +304,10 @@ export function FileGridList(props: {
 
   return (
     <View
-      ref={(r) => marquee.setContainerRef(r)}
+      ref={(r) => {
+        viewport = r;
+        marquee.setContainerRef(r);
+      }}
       onLayout={(e) => {
         const w = e.bounds.size.width;
         const h = e.bounds.size.height;
@@ -492,6 +516,8 @@ export function FileGridList(props: {
                                               }`}
                                             >
                                               <RasterGridThumbnail
+                                                pane={pane()}
+                                                viewport={() => viewport}
                                                 entry={entry()}
                                                 iconSize={gridMetrics().iconSize}
                                               />

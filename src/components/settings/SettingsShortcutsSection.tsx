@@ -1,16 +1,14 @@
 // Customizable keyboard shortcuts settings section with key recording, conflict resolution, and reset controls.
-import type { ViewRef } from "nsh";
-import { cleanup, effect, keymap, signal, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { cleanup, signal, View } from "nsh";
+import { Button as BaseButton, ShortcutInput } from "nsh/base";
 import { t } from "../../i18n";
 import {
   customizedShortcutCount,
   formatModifierPreview,
   formatShortcutLabel,
-  getRecordableKeystrokes,
   getShortcutDefinition,
   isShortcutCustomized,
-  parseKeyEventToShortcut,
+  validateRecordedShortcut,
   previewSpaceQuickLook,
   resetAllShortcuts,
   resetShortcut,
@@ -67,6 +65,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
   const stopRecording = () => {
     setShortcutRecording(null);
     modifierPreview.set("");
+    if (feedback()?.kind === "error") feedback.set(null);
   };
 
   const commitRecordedKeystroke = (id: ShortcutActionId, keystroke: string) => {
@@ -92,40 +91,21 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
     }
   };
 
-  // Capture all valid keystrokes via NSH keymap while recording so Alt/Ctrl/Function combos
-  // work reliably without system menu beeps or focus fragility (desktop + headless tests).
-  effect(() => {
-    const targetId = shortcutRecording();
-    if (!targetId) return;
-
-    const bindings: Record<string, (e: { keystroke: string }) => void> = {
-      escape: () => {
-        feedback.set(null);
-        stopRecording();
-      },
-    };
-    for (const stroke of getRecordableKeystrokes()) {
-      bindings[stroke] = () => commitRecordedKeystroke(targetId, stroke);
+  const record = (id: ShortcutActionId, value: string) => {
+    if (!value || shortcutRecording() !== id) return;
+    const parsed = validateRecordedShortcut(value);
+    modifierPreview.set("");
+    if (parsed.kind === "ok") {
+      commitRecordedKeystroke(id, parsed.keystroke);
+      return;
     }
-
-    const unbinds: (() => void)[] = [];
-    try {
-      unbinds.push(keymap.bind(bindings, { when: "always", overFocused: true }));
-    } catch {
-      for (const [stroke, handler] of Object.entries(bindings)) {
-        try {
-          unbinds.push(keymap.bind(stroke, handler, { when: "always", overFocused: true }));
-        } catch {
-          // Skip any platform-rejected keystroke safely.
-        }
-      }
-    }
-    cleanup(() => {
-      for (const unbind of unbinds) {
-        unbind();
-      }
-    });
-  });
+    const message = parsed.kind === "reserved"
+      ? t("settings.shortcuts.errorReserved", { key: parsed.label })
+      : parsed.kind === "needs-modifier"
+        ? t("settings.shortcuts.errorNeedsModifier", { key: parsed.keyLabel })
+        : t("settings.shortcuts.errorUnsupported");
+    feedback.set({ kind: "error", actionId: id, message });
+  };
 
   const startRecording = (id: ShortcutActionId) => {
     feedback.set(null);
@@ -346,77 +326,38 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                                 }
                               >
                                 <View
-                                  testID={`shortcut-capture-${def.id}`}
-                                  focusable
-                                  captureKeys="all"
-                                  accessibilityLabel={t("settings.shortcuts.pressKeysA11y", {
-                                    action: t(def.labelKey),
-                                  })}
-                                  ref={(r: ViewRef | undefined) => {
-                                    if (r) {
-                                      setTimeout(() => {
-                                        if (shortcutRecording() === def.id) {
-                                          r.focus();
-                                        }
-                                      }, 0);
-                                    }
+                                  onKeyDown={(e) => {
+                                    if (!isRecording() || e.repeat) return;
+                                    const m = e.modifiers;
+                                    modifierPreview.set(formatModifierPreview(m));
+                                    // ShortcutInput treats both bare keys as clear. Here they
+                                    // are assignable, and clearing has its own button.
+                                    if (m.control || m.platform || m.alt || m.shift) return;
+                                    const key = e.key.toLowerCase();
+                                    if (key === "escape") stopRecording();
+                                    if (key === "delete" || key === "backspace") record(def.id, key);
                                   }}
                                   onKeyUp={(e) => {
-                                    if (shortcutRecording() === def.id) {
-                                      modifierPreview.set(formatModifierPreview(e.modifiers));
-                                    }
+                                    if (isRecording()) modifierPreview.set(formatModifierPreview(e.modifiers));
                                   }}
-                                  onKeyDown={(e) => {
-                                    if (shortcutRecording() !== def.id || e.repeat) return;
-                                    const parsed = parseKeyEventToShortcut(e);
-                                    if (parsed.kind === "cancel") {
-                                      feedback.set(null);
-                                      stopRecording();
-                                      return;
-                                    }
-                                    if (parsed.kind === "modifier-only") {
-                                      modifierPreview.set(parsed.preview);
-                                      return;
-                                    }
-                                    modifierPreview.set("");
-                                    if (parsed.kind === "reserved") {
-                                      feedback.set({
-                                        kind: "error",
-                                        actionId: def.id,
-                                        message: t("settings.shortcuts.errorReserved", {
-                                          key: parsed.label,
-                                        }),
-                                      });
-                                      return;
-                                    }
-                                    if (parsed.kind === "needs-modifier") {
-                                      feedback.set({
-                                        kind: "error",
-                                        actionId: def.id,
-                                        message: t("settings.shortcuts.errorNeedsModifier", {
-                                          key: parsed.keyLabel,
-                                        }),
-                                      });
-                                      return;
-                                    }
-                                    if (parsed.kind === "unsupported") {
-                                      feedback.set({
-                                        kind: "error",
-                                        actionId: def.id,
-                                        message: t("settings.shortcuts.errorUnsupported"),
-                                      });
-                                      return;
-                                    }
-
-                                    commitRecordedKeystroke(def.id, parsed.keystroke);
-                                  }}
-                                  class="h-7 min-w-[120px] flex-row items-center justify-center rounded-md border-2 border-primary bg-accent px-2.5"
                                 >
-                                  <Text class="text-xs font-semibold text-primary">
-                                    {modifierPreview()
+                                  <ShortcutInput
+                                    testID={`shortcut-capture-${def.id}`}
+                                    accessibilityLabel={t("settings.shortcuts.pressKeysA11y", {
+                                      action: t(def.labelKey),
+                                    })}
+                                    focusable
+                                    value=""
+                                    placeholder={modifierPreview()
                                       ? `${modifierPreview()}+…`
                                       : t("settings.shortcuts.pressKeys")}
-                                  </Text>
+                                    ref={(r) => {
+                                      if (r) setTimeout(() => { if (isRecording()) r.focus(); }, 0);
+                                    }}
+                                    onBlur={() => { if (isRecording()) stopRecording(); }}
+                                    onChange={({ value }) => record(def.id, value)}
+                                    class="h-7 min-w-[120px] flex-row items-center justify-center rounded-md border-2 border-primary bg-accent px-2.5 text-xs font-semibold text-primary"
+                                  />
                                 </View>
                               </If>
 

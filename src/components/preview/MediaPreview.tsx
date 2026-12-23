@@ -1,4 +1,5 @@
 import type { VideoRef } from "nsh";
+import { bindPreviewMedia } from "./mediaSession";
 import { AudioPlayer, cleanup, effect, linkedSignal, signal, Video, View } from "nsh";
 import { Slider } from "nsh/base";
 import { formatBytes } from "../../format";
@@ -148,6 +149,11 @@ export function VideoPreviewBody(props: {
     }
     paused.update((p) => !p);
   };
+
+  bindPreviewMedia(
+    () => videoReady() && !errorMsg() ? props.name : null,
+    { playing: () => !paused(), toggle: togglePlayPause, rewind: () => seekTo(0) },
+  );
 
   // Interpolate playback position at display refresh rate between native onProgress ticks
   // so the scrubber glides smoothly at 60fps instead of stepping every 250ms.
@@ -389,6 +395,10 @@ export function AudioPreviewBody(props: {
   onOpenExternal: () => void;
 }) {
   let player: AudioPlayer | null = null;
+  const loaded = linkedSignal(() => {
+    void props.fileUrl;
+    return false;
+  });
   const playing = linkedSignal(() => {
     const url = props.fileUrl;
     return Boolean(url && previewMediaAutoPlay());
@@ -448,6 +458,7 @@ export function AudioPreviewBody(props: {
 
       next.on("load", (e) => {
         if (player !== next) return;
+        loaded.set(true);
         duration.set(Number.isFinite(e.duration) ? e.duration : 0);
       });
       next.on("progress", (e) => {
@@ -495,7 +506,9 @@ export function AudioPreviewBody(props: {
         currentTime.set(0);
       }
       playing.set(true);
-      void player.play().catch((err) => {
+      const current = player;
+      void current.play().catch((err) => {
+        if (player !== current) return;
         playing.set(false);
         errorMsg.set(err instanceof Error ? err.message : String(err));
       });
@@ -512,6 +525,11 @@ export function AudioPreviewBody(props: {
       // Ignore seek before ready
     }
   };
+
+  bindPreviewMedia(
+    () => loaded() && !errorMsg() ? props.name : null,
+    { playing, toggle: togglePlay, rewind: () => seekTo(0) },
+  );
 
   const applyVolume = (nextVol: number) => {
     const clamped = Math.max(0, Math.min(1, nextVol));

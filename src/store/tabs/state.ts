@@ -57,6 +57,7 @@ export function createTabState(options: CreateTabsStoreOptions) {
 
   const _selectionScrollSeq = signal(options.selectPath ? 1 : 0);
   const _focusPaneSeq = signal(0);
+  const paneTextFocus = signal<{ pane: PaneId; composing: boolean } | null>(null);
   const _keyboardZone = signal<KeyboardZone>("files");
   const _recentPaths = signal<string[]>(isNonDirectoryPath(initialDir) ? [] : [initialDir]);
   const _editingPath = signal(false);
@@ -192,6 +193,7 @@ export function createTabState(options: CreateTabsStoreOptions) {
     selectionScrollSeq,
     focusPaneSeq,
     keyboardZone,
+    paneTextFocus,
     setKeyboardZone,
     requestPaneFocus,
     updateActiveTab,

@@ -237,6 +237,12 @@ export const primarySelectedEntry = () => currentTabsStore().primarySelectedEntr
 
 export const selectionScrollSeq = () => currentTabsStore().selectionScrollSeq();
 export const focusPaneSeq = () => currentTabsStore().focusPaneSeq();
+export const paneTextFocus = () => currentTabsStore().paneTextFocus();
+export const setPaneTextFocus = (pane: PaneId, composing: boolean | null) => {
+  const focus = currentTabsStore().paneTextFocus;
+  if (composing !== null) focus.set({ pane, composing });
+  else if (focus()?.pane === pane) focus.set(null);
+};
 export const keyboardZone = () => currentTabsStore().keyboardZone();
 export const setKeyboardZone = (zone: KeyboardZone) => currentTabsStore().setKeyboardZone(zone);
 export const requestPaneFocus = () => currentTabsStore().requestPaneFocus();

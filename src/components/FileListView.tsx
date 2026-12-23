@@ -1,4 +1,4 @@
-import type { KeyEvent, ListRef, ViewRef, WheelEvent } from "nsh";
+import type { ListRef, ViewRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { folderTitleFromPath, groupEntries, type EntryGroup } from "../format";
@@ -76,6 +76,7 @@ import {
   removeFavorite,
   requestGitStatusForDir,
   requestPaneFocus,
+  setPaneTextFocus,
   selectionScrollSeq,
   selectOnly,
   setActivePane,
@@ -111,7 +112,7 @@ import {
   COMPACT_LIST_COL_WIDTH,
   FileCompactList,
 } from "./file-list/FileCompactList";
-import { createExternalDrop } from "./file-list/fileListInteractions";
+import { cancelPendingRename, createExternalDrop } from "./file-list/fileListInteractions";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
 import {
@@ -320,6 +321,7 @@ export function FileListView(props: {
       rowWidth,
     };
   });
+  let composing = false;
   let paneFocusRef: ViewRef | undefined;
   let detailsListRefCur: ListRef | undefined;
   let gridListRefCur: ListRef | undefined;
@@ -426,6 +428,7 @@ export function FileListView(props: {
   });
 
   cleanup(() => {
+    setPaneTextFocus(pane(), null);
     if (focusTimer !== undefined) {
       clearTimeout(focusTimer);
       focusTimer = undefined;
@@ -917,16 +920,23 @@ export function FileListView(props: {
           }}
           focusable
           testID={`pane-${pane()}`}
-          onKeyDown={(e: KeyEvent) => {
-            const hasShortcutMod =
-              e.modifiers.platform ||
-              (!e.modifiers.altGraph && (e.modifiers.control || e.modifiers.alt));
+          onFocus={() => setPaneTextFocus(pane(), false)}
+          onBlur={() => {
+            composing = false;
+            setPaneTextFocus(pane(), null);
+          }}
+          onCompositionChange={(e) => {
+            if (composing !== e.composing) setPaneTextFocus(pane(), e.composing);
+            composing = e.composing;
+            if (composing) cancelPendingRename();
+          }}
+          onTextInput={({ text }) => {
+            // NSH treats this focused view as editing. The notEditing ASCII
+            // fallback is therefore inactive and this is the only text source.
             if (
-              e.defaultPrevented ||
-              e.isComposing ||
-              hasShortcutMod ||
-              e.key.length !== 1 ||
-              e.key.charCodeAt(0) <= 127 ||
+              !text ||
+              /[\x00-\x1f\x7f]/.test(text) ||
+              (!composing && text === " " && !typeAheadState()) ||
               !isActive() ||
               keyboardZone() !== "files" ||
               editingPath() ||
@@ -941,7 +951,8 @@ export function FileListView(props: {
             ) {
               return;
             }
-            typeAheadChar(e.key, pane());
+            cancelPendingRename();
+            typeAheadChar(text, pane());
           }}
           onPress={() => {
             if (wasMarqueeJustEnded(pane())) return;
