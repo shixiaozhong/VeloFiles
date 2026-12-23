@@ -206,6 +206,37 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.6.0": {
+    date: "2026-12-24",
+    en: `### Added
+- **10 optional plugins** — Open Settings → Plugins → Browse Plugins to install tools and update them independently. VeloFiles verifies each plugin's signature and runs it in a Windows AppContainer sandbox.
+- **Smart Collections and Smart Organizer (Beta)** — Group files from multiple folders without moving them. Preview sorting rules and apply them to new arrivals.
+- **Type to select** — Type a filename prefix in the file list, including text committed by a Chinese input method.
+- **File operations** — Cancel queued tasks in the bottom bar. Undo and redo moves to the Recycle Bin with Ctrl+Z and Ctrl+Y. Shift-click Delete in the toolbar or context menu to delete permanently after confirmation.
+- **Native Windows ARM64 support** — Installers, portable archives and automatic updates now support both x64 and ARM64.
+
+### Changed
+- **Upgrading from 0.5.0** — Install Git Integration and File Preview Extensions in Settings → Plugins to keep using Git status badges and 3D model previews. File Preview Extensions also opens XLSX, JSONL and DOCX files.
+- **Quick Look** — Code and table previews remember your position during the session. Windows media controls work with audio and video. Grid images zoom into preview unless reduced motion is enabled.
+
+### Fixed
+- **File Explorer integration** — Fixed Win+E opening File Explorer when configured to open VeloFiles. Uninstalling now rechecks folder and Win+E associations.
+- **Thumbnails and filenames** — Images refresh after a partial write or replacement. Grid filenames have more room for letters such as g and p.`,
+    zh: `### Added
+- **10 款可选插件** — 在「设置 → 插件 → 浏览插件」中按需安装并独立更新。VeloFiles 会验证插件的官方签名，并在 Windows AppContainer 沙箱中运行插件。
+- **智能合集与自动整理（Beta）** — 跨目录汇总文件，原文件留在原处。可预览整理规则，并在新文件到达时自动执行。
+- **输入文件名快速定位** — 在文件列表直接输入文件名前缀即可选中匹配项，中文输入法在确认候选词后匹配。
+- **文件操作** — 在底部任务条取消排队任务。用 Ctrl+Z 和 Ctrl+Y 撤销、重做移至回收站的操作。按住 Shift 点击工具栏或右键菜单中的「删除」，二次确认后永久删除。
+- **原生支持 Windows ARM64** — 安装包、便携版和自动更新现已支持 x64 和 ARM64。
+
+### Changed
+- **从 0.5.0 升级** — 如需继续使用 Git 状态角标和 3D 模型预览，请在「设置 → 插件」中安装「Git 仓库集成」和「文件预览扩展」。文件预览扩展还支持 XLSX、JSONL 和 DOCX 文件。
+- **快速预览** — 在本次运行期间记住代码和表格的浏览位置。音视频支持 Windows 系统媒体控制。网格图片预览新增缩放过渡，开启「减少动态效果」后跳过动画。
+
+### Fixed
+- **文件资源管理器集成** — 修复启用接管后按 Win+E 仍打开系统文件资源管理器的问题。卸载时再次检查文件夹和 Win+E 关联。
+- **缩略图与文件名** — 图片写入完成或被替换后及时刷新预览。增大网格文件名行高，避免 g、p 等字母底部被裁切。`,
+  },
   "0.5.0": {
     date: "2026-12-17",
     en: `### Added

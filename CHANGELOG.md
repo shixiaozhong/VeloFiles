@@ -7,11 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
+- **10 optional plugins** — Open **Settings → Plugins → Browse Plugins** to install tools for file previews, Git, wallpaper, file hashing, image conversion, directory tree export, batch numbering and developer path snippets. Plugins can be updated independently of VeloFiles.
+- **Smart Collections and Smart Organizer (Beta)** — Group files from multiple folders without moving them. Preview and run sorting rules, watch for new files, or organize a selection by type or extension ([#25](https://github.com/shixiaozhong/VeloFiles/issues/25)).
+- **Type to select** — Start typing a filename in the file list to select a match. Chinese input methods match the text you commit. Repeat a letter to cycle through matches.
+- **Delete and undo** — Use `Ctrl+Z` and `Ctrl+Y` to undo and redo moves to the Recycle Bin. Hold `Shift` while clicking Delete in the toolbar or context menu to delete permanently after confirmation ([#26](https://github.com/shixiaozhong/VeloFiles/issues/26)).
+- **Quick Look** — Reopen code and table previews at the last scroll position during the current session. Tables also remember sorting, column widths and order. Control audio and video from Windows media controls. Grid images zoom into and out of preview unless reduced motion is enabled.
+- **Windows integration and appearance** — Choose a detected or custom terminal, use folder context menus in the sidebar, and customize the accent color, color style and Acrylic backdrop.
+- **Windows ARM64** — Native installers, portable archives and updates are available for ARM64 alongside x64.
 - View and cancel queued file operations in the bottom bar, and expand or clear finished results. Adjust concurrency in Settings → Files & folders. File operations get priority in the queue and Windows scan threads request background mode.
 - File operations now reject conflicting paths immediately across windows, including during pauses. Cross-volume moves check copied entries before removing their sources.
 
 ### Changed
+- **Upgrading from 0.5.0** — To keep using Git status badges and 3D previews, install **Git Integration** and **File Preview Extensions** under **Settings → Plugins**. File Preview Extensions also supports XLSX, JSONL and DOCX files.
+- Only plugins signed by VeloFiles can be installed and run. Each runs in a Windows AppContainer sandbox. Review requested permissions before installation.
+- Upgraded to NSH 0.11.0. Shortcut recording now uses the native control and still supports conflict resolution and binding Delete or Backspace.
+- Windows Shell thumbnails and file details load on separate background workers. The Recycle Bin now displays file types and embedded icons.
 - Split preferences, per-window tabs, and file transfers into smaller modules while retaining their existing entry points.
 - Background jobs share lifecycle tracking and cleanup. Replacing a folder-size or Git scan invalidates pending polls from the previous request.
 - The launcher and file windows reuse search workers and cancel superseded queries independently. Search responses include queue, execution, and result handling times.
@@ -19,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Same-volume moves skip folder size scans and report progress by item count. Moves across mount points fall back to copying with byte progress.
 
 ### Fixed
+- Fixed `Win+E` opening File Explorer even when VeloFiles was configured to handle it ([#27](https://github.com/shixiaozhong/VeloFiles/issues/27)).
+- Grid thumbnails, the details pane and Quick Look now refresh when an image finishes writing or is replaced at the same path ([#24](https://github.com/shixiaozhong/VeloFiles/issues/24)). Increased grid filename line height to avoid clipping letters such as g and p.
+- Fixed plugin settings losing their place when switching tabs, and improved recovery from interrupted transfers and cross-window drag operations.
 - Uninstall now rechecks folder and Win+E associations and preserves other apps' settings. If File Explorer stopped opening after removing an older build, install this version in the original folder under the same Windows account, then uninstall it from Windows Settings ([#23](https://github.com/shixiaozhong/VeloFiles/issues/23)).
 - Path and folder searches now check the directory before limiting candidates, so files with common names are no longer missed. Exact paths rank ahead of partial matches.
 - Copy and redo now warn when a verification snapshot is unavailable and keep earlier undo actions accessible. Cloud files are no longer rejected solely for having a Windows reparse point.
