@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-Builds all official Windows sidecars into `.vfplugin` packages and generates a unified
+Builds all official Windows sidecars (or just -Plugin) and generates a
 `plugins-registry.json` for GitHub Releases or local plugin catalog testing.
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-  [string]$OutDir = ".nsh\plugins",
+  [string]$OutDir = "",
+  [string]$Plugin = "",
   [string]$Arch = "",
   [string]$ReleaseTag = "",
   [string]$KeyFile = $env:VELOFILES_PLUGIN_KEY_FILE,
@@ -18,6 +19,21 @@ $ErrorActionPreference = "Stop"
 $signingSeed = $env:VELOFILES_PLUGIN_SIGNING_SEED
 $env:VELOFILES_PLUGIN_SIGNING_SEED = $null
 $env:VELOFILES_PLUGIN_KEY_FILE = $null
+. "$PSScriptRoot/plugin-version.ps1"
+$pluginsRoot = Join-Path $PSScriptRoot "../plugins"
+if ($Plugin) {
+  $source = Get-PluginSource $Plugin
+  if ($ReleaseTag -and $ReleaseTag -cne $source.Tag) { throw "Expected tag $($source.Tag)" }
+  $ReleaseTag = $source.Tag
+  if (!$OutDir) { $OutDir = ".nsh/plugin-releases/$ReleaseTag" }
+} else {
+  if (!$OutDir) { $OutDir = ".nsh/plugins" }
+  foreach ($dir in Get-ChildItem -LiteralPath $pluginsRoot -Directory) {
+    if (Test-Path -LiteralPath (Join-Path $dir.FullName 'plugin.json')) {
+      $null = Get-PluginSource $dir.Name
+    }
+  }
+}
 if (!$RegistryOnly -and !$signingSeed -and !$KeyFile) {
   throw "Official plugins require VELOFILES_PLUGIN_SIGNING_SEED or -KeyFile."
 }
@@ -82,12 +98,16 @@ $tag = if (-not [string]::IsNullOrWhiteSpace($ReleaseTag)) {
   "v$($appManifest.version)"
 }
 
-$pluginsRoot = Join-Path $repoRoot "plugins"
-$pluginDirs = Get-ChildItem -LiteralPath $pluginsRoot -Directory | Sort-Object Name
+$pluginDirs = Get-ChildItem -LiteralPath $pluginsRoot -Directory |
+  Where-Object { !$Plugin -or $_.Name -ceq $Plugin } | Sort-Object Name
 
 # The app embeds this exact metadata. Only release assets and their digests differ.
 $catalog = & $signer --catalog | ConvertFrom-Json -AsHashtable
 if ($LASTEXITCODE -ne 0 -or !$catalog) { throw "Could not read the built-in plugin catalog." }
+if ($Plugin) {
+  $catalog = @($catalog | Where-Object { $_.id -ceq "official.$Plugin" })
+  if ($catalog.Count -ne 1) { throw "Missing plugin $Plugin in compiled catalog." }
+}
 $registryEntries = @()
 
 foreach ($dir in $pluginDirs) {
@@ -150,7 +170,9 @@ foreach ($dir in $pluginDirs) {
   }
 
   $item = $catalog | Where-Object { $_.id -ceq $pluginId }
-  if (!$item) { throw "Missing catalog entry for $pluginId" }
+  if (!$item -or $item.version -cne $manifest.version -or [bool]$item.beta -ne [bool]$manifest.beta) {
+    throw "Missing or outdated catalog entry for $pluginId"
+  }
   $item.packages = $packages
   $registryEntries += $item
 }

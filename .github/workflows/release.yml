@@ -198,7 +198,7 @@ jobs:
           $downloaded = New-Object System.Collections.Generic.List[string]
           try {
             $currentTag = "${{ steps.version.outputs.tag }}"
-            $raw = gh api "repos/${{ github.repository }}/releases?per_page=8"
+            $raw = gh api "repos/${{ github.repository }}/releases?per_page=100"
             if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($raw)) {
               $releases = $raw | ConvertFrom-Json
               foreach ($updaterArch in @("x86_64", "aarch64")) {
@@ -286,3 +286,7 @@ jobs:
             - **Checksums**: `SHA256SUMS.txt`
 
             See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) ([中文更新日志](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.zh-CN.md)) for detailed highlights.
+
+      - name: Append new plugin versions to the shared index
+        if: steps.version.outputs.prerelease == 'false'
+        run: ./scripts/publish-plugin-registry.ps1 -Registry .nsh/out/release/plugins-registry.json

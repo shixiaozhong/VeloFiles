@@ -72,6 +72,9 @@ jobs:
       - name: Build bundle
         run: nsh build
 
+      - name: Test plugin versions and registry publication against a local Git repository
+        run: ./tests/plugin-release.ps1
+
       - name: Build signed official plugin packages
         run: |
           & scripts/package-plugins.ps1
@@ -123,6 +126,7 @@ jobs:
             "tests/fileOps.test.tsx",
             "tests/gitStatus.test.tsx",
             "tests/plugins.test.tsx",
+            "tests/pluginUpdates.test.tsx",
             "tests/smartCollections.test.tsx",
             "tests/smartOrganize.test.tsx",
             "tests/p1Productivity.test.tsx",

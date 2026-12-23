@@ -5,11 +5,13 @@ import { t } from "../../i18n";
 import {
   PluginReviewCancelled,
   catalogRefreshing,
+  catalogUnavailable,
   dismissToast,
   getCatalogPackageForCurrentPlatform,
   getInstalledPlugin,
   getPluginSettingValue,
   hasLocalOfficialPluginPackage,
+  hasNewerPlugin,
   inferPluginCategory,
   installedPlugins,
   installOfficialPlugin,
@@ -286,7 +288,7 @@ function CatalogPluginCard(props: {
   const showUninstall = () => installedHover() || installedFocused();
   const hasUpdate = () => {
     const inst = installed();
-    return needsPluginMigration(props.item.id) || Boolean(inst && inst.manifest.version !== props.item.version);
+    return needsPluginMigration(props.item.id) || Boolean(inst && hasNewerPlugin(inst.manifest.version, props.item));
   };
   const pkgSize = () => formatPackageSize(getCatalogPackageForCurrentPlatform(props.item)?.size);
   const metaLine = () => {
@@ -528,8 +530,12 @@ export function SettingsPluginsSection(props: {
     cleanup(unbind);
   });
 
-  queueMicrotask(() => {
-    void refreshInstalledPlugins();
+  effect(() => {
+    if (!props.showCard("plugins", PLUGINS_KEYWORDS)) return;
+    queueMicrotask(() => {
+      void refreshInstalledPlugins();
+      void refreshOfficialPluginCatalog(true);
+    });
   });
 
   const searchFilteredCatalog = computed(() =>
@@ -608,7 +614,7 @@ export function SettingsPluginsSection(props: {
 
   const findCatalogUpdate = (plugin: InstalledPlugin): OfficialPluginCatalogItem | null => {
     const match = officialCatalog().find((c) => c.id === plugin.id);
-    if (!match || match.version === plugin.manifest.version) return null;
+    if (!match || !hasNewerPlugin(plugin.manifest.version, match)) return null;
     return match;
   };
 
@@ -705,7 +711,7 @@ export function SettingsPluginsSection(props: {
 
           <Button
             testID="plugins-refresh-catalog-btn"
-            label={t("settings.plugins.refreshCatalog")}
+            label={t(catalogRefreshing() ? "settings.plugins.checkingUpdates" : "settings.plugins.refreshCatalog")}
             icon="refresh-cw"
             variant="outline"
             size="sm"
@@ -716,6 +722,10 @@ export function SettingsPluginsSection(props: {
             }}
           />
         </View>
+
+        <If when={catalogUnavailable() && !catalogRefreshing() && activeTab() !== "runtime"}>
+          <Text class="text-xs text-muted-foreground">{t("settings.plugins.catalogUnavailable")}</Text>
+        </If>
 
         <If when={migrations().length > 0 && activeTab() !== "runtime"}>
           <View testID="plugin-migration-panel" class="gap-3 rounded-xl border border-border bg-background/50 p-3.5">
@@ -1279,7 +1289,7 @@ export function SettingsPluginsSection(props: {
                 const busy = () => isInstallingPlugin(item().id);
                 const hasUpdate = () => {
                   const inst = installed();
-                  return needsPluginMigration(item().id) || Boolean(inst && inst.manifest.version !== item().version);
+                  return needsPluginMigration(item().id) || Boolean(inst && hasNewerPlugin(inst.manifest.version, item()));
                 };
                 return (
                   <View class="flex-row items-center gap-2">

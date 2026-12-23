@@ -4,9 +4,10 @@ import { signal } from "nsh";
 import { PluginHost } from "plugin-host";
 import { t } from "../../i18n";
 import { currentWindowId, openWindows } from "../windows";
-import { fetchAcrossRoutes, getCatalogPackageForCurrentPlatform } from "./catalog";
+import { downloadPlugin, getCatalogPackageForCurrentPlatform, localPluginPackage } from "./catalog";
+import { isCompatiblePlugin } from "./updates";
 import { commitPluginInstall } from "./migration";
-import { parseManifestJson, pluginsHydrated, refreshInstalledPlugins } from "./registry";
+import { getInstalledPlugin, parseManifestJson, pluginsHydrated, refreshInstalledPlugins } from "./registry";
 import type { InstalledPlugin, OfficialPluginCatalogItem, PluginManifest } from "./types";
 
 const _installingPluginIds = signal<Record<string, boolean>>({});
@@ -27,11 +28,8 @@ export function finishPluginReview(approved: boolean) {
   review?.resolve(approved);
 }
 
-async function reviewInstall(rec: Awaited<ReturnType<typeof PluginHost.installPluginArchive>>, windowId: string) {
-  const manifest = parseManifestJson(rec.manifestJson);
-  if (!manifest || pluginReview() || !openWindows().some((w) => w.id === windowId)) throw new Error(t("settings.plugins.reviewUnavailable"));
-  manifest.official = rec.verifiedOfficial;
-  manifest.verifiedPublisher = rec.publisher;
+async function reviewInstall(manifest: PluginManifest, windowId: string) {
+  if (pluginReview() || !openWindows().some((w) => w.id === windowId)) throw new Error(t("settings.plugins.reviewUnavailable"));
   const approved = await new Promise<boolean>((resolve) => pluginReview.set({ windowId, manifest, resolve }));
   if (!approved) throw new PluginReviewCancelled();
 }
@@ -44,15 +42,27 @@ export async function installPluginFromArchive(
   archivePath: string,
   expectedSha256?: string | null,
   reviewWindow?: string,
-  expectedId?: string,
+  expected?: string | OfficialPluginCatalogItem,
 ): Promise<InstalledPlugin> {
   await pluginsHydrated;
   const preview = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, null);
+  const expectedId = typeof expected === "string" ? expected : expected?.id;
   if (expectedId && preview.id !== expectedId) throw new Error(t("settings.plugins.reviewMismatch"));
   if (!preview.verifiedOfficial) {
     throw new Error(t("settings.plugins.officialRequired"));
   }
-  if (reviewWindow) await reviewInstall(preview, reviewWindow);
+  const manifest = parseManifestJson(preview.manifestJson);
+  if (!manifest || manifest.id !== preview.id || (typeof expected === "object" && (
+    manifest.version !== expected.version || (manifest.beta === true) !== (expected.beta === true)
+  ))) throw new Error(t("settings.plugins.releaseMismatch"));
+  if (!isCompatiblePlugin(manifest)) throw new Error(t("settings.plugins.incompatible"));
+  const installed = getInstalledPlugin(manifest.id);
+  if (installed && PluginHost.compareVersions(manifest.version, installed.manifest.version) === -1) {
+    throw new Error(t("settings.plugins.newerInstalled"));
+  }
+  manifest.official = true;
+  manifest.verifiedPublisher = preview.publisher;
+  if (reviewWindow) await reviewInstall(manifest, reviewWindow);
   return commitPluginInstall(preview.id, () =>
     PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, preview.approval));
 }
@@ -66,6 +76,7 @@ export async function installOfficialPlugin(
   item: OfficialPluginCatalogItem,
 ): Promise<InstalledPlugin> {
   const reviewWindow = currentWindowId();
+  if (!isCompatiblePlugin(item)) throw new Error(t("settings.plugins.incompatible"));
   if (isInstallingPlugin(item.id)) {
     throw new Error("Plugin installation is already in progress.");
   }
@@ -79,13 +90,12 @@ export async function installOfficialPlugin(
     }
 
     // Check locally built `.nsh/plugins/<assetName>` first for offline dev & CI E2E testing.
-    const localAsset = PluginHost.findLocalPluginAsset(pkg.assetName);
+    const localAsset = localPluginPackage(item);
     if (localAsset) {
-      return await installPluginFromArchive(localAsset, pkg.sha256 ?? null, reviewWindow, item.id);
+      return await installPluginFromArchive(localAsset, pkg.sha256 ?? null, reviewWindow, item);
     }
 
-    const resp = await fetchAcrossRoutes(pkg.url);
-    const buf = await resp.arrayBuffer();
+    const buf = await downloadPlugin(pkg.url);
     const pluginsRoot = PluginHost.pluginsDir();
     await fsPromises.mkdir(pluginsRoot, { recursive: true });
     tempFile = nodePath.join(
@@ -93,7 +103,7 @@ export async function installOfficialPlugin(
       `._dl-${Date.now()}-${pkg.assetName.replace(/[^A-Za-z0-9._-]/g, "_")}`,
     );
     await fsPromises.writeFile(tempFile, new Uint8Array(buf));
-    return await installPluginFromArchive(tempFile, pkg.sha256 ?? null, reviewWindow, item.id);
+    return await installPluginFromArchive(tempFile, pkg.sha256 ?? null, reviewWindow, item);
   } finally {
     if (tempFile) {
       void fsPromises.unlink(tempFile).catch(() => {});

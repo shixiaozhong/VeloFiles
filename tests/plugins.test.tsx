@@ -143,6 +143,26 @@ test("migrates the retired 3D plugin once, preferring an existing preview pack",
   }
 });
 
+test("rejects signed packages with a different version or Beta status before installing", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "plugins-release-mismatch-" + Date.now());
+  const item = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[])
+    .find((entry) => entry.id === "official.batch-number")!;
+  const asset = PluginHost.findLocalPluginAsset(item.packages[PluginHost.platformArchKey()].assetName)!;
+  PluginHost.setPluginsDirOverride(root);
+  try {
+    const preview = await PluginHost.installPluginArchive(asset, null, null);
+    expect(preview.verifiedOfficial).toBe(true);
+    for (const expected of [{ ...item, version: item.version + "+other" }, { ...item, beta: !item.beta }]) {
+      const installed = await installPluginFromArchive(asset, null, undefined, expected).then(() => true, () => false);
+      expect(installed).toBe(false);
+      expect((await PluginHost.scanPlugins()).length).toBe(0);
+    }
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("runs signed batch numbering with configured settings, undo and redo", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-action-e2e-${Date.now()}`);
@@ -269,7 +289,7 @@ test("filters Beta plugins and displays the status of each offered and installed
   const [offered, stable] = catalog.slice(0, 2);
   const record = (item: OfficialPluginCatalogItem) => ({
     id: item.id, installDir: "", approval: "", verifiedOfficial: true, publisher: item.author,
-    manifestJson: JSON.stringify({ ...item, entry: "test.exe", version: "0.9.0", beta: true }),
+    manifestJson: JSON.stringify({ ...item, entry: "test.exe", version: item === offered ? item.version : "0.9.0", beta: true }),
   });
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
@@ -637,7 +657,9 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
     await app.waitFor("label:icon.webp");
     // Reuse the same sandbox, saving alongside the previous file without overwriting it.
     await app.rightClick("label:icon.png");
+    await app.waitFor("Plugin actions");
     await app.hover("Plugin actions");
+    await app.waitFor("label:Convert to WebP");
     await app.press("label:Convert to WebP");
     await app.waitFor("label:icon (1).webp");
   } finally {

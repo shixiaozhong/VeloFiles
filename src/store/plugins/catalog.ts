@@ -4,12 +4,15 @@ import { PluginHost } from "plugin-host";
 import { logWarn } from "../../logger";
 import { BUILTIN_UPDATE_PROXIES, updateCustomProxyUrl, updateProxyPreset, updateRouteMode } from "../prefs";
 import { normalizeUpdateProxyBase } from "../updater";
-import { PLUGIN_SANDBOXES, inferPluginCategory, type OfficialPluginCatalogItem, type OfficialPluginPackageAsset } from "./types";
+import { isCompatiblePlugin, isRegistryEntry, mergePluginCatalog, PLUGIN_INDEX_URL, pluginRepo } from "./updates";
+import type { OfficialPluginCatalogItem, OfficialPluginPackageAsset } from "./types";
 
-const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
-const GITHUB_PLUGINS_REGISTRY_URL = `${GITHUB_REPO_URL}/releases/latest/download/plugins-registry.json`;
-
-export const seedCatalog: OfficialPluginCatalogItem[] = JSON.parse(PluginHost.bundledCatalog());
+const appRegistryUrl = `${pluginRepo}/releases/latest/download/plugins-registry.json`;
+export const seedCatalog = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[])
+  .filter((item) => isCompatiblePlugin(item));
+const remotePackages = new WeakSet<OfficialPluginCatalogItem>();
+const _catalogUnavailable = signal(false);
+export const catalogUnavailable = () => _catalogUnavailable();
 const _officialCatalog = signal<OfficialPluginCatalogItem[]>(seedCatalog);
 const _catalogRefreshing = signal(false);
 export const officialCatalog = () => _officialCatalog();
@@ -22,16 +25,18 @@ export function getCatalogPackageForCurrentPlatform(
   return item.packages?.[archKey] ?? null;
 }
 
-/** True when a prebuilt `.vfplugin` package for `item` already exists locally (no network download needed). */
-export function hasLocalOfficialPluginPackage(item: OfficialPluginCatalogItem): boolean {
+// Asset names are reused across releases. A development build must never shadow a remote update.
+export function localPluginPackage(item: OfficialPluginCatalogItem): string | null {
   const pkg = getCatalogPackageForCurrentPlatform(item);
-  if (!pkg) return false;
+  if (!pkg || remotePackages.has(item)) return null;
   try {
-    return Boolean(PluginHost.findLocalPluginAsset(pkg.assetName));
+    return PluginHost.findLocalPluginAsset(pkg.assetName);
   } catch {
-    return false;
+    return null;
   }
 }
+
+export const hasLocalOfficialPluginPackage = (item: OfficialPluginCatalogItem) => !!localPluginPackage(item);
 
 /** Builds ordered download URLs honoring VeloFiles' GitHub / gh-proxy acceleration settings. */
 export function buildPluginDownloadUrls(rawGithubUrl: string): string[] {
@@ -39,7 +44,7 @@ export function buildPluginDownloadUrls(rawGithubUrl: string): string[] {
   const preset = updateProxyPreset();
   const custom = updateCustomProxyUrl();
 
-  if (route === "github" || !rawGithubUrl.startsWith("https://github.com/")) {
+  if (route === "github" || (!rawGithubUrl.startsWith("https://github.com/") && rawGithubUrl !== PLUGIN_INDEX_URL)) {
     return [rawGithubUrl];
   }
 
@@ -63,70 +68,78 @@ export function buildPluginDownloadUrls(rawGithubUrl: string): string[] {
   return route === "proxy" ? proxied : [rawGithubUrl, ...proxied];
 }
 
-export async function fetchAcrossRoutes(rawGithubUrl: string): Promise<Response> {
-  const urls = buildPluginDownloadUrls(rawGithubUrl);
-  let lastErr: unknown = null;
-  for (const url of urls) {
+async function readAcrossRoutes<T>(url: string, timeout: number, read: (response: Response) => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (const route of buildPluginDownloadUrls(url)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const resp = await fetch(url);
-      if (resp.ok) {
-        return resp;
-      }
-      lastErr = new Error(`HTTP ${resp.status}`);
+      const resp = await fetch(route, { signal: controller.signal });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await read(resp);
     } catch (err) {
       lastErr = err;
+    } finally {
+      clearTimeout(timer);
     }
   }
-  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Download failed"));
+  throw lastErr instanceof Error ? lastErr : new Error("Download failed");
 }
 
-export async function refreshOfficialPluginCatalog(): Promise<OfficialPluginCatalogItem[]> {
-  if (_catalogRefreshing()) return _officialCatalog();
-  _catalogRefreshing.set(true);
-  try {
-    // Fall back to the local registry in `.nsh/plugins/plugins-registry.json` when developing locally if remote isn't live yet.
-    const localRegistryPath = PluginHost.findLocalPluginAsset("plugins-registry.json");
-    let parsedPlugins: OfficialPluginCatalogItem[] | null = null;
+export function downloadPlugin(url: string) {
+  return readAcrossRoutes(url, 120_000, (response) => response.arrayBuffer());
+}
 
+function registryEntries(text: string, platform: string): OfficialPluginCatalogItem[] {
+  const data = JSON.parse(text);
+  if (data?.schemaVersion !== 1 || !Array.isArray(data.plugins) ||
+    !data.plugins.some((item: OfficialPluginCatalogItem) => isRegistryEntry(item, platform))) {
+    throw new Error("Invalid plugin registry");
+  }
+  return data.plugins;
+}
+
+async function loadCatalog() {
+  const platform = PluginHost.platformArchKey();
+  const current = _officialCatalog();
+  // The application release is a fallback for installations before the first standalone release.
+  for (const url of [PLUGIN_INDEX_URL, appRegistryUrl]) {
     try {
-      const resp = await fetchAcrossRoutes(GITHUB_PLUGINS_REGISTRY_URL);
-      const json = (await resp.json()) as { plugins?: OfficialPluginCatalogItem[] };
-      if (Array.isArray(json?.plugins) && json.plugins.length > 0) {
-        parsedPlugins = json.plugins;
+      const entries = await readAcrossRoutes(url, 6000, async (res) => registryEntries(await res.text(), platform));
+      const merged = mergePluginCatalog(current, entries, platform);
+      for (const item of merged) {
+        if (!current.includes(item)) remotePackages.add(item);
       }
-    } catch {
-      if (localRegistryPath) {
-        const text = await fsPromises.readFile(localRegistryPath, "utf8");
-        const json = JSON.parse(text) as { plugins?: OfficialPluginCatalogItem[] };
-        if (Array.isArray(json?.plugins) && json.plugins.length > 0) {
-          parsedPlugins = json.plugins;
-        }
-      }
+      _officialCatalog.set(merged);
+      _catalogUnavailable.set(false);
+      return;
+    } catch (err) {
+      logWarn("plugins", "Plugin registry unavailable", err);
     }
-
-    if (parsedPlugins) {
-      const merged = new Map<string, OfficialPluginCatalogItem>();
-      for (const seed of seedCatalog) {
-        merged.set(seed.id, seed);
-      }
-      for (const item of parsedPlugins) {
-        if (item?.runtime === "sidecar" && typeof item.id === "string" && item.id.startsWith("official.") &&
-            item.sandbox && PLUGIN_SANDBOXES.includes(item.sandbox) && getCatalogPackageForCurrentPlatform(item)) {
-          merged.set(item.id, {
-            ...item,
-            category: inferPluginCategory(item),
-            extensions: Array.isArray(item.extensions) ? item.extensions : [],
-            permissions: Array.isArray(item.permissions) ? item.permissions : [],
-            tags: Array.isArray(item.tags) ? item.tags : [],
-          });
-        }
-      }
-      _officialCatalog.set(Array.from(merged.values()));
+  }
+  _catalogUnavailable.set(true);
+  try {
+    const local = PluginHost.findLocalPluginAsset("plugins-registry.json");
+    if (local) {
+      const entries = registryEntries(await fsPromises.readFile(local, "utf8"), platform);
+      _officialCatalog.set(mergePluginCatalog(current, entries, platform));
     }
   } catch (err) {
-    logWarn("plugins", "Failed refreshing official plugin catalog", err);
-  } finally {
-    _catalogRefreshing.set(false);
+    logWarn("plugins", "Local plugin registry unavailable", err);
   }
-  return _officialCatalog();
+}
+
+let pending: Promise<OfficialPluginCatalogItem[]> | undefined;
+let nextCheck = 0;
+
+export function refreshOfficialPluginCatalog(automatic = false): Promise<OfficialPluginCatalogItem[]> {
+  if (pending) return pending;
+  if (automatic && Date.now() < nextCheck) return Promise.resolve(_officialCatalog());
+  _catalogRefreshing.set(true);
+  pending = loadCatalog().then(() => _officialCatalog()).finally(() => {
+    nextCheck = Date.now() + (_catalogUnavailable() ? 60_000 : 15 * 60_000);
+    pending = undefined;
+    _catalogRefreshing.set(false);
+  });
+  return pending;
 }

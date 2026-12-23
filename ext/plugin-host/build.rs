@@ -11,6 +11,8 @@ fn main() {
     println!("cargo:rerun-if-changed={}", plugins.display());
     let app: Value = serde_json::from_slice(&fs::read(app).unwrap()).unwrap();
     let version = app["version"].as_str().unwrap();
+    semver::Version::parse(version).expect("Invalid VeloFiles version");
+    println!("cargo:rustc-env=VELOFILES_APP_VERSION={version}");
     let mut catalog = Vec::new();
     for dir in fs::read_dir(&plugins).unwrap() {
         let dir = dir.unwrap().path();
@@ -26,6 +28,12 @@ fn main() {
         assert_eq!(item["official"], true, "{id}");
         if let Some(beta) = item.get("beta") {
             assert!(beta.is_boolean(), "{id}: beta must be a boolean");
+        }
+        for field in ["version", "minAppVersion"] {
+            if let Some(value) = item.get(field) {
+                semver::Version::parse(value.as_str().unwrap_or(""))
+                    .unwrap_or_else(|err| panic!("{id}: invalid {field}: {err}"));
+            }
         }
         for field in ["name", "version", "entry", "category", "sandbox"] {
             assert!(

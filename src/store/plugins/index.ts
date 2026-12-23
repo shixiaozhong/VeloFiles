@@ -3,9 +3,10 @@ export * from "./actions";
 export * from "./preview";
 export * from "./manager";
 export {
-  buildPluginDownloadUrls, catalogRefreshing, getCatalogPackageForCurrentPlatform,
+  buildPluginDownloadUrls, catalogRefreshing, catalogUnavailable, getCatalogPackageForCurrentPlatform,
   hasLocalOfficialPluginPackage, officialCatalog, refreshOfficialPluginCatalog,
 } from "./catalog";
+export { hasNewerPlugin } from "./updates";
 export { pendingPluginMigrations, needsPluginMigration } from "./migration";
 export {
   activeOrganizerPlugin, activeSmartCollectionsPlugin, activeVirtualFolderProvider,

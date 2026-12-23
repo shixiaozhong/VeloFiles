@@ -12,6 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nsh_core::prelude::*;
+use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -54,6 +55,7 @@ struct MinimalManifest {
     pub id: String,
     pub name: String,
     pub version: String,
+    min_app_version: Option<String>,
     pub runtime: String,
     pub entry: String,
     #[serde(default)]
@@ -163,6 +165,18 @@ pub(crate) fn validate_relative_subpath(rel: &str) -> Result<PathBuf, String> {
     Ok(clean)
 }
 
+fn compatible_version(version: &str, minimum: Option<&str>) -> Result<Version, String> {
+    let version = Version::parse(version).map_err(|e| format!("Invalid plugin version: {e}"))?;
+    if let Some(required) = minimum {
+        let minimum = Version::parse(required).map_err(|e| format!("Invalid minAppVersion: {e}"))?;
+        let current = Version::parse(env!("VELOFILES_APP_VERSION")).unwrap();
+        if current.cmp_precedence(&minimum).is_lt() {
+            return Err(format!("Plugin requires VeloFiles {minimum} or later."));
+        }
+    }
+    Ok(version)
+}
+
 fn validate_plugin_dir(dir: &Path) -> Result<(MinimalManifest, String), String> {
     let manifest_path = dir.join("plugin.json");
     if !manifest_path.is_file() {
@@ -204,6 +218,7 @@ fn validate_plugin_dir(dir: &Path) -> Result<(MinimalManifest, String), String> 
         return Err("Unsupported plugin permission".into());
     }
     if let Some(policy) = &parsed.sandbox {
+        compatible_version(&parsed.version, parsed.min_app_version.as_deref())?;
         if matches!(policy.as_str(), "transform-v1" | "preview-v1")
             && parsed.worker_protocol.as_deref() != Some("framed-v1")
         {
@@ -329,6 +344,16 @@ fn commit_staged_plugin(staging_content_dir: &Path, plugins_root: &Path, approva
         return Err("An updated AppContainer plugin is required".into());
     }
     let final_dir = plugins_root.join(&minimal.id);
+    // Only a verified installed release can block replacement. Legacy migrations
+    // (including same-version upgrades) still go through permission review.
+    if let Ok((old, _)) = validate_plugin_dir(&final_dir)
+        && old.id == minimal.id
+        && old.sandbox.is_some()
+        && PluginHost::compare_versions(old.version.clone(), minimal.version.clone()) == Some(1)
+        && trust::inspect(&final_dir, &old, true).is_ok()
+    {
+        return Err(format!("A newer version of {} is already installed.", minimal.id));
+    }
     let record = InstalledPluginRecord {
         id: minimal.id.clone(), install_dir: final_dir.to_string_lossy().into_owned(), manifest_json,
         publisher: identity.publisher, verified_official: identity.official, approval: identity.approval,
@@ -629,6 +654,13 @@ pub struct PluginHost;
 
 #[module]
 impl PluginHost {
+    /// SemVer precedence without build metadata. Invalid versions are incomparable.
+    pub fn compare_versions(left: String, right: String) -> Option<i32> {
+        let a = Version::parse(&left).ok()?;
+        let b = Version::parse(&right).ok()?;
+        Some(a.cmp_precedence(&b) as i32)
+    }
+
     /// Catalog built from the same manifests used for release packages.
     pub fn bundled_catalog() -> String {
         BUNDLED_CATALOG.to_owned()
@@ -828,6 +860,24 @@ impl PluginHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_compatibility_checks_minimum_and_semver_precedence() {
+        let current = env!("VELOFILES_APP_VERSION");
+        assert!(compatible_version("1.2.3", Some(current)).is_ok());
+        assert!(compatible_version("0.1.0", None).is_ok());
+        assert!(compatible_version("1.2.3", Some("999.0.0")).is_err());
+        assert!(compatible_version("1.2.3", Some("invalid")).is_err());
+        assert!(compatible_version("1.2", None).is_err());
+        for (left, right, expected) in [
+            ("1.10.0", "1.9.0", Some(1)),
+            ("1.0.0-beta.2", "1.0.0-beta.10", Some(-1)),
+            ("1.0.0+build", "1.0.0", Some(0)),
+            ("invalid", "1.0.0", None),
+        ] {
+            assert_eq!(PluginHost::compare_versions(left.into(), right.into()), expected);
+        }
+    }
 
     fn make_temp_dir(tag: &str) -> PathBuf {
         let stamp = SystemTime::now()

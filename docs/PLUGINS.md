@@ -49,6 +49,40 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 旧的 `official.model3d-preview` 由 `official.file-preview-pack` 替代。两者并存时只提示一次，优先使用预览扩展的设置和状态。只有旧 3D 插件时复制设置并沿用原开关，已有的全局画质设置优先。旧 3D 目录保留在磁盘上，不会执行。
 
+### 更新一个插件
+
+在仓库根目录用 PowerShell 7 运行以下命令。每次只选一条，参数使用 `plugins/` 下的目录名。脚本只改本地文件，不提交、不打标签，也不发布。
+
+```powershell
+./scripts/bump-plugin.ps1 smart-collections patch -WhatIf
+./scripts/bump-plugin.ps1 smart-collections patch
+./scripts/bump-plugin.ps1 smart-collections minor -Beta
+./scripts/bump-plugin.ps1 smart-collections 1.0.0 -Stable
+```
+
+- `patch`、`minor`、`major` 分别递增补丁、次版本和主版本号，低位归零。也可直接给出更高的三段式版本。默认保留 Beta 标记，`-Beta` 添加标记，`-Stable` 移除标记。转正也要升版本。
+- 脚本检查并同步 `plugin.json`、`Cargo.toml` 和 `Cargo.lock` 的插件自身版本，不升级依赖。保持插件 ID 不变。新插件按现有目录结构命名，Cargo 包名使用 `velofiles-目录名`。
+- 插件需要新版宿主功能时，同步提高 `plugin.json` 中的 `minAppVersion`。如果需要新的宿主接口，先发布支持它的 VeloFiles。独立发版不需要改 `nsh.json`。
+
+### 独立发版
+
+首次上线时，先发布含共享索引读取逻辑的 VeloFiles，并确认正式发布工作流已生成索引。此后可以单独发布兼容的插件。旧客户端仍使用原来的主程序 Release 清单。
+
+1. 运行 `cargo test --locked --manifest-path plugins/smart-collections/Cargo.toml` 和相关界面测试。可用 `./scripts/package-plugins.ps1 -Plugin smart-collections -Arch x64 -KeyFile <密钥文件>` 验证单插件打包。默认输出到 `.nsh/plugin-releases/plugin-smart-collections-v版本号/`，不会覆盖全量开发目录。
+2. 将改动合入 `main`，在 GitHub Actions 的 **Release plugin** 中选择 **Run workflow**，分支选 `main`，输入 `smart-collections`。也可以执行 `gh workflow run release-plugin.yml --ref main -f plugin=smart-collections`。
+3. 工作流从清单读取版本，只构建所选插件的 Windows x64 和 ARM64 包。合并时复验签名和清单，再创建如 `plugin-smart-collections-v0.1.1` 的标签与 Release。Beta 包标记为预发布，所有插件 Release 均指定 `--latest=false`。主程序的 Latest 和自动更新清单保持不变。
+4. 发布完成后，工作流把两个架构的下载地址、SHA-256 和清单追加到 `plugin-registry` 分支的 `plugins-registry.json`。首次发布会创建该分支。仓库需允许发布作业使用 `contents: write` 写入该分支和创建 Release。普通主程序正式发版也会追加新插件版本。预发布的主程序不写共享索引。
+
+索引分支由工作流独立维护，只包含一个 JSON 文件。不同版本保留各自的下载地址，旧版本仍可能被旧客户端使用。请保留对应 Release 和附件。相同 ID 和版本的已发布记录不会被覆盖。若独立 Release 已成功上传而索引更新失败，可重新运行原提交的工作流，脚本会下载原包重新验证后补写索引。并发发布发生冲突时会重新读取并合并，不强推。
+
+### 客户端检查与安装
+
+进入插件页会在后台检查共享索引，成功后 15 分钟内不重复自动请求，失败后 1 分钟可重试。手动刷新可立即检查，同一时间只进行一次。索引不可用时会尝试主程序最新 Release 的清单，再尝试本地开发清单。内置列表和本次会话已获取的可用版本在离线时仍可浏览。
+
+客户端按插件 ID 和当前架构选择满足 `minAppVersion` 的最高兼容版本。SemVer 优先级比较忽略构建元数据，Beta 标记不影响排序。正常更新只提示更高版本。旧版脚本和未沙箱化插件仍按迁移流程处理。
+
+用户点击更新后，下载并核对包散列、官方签名、ID、版本和 Beta 标记，再确认权限。安装时宿主复核签名和最低主程序版本，阻止降级。批准后替换插件目录，保留同一 ID 的偏好和启用状态。客户端不会静默安装。
+
 ### 官方插件签名与发版
 
 Release 在 x64 和 ARM64 构建中从 GitHub Actions 仓库 Secret `VELOFILES_PLUGIN_SIGNING_SEED` 读取独立的插件密钥。打包脚本在运行 Cargo 前清除该环境变量，通过标准输入把种子交给签名工具。每个压缩包都经过安装预检和源码清单比对。合并产物时，`-RegistryOnly` 使用内置公钥重新验证两个架构的所有预期包，拒绝缺包、多余包和未通过验证的包。普通 CI 仅在临时检出目录使用一次性密钥和测试公钥。
@@ -238,13 +272,13 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 
 编辑智能合集或自动整理规则的文件大小条件时，清空数值会保留当前选择的单位。
 
-宿主每次查询最多展示 2,000 项。共享 Rust 库见 [smart-rules-core](../ext/smart-rules-core/src/lib.rs)，分页与异步查询协议见 [service.rs](../ext/smart-rules-core/src/service.rs)。查询引擎只读取目录和元数据，普通 Sidecar 仍具有当前用户的系统权限。
+宿主每次查询最多展示 2,000 项。共享 Rust 库见 [smart-rules-core](../ext/smart-rules-core/src/lib.rs)，分页与异步查询协议见 [service.rs](../ext/smart-rules-core/src/service.rs)。智能合集在 AppContainer 内运行，通过宿主查询目录和元数据。
 
 验证时先按上文为测试环境构建签名插件包，再运行 `nsh test src/store/smartCollections.test.tsx` 和 `nsh test tests/smartCollections.test.tsx`。Rust 单元测试可直接在这两个 crate 中分别运行 `cargo test`。
 
 ## 自动整理插件
 
-`official.smart-organize` 2.0 将原脚本升级为 Windows x64 和 ARM64 的官方 Sidecar。保留 `organize-selected` 右键操作与 `mode` 分组偏好（按类别或扩展名）。旧脚本仍走原有脚本执行路径。只有已启用、签名验证通过并声明 `fs:read` 和 `fs:write` 的新版插件才能打开规则功能。
+`official.smart-organize` 支持 Windows x64 和 ARM64，保留 `organize-selected` 右键操作与 `mode` 分组偏好（按类别或扩展名）。旧脚本暂停运行，用户确认迁移后才能使用新版。只有已启用、签名验证通过并声明 `fs:read` 和 `fs:write` 的新版插件才能打开规则功能。
 
 在“设置 → 插件 → 浏览插件 → 自动化 → 自动整理”中管理规则。插件内置五条下载目录预设。拖动调整优先级，每个文件只执行首条适用规则。可以先在预览中取消勾选部分文件，再执行。移动时可以跳过同名文件或保留两份。
 

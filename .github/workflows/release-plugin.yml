@@ -1,0 +1,98 @@
+name: Release plugin
+
+on:
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: Plugin directory name (for example smart-collections)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-plugin-${{ inputs.plugin }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  PLUGIN: ${{ inputs.plugin }}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate version and test the selected plugin
+        run: |
+          . ./scripts/plugin-version.ps1
+          $source = Get-PluginSource $env:PLUGIN
+          cargo test --locked --manifest-path (Join-Path $source.Directory 'Cargo.toml')
+      - name: Package and sign one plugin
+        env:
+          VELOFILES_PLUGIN_SIGNING_SEED: ${{ secrets.VELOFILES_PLUGIN_SIGNING_SEED }}
+        run: ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -Arch ${{ matrix.arch }} -OutDir .nsh/standalone
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-${{ matrix.arch }}
+          path: .nsh/standalone/*.vfplugin
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plugin-*
+          path: .nsh/standalone
+          merge-multiple: true
+      - name: Verify both packages and publish a versioned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./scripts/plugin-version.ps1
+          $source = Get-PluginSource $env:PLUGIN
+          $tag = $source.Tag
+          $existing = git ls-remote --tags origin "refs/tags/$tag"
+          if ($LASTEXITCODE) { throw "Cannot check existing tag." }
+          if ($existing) {
+            # Re-index the original signed bytes if publication previously stopped after upload.
+            if (($existing -split "\s+")[0] -cne $env:GITHUB_SHA) { throw "Tag already exists on a different commit." }
+            $dir = '.nsh/previous'
+            gh release download $tag --pattern '*.vfplugin' --dir $dir
+            if ($LASTEXITCODE) { throw "Missing release for existing tag $tag" }
+          } else {
+            $dir = '.nsh/standalone'
+          }
+          ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -OutDir $dir -RegistryOnly
+          $registry = Join-Path $dir 'plugins-registry.json'
+          ./scripts/publish-plugin-registry.ps1 -Registry $registry -Plugin $env:PLUGIN -CheckOnly
+          if (!$existing) {
+            $assets = @(Get-ChildItem -Path "$dir/*.vfplugin" | ForEach-Object FullName)
+            $options = @('--latest=false', '--target', $env:GITHUB_SHA)
+            if ($source.Manifest.beta) { $options += '--prerelease' }
+            gh release create $tag @options --title "$($source.Manifest.name) v$($source.Version)" --notes "VeloFiles plugin. Requires VeloFiles $($source.Manifest.minAppVersion) or later." @assets $registry
+            if ($LASTEXITCODE) { throw "Failed to publish $tag" }
+          }
+          ./scripts/publish-plugin-registry.ps1 -Registry $registry -Plugin $env:PLUGIN
