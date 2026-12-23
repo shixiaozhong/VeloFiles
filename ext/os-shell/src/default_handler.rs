@@ -106,7 +106,8 @@ mod imp {
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, REG_BINARY,
         REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyW, RegDeleteKeyW,
-        RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
+        RegSetValueExW,
     };
     use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
     use windows::core::{PCWSTR, PWSTR};
@@ -144,8 +145,9 @@ mod imp {
         (!is_dev_host && Path::new(&exe_str).is_file(), exe_str)
     }
 
-    fn read_default_reg_sz(subkey: &str) -> Option<String> {
+    fn read_reg_sz(subkey: &str, name: &str) -> Option<String> {
         let wide_key = to_wide(subkey);
+        let wide_name = to_wide(name);
         let mut hkey = HKEY::default();
         let rc = unsafe {
             RegOpenKeyExW(
@@ -164,7 +166,7 @@ mod imp {
         let rc_len = unsafe {
             RegQueryValueExW(
                 hkey,
-                PCWSTR::null(),
+                PCWSTR(wide_name.as_ptr()),
                 None,
                 Some(&mut reg_type),
                 None,
@@ -181,7 +183,7 @@ mod imp {
         let rc_val = unsafe {
             RegQueryValueExW(
                 hkey,
-                PCWSTR::null(),
+                PCWSTR(wide_name.as_ptr()),
                 None,
                 Some(&mut reg_type),
                 Some(buf.as_mut_ptr() as *mut u8),
@@ -245,8 +247,6 @@ mod imp {
     fn delete_key_if_exists(subkey: &str) {
         let wide_key = to_wide(subkey);
         unsafe {
-            // RegDeleteKeyW only deletes empty keys, so pruning parent keys is safe and never
-            // removes unrelated user registrations.
             let _ = RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(wide_key.as_ptr()));
         }
     }
@@ -268,8 +268,8 @@ mod imp {
     pub fn status() -> ShellIntegrationStatus {
         let (available, exe_path) = current_exe_info();
         let default_folder_handler =
-            command_matches_exe(read_default_reg_sz(FOLDER_CMD_KEY), &exe_path);
-        let win_e_handler = command_matches_exe(read_default_reg_sz(WIN_E_CMD_KEY), &exe_path);
+            command_matches_exe(read_reg_sz(FOLDER_CMD_KEY, ""), &exe_path);
+        let win_e_handler = owns_win_e(&exe_path);
         ShellIntegrationStatus {
             available,
             exe_path,
@@ -597,30 +597,64 @@ mod imp {
         }
     }
 
+    fn owns_win_e(exe_path: &str) -> bool {
+        read_reg_sz(WIN_E_CMD_KEY, "").is_some_and(|cmd| command_targets_exe(&cmd, exe_path))
+    }
+
+    // Match the uninstaller: remove the empty override and its empty parents
+    // only as far as this CLSID. RegDeleteKeyW alone also deletes named values.
+    fn prune_win_e_keys() {
+        let mut key = WIN_E_CMD_KEY;
+        for _ in 0..4 {
+            let wide = to_wide(key);
+            let mut handle = HKEY::default();
+            let (mut children, mut values) = (0, 0);
+            unsafe {
+                if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(wide.as_ptr()), 0, KEY_READ, &mut handle)
+                    != ERROR_SUCCESS
+                {
+                    break;
+                }
+                let rc = RegQueryInfoKeyW(
+                    handle, PWSTR::null(), None, None, Some(&mut children), None, None,
+                    Some(&mut values), None, None, None, None,
+                );
+                let _ = RegCloseKey(handle);
+                if rc != ERROR_SUCCESS || children != 0 || values != 0 {
+                    break;
+                }
+            }
+            delete_key_if_exists(key);
+            let Some((parent, _)) = key.rsplit_once('\\') else { break };
+            key = parent;
+        }
+    }
+
     pub fn set_win_e_handler(enabled: bool) -> Result<bool, String> {
         let (available, exe_path) = current_exe_info();
+        if !available {
+            return Err("UNAVAILABLE: packaged release build required".to_owned());
+        }
         if enabled {
-            if !available {
-                return Err("UNAVAILABLE: packaged release build required".to_owned());
-            }
             let cmd = format!("\"{exe_path}\"");
             write_command_key(WIN_E_CMD_KEY, &cmd)?;
-            notify_shell_assoc_changed();
-            Ok(true)
-        } else {
-            delete_key_if_exists(WIN_E_CMD_KEY);
-            delete_key_if_exists(
-                r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow",
-            );
-            delete_key_if_exists(
-                r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell",
-            );
-            delete_key_if_exists(
-                r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}",
-            );
-            notify_shell_assoc_changed();
-            Ok(false)
+        } else if owns_win_e(&exe_path) {
+            // Keep any other verbs, values and subkeys on this CLSID.
+            if read_reg_sz(WIN_E_CMD_KEY, "DelegateExecute").as_deref() == Some("") {
+                delete_named_reg_value(WIN_E_CMD_KEY, "DelegateExecute");
+                if read_reg_sz(WIN_E_CMD_KEY, "DelegateExecute").as_deref() == Some("") {
+                    return Err("Could not remove the Win+E delegate override".to_owned());
+                }
+            }
+            delete_named_reg_value(WIN_E_CMD_KEY, "");
+            prune_win_e_keys();
         }
+        notify_shell_assoc_changed();
+        let applied = owns_win_e(&exe_path);
+        if applied != enabled {
+            return Err("Could not update the Win+E registration".to_owned());
+        }
+        Ok(applied)
     }
 }
 

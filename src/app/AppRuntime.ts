@@ -6,6 +6,7 @@ import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { t } from "../i18n";
 import { logInfo, logWarn } from "../logger";
+import { bindWinE } from "../store/winE";
 import { trimSystemIconCache } from "../components/FileEntryIcon";
 import { trimListPrefetchCache } from "../components/file-list/listPrefetch";
 import { trimShellThumbnailCache } from "../components/file-list/shellThumbnailCache";
@@ -382,6 +383,8 @@ export function setupAppRuntime(options: {
     },
   });
 
+  const stopWinE = bindWinE(() => relaunch.handleSecondInstance(null));
+
   let lastForwardedShellTarget = "";
   let lastForwardedShellAt = 0;
 
@@ -470,6 +473,7 @@ export function setupAppRuntime(options: {
 
   const stopQuit = Application.on("quit", () => {
     disposed = true;
+    stopWinE();
     if (prewarmShellTimer !== null) {
       clearTimeout(prewarmShellTimer);
       prewarmShellTimer = null;
@@ -494,6 +498,7 @@ export function setupAppRuntime(options: {
 
   cleanup(() => {
     disposed = true;
+    stopWinE();
     if (prewarmShellTimer !== null) {
       clearTimeout(prewarmShellTimer);
       prewarmShellTimer = null;

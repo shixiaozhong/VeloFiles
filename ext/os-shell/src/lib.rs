@@ -23,6 +23,8 @@ mod sta;
 mod terminal;
 mod thumbnails;
 mod trash;
+#[cfg(windows)]
+mod win_e;
 mod window_focus;
 
 use nsh_core::prelude::*;
@@ -564,6 +566,20 @@ impl OsShell {
     /// Registers or unregisters VeloFiles in HKCU for Win+E and File Explorer icon launches (zero UAC).
     pub fn set_win_e_handler(enabled: bool) -> Result<bool, String> {
         default_handler::set_win_e_handler(enabled)
+    }
+
+    /// Listen for Win+E while this packaged instance owns the Explorer registration.
+    /// Only the activation reaches JS. Stopping the listener releases the shortcut.
+    pub fn on_win_e(listener: Callback<()>, cx: CallCx<'_>) -> Result<Stop, String> {
+        #[cfg(windows)]
+        {
+            let status = default_handler::status();
+            if status.available && status.win_e_handler {
+                return win_e::listen(listener, cx);
+            }
+        }
+        let _ = (listener, cx);
+        Err("UNAVAILABLE: Win+E requires the registered VeloFiles executable".into())
     }
 
     /// Queries Windows `HKCU\...\Run` auto-start state for VeloFiles and migrates any enabled

@@ -16,6 +16,7 @@ import { OsShell } from "os-shell";
 import appIcon from "../../assets/icon.png";
 import nshManifest from "../../nsh.json";
 import { localizedAccentLabel, t, type LanguagePreference } from "../i18n";
+import { setWinEHandler, winEHandler, winENote } from "../store/winE";
 import {
   accentColor,
   autostartOpenWindow,
@@ -414,8 +415,6 @@ function OnboardingBrowsingStep() {
   const initialStatus = OsShell.shellIntegrationStatus();
   const defaultFolderHandler = signal(initialStatus.defaultFolderHandler);
   const defaultFolderNote = signal<string | null>(null);
-  const winEHandler = signal(initialStatus.winEHandler);
-  const winENote = signal<string | null>(null);
   const loginNote = signal<string | null>(null);
 
   if (desktopAvailable) {
@@ -429,20 +428,6 @@ function OnboardingBrowsingStep() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       defaultFolderNote.set(
-        msg.includes("UNAVAILABLE") || msg.includes("unavailable")
-          ? t("settings.launcher.shellIntegrationUnavailable")
-          : msg,
-      );
-    }
-  };
-
-  const toggleWinE = (next: boolean) => {
-    winENote.set(null);
-    try {
-      winEHandler.set(OsShell.setWinEHandler(next));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      winENote.set(
         msg.includes("UNAVAILABLE") || msg.includes("unavailable")
           ? t("settings.launcher.shellIntegrationUnavailable")
           : msg,
@@ -562,7 +547,7 @@ function OnboardingBrowsingStep() {
                   <Switch
                     testID="onboarding-win-e-switch"
                     checked={winEHandler()}
-                    onChange={(e) => toggleWinE(e.checked)}
+                    onChange={(e) => setWinEHandler(e.checked)}
                     accessibilityLabel={t("settings.launcher.winEA11y")}
                     trackClass={ONBOARDING_SWITCH_TRACK}
                     thumbClass={ONBOARDING_SWITCH_THUMB}

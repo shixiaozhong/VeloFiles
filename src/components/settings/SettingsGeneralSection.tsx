@@ -4,6 +4,7 @@ import { Button as BaseButton, Switch } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
+import { setWinEHandler, winEHandler, winENote } from "../../store/winE";
 import {
   autostartOpenWindow,
   defaultOpenLocation,
@@ -65,8 +66,6 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
   const initialShellStatus = OsShell.shellIntegrationStatus();
   const defaultFolderHandler = signal(initialShellStatus.defaultFolderHandler);
   const defaultFolderNote = signal<string | null>(null);
-  const winEHandler = signal(initialShellStatus.winEHandler);
-  const winENote = signal<string | null>(null);
   const terminalBrowseError = signal<string | null>(null);
   const terminalBrowsing = signal(false);
   const terminalCustomEditing = signal(false);
@@ -84,21 +83,6 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       defaultFolderNote.set(
-        msg.includes("UNAVAILABLE") || msg.includes("unavailable")
-          ? t("settings.launcher.shellIntegrationUnavailable")
-          : msg,
-      );
-    }
-  };
-
-  const toggleWinEHandler = (next: boolean) => {
-    winENote.set(null);
-    try {
-      const applied = OsShell.setWinEHandler(next);
-      winEHandler.set(applied);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      winENote.set(
         msg.includes("UNAVAILABLE") || msg.includes("unavailable")
           ? t("settings.launcher.shellIntegrationUnavailable")
           : msg,
@@ -282,7 +266,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={winEHandler()}
-                  onChange={(e) => toggleWinEHandler(e.checked)}
+                  onChange={(e) => setWinEHandler(e.checked)}
                   accessibilityLabel={t("settings.launcher.winEA11y")}
                   trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
                   thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"

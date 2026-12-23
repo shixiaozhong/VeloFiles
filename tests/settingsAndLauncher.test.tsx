@@ -942,6 +942,38 @@ test("detects login auto-start CLI flags and shows autostartOpenWindow switch on
   await app.waitFor("id:autostart-open-window-switch", { state: "gone" });
 });
 
+test("Win+E restores the saved preference, reports a refused listener and lets the user switch it off", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.shellIntegrationStatus": {
+          available: true,
+          exePath: "C:\\Program Files\\VeloFiles\\VeloFiles.exe",
+          defaultFolderHandler: false,
+          winEHandler: true,
+        },
+        // The actual native listener refuses to install in a test host.
+        // Stub the registration change so no real Shell settings are touched.
+        "OsShell.setWinEHandler": false,
+        "OsShell.syncWindowsLaunchAtLogin": "absent",
+      },
+    },
+  });
+  await app.waitFor("id:onboarding-modal");
+  await app.press("id:onboarding-step-tab-browsing");
+  const warning = "Setting saved, but Win+E is unavailable. Turn this option off and back on to retry.";
+  await app.waitFor(warning);
+  expect(app.accessibility("id:onboarding-win-e-switch")?.checked).toBe("true");
+  await app.press("id:onboarding-win-e-switch");
+  await app.waitFor(warning, { state: "gone" });
+  expect(app.accessibility("id:onboarding-win-e-switch")?.checked).toBe("false");
+  await app.press("id:onboarding-skip-btn");
+  await app.press("label:Settings");
+  await app.waitFor("id:startup-settings-group");
+  expect(app.accessibility("label:Also open VeloFiles for Win+E and File Explorer icon")?.checked).toBe("false");
+});
+
 test("starts silently in system tray on --autostart by default and wakes main window on reopen", async () => {
   const quitModes: string[] = [];
   const traySnapshots: Array<unknown> = [];
