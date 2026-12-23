@@ -1,14 +1,12 @@
 <#
 .SYNOPSIS
-Builds all official Windows sidecars (or just -Plugin) and generates a
-`plugins-registry.json` for GitHub Releases or local plugin catalog testing.
+Builds one independent plugin release, or all official plugins for local testing.
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
   [string]$OutDir = "",
   [string]$Plugin = "",
   [string]$Arch = "",
-  [string]$ReleaseTag = "",
   [string]$KeyFile = $env:VELOFILES_PLUGIN_KEY_FILE,
   [switch]$RegistryOnly
 )
@@ -23,9 +21,7 @@ $env:VELOFILES_PLUGIN_KEY_FILE = $null
 $pluginsRoot = Join-Path $PSScriptRoot "../plugins"
 if ($Plugin) {
   $source = Get-PluginSource $Plugin
-  if ($ReleaseTag -and $ReleaseTag -cne $source.Tag) { throw "Expected tag $($source.Tag)" }
-  $ReleaseTag = $source.Tag
-  if (!$OutDir) { $OutDir = ".nsh/plugin-releases/$ReleaseTag" }
+  if (!$OutDir) { $OutDir = ".nsh/plugin-releases/$($source.Tag)" }
 } else {
   if (!$OutDir) { $OutDir = ".nsh/plugins" }
   foreach ($dir in Get-ChildItem -LiteralPath $pluginsRoot -Directory) {
@@ -91,17 +87,10 @@ $resolvedOutDir = if ([System.IO.Path]::IsPathRooted($OutDir)) {
 }
 New-Item -ItemType Directory -Force -Path $resolvedOutDir | Out-Null
 
-$appManifest = Get-Content -LiteralPath (Join-Path $repoRoot "nsh.json") -Raw | ConvertFrom-Json
-$tag = if (-not [string]::IsNullOrWhiteSpace($ReleaseTag)) {
-  $ReleaseTag.Trim()
-} else {
-  "v$($appManifest.version)"
-}
-
 $pluginDirs = Get-ChildItem -LiteralPath $pluginsRoot -Directory |
   Where-Object { !$Plugin -or $_.Name -ceq $Plugin } | Sort-Object Name
 
-# The app embeds this exact metadata. Only release assets and their digests differ.
+# Source manifests supply the metadata and independent release URLs.
 $catalog = & $signer --catalog | ConvertFrom-Json -AsHashtable
 if ($LASTEXITCODE -ne 0 -or !$catalog) { throw "Could not read the built-in plugin catalog." }
 if ($Plugin) {
@@ -151,6 +140,10 @@ foreach ($dir in $pluginDirs) {
     Remove-Item -LiteralPath $stageDir -Recurse -Force
   }
 
+  $item = $catalog | Where-Object { $_.id -ceq $pluginId }
+  if (!$item -or $item.version -cne $manifest.version -or [bool]$item.beta -ne [bool]$manifest.beta) {
+    throw "Missing or outdated catalog entry for $pluginId"
+  }
   $packages = [ordered]@{}
   foreach ($candidateArch in @("x64", "arm64")) {
     $candAsset = "$pluginId-windows-$candidateArch.vfplugin"
@@ -160,7 +153,7 @@ foreach ($dir in $pluginDirs) {
       $candSize = (Get-Item -LiteralPath $candPath).Length
       $packages["windows-$candidateArch"] = [ordered]@{
         assetName = $candAsset
-        url       = "https://github.com/shixiaozhong/VeloFiles/releases/download/$tag/$candAsset"
+        url       = $item.packages["windows-$candidateArch"].url
         sha256    = $candHash
         size      = $candSize
       }
@@ -169,10 +162,6 @@ foreach ($dir in $pluginDirs) {
     }
   }
 
-  $item = $catalog | Where-Object { $_.id -ceq $pluginId }
-  if (!$item -or $item.version -cne $manifest.version -or [bool]$item.beta -ne [bool]$manifest.beta) {
-    throw "Missing or outdated catalog entry for $pluginId"
-  }
   $item.packages = $packages
   $registryEntries += $item
 }
@@ -183,7 +172,7 @@ $listedAssets = foreach ($item in $registryEntries) {
 }
 # Older developer builds may still have signed script archives in the local cache.
 # Never include these in a registry. Release staging remains strict about extra files.
-$localCache = !$RegistryOnly -and !$ReleaseTag -and
+$localCache = !$RegistryOnly -and !$Plugin -and
   ([IO.Path]::GetFullPath($resolvedOutDir) -eq [IO.Path]::GetFullPath((Join-Path $repoRoot ".nsh/plugins")))
 foreach ($archive in Get-ChildItem -LiteralPath $resolvedOutDir -File -Filter "*.vfplugin") {
   if ($localCache -and $archive.Name -cmatch '^official\.(ambient-wallpaper|batch-number|dev-snippets|export-tree|smart-organize)-any\.vfplugin$') {

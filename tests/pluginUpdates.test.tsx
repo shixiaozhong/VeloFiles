@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { PluginHost } from "plugin-host";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 import type { OfficialPluginCatalogItem } from "../src/store/plugins/types";
-import { hasNewerPlugin, isCompatiblePlugin, mergePluginCatalog, PLUGIN_INDEX_URL, pluginRepo } from "../src/store/plugins/updates";
+import { hasNewerPlugin, initialPluginCatalog, isCompatiblePlugin, mergePluginCatalog, PLUGIN_INDEX_URL, pluginRepo } from "../src/store/plugins/updates";
 
 const platform = PluginHost.platformArchKey();
 const bundled = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[])
@@ -44,6 +44,20 @@ test("selects the newest compatible release per plugin and keeps the catalog on 
   expect(mergePluginCatalog(merged, [release("1.0.0")], platform, "0.5.0")[0].version).toBe("1.1.0");
   expect(mergePluginCatalog([base], entries, platform, "0.6.0")[0].version).toBe("1.2.0");
   expect(mergePluginCatalog([], entries, platform, "0.4.0").length).toBe(0);
+});
+
+test("bundled release snapshots use the newest compatible published package and retain original URLs", () => {
+  const original = release("1.0.0");
+  original.packages[platform].url = `${pluginRepo}/releases/download/v0.6.0/${original.packages[platform].assetName}`;
+  const independent = release("1.1.0", "0.7.0");
+  const history = [independent, original, release("2.0.0", "1.0.0")];
+  const before = initialPluginCatalog(history, platform, "0.6.1");
+  expect(before.length).toBe(1);
+  expect(before[0].packages[platform].url).toBe(original.packages[platform].url);
+  const after = initialPluginCatalog(history, platform, "0.7.0");
+  expect(after.length).toBe(1);
+  expect(after[0].packages[platform].url).toBe(independent.packages[platform].url);
+  expect(initialPluginCatalog([bundled], platform)[0].id).toBe(bundled.id);
 });
 
 test("checks the standalone index on entering Plugins, throttles re-entry and supports manual refresh", async () => {

@@ -4,8 +4,8 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 ## 插件目录与代码结构
 
-- `plugins/<name>/plugin.json` 是每个插件的元数据来源。`ext/plugin-host/build.rs` 自动枚举清单，校验官方 ID，提取预览扩展名和动作计数，为 Windows x64、ARM64 生成内置目录。新增插件需要同目录的 Cargo 工程与可执行入口。
-- `scripts/package-plugins.ps1` 通过 `sign_plugin --catalog` 读取相同目录，逐包核对签名和源清单，再补充实际发布 URL、大小与 SHA-256。在线目录只提供展示和下载信息。插件身份取决于包的签名。
+- 开发构建和独立插件发版时，`ext/plugin-host/build.rs` 从 `plugins/<name>/plugin.json` 读取元数据，校验官方 ID，提取预览扩展名和动作计数，生成 Windows x64、ARM64 的独立发布地址。新增插件需要同目录的 Cargo 工程与可执行入口。
+- `scripts/package-plugins.ps1` 通过 `sign_plugin --catalog` 读取源码目录，逐包核对签名和源清单，再补充大小与 SHA-256。主程序发布时只使用已发布插件的索引。插件身份取决于包的签名。
 - `src/store/plugins/` 按目录、注册状态、设置、迁移、安装、动作和预览划分。`index.ts` 保留统一的导出入口。
 
 ## 运行与故障处理
@@ -66,12 +66,14 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 ### 独立发版
 
-首次上线时，先发布含共享索引读取逻辑的 VeloFiles，并确认正式发布工作流已生成索引。此后可以单独发布兼容的插件。旧客户端仍使用原来的主程序 Release 清单。
+新增插件和插件更新都通过 **Release plugin** 单独发布。仅将插件代码合入 `main` 或发布新版 VeloFiles，不会使该插件版本上线。
 
 1. 运行 `cargo test --locked --manifest-path plugins/smart-collections/Cargo.toml` 和相关界面测试。可用 `./scripts/package-plugins.ps1 -Plugin smart-collections -Arch x64 -KeyFile <密钥文件>` 验证单插件打包。默认输出到 `.nsh/plugin-releases/plugin-smart-collections-v版本号/`，不会覆盖全量开发目录。
 2. 将改动合入 `main`，在 GitHub Actions 的 **Release plugin** 中选择 **Run workflow**，分支选 `main`，输入 `smart-collections`。也可以执行 `gh workflow run release-plugin.yml --ref main -f plugin=smart-collections`。
 3. 工作流从清单读取版本，只构建所选插件的 Windows x64 和 ARM64 包。合并时复验签名和清单，再创建如 `plugin-smart-collections-v0.1.1` 的标签与 Release。Beta 包标记为预发布，所有插件 Release 均指定 `--latest=false`。主程序的 Latest 和自动更新清单保持不变。
-4. 发布完成后，工作流把两个架构的下载地址、SHA-256 和清单追加到 `plugin-registry` 分支的 `plugins-registry.json`。首次发布会创建该分支。仓库需允许发布作业使用 `contents: write` 写入该分支和创建 Release。普通主程序正式发版也会追加新插件版本。预发布的主程序不写共享索引。
+4. 发布完成后，工作流把两个架构的下载地址、SHA-256 和清单追加到 `plugin-registry` 分支的 `plugins-registry.json`。首次发布会创建该分支。仓库需允许发布作业使用 `contents: write` 写入该分支和创建 Release。
+
+主程序 **Release** 工作流在构建前读取一次共享索引。x64 和 ARM64 构建通过 `VELOFILES_PLUGIN_REGISTRY` 内置同一份快照，发布页也附上这份 `plugins-registry.json` 作为备用索引。主程序发版不编译、签名或上传插件包，也不写入共享索引。请保留旧版主程序 Release 中仍被引用的插件包，尤其是 `v0.6.0` 的首批签名包。
 
 索引分支由工作流独立维护，只包含一个 JSON 文件。不同版本保留各自的下载地址，旧版本仍可能被旧客户端使用。请保留对应 Release 和附件。相同 ID 和版本的已发布记录不会被覆盖。若独立 Release 已成功上传而索引更新失败，可重新运行原提交的工作流，脚本会下载原包重新验证后补写索引。并发发布发生冲突时会重新读取并合并，不强推。
 
@@ -85,7 +87,7 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 ### 官方插件签名与发版
 
-Release 在 x64 和 ARM64 构建中从 GitHub Actions 仓库 Secret `VELOFILES_PLUGIN_SIGNING_SEED` 读取独立的插件密钥。打包脚本在运行 Cargo 前清除该环境变量，通过标准输入把种子交给签名工具。每个压缩包都经过安装预检和源码清单比对。合并产物时，`-RegistryOnly` 使用内置公钥重新验证两个架构的所有预期包，拒绝缺包、多余包和未通过验证的包。普通 CI 仅在临时检出目录使用一次性密钥和测试公钥。
+只有 **Release plugin** 的 x64 和 ARM64 打包步骤从 GitHub Actions 仓库 Secret `VELOFILES_PLUGIN_SIGNING_SEED` 读取插件密钥。打包脚本在运行 Cargo 前清除该环境变量，通过标准输入把种子交给签名工具。每个压缩包都经过安装预检和源码清单比对。合并产物时，`-RegistryOnly` 使用内置公钥重新验证两个架构的所有预期包，拒绝缺包、多余包和未通过验证的包。普通 CI 仅在临时检出目录使用一次性密钥和测试公钥。
 
 维护者在可信的 Windows 环境下使用 PowerShell 7。只对已审查的代码使用正式密钥。
 

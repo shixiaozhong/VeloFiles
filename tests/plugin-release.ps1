@@ -20,7 +20,10 @@ function New-TestRegistry([string]$Name, [string]$Version) {
   $id = "official.$Name"
   $packages = @{}
   foreach ($arch in 'windows-x64','windows-arm64') {
-    $packages[$arch] = @{ assetName = "$id-$arch.vfplugin"; sha256 = 'a' * 64; url = "tag-$Version" }
+    $packages[$arch] = @{
+      assetName = "$id-$arch.vfplugin"; sha256 = 'a' * 64
+      url = "https://github.com/shixiaozhong/VeloFiles/releases/download/plugin-$Name-v$Version/$id-$arch.vfplugin"
+    }
   }
   @{schemaVersion = 1; plugins = @(@{id = $id; version = $Version; packages = $packages; nameZh = '测试'})} |
     ConvertTo-Json -Depth 10 | Set-Content -LiteralPath input.json -Encoding utf8NoBOM
@@ -54,17 +57,20 @@ try {
   git remote add origin "$root/local.git"
   if ($LASTEXITCODE -or (git remote get-url --push origin) -ne "$root/local.git") { throw 'Expected a local test origin.' }
   New-TestRegistry one 1.0.0
-  ./scripts/publish-plugin-registry.ps1 -Registry input.json
+  ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin one
   New-TestRegistry two 0.1.0
   ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin two
   New-TestRegistry one 1.2.0
   ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin one -CheckOnly
   ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin one
-  ./scripts/publish-plugin-registry.ps1 -Registry input.json
+  ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin one
   New-TestRegistry one 1.1.0
   Assert-Rejected { ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin one }
   New-TestRegistry one 1.2.0
-  (Get-Content input.json -Raw).Replace('tag-1.2.0','changed') | Set-Content input.json
+  (Get-Content input.json -Raw).Replace('a' * 64,'b' * 64) | Set-Content input.json
+  Assert-Rejected { ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin one }
+  New-TestRegistry one 1.3.0
+  (Get-Content input.json -Raw).Replace('plugin-one-v1.3.0','v0.6.1') | Set-Content input.json
   Assert-Rejected { ./scripts/publish-plugin-registry.ps1 -Registry input.json -Plugin one }
   $data = git --git-dir=local.git show refs/heads/plugin-registry:plugins-registry.json | ConvertFrom-Json
   if ($data.plugins.Count -ne 3 -or $data.plugins[0].nameZh -cne '测试' -or $data.plugins[2].version -ne '1.2.0') {
