@@ -957,6 +957,82 @@ test("calculates folder sizes on demand, sorts by size, and supports auto-calcul
   }
 });
 
+for (const menu of [false, true]) {
+  test(`Shift-click delete in the ${menu ? "context menu" : "toolbar"} requires confirmation`, async () => {
+    const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "shift-click-" + Date.now());
+    try {
+      const first = FileSystem.createFile(root, "first.txt");
+      FileSystem.createFile(root, "second.txt");
+      const trashed: string[][] = [];
+      const app = await open(APP_ENTRY, {
+        ...DESKTOP,
+        modules: {
+          "os-shell": {
+            "OsShell.startTrashJob": (paths: string[]) => {
+              trashed.push(paths);
+              return 42;
+            },
+            "OsShell.pollTrashJob": () => ({
+              jobId: 42, state: "cancelled", totalItems: 1, processedItems: 0,
+              totalBytes: 0, processedBytes: 0, currentName: "", error: null,
+            }),
+            "OsShell.releaseTrashJob": () => {},
+          },
+        },
+      });
+      await app.waitFor("App.tsx");
+      await enterFolder(app, root);
+      await app.waitFor("label:first.txt");
+      await app.press("label:first.txt");
+      const normal = menu ? "label:Move to Recycle Bin…" : "label:Move to Recycle Bin";
+      const permanent = menu ? "label:Delete permanently…" : "label:Delete permanently";
+      let accept = false;
+      app.onDialog(() => accept ? "Delete permanently" : "Cancel");
+
+      if (menu) await app.rightClick("label:first.txt");
+      await app.waitFor(normal);
+      await app.keyboard.down("shift");
+      await app.hover(normal);
+      await app.waitFor(permanent);
+      await app.press(permanent);
+      await app.keyboard.up("shift");
+      await app.waitUntil(() => app.dialogs().length === 1);
+      expect(app.dialogs()[0].title).toContain("Delete “first.txt” permanently?");
+      expect(trashed).toEqual([]);
+      expect((await FileSystem.listDir(root, true)).entries.length).toBe(2);
+
+      // Releasing Shift before clicking must restore ordinary deletion.
+      if (menu) await app.rightClick("label:first.txt");
+      await app.waitFor(normal);
+      await app.keyboard.down("shift");
+      await app.hover(normal);
+      await app.keyboard.up("shift");
+      await app.hover(permanent);
+      await app.press(normal);
+      await app.waitFor("Move to Recycle Bin cancelled");
+      expect(trashed).toEqual([[first]]);
+      expect(app.dialogs().length).toBe(1);
+
+      // No preceding hover event is required. Preserve the whole selection.
+      accept = true;
+      await app.keyboard.press("mod+a");
+      if (menu) await app.rightClick("label:second.txt");
+      const multi = normal + (menu ? " (2 items)" : "");
+      await app.waitFor(multi);
+      await app.keyboard.down("shift");
+      await app.press(multi);
+      await app.keyboard.up("shift");
+      await app.waitUntil(() => app.dialogs().length === 2);
+      expect(app.dialogs()[1].title).toContain("Delete 2 items permanently?");
+      await app.waitFor("2 items permanently deleted");
+      expect((await FileSystem.listDir(root, true)).entries.length).toBe(0);
+      expect(trashed.length).toBe(1);
+    } finally {
+      FileSystem.deleteEntries([root]);
+    }
+  });
+}
+
 test("warns before permanent delete when Recycle Bin reports item is too large", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(curDir + "\\.nsh", "recycle-overflow-" + Date.now());

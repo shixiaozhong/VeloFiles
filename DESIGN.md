@@ -32,6 +32,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | --- | --- | --- |
 | Toolbar / command button hover | CSS transition (`transition-colors duration-120 ease-out`) to `bg-muted` | Instant |
 | Toolbar / command button press | `transition-transform duration-150` + `active:scale-[0.97]` (icon button `0.95`) | `motion-reduce:active:scale-100` (no scale) |
+| Shift over the toolbar or menu delete action | Swap the label and shortcut immediately, keeping the icon and press feedback in place | Same instant label change |
 | Sidebar item & file row hover / press | `transition-colors duration-120` wash to `bg-muted` / `active:bg-accent`; rows do not scale | Instant |
 | Active tab switch & overflow scroll | Surface color transition on tab pill; smooth horizontal `scrollTo` into view when tabs overflow | Instant (`animated: !reduceMotion()`) |
 | Dropdown Menu & ContextMenu open / close | `popupStartingClass="opacity-0 scale-95 -translate-y-1"` + `popupEndingClass="opacity-0 scale-95"` with `transition duration-150` | Instant (`motion-reduce:transition-none`) |

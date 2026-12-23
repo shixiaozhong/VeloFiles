@@ -12,7 +12,6 @@ import {
   canUndo,
   clearTagsOnPaths,
   compactView,
-  confirmDelete,
   copySelected,
   currentPath,
   cutSelected,
@@ -76,6 +75,7 @@ import {
   MenuSeparator,
   MenuSub,
 } from "../ui";
+import { DeleteAction } from "./DeleteAction";
 
 /** Compact Command Bar inside the main canvas when browsing a folder. */
 export function CommandBar() {
@@ -185,16 +185,7 @@ export function CommandBar() {
             testID="commandbar-add-shelf-btn"
             onPress={() => addSelectedToShelf()}
           />
-          <IconButton
-            icon="trash-2"
-            size="xs"
-            accessibilityLabel={t("common.moveToRecycleBin")}
-            tooltip={t("common.moveToRecycleBin")}
-            shortcut={shortcutLabel("deleteToTrash")}
-            iconTone={hasSelection() ? "destructive" : "muted"}
-            disabled={!hasSelection()}
-            onPress={() => void confirmDelete(undefined, false)}
-          />
+          <DeleteAction disabled={!hasSelection()} />
           <If when={fileTagsEnabled()}>
             <Menu
               trigger={

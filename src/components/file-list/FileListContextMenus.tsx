@@ -10,7 +10,6 @@ import {
   clipboard,
   compactView,
   compressToZip,
-  confirmDelete,
   copyPathsToClipboard,
   copySelected,
   copyToOtherPane,
@@ -97,6 +96,7 @@ import {
   MenuSub,
 } from "../../ui";
 import { resolvePluginIconName } from "../settings/SettingsPluginsSection";
+import { DeleteAction } from "../DeleteAction";
 
 export function EntryContextMenuItems(props: {
   pane: PaneId;
@@ -164,13 +164,7 @@ export function EntryContextMenuItems(props: {
               : openRenameDialog(props.entry(), props.pane)
           }
         />
-        <MenuQuickAction
-          label={`${t("common.moveToRecycleBinEllipsis")}${countSuffix()}`}
-          icon="trash-2"
-          shortcut={shortcutLabel("deleteToTrash")}
-          destructive
-          onSelect={() => void confirmDelete(multiEntries(), false)}
-        />
+        <DeleteAction menuEntries={multiEntries} countSuffix={countSuffix()} />
       </MenuQuickBar>
       <MenuSeparator />
       <If
