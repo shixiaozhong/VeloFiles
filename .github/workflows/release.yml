@@ -279,10 +279,7 @@ jobs:
 
             ### Optional Official Plugins (On-Demand Install in Settings -> Plugin Marketplace)
             - **Unified Marketplace Registry**: `plugins-registry.json`
-            - **3D Model Preview (`STL` / `OBJ` / `GLB` / `glTF` / `3MF`)**: `official.model3d-preview-windows-x64.vfplugin`, `official.model3d-preview-windows-arm64.vfplugin`
-            - **Smart Collections and Smart Organizer** (Windows x64 and ARM64)
-            - **Git Integration (Status Badges, Branch Pill & Live Watch)**: `official.git-integration-windows-x64.vfplugin`, `official.git-integration-windows-arm64.vfplugin`
-            - **Official Script Plugins (Cross-Platform)**: `official.batch-number-any.vfplugin`, `official.dev-snippets-any.vfplugin`
+            - **Official native plugins** for Windows x64 and ARM64, including File Preview Extensions, Git Integration, Smart Collections and Smart Organizer.
 
             ### Auto-Update & Verification
             - **Updater Manifest & Delta Patches**: `latest.json` + `latest.json.sig` + `*.patch` (covers both `windows-x86_64` and `windows-aarch64`)

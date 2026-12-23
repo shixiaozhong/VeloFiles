@@ -1,11 +1,9 @@
 //! Repository root discovery, worktree `.git` file resolution, drive-type filtering,
 //! and lightweight `.git` metadata fingerprinting.
 
-use std::collections::hash_map::DefaultHasher;
-use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::path::Path;
+#[cfg(not(test))]
+use std::path::PathBuf;
 
 /// Normalizes a filesystem path into a canonical lookup key.
 pub fn normalize_path_key(path: &str) -> String {
@@ -68,114 +66,25 @@ pub fn repo_relative_key(repo_root: &Path, entry_path: &Path) -> Option<String> 
     Some(normalize_rel_key(rest))
 }
 
-/// Returns true when `dir` directly contains a `.git` folder or worktree `.git` file.
+#[cfg(test)]
+pub use plugin_io::git::{find_repo_root, git_meta_fingerprint, has_git_marker, resolve_git_dir};
+#[cfg(not(test))]
+use plugin_io::{Op, call};
+#[cfg(not(test))]
 pub fn has_git_marker(dir: &Path) -> bool {
-    let marker = dir.join(".git");
-    fs::metadata(&marker).is_ok()
+    call(Op::Marker(dir.into())).unwrap_or(false)
 }
-
-/// Walks upward from `start` to locate the nearest enclosing Git repository root.
-pub fn find_repo_root(start: &Path) -> Option<PathBuf> {
-    let mut cur = if start.is_file() {
-        start.parent()?.to_path_buf()
-    } else {
-        start.to_path_buf()
-    };
-
-    for _ in 0..64 {
-        if has_git_marker(&cur) {
-            return Some(cur);
-        }
-        if !cur.pop() {
-            break;
-        }
-    }
-    None
+#[cfg(not(test))]
+pub fn find_repo_root(dir: &Path) -> Option<PathBuf> {
+    call(Op::Root(dir.into())).ok().flatten()
 }
-
-fn normalize_lexical_path(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp.as_os_str());
-                }
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+#[cfg(not(test))]
+pub fn resolve_git_dir(dir: &Path) -> Option<PathBuf> {
+    call(Op::GitDir(dir.into())).ok().flatten()
 }
-
-/// Resolves the actual `.git` metadata directory (supporting standard repos, worktrees, and submodules).
-pub fn resolve_git_dir(repo_root: &Path) -> Option<PathBuf> {
-    let dot_git = repo_root.join(".git");
-    let meta = fs::metadata(&dot_git).ok()?;
-    if meta.is_dir() {
-        return Some(dot_git);
-    }
-    if meta.is_file() {
-        let content = fs::read_to_string(&dot_git).ok()?;
-        let line = content.lines().next()?.trim();
-        let raw = line.strip_prefix("gitdir:")?.trim();
-        let candidate = PathBuf::from(raw);
-        if candidate.is_absolute() {
-            return Some(normalize_lexical_path(&candidate));
-        }
-        return Some(normalize_lexical_path(&repo_root.join(candidate)));
-    }
-    None
-}
-
-fn hash_file_meta(path: &Path, hasher: &mut DefaultHasher) {
-    if let Ok(meta) = fs::metadata(path) {
-        1u8.hash(hasher);
-        meta.len().hash(hasher);
-        if let Ok(mtime) = meta.modified() {
-            if let Ok(dur) = mtime.duration_since(UNIX_EPOCH) {
-                dur.as_secs().hash(hasher);
-                dur.subsec_nanos().hash(hasher);
-            }
-        }
-    } else {
-        0u8.hash(hasher);
-    }
-}
-
-/// Computes a fast metadata fingerprint over `.git/HEAD`, `.git/index`, active branch ref, and `packed-refs`.
-pub fn git_meta_fingerprint(repo_root: &Path) -> u64 {
-    let Some(git_dir) = resolve_git_dir(repo_root) else {
-        return 0;
-    };
-    let mut hasher = DefaultHasher::new();
-    let head_path = git_dir.join("HEAD");
-    hash_file_meta(&head_path, &mut hasher);
-    hash_file_meta(&git_dir.join("index"), &mut hasher);
-    hash_file_meta(&git_dir.join("packed-refs"), &mut hasher);
-    hash_file_meta(&git_dir.join("MERGE_HEAD"), &mut hasher);
-    hash_file_meta(&git_dir.join("REBASE_HEAD"), &mut hasher);
-
-    if let Ok(head_text) = fs::read_to_string(&head_path) {
-        let trimmed = head_text.trim();
-        trimmed.hash(&mut hasher);
-        if let Some(ref_rel) = trimmed.strip_prefix("ref:") {
-            let ref_rel = ref_rel.trim();
-            // For linked worktrees, refs may live under commondir.
-            let direct_ref = git_dir.join(ref_rel);
-            if direct_ref.exists() {
-                hash_file_meta(&direct_ref, &mut hasher);
-            } else if let Ok(common_raw) = fs::read_to_string(git_dir.join("commondir")) {
-                let common_dir = git_dir.join(common_raw.trim());
-                hash_file_meta(&common_dir.join(ref_rel), &mut hasher);
-                hash_file_meta(&common_dir.join("packed-refs"), &mut hasher);
-            }
-        }
-    }
-
-    hasher.finish()
+#[cfg(not(test))]
+pub fn git_meta_fingerprint(dir: &Path) -> u64 {
+    call(Op::Fingerprint(dir.into())).unwrap_or(0)
 }
 
 /// Returns true if `path` resides on a local fixed (or RAM) drive, skipping UNC network shares.

@@ -137,19 +137,11 @@ pub(crate) fn parse_notify_filenames(buf: &[u8], transferred: usize) -> Vec<Stri
 mod win {
     use super::*;
     use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::{self, JoinHandle};
 
     const INVALID_HANDLE_VALUE: isize = -1;
-    const FILE_LIST_DIRECTORY: u32 = 0x0001;
-    const FILE_SHARE_READ: u32 = 0x0000_0001;
-    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
-    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
-    const OPEN_EXISTING: u32 = 3;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
     const NOTIFY_FILTER: u32 = 0x0000_0001 // FILE_NOTIFY_CHANGE_FILE_NAME
         | 0x0000_0002 // FILE_NOTIFY_CHANGE_DIR_NAME
         | 0x0000_0008 // FILE_NOTIFY_CHANGE_SIZE
@@ -167,15 +159,6 @@ mod win {
     }
 
     unsafe extern "system" {
-        fn CreateFileW(
-            lp_file_name: *const u16,
-            dw_desired_access: u32,
-            dw_share_mode: u32,
-            lp_security_attributes: *mut c_void,
-            dw_creation_disposition: u32,
-            dw_flags_and_attributes: u32,
-            h_template_file: *mut c_void,
-        ) -> isize;
         fn CreateEventW(
             lp_event_attributes: *mut c_void,
             b_manual_reset: i32,
@@ -223,21 +206,16 @@ mod win {
             repo_root: String,
             is_external_gitdir: bool,
         ) -> Option<Self> {
-            if !watch_dir.is_dir() {
-                return None;
-            }
-            let wide: Vec<u16> = watch_dir.as_os_str().encode_wide().chain(Some(0)).collect();
-            let dir_handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    FILE_LIST_DIRECTORY,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    std::ptr::null_mut(),
-                    OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
-                    std::ptr::null_mut(),
-                )
+            #[cfg(test)]
+            let dir_handle = {
+                use std::os::windows::{fs::OpenOptionsExt, io::IntoRawHandle};
+                std::fs::OpenOptions::new()
+                    .access_mode(1)
+                    .custom_flags(0x42000000)
+                    .open(watch_dir).ok()?.into_raw_handle() as isize
             };
+            #[cfg(not(test))]
+            let dir_handle = plugin_io::call::<usize>(plugin_io::Op::Watch(watch_dir.into())).ok()? as isize;
             if dir_handle == INVALID_HANDLE_VALUE || dir_handle == 0 {
                 return None;
             }

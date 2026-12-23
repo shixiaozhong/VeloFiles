@@ -51,16 +51,13 @@ fn shutdown_interrupts_a_blocked_service_and_invalidates_queued_calls() {
     assert!(slot.call(path, "ping".into()).is_err());
 }
 
+fn once(path: &Path, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>, String> {
+    plugin_process::run_selected("test.once", path, vec![], timeout, |_| input)
+}
+
 #[test]
-fn one_shot_checks_exit_code_and_drains_stderr_concurrently() {
-    let run = |op: &str| {
-        plugin_process::run(
-            fixture(),
-            op.as_bytes().to_vec(),
-            Duration::from_secs(3),
-            1024,
-        )
-    };
+fn one_shot_checks_exit_code_and_discards_stderr() {
+    let run = |op: &str| once(fixture(), op.as_bytes().to_vec(), Duration::from_secs(3));
     assert!(run("crash").is_err());
     assert!(run("bad-exit").unwrap_err().contains("42"));
     assert!(run("oversize").unwrap_err().contains("limit"));
@@ -79,8 +76,7 @@ fn deadline_covers_blocked_write_read_and_exit() {
     }
     for input in inputs {
         let start = Instant::now();
-        let err = plugin_process::run(path, input.into_bytes(), Duration::from_millis(500), 1024)
-            .unwrap_err();
+        let err = once(path, input.into_bytes(), Duration::from_millis(500)).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
         assert!(start.elapsed() < Duration::from_secs(2));
     }
@@ -88,17 +84,13 @@ fn deadline_covers_blocked_write_read_and_exit() {
 
 #[cfg(windows)]
 #[test]
-fn timeout_removes_descendants() {
+fn job_denies_descendants() {
     let path = fixture();
     let marker = path.with_extension("marker");
     let input = format!("tree {}", marker.display());
-    assert!(
-        plugin_process::run(path, input.into_bytes(), Duration::from_millis(500), 1024)
-            .unwrap_err()
-            .contains("timed out")
-    );
-    thread::sleep(Duration::from_millis(1400));
-    assert!(!marker.exists(), "orphaned descendant survived");
+    let reply = once(path, input.into_bytes(), Duration::from_secs(3)).unwrap();
+    assert_eq!(reply, b"blocked\n");
+    assert!(!marker.exists());
 }
 
 fn invoke(id: &str, mode: &str, ms: u64) -> Result<Vec<u8>, String> {
@@ -180,7 +172,7 @@ fn warm_worker_retires_after_256_calls() {
 
 #[test]
 #[ignore = "wall-clock idle reaping (62 seconds)"]
-fn idle_reaper_reclaims_preview_before_script() {
+fn idle_reaper_reclaims_preview_before_action() {
     use plugin_process::{WorkerKind, run_reused};
     let call = |name, kind| {
         run_reused(
@@ -193,13 +185,13 @@ fn idle_reaper_reclaims_preview_before_script() {
         .unwrap()
     };
     let preview = call("idle.preview", WorkerKind::Preview);
-    let script = call("idle.script", WorkerKind::Script);
+    let action = call("idle.action", WorkerKind::Action);
     thread::sleep(Duration::from_secs(32));
     assert_ne!(call("idle.preview", WorkerKind::Preview), preview);
     thread::sleep(Duration::from_secs(30));
-    assert_ne!(call("idle.script", WorkerKind::Script), script);
+    assert_ne!(call("idle.action", WorkerKind::Action), action);
     plugin_process::stop("idle.preview");
-    plugin_process::stop("idle.script");
+    plugin_process::stop("idle.action");
 }
 
 #[test]
@@ -270,4 +262,23 @@ fn service_rechecks_integrity_only_when_starting_an_image() {
         .unwrap_err(),
         "denied"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn service_and_reused_worker_cannot_open_ungranted_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private.txt");
+    std::fs::write(&path, "private").unwrap();
+    let message = format!("read {}", path.display());
+    let slot = slot_for("test.isolated-service");
+    for _ in 0..2 {
+        assert_eq!(slot.call(fixture(), message.clone()).unwrap(), "true");
+        assert_eq!(
+            invoke("test.isolated-worker", &message, 5000).unwrap(),
+            b"true"
+        );
+    }
+    stop_service("test.isolated-service");
+    stop_service("test.isolated-worker");
 }

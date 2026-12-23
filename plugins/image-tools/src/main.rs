@@ -4,9 +4,9 @@
 //! and EXIF metadata stripper.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
+use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ActionEntry {
-    path: String,
-    #[serde(default)]
-    is_dir: bool,
+    name: String,
+    input: usize,
+    output: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +37,7 @@ struct ActionRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ActionResponse {
+    outputs: Vec<(usize, String, String)>,
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
@@ -60,41 +61,6 @@ fn setting_u32(settings: &HashMap<String, serde_json::Value>, key: &str, default
         }
     }
     default
-}
-
-fn setting_str<'a>(
-    settings: &'a HashMap<String, serde_json::Value>,
-    key: &str,
-    default: &'a str,
-) -> &'a str {
-    settings
-        .get(key)
-        .and_then(|v| v.as_str())
-        .unwrap_or(default)
-}
-
-fn unique_output_path(dir: &Path, stem: &str, ext: &str, suffix: &str) -> PathBuf {
-    let base = if suffix.is_empty() {
-        format!("{stem}.{ext}")
-    } else {
-        format!("{stem}{suffix}.{ext}")
-    };
-    let candidate = dir.join(&base);
-    if !candidate.exists() {
-        return candidate;
-    }
-    for n in 1..1000u32 {
-        let numbered = if suffix.is_empty() {
-            format!("{stem} ({n}).{ext}")
-        } else {
-            format!("{stem}{suffix} ({n}).{ext}")
-        };
-        let p = dir.join(numbered);
-        if !p.exists() {
-            return p;
-        }
-    }
-    dir.join(format!("{stem}_{}.{ext}", std::process::id()))
 }
 
 fn flatten_alpha_on_white(img: &DynamicImage) -> RgbImage {
@@ -125,48 +91,26 @@ fn resize_if_needed(img: DynamicImage, max_dim: u32) -> DynamicImage {
 
 fn save_image(
     img: &DynamicImage,
-    dest: &Path,
+    file: &mut File,
     target_ext: &str,
     jpeg_quality: u8,
 ) -> Result<(), String> {
+    let mut writer = BufWriter::new(file);
     match target_ext {
-        "jpg" | "jpeg" => {
-            let rgb = flatten_alpha_on_white(img);
-            let file = File::create(dest)
-                .map_err(|e| format!("Failed to create “{}”: {e}", dest.display()))?;
-            let mut writer = BufWriter::new(file);
-            let mut enc = JpegEncoder::new_with_quality(&mut writer, jpeg_quality);
-            enc.encode_image(&rgb)
-                .map_err(|e| format!("JPEG encode failed: {e}"))?;
-            writer
-                .flush()
-                .map_err(|e| format!("Flush failed for “{}”: {e}", dest.display()))?;
-            Ok(())
-        }
-        "webp" => img
-            .save_with_format(dest, ImageFormat::WebP)
-            .map_err(|e| format!("WebP encode failed: {e}")),
-        "png" => img
-            .save_with_format(dest, ImageFormat::Png)
-            .map_err(|e| format!("PNG encode failed: {e}")),
-        "ico" => {
-            let icon_img = resize_if_needed(img.clone(), 256);
-            icon_img
-                .save_with_format(dest, ImageFormat::Ico)
-                .map_err(|e| format!("ICO encode failed: {e}"))
-        }
-        "bmp" => img
-            .save_with_format(dest, ImageFormat::Bmp)
-            .map_err(|e| format!("BMP encode failed: {e}")),
-        "gif" => img
-            .save_with_format(dest, ImageFormat::Gif)
-            .map_err(|e| format!("GIF encode failed: {e}")),
-        other => Err(format!("Unsupported target format: .{other}")),
+        "jpg" => JpegEncoder::new_with_quality(&mut writer, jpeg_quality)
+            .encode_image(&flatten_alpha_on_white(img)),
+        "ico" => resize_if_needed(img.clone(), 256).write_to(&mut writer, ImageFormat::Ico),
+        _ => img.write_to(
+            &mut writer,
+            ImageFormat::from_extension(target_ext).ok_or("Unknown image format")?,
+        ),
     }
+    .map_err(|e| format!("Image encode failed: {e}"))?;
+    writer.flush().map_err(|e| e.to_string())
 }
 
-fn sniff_header_hint(src: &Path) -> Option<&'static str> {
-    let mut file = File::open(src).ok()?;
+fn sniff_header_hint(file: &mut File) -> Option<&'static str> {
+    file.rewind().ok()?;
     let mut header = [0u8; 32];
     let n = file.read(&mut header).ok()?;
     if n == 0 {
@@ -178,7 +122,12 @@ fn sniff_header_hint(src: &Path) -> Option<&'static str> {
         if brand == b"avif" || brand == b"avis" {
             return Some("AVIF");
         }
-        if brand == b"heic" || brand == b"heix" || brand == b"hevc" || brand == b"mif1" || brand == b"msf1" {
+        if brand == b"heic"
+            || brand == b"heix"
+            || brand == b"hevc"
+            || brand == b"mif1"
+            || brand == b"msf1"
+        {
             return Some("HEIF/HEIC");
         }
     }
@@ -187,7 +136,11 @@ fn sniff_header_hint(src: &Path) -> Option<&'static str> {
         .position(|&b| !b.is_ascii_whitespace())
         .map(|i| &slice[i..])
         .unwrap_or(&[]);
-    if trimmed.starts_with(b"<!DOCTYPE") || trimmed.starts_with(b"<!doctype") || trimmed.starts_with(b"<html") || trimmed.starts_with(b"<HTML") {
+    if trimmed.starts_with(b"<!DOCTYPE")
+        || trimmed.starts_with(b"<!doctype")
+        || trimmed.starts_with(b"<html")
+        || trimmed.starts_with(b"<HTML")
+    {
         return Some("HTML");
     }
     if slice.iter().all(|&b| b == 0) {
@@ -197,24 +150,17 @@ fn sniff_header_hint(src: &Path) -> Option<&'static str> {
 }
 
 #[cfg(windows)]
-fn decode_with_windows_wic(src: &Path) -> Result<DynamicImage, String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::GENERIC_READ;
+fn decode_with_windows_wic(file: &mut File) -> Result<DynamicImage, String> {
+    use std::os::windows::io::AsRawHandle;
+    file.rewind().map_err(|e| e.to_string())?;
     use windows::Win32::Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
         WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_MULTITHREADED,
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
-
-    let wide: Vec<u16> = src
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
 
     unsafe {
         let init_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -225,10 +171,9 @@ fn decode_with_windows_wic(src: &Path) -> Result<DynamicImage, String> {
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
                     .map_err(|e| format!("WIC factory init failed: {e}"))?;
             let decoder = factory
-                .CreateDecoderFromFilename(
-                    PCWSTR(wide.as_ptr()),
-                    None,
-                    GENERIC_READ,
+                .CreateDecoderFromFileHandle(
+                    file.as_raw_handle() as usize,
+                    std::ptr::null(),
                     WICDecodeMetadataCacheOnDemand,
                 )
                 .map_err(|e| format!("WIC open failed: {e}"))?;
@@ -285,13 +230,10 @@ fn decode_with_windows_wic(src: &Path) -> Result<DynamicImage, String> {
     }
 }
 
-fn decode_image(src: &Path, is_zh: bool) -> Result<DynamicImage, String> {
-    let rust_err = match ImageReader::open(src) {
-        Ok(reader) => match reader.with_guessed_format() {
-            Ok(guessed) => match guessed.decode() {
-                Ok(img) => return Ok(img),
-                Err(e) => e.to_string(),
-            },
+fn decode_image(src: &Path, file: &mut File, is_zh: bool) -> Result<DynamicImage, String> {
+    let rust_err = match ImageReader::new(BufReader::new(&mut *file)).with_guessed_format() {
+        Ok(reader) => match reader.decode() {
+            Ok(img) => return Ok(img),
             Err(e) => e.to_string(),
         },
         Err(e) => e.to_string(),
@@ -299,28 +241,38 @@ fn decode_image(src: &Path, is_zh: bool) -> Result<DynamicImage, String> {
 
     #[cfg(windows)]
     {
-        if let Ok(img) = decode_with_windows_wic(src) {
+        if let Ok(img) = decode_with_windows_wic(file) {
             return Ok(img);
         }
     }
 
-    let hint = sniff_header_hint(src);
+    let hint = sniff_header_hint(file);
     let display = src.display();
     match hint {
         Some("AVIF") => Err(if is_zh {
-            format!("无法解码“{display}”：该文件实际为 AVIF 格式，且系统尚未安装 AV1 视频扩展解码器。")
+            format!(
+                "无法解码“{display}”：该文件实际为 AVIF 格式，且系统尚未安装 AV1 视频扩展解码器。"
+            )
         } else {
-            format!("Could not decode “{display}”: file is actually AVIF and no AV1 decoder is available.")
+            format!(
+                "Could not decode “{display}”: file is actually AVIF and no AV1 decoder is available."
+            )
         }),
         Some("HEIF/HEIC") => Err(if is_zh {
-            format!("无法解码“{display}”：该文件实际为 HEIC/HEIF 格式，且系统尚未安装 HEIF 图像扩展解码器。")
+            format!(
+                "无法解码“{display}”：该文件实际为 HEIC/HEIF 格式，且系统尚未安装 HEIF 图像扩展解码器。"
+            )
         } else {
-            format!("Could not decode “{display}”: file is actually HEIC/HEIF and no HEIF decoder is available.")
+            format!(
+                "Could not decode “{display}”: file is actually HEIC/HEIF and no HEIF decoder is available."
+            )
         }),
         Some("HTML") => Err(if is_zh {
             format!("无法解码“{display}”：该文件内容实际为 HTML 网页而非图片。")
         } else {
-            format!("Could not decode “{display}”: file contains HTML markup rather than image data.")
+            format!(
+                "Could not decode “{display}”: file contains HTML markup rather than image data."
+            )
         }),
         Some("empty") | Some("zeroed") => Err(if is_zh {
             format!("无法解码“{display}”：文件为空或数据已损坏。")
@@ -340,21 +292,13 @@ fn process_image(
     action_id: &str,
     jpeg_quality: u8,
     max_dim: u32,
-    use_subfolder: bool,
+    input: &mut File,
+    output: &mut File,
     is_zh: bool,
-) -> Result<(u64, u64), String> {
-    let orig_size = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
-    let img = decode_image(src, is_zh)?;
+) -> Result<(u64, u64, String, String), String> {
+    let orig_size = input.metadata().map(|m| m.len()).unwrap_or(0);
+    let img = decode_image(src, input, is_zh)?;
     let resized = resize_if_needed(img, max_dim);
-
-    let parent = src
-        .parent()
-        .ok_or_else(|| format!("Invalid parent directory for “{}”.", src.display()))?;
-    let stem = src
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("image");
     let orig_ext = src
         .extension()
         .and_then(|s| s.to_str())
@@ -379,19 +323,14 @@ fn process_image(
         other => return Err(format!("Unknown image-tools action: {other}")),
     };
 
-    let out_dir = if use_subfolder {
-        let sub = parent.join("converted");
-        fs::create_dir_all(&sub)
-            .map_err(|e| format!("Could not create “{}”: {e}", sub.display()))?;
-        sub
-    } else {
-        parent.to_path_buf()
-    };
-
-    let dest = unique_output_path(&out_dir, stem, target_ext, suffix);
-    save_image(&resized, &dest, target_ext, jpeg_quality)?;
-    let new_size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-    Ok((orig_size, new_size))
+    save_image(&resized, output, target_ext, jpeg_quality)?;
+    let new_size = output.metadata().map_err(|e| e.to_string())?.len();
+    Ok((
+        orig_size,
+        new_size,
+        target_ext.to_owned(),
+        suffix.to_owned(),
+    ))
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -409,9 +348,11 @@ fn run(input: &[u8]) -> Result<ActionResponse, String> {
         serde_json::from_slice(input).map_err(|e| format!("Invalid action request: {e}"))?;
     let is_zh = req.locale.to_ascii_lowercase().starts_with("zh");
 
-    let files: Vec<&ActionEntry> = req.entries.iter().filter(|e| !e.is_dir).collect();
+    let files = req.entries;
+    let mut outputs = Vec::new();
     if files.is_empty() {
         return Ok(ActionResponse {
+            outputs,
             ok: true,
             message: Some(if is_zh {
                 "请先选择至少一张图片。".to_owned()
@@ -426,23 +367,29 @@ fn run(input: &[u8]) -> Result<ActionResponse, String> {
 
     let jpeg_quality = setting_u32(&req.settings, "jpegQuality", 85).clamp(40, 100) as u8;
     let max_dim = setting_u32(&req.settings, "maxDimension", 0);
-    let use_subfolder = setting_str(&req.settings, "outputMode", "alongside") == "subfolder";
 
     let mut ok_count = 0usize;
     let mut total_in = 0u64;
     let mut total_out = 0u64;
     let mut first_err: Option<String> = None;
 
-    for f in &files {
+    for (index, f) in files.iter().enumerate() {
+        // Each descriptor is minted once by the host for this selection.
+        let mut input =
+            unsafe { plugin_process::received_file(f.input) }.map_err(|e| e.to_string())?;
+        let mut output =
+            unsafe { plugin_process::received_file(f.output) }.map_err(|e| e.to_string())?;
         match process_image(
-            Path::new(&f.path),
+            Path::new(&f.name),
             &req.action_id,
             jpeg_quality,
             max_dim,
-            use_subfolder,
+            &mut input,
+            &mut output,
             is_zh,
         ) {
-            Ok((in_sz, out_sz)) => {
+            Ok((in_sz, out_sz, ext, suffix)) => {
+                outputs.push((index, ext, suffix));
                 ok_count += 1;
                 total_in = total_in.saturating_add(in_sz);
                 total_out = total_out.saturating_add(out_sz);
@@ -474,6 +421,7 @@ fn run(input: &[u8]) -> Result<ActionResponse, String> {
     };
 
     Ok(ActionResponse {
+        outputs,
         ok: true,
         message: Some(summary),
         is_error: Some(false),
@@ -485,6 +433,7 @@ fn run(input: &[u8]) -> Result<ActionResponse, String> {
 fn main() -> std::io::Result<()> {
     plugin_process::serve(|input| {
         let resp = run(input).unwrap_or_else(|err| ActionResponse {
+            outputs: vec![],
             ok: false,
             message: None,
             is_error: None,
@@ -501,6 +450,37 @@ fn main() -> std::io::Result<()> {
 mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
+    use std::fs;
+    fn convert(
+        src: &Path,
+        action: &str,
+        quality: u8,
+        dim: u32,
+        sub: bool,
+        _zh: bool,
+    ) -> Result<(), String> {
+        let mut input = File::open(src).unwrap();
+        let dir = if sub {
+            src.parent().unwrap().join("converted")
+        } else {
+            src.parent().unwrap().to_owned()
+        };
+        fs::create_dir_all(&dir).unwrap();
+        let temp = dir.join("result.tmp");
+        let mut output = File::create(&temp).unwrap();
+        let (_, _, ext, suffix) =
+            process_image(src, action, quality, dim, &mut input, &mut output, false)?;
+        drop(output);
+        fs::rename(
+            temp,
+            dir.join(format!(
+                "{}{suffix}.{ext}",
+                src.file_stem().unwrap().to_string_lossy()
+            )),
+        )
+        .unwrap();
+        Ok(())
+    }
 
     #[test]
     fn converts_png_to_webp_jpg_ico_and_strips() {
@@ -511,20 +491,25 @@ mod tests {
 
         let mut img = RgbaImage::new(32, 32);
         for (x, y, px) in img.enumerate_pixels_mut() {
-            *px = Rgba([(x * 8) as u8, (y * 8) as u8, 180, if x < 16 { 128 } else { 255 }]);
+            *px = Rgba([
+                (x * 8) as u8,
+                (y * 8) as u8,
+                180,
+                if x < 16 { 128 } else { 255 },
+            ]);
         }
         DynamicImage::ImageRgba8(img).save(&src).unwrap();
 
-        process_image(&src, "convert-webp", 85, 0, false, false).unwrap();
+        convert(&src, "convert-webp", 85, 0, false, false).unwrap();
         assert!(dir.join("sample.webp").exists());
 
-        process_image(&src, "convert-jpg", 85, 0, false, false).unwrap();
+        convert(&src, "convert-jpg", 85, 0, false, false).unwrap();
         assert!(dir.join("sample.jpg").exists());
 
-        process_image(&src, "convert-ico", 85, 0, false, false).unwrap();
+        convert(&src, "convert-ico", 85, 0, false, false).unwrap();
         assert!(dir.join("sample.ico").exists());
 
-        process_image(&src, "optimize-strip", 85, 16, true, false).unwrap();
+        convert(&src, "optimize-strip", 85, 16, true, false).unwrap();
         let cleaned = dir.join("converted").join("sample_clean.png");
         assert!(cleaned.exists());
         let decoded = image::open(&cleaned).unwrap();
@@ -533,13 +518,13 @@ mod tests {
         // Verify mismatched extension (PNG bytes saved with .jpg extension) decodes via magic bytes.
         let fake_jpg = dir.join("mismatched.jpg");
         fs::copy(&src, &fake_jpg).unwrap();
-        process_image(&fake_jpg, "convert-webp", 85, 0, false, false).unwrap();
+        convert(&fake_jpg, "convert-webp", 85, 0, false, false).unwrap();
         assert!(dir.join("mismatched.webp").exists());
 
         // Verify WIC fallback decodes a standard image directly on Windows.
         #[cfg(windows)]
         {
-            let wic_img = decode_with_windows_wic(&fake_jpg).unwrap();
+            let wic_img = decode_with_windows_wic(&mut File::open(&fake_jpg).unwrap()).unwrap();
             assert_eq!(wic_img.dimensions(), (32, 32));
         }
 

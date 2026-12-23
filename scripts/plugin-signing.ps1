@@ -24,8 +24,8 @@ function Get-PluginPublicKey([string]$Signer, [string]$Seed) {
 }
 
 function Assert-OfficialPluginKey([string]$PublicKey) {
-  $trusted = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../ext/plugin-host/trusted-publishers.json") -Raw | ConvertFrom-Json
-  if (!($trusted | Where-Object { $_.namespace -ceq "official." -and $_.name -and $_.key -ceq $PublicKey })) {
+  $trusted = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../ext/plugin-host/official-keys.json") -Raw | ConvertFrom-Json
+  if ($PublicKey -cnotin $trusted) {
     throw "Signing key does not match an official publisher pinned by this app."
   }
 }

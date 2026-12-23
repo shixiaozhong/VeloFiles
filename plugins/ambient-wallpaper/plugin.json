@@ -3,7 +3,7 @@
   "id": "official.ambient-wallpaper",
   "name": "Ambient Wallpaper & Opacity",
   "nameZh": "个性壁纸与透明度",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "VeloFiles Official",
   "description": "Personalize VeloFiles with a custom local wallpaper or rotating image folder, blur radius, fit mode, and live window/panel opacity sliders.",
   "descriptionZh": "为窗口设置自定义本地个性壁纸或文件夹随机轮换，支持实时调节壁纸不透明度、模糊度、填充方式以及界面面板透明度。",
@@ -23,13 +23,16 @@
   ],
   "official": true,
   "minAppVersion": "0.5.0",
-  "runtime": "script",
-  "entry": "index.js",
+  "runtime": "sidecar",
+  "sandbox": "metadata-v1",
+  "entry": "velofiles-ambient-wallpaper.exe",
   "permissions": ["fs:read"],
   "contributes": {
     "actions": [
       {
         "id": "set-as-wallpaper",
+        "input": "names",
+        "effect": "wallpaper",
         "title": "Set as VeloFiles wallpaper",
         "titleZh": "设为窗口壁纸",
         "icon": "image",
@@ -39,6 +42,8 @@
       },
       {
         "id": "use-folder-random",
+        "input": "children",
+        "effect": "wallpaper",
         "title": "Use folder for wallpaper rotation",
         "titleZh": "设为壁纸轮换目录",
         "icon": "image",

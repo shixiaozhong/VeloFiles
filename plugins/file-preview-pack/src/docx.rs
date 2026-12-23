@@ -1,6 +1,5 @@
 //! Word `.docx` document parser producing clean Markdown preview from `word/document.xml`.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -181,7 +180,7 @@ fn parse_table_to_markdown(tbl_xml: &str) -> String {
 
 pub fn parse_docx_file(path: &Path) -> Result<MarkdownPreviewResponse, String> {
     let file =
-        File::open(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
+        crate::open_input(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
     let mut archive =
         ZipArchive::new(file).map_err(|e| format!("Invalid DOCX archive: {e}"))?;
     let entry = archive

@@ -3,7 +3,7 @@
   "id": "official.batch-number",
   "name": "Batch Number Files",
   "nameZh": "批量顺序编号",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "VeloFiles Official",
   "description": "Adds sequential numeric prefixes (01, 02, ...) to selected files or folders with customizable separator and start index.",
   "descriptionZh": "右键为选中的文件或文件夹按顺序添加数字编号前缀（01、02…），支持自定义分隔符与起始序号。",
@@ -12,13 +12,17 @@
   "tags": ["rename", "batch", "number", "organize", "编号", "重命名"],
   "official": true,
   "minAppVersion": "0.5.0",
-  "runtime": "script",
-  "entry": "index.js",
+  "runtime": "sidecar",
+  "sandbox": "metadata-v1",
+  "entry": "velofiles-batch-number.exe",
   "permissions": ["fs:write"],
   "contributes": {
     "actions": [
       {
         "id": "number-selected",
+        "input": "names",
+        "settingKeys": ["separator", "startIndex"],
+        "effect": "prefix-names",
         "title": "Number Selected Items",
         "titleZh": "按顺序编号选中项",
         "icon": "list",

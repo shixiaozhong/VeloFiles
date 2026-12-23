@@ -75,7 +75,7 @@ impl Service {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let worker = cancel.clone();
                 let handle = thread::Builder::new()
-                    .spawn(move || query_with_cancel(&query, &worker))
+                    .spawn(move || query_with_cancel((!cfg!(test)).then_some(id), &query, &worker))
                     .map_err(|e| e.to_string())?;
                 self.jobs
                     .insert(id, Job::Running(handle, Instant::now(), cancel));

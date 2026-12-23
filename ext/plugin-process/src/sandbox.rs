@@ -1,4 +1,4 @@
-//! Windows read-only, one-request sidecars. No fallback to the user's token.
+//! Windows single-process AppContainers for actions, workers and services. No fallback to the user's token.
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -31,10 +31,70 @@ impl Drop for Attributes {
     }
 }
 
-struct Attached(u32);
-impl Drop for Attached {
+// The broker can duplicate specific handles into a live child but cannot keep
+// its job alive. Dropping Session always tears down the sandbox.
+#[derive(Clone)]
+pub struct Target(Arc<OwnedHandle>);
+
+impl Target {
+    pub fn running(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_TIMEOUT }
+    }
+    pub fn transfer(&self, file: &File) -> io::Result<usize> {
+        let mut remote = null_mut();
+        // SAFETY: both handles are owned and valid for the entire call.
+        check(unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                file.as_raw_handle(),
+                self.0.as_raw_handle(),
+                &mut remote,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        })?;
+        Ok(remote as usize)
+    }
+}
+
+pub struct Session {
+    pub pid: u32,
+    pub target: Target,
+    pub stdin: Option<io::PipeWriter>,
+    pub stdout: Option<io::PipeReader>,
+    pub broker: Option<(io::PipeReader, io::PipeWriter)>,
+    _job: Arc<OwnedHandle>,
+    _profile: Profile,
+    _stage: tempfile::TempDir,
+}
+
+// SAFETY: the uniquely owned SID is immutable and FreeSid is thread independent.
+unsafe impl Send for Profile {}
+
+impl Drop for Session {
     fn drop(&mut self) {
-        crate::monitor::detach(self.0);
+        crate::monitor::detach(self.pid);
+        // Release the loaded image before deleting the profile and temporary copy.
+        unsafe {
+            let h = self.target.0.as_raw_handle();
+            if WaitForSingleObject(h, 0) == WAIT_TIMEOUT {
+                TerminateProcess(h, 1);
+                WaitForSingleObject(h, 500);
+            }
+        }
+    }
+}
+
+impl Session {
+    pub fn running(&self) -> bool {
+        self.target.running()
+    }
+    pub fn start(id: &str, exe: &Path, framed: bool) -> Result<Self, String> {
+        let mode = if framed { crate::protocol::FLAG } else { "" };
+        spawn(id, exe, mode, !framed, &[])
+            .map(|(s, _)| s)
+            .map_err(|e| format!("AppContainer: {e}"))
     }
 }
 
@@ -125,6 +185,49 @@ fn launch(
     encode: impl FnOnce(&[usize]) -> Vec<u8>,
 ) -> io::Result<Vec<u8>> {
     let deadline = Instant::now() + timeout;
+    let (mut session, selected) = spawn(id, exe, "--selected-files-v1", false, &files)?;
+    let mut writer = session.stdin.take().unwrap();
+    let reader = session.stdout.take().unwrap();
+    let request = encode(&selected);
+    let process = session.target.0.as_raw_handle();
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new().spawn(move || {
+        let result = (|| {
+            writer.write_all(&request)?;
+            drop(writer);
+            let mut bytes = Vec::new();
+            const CAP: usize = 4 * 1024 * 1024;
+            reader.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
+            if bytes.len() > CAP {
+                return Err(io::Error::other("Output limit exceeded"));
+            }
+            Ok(bytes)
+        })();
+        let _ = tx.send(result);
+    })?;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let bytes = rx
+        .recv_timeout(remaining())
+        .map_err(|_| io::ErrorKind::TimedOut)??;
+    let mut code = 0;
+    match unsafe { WaitForSingleObject(process, remaining().as_millis() as u32) } {
+        WAIT_OBJECT_0 => check(unsafe { GetExitCodeProcess(process, &mut code) })?,
+        WAIT_TIMEOUT => return Err(io::ErrorKind::TimedOut.into()),
+        _ => return Err(io::Error::last_os_error()),
+    }
+    if code != 0 {
+        return Err(io::Error::other(format!("Worker exit {code}")));
+    }
+    Ok(bytes)
+}
+
+fn spawn(
+    id: &str,
+    exe: &Path,
+    mode: &str,
+    broker: bool,
+    files: &[File],
+) -> io::Result<(Session, Vec<usize>)> {
     let stage = tempfile::Builder::new()
         .prefix("VeloFiles.Plugin.")
         .rand_bytes(16)
@@ -157,14 +260,22 @@ fn launch(
     let exe_path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     grant_execute(&exe_path, profile.1)?;
     let job = Arc::new(crate::windows::create_job(1)?);
-    let (stdin, mut writer) = io::pipe()?;
+    let (stdin, writer) = io::pipe()?;
     let (reader, stdout) = io::pipe()?;
     let stderr = std::fs::OpenOptions::new().write(true).open("NUL")?;
-    let handles = [
+    let mut handles = vec![
         stdin.as_raw_handle(),
         stdout.as_raw_handle(),
         stderr.as_raw_handle(),
     ];
+    let bridge = if broker {
+        let (rx, client_out) = io::pipe()?;
+        let (client_in, tx) = io::pipe()?;
+        handles.extend([client_in.as_raw_handle(), client_out.as_raw_handle()]);
+        Some((rx, tx, client_in, client_out))
+    } else {
+        None
+    };
     let caps = SECURITY_CAPABILITIES {
         AppContainerSid: profile.1,
         ..Default::default()
@@ -206,9 +317,19 @@ fn launch(
             );
         }
     }
+    if broker {
+        environment.extend(
+            format!(
+                "VELOFILES_BROKER={},{}",
+                handles[3] as usize, handles[4] as usize
+            )
+            .encode_utf16()
+            .chain([0]),
+        );
+    }
     environment.push(0);
     let cwd: Vec<u16> = stage.path().as_os_str().encode_wide().chain([0]).collect();
-    let mut command: Vec<u16> = "worker.exe --selected-files-v1"
+    let mut command: Vec<u16> = format!("worker.exe {mode}")
         .encode_utf16()
         .chain([0])
         .collect();
@@ -226,7 +347,7 @@ fn launch(
             null_mut(),
             null(),
         ))?;
-        for handle in handles {
+        for &handle in &handles {
             check(SetHandleInformation(
                 handle,
                 HANDLE_FLAG_INHERIT,
@@ -238,7 +359,7 @@ fn launch(
             0,
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
             handles.as_ptr().cast(),
-            size_of_val(&handles),
+            size_of_val(handles.as_slice()),
             null_mut(),
             null(),
         ))?;
@@ -273,55 +394,23 @@ fn launch(
         info.dwProcessId,
         crate::windows::Sampler::from_handles(&job, process.as_handle()),
     );
-    let _attached = Attached(info.dwProcessId);
-    let mut selected = Vec::new();
-    for file in files {
-        let mut remote = null_mut();
-        // Only handles opened read-only by the broker are copied, after isolation.
-        check(unsafe {
-            DuplicateHandle(
-                GetCurrentProcess(),
-                file.as_raw_handle(),
-                info.hProcess,
-                &mut remote,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            )
-        })?;
-        selected.push(remote as usize);
-    }
-    let request = encode(&selected);
+    let target = Target(Arc::new(process));
+    let session = Session {
+        pid: info.dwProcessId,
+        target,
+        stdin: Some(writer),
+        stdout: Some(reader),
+        broker: bridge.map(|(reader, writer, _, _)| (reader, writer)),
+        _job: job,
+        _profile: profile,
+        _stage: stage,
+    };
+    let selected = files
+        .iter()
+        .map(|file| session.target.transfer(file))
+        .collect::<io::Result<_>>()?;
     if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
         return Err(io::Error::last_os_error());
     }
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new().spawn(move || {
-        let result = (|| {
-            writer.write_all(&request)?;
-            drop(writer);
-            let mut bytes = Vec::new();
-            const CAP: usize = 4 * 1024 * 1024;
-            reader.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
-            if bytes.len() > CAP {
-                return Err(io::Error::other("Output limit exceeded"));
-            }
-            Ok(bytes)
-        })();
-        let _ = tx.send(result);
-    })?;
-    let remaining = || deadline.saturating_duration_since(Instant::now());
-    let bytes = rx
-        .recv_timeout(remaining())
-        .map_err(|_| io::ErrorKind::TimedOut)??;
-    let mut code = 0;
-    match unsafe { WaitForSingleObject(info.hProcess, remaining().as_millis() as u32) } {
-        WAIT_OBJECT_0 => check(unsafe { GetExitCodeProcess(info.hProcess, &mut code) })?,
-        WAIT_TIMEOUT => return Err(io::ErrorKind::TimedOut.into()),
-        _ => return Err(io::Error::last_os_error()),
-    }
-    if code != 0 {
-        return Err(io::Error::other(format!("Worker exit {code:#x}")));
-    }
-    Ok(bytes)
+    Ok((session, selected))
 }

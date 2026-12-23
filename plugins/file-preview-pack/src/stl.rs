@@ -1,11 +1,14 @@
-use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use crate::{ParsedModel, RawTriangle, palette_color};
 
 /// Parses both Binary and ASCII `.stl` files.
 pub fn parse_stl(path: &Path) -> Result<ParsedModel, String> {
-    let data = fs::read(path).map_err(|e| format!("Cannot read STL file: {e}"))?;
+    let mut data = Vec::new();
+    crate::open_input(path)
+        .and_then(|mut f| f.read_to_end(&mut data))
+        .map_err(|e| format!("Cannot read STL file: {e}"))?;
     if data.len() < 15 {
         return Err("STL file is too small or empty.".to_owned());
     }

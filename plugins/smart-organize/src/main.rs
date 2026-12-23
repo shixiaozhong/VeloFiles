@@ -1,6 +1,5 @@
 //! Plans group names and checks locks. The host owns all file mutations.
 use serde_json::{Value, json};
-use std::{fs, path::Path};
 
 fn bucket(extension: &str, by_extension: bool) -> String {
     let ext = extension.trim_start_matches('.').to_lowercase();
@@ -24,34 +23,6 @@ fn bucket(extension: &str, by_extension: bool) -> String {
     }
 }
 
-pub fn is_file_writable(path: &str) -> bool {
-    let p = Path::new(path);
-    let Ok(meta) = fs::metadata(p) else {
-        return false;
-    };
-    if meta.is_dir() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .share_mode(0)
-            .open(p)
-            .is_ok()
-    }
-    #[cfg(not(windows))]
-    {
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(p)
-            .is_ok()
-    }
-}
-
 fn organizer(request: &Value) -> Option<Result<Value, String>> {
     match request["op"].as_str()? {
         "group" => {
@@ -63,9 +34,7 @@ fn organizer(request: &Value) -> Option<Result<Value, String>> {
                 .collect();
             Some(Ok(json!({"groups":groups})))
         }
-        "writable" => Some(Ok(
-            json!({"writable":is_file_writable(request["path"].as_str()?)}),
-        )),
+        "writable" => Some(Ok(json!({"writable":request["available"].as_bool()?}))),
         _ => None,
     }
 }
@@ -92,21 +61,5 @@ mod tests {
         );
         assert!(organizer(&json!({"op":"start"})).is_none());
         assert!(organizer(&json!({"op":"removeEmptyDir","path":"unused"})).is_none());
-    }
-
-    #[test]
-    fn checks_lock_without_creating_files() {
-        assert!(!is_file_writable("missing.bin"));
-        assert!(is_file_writable("Cargo.toml"));
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            let _held = fs::OpenOptions::new()
-                .read(true)
-                .share_mode(0)
-                .open("Cargo.toml")
-                .unwrap();
-            assert!(!is_file_writable("Cargo.toml"));
-        }
     }
 }

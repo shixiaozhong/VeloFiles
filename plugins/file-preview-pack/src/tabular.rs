@@ -67,7 +67,7 @@ pub fn parse_delimited_file(
     max_rows: usize,
 ) -> Result<TablePreviewResponse, String> {
     let mut file =
-        File::open(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
+        crate::open_input(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
     let meta_len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mut buf = Vec::with_capacity((meta_len as usize).min(MAX_TEXT_READ_BYTES));
     file.by_ref()
@@ -157,7 +157,7 @@ fn parse_delimited_str(
 
 pub fn parse_jsonl_file(path: &Path, max_rows: usize) -> Result<TablePreviewResponse, String> {
     let mut file =
-        File::open(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
+        crate::open_input(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
     let mut buf = Vec::new();
     file.by_ref()
         .take((MAX_TEXT_READ_BYTES + 1) as u64)
@@ -351,7 +351,7 @@ fn resolve_first_sheet_path(archive: &mut ZipArchive<File>) -> Option<String> {
 
 pub fn parse_xlsx_file(path: &Path, max_rows: usize) -> Result<TablePreviewResponse, String> {
     let file =
-        File::open(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
+        crate::open_input(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
     let mut archive =
         ZipArchive::new(file).map_err(|e| format!("Invalid XLSX archive: {e}"))?;
 

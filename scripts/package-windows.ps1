@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Builds VeloFiles for Windows with the indexing service and isolated script plugin host.
+Builds VeloFiles for Windows with the indexing service.
 
 .DESCRIPTION
 Builds `VeloFilesIndexService.exe` in release mode, runs `nsh package --target windows`,
-copies both `VeloFilesPluginHost.exe` and the service alongside `VeloFiles.exe`, refreshes `VeloFiles.zip`,
+copies the service alongside `VeloFiles.exe`, refreshes `VeloFiles.zip`,
 compiles the Inno Setup installer (`VeloFiles-setup.exe`) when `ISCC.exe` is available,
 and generates the NSH whole-app update manifest (`latest.json`) for GitHub Releases.
 #>
@@ -440,12 +440,6 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 
 Push-Location $repoRoot
 try {
-  Write-Host "[1/5] Building VeloFilesPluginHost (release)..."
-  & cargo build --release --manifest-path "ext\plugin-host\Cargo.toml" --bin "VeloFilesPluginHost"
-  if ($LASTEXITCODE -ne 0) {
-    throw "cargo build failed for VeloFilesPluginHost (exit code $LASTEXITCODE)."
-  }
-  $pluginHostSrc = Join-Path $repoRoot "ext\plugin-host\target\release\VeloFilesPluginHost.exe"
   if (-not $SkipServiceBuild) {
     Write-Host "[1/5] Building VeloFilesIndexService (release)..."
     & cargo build --release --manifest-path "ext\quick-search\Cargo.toml" --bin "VeloFilesIndexService"
@@ -479,8 +473,7 @@ try {
     throw "Expected packaged directory at '$stageDir'."
   }
 
-  Write-Host "[3/5] Bundling the plugin host and indexing service..."
-  Copy-Item -LiteralPath $pluginHostSrc -Destination $stageDir -Force
+  Write-Host "[3/5] Bundling the indexing service..."
   $bundledService = Join-Path $stageDir "VeloFilesIndexService.exe"
   Copy-Item -LiteralPath $serviceSrc -Destination $bundledService -Force
 
@@ -500,10 +493,8 @@ try {
   $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
   try {
     $entries = $zipArchive.Entries.FullName -replace '\\', '/'
-    foreach ($file in @("VeloFilesIndexService.exe", "VeloFilesPluginHost.exe")) {
-      if ($entries -notcontains "VeloFiles/$file") {
-        throw "Verification failed: VeloFiles/$file missing from '$zipPath'."
-      }
+    if ($entries -notcontains "VeloFiles/VeloFilesIndexService.exe") {
+      throw "Verification failed: missing indexing service in '$zipPath'."
     }
   } finally {
     $zipArchive.Dispose()
@@ -573,7 +564,6 @@ try {
   foreach ($artifact in @(
     (Join-Path $stageDir "VeloFiles.exe"),
     $bundledService,
-    (Join-Path $stageDir "VeloFilesPluginHost.exe"),
     $zipPath,
     $setupPath
   )) {

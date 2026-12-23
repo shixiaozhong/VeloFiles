@@ -1,0 +1,16 @@
+[package]
+name = "plugin-io"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+host = ["dep:plugin-process","dep:base64"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+plugin-process = { path = "../plugin-process", optional = true }
+base64 = { version = "0.22", optional = true }

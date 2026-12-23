@@ -1,6 +1,6 @@
-//! Run after building the release worker and the official native plugins.
+//! Compare fresh and reused AppContainers after building the native plugins.
 //! Both modes time the same binaries, bytes, IPC and response checks.
-use plugin_process::{WorkerKind, run, run_reused, stop};
+use plugin_process::{WorkerKind, run_prepared, stop};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -9,9 +9,8 @@ fn compare(
     name: &str,
     exe: &Path,
     kind: WorkerKind,
-    input: Vec<u8>,
+    source: &Path,
     expected: &str,
-    cap: usize,
     output: Option<&Path>,
 ) {
     let timeout = Duration::from_secs(10);
@@ -22,12 +21,20 @@ fn compare(
         let mut times = Vec::new();
         for _ in 0..101 {
             let start = Instant::now();
-            let bytes = if reuse {
-                run_reused(name, exe, kind, input.clone(), timeout)
-            } else {
-                run(exe, input.clone(), timeout, cap)
+            if !reuse {
+                stop(name)
             }
-            .unwrap();
+            let bytes=run_prepared(name,exe,kind,timeout,|target|{
+                let send=|file:std::fs::File|target.transfer(&file).unwrap();
+                let input=send(std::fs::File::open(source).unwrap());
+                let request=if let Some(path)=output{
+                    let dest=send(std::fs::File::create_new(path).unwrap());
+                    json!({"actionId":"convert-webp","entries":[{"name":"icon.png","input":input,"output":dest}],"locale":"en"})
+                }else{
+                    json!({"op":"preview","path":format!("handle-{input}.jsonl"),"extension":"jsonl"})
+                };
+                Ok((request.to_string().into_bytes(),None))
+            }).unwrap();
             times.push(start.elapsed().as_secs_f64() * 1000.0);
             assert!(String::from_utf8_lossy(&bytes).contains(expected));
             assert_eq!(reference.get_or_insert_with(|| bytes.clone()), &bytes);
@@ -71,47 +78,20 @@ fn main() {
     )
     .unwrap();
     println!("plugin,reuse,first_ms,median_ms,p95_ms,mean_ms,total_100_ms");
-    let script = plugin_host::ScriptRequest {
-        plugin_id: "example.number-files".into(),
-        plugin_name: "Benchmark".into(),
-        script: root.join("examples/plugins/number-files/index.js"),
-        permissions: vec![],
-        mode: "action".into(),
-        action_id: "number-selected".into(),
-        context_json: r#"{"entries":[]}"#.into(),
-        settings_json: "{}".into(),
-        locale: "en".into(),
-        timeout_ms: 3000,
-    };
-    compare(
-        "js",
-        &host.join("target/release/VeloFilesPluginHost.exe"),
-        WorkerKind::Script,
-        serde_json::to_vec(&script).unwrap(),
-        "Numbered 0 item",
-        16 << 20,
-        None,
-    );
     compare(
         "preview",
         &binary("file-preview-pack"),
         WorkerKind::Preview,
-        json!({"op":"preview","path":sample,"extension":"jsonl"})
-            .to_string()
-            .into_bytes(),
+        &sample,
         "Alice",
-        64 << 20,
         None,
     );
     compare(
         "image",
         &binary("image-tools"),
         WorkerKind::Action,
-        json!({"actionId":"convert-webp","entries":[{"path":icon}],"locale":"en"})
-            .to_string()
-            .into_bytes(),
+        &icon,
         "Processed 1 image",
-        4 << 20,
         Some(&dir.join("icon.webp")),
     );
     std::fs::remove_file(sample).unwrap();

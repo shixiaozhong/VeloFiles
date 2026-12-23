@@ -48,19 +48,7 @@ impl GitStatusKind {
     }
 }
 
-/// Detected host Git CLI environment details.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitEnvironment {
-    /// Whether a working `git` executable is available.
-    pub available: bool,
-    /// Parsed Git version string (e.g. `"2.47.1.windows.1"`), or empty when unavailable.
-    pub version: String,
-    /// Resolved executable path (or `"git"`), or empty when unavailable.
-    pub executable_path: String,
-    /// Diagnostic error message when unavailable.
-    pub error: Option<String>,
-}
+pub use plugin_io::GitEnvironment;
 
 /// Resolved Git status for a single file or directory entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]

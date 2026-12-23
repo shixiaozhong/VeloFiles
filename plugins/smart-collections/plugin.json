@@ -3,7 +3,7 @@
   "id": "official.smart-collections",
   "name": "Smart Collections",
   "nameZh": "智能合集",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "VeloFiles Official",
   "description": "Browse live collections across folders by name, type, size, date or tag without moving files.",
   "descriptionZh": "按名称、类型、大小、日期或标签跨目录查看文件，自动刷新，不移动原文件。",
@@ -19,6 +19,7 @@
   "official": true,
   "minAppVersion": "0.5.0",
   "runtime": "sidecar",
+  "sandbox": "directory-query-v1",
   "entry": "velofiles-smart-collections.exe",
   "permissions": [
     "fs:read"

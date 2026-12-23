@@ -81,7 +81,7 @@ async function withProvider(run: () => Promise<void>) {
       `official.smart-organize-${PluginHost.platformArchKey()}.vfplugin`,
     );
     expect(asset).not.toBeNull();
-    const plugin = await installPluginFromArchive(asset!, null, undefined, "official.smart-organize", true);
+    const plugin = await installPluginFromArchive(asset!, null, undefined, "official.smart-organize");
     expect(plugin.manifest.official).toBe(true);
     setPluginEnabled(plugin.id, true);
     expect(tidyEnabled()).toBe(true);

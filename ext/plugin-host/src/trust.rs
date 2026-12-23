@@ -26,14 +26,6 @@ pub fn is_unsigned_official(dir: &Path, id: &str) -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Publisher {
-    name: String,
-    namespace: String,
-    key: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Envelope {
     key: String,
     signature: String,
@@ -89,55 +81,44 @@ pub struct Identity {
     pub approval: String,
 }
 
-fn authenticate(dir: &Path, id: &str, publishers: &[Publisher]) -> Result<Identity, String> {
+fn authenticate(dir: &Path, id: &str, keys: &[String]) -> Result<Identity, String> {
+    if !id.starts_with("official.") {
+        return Err("Only official VeloFiles plugins are supported".into());
+    }
+    let sig = dir.join(SIGNATURE);
+    if !sig.is_file() {
+        return Err("An official plugin signature is required".into());
+    }
+    if fs::metadata(&sig).map_err(|e| e.to_string())?.len() > 4096 {
+        return Err("Invalid plugin signature".into());
+    }
+    let envelope: Envelope = serde_json::from_slice(&fs::read(sig).map_err(|e| e.to_string())?)
+        .map_err(|_| "Malformed plugin signature")?;
+    let trusted = keys
+        .iter()
+        .find(|key| **key == envelope.key)
+        .ok_or("Untrusted signing key or plugin namespace")?;
+    let bytes: [u8; 32] = STANDARD
+        .decode(trusted)
+        .map_err(|_| "Invalid pinned key")?
+        .try_into()
+        .map_err(|_| "Invalid key length")?;
+    let key = VerifyingKey::from_bytes(&bytes).map_err(|_| "Invalid public key")?;
+    let signature = Signature::from_slice(
+        &STANDARD
+            .decode(envelope.signature)
+            .map_err(|_| "Invalid signature")?,
+    )
+    .map_err(|_| "Invalid signature length")?;
     let data = payload(dir)?;
+    key.verify_strict(&data, &signature)
+        .map_err(|_| "Plugin signature verification failed")?;
     let mut digest = Sha256::new();
     digest.update(&data);
-    let mut publisher = String::new();
-    let mut official = false;
-    let sig = dir.join(SIGNATURE);
-    if sig.try_exists().map_err(|e| e.to_string())? {
-        if fs::metadata(&sig).map_err(|e| e.to_string())?.len() > 4096 {
-            return Err("Invalid plugin signature".into());
-        }
-        let envelope: Envelope = serde_json::from_slice(&fs::read(sig).map_err(|e| e.to_string())?)
-            .map_err(|_| "Malformed plugin signature")?;
-        let trusted = publishers
-            .iter()
-            .find(|p| {
-                p.key == envelope.key
-                    && p.namespace.ends_with('.')
-                    && id.starts_with(&p.namespace)
-                    && !p.name.is_empty()
-                    && (!id.starts_with("official.") || p.namespace == "official.")
-            })
-            .ok_or("Untrusted signing key or plugin namespace")?;
-        let bytes: [u8; 32] = STANDARD
-            .decode(&trusted.key)
-            .map_err(|_| "Invalid pinned key")?
-            .try_into()
-            .map_err(|_| "Invalid key length")?;
-        let key = VerifyingKey::from_bytes(&bytes).map_err(|_| "Invalid public key")?;
-        let signature = Signature::from_slice(
-            &STANDARD
-                .decode(envelope.signature)
-                .map_err(|_| "Invalid signature")?,
-        )
-        .map_err(|_| "Invalid signature length")?;
-        key.verify_strict(&data, &signature)
-            .map_err(|_| "Plugin signature verification failed")?;
-        digest.update(trusted.key.as_bytes());
-        publisher.clone_from(&trusted.name);
-        official = trusted.namespace == "official.";
-    } else if publishers.iter().any(|p| {
-        id.to_ascii_lowercase()
-            .starts_with(&p.namespace.to_ascii_lowercase())
-    }) {
-        return Err("This publisher namespace requires a signed plugin".into());
-    }
+    digest.update(trusted.as_bytes());
     Ok(Identity {
-        publisher,
-        official,
+        publisher: "VeloFiles".into(),
+        official: true,
         approval: format!("{:x}", digest.finalize()),
     })
 }
@@ -147,10 +128,9 @@ pub fn inspect(
     manifest: &MinimalManifest,
     installed: bool,
 ) -> Result<Identity, String> {
-    let publishers: Vec<Publisher> =
-        serde_json::from_str(include_str!("../trusted-publishers.json"))
-            .map_err(|e| e.to_string())?;
-    let identity = authenticate(dir, &manifest.id, &publishers)?;
+    let keys: Vec<String> =
+        serde_json::from_str(include_str!("../official-keys.json")).map_err(|e| e.to_string())?;
+    let identity = authenticate(dir, &manifest.id, &keys)?;
     let receipt = dir.join(RECEIPT);
     if receipt.try_exists().map_err(|e| e.to_string())? {
         if !installed
@@ -178,22 +158,18 @@ mod tests {
         assert!(inspect(&dir, &manifest, true).is_err());
 
         let key = SigningKey::from_bytes(&[23; 32]);
-        let publisher = Publisher {
-            key: STANDARD.encode(key.verifying_key().to_bytes()),
-            name: "Test publisher".into(),
-            namespace: "official.".into(),
-        };
+        let public = STANDARD.encode(key.verifying_key().to_bytes());
         let sig = key.sign(&payload(&dir).unwrap());
         let envelope = serde_json::json!({
-            "key": publisher.key,
+            "key": public,
             "signature": STANDARD.encode(sig.to_bytes()),
         });
         fs::write(dir.join(SIGNATURE), envelope.to_string()).unwrap();
         assert!(inspect(&dir, &manifest, false).is_err());
-        let pins = [publisher];
+        let pins = ["old-key".to_string(), public];
         let identity = authenticate(&dir, &manifest.id, &pins).unwrap();
         assert!(identity.official);
-        assert_eq!(identity.publisher, "Test publisher");
+        assert_eq!(identity.publisher, "VeloFiles");
         assert!(authenticate(&dir, "local.test", &pins).is_err());
         fs::write(dir.join("plugin.json"), "{}").unwrap();
         assert!(authenticate(&dir, &manifest.id, &pins).is_err());
@@ -207,25 +183,26 @@ mod tests {
         fs::write(dir.join("plugin.json"), "{}").unwrap();
         fs::write(dir.join("main.js"), "ok").unwrap();
         let key = SigningKey::from_bytes(&[42; 32]);
-        let publisher = Publisher {
-            key: STANDARD.encode(key.verifying_key().to_bytes()),
-            name: "Example".into(),
-            namespace: "demo.".into(),
-        };
+        let public = STANDARD.encode(key.verifying_key().to_bytes());
         let signature = key.sign(&payload(&dir).unwrap());
-        fs::write(dir.join(SIGNATURE), serde_json::json!({"key":publisher.key, "signature":STANDARD.encode(signature.to_bytes())}).to_string()).unwrap();
-        let publishers = [publisher];
-        assert!(authenticate(&dir, "demo.test", &publishers).is_ok());
-        assert!(authenticate(&dir, "official.test", &publishers).is_err());
-        assert!(authenticate(&dir, "demo.test", &[]).is_err());
-        fs::write(dir.join("extra.dll"), "new").unwrap();
+        fs::write(
+            dir.join(SIGNATURE),
+            serde_json::json!({"key":public, "signature":STANDARD.encode(signature.to_bytes())})
+                .to_string(),
+        )
+        .unwrap();
+        let publishers = [public];
         assert!(authenticate(&dir, "demo.test", &publishers).is_err());
+        assert!(authenticate(&dir, "official.test", &[]).is_err());
+        assert!(authenticate(&dir, "official.test", &publishers).is_ok());
+        fs::write(dir.join("extra.dll"), "new").unwrap();
+        assert!(authenticate(&dir, "official.test", &publishers).is_err());
         fs::remove_file(dir.join("extra.dll")).unwrap();
         fs::write(dir.join("main.js"), "changed").unwrap();
-        assert!(authenticate(&dir, "demo.test", &publishers).is_err());
+        assert!(authenticate(&dir, "official.test", &publishers).is_err());
         fs::remove_file(dir.join(SIGNATURE)).unwrap();
-        assert!(authenticate(&dir, "demo.test", &publishers).is_err());
-        assert!(authenticate(&dir, "local.test", &publishers).is_ok());
+        assert!(authenticate(&dir, "official.test", &publishers).is_err());
+        assert!(authenticate(&dir, "local.test", &publishers).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }

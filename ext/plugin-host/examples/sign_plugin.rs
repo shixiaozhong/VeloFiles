@@ -6,6 +6,10 @@ use std::{env, fs, io, path::PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
     let first = args.next().ok_or("Missing command or staging directory")?;
+    if first == "--catalog" {
+        println!("{}", plugin_host::BUNDLED_CATALOG);
+        return Ok(());
+    }
     if first == "--verify" {
         let archive = PathBuf::from(args.next().ok_or("Missing archive")?);
         let manifest = fs::read_to_string(args.next().ok_or("Missing source manifest")?)?;

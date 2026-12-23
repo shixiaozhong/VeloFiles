@@ -109,7 +109,7 @@ const I18N = {
     "help.install": "Why can’t I find the Plugin Marketplace in Settings?",
     "help.installText": "The Plugin Marketplace isn’t available in the public release yet. The plugin descriptions on this page refer to the development build.",
     "help.trust": "What does a verified signature mean?",
-    "help.trustText": "It verifies who signed the plugin and that its contents are unchanged. Online installs require a trusted signature. Local imports accept .vfplugin, ZIP and plugin folders. Native plugins may have your account’s permissions, so check the source before importing.",
+    "help.trustText": "VeloFiles only installs and runs officially signed plugins. The signature verifies the publisher and the integrity of the files. Plugins run in Windows AppContainer. Review which files and operations VeloFiles makes available before installing.",
     "help.monitor": "Where can I check plugin activity?",
     "help.monitorText": "Open Settings → Plugin Marketplace → Activity to check response times, timeouts, CPU and memory. Stop idle processes here or disable a plugin under Installed.",
     "help.explorer": "Folders or Win+E stopped working after uninstall. What can I do?",
@@ -176,7 +176,7 @@ const I18N = {
     "arch.c4":
       "Multi-threaded storage scanner with compact CSR arena memory layout, squarified treemap layout, funnel deduplication, and NTFS hardlink merge.",
     "arch.c5":
-      "Verifies plugin signatures and runs scripts in VeloFilesPluginHost.exe. The plugin-process module reuses workers and stops unresponsive processes.",
+      "Verifies official signatures and starts plugins in Windows AppContainer. The host grants file handles and directory metadata on demand and retires idle or unresponsive workers.",
     "arch.c6":
       "Native STA COM shell icons, Open with… dialogs, CfApi cloud sync roots, HKCU zero-boot WSL discovery, and Windows Recycle Bin integration.",
     "callout.title": "Open source, MIT licensed, and strictly local-first.",
@@ -279,7 +279,7 @@ const I18N = {
     "help.install": "为什么设置里找不到插件市场？",
     "help.installText": "当前正式版尚未提供插件市场。本页展示的插件功能来自开发版。",
     "help.trust": "签名验证能确认什么？",
-    "help.trustText": "签名用于确认发布者和内容完整性。在线安装要求受信任的签名。本地导入支持 .vfplugin、ZIP 和插件目录。原生插件可能拥有当前账户的系统权限，请核实来源后再导入。",
+    "help.trustText": "VeloFiles 只安装和运行通过官方签名验证的插件。签名用于确认发布者和文件完整性。插件在 Windows AppContainer 中运行。安装前可查看 VeloFiles 提供的文件访问范围和操作权限。",
     "help.monitor": "如何查看插件的资源占用？",
     "help.monitorText": "进入「设置 → 插件市场 → 运行监控」，查看响应耗时、超时次数、CPU 和内存占用。可停止空闲进程，或在「已安装」中禁用插件。",
     "help.explorer": "卸载旧版后无法打开文件夹或使用 Win+E，怎么办？",
@@ -346,7 +346,7 @@ const I18N = {
     "arch.c4":
       "多线程紧凑 CSR Arena 内存池扫描引擎，驱动交互式矩形树图、漏斗式重复文件排查与 NTFS 硬链接去重合并。",
     "arch.c5":
-      "校验插件签名，由 VeloFilesPluginHost.exe 执行脚本。plugin-process 模块负责复用工作进程和终止超时进程。",
+      "校验官方签名，在 Windows AppContainer 中启动插件。宿主按需提供文件句柄和目录信息，回收空闲和超时的进程。",
     "arch.c6":
       "STA COM 原生系统图标与「打开方式…」、CfApi 云盘同步根目录、HKCU 零唤醒 WSL 探测与应用内回收站集成。",
     "callout.title": "MIT 开源免费，坚持纯粹的本地优先。",

@@ -1,6 +1,6 @@
 //! Persistent NDJSON services. A pipe worker can block, the owner of the job cannot.
 //! Never hold the registry lock across process creation, pipe I/O or a response wait.
-use plugin_process::Process;
+use plugin_process::Session;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,27 +14,31 @@ type Request = (String, mpsc::Sender<Response>);
 
 struct RunningService {
     path: PathBuf,
-    process: Process,
+    process: Session,
     requests: mpsc::SyncSender<Request>,
 }
 
 impl RunningService {
-    fn spawn(path: &Path) -> Result<Self, String> {
-        let mut process = Process::spawn(path, false)?;
-        let mut stdin = process.child.stdin.take().ok_or("Missing service stdin")?;
-        let mut stdout = BufReader::new(
-            process
-                .child
-                .stdout
-                .take()
-                .ok_or("Missing service stdout")?,
-        );
+    fn spawn(
+        id: &str,
+        path: &Path,
+        policy: Option<plugin_io::host::Policy>,
+    ) -> Result<Self, String> {
+        let mut process = Session::start(id, path, false)?;
+        let mut stdin = process.stdin.take().ok_or("Missing service stdin")?;
+        let mut stdout = BufReader::new(process.stdout.take().ok_or("Missing service stdout")?);
+        let broker = policy
+            .map(|policy| plugin_io::host::Broker::start(policy, &mut process))
+            .transpose()?;
         let (requests, rx) = mpsc::sync_channel::<Request>(16);
         std::thread::Builder::new()
             .name("plugin-service-io".into())
             .spawn(move || {
-                for (message, reply) in rx {
+                for (mut message, reply) in rx {
                     let result = (|| {
+                        if let Some(broker) = &broker {
+                            broker.authorize(&mut message)?;
+                        }
                         writeln!(stdin, "{message}")
                             .and_then(|_| stdin.flush())
                             .map_err(|e| format!("Plugin service write failed: {e}"))?;
@@ -50,6 +54,9 @@ impl RunningService {
                             );
                         }
                         line.pop();
+                        if let Some(broker) = &broker {
+                            broker.complete(&message, &line);
+                        }
                         Ok(line)
                     })();
                     let failed = result.is_err();
@@ -117,10 +124,10 @@ impl Slot {
             .join(super::validate_relative_subpath(entry)?);
         self.invoke(&path, request, Instant::now() + REQUEST_TIMEOUT, || {
             let (verified, manifest) = super::checked_entry(&self.id, entry)?;
-            if verified != path || manifest.runtime != "sidecar" || manifest.sandbox.is_some() {
+            if verified != path || manifest.runtime != "sidecar" {
                 return Err("Expected a native service plugin".into());
             }
-            Ok(())
+            plugin_io::host::Policy::parse(manifest.sandbox.as_deref()).map(Some)
         })
     }
 
@@ -131,7 +138,7 @@ impl Slot {
 
     #[cfg(test)]
     fn call_until(&self, path: &Path, request: String, deadline: Instant) -> Response {
-        self.invoke(path, request, deadline, || Ok(()))
+        self.invoke(path, request, deadline, || Ok(None))
     }
 
     fn invoke(
@@ -139,7 +146,7 @@ impl Slot {
         path: &Path,
         request: String,
         deadline: Instant,
-        verify: impl FnOnce() -> Result<(), String>,
+        verify: impl FnOnce() -> Result<Option<plugin_io::host::Policy>, String>,
     ) -> Response {
         let request = request.replace(['\r', '\n'], " ");
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,19 +157,17 @@ impl Slot {
         plugin_process::monitor::measure(&self.id, reuse, || {
             if !reuse {
                 drop(state);
-                verify()?;
-                let new = RunningService::spawn(path)?;
+                let new = RunningService::spawn(&self.id, path, verify()?)?;
                 state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if state.stopped {
                     return Err("Plugin service stopped".into());
                 }
                 if state.service.as_ref().is_none_or(|svc| svc.path != path) {
-                    plugin_process::monitor::attach(&self.id, &new.process);
                     state.service = Some(new);
                 }
             }
             let svc = state.service.as_ref().ok_or("Missing plugin service")?;
-            let pid = svc.process.child.id();
+            let pid = svc.process.pid;
             let (tx, rx) = mpsc::channel();
             let sent = svc.requests.try_send((request, tx));
             drop(state);
@@ -181,11 +186,7 @@ impl Slot {
                 // Discard the entire session. Never replay an operation on a new
                 // service with different job IDs or apply a late reply to a new call.
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if state
-                    .service
-                    .as_ref()
-                    .is_some_and(|s| s.process.child.id() == pid)
-                {
+                if state.service.as_ref().is_some_and(|s| s.process.pid == pid) {
                     state.service.take();
                 }
             }
@@ -213,5 +214,5 @@ pub fn stop_all_services() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;

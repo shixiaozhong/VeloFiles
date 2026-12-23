@@ -34,8 +34,34 @@ fn transform_point(m: &Mat4, p: [f32; 3]) -> [f32; 3] {
 
 /// Parses `.glb` and `.gltf` scenes (including node hierarchy transforms & base colors).
 pub fn parse_gltf(path: &Path) -> Result<ParsedModel, String> {
-    let (doc, buffers, _images) =
-        gltf::import(path).map_err(|e| format!("Cannot parse glTF/GLB file: {e}"))?;
+    use std::io::Read;
+    let gltf::Gltf {
+        document: doc,
+        mut blob,
+    } = gltf::Gltf::from_reader(std::io::BufReader::new(
+        crate::open_input(path).map_err(|e| e.to_string())?,
+    ))
+    .map_err(|e| format!("Cannot parse glTF/GLB file: {e}"))?;
+    // Only geometry is consumed. Never load texture URIs, URLs or absolute paths.
+    let mut buffers = Vec::new();
+    for buffer in doc.buffers() {
+        let data = match buffer.source() {
+            gltf::buffer::Source::Uri(uri) if !uri.starts_with("data:") => {
+                let mut bytes = Vec::new();
+                let name = urlencoding::decode(uri).map_err(|e| e.to_string())?;
+                crate::related(path, Path::new(name.as_ref()))
+                    .and_then(|file| file.take(buffer.length() as u64).read_to_end(&mut bytes))
+                    .map_err(|e| e.to_string())?;
+                gltf::buffer::Data(bytes)
+            }
+            source => gltf::buffer::Data::from_source_and_blob(source, None, &mut blob)
+                .map_err(|e| e.to_string())?,
+        };
+        if data.len() < buffer.length() {
+            return Err("Truncated glTF buffer".into());
+        }
+        buffers.push(data);
+    }
 
     let is_glb = path
         .extension()

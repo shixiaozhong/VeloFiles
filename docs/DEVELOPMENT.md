@@ -16,8 +16,6 @@ Run the commands below from the repository root.
 ## Build & Run
 
 ```powershell
-# Build the isolated host before running or testing JS plugins
-cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
 
 # 1. Build the optional background index service binary
 cargo build --release --manifest-path ext/quick-search/Cargo.toml --bin VeloFilesIndexService
@@ -52,10 +50,15 @@ cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
 cargo test --manifest-path ext/plugin-host/Cargo.toml
 cargo test --manifest-path ext/plugin-process/Cargo.toml
+cargo test --manifest-path ext/plugin-io/Cargo.toml --features host
 cargo test --manifest-path plugins/git-integration/Cargo.toml
 cargo test --manifest-path plugins/file-preview-pack/Cargo.toml
 cargo test --manifest-path plugins/file-hasher/Cargo.toml
 cargo test --manifest-path plugins/image-tools/Cargo.toml
+cargo test --manifest-path plugins/batch-number/Cargo.toml
+cargo test --manifest-path plugins/ambient-wallpaper/Cargo.toml
+cargo test --manifest-path plugins/dev-snippets/Cargo.toml
+cargo test --manifest-path plugins/export-tree/Cargo.toml
 cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 

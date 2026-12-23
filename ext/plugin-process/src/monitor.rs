@@ -1,5 +1,4 @@
 //! Session totals survive worker retirement. No payloads, paths or plugin output are kept.
-use super::Process;
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -65,15 +64,6 @@ fn registry() -> MutexGuard<'static, Registry> {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-}
-
-pub fn attach(id: &str, process: &Process) {
-    register(
-        id,
-        process.child.id(),
-        #[cfg(windows)]
-        crate::windows::Sampler::new(process),
-    );
 }
 
 pub(crate) fn register(id: &str, pid: u32, #[cfg(windows)] sample: crate::windows::Sampler) {

@@ -83,16 +83,17 @@ The Plugin Marketplace hasn’t been released yet. The screenshot below shows th
 | [Ambient Wallpaper & Opacity](plugins/ambient-wallpaper) | Pick a local image or rotate a folder of wallpapers. Adjust blur and panel opacity. |
 | [Directory Tree Exporter](plugins/export-tree) | Copy a folder tree as Markdown or ASCII with a depth limit and ignore rules. |
 | [Batch Number Files](plugins/batch-number) | Prefix files or folders with sequential numbers, starting at a number you choose. |
-| [Smart Folder Organizer](plugins/smart-organize) | Move selected files into subfolders by category or extension. |
+| [Smart Collections](plugins/smart-collections) | Browse files that match saved filters across folders without moving them. |
+| [Smart Organizer](plugins/smart-organize) | Preview and apply rules, watch for new files, or sort selected files by type. |
 | [Developer Path Snippets](plugins/dev-snippets) | Copy selection paths as POSIX paths, a JSON array or Markdown links. |
 
 </details>
 
 <details>
-<summary>How do I monitor or import plugins?</summary>
+<summary>How do I install and monitor plugins?</summary>
 
 - Check response times, CPU and memory under **Activity**. Disable plugins under **Installed**.
-- Online installs require a trusted signature. **Install local** accepts `.vfplugin` packages, ZIP files and folders containing `plugin.json`. Native plugins may have your account’s permissions. Only import plugins from sources you trust.
+- Install plugins from **Settings → Plugin Marketplace**. VeloFiles only installs and runs plugins signed by VeloFiles. Plugins run in Windows AppContainer. Review the requested access before installing.
 
 </details>
 

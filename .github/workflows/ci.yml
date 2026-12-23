@@ -61,8 +61,7 @@ jobs:
         run: |
           $key = Join-Path $env:RUNNER_TEMP "ci-plugins.dpapi"
           $publicKey = & scripts/setup-plugin-signing.ps1 -KeyPath $key
-          $testPublisher = @{ name = "CI"; namespace = "official."; key = $publicKey }
-          ConvertTo-Json -InputObject @($testPublisher) | Set-Content -Encoding utf8NoBOM ext/plugin-host/trusted-publishers.json
+          ConvertTo-Json -InputObject @($publicKey) | Set-Content -Encoding utf8NoBOM ext/plugin-host/official-keys.json
           Add-Content -Path $env:GITHUB_ENV -Value "VELOFILES_PLUGIN_KEY_FILE=$key"
 
       - name: Verify NSH CLI & Type-check
@@ -73,10 +72,8 @@ jobs:
       - name: Build bundle
         run: nsh build
 
-      - name: Build plugin worker and local marketplace packages
+      - name: Build signed native marketplace packages
         run: |
-          cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & scripts/package-plugins.ps1
 
       - name: Run Rust crate unit tests
@@ -87,7 +84,10 @@ jobs:
             cargo test --manifest-path "ext/$crate/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          foreach ($plugin in @("smart-collections", "smart-organize", "git-integration", "file-preview-pack", "file-hasher", "image-tools")) {
+          cargo test --manifest-path ext/plugin-io/Cargo.toml --features host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($manifest in Get-ChildItem -Path "plugins/*/plugin.json") {
+            $plugin = $manifest.Directory.Name
             cargo test --manifest-path "plugins/$plugin/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -176,6 +176,4 @@ jobs:
           nsh --version
           nsh check
           nsh build
-          cargo check --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo check --manifest-path "ext/quick-search/Cargo.toml" --bin "VeloFilesIndexService"

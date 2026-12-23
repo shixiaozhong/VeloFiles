@@ -748,7 +748,7 @@ impl ThreeMfLoader {
 
 /// Parses a `.3mf` archive (both standard single-model and Production Extension multi-model).
 pub fn parse_3mf(path: &Path) -> Result<ParsedModel, String> {
-    let file = File::open(path).map_err(|e| format!("Cannot open 3MF file: {e}"))?;
+    let file = crate::open_input(path).map_err(|e| format!("Cannot open 3MF file: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid 3MF ZIP archive: {e}"))?;
 
     let mut zip_index = HashMap::with_capacity(archive.len());

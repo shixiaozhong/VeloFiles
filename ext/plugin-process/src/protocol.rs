@@ -32,20 +32,55 @@ pub(crate) fn read_frame(mut input: impl Read, id: u64, cap: usize) -> io::Resul
     Ok(bytes)
 }
 
-/// New hosts explicitly request framing. Older hosts continue to use one request
-/// terminated by EOF and receive the original, unframed response.
+/// Never hold stdin across the handler. A preview can synchronously ask the
+/// host for a related file on this same frame.
 pub fn serve(handle: impl Fn(&[u8]) -> io::Result<Vec<u8>>) -> io::Result<()> {
-    let mut input = io::stdin().lock();
-    let mut output = io::stdout().lock();
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(FLAG)) {
-        let mut bytes = Vec::new();
-        input.read_to_end(&mut bytes)?;
-        output.write_all(&handle(&bytes)?)?;
-        return output.flush();
+        return Err(io::Error::other("Expected framed worker protocol"));
     }
     for id in 1.. {
-        let bytes = read_frame(&mut input, id, MAX_REQUEST)?;
-        write_frame(&mut output, id, &handle(&bytes)?)?;
+        let bytes = read_frame(io::stdin().lock(), id, MAX_REQUEST)?;
+        SEQUENCE.set(id);
+        let result = handle(&bytes)?;
+        SEQUENCE.set(0);
+        write_frame(io::stdout().lock(), id, &result)?;
     }
     Ok(())
+}
+
+pub(crate) const RELATED: &[u8] = b"\0related-file-v1\0";
+thread_local! {static SEQUENCE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};}
+
+/// A single-use handle transferred by the parent, never a path supplied by document data.
+/// # Safety
+/// The caller must own the unique handle delivered by the host.
+pub unsafe fn received_file(handle: usize) -> io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::FromRawHandle;
+        if handle >= 4 && handle < isize::MAX as usize {
+            return Ok(unsafe { std::fs::File::from_raw_handle(handle as _) });
+        }
+    }
+    let _ = handle;
+    Err(io::Error::other("Missing sandbox handle"))
+}
+
+/// During an active frame, request an optional relative model resource from
+/// the supervising thread. Only the host chooses the base and permitted suffix.
+pub fn related_file(path: &std::path::Path) -> io::Result<std::fs::File> {
+    let id = SEQUENCE.get();
+    if id == 0 {
+        return Err(io::Error::other("No active frame"));
+    }
+    let mut request = RELATED.to_vec();
+    request.extend(path.to_string_lossy().as_bytes());
+    write_frame(io::stdout().lock(), id, &request)?;
+    let reply = read_frame(io::stdin().lock(), id, size_of::<usize>())?;
+    let handle = usize::from_le_bytes(
+        reply
+            .try_into()
+            .map_err(|_| io::Error::other("Bad handle"))?,
+    );
+    unsafe { received_file(handle) }
 }

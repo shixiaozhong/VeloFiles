@@ -304,6 +304,34 @@ fn normalized_extension(path: &Path, ext_override: &str) -> String {
     }
 }
 
+fn open_input(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    {
+        std::fs::File::open(path)
+    }
+    #[cfg(not(test))]
+    {
+        let handle = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix("handle-"))
+            .and_then(|h| h.parse().ok())
+            .ok_or_else(|| std::io::Error::other("Missing preview handle"))?;
+        // Each parser consumes the main input exactly once per frame.
+        unsafe { plugin_process::received_file(handle) }
+    }
+}
+fn related(_input: &Path, name: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    {
+        std::fs::File::open(_input.with_file_name(name))
+    }
+    #[cfg(not(test))]
+    {
+        plugin_process::related_file(name)
+    }
+}
+
 fn run(input: &[u8]) -> Result<Vec<u8>, String> {
     let req: PreviewRequest =
         serde_json::from_slice(input).map_err(|e| format!("Invalid JSON request: {e}"))?;

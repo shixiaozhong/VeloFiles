@@ -3,7 +3,7 @@
   "id": "official.dev-snippets",
   "name": "Developer Path Snippets",
   "nameZh": "开发者路径复制工具",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "author": "VeloFiles Official",
   "description": "Copy selected file paths as POSIX forward-slash paths, JSON string arrays, or Markdown link lists in one click.",
   "descriptionZh": "右键一键将选中项复制为 POSIX 斜杠路径、JSON 路径数组或 Markdown 链接清单。",
@@ -12,13 +12,16 @@
   "tags": ["path", "posix", "json", "markdown", "clipboard", "dev", "路径", "开发"],
   "official": true,
   "minAppVersion": "0.5.0",
-  "runtime": "script",
-  "entry": "index.js",
+  "runtime": "sidecar",
+  "sandbox": "metadata-v1",
+  "entry": "velofiles-dev-snippets.exe",
   "permissions": ["clipboard:write"],
   "contributes": {
     "actions": [
       {
         "id": "copy-posix",
+        "input": "paths",
+        "settingKeys": ["quoteStyle"],
         "title": "Copy POSIX Path(s)",
         "titleZh": "复制 POSIX 路径 (/)",
         "icon": "terminal",
@@ -27,6 +30,8 @@
       },
       {
         "id": "copy-json-array",
+        "input": "paths",
+        "settingKeys": ["quoteStyle"],
         "title": "Copy Paths as JSON Array",
         "titleZh": "复制为 JSON 路径数组",
         "icon": "file-braces",
@@ -35,6 +40,8 @@
       },
       {
         "id": "copy-markdown-list",
+        "input": "paths",
+        "settingKeys": ["quoteStyle"],
         "title": "Copy as Markdown List",
         "titleZh": "复制为 Markdown 清单",
         "icon": "file-text",

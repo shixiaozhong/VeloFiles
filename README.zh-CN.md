@@ -83,16 +83,17 @@
 | [个性壁纸与透明度](plugins/ambient-wallpaper) | 选用本地图片或轮换文件夹中的壁纸，调整模糊度和面板透明度。 |
 | [目录树导出](plugins/export-tree) | 以 Markdown 或 ASCII 复制目录树，可限制层级并设置忽略规则。 |
 | [批量顺序编号](plugins/batch-number) | 给文件或文件夹添加连续编号前缀，可指定起始值和分隔符。 |
-| [按类型自动归档](plugins/smart-organize) | 将选中的文件按类别或扩展名移入对应子文件夹。 |
+| [智能合集](plugins/smart-collections) | 按筛选规则跨文件夹浏览文件，保留文件的原始位置。 |
+| [自动整理](plugins/smart-organize) | 预览并执行整理规则，监听新增文件，或按类型归档所选文件。 |
 | [开发者路径复制工具](plugins/dev-snippets) | 把选中项的路径复制为 POSIX 路径、JSON 数组或 Markdown 链接。 |
 
 </details>
 
 <details>
-<summary>如何查看插件运行状态或导入本地插件？</summary>
+<summary>如何安装插件和查看运行状态？</summary>
 
 - 在「运行监控」中查看耗时、CPU 和内存占用，在「已安装」中停用插件。
-- 在线安装要求受信任的签名。「本地导入」支持 `.vfplugin`、ZIP 或含 `plugin.json` 的文件夹。原生插件可能拥有当前账户的系统权限，请仅导入可信来源的插件。
+- 在「设置 → 插件市场」安装插件。VeloFiles 只安装和运行通过官方签名验证的插件。插件在 Windows AppContainer 中运行。安装前可查看 VeloFiles 提供的文件访问范围和操作权限。
 
 </details>
 

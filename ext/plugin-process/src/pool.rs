@@ -1,6 +1,6 @@
 //! Bounded, per-plugin worker leases. The registry owns child handles, never
 //! the pipe threads. Stopping a busy worker interrupts both ends of its IPC.
-use crate::{Permit, Process, protocol};
+use crate::{Permit, Session, Target, protocol};
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,6 @@ const STOPPED: &str = "Plugin worker stopped";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerKind {
-    Script,
     Preview,
     Action,
 }
@@ -26,7 +25,6 @@ impl WorkerKind {
     }
     fn cap(self) -> usize {
         (match self {
-            Self::Script => 16,
             Self::Preview => 64,
             Self::Action => 4,
         }) * 1024
@@ -35,26 +33,42 @@ impl WorkerKind {
 }
 
 type Response = Result<Vec<u8>, String>;
-type Request = (Vec<u8>, mpsc::Sender<Response>);
+pub type Related = Box<dyn Fn(&Path) -> Option<usize> + Send>;
+type Request = (Vec<u8>, Option<Related>, mpsc::Sender<Response>);
 
 struct Worker {
-    process: Process,
+    process: Session,
     pipe: mpsc::Sender<Request>,
 }
 
 impl Worker {
-    fn spawn(exe: &Path, kind: WorkerKind) -> Result<Self, String> {
-        let mut process = Process::start(exe, false, true)?;
-        let mut stdin = process.child.stdin.take().ok_or("Missing plugin stdin")?;
-        let mut stdout =
-            BufReader::new(process.child.stdout.take().ok_or("Missing plugin stdout")?);
+    fn spawn(id: &str, exe: &Path, kind: WorkerKind) -> Result<Self, String> {
+        let mut process = Session::start(id, exe, true)?;
+        let mut stdin = process.stdin.take().ok_or("Missing plugin stdin")?;
+        let mut stdout = BufReader::new(process.stdout.take().ok_or("Missing plugin stdout")?);
         let (pipe, rx) = mpsc::channel::<Request>();
         thread::Builder::new()
             .name("plugin-worker-io".into())
             .spawn(move || {
-                for (seq, (input, reply)) in (1..).zip(rx) {
+                for (seq, (input, related, reply)) in (1..).zip(rx) {
                     let result = protocol::write_frame(&mut stdin, seq, &input)
-                        .and_then(|_| protocol::read_frame(&mut stdout, seq, kind.cap()))
+                        .and_then(|_| {
+                            for _ in 0..=64 {
+                                let data = protocol::read_frame(&mut stdout, seq, kind.cap())?;
+                                let Some(name) = data.strip_prefix(protocol::RELATED) else {
+                                    return Ok(data);
+                                };
+                                let open = related.as_ref().ok_or_else(|| {
+                                    std::io::Error::other("Unexpected resource request")
+                                })?;
+                                let handle = std::str::from_utf8(name)
+                                    .ok()
+                                    .and_then(|s| open(Path::new(s)))
+                                    .unwrap_or(0);
+                                protocol::write_frame(&mut stdin, seq, &handle.to_le_bytes())?;
+                            }
+                            Err(std::io::Error::other("Too many resource requests"))
+                        })
                         .map_err(|err| format!("Plugin worker I/O failed: {err}"));
                     let failed = result.is_err();
                     if reply.send(result).is_err() || failed {
@@ -101,10 +115,7 @@ impl Pool {
                 return true;
             };
             now.duration_since(idle) < slot.kind.ttl()
-                && slot
-                    .worker
-                    .as_mut()
-                    .is_some_and(|w| matches!(w.process.child.try_wait(), Ok(None)))
+                && slot.worker.as_mut().is_some_and(|w| w.process.running())
         });
     }
 
@@ -222,9 +233,18 @@ pub fn run_reused(
     input: Vec<u8>,
     timeout: Duration,
 ) -> Response {
-    if input.len() > protocol::MAX_REQUEST {
-        return Err("Plugin request exceeds 32 MiB".into());
-    }
+    run_prepared(plugin, exe, kind, timeout, |_| Ok((input, None)))
+}
+
+/// A lease is exclusive until the response has been consumed. Discard a worker
+/// even on partial preparation so no duplicated handles leak into later requests.
+pub fn run_prepared(
+    plugin: &str,
+    exe: &Path,
+    kind: WorkerKind,
+    timeout: Duration,
+    prepare: impl FnOnce(&Target) -> Result<(Vec<u8>, Option<Related>), String>,
+) -> Response {
     let _permit = Permit::acquire()?;
     let deadline = Instant::now() + timeout;
     let (id, existing) = pool().reserve(plugin, exe, kind)?;
@@ -233,19 +253,29 @@ pub fn run_reused(
             let pipe = match existing {
                 Some(pipe) => pipe,
                 None => {
-                    let worker = Worker::spawn(exe, kind)?;
-                    crate::monitor::attach(plugin, &worker.process);
+                    let worker = Worker::spawn(plugin, exe, kind)?;
                     let pipe = worker.pipe.clone();
                     pool().slots.get_mut(&id).ok_or(STOPPED)?.worker = Some(worker);
                     pipe
                 }
             };
+            let target = pool()
+                .slots
+                .get(&id)
+                .and_then(|s| s.worker.as_ref())
+                .map(|w| w.process.target.clone())
+                .ok_or(STOPPED)?;
+            let (input, related) = prepare(&target)?;
+            if input.len() > protocol::MAX_REQUEST {
+                return Err("Plugin request exceeds 32 MiB".into());
+            }
             let timed_out = || format!("Plugin timed out after {} ms", timeout.as_millis());
             if Instant::now() >= deadline {
                 return Err(timed_out());
             }
             let (reply, rx) = mpsc::channel();
-            pipe.send((input, reply)).map_err(|_| STOPPED.to_string())?;
+            pipe.send((input, related, reply))
+                .map_err(|_| STOPPED.to_string())?;
             let response = rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .map_err(|e| match e {

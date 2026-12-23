@@ -1,16 +1,35 @@
-// E2E tests for VeloFiles Plugin System: user JS action plugins, custom KV/Markdown previewer
-// plugins, plugin settings UI, enable/disable/uninstall lifecycle, and permission sandboxing.
+// Official plugin installation, execution, migration and trust boundaries.
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
+import { FilePreview } from "file-preview";
 import { PluginHost } from "plugin-host";
 import {
   findRecommendedPluginForExt,
+  getCatalogPackageForCurrentPlatform,
+  type OfficialPluginCatalogItem,
   installPluginFromArchive,
-  installPluginFromFolder,
   OFFICIAL_PREVIEW_PACK_PLUGIN_ID,
   refreshInstalledPlugins,
 } from "../src/store";
 import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
+
+test("bundled catalog only selects native packages for the current platform", () => {
+  const catalog = JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[];
+  const ids = new Set(catalog.map((item) => item.id));
+  expect(ids.size).toBe(catalog.length);
+  expect(ids.has(OFFICIAL_PREVIEW_PACK_PLUGIN_ID)).toBe(true);
+  for (const item of catalog) {
+    expect(item.runtime).toBe("sidecar");
+    expect(!!item.sandbox).toBe(true);
+    expect(item.id.startsWith("official.")).toBe(true);
+    for (const platform of ["windows-x64", "windows-arm64"]) {
+      expect(item.packages[platform].assetName).toBe(item.id + "-" + platform + ".vfplugin");
+    }
+    const packages = { ...item.packages };
+    delete packages[PluginHost.platformArchKey()];
+    expect(getCatalogPackageForCurrentPlatform({ ...item, packages })).toBeNull();
+  }
+});
 
 function addUnsignedPlugin(root: string, id: string) {
   const dir = FileSystem.createDir(root, id);
@@ -50,7 +69,7 @@ test("migrates unsigned official plugins only after review and keeps preferences
     await app.waitFor("id:plugin-review-cancel");
     await app.press("id:plugin-review-cancel");
     await app.waitFor("id:plugin-access-dialog", { state: "gone" });
-    expect((await PluginHost.scanPluginInventory()).unsignedOfficialIds.includes(disabled)).toBe(true);
+    expect((await PluginHost.scanPluginInventory()).legacyOfficialIds.includes(disabled)).toBe(true);
     for (const id of [disabled, enabled]) {
       await app.press(`id:plugin-migrate-${id}`);
       await app.waitFor("id:plugin-review-approve");
@@ -63,6 +82,17 @@ test("migrates unsigned official plugins only after review and keeps preferences
     expect(installed.length).toBe(2);
     expect(installed.every((p) => p.verifiedOfficial)).toBe(true);
     expect(JSON.parse(app.storage()[key])).toEqual(prefs);
+    // Verify that the migrated native formatter honors the saved quote style.
+    const sample = FileSystem.createFile(root, "sample.txt");
+    await app.press("label:Close Settings tab");
+    await enterFolder(app, root);
+    await app.waitFor("label:sample.txt");
+    await app.rightClick("label:sample.txt");
+    await app.waitFor("Plugin actions");
+    await app.hover("Plugin actions");
+    await app.waitFor("label:Copy POSIX Path(s)");
+    await app.press("label:Copy POSIX Path(s)");
+    await app.waitUntil(() => app.clipboard() === "'" + sample.replace(/\\/g, "/") + "'");
   } finally {
     PluginHost.setPluginsDirOverride(null);
     FileSystem.deleteEntries([root]);
@@ -113,7 +143,7 @@ test("migrates the retired 3D plugin once, preferring an existing preview pack",
   }
 });
 
-test("executes user JS context-menu action plugin, respects plugin settings, and enforces fs:write permission", async () => {
+test("runs signed batch numbering with configured settings, undo and redo", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-action-e2e-${Date.now()}`);
   const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
@@ -124,75 +154,32 @@ test("executes user JS context-menu action plugin, respects plugin settings, and
     FileSystem.writeTextFile(FileSystem.createFile(workDir, "alpha.txt"), "A");
     FileSystem.writeTextFile(FileSystem.createFile(workDir, "beta.txt"), "B");
 
-    // 1. Install bundled example `examples/plugins/number-files`
-    await installPluginFromFolder(`${curDir}\\examples\\plugins\\number-files`);
-
-    // 2. Also install an unprivileged plugin (missing `fs:write`) that tries to rename a file
-    const unprivSrc = FileSystem.createDir(root, "_unpriv_src");
-    FileSystem.writeTextFile(
-      FileSystem.createFile(unprivSrc, "plugin.json"),
-      JSON.stringify({
-        id: "test.no-write-perm",
-        name: "Unauthorized Renamer",
-        version: "0.1.0",
-        runtime: "script",
-        entry: "index.js",
-        permissions: ["fs:read"],
-        contributes: {
-          actions: [
-            {
-              id: "try-rename",
-              title: "Try Unauthorized Rename",
-              contexts: ["file"],
-              selection: "single",
-            },
-          ],
-        },
-      }),
-    );
-    FileSystem.writeTextFile(
-      FileSystem.createFile(unprivSrc, "index.js"),
-      `exports.actions = {
-        "try-rename": async function(ctx, velo) {
-          await velo.fs.rename(ctx.entries[0].path, "hacked.txt");
-        }
-      };`,
-    );
-    await installPluginFromFolder(unprivSrc);
+    const asset = PluginHost.findLocalPluginAsset("official.batch-number-" + PluginHost.platformArchKey() + ".vfplugin");
+    expect(asset).not.toBeNull();
+    await installPluginFromArchive(asset!, null, undefined, "official.batch-number");
 
     const app = await open(APP_ENTRY, DESKTOP);
     await app.waitFor("App.tsx");
 
-    // 3. Configure `example.number-files` separator setting to "_" in Settings -> Plugin Marketplace -> Installed
     await app.press("label:Settings");
     await app.waitFor("id:settings-view");
     await app.press("id:settings-nav-plugins");
     await app.waitFor("id:settings-plugins-section");
     await app.press("id:plugins-tab-installed");
-    await app.waitFor("id:installed-plugin-example.number-files");
-    expect(app.shows("id:plugin-setting-example.number-files-separator")).toBe(false);
-    await app.press("id:plugin-open-settings-btn-example.number-files");
+    await app.waitFor("id:installed-plugin-official.batch-number");
+    expect(app.shows("id:plugin-setting-official.batch-number-separator")).toBe(false);
+    await app.press("id:plugin-open-settings-btn-official.batch-number");
     await app.waitFor("id:plugin-settings-subpage");
-    await app.press("id:plugin-setting-example.number-files-separator");
+    await app.press("id:plugin-setting-official.batch-number-separator");
     await app.press("label:01_name");
     await app.press("id:plugin-settings-back-btn");
-    await app.waitFor("id:installed-plugin-example.number-files");
+    await app.waitFor("id:installed-plugin-official.batch-number");
     await app.press("label:Close Settings tab");
     await app.waitFor("id:settings-view", { state: "gone" });
 
-    // 4. Verify unauthorized plugin is blocked by permission guard without modifying files
     await enterFolder(app, workDir);
     await app.waitFor("label:alpha.txt");
-    await app.rightClick("label:alpha.txt");
-    await app.waitFor("Try Unauthorized Rename");
-    await app.press("label:Try Unauthorized Rename");
-    await app.waitUntil(() =>
-      app.texts().some((txt) => txt.includes("lacks required permission")),
-    );
-    expect(app.shows("label:alpha.txt")).toBe(true);
-    expect(app.shows("label:hacked.txt")).toBe(false);
-
-    // 5. Select all files and run "Number Selected Items" from context menu
+    // Select all files and run "Number Selected Items" from context menu
     await app.press("label:alpha.txt");
     await app.keyboard.press("mod+a");
     await app.rightClick("label:alpha.txt");
@@ -201,7 +188,7 @@ test("executes user JS context-menu action plugin, respects plugin settings, and
     await app.waitFor("label:01_alpha.txt");
     await app.waitFor("label:02_beta.txt");
 
-    // 6. Verify Ctrl+Z undoes the plugin batch rename and Ctrl+Y redoes it cleanly
+    // Verify Ctrl+Z undoes the plugin batch rename and Ctrl+Y redoes it cleanly
     await app.keyboard.press("mod+z");
     await app.waitFor("label:alpha.txt");
     await app.waitFor("label:beta.txt");
@@ -217,82 +204,27 @@ test("executes user JS context-menu action plugin, respects plugin settings, and
   }
 });
 
-test("renders custom JS previewer plugin in Quick Look, toggles enable switch, and uninstalls cleanly", async () => {
-  const curDir = FileSystem.currentDir();
-  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-preview-e2e-${Date.now()}`);
-  const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
-  const pluginSrc = FileSystem.createDir(root, "_spec_plugin_src");
-  const filesDir = FileSystem.createDir(root, "specs");
-  PluginHost.setPluginsDirOverride(pluginsDir);
-
+test("rejects manually copied plugins on every execution path and leaves their files intact", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "plugins-blocked-" + Date.now());
+  PluginHost.setPluginsDirOverride(root);
   try {
-    FileSystem.writeTextFile(
-      FileSystem.createFile(pluginSrc, "plugin.json"),
-      JSON.stringify({
-        id: "user.spec-inspector",
-        name: "Spec Inspector",
-        official: true,
-        verifiedPublisher: "VeloFiles",
-        version: "1.0.0",
-        runtime: "script",
-        entry: "index.js",
-        permissions: ["fs:read"],
-        contributes: {
-          previewers: [{ id: "spec-kv", extensions: ["vfspec"], priority: 80 }],
-        },
-      }),
-    );
-    FileSystem.writeTextFile(
-      FileSystem.createFile(pluginSrc, "index.js"),
-      `exports.preview = async function(ctx, velo) {
-        const raw = await velo.fs.readText(ctx.path, 4096);
-        const obj = JSON.parse(raw);
-        return {
-          kind: "kv",
-          title: "Parsed Spec Metadata",
-          items: [
-            { label: "Module", value: String(obj.module) },
-            { label: "Author", value: String(obj.author) }
-          ]
-        };
-      };`,
-    );
-    await installPluginFromFolder(pluginSrc);
-
-    const specFile = FileSystem.createFile(filesDir, "engine.vfspec");
-    FileSystem.writeTextFile(specFile, JSON.stringify({ module: "CoreEngine", author: "Alice" }));
-
-    const app = await open(APP_ENTRY, DESKTOP);
-    await app.waitFor("App.tsx");
-    await enterFolder(app, filesDir);
-    await app.waitFor("label:engine.vfspec");
-
-    // 1. Space Quick Look renders custom plugin KeyValue table
-    await app.press("label:engine.vfspec");
-    await app.keyboard.press("space");
-    await app.waitFor("id:quick-look-modal");
-    await app.waitFor("id:quick-look-kv-table");
-    expect(app.texts()).toContain("Parsed Spec Metadata");
-    expect(app.texts()).toContain("CoreEngine");
-    expect(app.texts()).toContain("Alice");
-    await app.keyboard.press("escape");
-    await app.waitFor("id:quick-look-modal", { state: "gone" });
-
-    // 2. Disable plugin in Settings -> Plugin Marketplace -> Installed and verify uninstall empty state
-    await app.press("label:Settings");
-    await app.waitFor("id:settings-view");
-    await app.press("id:settings-nav-plugins");
-    await app.waitFor("id:settings-plugins-section");
-    await app.press("id:plugins-tab-installed");
-    await app.waitFor("id:installed-plugin-user.spec-inspector");
-    expect(app.accessibility("id:plugin-trust-user.spec-inspector")?.label).toBe("Unsigned");
-    expect(app.accessibility("id:plugin-trust-user.spec-inspector")?.description).toContain("No digital signature");
-    await app.press("id:plugin-enable-switch-user.spec-inspector");
-
-    // Uninstall plugin and verify empty state appears
-    await app.press("id:plugin-uninstall-btn-user.spec-inspector");
-    await app.waitFor("id:installed-plugin-user.spec-inspector", { state: "gone" });
-    await app.waitFor("id:plugins-empty-installed");
+    addUnsignedPlugin(root, "user.script");
+    const id = "official.fake";
+    const dir = FileSystem.createDir(root, id);
+    FileSystem.writeTextFile(FileSystem.createFile(dir, "plugin.json"), JSON.stringify({
+      id, version: "1", name: "Fake", runtime: "sidecar", entry: "fake.exe", official: true,
+    }));
+    const exe = FileSystem.createFile(dir, "fake.exe");
+    expect((await PluginHost.scanPluginInventory()).installed.length).toBe(0);
+    const blocked = async (request: Promise<unknown>, message: string) => {
+      const result = await request.then(() => "unexpected success", (e) => String(e));
+      expect(result).toContain(message);
+    };
+    await blocked(PluginHost.runSidecarAction("user.script", "index.js", "{}", 500), "Legacy script");
+    await blocked(PluginHost.runSidecarAction(id, "fake.exe", "{}", 500), "signature");
+    await blocked(PluginHost.serviceCallAsync(id, "fake.exe", "{}"), "signature");
+    await blocked(FilePreview.runPreviewSidecar(id, "fake.exe", exe, "{}", 500), "signature");
+    expect((await FileSystem.inspectProperties(exe)).isDir).toBe(false);
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
@@ -300,7 +232,7 @@ test("renders custom JS previewer plugin in Quick Look, toggles enable switch, a
   }
 });
 
-test("distinguishes a verified third-party publisher from an official plugin", async () => {
+test("ignores third-party records and hides local imports even in the empty state", async () => {
   const id = "example.notes";
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
@@ -314,7 +246,7 @@ test("distinguishes a verified third-party publisher from an official plugin", a
               official: true, author: "VeloFiles", verifiedPublisher: "Untrusted name",
             }),
           }],
-          unsignedOfficialIds: [],
+          legacyOfficialIds: [],
         },
       },
     },
@@ -323,44 +255,27 @@ test("distinguishes a verified third-party publisher from an official plugin", a
   await app.press("label:Settings");
   await app.press("id:settings-nav-plugins");
   await app.press("id:plugins-tab-installed");
-  await app.waitFor(`id:plugin-trust-${id}`);
-  const badge = app.accessibility(`id:plugin-trust-${id}`);
-  expect(badge?.label).toBe("Verified");
-  expect(badge?.description).toContain("Example Studio");
-  expect(app.texts().some((text) => text.includes("Untrusted name"))).toBe(false);
+  await app.waitFor("id:plugins-empty-installed");
+  expect(app.shows("id:installed-plugin-example.notes")).toBe(false);
+  expect(app.shows("id:plugins-local-menu-btn")).toBe(false);
+  expect(app.shows("label:Install .vfplugin package…")).toBe(false);
 });
 
-test("opens the plugins folder in a new VeloFiles tab and keeps Settings available", async () => {
-  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-dir-${Date.now()}`);
-  const dir = `${root}\\plugins`;
-  PluginHost.setPluginsDirOverride(dir);
-  try {
-    const app = await open(APP_ENTRY, DESKTOP);
-    await app.waitFor("App.tsx");
-    await app.press("label:Settings");
-    await app.waitFor("id:settings-view");
-    await app.press("id:settings-nav-plugins");
-    await app.waitFor("id:plugins-local-menu-btn");
-    await app.press("id:plugins-local-menu-btn");
-    await app.press("label:Open plugins folder");
-    await app.waitFor("id:settings-view", { state: "gone" });
-    await app.waitFor("role:tab[plugins]");
-    expect((await FileSystem.inspectProperties(dir)).isDir).toBe(true);
-
-    await app.press("role:tab[Settings]");
-    await app.waitFor("id:plugins-marketplace-view");
-    FileSystem.createFile(dir, "existing-plugin.txt");
-    await app.press("id:plugins-local-menu-btn");
-    await app.press("label:Open plugins folder");
-    await app.waitFor("label:existing-plugin.txt");
-  } finally {
-    PluginHost.setPluginsDirOverride(null);
-    await refreshInstalledPlugins();
-    FileSystem.deleteEntries([root]);
+test("keeps refresh available without local plugin controls on all plugin tabs", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-plugins");
+  await app.waitFor("id:plugins-marketplace-view");
+  for (const tab of ["marketplace", "installed", "runtime"]) {
+    await app.press("id:plugins-tab-" + tab);
+    expect(app.shows("id:plugins-refresh-catalog-btn")).toBe(true);
+    expect(app.shows("id:plugins-open-dir-btn")).toBe(false);
+    expect(app.shows("id:plugins-local-menu-btn")).toBe(false);
   }
 });
 
-test("browses Plugin Marketplace by category and search, inspects details, and installs official script plugin", async () => {
+test("browses Plugin Marketplace by category and search, inspects details, and installs an official native plugin", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-marketplace-e2e-${Date.now()}`);
   const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
@@ -435,6 +350,7 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     // Empty search shows Empty State and resets via Clear Filters CTA
     await app.type("id:plugins-marketplace-search", "zzzz_no_such_plugin");
     await app.waitFor("id:plugins-marketplace-empty");
+    expect(app.shows("label:Install .vfplugin package…")).toBe(false);
     await app.press("id:plugins-clear-filters-btn");
     await app.waitFor("id:official-plugin-official.smart-organize");
 
@@ -549,7 +465,7 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
   const assets = [
     `official.file-preview-pack-${arch}.vfplugin`,
     `official.file-hasher-${arch}.vfplugin`,
-    "official.export-tree-any.vfplugin",
+    "official.export-tree-" + arch + ".vfplugin",
     `official.image-tools-${arch}.vfplugin`,
   ];
   for (const name of assets) {
@@ -558,9 +474,39 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
     const preview = await PluginHost.installPluginArchive(found!, null, null);
     expect(preview.verifiedOfficial).toBe(true);
     expect(!!preview.publisher).toBe(true);
-    const installed = await installPluginFromArchive(found!, null, undefined, preview.id, true);
+    const installed = await installPluginFromArchive(found!, null, undefined, preview.id);
     expect(installed.manifest.official).toBe(true);
     expect(installed.manifest.verifiedPublisher).toBe(preview.publisher);
+    if (name.startsWith("official.file-preview-pack-")) {
+      expect(installed.manifest.sandbox).toBe("preview-v1");
+      const obj = FileSystem.createFile(subDir, "part.obj");
+      FileSystem.writeTextFile(obj, "mtllib color.mtl\nusemtl red\nv 0 0 0\nv 4 0 0\nv 0 4 0\nf 1 2 3\n");
+      FileSystem.writeTextFile(FileSystem.createFile(subDir, "color.mtl"), "newmtl red\nKd 0.9 0.1 0.1\n");
+      const model = await FilePreview.runPreviewSidecar(installed.id, installed.manifest.entry, obj,
+        JSON.stringify({ op: "preview", path: "ignored", extension: "obj" }), 5000);
+      expect(model.model3d?.triangleCount).toBe(1);
+
+      const gltf = FileSystem.createFile(subDir, "triangle.gltf");
+      // 0 and 0.5 are little-endian floats with only ASCII bytes, so the
+      // normal explorer text fixture API can write this binary buffer exactly.
+      const vertices = String.fromCharCode(...new Uint8Array(new Float32Array([0, 0, 0, 0.5, 0, 0, 0, 0.5, 0]).buffer));
+      FileSystem.writeTextFile(FileSystem.createFile(subDir, "vertices.bin"), vertices);
+      FileSystem.writeTextFile(FileSystem.createFile(workDir, "outside.bin"), vertices);
+      const previewModel = (uri: string) => {
+        FileSystem.writeTextFile(gltf, JSON.stringify({
+          asset: { version: "2.0" },
+          nodes: [{ mesh: 0 }],
+          meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+          buffers: [{ uri, byteLength: 36 }],
+          bufferViews: [{ buffer: 0, byteLength: 36 }],
+          accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [0.5, 0.5, 0] }],
+        }));
+        return FilePreview.runPreviewSidecar(installed.id, installed.manifest.entry, gltf,
+          JSON.stringify({ op: "preview", extension: "gltf" }), 5000);
+      };
+      expect((await previewModel("vertices.bin")).model3d?.triangleCount).toBe(1);
+      expect(await previewModel("../outside.bin").then(() => true, () => false)).toBe(false);
+    }
     if (name.startsWith("official.file-hasher-")) {
       expect(installed.manifest.sandbox).toBe("selected-files-v1");
     }
@@ -617,6 +563,11 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
     await app.waitFor("label:Convert to WebP");
     await app.press("label:Convert to WebP");
     await app.waitFor("label:icon.webp");
+    // Reuse the same sandbox, saving alongside the previous file without overwriting it.
+    await app.rightClick("label:icon.png");
+    await app.hover("Plugin actions");
+    await app.press("label:Convert to WebP");
+    await app.waitFor("label:icon (1).webp");
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
@@ -624,92 +575,42 @@ test("runs official File Preview Extensions, File Hasher, Directory Tree Exporte
   }
 });
 
-test("a runaway script cannot block navigation or a second invocation", async () => {
-  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-hang-${Date.now()}`);
-  const dir = FileSystem.createDir(root, "test.isolation");
+test("signed native workers can be reused and stopped, and tampering prevents further calls", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "plugins-worker-" + Date.now());
+  const id = "official.image-tools";
   PluginHost.setPluginsDirOverride(root);
   try {
-    FileSystem.writeTextFile(FileSystem.createFile(dir, "plugin.json"), JSON.stringify({
-      id: "test.isolation", name: "Isolation", entry: "index.js", runtime: "script", version: "1.0.0",
-    }));
-    FileSystem.writeTextFile(FileSystem.createFile(dir, "index.js"), `
-      exports.actions = {
-        hang: () => { while (true) {} },
-        ping: () => "pong",
-        isolated: () => (globalThis.times = (globalThis.times ?? 0) + 1)
-      };
-    `);
+    const asset = PluginHost.findLocalPluginAsset("official.image-tools-" + PluginHost.platformArchKey() + ".vfplugin");
+    expect(asset).not.toBeNull();
+    const mismatch = await PluginHost.installPluginArchive(asset!, null, "wrong-approval")
+      .then(() => "unexpected success", (e) => String(e));
+    expect(mismatch).toContain("changed after permission review");
+    expect((await PluginHost.scanPluginInventory()).installed.length).toBe(0);
+    const plugin = await installPluginFromArchive(asset!, null, undefined, id);
+    const run = () => PluginHost.runSidecarAction(
+      id, plugin.manifest.entry, JSON.stringify({ actionId: "convert-webp", entries: [], locale: "en" }), 5000,
+    );
     const app = await open(APP_ENTRY, DESKTOP);
     await app.waitFor("App.tsx");
-    const run = (id: string) => PluginHost.runScriptPlugin(
-      "test.isolation", "Isolation", "index.js", [], "action", id, "{}", "{}", "en", 2500,
-    );
-    // Warm up the process. The second call must receive a fresh QuickJS global object.
-    expect(JSON.parse((await run("isolated")).resultJson)).toBe(1);
-    expect(JSON.parse((await run("isolated")).resultJson)).toBe(1);
-    let finished = false;
-    const hanging = run("hang").then(() => "unexpected success", (e) => String(e))
-      .finally(() => { finished = true; });
-    await app.press("label:Settings");
-    await app.waitFor("id:settings-view");
-    expect(JSON.parse((await run("ping")).resultJson)).toBe("pong");
-    expect(finished).toBe(false);
-    const error = await hanging;
-    if (!/timed out|interrupted/i.test(error)) throw new Error(`Unexpected hang result: ${error}`);
-    await app.press("label:Close Settings tab");
-    await app.waitFor("App.tsx");
-    expect(JSON.parse((await run("ping")).resultJson)).toBe("pong");
-    const stats = JSON.parse(await PluginHost.runtimeSnapshot()).find((r: {id:string}) => r.id === "test.isolation");
-    expect(stats.calls >= 5).toBe(true);
-    expect(stats.reused >= 2).toBe(true);
-    expect(stats.workers.length > 0).toBe(true);
+    await run();
+    await run();
+    const stats = async () => JSON.parse(await PluginHost.runtimeSnapshot()).find((r: {id:string}) => r.id === id);
+    expect((await stats()).reused > 0).toBe(true);
     await app.press("label:Settings");
     await app.waitFor("id:settings-view");
     await app.press("id:settings-nav-plugins");
     await app.press("id:plugins-tab-runtime");
-    await app.waitFor("id:runtime-stop-test.isolation");
-    expect(app.accessibility("id:runtime-trust-test.isolation")?.label).toBe("Unsigned");
-    await app.press("id:runtime-stop-test.isolation");
-    await app.waitFor("id:plugin-runtime-test.isolation");
-    expect(JSON.parse(await PluginHost.runtimeSnapshot()).find((r: {id:string}) => r.id === "test.isolation").workers.length).toBe(0);
+    await app.waitFor("id:runtime-stop-" + id);
+    expect(app.accessibility("id:runtime-trust-" + id)?.label).toBe("Official");
+    await app.press("id:runtime-stop-" + id);
+    expect((await stats()).workers.length).toBe(0);
+    await run();
+    FileSystem.writeTextFile(FileSystem.createFile(plugin.installDir, "modified.txt"), "changed");
+    expect(await run().then(() => "unexpected success", (e) => String(e))).toContain("signature");
+    expect((await PluginHost.scanPluginInventory()).installed.length).toBe(0);
   } finally {
     PluginHost.setPluginsDirOverride(null);
     await refreshInstalledPlugins();
-    FileSystem.deleteEntries([root]);
-  }
-});
-
-test("selected-file permissions limit the JS bridge to the invocation selection", async () => {
-  const root = FileSystem.createDir(`${FileSystem.currentDir()}\\.nsh`, `plugins-access-${Date.now()}`);
-  const dir = FileSystem.createDir(root, "test.selected");
-  const selected = FileSystem.createFile(root, "selected.txt");
-  const sibling = FileSystem.createFile(root, "sibling.txt");
-  PluginHost.setPluginsDirOverride(root);
-  try {
-    FileSystem.writeTextFile(selected, "readable");
-    FileSystem.writeTextFile(sibling, "other");
-    FileSystem.writeTextFile(FileSystem.createFile(dir, "plugin.json"), JSON.stringify({
-      id: "test.selected", name: "Selected", entry: "index.js", runtime: "script", version: "1.0.0",
-      permissions: ["fs:read-selected"],
-    }));
-    FileSystem.writeTextFile(FileSystem.createFile(dir, "index.js"), `
-      exports.actions = {
-        read: async (ctx, velo) => velo.fs.readText(ctx.target, 512),
-        paste: async (_, velo) => velo.clipboard.writeText("denied")
-      };
-    `);
-    const run = (action: string, target: string) => PluginHost.runScriptPlugin(
-      "test.selected", "Selected", "index.js", ["fs:read-selected"], "action", action,
-      JSON.stringify({paths: [selected], target}), "{}", "en", 2500,
-    );
-    expect(JSON.parse((await run("read", selected)).resultJson)).toBe("readable");
-    for (const action of ["read", "paste"]) {
-      let denied = false;
-      try { await run(action, sibling); } catch { denied = true; }
-      expect(denied).toBe(true);
-    }
-  } finally {
-    PluginHost.setPluginsDirOverride(null);
     FileSystem.deleteEntries([root]);
   }
 });

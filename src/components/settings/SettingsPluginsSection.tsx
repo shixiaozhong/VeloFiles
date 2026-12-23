@@ -1,12 +1,8 @@
-// Settings -> Plugin Marketplace section: categorized on-demand Marketplace with live search,
-// plugin detail inspection dialog, Installed plugins manager with auto-generated settings,
-// and a compact local/developer import menu.
+// Official plugin marketplace, installed plugin settings and runtime activity.
 import { cleanup, computed, effect, keymap, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton, Switch, Tab, Tabs } from "nsh/base";
-import { OsShell } from "os-shell";
 import { t } from "../../i18n";
 import {
-  currentWindowId,
   PluginReviewCancelled,
   catalogRefreshing,
   dismissToast,
@@ -17,8 +13,6 @@ import {
   inferPluginCategory,
   installedPlugins,
   installOfficialPlugin,
-  installPluginFromArchive,
-  installPluginFromFolder,
   isInstallingPlugin,
   isOfficialPreviewPackId,
   localizedPluginText,
@@ -35,7 +29,6 @@ import {
   smartCollectionDialog,
   OFFICIAL_SMART_ORGANIZE_PLUGIN_ID,
   officialCatalog,
-  openPluginsDirectory,
   pendingPluginMigrations,
   refreshInstalledPlugins,
   refreshOfficialPluginCatalog,
@@ -59,13 +52,12 @@ import {
   Input,
   Menu,
   MenuItem,
-  MenuSeparator,
   MOTION_CLASSES,
   Text,
   type IconName,
 } from "../../ui";
 import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings";
-import { permissionLabel } from "./PluginAccessDialog";
+import { permissionLabel, sandboxLabel } from "./PluginAccessDialog";
 import { PluginRuntime } from "./PluginRuntime";
 import { PluginTrustBadge } from "./PluginTrustBadge";
 import { SmartOrganizePluginSettings } from "./SmartOrganizePluginSettings";
@@ -151,7 +143,7 @@ function InstalledPluginHeading(props: { manifest: PluginManifest; detail?: bool
   const metadata = () => [
     `v${m().version}`,
     categoryLabel(inferPluginCategory(m())),
-    m().runtime === "sidecar" ? t("settings.plugins.runtimeSidecar") : t("settings.plugins.runtimeScript"),
+    t("settings.plugins.runtimeSidecar"),
     m().official ? undefined : m().verifiedPublisher,
   ].filter(Boolean).join(" · ");
   return (
@@ -333,11 +325,7 @@ function MarketplacePluginCard(props: {
         {/* Capabilities / Extensions Chips */}
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Badge
-            label={
-              props.item.runtime === "sidecar"
-                ? t("settings.plugins.runtimeSidecar")
-                : t("settings.plugins.runtimeScript")
-            }
+            label={t("settings.plugins.runtimeSidecar")}
             tone="muted"
           />
           <If when={(props.item.extensions ?? []).length > 0}>
@@ -467,7 +455,6 @@ export function SettingsPluginsSection(props: {
     initialPluginsState?.selectedCategory ?? "all",
   );
   const searchQuery = signal(initialPluginsState?.searchQuery ?? "");
-  const importing = signal(false);
   const inspectedItem = signal<OfficialPluginCatalogItem | null>(null);
 
   let prevConfigReqSeq = requestedSettingsEntry()?.seq ?? 0;
@@ -589,55 +576,6 @@ export function SettingsPluginsSection(props: {
     if (notice) queueMicrotask(() => dismissToast(notice.id));
   });
 
-  const handleImportArchive = async () => {
-    if (importing()) return;
-    importing.set(true);
-    try {
-      const reviewWindow = currentWindowId();
-      const picked = await OsShell.pickFile(
-        "",
-        t("settings.plugins.pickArchiveTitle"),
-        t("settings.plugins.archiveFilterName"),
-        "*.vfplugin;*.zip",
-      );
-      if (!picked || !picked.trim()) return;
-      const installed = await installPluginFromArchive(picked.trim(), reviewWindow);
-      activeTab.set("installed");
-      showNotice(
-        t("settings.plugins.installSuccess", {
-          name: localizedPluginText(installed.manifest.name, installed.manifest.nameZh),
-        }),
-      );
-    } catch (err) {
-      if (err instanceof PluginReviewCancelled) return;
-      showNotice(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      importing.set(false);
-    }
-  };
-
-  const handleImportFolder = async () => {
-    if (importing()) return;
-    importing.set(true);
-    try {
-      const reviewWindow = currentWindowId();
-      const picked = await OsShell.pickFolder("", t("settings.plugins.pickFolderTitle"));
-      if (!picked || !picked.trim()) return;
-      const installed = await installPluginFromFolder(picked.trim(), reviewWindow);
-      activeTab.set("installed");
-      showNotice(
-        t("settings.plugins.installSuccess", {
-          name: localizedPluginText(installed.manifest.name, installed.manifest.nameZh),
-        }),
-      );
-    } catch (err) {
-      if (err instanceof PluginReviewCancelled) return;
-      showNotice(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      importing.set(false);
-    }
-  };
-
   const handleInstallOfficial = async (item: OfficialPluginCatalogItem) => {
     const migrating = needsPluginMigration(item.id);
     try {
@@ -681,7 +619,7 @@ export function SettingsPluginsSection(props: {
           when={configuringPlugin()}
           else={
             <View class="gap-4">
-              {/* Top Marketplace Toolbar: View Switcher (Marketplace / Installed) + Refresh + Local Install Menu */}
+              {/* Plugin views and refresh */}
               <View class="flex-row flex-wrap items-center justify-between gap-3">
           <Tabs
             testID="plugins-view-tabs"
@@ -764,55 +702,18 @@ export function SettingsPluginsSection(props: {
             </Tab>
           </Tabs>
 
-          <View class="flex-row items-center gap-2">
-            <Button
-              testID="plugins-refresh-catalog-btn"
-              label={t("settings.plugins.refreshCatalog")}
-              icon="refresh-cw"
-              variant="outline"
-              size="sm"
-              disabled={catalogRefreshing()}
-              onPress={() => {
-                void refreshInstalledPlugins();
-                void refreshOfficialPluginCatalog();
-              }}
-            />
-
-            <Menu
-              align="end"
-              trigger={
-                <BaseButton
-                  testID="plugins-local-menu-btn"
-                  disabled={importing()}
-                  accessibilityLabel={t("settings.plugins.localMenuA11y")}
-                  class={`h-8 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card px-2.5 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                >
-                  <Icon name="package" size={14} tone="muted" />
-                  <Text class="text-xs font-medium text-foreground">
-                    {t("settings.plugins.localMenuBtn")}
-                  </Text>
-                  <Icon name="chevron-down" size={12} tone="muted" />
-                </BaseButton>
-              }
-            >
-              <MenuItem
-                label={t("settings.plugins.installArchiveBtn")}
-                icon="package"
-                onSelect={() => void handleImportArchive()}
-              />
-              <MenuItem
-                label={t("settings.plugins.installFolderBtn")}
-                icon="folder-open"
-                onSelect={() => void handleImportFolder()}
-              />
-              <MenuSeparator />
-              <MenuItem
-                label={t("settings.plugins.openPluginsDir")}
-                icon="folder"
-                onSelect={() => void openPluginsDirectory()}
-              />
-            </Menu>
-          </View>
+          <Button
+            testID="plugins-refresh-catalog-btn"
+            label={t("settings.plugins.refreshCatalog")}
+            icon="refresh-cw"
+            variant="outline"
+            size="sm"
+            disabled={catalogRefreshing()}
+            onPress={() => {
+              void refreshInstalledPlugins();
+              void refreshOfficialPluginCatalog();
+            }}
+          />
         </View>
 
         <If when={migrations().length > 0 && activeTab() !== "runtime"}>
@@ -974,13 +875,6 @@ export function SettingsPluginsSection(props: {
                         selectedCategory.set("all");
                       }}
                     />
-                    <Button
-                      label={t("settings.plugins.installArchiveBtn")}
-                      icon="package"
-                      variant="ghost"
-                      size="xs"
-                      onPress={() => void handleImportArchive()}
-                    />
                   </View>
                 </View>
               }
@@ -1059,13 +953,6 @@ export function SettingsPluginsSection(props: {
                       size="xs"
                       onPress={() => activeTab.set("marketplace")}
                     />
-                    <Button
-                      label={t("settings.plugins.installArchiveBtn")}
-                      icon="package"
-                      variant="outline"
-                      size="xs"
-                      onPress={() => void handleImportArchive()}
-                    />
                   </View>
                 </View>
               }
@@ -1097,8 +984,8 @@ export function SettingsPluginsSection(props: {
                             <View class="flex-1 min-w-0 gap-1">
                               <InstalledPluginHeading manifest={m()} />
                               <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
-                                <If when={m().sandbox === "selected-files-v1"}>
-                                  <Badge label={t("settings.plugins.sandboxFiles")} tone="muted" />
+                                <If when={m().sandbox}>
+                                  <Badge label={sandboxLabel(m().sandbox)} tone="muted" />
                                 </If>
                                 <Each of={m().permissions ?? []} key={(perm) => perm}>
                                   {(perm) => (
@@ -1483,9 +1370,7 @@ export function SettingsPluginsSection(props: {
                         {t("settings.plugins.detailRuntime")}
                       </Text>
                       <Text class="text-xs font-medium text-foreground">
-                        {item().runtime === "sidecar"
-                          ? t("settings.plugins.runtimeSidecar")
-                          : t("settings.plugins.runtimeScript")}
+                        {t("settings.plugins.runtimeSidecar")}
                       </Text>
                     </View>
                     <If when={pkgSize()}>

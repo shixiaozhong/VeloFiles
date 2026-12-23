@@ -38,7 +38,7 @@ async function withProvider(run: () => Promise<void>) {
       `official.smart-collections-${PluginHost.platformArchKey()}.vfplugin`,
     );
     expect(asset).not.toBeNull();
-    const plugin = await installPluginFromArchive(asset!, null, undefined, "official.smart-collections", true);
+    const plugin = await installPluginFromArchive(asset!, null, undefined, "official.smart-collections");
     expect(plugin.manifest.official).toBe(true);
     setPluginEnabled(plugin.id, true);
     await run();

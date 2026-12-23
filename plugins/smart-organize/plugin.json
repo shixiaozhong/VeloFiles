@@ -3,7 +3,7 @@
   "id": "official.smart-organize",
   "name": "Smart Organizer",
   "nameZh": "自动整理",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "VeloFiles Official",
   "description": "Preview and run folder rules, watch for new files, or group selected files by category or extension.",
   "descriptionZh": "预览并执行文件夹规则，可监听新增文件，也可右键按类型或扩展名归档。",
@@ -22,6 +22,7 @@
   "official": true,
   "minAppVersion": "0.5.0",
   "runtime": "sidecar",
+  "sandbox": "directory-plan-v1",
   "entry": "velofiles-smart-organize.exe",
   "permissions": [
     "fs:read",
@@ -31,6 +32,7 @@
     "actions": [
       {
         "id": "organize-selected",
+        "effect": "organize",
         "title": "Organize Files into Subfolders",
         "titleZh": "按类型自动归档到子文件夹",
         "icon": "zap",

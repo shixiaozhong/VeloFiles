@@ -5,9 +5,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use regex::{Regex, RegexBuilder};
 
-use crate::ops::{
-    classify_kind, has_custom_folder_icon, is_entry_hidden, is_protected_system_entry,
-};
+use crate::ops::classify_kind;
 use crate::types::{
     FileEntry, FileKind, SmartConditionField, SmartConditionInput, SmartConditionOp,
     SmartMatchMode, SmartQueryRequest, SmartQueryResult,
@@ -417,21 +415,13 @@ fn matches_all_conditions(
     }
 }
 
-fn build_file_entry(item: &fs::DirEntry, meta: Option<&fs::Metadata>) -> FileEntry {
-    let entry_path = item.path();
-    let name = item.file_name().to_string_lossy().into_owned();
-    let is_dir = meta.map(|m| m.is_dir()).unwrap_or(false);
-    let is_hidden = is_entry_hidden(&name, meta);
-    let size = if is_dir {
-        0.0
-    } else {
-        meta.map(|m| m.len() as f64).unwrap_or(0.0)
-    };
-    let modified_ms = meta
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.0);
+fn build_file_entry(dir: &Path, item: plugin_io::Item) -> FileEntry {
+    let name = item.name;
+    let entry_path = dir.join(&name);
+    let is_dir = item.dir;
+    let is_hidden = item.hidden;
+    let size = if is_dir { 0. } else { item.size as f64 };
+    let modified_ms = item.modified_ms as f64;
     let extension = if is_dir {
         String::new()
     } else {
@@ -442,7 +432,7 @@ fn build_file_entry(item: &fs::DirEntry, meta: Option<&fs::Metadata>) -> FileEnt
             .unwrap_or_default()
     };
     let kind = classify_kind(is_dir, &extension);
-    let has_custom_icon = has_custom_folder_icon(is_dir, meta);
+    let has_custom_icon = item.custom_icon.then_some(true);
 
     FileEntry {
         matched_rules: vec![],
@@ -460,10 +450,11 @@ fn build_file_entry(item: &fs::DirEntry, meta: Option<&fs::Metadata>) -> FileEnt
 
 /// Evaluates a multi-directory smart collection query off the UI thread.
 pub fn query_smart_collection(req: &SmartQueryRequest) -> Result<SmartQueryResult, String> {
-    query_with_cancel(req, &std::sync::atomic::AtomicBool::new(false))
+    query_with_cancel(None, req, &std::sync::atomic::AtomicBool::new(false))
 }
 
 pub(crate) fn query_with_cancel(
+    scope: Option<u64>,
     req: &SmartQueryRequest,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<SmartQueryResult, String> {
@@ -550,7 +541,7 @@ pub(crate) fn query_with_cancel(
             continue;
         }
         let root_path = Path::new(trimmed);
-        if !root_path.is_dir() {
+        if scope.is_none() && !root_path.is_dir() {
             missing_roots.push(trimmed.to_owned());
             continue;
         }
@@ -564,7 +555,17 @@ pub(crate) fn query_with_cancel(
 
     'walk: while let Some((dir, depth)) = queue.pop_front() {
         checkpoint()?;
-        let Ok(read_dir) = fs::read_dir(&dir) else {
+        type Items = Box<dyn Iterator<Item = Result<plugin_io::Item, String>>>;
+        let listing: Result<Items, String> = match scope {
+            Some(id) => plugin_io::directory(id, &dir).map(|it| Box::new(it) as Items),
+            None => fs::read_dir(&dir)
+                .map(|it| {
+                    Box::new(it.map(|e| e.and_then(plugin_io::item).map_err(|e| e.to_string())))
+                        as Items
+                })
+                .map_err(|e| e.to_string()),
+        };
+        let Ok(read_dir) = listing else {
             // A missing subtree is as important as an unavailable root to a watcher.
             missing_roots.push(dir.to_string_lossy().into_owned());
             continue;
@@ -573,22 +574,11 @@ pub(crate) fn query_with_cancel(
         for result in read_dir {
             checkpoint()?;
             let item = result.map_err(|e| format!("Cannot enumerate {}: {e}", dir.display()))?;
-            let metadata = item
-                .metadata()
-                .map_err(|e| format!("Cannot inspect {}: {e}", item.path().display()))?;
-            let is_symlink = metadata.file_type().is_symlink();
-            let meta = Some(metadata);
-            #[cfg(windows)]
-            let is_symlink = is_symlink
-                || meta.as_ref().is_some_and(|m| {
-                    use std::os::windows::fs::MetadataExt;
-                    m.file_attributes() & 0x400 != 0 // directory junctions as well as symlinks
-                });
-            if is_protected_system_entry(meta.as_ref()) {
+            let is_symlink = item.link;
+            if item.protected {
                 continue;
             }
-
-            let mut entry = build_file_entry(&item, meta.as_ref());
+            let mut entry = build_file_entry(&dir, item);
             if !req.include_hidden && entry.is_hidden {
                 continue;
             }
@@ -752,7 +742,7 @@ mod tests {
         assert_eq!(result.entries[1].matched_rules, [1]);
         req.snapshot = true;
         assert_eq!(query_smart_collection(&req).unwrap().entries.len(), 3);
-        assert!(query_with_cancel(&req, &std::sync::atomic::AtomicBool::new(true)).is_err());
+        assert!(query_with_cancel(None,&req, &std::sync::atomic::AtomicBool::new(true)).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

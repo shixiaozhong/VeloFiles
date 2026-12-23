@@ -155,18 +155,7 @@ impl RepoStatusData {
 /// for `repo_root` and returns the aggregated status snapshot.
 pub fn scan_repo(repo_root: &Path, timeout: Duration) -> Result<RepoStatusData, String> {
     let fp_before = git_meta_fingerprint(repo_root);
-    let raw = cli::run_git(
-        repo_root,
-        &[
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=normal",
-            "--ignored=matching",
-        ],
-        timeout,
-    )?;
+    let raw = cli::status(repo_root,timeout)?;
     let fp_after = git_meta_fingerprint(repo_root);
     let fingerprint = if fp_after != 0 { fp_after } else { fp_before };
     Ok(parse_porcelain_v2(repo_root, &raw, fingerprint))

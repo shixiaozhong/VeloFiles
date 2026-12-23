@@ -1,9 +1,22 @@
 import { cleanup, View } from "nsh";
 import { t } from "../../i18n";
 import { finishPluginReview, pluginReview, localizedPluginText } from "../../store";
-import type { PluginPermission } from "../../store/plugins";
+import type { PluginPermission, PluginSandbox } from "../../store/plugins";
 import { Badge, Button, Dialog, Text } from "../../ui";
 import { PluginTrustBadge } from "./PluginTrustBadge";
+
+export function sandboxLabel(policy?: PluginSandbox): string {
+  switch (policy) {
+    case "selected-files-v1": return t("settings.plugins.sandboxFiles");
+    case "metadata-v1": return t("settings.plugins.sandboxMetadata");
+    case "preview-v1": return t("settings.plugins.sandboxPreview");
+    case "transform-v1": return t("settings.plugins.sandboxTransform");
+    case "repository-status-v1": return t("settings.plugins.sandboxRepository");
+    case "directory-plan-v1": return t("settings.plugins.sandboxPlan");
+    case "directory-query-v1": return t("settings.plugins.sandboxQuery");
+    default: return t("settings.plugins.officialRequired");
+  }
+}
 
 export function permissionLabel(perm: PluginPermission): string {
   switch (perm) {
@@ -13,7 +26,7 @@ export function permissionLabel(perm: PluginPermission): string {
     case "fs:delete": return t("settings.plugins.trashPermission");
     case "clipboard:read": return t("settings.plugins.readClipboard");
     case "clipboard:write": return t("settings.plugins.writeClipboard");
-    case "shell:exec": return t("settings.plugins.permExec");
+    case "git:status": return t("settings.plugins.permGitStatus");
     default: return perm;
   }
 }
@@ -43,12 +56,12 @@ export function PluginAccessDialog(props: { windowId: string }) {
             <View class="flex-row items-center gap-2">
               <PluginTrustBadge testID="plugin-review-trust" manifest={m()} />
               <Text class="flex-1 text-xs text-foreground">
-                {m().verifiedPublisher ? t("settings.plugins.verifiedPublisher", {name: m().verifiedPublisher!}) : t("settings.plugins.reviewWarning")}
+                {m().verifiedPublisher ? t("settings.plugins.verifiedPublisher", {name: m().verifiedPublisher!}) : t("settings.plugins.officialRequired")}
               </Text>
             </View>
-            <If when={m().runtime === "sidecar"}>
-              <Text class="text-xs text-foreground">{m().sandbox === "selected-files-v1" ? t("settings.plugins.sandboxFiles") : t("settings.plugins.nativeAccess")}</Text>
-            </If>
+            <Text class="text-xs text-foreground">
+              {sandboxLabel(m().sandbox)}
+            </Text>
             <Text class="text-xs font-semibold text-foreground">
               {m().permissions?.length ? t("settings.plugins.reviewPermissions") : t("settings.plugins.noPermissions")}
             </Text>

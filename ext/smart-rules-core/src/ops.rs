@@ -1,5 +1,5 @@
 use crate::types::FileKind;
-use std::fs;
+
 
 pub(crate) fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
     if is_dir {
@@ -31,57 +31,5 @@ pub(crate) fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
             FileKind::Executable
         }
         _ => FileKind::File,
-    }
-}
-
-pub(crate) fn is_protected_system_entry(meta: Option<&fs::Metadata>) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-        const SUPER_HIDDEN: u32 = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
-        if let Some(m) = meta {
-            return (m.file_attributes() & SUPER_HIDDEN) == SUPER_HIDDEN;
-        }
-    }
-    let _ = meta;
-    false
-}
-
-pub(crate) fn has_custom_folder_icon(is_dir: bool, meta: Option<&fs::Metadata>) -> Option<bool> {
-    if !is_dir {
-        return None;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
-        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-        if let Some(m) = meta {
-            if (m.file_attributes() & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)) != 0 {
-                return Some(true);
-            }
-        }
-    }
-    let _ = meta;
-    None
-}
-
-pub(crate) fn is_entry_hidden(name: &str, meta: Option<&fs::Metadata>) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        let _ = name;
-        if let Some(m) = meta {
-            return (m.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0;
-        }
-        false
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        name.starts_with('.')
     }
 }

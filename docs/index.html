@@ -164,7 +164,7 @@
 
           <div role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden="until-found">
             <div class="pane-inner">
-              <pre class="cmd-box"><code id="source-cmd"><span class="cmd-line">git clone https://github.com/shixiaozhong/VeloFiles.git</span><span class="cmd-line">cd VeloFiles</span><span class="cmd-line">cargo build --manifest-path ext/plugin-host/Cargo.toml --bin VeloFilesPluginHost</span><span class="cmd-line">nsh check</span><span class="cmd-line">nsh build</span><span class="cmd-line">nsh run</span></code></pre>
+              <pre class="cmd-box"><code id="source-cmd"><span class="cmd-line">git clone https://github.com/shixiaozhong/VeloFiles.git</span><span class="cmd-line">cd VeloFiles</span><span class="cmd-line">nsh check</span><span class="cmd-line">nsh build</span><span class="cmd-line">nsh run</span></code></pre>
               <div class="pane-note">
                 <span data-i18n="install.sourceNote">Windows 10/11 · Rust 1.100+ (MSVC) · NSH CLI 0.10.1+</span>
                 <a href="https://github.com/shixiaozhong/VeloFiles/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener" data-i18n="install.devGuide">Build guide</a>
@@ -925,7 +925,7 @@
             <span class="crate-name">ext/plugin-host</span>
             <span class="crate-tag">Plugins</span>
           </div>
-          <p class="crate-desc" data-i18n="arch.c5">Verifies plugin signatures and runs scripts in VeloFilesPluginHost.exe. The plugin-process module reuses workers and stops unresponsive processes.</p>
+          <p class="crate-desc" data-i18n="arch.c5">Verifies official signatures and starts plugins in Windows AppContainer. The host grants file handles and directory metadata on demand and retires idle or unresponsive workers.</p>
         </li>
         <li class="crate-card">
           <div class="crate-head">
@@ -945,7 +945,7 @@
       </details>
       <details id="help-trust">
         <summary data-i18n="help.trust">What does a verified signature mean?</summary>
-        <p data-i18n="help.trustText">It verifies who signed the plugin and that its contents are unchanged. Online installs require a trusted signature. Local imports accept .vfplugin, ZIP and plugin folders. Native plugins may have your account’s permissions, so check the source before importing.</p>
+        <p data-i18n="help.trustText">VeloFiles only installs and runs officially signed plugins. The signature verifies the publisher and the integrity of the files. Plugins run in Windows AppContainer. Review which files and operations VeloFiles makes available before installing.</p>
       </details>
       <details id="help-monitor">
         <summary data-i18n="help.monitor">Where can I check plugin activity?</summary>

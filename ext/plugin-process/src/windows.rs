@@ -1,9 +1,6 @@
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::os::windows::process::{ChildExt, CommandExt};
-use std::process::{Child, Command};
 use windows_sys::Win32::System::JobObjects::*;
-use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, ResumeThread};
 
 pub fn create_job(max_processes: u32) -> io::Result<OwnedHandle> {
     // A non-inheritable handle owned only by VeloFiles. Closing it also cleans up
@@ -37,24 +34,6 @@ pub fn create_job(max_processes: u32) -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-pub fn spawn(cmd: &mut Command) -> io::Result<(Child, OwnedHandle)> {
-    let job = create_job(32)?;
-    // No plugin code may run before the process is in its job.
-    let mut child = cmd
-        .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
-        .spawn()?;
-    // SAFETY: child owns the process and primary thread handles until we return.
-    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
-        || unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) } == u32::MAX
-    {
-        let err = io::Error::last_os_error();
-        let _ = child.kill();
-        return Err(err);
-    }
-    Ok((child, job))
-}
-
-use std::os::windows::io::AsHandle;
 use std::time::Instant;
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 
@@ -65,10 +44,6 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    pub fn new(process: &crate::Process) -> Self {
-        Self::from_handles(&process.job, process.child.as_handle())
-    }
-
     pub fn from_handles(
         job: &std::sync::Arc<OwnedHandle>,
         child: std::os::windows::io::BorrowedHandle<'_>,

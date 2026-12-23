@@ -222,21 +222,21 @@ impl FilePreview {
     /// Executes an installed preview sidecar executable (e.g. `official.model3d-preview`) off the
     /// UI thread and returns its unified [`FilePreviewResult`] (including zero-copy GPU `mesh3d`).
     pub async fn run_preview_sidecar(
-        sidecar_exe_path: String,
+        plugin_id: String,
+        entry_rel: String,
         target_file_path: String,
         request_json: String,
         timeout_ms: u32,
-        worker_plugin_id: Option<String>,
     ) -> Result<FilePreviewResult, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(move || {
                 sidecar::run_preview_sidecar(
-                    &sidecar_exe_path,
+                    &plugin_id,
+                    &entry_rel,
                     &target_file_path,
                     &request_json,
                     timeout_ms,
-                    worker_plugin_id.as_deref(),
                 )
             })
             .await
@@ -245,11 +245,11 @@ impl FilePreview {
         #[cfg(target_arch = "wasm32")]
         {
             sidecar::run_preview_sidecar(
-                &sidecar_exe_path,
+                &plugin_id,
+                &entry_rel,
                 &target_file_path,
                 &request_json,
                 timeout_ms,
-                worker_plugin_id.as_deref(),
             )
         }
     }

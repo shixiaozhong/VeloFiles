@@ -17,7 +17,11 @@ fn framed() {
         let mut bytes = vec![0; u32::from_le_bytes(header[8..].try_into().unwrap()) as usize];
         input.read_exact(&mut bytes).unwrap();
         let mode = std::str::from_utf8(&bytes).unwrap();
-        let response = std::process::id().to_string();
+        let response = if let Some(path) = mode.strip_prefix("read ") {
+            std::fs::read(path).is_err().to_string()
+        } else {
+            std::process::id().to_string()
+        };
         header[8..].copy_from_slice(&(response.len() as u32).to_le_bytes());
         match mode {
             "crash" => std::process::abort(),
@@ -45,7 +49,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--velofiles-worker-v1") {
         return framed();
     }
-    if let Some(marker) = std::env::args().nth(1) {
+    if let Some(marker) = std::env::args()
+        .nth(1)
+        .filter(|m| m != "--selected-files-v1")
+    {
         std::thread::sleep(Duration::from_millis(1200));
         std::fs::write(marker, "orphan").unwrap();
         return;
@@ -61,6 +68,7 @@ fn main() {
             "crash" => std::process::abort(),
             "hang" => hang(),
             "oversize" => println!("{}", "x".repeat(9 * 1024 * 1024)),
+            s if s.starts_with("read ") => println!("{}", std::fs::read(&s[5..]).is_err()),
             "noisy" => {
                 io::stderr().write_all(&vec![b'e'; 1024 * 1024]).unwrap();
                 println!("ok");
@@ -83,12 +91,16 @@ fn main() {
                 hang();
             }
             s if s.starts_with("tree ") => {
-                let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                match std::process::Command::new(std::env::current_exe().unwrap())
                     .arg(&s[5..])
                     .spawn()
-                    .unwrap();
-                let _ = child.wait();
-                hang();
+                {
+                    Ok(mut child) => {
+                        let _ = child.wait();
+                        println!("unexpected");
+                    }
+                    Err(_) => println!("blocked"),
+                }
             }
             _ => println!("ok"),
         }

@@ -1,12 +1,9 @@
 //! Sidecar preview execution protocol for external binary plugins (e.g. `official.model3d-preview`).
 //!
-//! Spawns a sidecar executable with `CREATE_NO_WINDOW`, writes a JSON request to `stdin`,
+//! Delegates signed plugin execution to the plugin host
 //! and reads either a pure JSON preview response (`markdown`, `code`, `text`, `table`, `kv`,
 //! `image`) or a 1-line JSON header + raw 12-byte-per-vertex `mesh3d` binary buffer from `stdout`,
 //! registering the mesh directly into [`crate::model3d::store_cached_mesh`] with zero JS copy.
-
-use std::path::Path;
-use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -267,26 +264,18 @@ pub fn parse_sidecar_stdout(raw: &[u8], total_bytes: f64) -> Result<FilePreviewR
 
 /// Executes a preview sidecar binary with `request_json` on `stdin` and parses its response.
 pub fn run_preview_sidecar(
-    exe_path: &str,
+    plugin_id: &str,
+    entry_rel: &str,
     target_file_path: &str,
     request_json: &str,
     timeout_ms: u32,
-    worker_plugin_id: Option<&str>,
 ) -> Result<FilePreviewResult, String> {
-    let exe = Path::new(exe_path);
-    if !exe.is_file() {
-        return Err(format!("Plugin sidecar executable not found: “{exe_path}”."));
-    }
     let total_bytes = std::fs::metadata(target_file_path)
         .map(|m| m.len() as f64)
         .unwrap_or(0.0);
 
-    let input = request_json.as_bytes().to_vec();
-    let timeout = Duration::from_millis(timeout_ms.clamp(500, 60_000) as u64);
-    let raw_out = if let Some(id) = worker_plugin_id {
-        plugin_process::run_reused(id, exe, plugin_process::WorkerKind::Preview, input, timeout)?
-    } else {
-        plugin_process::run_named(exe.parent().and_then(Path::file_name).and_then(|v| v.to_str()).unwrap_or("preview"), exe, input, timeout, 64 * 1024 * 1024)?
-    };
+    let raw_out = plugin_host::run_preview_sidecar(
+        plugin_id, entry_rel, target_file_path, request_json.as_bytes().to_vec(), timeout_ms,
+    )?;
     parse_sidecar_stdout(&raw_out, total_bytes)
 }
