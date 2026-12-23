@@ -18,7 +18,7 @@ async function installOrganizer(app: Awaited<ReturnType<typeof open>>) {
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
   await app.press("id:settings-nav-plugins");
-  await app.waitFor("id:plugins-marketplace-view");
+  await app.waitFor("id:plugins-catalog-view");
   await app.press("id:plugins-category-automation");
   await app.press("id:official-plugin-install-btn-official.smart-organize");
   await app.waitFor("id:plugin-review-approve");

@@ -7,6 +7,7 @@ export function Dialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  heading?: JSX.Element;
   description?: string;
   class?: string;
   testID?: string;
@@ -25,9 +26,13 @@ export function Dialog(props: {
       class={`m-auto ${props.class ?? "w-[400px]"} max-w-full gap-4 rounded-lg border border-border bg-popover p-5 shadow-xl`}
     >
       <View class="gap-1">
-        <Text role="header" class="text-base font-semibold text-popover-foreground">
-          {props.title}
-        </Text>
+        <If when={props.heading} else={
+          <Text role="header" class="text-base font-semibold text-popover-foreground">
+            {props.title}
+          </Text>
+        }>
+          {props.heading}
+        </If>
         <If when={props.description}>
           {(desc) => <Text class="text-sm text-muted-foreground">{desc()}</Text>}
         </If>

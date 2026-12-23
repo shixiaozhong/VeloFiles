@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
 Builds all official Windows sidecars into `.vfplugin` packages and generates a unified
-`plugins-registry.json` for GitHub Releases or local Marketplace testing.
+`plugins-registry.json` for GitHub Releases or local plugin catalog testing.
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(

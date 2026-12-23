@@ -52,7 +52,7 @@ test("Smart Collections are opt-in: hidden by default, enabled via Settings, and
     await app.press("label:Settings");
     await app.waitFor("id:settings-view");
     await app.press("id:settings-nav-plugins");
-    await app.waitFor("id:plugins-marketplace-view");
+    await app.waitFor("id:plugins-catalog-view");
     await app.press("id:plugins-category-files");
     await app.press("id:official-plugin-install-btn-official.smart-collections");
     await app.waitFor("id:plugin-review-approve");

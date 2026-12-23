@@ -1,5 +1,5 @@
-// Dedicated rich settings panel for the official `official.model3d-preview` plugin,
-// rendered inside Settings -> Plugin Marketplace -> Installed.
+// Dedicated rich settings panel for the official `official.file-preview-pack` plugin,
+// rendered inside Settings -> Plugins -> Installed.
 import { View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { t } from "../../i18n";

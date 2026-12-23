@@ -277,8 +277,8 @@ jobs:
 
             如果卸载旧版后无法打开文件夹或使用 Win+E，请用原 Windows 账户运行本版 **setup.exe 安装包**，安装到原目录后从 Windows 设置中卸载 VeloFiles。无需启动应用。
 
-            ### Optional Official Plugins (On-Demand Install in Settings -> Plugin Marketplace)
-            - **Unified Marketplace Registry**: `plugins-registry.json`
+            ### Optional Plugins (Settings -> Plugins -> Browse Plugins)
+            - **Official Plugin Registry**: `plugins-registry.json`
             - **Official native plugins** for Windows x64 and ARM64, including File Preview Extensions, Git Integration, Smart Collections and Smart Organizer.
 
             ### Auto-Update & Verification

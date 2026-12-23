@@ -1,5 +1,5 @@
 // Dedicated rich settings panel for the official `official.git-integration` plugin,
-// rendered inside Settings -> Plugin Marketplace -> plugin settings sub-page.
+// rendered inside Settings -> Plugins -> plugin settings sub-page.
 import { cleanup, linkedSignal, signal, View } from "nsh";
 import { Switch } from "nsh/base";
 import { t } from "../../i18n";

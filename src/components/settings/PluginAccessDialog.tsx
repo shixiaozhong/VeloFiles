@@ -1,9 +1,27 @@
 import { cleanup, View } from "nsh";
 import { t } from "../../i18n";
 import { finishPluginReview, pluginReview, localizedPluginText } from "../../store";
-import type { PluginPermission, PluginSandbox } from "../../store/plugins";
+import type { PluginManifest, PluginPermission, PluginSandbox } from "../../store/plugins";
 import { Badge, Button, Dialog, Text } from "../../ui";
 import { PluginTrustBadge } from "./PluginTrustBadge";
+
+export function PluginNameWithVersion(props: {
+  plugin: Pick<PluginManifest, "name" | "nameZh" | "version">;
+  detail?: boolean;
+}) {
+  const prefix = props.detail ? "plugin-detail" : "plugin-review";
+  return (
+    <View class="flex-row flex-wrap items-center gap-x-2">
+      <Text testID={`${prefix}-name`} role="header"
+        class={props.detail ? "text-base font-semibold text-popover-foreground" : "text-sm font-semibold text-foreground"}>
+        {localizedPluginText(props.plugin.name, props.plugin.nameZh)}
+      </Text>
+      <Text testID={`${prefix}-version`} class="text-xs font-normal text-muted-foreground tabular-nums">
+        {`v${props.plugin.version}`}
+      </Text>
+    </View>
+  );
+}
 
 export function sandboxLabel(policy?: PluginSandbox): string {
   switch (policy) {
@@ -49,10 +67,7 @@ export function PluginAccessDialog(props: { windowId: string }) {
       <If when={current()}>
         {(m) => (
           <View class="gap-3">
-            <View class="gap-1">
-              <Text class="text-sm font-semibold text-foreground">{localizedPluginText(m().name, m().nameZh)}</Text>
-              <Text class="text-xs text-muted-foreground">{m().id} · v{m().version}</Text>
-            </View>
+            <PluginNameWithVersion plugin={m()} />
             <View class="flex-row items-center gap-2">
               <PluginTrustBadge testID="plugin-review-trust" manifest={m()} />
               <Text class="flex-1 text-xs text-foreground">

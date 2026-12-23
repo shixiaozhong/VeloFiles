@@ -1,4 +1,4 @@
-// Official plugin marketplace, installed plugin settings and runtime activity.
+// Official plugin catalog, installed plugin settings and runtime activity.
 import { cleanup, computed, effect, keymap, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton, Switch, Tab, Tabs } from "nsh/base";
 import { t } from "../../i18n";
@@ -57,7 +57,7 @@ import {
   type IconName,
 } from "../../ui";
 import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings";
-import { permissionLabel, sandboxLabel } from "./PluginAccessDialog";
+import { permissionLabel, PluginNameWithVersion, sandboxLabel } from "./PluginAccessDialog";
 import { PluginRuntime } from "./PluginRuntime";
 import { PluginTrustBadge } from "./PluginTrustBadge";
 import { SmartOrganizePluginSettings } from "./SmartOrganizePluginSettings";
@@ -69,7 +69,7 @@ import {
   patchSettingsTabState,
   PLUGINS_KEYWORDS,
   requestedSettingsEntry,
-  type MarketplaceCategoryFilter,
+  type PluginCategoryFilter,
   type PluginsViewTab,
   type ShowCardFn,
 } from "./settingsShared";
@@ -79,12 +79,12 @@ const SWITCH_THUMB_CLASS =
   "size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5";
 
 interface CategoryMeta {
-  id: MarketplaceCategoryFilter;
+  id: PluginCategoryFilter;
   icon: IconName;
   label: () => string;
 }
 
-const MARKETPLACE_CATEGORIES: CategoryMeta[] = [
+const PLUGIN_CATEGORIES: CategoryMeta[] = [
   { id: "all", icon: "layout-grid", label: () => t("settings.plugins.catAll") },
   { id: "preview", icon: "eye", label: () => t("settings.plugins.catPreview") },
   { id: "files", icon: "folder", label: () => t("settings.plugins.catFiles") },
@@ -143,9 +143,7 @@ function InstalledPluginHeading(props: { manifest: PluginManifest; detail?: bool
   const metadata = () => [
     `v${m().version}`,
     categoryLabel(inferPluginCategory(m())),
-    t("settings.plugins.runtimeSidecar"),
-    m().official ? undefined : m().verifiedPublisher,
-  ].filter(Boolean).join(" · ");
+  ].join(" · ");
   return (
     <View class="gap-1">
       <View class="flex-row flex-wrap items-center gap-1.5">
@@ -266,7 +264,7 @@ function PluginSettingControl(props: {
   );
 }
 
-function MarketplacePluginCard(props: {
+function CatalogPluginCard(props: {
   item: OfficialPluginCatalogItem;
   onInstall: (item: OfficialPluginCatalogItem) => void;
   onUninstall: (plugin: InstalledPlugin) => void;
@@ -308,7 +306,7 @@ function MarketplacePluginCard(props: {
                 {localizedPluginText(props.item.name, props.item.nameZh)}
               </Text>
               <If when={hasUpdate() ? null : installed()?.manifest}>
-                {(manifest) => <PluginTrustBadge testID={`market-trust-${props.item.id}`} manifest={manifest()} />}
+                {(manifest) => <PluginTrustBadge testID={`catalog-trust-${props.item.id}`} manifest={manifest()} />}
               </If>
             </View>
             <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
@@ -322,26 +320,21 @@ function MarketplacePluginCard(props: {
           {localizedPluginText(props.item.description, props.item.descriptionZh)}
         </Text>
 
-        {/* Capabilities / Extensions Chips */}
-        <View class="flex-row flex-wrap items-center gap-1.5">
-          <Badge
-            label={t("settings.plugins.runtimeSidecar")}
-            tone="muted"
-          />
-          <If when={(props.item.extensions ?? []).length > 0}>
+        <If when={(props.item.extensions ?? []).length > 0 || (props.item.actionsCount ?? 0) > 0}>
+          <View class="flex-row flex-wrap items-center gap-1.5">
             <Each of={(props.item.extensions ?? []).slice(0, 6)} key={(ext) => ext}>
               {(ext) => <Badge label={`.${ext().toLowerCase()}`} tone="muted" />}
             </Each>
-          </If>
-          <If when={(props.item.extensions ?? []).length === 0 && (props.item.actionsCount ?? 0) > 0}>
-            <Badge
-              label={t("settings.plugins.capabilityActions", {
-                count: props.item.actionsCount ?? 0,
-              })}
-              tone="muted"
-            />
-          </If>
-        </View>
+            <If when={(props.item.extensions ?? []).length === 0}>
+              <Badge
+                label={t("settings.plugins.capabilityActions", {
+                  count: props.item.actionsCount ?? 0,
+                })}
+                tone="muted"
+              />
+            </If>
+          </View>
+        </If>
       </View>
 
       {/* Card Footer */}
@@ -438,20 +431,20 @@ export function SettingsPluginsSection(props: {
       : getSettingsTabState(props.tabKey)?.plugins;
 
   let prevTabReqSeq = requestedSettingsEntry()?.seq ?? 0;
-  let lastActiveTab: PluginsViewTab = initialPluginsState?.activeTab ?? "marketplace";
+  let lastActiveTab: PluginsViewTab = initialPluginsState?.activeTab ?? "catalog";
   const activeTab = linkedSignal<PluginsViewTab>(() => {
     const req = requestedSettingsEntry();
     const reqSeq = req?.seq ?? 0;
     if (req && req.section === "plugins" && reqSeq !== prevTabReqSeq) {
       prevTabReqSeq = reqSeq;
-      lastActiveTab = "marketplace";
-      return "marketplace";
+      lastActiveTab = "catalog";
+      return "catalog";
     }
     prevTabReqSeq = reqSeq;
     return lastActiveTab;
   });
 
-  const selectedCategory = signal<MarketplaceCategoryFilter>(
+  const selectedCategory = signal<PluginCategoryFilter>(
     initialPluginsState?.selectedCategory ?? "all",
   );
   const searchQuery = signal(initialPluginsState?.searchQuery ?? "");
@@ -557,7 +550,7 @@ export function SettingsPluginsSection(props: {
     return rows;
   });
 
-  const categoryCount = (cat: MarketplaceCategoryFilter): number => {
+  const categoryCount = (cat: PluginCategoryFilter): number => {
     const list = searchFilteredCatalog();
     if (cat === "all") return list.length;
     return list.filter((item) => item.category === cat).length;
@@ -629,25 +622,25 @@ export function SettingsPluginsSection(props: {
             class="flex-row items-center rounded-lg border border-border bg-secondary p-0.5"
           >
             <Tab
-              testID="plugins-tab-marketplace"
-              selected={activeTab() === "marketplace"}
-              accessibilityLabel={t("settings.plugins.tabMarketplace")}
-              onPress={() => activeTab.set("marketplace")}
+              testID="plugins-tab-catalog"
+              selected={activeTab() === "catalog"}
+              accessibilityLabel={t("settings.plugins.browsePlugins")}
+              onPress={() => activeTab.set("catalog")}
               class={`h-7 flex-row items-center gap-1.5 rounded-md px-3 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
             >
               <Icon
                 name="layout-grid"
                 size={13}
-                tone={activeTab() === "marketplace" ? "primary" : "muted"}
+                tone={activeTab() === "catalog" ? "primary" : "muted"}
               />
               <Text
                 class={`text-xs ${
-                  activeTab() === "marketplace"
+                  activeTab() === "catalog"
                     ? "font-semibold text-foreground"
                     : "font-medium text-muted-foreground"
                 }`}
               >
-                {t("settings.plugins.tabMarketplace")}
+                {t("settings.plugins.browsePlugins")}
               </Text>
               <Text class="text-[11px] text-muted-foreground tabular-nums">
                 {String(officialCatalog().length)}
@@ -758,16 +751,16 @@ export function SettingsPluginsSection(props: {
           </View>
         </If>
 
-        {/* VIEW A: Categorized Plugin Marketplace */}
-        <If when={activeTab() === "marketplace"}>
-          <View testID="plugins-marketplace-view" class="gap-4">
+        {/* VIEW A: Official plugin catalog */}
+        <If when={activeTab() === "catalog"}>
+          <View testID="plugins-catalog-view" class="gap-4">
             {/* Search & Category Filter Surface */}
             <View class="gap-3 rounded-xl border border-border bg-background/50 p-3.5">
               <View class="flex-row items-center gap-3">
                 <View class="h-8 flex-1 flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring">
                   <Icon name="search" size={13} tone="muted" class="shrink-0" />
                   <Input
-                    testID="plugins-marketplace-search"
+                    testID="plugins-catalog-search"
                     value={searchQuery()}
                     onChange={(val) => searchQuery.set(val)}
                     placeholder={t("settings.plugins.searchPlaceholder")}
@@ -777,7 +770,7 @@ export function SettingsPluginsSection(props: {
                   />
                   <If when={searchQuery().length > 0}>
                     <IconButton
-                      testID="plugins-marketplace-search-clear"
+                      testID="plugins-catalog-search-clear"
                       icon="x"
                       size="xs"
                       accessibilityLabel={t("settings.plugins.clearSearch")}
@@ -799,7 +792,7 @@ export function SettingsPluginsSection(props: {
                 accessibilityLabel={t("settings.plugins.categoryTabsA11y")}
                 class="flex-row flex-wrap items-center gap-1.5"
               >
-                <Each of={MARKETPLACE_CATEGORIES} key={(c) => c.id}>
+                <Each of={PLUGIN_CATEGORIES} key={(c) => c.id}>
                   {(cat) => {
                     const selected = () => selectedCategory() === cat().id;
                     const count = () => categoryCount(cat().id);
@@ -839,12 +832,12 @@ export function SettingsPluginsSection(props: {
               </Tabs>
             </View>
 
-            {/* Marketplace Cards (2-column balanced grid) */}
+            {/* Catalog cards (2-column balanced grid) */}
             <If
               when={catalogRows().length > 0}
               else={
                 <View
-                  testID="plugins-marketplace-empty"
+                  testID="plugins-catalog-empty"
                   class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 px-6 py-10"
                 >
                   <View class="size-10 items-center justify-center rounded-full bg-muted">
@@ -883,7 +876,7 @@ export function SettingsPluginsSection(props: {
                 <Each of={catalogRows()} key={(r) => r.key}>
                   {(row) => (
                     <View class="flex-row items-stretch gap-3">
-                      <MarketplacePluginCard
+                      <CatalogPluginCard
                         item={row().left}
                         onInstall={(it) => void handleInstallOfficial(it)}
                         onUninstall={(pl) => void handleUninstall(pl)}
@@ -895,7 +888,7 @@ export function SettingsPluginsSection(props: {
                         else={<View class="flex-1 min-w-0" />}
                       >
                         {(rightItem) => (
-                          <MarketplacePluginCard
+                          <CatalogPluginCard
                             item={rightItem()}
                             onInstall={(it) => void handleInstallOfficial(it)}
                             onUninstall={(pl) => void handleUninstall(pl)}
@@ -946,12 +939,12 @@ export function SettingsPluginsSection(props: {
                   </Text>
                   <View class="flex-row items-center gap-2 pt-1">
                     <Button
-                      testID="plugins-go-marketplace-btn"
-                      label={t("settings.plugins.browseMarketplaceBtn")}
+                      testID="plugins-go-catalog-btn"
+                      label={t("settings.plugins.browsePlugins")}
                       icon="layout-grid"
                       variant="primary"
                       size="xs"
-                      onPress={() => activeTab.set("marketplace")}
+                      onPress={() => activeTab.set("catalog")}
                     />
                   </View>
                 </View>
@@ -1073,8 +1066,8 @@ export function SettingsPluginsSection(props: {
                   <Button
                     testID="plugin-settings-back-btn"
                     label={
-                      activeTab() === "marketplace"
-                        ? t("settings.plugins.backToMarketplace")
+                      activeTab() === "catalog"
+                        ? t("settings.plugins.backToCatalog")
                         : t("settings.plugins.backToInstalled")
                     }
                     icon="arrow-left"
@@ -1261,13 +1254,13 @@ export function SettingsPluginsSection(props: {
             if (!open) inspectedItem.set(null);
           }}
           testID="plugin-detail-dialog"
-          title={
-            inspectedItem()
-              ? localizedPluginText(inspectedItem()!.name, inspectedItem()!.nameZh)
-              : ""
-          }
-          description={
-            inspectedItem() ? `v${inspectedItem()!.version} · ${inspectedItem()!.id}` : undefined
+          title={inspectedItem()
+            ? `${localizedPluginText(inspectedItem()!.name, inspectedItem()!.nameZh)} v${inspectedItem()!.version}`
+            : ""}
+          heading={
+            <If when={inspectedItem()}>
+              {(item) => <PluginNameWithVersion plugin={item()} detail />}
+            </If>
           }
           class="w-[460px]"
           footer={

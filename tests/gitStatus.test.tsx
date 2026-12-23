@@ -1,5 +1,5 @@
 // E2E tests for the optional `official.git-integration` sidecar plugin:
-// zero-cost absence before install, one-click install from Plugin Marketplace, dedicated Git
+// zero-cost absence before install, one-click install from the official plugin catalog, dedicated Git
 // settings sub-page, StatusBar live branch pill, invalid CLI degradation, and clean uninstall.
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
@@ -11,7 +11,7 @@ import {
 } from "../src/store";
 import { APP_ENTRY, DESKTOP } from "./testHelpers";
 
-test("keeps Git inactive until installed from Plugin Marketplace, then enables live StatusBar branch pill and dedicated Git settings subpage", async () => {
+test("keeps Git inactive until installed from the official plugin catalog, then enables live StatusBar branch pill and dedicated Git settings subpage", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(`${curDir}\\.nsh`, `git-plugin-e2e-${Date.now()}`);
   const pluginsDir = FileSystem.createDir(root, "_plugins");
@@ -29,9 +29,9 @@ test("keeps Git inactive until installed from Plugin Marketplace, then enables l
     await app.waitFor("id:settings-view");
     expect(app.shows("id:settings-nav-git")).toBe(false);
 
-    // 2. Open Plugin Marketplace -> Developer, install official Git Integration
+    // 2. Open Plugins -> Developer, install official Git Integration
     await app.press("id:settings-nav-plugins");
-    await app.waitFor("id:plugins-marketplace-view");
+    await app.waitFor("id:plugins-catalog-view");
     await app.press("id:plugins-category-developer");
     await app.waitFor("id:official-plugin-official.git-integration");
     await app.press("id:official-plugin-install-btn-official.git-integration");
@@ -44,7 +44,7 @@ test("keeps Git inactive until installed from Plugin Marketplace, then enables l
     await app.waitFor("id:settings-view", { state: "gone" });
     await app.waitFor("id:statusbar-git-pill");
 
-    // 4. Open dedicated Git plugin settings subpage via Marketplace gear icon and verify detected Git CLI + settings
+    // 4. Open dedicated Git plugin settings subpage via plugin settings icon and verify detected Git CLI + settings
     await app.press("label:Settings");
     await app.waitFor("id:settings-view");
     await app.press("id:settings-nav-plugins");

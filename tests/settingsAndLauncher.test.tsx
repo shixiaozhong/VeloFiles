@@ -685,10 +685,10 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
     await app.press("label:1 MB");
     await app.press("label:Spacebar Quick Look");
 
-    // Open Settings -> Plugin Marketplace, install Official File Preview Extensions, and configure all 3D settings right inside the Plugins page
+    // Open Settings -> Plugins, install Official File Preview Extensions, and configure all 3D settings right inside the Plugins page
     await app.press("id:settings-nav-plugins");
     await app.waitFor("id:settings-plugins-section");
-    await app.waitFor("id:plugins-marketplace-view");
+    await app.waitFor("id:plugins-catalog-view");
     await app.press("id:official-plugin-install-btn-official.file-preview-pack");
     await app.waitFor("id:plugin-review-approve");
     await app.press("id:plugin-review-approve");

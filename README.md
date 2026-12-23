@@ -7,7 +7,7 @@
 **A fast, lightweight native Windows file explorer built with Native Shell (NSH) and Rust.**
 
 Tabs & dual panes · File Shelf · Quick Look · Pinyin search · Batch rename · Archive browsing · Cloud drives & WSL · Disk space analysis<br>
-**Plugin Marketplace (preview)** — Add 3D model previews, batch image conversion and Git status badges with plugins.
+**Plugins (preview)** — Add 3D model previews, batch image conversion and Git status badges with plugins.
 
 English · [简体中文](README.zh-CN.md)
 
@@ -18,7 +18,7 @@ English · [简体中文](README.zh-CN.md)
 [![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](docs/DEVELOPMENT.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-[Download for Windows](https://github.com/shixiaozhong/VeloFiles/releases/latest) · [Website](https://shixiaozhong.github.io/VeloFiles/) · [Features](#features) · [Screenshots](#screenshots) · [Plugin Marketplace (preview)](#plugin-marketplace) · [Development](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+[Download for Windows](https://github.com/shixiaozhong/VeloFiles/releases/latest) · [Website](https://shixiaozhong.github.io/VeloFiles/) · [Features](#features) · [Screenshots](#screenshots) · [Plugins (preview)](#plugins) · [Development](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -33,7 +33,7 @@ English · [简体中文](README.zh-CN.md)
 - **Batch rename** — Replace text across filenames or number a set of photos. Preview the new names and check for conflicts before applying changes.
 - **Archive browsing** — Browse ZIP, 7z and RAR archives like folders. Drag out just the files you want to extract.
 - **Disk space analysis** — See which folders take up the most space on a color-coded map, drill down to large files or scan for duplicates.
-- **[Plugin Marketplace](#plugin-marketplace) (preview)** — Use plugins to preview 3D models, convert images in batches or see Git status badges.
+- **[Plugins](#plugins) (preview)** — Use plugins to preview 3D models, convert images in batches or see Git status badges.
 
 ## Screenshots
 
@@ -63,18 +63,18 @@ English · [简体中文](README.zh-CN.md)
 
 </details>
 
-## Plugin Marketplace
+## Plugins
 
-The Plugin Marketplace hasn’t been released yet. The screenshot below shows the development build. Searching for `.stl` brings up **File Preview Extensions**, which lets you preview 3D models with Space.
+Plugin support is currently in development. The screenshot below shows the development build. Searching for `.stl` brings up **File Preview Extensions**, which lets you preview 3D models with Space.
 
 <p align="center">
-  <a href="docs/shots/readme/plugins-en.png"><img src="docs/shots/readme/plugins-en.png" alt="File Preview Extensions and image tools in the marketplace" width="560"></a>
+  <a href="docs/shots/readme/plugins-en.png"><img src="docs/shots/readme/plugins-en.png" alt="Plugin list, search and category filters in Settings" width="560"></a>
 </p>
 
 <details>
-<summary>Browse all official plugins</summary>
+<summary>Browse all plugins</summary>
 
-| Official plugin | What it does |
+| Plugin | What it does |
 | --- | --- |
 | [File Preview Extensions](plugins/file-preview-pack) | Inspect STL, OBJ, GLB, glTF and 3MF models. Preview XLSX, DOCX and JSONL with Space. |
 | [Git Integration](plugins/git-integration) | See file and folder status, the current branch and commits ahead or behind. |
@@ -93,7 +93,7 @@ The Plugin Marketplace hasn’t been released yet. The screenshot below shows th
 <summary>How do I install and monitor plugins?</summary>
 
 - Check response times, CPU and memory under **Activity**. Disable plugins under **Installed**.
-- Install plugins from **Settings → Plugin Marketplace**. VeloFiles only installs and runs plugins signed by VeloFiles. Plugins run in Windows AppContainer. Review the requested access before installing.
+- Install plugins from **Settings → Plugins → Browse Plugins**. VeloFiles only installs and runs plugins signed by VeloFiles. Plugins run in Windows AppContainer. Review the requested access before installing.
 
 </details>
 

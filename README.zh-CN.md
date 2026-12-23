@@ -7,7 +7,7 @@
 **基于 Native Shell (NSH) 与 Rust 构建的轻量级原生 Windows 文件管理器。**
 
 多标签与双栏 · 文件暂存架 · 空格预览 · 拼音搜索 · 批量重命名 · 压缩包浏览 · 云盘与 WSL · 磁盘空间分析<br>
-**插件市场（开发版预览）**　按需安装插件，预览 3D 模型、批量转换图片或显示 Git 状态角标。
+**插件（开发版预览）**　按需安装插件，预览 3D 模型、批量转换图片或显示 Git 状态角标。
 
 [English](README.md) · 简体中文
 
@@ -18,7 +18,7 @@
 [![Built with](https://img.shields.io/badge/built%20with-NSH%20%2B%20Rust-F74C00)](docs/DEVELOPMENT.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 
-[下载 Windows 版](https://github.com/shixiaozhong/VeloFiles/releases/latest) · [官网](https://shixiaozhong.github.io/VeloFiles/) · [主要功能](#主要功能) · [界面截图](#界面截图) · [插件市场（预览）](#插件市场) · [开发指南](docs/DEVELOPMENT.zh-CN.md) · [更新日志](CHANGELOG.zh-CN.md)
+[下载 Windows 版](https://github.com/shixiaozhong/VeloFiles/releases/latest) · [官网](https://shixiaozhong.github.io/VeloFiles/) · [主要功能](#主要功能) · [界面截图](#界面截图) · [插件（预览）](#插件) · [开发指南](docs/DEVELOPMENT.zh-CN.md) · [更新日志](CHANGELOG.zh-CN.md)
 
 </div>
 
@@ -33,7 +33,7 @@
 - **批量重命名**　一次替换多个文件名中的文字，或给整组照片连续编号。应用前可预览新名称，检查是否重名。
 - **压缩包浏览**　像打开文件夹一样浏览 ZIP、7z 和 RAR，拖出需要的文件即可解压。
 - **磁盘空间分析**　通过色块大小看出哪些文件夹最占空间，逐层查找大文件，或扫描重复文件。
-- **[插件市场](#插件市场)（开发版预览）**　通过插件预览 3D 模型、批量转换图片或查看 Git 文件状态。
+- **[插件](#插件)（开发版预览）**　通过插件预览 3D 模型、批量转换图片或查看 Git 文件状态。
 
 ## 界面截图
 
@@ -63,18 +63,18 @@
 
 </details>
 
-## 插件市场
+## 插件
 
-插件市场尚未正式发布。下图展示的是开发版界面。搜索 `.stl` 可以找到「文件预览扩展」，安装后按空格即可预览 3D 模型。
+插件功能尚未正式发布。下图展示的是开发版界面。搜索 `.stl` 可以找到「文件预览扩展」，安装后按空格即可预览 3D 模型。
 
 <p align="center">
-  <a href="docs/shots/readme/plugins-zh-CN.png"><img src="docs/shots/readme/plugins-zh-CN.png" alt="插件市场中的文件预览扩展和图片批量转换工具" width="560"></a>
+  <a href="docs/shots/readme/plugins-zh-CN.png"><img src="docs/shots/readme/plugins-zh-CN.png" alt="设置中的插件列表、搜索框和分类筛选" width="560"></a>
 </p>
 
 <details>
-<summary>查看全部官方插件</summary>
+<summary>查看全部插件</summary>
 
-| 官方插件 | 用途 |
+| 插件 | 用途 |
 | --- | --- |
 | [文件预览扩展](plugins/file-preview-pack) | 按空格查看 STL、OBJ、GLB、glTF 和 3MF 模型，预览 XLSX、DOCX 和 JSONL。 |
 | [Git 仓库集成](plugins/git-integration) | 查看文件和目录状态角标、当前分支及领先或落后的提交数。 |
@@ -93,7 +93,7 @@
 <summary>如何安装插件和查看运行状态？</summary>
 
 - 在「运行监控」中查看耗时、CPU 和内存占用，在「已安装」中停用插件。
-- 在「设置 → 插件市场」安装插件。VeloFiles 只安装和运行通过官方签名验证的插件。插件在 Windows AppContainer 中运行。安装前可查看 VeloFiles 提供的文件访问范围和操作权限。
+- 在「设置 → 插件 → 浏览插件」安装插件。VeloFiles 只安装和运行通过官方签名验证的插件。插件在 Windows AppContainer 中运行。安装前可查看 VeloFiles 提供的文件访问范围和操作权限。
 
 </details>
 

@@ -1,5 +1,5 @@
 // Dedicated rich settings sub-page for the official `official.ambient-wallpaper` plugin,
-// rendered inside Settings -> Plugin Marketplace -> Ambient Wallpaper settings.
+// rendered inside Settings -> Plugins -> Ambient Wallpaper settings.
 import { Image, signal, View } from "nsh";
 import { Button as BaseButton, Slider, Switch } from "nsh/base";
 import { OsShell } from "os-shell";

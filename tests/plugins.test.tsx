@@ -259,6 +259,34 @@ test("ignores third-party records and hides local imports even in the empty stat
   expect(app.shows("id:installed-plugin-example.notes")).toBe(false);
   expect(app.shows("id:plugins-local-menu-btn")).toBe(false);
   expect(app.shows("label:Install .vfplugin package…")).toBe(false);
+  expect(app.texts()).toContain("Browse Plugins");
+  await app.press("id:plugins-go-catalog-btn");
+  await app.waitFor("id:plugins-catalog-view");
+});
+
+test("shows Browse Plugins in Chinese and keeps runtime details off the cards", async () => {
+  const app = await open(APP_ENTRY, { ...DESKTOP, locale: "zh-CN" });
+  await app.waitFor("App.tsx");
+  await app.press("label:设置");
+  await app.press("id:settings-nav-plugins");
+  await app.waitFor("id:plugins-catalog-view");
+  expect(app.accessibility("id:settings-nav-plugins")?.label).toBe("插件设置");
+  expect(app.accessibility("id:plugins-tab-catalog")?.label).toBe("浏览插件");
+  await app.type("id:plugins-catalog-search", "xlsx");
+  await app.waitFor("id:official-plugin-official.file-preview-pack");
+  expect(app.shows("id:official-plugin-official.batch-number")).toBe(false);
+  expect(app.texts().includes("原生二进制")).toBe(false);
+  await app.press("id:official-plugin-details-btn-official.file-preview-pack");
+  await app.waitFor("id:plugin-detail-dialog");
+  const preview = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[])
+    .find((item) => item.id === OFFICIAL_PREVIEW_PACK_PLUGIN_ID)!;
+  expect(app.texts()).toContain(`v${preview.version}`);
+  const name = app.layout("id:plugin-detail-name")!;
+  const version = app.layout("id:plugin-detail-version")!;
+  expect(version.x >= name.x + name.width).toBe(true);
+  expect(version.height < name.height).toBe(true);
+  expect(app.texts().some((text) => text.includes(preview.id))).toBe(false);
+  expect(app.texts()).toContain("原生二进制");
 });
 
 test("keeps refresh available without local plugin controls on all plugin tabs", async () => {
@@ -266,8 +294,10 @@ test("keeps refresh available without local plugin controls on all plugin tabs",
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.press("id:settings-nav-plugins");
-  await app.waitFor("id:plugins-marketplace-view");
-  for (const tab of ["marketplace", "installed", "runtime"]) {
+  await app.waitFor("id:plugins-catalog-view");
+  expect(app.accessibility("id:settings-nav-plugins")?.label).toBe("Plugins settings");
+  expect(app.accessibility("id:plugins-tab-catalog")?.label).toBe("Browse Plugins");
+  for (const tab of ["catalog", "installed", "runtime"]) {
     await app.press("id:plugins-tab-" + tab);
     expect(app.shows("id:plugins-refresh-catalog-btn")).toBe(true);
     expect(app.shows("id:plugins-open-dir-btn")).toBe(false);
@@ -275,9 +305,9 @@ test("keeps refresh available without local plugin controls on all plugin tabs",
   }
 });
 
-test("browses Plugin Marketplace by category and search, inspects details, and installs an official native plugin", async () => {
+test("browses the official plugin catalog by category and search, inspects details, and installs an official native plugin", async () => {
   const curDir = FileSystem.currentDir();
-  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-marketplace-e2e-${Date.now()}`);
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `plugins-catalog-e2e-${Date.now()}`);
   const pluginsDir = FileSystem.createDir(root, "_installed_plugins");
   PluginHost.setPluginsDirOverride(pluginsDir);
   await refreshInstalledPlugins();
@@ -300,16 +330,16 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.press("label:Settings");
     await app.waitFor("id:settings-view");
     await app.press("id:settings-nav-plugins");
-    await app.waitFor("id:plugins-marketplace-view");
+    await app.waitFor("id:plugins-catalog-view");
 
-    // All category shows all 9 official plugins including new preview pack, file hasher, export tree, and image tools
+    // The default category includes plugins from all categories.
     await app.waitFor("id:official-plugin-official.file-preview-pack");
     await app.waitFor("id:official-plugin-official.file-hasher");
     await app.waitFor("id:official-plugin-official.export-tree");
     await app.waitFor("id:official-plugin-official.image-tools");
     await app.waitFor("id:official-plugin-official.batch-number");
     await app.waitFor("id:official-plugin-official.dev-snippets");
-    expect(app.shows("id:market-trust-official.dev-snippets")).toBe(false);
+    expect(app.shows("id:catalog-trust-official.dev-snippets")).toBe(false);
     await app.waitFor("id:official-plugin-official.smart-organize");
 
     // Filter by Preview category
@@ -329,7 +359,7 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     // Install directly from Detail Dialog and verify Installed tab
     await app.press("id:plugin-detail-install-btn");
     await app.waitFor("id:plugin-review-approve");
-    expect(app.accessibility("id:plugin-review-trust")?.label).toBe("Official");
+    expect(app.accessibility("id:plugin-review-trust")?.label).toBe("Verified");
     await app.press("id:plugin-review-cancel");
     await app.waitFor("id:plugin-review-approve", { state: "gone" });
     expect(app.shows("id:official-plugin-installed-badge-official.dev-snippets")).toBe(false);
@@ -337,10 +367,10 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.waitFor("id:plugin-review-approve");
     await app.press("id:plugin-review-approve");
     await app.waitFor("id:official-plugin-installed-badge-official.dev-snippets");
-    expect(app.accessibility("id:plugin-detail-trust")?.label).toBe("Official");
+    expect(app.accessibility("id:plugin-detail-trust")?.label).toBe("Verified");
     await app.keyboard.press("escape");
     await app.waitFor("id:plugin-detail-dialog", { state: "gone" });
-    expect(app.accessibility("id:market-trust-official.dev-snippets")?.label).toBe("Official");
+    expect(app.accessibility("id:catalog-trust-official.dev-snippets")?.label).toBe("Verified");
 
     // Filter by Media category (shows official Ambient Wallpaper & Batch Image Converter plugins)
     await app.press("id:plugins-category-media");
@@ -348,14 +378,14 @@ test("browses Plugin Marketplace by category and search, inspects details, and i
     await app.waitFor("id:official-plugin-official.image-tools");
 
     // Empty search shows Empty State and resets via Clear Filters CTA
-    await app.type("id:plugins-marketplace-search", "zzzz_no_such_plugin");
-    await app.waitFor("id:plugins-marketplace-empty");
+    await app.type("id:plugins-catalog-search", "zzzz_no_such_plugin");
+    await app.waitFor("id:plugins-catalog-empty");
     expect(app.shows("label:Install .vfplugin package…")).toBe(false);
     await app.press("id:plugins-clear-filters-btn");
     await app.waitFor("id:official-plugin-official.smart-organize");
 
     // Live search by extension (`xlsx` matches unified File Preview Extensions)
-    await app.type("id:plugins-marketplace-search", "xlsx");
+    await app.type("id:plugins-catalog-search", "xlsx");
     await app.waitFor("id:official-plugin-official.file-preview-pack");
     expect(app.shows("id:official-plugin-official.batch-number")).toBe(false);
 
@@ -386,7 +416,7 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     // Not installed yet -> zero wallpaper layer rendered
     expect(app.shows("id:ambient-wallpaper-layer")).toBe(false);
 
-    // Install official.ambient-wallpaper from Plugin Marketplace
+    // Install official.ambient-wallpaper from the official plugin catalog
     await app.press("label:Settings");
     await app.waitFor("id:settings-view");
     await app.press("id:settings-nav-plugins");
@@ -401,7 +431,7 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.waitFor("id:installed-plugin-official.ambient-wallpaper");
     await app.press("id:plugin-open-settings-btn-official.ambient-wallpaper");
     await app.waitFor("id:ambient-wallpaper-settings");
-    expect(app.accessibility("id:plugin-trust-official.ambient-wallpaper")?.label).toBe("Official");
+    expect(app.accessibility("id:plugin-trust-official.ambient-wallpaper")?.label).toBe("Verified");
     await app.waitFor("id:wallpaper-image-opacity-slider");
     await app.waitFor("id:wallpaper-surface-opacity-slider");
 
@@ -423,7 +453,7 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.waitFor("id:ambient-wallpaper-layer");
 
     // Returning to the Settings tab still preserves the plugin settings sub-page,
-    // and clicking the left Plugins nav item exits back to the Installed/Marketplace view
+    // and clicking the left Plugins nav item exits back to the Installed/Browse Plugins view
     await app.press("role:tab[Settings]");
     await app.waitFor("id:plugin-settings-subpage");
     await app.press("id:settings-nav-plugins");
@@ -601,7 +631,7 @@ test("signed native workers can be reused and stopped, and tampering prevents fu
     await app.press("id:settings-nav-plugins");
     await app.press("id:plugins-tab-runtime");
     await app.waitFor("id:runtime-stop-" + id);
-    expect(app.accessibility("id:runtime-trust-" + id)?.label).toBe("Official");
+    expect(app.accessibility("id:runtime-trust-" + id)?.label).toBe("Verified");
     await app.press("id:runtime-stop-" + id);
     expect((await stats()).workers.length).toBe(0);
     await run();

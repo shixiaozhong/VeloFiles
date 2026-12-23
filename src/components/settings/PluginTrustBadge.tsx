@@ -17,13 +17,13 @@ export function PluginTrustBadge(props: {
         testID={props.testID}
         accessible
         focusable
-        accessibilityLabel={t("settings.plugins.officialBadge")}
+        accessibilityLabel={t("settings.plugins.verifiedBadge")}
         accessibilityDescription={hint()}
         tooltip={<TooltipBubble label={hint()} placement="top" />}
         class="shrink-0 flex-row items-center gap-1 rounded-md bg-official/10 px-1.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Icon name="badge-check" tone="official" size={13} />
-        <Text class="text-[11px] font-medium text-official">{t("settings.plugins.officialBadge")}</Text>
+        <Text class="text-[11px] font-medium text-official">{t("settings.plugins.verifiedBadge")}</Text>
       </View>
     </If>
   );

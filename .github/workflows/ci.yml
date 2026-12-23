@@ -72,7 +72,7 @@ jobs:
       - name: Build bundle
         run: nsh build
 
-      - name: Build signed native marketplace packages
+      - name: Build signed official plugin packages
         run: |
           & scripts/package-plugins.ps1
 

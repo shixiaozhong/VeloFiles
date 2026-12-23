@@ -969,7 +969,7 @@ export function OnboardingModal() {
                   />
                 </View>
 
-                {/* Optional Plugins Marketplace Tip */}
+                {/* Optional plugins */}
                 <View class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/50 p-4">
                   <View class="flex-1 min-w-0 flex-row items-center gap-3">
                     <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-accent">
