@@ -529,7 +529,7 @@ export function FileGridList(props: {
                                         text={displayEntryName(entry(), showFileExtensions())}
                                         tooltipText={entry().name}
                                         maxLines={4}
-                                        class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-xs leading-4 text-foreground"
+                                        class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-xs leading-[18px] text-foreground"
                                       />
                                     </View>
                                   }
