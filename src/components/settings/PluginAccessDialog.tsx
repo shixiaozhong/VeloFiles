@@ -3,10 +3,11 @@ import { t } from "../../i18n";
 import { finishPluginReview, pluginReview, localizedPluginText } from "../../store";
 import type { PluginManifest, PluginPermission, PluginSandbox } from "../../store/plugins";
 import { Badge, Button, Dialog, Text } from "../../ui";
+import { PluginBetaBadge } from "./PluginBetaBadge";
 import { PluginTrustBadge } from "./PluginTrustBadge";
 
 export function PluginNameWithVersion(props: {
-  plugin: Pick<PluginManifest, "name" | "nameZh" | "version">;
+  plugin: Pick<PluginManifest, "name" | "nameZh" | "version" | "beta">;
   detail?: boolean;
 }) {
   const prefix = props.detail ? "plugin-detail" : "plugin-review";
@@ -19,6 +20,7 @@ export function PluginNameWithVersion(props: {
       <Text testID={`${prefix}-version`} class="text-xs font-normal text-muted-foreground tabular-nums">
         {`v${props.plugin.version}`}
       </Text>
+      <PluginBetaBadge beta={props.plugin.beta} />
     </View>
   );
 }

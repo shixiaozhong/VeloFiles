@@ -58,6 +58,7 @@ import {
 } from "../../ui";
 import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings";
 import { permissionLabel, PluginNameWithVersion, sandboxLabel } from "./PluginAccessDialog";
+import { PluginBetaBadge } from "./PluginBetaBadge";
 import { PluginRuntime } from "./PluginRuntime";
 import { PluginTrustBadge } from "./PluginTrustBadge";
 import { SmartOrganizePluginSettings } from "./SmartOrganizePluginSettings";
@@ -138,6 +139,10 @@ function categoryLabel(cat: PluginCategory): string {
   }
 }
 
+function pluginVersionLabel(plugin: Pick<PluginManifest, "version" | "beta">) {
+  return plugin.beta === true ? `${plugin.version} Beta` : plugin.version;
+}
+
 function InstalledPluginHeading(props: { manifest: PluginManifest; detail?: boolean }) {
   const m = () => props.manifest;
   const metadata = () => [
@@ -150,6 +155,7 @@ function InstalledPluginHeading(props: { manifest: PluginManifest; detail?: bool
         <Text class={`font-semibold text-foreground ${props.detail ? "text-sm" : "text-[13px]"}`}>
           {localizedPluginText(m().name, m().nameZh)}
         </Text>
+        <PluginBetaBadge beta={m().beta} />
         <PluginTrustBadge testID={`plugin-trust-${m().id}`} manifest={m()} />
       </View>
       <Text class="text-[11px] text-muted-foreground tabular-nums">{metadata()}</Text>
@@ -179,6 +185,7 @@ function matchesSearchQuery(item: OfficialPluginCatalogItem, rawQuery: string): 
     item.author,
     item.category,
     categoryLabel(item.category),
+    item.beta === true ? "beta 测试版" : "",
     ...(item.tags ?? []),
     ...(item.extensions ?? []).map((e) => `.${e}`),
   ]
@@ -305,6 +312,7 @@ function CatalogPluginCard(props: {
               <Text class="min-w-0 shrink truncate text-[13px] font-semibold text-foreground">
                 {localizedPluginText(props.item.name, props.item.nameZh)}
               </Text>
+              <PluginBetaBadge beta={props.item.beta} />
               <If when={hasUpdate() ? null : installed()?.manifest}>
                 {(manifest) => <PluginTrustBadge testID={`catalog-trust-${props.item.id}`} manifest={manifest()} />}
               </If>
@@ -735,6 +743,7 @@ export function SettingsPluginsSection(props: {
                       <Icon name={resolvePluginIconName(item().icon)} size={16} tone="muted" />
                       <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
                         <Text class="text-[13px] font-medium text-foreground">{name()}</Text>
+                        <PluginBetaBadge beta={item().beta} />
                         <Text class="text-xs text-muted-foreground">
                           {migration().wasEnabled ? t("settings.plugins.migrationEnabled") : t("settings.plugins.migrationDisabled")}
                         </Text>
@@ -1002,7 +1011,7 @@ export function SettingsPluginsSection(props: {
                                     updating()
                                       ? t("settings.plugins.installing")
                                       : t("settings.plugins.updateToVersion", {
-                                          version: upd().version,
+                                          version: pluginVersionLabel(upd()),
                                         })
                                   }
                                   icon="download"
@@ -1255,7 +1264,7 @@ export function SettingsPluginsSection(props: {
           }}
           testID="plugin-detail-dialog"
           title={inspectedItem()
-            ? `${localizedPluginText(inspectedItem()!.name, inspectedItem()!.nameZh)} v${inspectedItem()!.version}`
+            ? `${localizedPluginText(inspectedItem()!.name, inspectedItem()!.nameZh)} v${pluginVersionLabel(inspectedItem()!)}`
             : ""}
           heading={
             <If when={inspectedItem()}>
@@ -1341,7 +1350,7 @@ export function SettingsPluginsSection(props: {
                     </View>
                     <View class="flex-row flex-wrap items-center justify-between gap-2">
                       <Text class="text-xs text-muted-foreground">
-                        {local() ? t("settings.plugins.installedSignature", { version: local()!.version })
+                        {local() ? t("settings.plugins.installedSignature", { version: pluginVersionLabel(local()!) })
                           : t("settings.plugins.signatureLabel")}
                       </Text>
                       <If when={local()} else={

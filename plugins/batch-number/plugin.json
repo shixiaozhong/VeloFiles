@@ -3,7 +3,7 @@
   "id": "official.batch-number",
   "name": "Batch Number Files",
   "nameZh": "批量顺序编号",
-  "version": "2.0.0",
+  "version": "1.0.0",
   "author": "VeloFiles Official",
   "description": "Adds sequential numeric prefixes (01, 02, ...) to selected files or folders with customizable separator and start index.",
   "descriptionZh": "右键为选中的文件或文件夹按顺序添加数字编号前缀（01、02…），支持自定义分隔符与起始序号。",

@@ -24,6 +24,9 @@ fn main() {
         assert_eq!(item["id"], id, "{}", file.display());
         assert_eq!(item["runtime"], "sidecar", "{id}");
         assert_eq!(item["official"], true, "{id}");
+        if let Some(beta) = item.get("beta") {
+            assert!(beta.is_boolean(), "{id}: beta must be a boolean");
+        }
         for field in ["name", "version", "entry", "category", "sandbox"] {
             assert!(
                 item[field].as_str().is_some_and(|v| !v.is_empty()),

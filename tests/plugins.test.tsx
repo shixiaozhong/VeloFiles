@@ -264,6 +264,48 @@ test("ignores third-party records and hides local imports even in the empty stat
   await app.waitFor("id:plugins-catalog-view");
 });
 
+test("filters Beta plugins and displays the status of each offered and installed version", async () => {
+  const catalog = JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[];
+  const [offered, stable] = catalog.slice(0, 2);
+  const record = (item: OfficialPluginCatalogItem) => ({
+    id: item.id, installDir: "", approval: "", verifiedOfficial: true, publisher: item.author,
+    manifestJson: JSON.stringify({ ...item, entry: "test.exe", version: "0.9.0", beta: true }),
+  });
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "plugin-host": {
+        "PluginHost.bundledCatalog": JSON.stringify([{ ...offered, beta: true }, { ...stable, beta: false }]),
+        "PluginHost.scanPluginInventory": { installed: [record(stable)], legacyOfficialIds: [] },
+        "PluginHost.findLocalPluginAsset": "test.vfplugin",
+        "PluginHost.installPluginArchive": record(offered),
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-plugins");
+  await app.waitFor("id:plugins-catalog-view");
+  const badges = () => app.texts().filter((text) => text === "Beta").length;
+  expect(badges()).toBe(1);
+  await app.type("id:plugins-catalog-search", "测试版 Beta");
+  await app.waitFor("id:official-plugin-" + offered.id);
+  expect(app.shows("id:official-plugin-" + stable.id)).toBe(false);
+  await app.press("id:official-plugin-details-btn-" + offered.id);
+  await app.waitFor("id:plugin-detail-dialog");
+  expect(badges()).toBe(2);
+  await app.press("id:plugin-detail-install-btn");
+  await app.waitFor("id:plugin-review-approve");
+  expect(badges()).toBe(3);
+  await app.press("id:plugin-review-cancel");
+  await app.waitFor("id:plugin-review-approve", { state: "gone" });
+  await app.press("id:plugin-detail-close-btn");
+  await app.waitFor("id:plugin-detail-dialog", { state: "gone" });
+  await app.press("id:plugins-tab-installed");
+  await app.waitFor("id:installed-plugin-" + stable.id);
+  expect(badges()).toBe(1);
+});
+
 test("shows Browse Plugins in Chinese and keeps runtime details off the cards", async () => {
   const app = await open(APP_ENTRY, { ...DESKTOP, locale: "zh-CN" });
   await app.waitFor("App.tsx");

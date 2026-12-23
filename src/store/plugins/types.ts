@@ -86,6 +86,7 @@ export interface PluginManifest {
   name: string;
   nameZh?: string;
   version: string;
+  beta?: boolean;
   author?: string;
   description?: string;
   descriptionZh?: string;
@@ -127,6 +128,7 @@ export interface OfficialPluginCatalogItem {
   name: string;
   nameZh?: string;
   version: string;
+  beta?: boolean;
   author: string;
   description: string;
   descriptionZh?: string;

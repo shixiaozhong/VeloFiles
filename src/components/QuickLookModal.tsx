@@ -58,9 +58,9 @@ interface QuickLookSnapshot {
 }
 
 function recommendedPluginDisplayName(rec: RecommendedPluginMatch): string {
-  return rec.kind === "official"
-    ? localizedPluginText(rec.item.name, rec.item.nameZh)
-    : localizedPluginText(rec.plugin.manifest.name, rec.plugin.manifest.nameZh);
+  const plugin = rec.kind === "official" ? rec.item : rec.plugin.manifest;
+  const name = localizedPluginText(plugin.name, plugin.nameZh);
+  return plugin.beta === true ? `${name} (Beta)` : name;
 }
 
 function isRecommendedPluginBusy(rec: RecommendedPluginMatch): boolean {

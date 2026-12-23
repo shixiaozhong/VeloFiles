@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import { getInstalledPlugin, localizedPluginText } from "../../store";
 import { Badge, Button, Text } from "../../ui";
 import { PluginTrustBadge } from "./PluginTrustBadge";
+import { PluginBetaBadge } from "./PluginBetaBadge";
 
 interface Usage {
   cpu: number | null;
@@ -78,7 +79,12 @@ export function PluginRuntime() {
             <View class="flex-row flex-wrap items-center gap-2">
               <Text class="text-[13px] font-semibold text-foreground">{name(row().id)}</Text>
               <If when={getInstalledPlugin(row().id)?.manifest}>
-                {(manifest) => <PluginTrustBadge testID={`runtime-trust-${row().id}`} manifest={manifest()} />}
+                {(manifest) => (
+                  <>
+                    <PluginBetaBadge beta={manifest().beta} />
+                    <PluginTrustBadge testID={`runtime-trust-${row().id}`} manifest={manifest()} />
+                  </>
+                )}
               </If>
               <Badge tone="muted" label={row().paused ? t("settings.plugins.runtimePaused")
                 : row().active ? t("settings.plugins.runtimeBusy") : row().workers.length

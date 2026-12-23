@@ -3,7 +3,7 @@
   "id": "official.file-preview-pack",
   "name": "File Preview Extensions",
   "nameZh": "文件预览扩展",
-  "version": "1.4.0",
+  "version": "1.0.0",
   "author": "VeloFiles Official",
   "description": "Expandable native Quick Look pack: interactive 4x-MSAA GPU 3D models (STL/OBJ/GLB/glTF/3MF), spreadsheets & tables (XLSX/CSV/TSV/JSONL), and Word documents (DOCX).",
   "descriptionZh": "可扩展的原生快速预览合集：支持 3D 三维模型（STL/OBJ/GLB/glTF/3MF）、电子表格与数据表（XLSX/CSV/TSV/JSONL）及 Word 文档（DOCX），持续扩展新格式。",

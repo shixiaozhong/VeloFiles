@@ -66,7 +66,7 @@ Release 在 x64 和 ARM64 构建中从 GitHub Actions 仓库 Secret `VELOFILES_P
 
 ### 只读动作
 
-文件哈希插件 1.1.0 使用 `"sandbox": "selected-files-v1"` 并声明 `fs:read-selected`。此模式面向独立、无外部依赖的 Windows 单次原生动作。每次启动新建临时 AppContainer，使用无附加能力的令牌、独立的单进程作业对象、限定的继承句柄和精简环境。宿主仅为工作程序的临时副本授予读取和执行权限，不修改选中文件的 ACL。
+文件哈希插件使用 `"sandbox": "selected-files-v1"` 并声明 `fs:read-selected`。此模式面向独立、无外部依赖的 Windows 单次原生动作。每次启动新建临时 AppContainer，使用无附加能力的令牌、独立的单进程作业对象、限定的继承句柄和精简环境。宿主仅为工作程序的临时副本授予读取和执行权限，不修改选中文件的 ACL。
 
 宿主将最多 1024 个所选文件以只读句柄传入挂起的子进程，并使用 `--selected-files-v1` 启动。请求的 `entries[].path` 为 `handle-<十进制句柄>`，路径列表和当前目录被清空。插件按条目消费句柄。启动失败直接返回错误，禁止回退到普通原生进程。该模式不支持预览、Git 常驻服务或文件写入。
 
@@ -147,6 +147,12 @@ Release 在 x64 和 ARM64 构建中从 GitHub Actions 仓库 Secret `VELOFILES_P
   }
 }
 ```
+
+### 测试版标识 (`beta`)
+
+在 `plugin.json` 顶层添加 `"beta": true` 即可显示 Beta 徽标。省略该字段或设为 `false` 时不显示。用户可以在「浏览插件」中搜索 `Beta` 或「测试版」。
+
+浏览列表和详情显示可下载版本的标记。安装确认和已安装列表显示签名包中记录的标记。该字段不影响版本号或更新判断。已发布的插件切换标记时，应递增版本号并重新打包签名。
 
 ### 分类声明 (`category`)
 官方插件支持以下标准分类：`"preview"`（文件预览）、`"files"`（文件效率）、`"media"`（媒体与图像）、`"developer"`（开发者）、`"automation"`（自动化）。官方清单必须填写分类。
