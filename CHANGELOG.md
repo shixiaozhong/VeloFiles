@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-24
+
+### Fixed
+- **Plugin installation and updates** — Fixed a write permission error in 0.6.0 that blocked new plugin installations and updates, including upgrades to sandboxed plugins. Retry in Settings → Plugins without removing existing plugins.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

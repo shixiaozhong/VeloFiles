@@ -82,6 +82,30 @@ test("checks the standalone index on entering Plugins, throttles re-entry and su
   expect(checks).toBe(2);
 });
 
+test("sends uncached downloads to the native host for checksum verification before review", async () => {
+  const item = release("93.0.0");
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: { "explorer.prefs.v1": JSON.stringify({ updateRouteMode: "github" }) },
+    network: {
+      [PLUGIN_INDEX_URL]: { body: { schemaVersion: 1, plugins: [item] } },
+      [item.packages[platform].url]: { body: "abc" },
+    },
+    modules: { "plugin-host": {
+      "PluginHost.scanPluginInventory": { installed: [], legacyOfficialIds: [] },
+    } },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-plugins");
+  await app.waitFor("text:Snippets 93.0.0");
+  await app.press(`id:official-plugin-install-btn-${item.id}`);
+  // The digest of the response body proves that the bytes reached the real Rust installer.
+  await app.waitUntil(() => app.texts().some((text) =>
+    text.includes("SHA-256 mismatch") && text.includes("ba7816bf8f01cfea414140de5dae2223")));
+  expect(app.shows("id:plugin-review-approve")).toBe(false);
+});
+
 test("falls back to the app registry on a broken index and keeps the last good list offline", async () => {
   let fallbackChecks = 0;
   const fallback = release("92.0.0");

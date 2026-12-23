@@ -1,5 +1,3 @@
-import * as fsPromises from "fs/promises";
-import * as nodePath from "path";
 import { signal } from "nsh";
 import { PluginHost } from "plugin-host";
 import { t } from "../../i18n";
@@ -39,13 +37,16 @@ export class PluginReviewCancelled extends Error {
 }
 
 export async function installPluginFromArchive(
-  archivePath: string,
+  archive: string | Uint8Array,
   expectedSha256?: string | null,
   reviewWindow?: string,
   expected?: string | OfficialPluginCatalogItem,
 ): Promise<InstalledPlugin> {
   await pluginsHydrated;
-  const preview = await PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, null);
+  const install = (approval: string | null) => typeof archive === "string"
+    ? PluginHost.installPluginArchive(archive, expectedSha256 ?? null, approval)
+    : PluginHost.installPluginBytes(archive, expectedSha256 ?? null, approval);
+  const preview = await install(null);
   const expectedId = typeof expected === "string" ? expected : expected?.id;
   if (expectedId && preview.id !== expectedId) throw new Error(t("settings.plugins.reviewMismatch"));
   if (!preview.verifiedOfficial) {
@@ -63,8 +64,7 @@ export async function installPluginFromArchive(
   manifest.official = true;
   manifest.verifiedPublisher = preview.publisher;
   if (reviewWindow) await reviewInstall(manifest, reviewWindow);
-  return commitPluginInstall(preview.id, () =>
-    PluginHost.installPluginArchive(archivePath, expectedSha256 ?? null, preview.approval));
+  return commitPluginInstall(preview.id, () => install(preview.approval));
 }
 
 export async function uninstallPluginById(pluginId: string): Promise<void> {
@@ -81,7 +81,6 @@ export async function installOfficialPlugin(
     throw new Error("Plugin installation is already in progress.");
   }
   _installingPluginIds.update((m) => ({ ...m, [item.id]: true }));
-  let tempFile: string | null = null;
   try {
     const archKey = PluginHost.platformArchKey();
     const pkg = getCatalogPackageForCurrentPlatform(item);
@@ -90,24 +89,9 @@ export async function installOfficialPlugin(
     }
 
     // Check locally built `.nsh/plugins/<assetName>` first for offline dev & CI E2E testing.
-    const localAsset = localPluginPackage(item);
-    if (localAsset) {
-      return await installPluginFromArchive(localAsset, pkg.sha256 ?? null, reviewWindow, item);
-    }
-
-    const buf = await downloadPlugin(pkg.url);
-    const pluginsRoot = PluginHost.pluginsDir();
-    await fsPromises.mkdir(pluginsRoot, { recursive: true });
-    tempFile = nodePath.join(
-      pluginsRoot,
-      `._dl-${Date.now()}-${pkg.assetName.replace(/[^A-Za-z0-9._-]/g, "_")}`,
-    );
-    await fsPromises.writeFile(tempFile, new Uint8Array(buf));
-    return await installPluginFromArchive(tempFile, pkg.sha256 ?? null, reviewWindow, item);
+    const archive = localPluginPackage(item) ?? new Uint8Array(await downloadPlugin(pkg.url));
+    return await installPluginFromArchive(archive, pkg.sha256 ?? null, reviewWindow, item);
   } finally {
-    if (tempFile) {
-      void fsPromises.unlink(tempFile).catch(() => {});
-    }
     _installingPluginIds.update((m) => {
       const next = { ...m };
       delete next[item.id];

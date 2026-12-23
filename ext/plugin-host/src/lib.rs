@@ -4,7 +4,7 @@
 //! uninstall, and external sidecar execution.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Cursor, Read, Seek};
 #[cfg(test)]
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -284,25 +284,15 @@ fn validate_plugin_dir(dir: &Path) -> Result<(MinimalManifest, String), String> 
 }
 
 fn compute_file_sha256_hex(path: &Path) -> Result<String, String> {
-    let mut file =
+    let file =
         fs::File::open(path).map_err(|e| format!("Could not open “{}”: {e}", path.display()))?;
+    compute_sha256_hex(file).map_err(|e| format!("Failed reading “{}”: {e}", path.display()))
+}
+
+fn compute_sha256_hex(mut reader: impl Read) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 32 * 1024];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| format!("Failed reading “{}”: {e}", path.display()))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        hex.push_str(&format!("{b:02x}"));
-    }
-    Ok(hex)
+    std::io::copy(&mut reader, &mut hasher)?;
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn make_staging_dir(root: &Path) -> Result<PathBuf, String> {
@@ -420,19 +410,30 @@ fn install_archive_in(
             archive_path.display()
         ));
     }
+    let file = fs::File::open(archive_path)
+        .map_err(|e| format!("Could not open plugin archive: {e}"))?;
+    install_archive_reader(plugins_root, file, expected_sha256, approval)
+}
+
+fn install_archive_reader(
+    plugins_root: &Path,
+    mut archive: impl Read + Seek,
+    expected_sha256: Option<&str>,
+    approval: Option<&str>,
+) -> Result<InstalledPluginRecord, String> {
     if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
-        let actual = compute_file_sha256_hex(archive_path)?;
+        let actual = compute_sha256_hex(&mut archive)
+            .map_err(|e| format!("Could not read plugin archive: {e}"))?;
         if !actual.eq_ignore_ascii_case(expected) {
             return Err(format!(
                 "Plugin package SHA-256 mismatch (expected {expected}, got {actual})."
             ));
         }
+        archive.rewind().map_err(|e| format!("Could not rewind plugin archive: {e}"))?;
     }
 
-    let file = fs::File::open(archive_path)
-        .map_err(|e| format!("Could not open plugin archive: {e}"))?;
     let mut zip =
-        zip::ZipArchive::new(file).map_err(|e| format!("Invalid .vfplugin / .zip archive: {e}"))?;
+        zip::ZipArchive::new(archive).map_err(|e| format!("Invalid .vfplugin / .zip archive: {e}"))?;
 
     if zip.len() > MAX_PLUGIN_FILES {
         return Err(format!(
@@ -763,6 +764,30 @@ impl PluginHost {
         }
     }
 
+    /// Review or install a download without granting the UI write access to the plugin directory.
+    pub async fn install_plugin_bytes(
+        bytes: Vec<u8>,
+        expected_sha256: Option<String>,
+        approval: Option<String>,
+    ) -> Result<InstalledPluginRecord, String> {
+        let install = move || {
+            install_archive_reader(
+                &resolve_plugins_root(),
+                Cursor::new(bytes),
+                expected_sha256.as_deref(),
+                approval.as_deref(),
+            )
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(install).await.map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            install()
+        }
+    }
+
     /// Removes an installed plugin directory by `plugin_id`.
     pub async fn uninstall_plugin(plugin_id: String) -> Result<(), String> {
         validate_plugin_id(&plugin_id)?;
@@ -974,11 +999,16 @@ mod tests {
         assert!(install_archive_in(&plugins_dir, &zip_path, Some("0000000000000000"), None).is_err());
 
         let sha = compute_file_sha256_hex(&zip_path).unwrap();
+        let bytes = fs::read(&zip_path).unwrap();
+        let error = install_archive_reader(&plugins_dir, Cursor::new(&bytes), Some("wrong"), None).unwrap_err();
+        assert!(error.contains("SHA-256 mismatch"), "{error}");
         for approval in [None, Some("legacy-approval")] {
             let error = install_archive_in(&plugins_dir, &zip_path, Some(&sha), approval).unwrap_err();
             assert!(error.contains("Only official"), "{error}");
+            let error = install_archive_reader(&plugins_dir, Cursor::new(&bytes), Some(&sha), approval).unwrap_err();
+            assert!(error.contains("Only official"), "{error}");
         }
-        assert!(!plugins_dir.join("demo.zipped").exists());
+        assert_eq!(fs::read_dir(&plugins_dir).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
 }

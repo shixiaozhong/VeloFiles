@@ -206,6 +206,13 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.6.1": {
+    date: "2026-12-24",
+    en: `### Fixed
+- **Plugin installation and updates** — Fixed a write permission error in 0.6.0 that blocked new plugin installations and updates, including upgrades to sandboxed plugins. Retry in Settings → Plugins without removing existing plugins.`,
+    zh: `### Fixed
+- **插件安装与更新** — 修复了 0.6.0 中因缺少写入权限导致插件安装、更新或升级至沙箱版失败的问题。请在「设置 → 插件」中重试，无需手动删除旧版插件。`,
+  },
   "0.6.0": {
     date: "2026-12-24",
     en: `### Added
