@@ -308,6 +308,12 @@ test("filters Beta plugins and displays the status of each offered and installed
   await app.waitFor("id:plugins-catalog-view");
   const badges = () => app.texts().filter((text) => text === "Beta").length;
   expect(badges()).toBe(1);
+  const hint = "This plugin is still in testing and may be unstable.";
+  expect(app.accessibility("label:Beta")?.description).toBe(hint);
+  await app.hover("label:Beta");
+  await app.waitFor("text:" + hint);
+  await app.hover("id:plugins-catalog-search");
+  await app.waitFor("text:" + hint, { state: "gone" });
   await app.type("id:plugins-catalog-search", "测试版 Beta");
   await app.waitFor("id:official-plugin-" + offered.id);
   expect(app.shows("id:official-plugin-" + stable.id)).toBe(false);

@@ -1283,6 +1283,7 @@
       "reviewCancelled": "已取消安装。",
       "reviewTitle": "确认插件访问权限",
       "officialHint": "已验证 %{name} 的官方签名，插件内容与签名时一致。",
+      "betaHint": "Beta 表示测试版，功能可能还不稳定。",
       "signatureLabel": "数字签名",
       "installedSignature": "已安装版本 v%{version}",
       "signaturePending": "安装前验证",

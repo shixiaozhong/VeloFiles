@@ -1283,6 +1283,7 @@
       "reviewCancelled": "Installation cancelled.",
       "reviewTitle": "Review plugin access",
       "officialHint": "Official signature verified for %{name}. The plugin matches the signed contents.",
+      "betaHint": "This plugin is still in testing and may be unstable.",
       "signatureLabel": "Digital signature",
       "installedSignature": "Installed version v%{version}",
       "signaturePending": "Checked before installation",
