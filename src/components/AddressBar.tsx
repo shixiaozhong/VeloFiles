@@ -21,6 +21,7 @@ import {
   HOME_VIEW_PATH,
   isArchiveView,
   isBrowsableArchivePath,
+  isDropTargetHovered,
   isHomeView,
   isLinuxView,
   isNonDirectoryPath,
@@ -46,6 +47,7 @@ import {
   smartCollectionsMaxDepth,
   recentPaths,
   refresh,
+  registerDropTarget,
   requestPaneFocus,
   searchQuery,
   searchScope,
@@ -61,6 +63,7 @@ import {
   toggleDetailsPane,
   toggleDualPane,
   toggleSearchScope,
+  unregisterDropTarget,
 } from "../store";
 import {
   computeTabCompletion,
@@ -70,6 +73,7 @@ import {
   type PathSuggestion,
 } from "../pathAutocomplete";
 import {
+  BreadcrumbButton,
   Icon,
   IconButton,
   Input,
@@ -78,7 +82,6 @@ import {
   MOTION_CLASSES,
   Text,
   TooltipBubble,
-  TruncatedText,
 } from "../ui";
 import { estimateRenderedTextWidth } from "../ui/Primitives";
 
@@ -161,6 +164,38 @@ export function computeBreadcrumbLayout(
   });
 
   return { hidden, visible };
+}
+
+function AddressBreadcrumb(props: { item: VisibleBreadcrumbSegment }) {
+  // The enclosing Each keys the lifetime of this target by its full path.
+  const dropId = `breadcrumb:${props.item.segment.path}`;
+  cleanup(() => unregisterDropTarget(dropId));
+  return (
+    <View
+      ref={(ref) =>
+        registerDropTarget({
+          id: dropId,
+          kind: "folder",
+          priority: 30,
+          ref,
+          getDestPath: () => props.item.segment.path,
+          getLabel: () => props.item.segment.label,
+        })
+      }
+      onAuxClick={(e) => {
+        if (isMiddleAuxClick(e)) openNewTab(props.item.segment.path);
+      }}
+      class="min-w-0"
+    >
+      <BreadcrumbButton
+        label={props.item.segment.label}
+        accessibilityLabel={t("addressBar.navigateTo", { label: props.item.segment.label })}
+        onPress={() => navigate(props.item.segment.path)}
+        maxTextWidth={props.item.maxTextWidth}
+        dropHovered={isDropTargetHovered(dropId)}
+      />
+    </View>
+  );
 }
 
 /** Active while editing the address bar path so Tab, arrows, and Escape drive autocomplete cleanly. */
@@ -553,32 +588,7 @@ export function AddressBar(props: {
                             <View class="px-0.5 shrink-0">
                               <Icon name="chevron-right" size={12} tone="muted" />
                             </View>
-                            <View
-                              onAuxClick={(e) => {
-                                if (isMiddleAuxClick(e)) {
-                                  openNewTab(item().segment.path);
-                                }
-                              }}
-                              class="min-w-0"
-                            >
-                              <BaseButton
-                                accessibilityLabel={t("addressBar.navigateTo", {
-                                  label: item().segment.label,
-                                })}
-                                onPress={() => navigate(item().segment.path)}
-                                style={{ maxWidth: item().maxTextWidth + 18 }}
-                                class={`h-6 min-w-0 flex-row items-center overflow-hidden rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                              >
-                                <TruncatedText
-                                  text={item().segment.label}
-                                  knownWidth={item().maxTextWidth}
-                                  style={{ maxWidth: item().maxTextWidth }}
-                                  class={`min-w-0 truncate text-xs font-medium ${
-                                    item().isCurrent ? "text-foreground" : "text-foreground"
-                                  }`}
-                                />
-                              </BaseButton>
-                            </View>
+                            <AddressBreadcrumb item={item()} />
                           </View>
                         )}
                       </Each>

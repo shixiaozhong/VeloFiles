@@ -31,6 +31,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | State Change | Tool & Tokens | Reduced Motion |
 | --- | --- | --- |
 | Toolbar / command button hover | CSS transition (`transition-colors duration-120 ease-out`) to `bg-muted` | Instant |
+| File drag over a breadcrumb | Highlight the valid destination with `bg-primary/15` and a primary outline. The drag badge shows the action and folder. Both update immediately with the pointer. | Instant |
 | Toolbar / command button press | `transition-transform duration-150` + `active:scale-[0.97]` (icon button `0.95`) | `motion-reduce:active:scale-100` (no scale) |
 | Shift over the toolbar or menu delete action | Swap the label and shortcut immediately, keeping the icon and press feedback in place | Same instant label change |
 | Sidebar item & file row hover / press | `transition-colors duration-120` wash to `bg-muted` / `active:bg-accent`; rows do not scale | Instant |

@@ -904,6 +904,70 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
   }
 });
 
+test("drops files on address bar breadcrumbs to move, undo, or Ctrl-copy", async () => {
+  const app = await open(APP_ENTRY, { ...DESKTOP, width: 1600 });
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "crumb-" + Date.now());
+  try {
+    const parent = FileSystem.createDir(root, "Parent");
+    const child = FileSystem.createDir(parent, "Child");
+    FileSystem.createFile(child, "report.txt");
+    await enterFolder(app, child);
+    const file = "label:report.txt";
+    await app.waitFor(file);
+    const names = async (path: string) =>
+      (await FileSystem.listDir(path, true)).entries.map((entry) => entry.name).sort();
+
+    // Check the drive target without writing to the root of the developer's drive.
+    const drive = FileSystem.pathSegments(child)[0].label;
+    await app.dragAndHold(file, `label:Navigate to ${drive}`);
+    await app.waitFor(`Move to ${drive}`);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:file-drag-ghost", { state: "gone" });
+    await app.drop();
+    expect(await names(child)).toEqual(["report.txt"]);
+
+    await app.dragAndHold(file, "label:Navigate to Parent");
+    await app.waitFor("Move to Parent");
+    await app.drop();
+    await app.waitFor(file, { state: "gone" });
+    expect(await names(parent)).toEqual(["Child", "report.txt"]);
+    expect(await names(child)).toEqual([]);
+
+    await app.keyboard.press("mod+z");
+    await app.waitFor(file);
+    expect(await names(parent)).toEqual(["Child"]);
+
+    await app.keyboard.down("ctrl");
+    await app.dragAndHold(file, "label:Navigate to Child");
+    await app.waitFor("id:file-drag-ghost");
+    expect(app.shows("Copy to Child")).toBe(false);
+    await app.drop();
+    expect(await names(child)).toEqual(["report.txt"]);
+
+    const ancestor = root.split("\\").pop()!;
+    await app.dragAndHold(file, `label:Navigate to ${ancestor}`);
+    await app.waitFor(`Copy to ${ancestor}`);
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor(`Copied 1 item to ${ancestor}`);
+    expect(await names(root)).toEqual(["Parent", "report.txt"]);
+    expect(await names(child)).toEqual(["report.txt"]);
+
+    // Ctrl can also be pressed after the pointer stops over the target.
+    await app.dragAndHold(file, "label:Navigate to Parent");
+    await app.waitFor("Move to Parent");
+    await app.keyboard.down("ctrl");
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor("Copied 1 item to Parent");
+    expect(await names(parent)).toEqual(["Child", "report.txt"]);
+    expect(await names(child)).toEqual(["report.txt"]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("calculates folder sizes on demand, sorts by size, and supports auto-calculate setting", async () => {
   const curDir = FileSystem.currentDir();
   const stamp = Date.now();

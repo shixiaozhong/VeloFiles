@@ -1,3 +1,4 @@
+export { BreadcrumbButton } from "./BreadcrumbButton";
 export { Button, IconButton, TooltipBubble } from "./Button";
 export type { ButtonSize, ButtonVariant } from "./Button";
 export { Dialog } from "./Dialog";

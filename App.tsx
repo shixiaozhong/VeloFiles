@@ -109,6 +109,7 @@ import {
   removeExplorerWindow,
   scheduleStartupUpdateCheck,
   setDetailsWidth,
+  setFileDragCopyMode,
   setFocusedWindowId,
   setSidebarWidth,
   shortcutRecording,
@@ -191,6 +192,12 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       }}
       onContextMenu={() => dismissOpenContextMenus()}
       onMouseUp={handleWindowMouseUp}
+      onKeyDown={(e) => {
+        if (e.key === "Control") setFileDragCopyMode(true);
+      }}
+      onKeyUp={(e) => {
+        if (e.key === "Control") setFileDragCopyMode(false);
+      }}
       class={
         !hasBackdrop()
           ? "relative flex-1 bg-background"

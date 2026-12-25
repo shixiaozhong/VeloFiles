@@ -1,5 +1,5 @@
 // Internal drag-and-drop coordinator for moving/copying entries onto folders, tabs, sidebar, and dual panes.
-import type { Point, ViewRef } from "nsh";
+import type { GestureResponderEvent, Point, ViewRef } from "nsh";
 import { signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
@@ -469,7 +469,14 @@ export function updateFileDrag(pageX: number, pageY: number, copyMode: boolean) 
   _hoveredDropTarget.set(hitTestTarget(pageX, pageY, next));
 }
 
-export function finishFileDrag() {
+/** Keep the action badge in sync even when the pointer is stationary. */
+export function setFileDragCopyMode(copy: boolean) {
+  const drag = activeFileDrag();
+  const mode = copy ? "copy" : "move";
+  if (drag && drag.mode !== mode) _activeFileDrag.set({ ...drag, mode });
+}
+
+export function finishFileDrag(event?: GestureResponderEvent) {
   const cur = _activeFileDrag();
   let target = _hoveredDropTarget();
   const measureJob = pendingMeasure;
@@ -483,6 +490,8 @@ export function finishFileDrag() {
   _hoveredDropTarget.set(null);
   if (!cur) return;
 
+  // Ctrl can change while the pointer is stationary over the destination.
+  const mode = event ? (event.modifiers.control ? "copy" : "move") : cur.mode;
   const origin = captureActionOrigin();
 
   void (async () => {
@@ -504,7 +513,7 @@ export function finishFileDrag() {
       } else if (target.kind === "tags-tab") {
         // Hovering the Tags tab switcher only reveals the tag list; drop onto a color row to tag.
       } else {
-        dropEntriesToFolder(cur.mode, cur.paths, target.destPath, origin);
+        dropEntriesToFolder(mode, cur.paths, target.destPath, origin);
       }
     }
   })();
