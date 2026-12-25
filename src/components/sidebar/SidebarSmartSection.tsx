@@ -1,3 +1,4 @@
+import { focusRing, navigationFeedback, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
 // Smart Collections (`smart://`) list rendered inside the Sidebar Favorites/Tags/Smart tabbed section.
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -21,7 +22,6 @@ import {
   Icon,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   TruncatedText,
@@ -41,7 +41,8 @@ export function SidebarSmartList() {
               testID="sidebar-smart-reset-btn"
               accessibilityLabel={t("smartCollections.resetDefaults")}
               onPress={resetDefaultSmartCollections}
-              class={`h-6 self-start flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+              style={rowShape()}
+              class={`h-6 self-start flex-row items-center gap-1 px-1.5 ${rowFeedback()}`}
             >
               <Icon name="rotate-ccw" size={11} tone="primary" />
               <Text class="text-[11px] font-medium text-primary">
@@ -65,11 +66,9 @@ export function SidebarSmartList() {
                     accessibilityLabel={label()}
                     testID={`sidebar-smart-${col().id}`}
                     onPress={() => navigate(targetPath())}
-                    class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                      active()
-                        ? "bg-accent"
-                        : "hover:bg-sidebar-accent active:bg-accent"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    style={navigationStyle(active())}
+                    focusVisibleStyle={focusRing()}
+                    class={`h-7 flex-row items-center gap-2 px-2 ${navigationFeedback(active())}`}
                   >
                     <Icon
                       name={col().icon}

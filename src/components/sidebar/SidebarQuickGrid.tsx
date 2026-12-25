@@ -1,3 +1,4 @@
+import { containerShape, dropFeedback, focusRing, navigationFeedback, navigationStyle } from "../../ui/chrome";
 // Draggable 3-column Quick Access icon grid in the Sidebar.
 import { batch, computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -16,7 +17,7 @@ import {
   setKeyboardZone,
   type FavoriteFolder,
 } from "../../store";
-import { MenuItem, MOTION_CLASSES, Text } from "../../ui";
+import { MenuItem, Text } from "../../ui";
 import { FolderShortcutIcon } from "../FileEntryIcon";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
 import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
@@ -55,8 +56,9 @@ export function SidebarQuickGrid(props: {
       <View
         ref={(r) => props.drag.setGridZoneRef(r)}
         testID="sidebar-quick-grid"
-        class={`gap-1 rounded-lg p-0.5 ${
-          props.drag.dropTarget()?.zone === "grid" ? "bg-accent/35" : ""
+        style={containerShape()}
+        class={`gap-1 p-0.5 ${
+          props.drag.dropTarget()?.zone === "grid" ? dropFeedback() : ""
         }`}
       >
         <If
@@ -116,7 +118,7 @@ export function SidebarQuickGrid(props: {
                         }}
                         class={`flex-1 min-w-0 rounded-(--radius) ${
                           dragging() ? "opacity-40" : ""
-                        } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
+                        } ${targeted() ? `border ${dropFeedback()}` : ""}`}
                       >
                         <SidebarFolderContextMenu
                           path={() => cell().item.path}
@@ -140,15 +142,9 @@ export function SidebarQuickGrid(props: {
                                     navigate(targetPath, undefined, { keepZone: true });
                                   });
                                 }}
-                                class={`w-full items-center justify-center gap-1 rounded-(--radius) border py-2 focus-visible:outline-none ${
-                                  active()
-                                    ? props.isShortcutCursor("sidebar-grid", cell().item.path)
-                                      ? "border-primary/70 bg-accent"
-                                      : "border-transparent bg-accent"
-                                    : props.isShortcutCursor("sidebar-grid", cell().item.path)
-                                      ? "border-primary/70 bg-sidebar-accent"
-                                      : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                                } ${MOTION_CLASSES.hoverWash}`}
+                                style={navigationStyle(active(), props.isShortcutCursor("sidebar-grid", cell().item.path))}
+                                focusVisibleStyle={focusRing()}
+                                class={`w-full items-center justify-center gap-1 border py-2 ${navigationFeedback(active())}`}
                               >
                                 <FolderShortcutIcon
                                   path={cell().item.path}

@@ -1,10 +1,28 @@
 # NSH File Explorer — Design System & Motion Inventory
 
+## Runtime themes
+
+WinUI is the default. VeloFiles Classic uses the original neutral surfaces, 6pt corners and accent palettes. Apple, Material, shadcn, HeroUI and Solid Glass share the same file manager layout. Keep file rows, title bar hit targets, selection, focus and scroll identity stable on a live switch. Use shadcn-nsh for control geometry and feedback. File, Git and plugin roles remain application tokens. Apply the resolved palette once through selectTheme.
+
+| Interaction | Motion | Reduced motion |
+| --- | --- | --- |
+| Change design, appearance or accent | Update surfaces and the selected preview together, without remounting the shell | Immediate |
+| Choose a design preview | Focus ring, hover wash and pressed feedback | No scale |
+| Standard controls and dialogs | Active shadcn-nsh control and surface presets | Use the library's reduced motion settings |
+
+## Window background
+
+Keep one continuous theme tint above the wallpaper or Windows material and below all content. Title bar, address bar, sidebar and workspace share it. Keep resting embedded fields clear on this layer. In Settings, let group backgrounds show the same surface as the navigation rail. Keep the theme’s card borders and shadows to separate groups. Preserve the fills of controls, theme previews and popovers.
+
+## Custom explorer controls
+
+Use `src/ui/chrome.ts` from reactive style and class props. Read `control("list")` for row washes, `control("field")` for the address field and `control("tabs")` for active tabs and segmented controls. Keep the cursor border and drop state distinct from selection. Preserve file, Git, destructive and status colors. Use surface edges and shadows for cards, popovers and modals. Keep one-point border slots, row sizes, drag bounds and toolbar spacing stable. Use `buttonLook` for small custom buttons without applying its layout or hit slop.
+
 ## Visual Direction
 
 Inspired by Windows 11 **Files** (`files-community/Files`): a calm, native, high-clarity desktop file explorer built on Fluent-style neutral layered surfaces, crisp hairline borders, restrained accent color, and generous scanning lanes.
 
-- **Target platform family**: Desktop (Windows, macOS, Linux) and Web (desktop idiom). Compact pointer-and-keyboard density (28–32pt controls, 14–16pt icons, 32pt file rows, 40pt custom title/tab bar).
+- **Target platform family**: Windows desktop. Compact pointer-and-keyboard density (28–32pt controls, 14–16pt icons, 24pt compact and 28pt normal file rows, 40pt custom title/tab bar).
 - **Shell**: Custom `TitleBar` (`titleBar: { style: "hidden", height: 40 }`) carrying browser-style folder tabs + Command/Address bar + `ResizablePanelGroup` (Left Sidebar | Main File List/Grid | Collapsible Details Pane) + 28pt Status Bar.
 
 ## Semantic Theme Tokens (`nsh.json`)
@@ -22,7 +40,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Token | Duration | Usage |
 | --- | --- | --- |
 | `instant` | 120ms | Hover wash, border & color transitions |
-| `fast` | 180ms | Button press scale (0.97 / 0.95), toggle state, tab close |
+| `fast` | 180ms | App-specific toggles and tab close |
 | `base` | 240ms | Menu/popover exit, selection & layout transitions |
 | `slow` | 360ms | Dialog/menu entrance |
 
@@ -30,26 +48,26 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 
 | State Change | Tool & Tokens | Reduced Motion |
 | --- | --- | --- |
-| Toolbar / command button hover | CSS transition (`transition-colors duration-120 ease-out`) to `bg-muted` | Instant |
-| Toolbar / command button press | `transition-transform duration-150` + `active:scale-[0.97]` (icon button `0.95`) | `motion-reduce:active:scale-100` (no scale) |
+| Toolbar / command button hover | Library button hover or list wash | Instant feedback |
+| Toolbar / command button press | Theme button press or compact press feedback | No transform |
 | Shift over the toolbar or menu delete action | Swap the label and shortcut immediately, keeping the icon and press feedback in place | Same instant label change |
-| Sidebar item & file row hover / press | `transition-colors duration-120` wash to `bg-muted` / `active:bg-accent`; rows do not scale | Instant |
-| Active tab switch & overflow scroll | Surface color transition on tab pill; smooth horizontal `scrollTo` into view when tabs overflow | Instant (`animated: !reduceMotion()`) |
-| Dropdown Menu & ContextMenu open / close | `popupStartingClass="opacity-0 scale-95 -translate-y-1"` + `popupEndingClass="opacity-0 scale-95"` with `transition duration-150` | Instant (`motion-reduce:transition-none`) |
+| Sidebar item & file row hover / press | Current list hover, press and selected fills, without scaling | Instant |
+| Active tab switch & overflow scroll | Theme indicator, smooth scroll into view | Instant scroll |
+| Dropdown Menu & ContextMenu open / close | Theme menu popup recipe | Library reduced motion settings |
 | Dialog (New Folder / New File / Rename) open / close | `Dialog` `animation="fade"` | Instant |
 | Grid image to Quick Look and back | Shared image bounds with object containment (base, 240ms) when both surfaces are ready | Instant, skip the shared transition |
 | Details / Preview pane show / hide | `LayoutAnimation` (`base`, 240ms) triggered on user toggle | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Drive usage bar fill | Static / `transition-all duration-200` on refresh | Instant |
 | File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories); Git status overlays appear cleanly without row enter motion | None |
-| Status bar Git branch pill | `transition-colors duration-120` hover/active wash (`MOTION_CLASSES.hoverWash`) | Instant |
+| Status bar Git branch pill | Theme hover and pressed fills | Instant |
 | Sidebar update pill & download spinner | `animate-spin` loop while downloading; `MOTION_CLASSES.buttonPress` (`active:scale-[0.97]`) on action pill | `motion-reduce:animate-none` / `motion-reduce:active:scale-100` |
 | File Shelf dock show / hide & drop highlight | `LayoutAnimation` (`200ms`) on open/close; `transition-colors duration-120` drop-target highlight | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Transfer pause / resume banner state | Semantic `warning` progress bar & icon swap with instant pause/resume button feedback | Instant |
 | Tab drag-to-detach ghost | Floating `FileDragGhost` badge & icon swap (`external-link`) when dragged away from the tab bar | Instant |
 | Release Notes ("What's New") modal | `Dialog` `animation="fade"` | Instant |
-| First-run Welcome Onboarding modal (`OnboardingModal`) | `Dialog` `animation="fade"`; step indicator & option chip wash via `MOTION_CLASSES.hoverWash` (`duration-120`) | Instant |
-| DiskTree mode switcher (`Analyzer` / `Duplicates` / `Health`) & filter pills | Surface/border color transition (`MOTION_CLASSES.hoverWash`, `duration-120`); view swaps cleanly without per-row list enter flicker | Instant |
-| DiskTree Duplicates & Space Health list rows & selection checkboxes | `MOTION_CLASSES.hoverWash` (`duration-120`) hover/selection wash; no per-row enter animation on virtualized `List` cells | Instant |
+| First-run Welcome Onboarding modal (`OnboardingModal`) | Modal fade with immediate chip selection | Instant |
+| DiskTree mode switcher (`Analyzer` / `Duplicates` / `Health`) & filter pills | Theme tab indicator and focus ring | Instant |
+| DiskTree Duplicates & Space Health list rows & selection checkboxes | Theme list feedback with no entrance animation on recycled rows | Instant |
 | DiskTree NTFS Hardlink merge confirmation modal | `Dialog` `animation="fade"` | Instant |
 | 3D model turntable auto-rotate (`Model3dViewer`) | Continuous `requestAnimationFrame` yaw orbit (`0.45 rad/s`) when enabled; pauses while dragging | Disabled (`reduceMotion()` suppresses turntable rotation) |
 | Live / continuous indicator | None (directory listing is fast local I/O; brief text loading state if pending; deterministic `ProgressBar` during funnel dedupe / hardlink merge) | None |

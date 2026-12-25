@@ -85,6 +85,7 @@
     "noTaggedItemsDesc": "Right-click any file or folder and choose Tags to label it."
   },
   "accents": {
+    "theme": "Theme default",
     "system": "Follow system",
     "blue": "Blue",
     "purple": "Purple",
@@ -1029,8 +1030,11 @@
       "previewSample": "Fast native file explorer — Regular / Medium / Semibold"
     },
     "theme": {
-      "title": "Theme",
-      "desc": "Choose how VeloFiles looks across windows and panes.",
+      "designTitle": "Design theme",
+      "designDesc": "Change controls, panels and menus while keeping your color mode.",
+      "classic": "VeloFiles Classic",
+      "title": "Color mode",
+      "desc": "Follow the system or use light, dark or dark gray with the selected theme.",
       "system": "System",
       "systemA11y": "System theme",
       "light": "Light",
@@ -1067,7 +1071,7 @@
     },
     "backdrop": {
       "title": "Window material",
-      "desc": "Apply Windows 11 Mica wallpaper tint or frosted Acrylic blur to the title bar and sidebar.",
+      "desc": "Apply Windows 11 Mica or Acrylic across the title bar, sidebar and workspace.",
       "mica": "Mica",
       "micaA11y": "Mica window material",
       "micaAlt": "Mica Alt",
@@ -1419,7 +1423,7 @@
       "fitContain": "Contain",
       "fitFill": "Fill",
       "surfaceOpacityTitle": "Panel opacity",
-      "surfaceOpacityDesc": "Adjusts main workspace frosting over both wallpapers and Mica/Acrylic.",
+      "surfaceOpacityDesc": "Adjust the theme tint over wallpaper or window material across the title bar, sidebar and workspace.",
       "contextMenuTip": "Tip: right-click any image to “Set as VeloFiles wallpaper” or a folder to rotate wallpapers.",
       "resetBtn": "Reset defaults"
     },

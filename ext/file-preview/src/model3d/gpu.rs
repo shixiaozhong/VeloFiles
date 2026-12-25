@@ -28,6 +28,35 @@ const CLEAR_DARK: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
+// Theme colors arrive as packed sRGB. Only sRGB attachments perform the
+// linear-to-sRGB conversion on write.
+fn theme_clear(rgb: u32, srgb: bool) -> wgpu::Color {
+    let channel = |shift: u32| {
+        let c = f64::from((rgb >> shift) & 0xff) / 255.0;
+        if !srgb {
+            c
+        } else if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    wgpu::Color {
+        r: channel(16),
+        g: channel(8),
+        b: channel(0),
+        a: 1.0,
+    }
+}
+
+#[test]
+fn theme_clear_matches_card_channels() {
+    let raw = theme_clear(0x0080ff, false);
+    assert_eq!([raw.r, raw.g, raw.b, raw.a], [0.0, 128.0 / 255.0, 1.0, 1.0]);
+    let linear = theme_clear(0x0080ff, true);
+    assert!((linear.g - 0.21586).abs() < 0.00001);
+}
+
 const MESH_SHADER_WGSL: &str = r#"
 struct MeshUniforms {
     mvp: mat4x4<f32>,
@@ -178,6 +207,7 @@ pub struct Model3dGpuRenderer {
     wireframe: bool,
     show_grid: bool,
     dark: bool,
+    theme_rgb: Option<u32>,
     ortho: bool,
     default_color: [f32; 3],
 
@@ -199,6 +229,7 @@ impl Model3dGpuRenderer {
             wireframe: false,
             show_grid: true,
             dark: false,
+            theme_rgb: None,
             ortho: false,
             default_color: default_color_rgb("blue"),
             pipelines: None,
@@ -457,9 +488,11 @@ impl Model3dGpuRenderer {
         height: u32,
         format: wgpu::TextureFormat,
     ) {
-        if self.attachments.as_ref().is_some_and(|a| {
-            a.width == width && a.height == height && a.format == format
-        }) {
+        if self
+            .attachments
+            .as_ref()
+            .is_some_and(|a| a.width == width && a.height == height && a.format == format)
+        {
             return;
         }
 
@@ -669,6 +702,12 @@ impl GpuRenderer for Model3dGpuRenderer {
             "dark" => {
                 self.dark = value.and_then(|j| j.as_bool()).unwrap_or(false);
             }
+            "themeRgb" => {
+                self.theme_rgb = value
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| (0.0..=16777215.0).contains(v))
+                    .map(|v| v as u32);
+            }
             "ortho" => {
                 self.ortho = value.and_then(|j| j.as_bool()).unwrap_or(false);
             }
@@ -750,7 +789,11 @@ impl GpuRenderer for Model3dGpuRenderer {
                 .write_buffer(&pipelines.mesh_uniform_buf, 0, &mesh_bytes);
         }
 
-        let clear_color = if self.dark { CLEAR_DARK } else { CLEAR_LIGHT };
+        let clear_color = match self.theme_rgb {
+            Some(rgb) => theme_clear(rgb, format.is_srgb()),
+            None if self.dark => CLEAR_DARK,
+            None => CLEAR_LIGHT,
+        };
         let resolve_target = frame.target().clone();
         let mut pass = frame
             .encoder()

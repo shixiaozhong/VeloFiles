@@ -1,6 +1,9 @@
+import { CompactButton } from "../ui/Button";
+import { colors } from "shadcn-nsh/theme";
+import { panelStyle, rowShape, rowState } from "../ui/chrome";
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search panel/window.
 import type { InputRef, ListRef } from "nsh";
-import { cleanup, effect, Image, keymap, List, platform, View } from "nsh";
+import { cleanup, effect, Image, keymap, List, View } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { resolveSystemIconByPathAsync } from "./FileEntryIcon";
@@ -32,7 +35,6 @@ import {
   Icon,
   IconButton,
   Input,
-  MOTION_CLASSES,
   Text,
   type IconTone,
 } from "../ui";
@@ -84,7 +86,7 @@ function LauncherItemIcon(props: { item: LauncherItem }) {
   };
 
   return (
-    <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60">
+    <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-muted/60">
       <If
         when={nativeIcon()}
         else={<Icon name={props.item.icon} size={16} tone={itemIconTone(props.item)} />}
@@ -224,9 +226,10 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
   const panel = (
     <View
       testID="quick-launcher-modal"
+      style={props.standalone ? panelStyle("popover") : undefined}
       class={
         props.standalone
-          ? "flex-1 flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+          ? "flex-1 flex-col overflow-hidden border bg-popover"
           : "flex-col"
       }
     >
@@ -234,10 +237,11 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
         {/* Top Omnibox Input */}
         <View
           desktop={props.standalone ? { windowDrag: true } : undefined}
-          class="flex-row items-center gap-2.5 border-b border-border px-3.5 py-3"
+          class="flex-row items-center gap-2.5 border-b border-border px-3.5 py-3 focus-within:border-primary"
         >
           <Icon name="zap" size={18} tone="primary" />
           <Input
+            embedded
             ref={(r) => (queryInput = r)}
             autoFocus
             value={launcherQuery()}
@@ -271,14 +275,15 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
           <Text class="truncate text-xs text-muted-foreground">{statusLine()}</Text>
           <If when={!indexStatus().serviceConnected && !indexStatus().isElevated}>
             <View desktop={props.standalone ? { windowDrag: false } : undefined}>
-              <BaseButton
+              <CompactButton
                 accessibilityLabel={t("launcher.installServiceA11y")}
                 onPress={installIndexService}
-                class={`h-6 flex-row items-center gap-1 rounded-full border border-primary/40 bg-accent px-2 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                kind="action"
+                class="h-6 flex-row items-center gap-1 border px-2"
               >
                 <Icon name="shield" size={11} tone="primary" />
                 <Text class="text-xs font-medium text-primary">{t("launcher.installService")}</Text>
-              </BaseButton>
+              </CompactButton>
             </View>
           </If>
         </View>
@@ -331,11 +336,8 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
 
             return (
               <View
-                class={`h-[46px] flex-row items-center gap-2.5 rounded-lg border px-2.5 ${
-                  isSelected()
-                    ? "border-primary/35 bg-accent"
-                    : "border-transparent bg-transparent hover:bg-muted/70"
-                } ${MOTION_CLASSES.hoverWash}`}
+                style={rowShape()}
+                class={`h-[46px] flex-row items-center gap-2.5 border px-2.5 ${rowState(isSelected(), isSelected())}`}
               >
                 <BaseButton
                   selected={isSelected()}
@@ -415,8 +417,9 @@ export function QuickLauncherModal() {
       }}
       accessibilityLabel={t("launcher.modalA11y")}
       animation="fade"
-      backdropClass={platform.desktop ? "bg-black/30" : "bg-black/45"}
-      class="m-auto w-[680px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+      backdropStyle={{ backgroundColor: colors.scrim }}
+      style={panelStyle("modal")}
+      class="m-auto w-[680px] max-w-[92%] overflow-hidden border bg-popover"
     >
       <If when={showModal()}>
         <QuickLauncherPanel />

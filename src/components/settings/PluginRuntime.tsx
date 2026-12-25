@@ -1,3 +1,4 @@
+import { panelStyle } from "../../ui/chrome";
 import { cleanup, effect, signal, View } from "nsh";
 import { PluginHost } from "plugin-host";
 import { t } from "../../i18n";
@@ -75,7 +76,7 @@ export function PluginRuntime() {
       </Text>
       <Each of={rows() ?? []} key={(row) => row.id}>
         {(row) => (
-          <View testID={`plugin-runtime-${row().id}`} class="gap-2 rounded-xl border border-border bg-card p-4">
+          <View testID={`plugin-runtime-${row().id}`} style={panelStyle("card")} class="gap-2 border p-4">
             <View class="flex-row flex-wrap items-center gap-2">
               <Text class="text-[13px] font-semibold text-foreground">{name(row().id)}</Text>
               <If when={getInstalledPlugin(row().id)?.manifest}>

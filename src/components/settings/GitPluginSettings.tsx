@@ -1,7 +1,7 @@
+import { panelStyle } from "../../ui/chrome";
 // Dedicated rich settings panel for the official `official.git-integration` plugin,
 // rendered inside Settings -> Plugins -> plugin settings sub-page.
 import { cleanup, linkedSignal, signal, View } from "nsh";
-import { Switch } from "nsh/base";
 import { t } from "../../i18n";
 import {
   applyGitExecutablePath,
@@ -29,7 +29,7 @@ import {
   setGitTimeoutSecs,
   type GitStatusKind,
 } from "../../store";
-import { Badge, Button, Input, Text } from "../../ui";
+import { Switch, Badge, Button, Input, Text } from "../../ui";
 import { GitStatusGlyph, gitStatusLabel } from "../GitStatusBadge";
 import { OptionChip, SettingCard, SettingGroupRow } from "./settingsShared";
 
@@ -158,7 +158,7 @@ export function GitPluginSettings() {
       </SettingCard>
 
       {/* Card 2: Display options & TortoiseGit badge legend */}
-      <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+      <View style={panelStyle("card")} class="overflow-hidden border">
           <SettingGroupRow
             icon="check"
             title={t("settings.git.showCleanTitle")}
@@ -167,10 +167,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-show-clean-switch"
                 checked={gitShowCleanBadge()}
-                onChange={({ checked }) => setGitShowCleanBadge(checked)}
+                onCheckedChange={(checked) => setGitShowCleanBadge(checked)}
                 accessibilityLabel={t("settings.git.showCleanA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -182,10 +180,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-show-ignored-switch"
                 checked={gitShowIgnoredBadge()}
-                onChange={({ checked }) => setGitShowIgnoredBadge(checked)}
+                onCheckedChange={(checked) => setGitShowIgnoredBadge(checked)}
                 accessibilityLabel={t("settings.git.showIgnoredA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -197,10 +193,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-statusbar-switch"
                 checked={gitShowStatusBarBranch()}
-                onChange={({ checked }) => setGitShowStatusBarBranch(checked)}
+                onCheckedChange={(checked) => setGitShowStatusBarBranch(checked)}
                 accessibilityLabel={t("settings.git.statusBarBranchA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -239,10 +233,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-live-watch-switch"
                 checked={gitLiveWatchEnabled()}
-                onChange={({ checked }) => setGitLiveWatchEnabled(checked)}
+                onCheckedChange={(checked) => setGitLiveWatchEnabled(checked)}
                 accessibilityLabel={t("settings.git.liveWatchA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             </View>
 
@@ -258,10 +250,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-child-repos-switch"
                 checked={gitScanChildRepos()}
-                onChange={({ checked }) => setGitScanChildRepos(checked)}
+                onCheckedChange={(checked) => setGitScanChildRepos(checked)}
                 accessibilityLabel={t("settings.git.scanChildReposA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             </View>
 
@@ -277,10 +267,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-local-drives-switch"
                 checked={gitLocalDrivesOnly()}
-                onChange={({ checked }) => setGitLocalDrivesOnly(checked)}
+                onCheckedChange={(checked) => setGitLocalDrivesOnly(checked)}
                 accessibilityLabel={t("settings.git.localDrivesOnlyA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             </View>
 

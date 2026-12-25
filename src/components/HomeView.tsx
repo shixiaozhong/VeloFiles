@@ -1,3 +1,5 @@
+import { compactPress, focusRing, panelStyle, rowFeedback, rowShape } from "../ui/chrome";
+import { feedback } from "shadcn-nsh/theme";
 import { cleanup, lifecycle, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
@@ -24,7 +26,6 @@ import {
   type IconTone,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   ProgressBar,
   Text,
 } from "../ui";
@@ -93,7 +94,11 @@ export function HomeView(props: { pane: PaneId }) {
                       setActivePane(props.pane);
                       navigate(resolveShortcutNavigationPath(item()), props.pane);
                     }}
-                    class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                    style={{ ...panelStyle("card"), ...compactPress().transition }}
+                    hoverStyle={feedback.hoverStyle()}
+                    activeStyle={compactPress().activeStyle}
+                    focusVisibleStyle={focusRing()}
+                    class="w-28 items-center justify-center gap-2 border bg-background/70 px-3 py-4"
                   >
                     <FolderShortcutIcon
                       path={item().path}
@@ -130,7 +135,11 @@ export function HomeView(props: { pane: PaneId }) {
                           setActivePane(props.pane);
                           navigate(resolveShortcutNavigationPath(fav()), props.pane);
                         }}
-                        class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                        style={{ ...panelStyle("card"), ...compactPress().transition }}
+                        hoverStyle={feedback.hoverStyle()}
+                        activeStyle={compactPress().activeStyle}
+                        focusVisibleStyle={focusRing()}
+                        class="w-28 items-center justify-center gap-2 border bg-background/70 px-3 py-4"
                       >
                         <FolderShortcutIcon
                           path={fav().path}
@@ -202,7 +211,11 @@ export function HomeView(props: { pane: PaneId }) {
                           setActivePane(props.pane);
                           navigate(drive().path, props.pane);
                         }}
-                        class={`w-64 flex-row items-center gap-3 rounded-lg border border-border bg-background/70 px-3.5 py-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                        style={{ ...panelStyle("card"), ...compactPress().transition }}
+                        hoverStyle={feedback.hoverStyle()}
+                        activeStyle={compactPress().activeStyle}
+                        focusVisibleStyle={focusRing()}
+                        class="w-64 flex-row items-center gap-3 border bg-background/70 px-3.5 py-3"
                       >
                         <Icon name="hard-drive" size={22} tone="primary" />
                         <View class="flex-1 min-w-0 gap-1.5">
@@ -281,7 +294,10 @@ export function HomeView(props: { pane: PaneId }) {
                       setActivePane(props.pane);
                       navigate(path(), props.pane);
                     }}
-                    class={`h-8 flex-row items-center gap-2.5 rounded-(--radius) px-2.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                    style={{ ...rowShape(), ...compactPress().transition }}
+                    activeStyle={compactPress().activeStyle}
+                    focusVisibleStyle={focusRing()}
+                    class={`h-8 flex-row items-center gap-2.5 px-2.5 ${rowFeedback()}`}
                   >
                     <Icon name="folder" size={15} tone="folder" />
                     <Text class="text-[13px] font-medium text-foreground">

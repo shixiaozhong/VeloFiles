@@ -1,3 +1,4 @@
+import { rowShape, rowState } from "../../ui/chrome";
 // Virtualized Windows-Explorer-style List view: compact 16dp icon + filename items arranged
 // top-to-bottom in columns with horizontal scrolling (or grouped multi-column flow when Group By is active).
 import type { ListRef, WheelEvent } from "nsh";
@@ -25,7 +26,7 @@ import {
   updateFileDrag,
   type PaneId,
 } from "../../store";
-import { MOTION_CLASSES, TruncatedText } from "../../ui";
+import { TruncatedText } from "../../ui";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
@@ -162,19 +163,13 @@ function CompactListItem(props: CompactListItemProps) {
             onResponderRelease={finishFileDrag}
             onResponderTerminate={cancelFileDrag}
             onResponderTerminationRequest={() => false}
+            style={rowShape()}
             class={`${
               compactView() ? "h-6" : "h-7"
-            } w-full flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
-              (dropHovered() || props.externalDrop.hovered(entry()))
-                ? "border-primary bg-primary/15"
-                : props.isSelected(entry().path)
-                  ? props.isFocusCursor(entry().path)
-                    ? "border-primary/60 bg-accent"
-                    : "border-transparent bg-accent"
-                  : "border-transparent hover:bg-muted active:bg-accent"
-            } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""} ${
-              MOTION_CLASSES.hoverWash
-            }`}
+            } w-full flex-row items-center gap-2 border px-2 focus-visible:outline-none ${
+              rowState(props.isSelected(entry().path), props.isFocusCursor(entry().path),
+                dropHovered() || props.externalDrop.hovered(entry()))
+            } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
           >
             <View class="w-4 shrink-0 items-center justify-center">
               <FileEntryIcon entry={entry()} size={16} />

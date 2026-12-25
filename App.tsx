@@ -1,3 +1,4 @@
+import { containerShape, panelStyle } from "./src/ui/chrome";
 import type { InputRef, MouseEvent } from "nsh";
 import { cleanup, effect, Image, mount, signal, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
@@ -222,6 +223,20 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         )}
       </If>
 
+      {/* One continuous tint over the wallpaper or DWM material. A separate
+          workspace tint creates a seam at the sidebar and below the toolbar. */}
+      <If when={chromeTranslucent()}>
+        <View
+          testID="explorer-surface-tint"
+          class="pointer-events-none absolute inset-0 bg-background"
+          style={{
+            opacity: wallpaperPluginActive()
+              ? wallpaperSurfaceOpacity() / 100
+              : isAcrylic() ? 0.65 : 0.7,
+          }}
+        />
+      </If>
+
       <If when={canNavigateFileList()}>
         <FileListKeymap />
       </If>
@@ -241,7 +256,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1 min-h-0"
-        handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
+        handleClass={`${isSettingsView(currentPath()) ? "my-3 rounded-full bg-border/60" : "bg-border"} group-hover:bg-primary/50 group-active:bg-primary transition-colors`}
         handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
         handleAccessibilityLabel={t("app.resizeSidebar")}
       >
@@ -261,29 +276,11 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         <ResizablePanel minSize={420}>
           <View
             class={
-              !chromeTranslucent() && !wallpaperPluginActive()
-                ? "relative flex-1 min-w-0 bg-card"
-                : chromeTranslucent()
-                  ? "relative flex-1 min-w-0 rounded-tl-lg border-t border-l border-border/60"
-                  : "relative flex-1 min-w-0"
+              chromeTranslucent()
+                ? "relative flex-1 min-w-0 bg-transparent"
+                : "relative flex-1 min-w-0 bg-card"
             }
           >
-            <If when={chromeTranslucent() || wallpaperPluginActive()}>
-              <View
-                class={
-                  chromeTranslucent()
-                    ? "pointer-events-none absolute inset-0 rounded-tl-lg bg-card"
-                    : "pointer-events-none absolute inset-0 bg-card"
-                }
-                style={{
-                  opacity: wallpaperPluginActive()
-                    ? wallpaperSurfaceOpacity() / 100
-                    : isAcrylic()
-                      ? 0.65
-                      : 0.55,
-                }}
-              />
-            </If>
             <AppErrorBoundary scope="workspace" onGoHome={() => navigate(HOME_VIEW_PATH)}>
               <If
                 when={isSettingsView(currentPath())}
@@ -352,14 +349,14 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                                   return (
                                     <View
                                       testID="tab-split-drop-preview"
-                                      style={{ pointerEvents: "none" }}
-                                      class={`absolute inset-y-2 z-20 items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10 ${
+                                      style={{ ...containerShape(), pointerEvents: "none" }}
+                                      class={`absolute inset-y-2 z-20 items-center justify-center border-2 border-dashed border-primary bg-primary/10 ${
                                         side() === "left"
                                           ? "left-2 right-1/2 mr-1"
                                           : "left-1/2 right-2 ml-1"
                                       }`}
                                     >
-                                      <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
+                                      <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
                                         <Icon
                                           name={isSwap() ? "arrow-left-right" : "columns-2"}
                                           size={16}

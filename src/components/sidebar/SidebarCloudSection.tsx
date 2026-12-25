@@ -1,3 +1,4 @@
+import { focusRing, navigationFeedback, navigationStyle } from "../../ui/chrome";
 // Cloud Drives section (OneDrive, iCloud, Dropbox, Google Drive, Nutstore, etc.) in the Sidebar.
 import { cleanup, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -16,7 +17,6 @@ import {
 import {
   Icon,
   MenuItem,
-  MOTION_CLASSES,
   Separator,
   TooltipBubble,
   TruncatedText,
@@ -73,13 +73,9 @@ export function SidebarCloudSection() {
                           accessibilityLabel={item().label}
                           testID={`sidebar-cloud-${item().provider}`}
                           onPress={() => navigate(item().path)}
-                          class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                            dropHovered()
-                              ? "bg-primary/20 outline-1 outline-primary"
-                              : active()
-                                ? "bg-accent"
-                                : "hover:bg-sidebar-accent active:bg-accent"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          style={navigationStyle(active(), false, dropHovered())}
+                          focusVisibleStyle={focusRing()}
+                          class={`h-7 flex-row items-center gap-2 px-2 ${dropHovered() ? "outline-1 outline-primary" : navigationFeedback(active())}`}
                         >
                           <Icon
                             name="cloud"

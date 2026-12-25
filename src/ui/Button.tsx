@@ -1,27 +1,22 @@
 import type { JSX } from "nsh";
-import { View } from "nsh";
-import { Button as BaseButton, Tooltip } from "nsh/base";
+import { split, View } from "nsh";
+import { Button as BaseButton, type ButtonProps as BaseButtonProps } from "nsh/base";
+import { choiceHover, choicePress, choiceStyle, focusRing, type CompactKind } from "./chrome";
+import { buttonLook, Button as ThemedButton, IconButton as ThemedIconButton } from "shadcn-nsh/button";
+import { tooltipBubble } from "shadcn-nsh/tooltip";
 import { Icon, type IconName, type IconTone } from "./Icon";
-import { MOTION_CLASSES } from "./motion";
+import { control } from "shadcn-nsh/theme";
 import { Text } from "./Text";
 
 export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
 export type ButtonSize = "xs" | "sm" | "md";
-
-const VARIANT_BOX: Record<ButtonVariant, string> = {
-  primary: "bg-primary hover:bg-primary/90 active:bg-primary/80",
-  secondary: "bg-secondary/80 hover:bg-muted/85 active:bg-accent/85",
-  outline: "border border-border/80 bg-card/65 hover:bg-muted/80 active:bg-accent/85",
-  ghost: "bg-transparent hover:bg-muted/75 active:bg-accent/80 selected:bg-accent/75",
-  danger: "bg-destructive hover:bg-destructive/90 active:bg-destructive/80",
-};
 
 const VARIANT_TEXT: Record<ButtonVariant, string> = {
   primary: "text-primary-foreground",
   secondary: "text-secondary-foreground",
   outline: "text-foreground",
   ghost: "text-foreground",
-  danger: "text-primary-foreground",
+  danger: "text-destructive",
 };
 
 const SIZE_BOX: Record<ButtonSize, string> = {
@@ -53,19 +48,49 @@ export function TooltipBubble(props: {
   shortcut?: string;
   placement?: "top" | "bottom";
 }) {
+  return () => tooltipBubble(props.label, {
+    shortcut: props.shortcut, side: props.placement ?? "bottom", sideOffset: 6,
+  });
+}
+
+const VARIANTS = {
+  primary: "default", secondary: "secondary", danger: "destructive", outline: "outline", ghost: "ghost",
+} as const;
+
+// Use the same state recipe as a library button. The compact toolbar owns
+// padding, gap, height and the hit target, even when a preset is touch-sized.
+function compactLook(variant: () => ButtonVariant, disabled: () => boolean | undefined) {
+  const look = buttonLook(() => VARIANTS[variant()], { size: "sm", disabled });
+  return {
+    get class() { return look.class; },
+    get style() {
+      const { minHeight, paddingHorizontal, gap, ...paint } = look.style;
+      return paint;
+    },
+    get hoverStyle() { return look.hoverStyle; },
+    get activeStyle() { return look.activeStyle; },
+    get focusVisibleStyle() { return look.focusVisibleStyle; },
+    get selectedStyle() { return control("button").tinted.style; },
+  };
+}
+
+type CompactButtonProps = Omit<BaseButtonProps,
+  "style" | "activeStyle" | "hoverStyle" | "focusVisibleStyle"
+> & { kind?: CompactKind };
+
+export function CompactButton(props: CompactButtonProps) {
+  const [, rest] = split(props, ["kind", "children"]);
+  const outlined = () => !props.selected && (props.kind ?? "choice") === "choice";
   return (
-    <Tooltip
-      placement={props.placement ?? "bottom"}
-      offset={6}
-      class="max-w-96 flex-row items-center gap-2 rounded-(--radius) border border-border bg-popover px-2.5 py-1 shadow-md"
-      startingClass="opacity-0 scale-95"
-      endingClass="opacity-0 scale-95"
+    <BaseButton
+      {...rest}
+      style={choiceStyle(!!props.selected, props.kind, !!props.disabled)}
+      hoverStyle={props.disabled ? undefined : choiceHover(outlined())}
+      activeStyle={props.disabled ? undefined : choicePress(outlined())}
+      focusVisibleStyle={focusRing()}
     >
-      <Text class="shrink text-xs text-popover-foreground">{props.label}</Text>
-      <If when={props.shortcut}>
-        {(sc) => <Text class="text-xs text-muted-foreground">{sc()}</Text>}
-      </If>
-    </Tooltip>
+      {props.children}
+    </BaseButton>
   );
 }
 
@@ -89,39 +114,66 @@ export function Button(props: {
   const variant = () => props.variant ?? "ghost";
   const size = () => props.size ?? "sm";
   const iconTone = (): IconTone =>
-    props.iconTone ?? (variant() === "primary" || variant() === "danger" ? "primary-foreground" : "default");
+    props.iconTone ?? (variant() === "danger" ? "destructive" : variant() === "primary" ? "primary-foreground" : "default");
 
+  const look = compactLook(variant, () => props.disabled);
+  // Keep selected semantics and the 24pt hit targets used in dense file chrome.
   return (
-    <BaseButton
-      disabled={props.disabled}
-      selected={props.selected}
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      testID={props.testID}
-      onPress={props.onPress}
-      tooltip={props.tooltip ? <TooltipBubble label={props.tooltip} shortcut={props.shortcut} /> : undefined}
-      class={`flex-row items-center justify-center rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 ${VARIANT_BOX[variant()]} ${SIZE_BOX[size()]} ${MOTION_CLASSES.buttonPress} ${props.class ?? ""}`}
-    >
-      <If when={props.icon}>
-        {(name) => <Icon name={name()} size={SIZE_ICON[size()]} tone={iconTone()} />}
-      </If>
-      <If when={props.label}>
-        {(text) => <Text class={`min-w-0 truncate font-medium ${SIZE_TEXT[size()]} ${VARIANT_TEXT[variant()]}`}>{text()}</Text>}
-      </If>
-      {props.children}
-      <If when={props.trailingIcon}>
-        {(name) => (
-          <Icon
-            name={name()}
-            size={SIZE_ICON[size()] - 2}
-            tone={
-              variant() === "primary" || variant() === "danger"
-                ? "primary-foreground"
-                : "muted"
-            }
-          />
-        )}
-      </If>
-    </BaseButton>
+    <If when={props.selected !== undefined || size() === "xs"} else={
+      <ThemedButton
+        variant={VARIANTS[variant()]}
+        size={size() === "md" ? "md" : "sm"}
+        class={props.class}
+        disabled={props.disabled}
+        testID={props.testID}
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
+        onPress={props.onPress}
+        tooltip={props.tooltip ? <TooltipBubble label={props.tooltip} shortcut={props.shortcut} /> : undefined}
+      >
+        <If when={props.icon}>
+          {(name) => <Icon name={name()} size={SIZE_ICON[size()]} tone={iconTone()} />}
+        </If>
+        <If when={props.label}>
+          {(label) => <Text class={`min-w-0 truncate font-medium ${SIZE_TEXT[size()]} ${VARIANT_TEXT[variant()]}`}>{label()}</Text>}
+        </If>
+        {props.children}
+        <If when={props.trailingIcon}>
+          {(name) => <Icon name={name()} size={SIZE_ICON[size()] - 2} tone={iconTone()} />}
+        </If>
+      </ThemedButton>
+    }>
+      <BaseButton
+        style={look.style}
+        hoverStyle={look.hoverStyle}
+        activeStyle={look.activeStyle}
+        focusVisibleStyle={look.focusVisibleStyle}
+        selectedStyle={look.selectedStyle}
+        disabled={props.disabled}
+        selected={props.selected}
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
+        testID={props.testID}
+        onPress={props.onPress}
+        tooltip={props.tooltip ? <TooltipBubble label={props.tooltip} shortcut={props.shortcut} /> : undefined}
+        class={`flex-row items-center justify-center ${look.class} ${SIZE_BOX[size()]} ${props.class ?? ""}`}
+      >
+        <If when={props.icon}>
+          {(name) => <Icon name={name()} size={SIZE_ICON[size()]} tone={iconTone()} />}
+        </If>
+        <If when={props.label}>
+          {(text) => <Text class={`min-w-0 truncate font-medium ${SIZE_TEXT[size()]} ${VARIANT_TEXT[variant()]}`}>{text()}</Text>}
+        </If>
+        {props.children}
+        <If when={props.trailingIcon}>
+          {(name) => (
+            <Icon
+              name={name()}
+              size={SIZE_ICON[size()] - 2}
+              tone={variant() === "primary" || variant() === "danger" ? iconTone() : "muted"}
+            />
+          )}
+        </If>
+      </BaseButton>
+    </If>
   );
 }
 
@@ -142,23 +194,45 @@ export function IconButton(props: {
   const variant = () => props.variant ?? "ghost";
   const size = () => props.size ?? "sm";
   const iconTone = (): IconTone =>
-    props.iconTone ?? (variant() === "primary" || variant() === "danger" ? "primary-foreground" : "default");
+    props.iconTone ?? (variant() === "danger" ? "destructive" : variant() === "primary" ? "primary-foreground" : "default");
 
+  const look = compactLook(variant, () => props.disabled);
+  // Keep selected semantics and the 24pt hit targets used in dense file chrome.
   return (
-    <BaseButton
-      disabled={props.disabled}
-      selected={props.selected}
-      accessibilityLabel={props.accessibilityLabel}
-      testID={props.testID}
-      onPress={props.onPress}
-      tooltip={
-        <TooltipBubble label={props.tooltip ?? props.accessibilityLabel} shortcut={props.shortcut} />
-      }
-      class={`items-center justify-center rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35 ${VARIANT_BOX[variant()]} ${ICON_SIZE_BOX[size()]} ${MOTION_CLASSES.iconButtonPress} ${props.class ?? ""}`}
-    >
-      <View class="items-center justify-center">
+    <If when={props.selected !== undefined || size() === "xs" || variant() === "primary"} else={
+      <ThemedIconButton
+        variant={variant() === "danger" ? "destructive" : variant() === "outline" ? "outline" : variant() === "secondary" ? "secondary" : "ghost"}
+        size={size() === "md" ? "md" : "sm"}
+        disabled={props.disabled}
+        accessibilityLabel={props.accessibilityLabel}
+        testID={props.testID}
+        onPress={props.onPress}
+        class={props.class}
+        tooltip={<TooltipBubble label={props.tooltip ?? props.accessibilityLabel} shortcut={props.shortcut} />}
+      >
         <Icon name={props.icon} size={SIZE_ICON[size()] + 1} tone={iconTone()} />
-      </View>
-    </BaseButton>
+      </ThemedIconButton>
+    }>
+      <BaseButton
+        style={look.style}
+        hoverStyle={look.hoverStyle}
+        activeStyle={look.activeStyle}
+        focusVisibleStyle={look.focusVisibleStyle}
+        selectedStyle={look.selectedStyle}
+        disabled={props.disabled}
+        selected={props.selected}
+        accessibilityLabel={props.accessibilityLabel}
+        testID={props.testID}
+        onPress={props.onPress}
+        tooltip={
+          <TooltipBubble label={props.tooltip ?? props.accessibilityLabel} shortcut={props.shortcut} />
+        }
+        class={`items-center justify-center ${look.class} ${ICON_SIZE_BOX[size()]} ${props.class ?? ""}`}
+      >
+        <View class="items-center justify-center">
+          <Icon name={props.icon} size={SIZE_ICON[size()] + 1} tone={iconTone()} />
+        </View>
+      </BaseButton>
+    </If>
   );
 }

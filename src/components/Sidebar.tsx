@@ -1,3 +1,4 @@
+import { compactPress, focusRing, navigationFeedback, navigationStyle } from "../ui/chrome";
 // Navigation sidebar composing Quick Access, Favorites/Tags, Cloud Drives, This PC tree, WSL, Trash, and Settings footer.
 import { Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -21,7 +22,7 @@ import {
   smartCollectionDialog,
   TRASH_VIEW_PATH,
 } from "../store";
-import { ContextMenu, Icon, MenuItem, MOTION_CLASSES, Separator, Text } from "../ui";
+import { ContextMenu, Icon, MenuItem, Separator, Text } from "../ui";
 import { SidebarCloudSection } from "./sidebar/SidebarCloudSection";
 import { SidebarFavoritesSection } from "./sidebar/SidebarFavoritesSection";
 import { SidebarFooter } from "./sidebar/SidebarFooter";
@@ -88,7 +89,10 @@ export function Sidebar() {
             selected={isHomeView(currentPath())}
             accessibilityLabel={t("common.home")}
             onPress={() => navigate(HOME_VIEW_PATH)}
-            class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+            style={navigationStyle(isHomeView(currentPath()))}
+            activeStyle={compactPress().activeStyle}
+            focusVisibleStyle={focusRing()}
+            class={`h-8 flex-row items-center gap-2.5 px-3 ${navigationFeedback(isHomeView(currentPath()))}`}
           >
             <Icon
               name="home"
@@ -148,11 +152,10 @@ export function Sidebar() {
                   selected={isTrashView(currentPath())}
                   accessibilityLabel={t("common.recycleBin")}
                   onPress={openTrash}
-                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                    isTrashView(currentPath())
-                      ? "bg-accent"
-                      : "hover:bg-sidebar-accent active:bg-accent"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  style={navigationStyle(isTrashView(currentPath()))}
+                  activeStyle={compactPress().activeStyle}
+                  focusVisibleStyle={focusRing()}
+                  class={`h-7 flex-row items-center gap-2 px-2 ${navigationFeedback(isTrashView(currentPath()))}`}
                 >
                   <Icon
                     name="trash-2"
@@ -184,7 +187,6 @@ export function Sidebar() {
 
       {/* Drag preview is rendered by the unified FileDragGhost overlay */}
 
-      {/* Bottom Settings Footer aligned with StatusBar (h-8) and quiet update pill */}
       <SidebarFooter />
     </View>
   );

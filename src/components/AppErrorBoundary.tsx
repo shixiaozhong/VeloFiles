@@ -1,3 +1,4 @@
+import { containerShape, panelStyle } from "../ui/chrome";
 // Reusable NSH ErrorBoundary wrapper that logs unexpected UI exceptions to disk
 // and renders a recoverable Fluent fallback card instead of crashing the whole window.
 import type { JSX } from "nsh";
@@ -67,9 +68,9 @@ function ErrorFallbackCard(props: {
       testID={`error-boundary-${props.scope}`}
       class="flex-1 items-center justify-center p-6"
     >
-      <View class="w-full max-w-[480px] gap-4 rounded-xl border border-destructive/30 bg-card p-5 shadow-sm">
+      <View style={panelStyle("card", true)} class="w-full max-w-[480px] gap-4 border border-destructive/30 bg-card p-5">
         <View class="flex-row items-start gap-3">
-          <View class="size-9 shrink-0 items-center justify-center rounded-lg bg-destructive/12">
+          <View style={containerShape()} class="size-9 shrink-0 items-center justify-center bg-destructive/12">
             <Icon name="alert-circle" size={18} tone="destructive" />
           </View>
           <View class="flex-1 min-w-0 gap-1">
@@ -82,7 +83,7 @@ function ErrorFallbackCard(props: {
           </View>
         </View>
 
-        <View class="rounded-lg border border-border bg-muted/40 px-3 py-2">
+        <View style={containerShape()} class="border border-border bg-muted/40 px-3 py-2">
           <Text class="select-text line-clamp-4 font-mono text-xs text-foreground">
             {errorText}
           </Text>

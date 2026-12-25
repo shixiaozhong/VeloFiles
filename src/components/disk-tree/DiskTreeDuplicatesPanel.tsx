@@ -1,3 +1,6 @@
+import { CompactButton } from "../../ui/Button";
+import { Checkbox } from "shadcn-nsh/checkbox";
+import { checkedRow, focusRing, rowShape, rowState } from "../../ui/chrome";
 import { pathConflict, reservePaths } from "../../store/pathConflicts";
 // Master-detail duplicate file funnel scanner & safe NTFS hardlink deduplication workspace.
 import { cancelScanTask, reportScanStatus, queueScan } from "../../store/tabsDiskTree";
@@ -42,7 +45,6 @@ import {
   Menu,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   ProgressBar,
   Text,
   TooltipBubble,
@@ -709,18 +711,18 @@ export function DiskTreeDuplicatesPanel(props: {
           <Menu
             align="start"
             trigger={
-              <BaseButton
+              <CompactButton
                 testID="dedupe-min-size-btn"
                 disabled={isScanning() || busyAction() !== null}
                 accessibilityLabel={t("diskTree.dedupe.minSizeA11y")}
                 tooltip={<TooltipBubble label={t("diskTree.dedupe.minSizeTooltip")} />}
-                class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted disabled:opacity-40 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                class="h-6 flex-row items-center gap-1 border px-2"
               >
                 <Text class="text-xs text-foreground tabular-nums">
                   {t("diskTree.dedupe.minSizePrefix", { size: dedupeMinSizeLabel(minSizeBytes()) })}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
-              </BaseButton>
+              </CompactButton>
             }
           >
             <Each of={[...DEDUPE_MIN_SIZE_OPTIONS]} key={(o) => String(o.bytes)}>
@@ -762,18 +764,18 @@ export function DiskTreeDuplicatesPanel(props: {
           <Menu
             align="end"
             trigger={
-              <BaseButton
+              <CompactButton
                 testID="dedupe-smart-select"
                 disabled={groups().length === 0 || busyAction() !== null}
                 accessibilityLabel={t("diskTree.dedupe.autoSelectA11y")}
-                class={`h-7 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card px-2.5 hover:bg-muted disabled:opacity-40 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                class="h-7 flex-row items-center gap-1.5 border px-2.5"
               >
                 <Icon name="check" size={13} tone="primary" />
                 <Text class="text-xs font-medium text-foreground">
                   {t("diskTree.dedupe.autoSelect")}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
-              </BaseButton>
+              </CompactButton>
             }
           >
             <MenuItem
@@ -969,11 +971,9 @@ export function DiskTreeDuplicatesPanel(props: {
                         selected={isSelected()}
                         accessibilityLabel={repName()}
                         onPress={() => selectedGroupId.set(group().groupId)}
-                        class={`gap-1 rounded-(--radius) border px-2.5 py-2 focus-visible:outline-none ${
-                          isSelected()
-                            ? "border-primary/50 bg-accent"
-                            : "border-transparent hover:bg-muted active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={rowShape()}
+                        focusVisibleStyle={focusRing()}
+                        class={`gap-1 border px-2.5 py-2 ${rowState(isSelected(), isSelected())}`}
                       >
                         <View class="flex-row items-center gap-2">
                           <Icon
@@ -1067,28 +1067,18 @@ export function DiskTreeDuplicatesPanel(props: {
                             <ContextMenu
                               trigger={
                                 <View
-                                  class={`flex-row items-center gap-2.5 rounded-(--radius) border px-3 py-2 bg-card ${
-                                    isChecked()
-                                      ? "border-primary/45 bg-accent/60"
-                                      : "border-border hover:bg-muted/60"
-                                  } ${MOTION_CLASSES.hoverWash}`}
+                                  style={rowShape()}
+                                  class={`flex-row items-center gap-2.5 border px-3 py-2 ${checkedRow(isChecked())}`}
                                 >
-                                  <BaseButton
+                                  <Checkbox
+                                    size="sm"
                                     testID={`dedupe-check-${file().name}`}
                                     disabled={isLocked()}
-                                    selected={isChecked()}
+                                    checked={isChecked()}
                                     accessibilityLabel={`Select ${file().path}`}
-                                    onPress={() => toggleFileCheck(grp(), file())}
-                                    class={`size-4 shrink-0 items-center justify-center rounded-sm border focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35 ${
-                                      isChecked()
-                                        ? "border-primary bg-primary"
-                                        : "border-input bg-card hover:border-primary/60"
-                                    }`}
-                                  >
-                                    <If when={isChecked()}>
-                                      <Icon name="check" size={11} tone="primary-foreground" />
-                                    </If>
-                                  </BaseButton>
+                                    onCheckedChange={() => toggleFileCheck(grp(), file())}
+                                    class="shrink-0"
+                                  />
 
                                   <View class="flex-1 min-w-0 gap-0.5">
                                     <View class="flex-row items-center gap-2">
@@ -1201,7 +1191,7 @@ export function DiskTreeDuplicatesPanel(props: {
         open={confirmHardlinkOpen()}
         onOpenChange={(open) => confirmHardlinkOpen.set(open)}
         testID="dedupe-hardlink-dialog"
-        class="w-[460px]"
+        width={460}
         title={t("diskTree.dedupe.confirmHardlinkTitle", {
           count: selectionSummary().eligibleCount,
         })}

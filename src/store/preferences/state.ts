@@ -11,6 +11,8 @@ import {
   type FontFamilyPreference,
   type FontSizePreference,
   type ThemePreference,
+  type DesignTheme,
+  DEFAULT_DESIGN,
 } from "../../ui";
 import {
   type ViewMode,
@@ -64,8 +66,9 @@ export const _sidebarOpen = signal(true);
 export const _detailsOpen = signal(false);
 export const _sidebarWidth = signal(224);
 export const _detailsWidth = signal(268);
+export const _designTheme = signal<DesignTheme>(DEFAULT_DESIGN);
 export const _themePref = signal<ThemePreference>("system");
-export const _accentColor = signal<AccentColor>("blue");
+export const _accentColor = signal<AccentColor>("theme");
 export const _customAccentColor = signal<string>(DEFAULT_CUSTOM_ACCENT_HEX);
 export const _colorStyle = signal<ColorStyle>("vibrant");
 export const _languagePref = signal<LanguagePreference>("system");

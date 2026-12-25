@@ -1,10 +1,10 @@
-// Theme presets (Light, Dark, Dark Gray), Accent Color overrides, and Font stack applied via NSH setTheme().
-import type { Theme } from "nsh";
+// VeloFiles Classic palette, explorer-specific roles and shared accent preferences.
 import { resolveThemeFontStack, type FontFamilyPreference } from "./typography";
 
 export type ThemePreference = "system" | "light" | "dark" | "dark-gray";
 export type AccentColor =
   | "system"
+  | "theme"
   | "blue"
   | "purple"
   | "green"
@@ -23,7 +23,7 @@ export const COLOR_STYLES: readonly ColorStyle[] = [
 ] as const;
 
 export interface AccentPreset {
-  id: Exclude<AccentColor, "system" | "custom">;
+  id: Exclude<AccentColor, "system" | "custom" | "theme">;
   label: string;
   swatchLight: string;
   swatchDark: string;
@@ -129,7 +129,7 @@ const BASE_DARK: Record<string, string> = {
 };
 
 // Arke-inspired softer slate-gray dark surfaces
-const DARK_GRAY_SURFACE: Record<string, string> = {
+export const DARK_GRAY_SURFACE: Record<string, string> = {
   background: "#26282c",
   foreground: "#f0f2f5",
   card: "#2f3237",
@@ -297,7 +297,7 @@ export const ACCENT_PRESETS: readonly AccentPreset[] = [
 ];
 
 export function isAccentColor(value: unknown): value is AccentColor {
-  return value === "system" || value === "custom" || ACCENT_PRESETS.some((p) => p.id === value);
+  return value === "theme" || value === "system" || value === "custom" || ACCENT_PRESETS.some((p) => p.id === value);
 }
 
 export function isColorStyle(value: unknown): value is ColorStyle {
@@ -641,7 +641,7 @@ const MONOCHROME_ACCENT: DerivedAccentPalette = {
   },
 };
 
-function softenHex(rawHex: string): string {
+export function softenHex(rawHex: string): string {
   const normalized = normalizeHexColor(rawHex) ?? ACCENT_PRESETS[0].swatchLight;
   const [r, g, b] = hexToRgb(normalized);
   const [h, s, l] = rgbToHsl(r, g, b);
@@ -650,7 +650,7 @@ function softenHex(rawHex: string): string {
   return rgbToHex(...hslToRgb(h, softS, softL));
 }
 
-function ambientTintSeed(rawHex: string): string {
+export function ambientTintSeed(rawHex: string): string {
   const normalized = normalizeHexColor(rawHex) ?? ACCENT_PRESETS[0].swatchLight;
   const [r, g, b] = hexToRgb(normalized);
   const [h, s] = rgbToHsl(r, g, b);
@@ -660,7 +660,7 @@ function ambientTintSeed(rawHex: string): string {
   return rgbToHex(...hslToRgb(h, clampedS, 0.5));
 }
 
-function tintLightSurfaces(
+export function tintLightSurfaces(
   base: Record<string, string>,
   tintHex: string,
   strength: number,
@@ -682,7 +682,7 @@ function tintLightSurfaces(
   };
 }
 
-function tintDarkSurfaces(
+export function tintDarkSurfaces(
   base: Record<string, string>,
   tintHex: string,
   strength: number,
@@ -727,7 +727,7 @@ export function buildExplorerTheme(
   systemAccentHex?: string | null,
   customAccentHex?: string | null,
   colorStyle: ColorStyle = "vibrant",
-): Theme {
+) {
   const darkBaseRaw = pref === "dark-gray" ? { ...BASE_DARK, ...DARK_GRAY_SURFACE } : BASE_DARK;
   const seedHex = resolveAccentSeedHex(accent, systemAccentHex, customAccentHex);
 

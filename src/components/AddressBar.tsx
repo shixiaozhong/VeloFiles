@@ -1,3 +1,5 @@
+import { CompactButton } from "../ui/Button";
+import { addressStyle, focusRing, panelStyle, rowFeedback, rowShape } from "../ui/chrome";
 import type { InputRef, ViewRef } from "nsh";
 import { cleanup, computed, effect, keymap, linkedSignal, Overlay, signal, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
@@ -75,7 +77,6 @@ import {
   Input,
   Menu,
   MenuItem,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   TruncatedText,
@@ -443,8 +444,8 @@ export function AddressBar(props: {
     <View
       class={
         chromeTranslucent()
-          ? "h-11 flex-row items-center gap-2 bg-transparent px-2.5"
-          : "h-11 flex-row items-center gap-2 border-b border-border bg-card px-2.5"
+          ? "h-11 flex-row items-center gap-2 border-b border-border/60 bg-transparent px-2.5"
+          : "h-11 flex-row items-center gap-2 border-b border-border bg-background px-2.5"
       }
     >
       <Toolbar accessibilityLabel={t("addressBar.navigation")} class="flex-row items-center gap-0.5">
@@ -477,13 +478,14 @@ export function AddressBar(props: {
         />
       </Toolbar>
 
-      {/* Full-width Pill Omnibar: Home + Breadcrumb Path | Inline Filter/Search */}
+      {/* Full-width Omnibar: Home + Breadcrumb Path | Inline Filter/Search */}
       <View
         ref={(r) => (omnibarRef = r)}
+        style={addressStyle(editingPath() || searchFocused(), chromeTranslucent())}
         class={
           chromeTranslucent()
-            ? "flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input/70 bg-card/55 px-2.5 gap-1.5"
-            : "flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input bg-background px-2.5 gap-1.5"
+            ? "flex-1 min-w-0 h-8 flex-row items-center border border-input/70 bg-transparent focus-within:bg-card/55 px-2.5 gap-1.5"
+            : "flex-1 min-w-0 h-8 flex-row items-center border border-input bg-background px-2.5 gap-1.5"
         }
       >
         <IconButton
@@ -529,7 +531,8 @@ export function AddressBar(props: {
                                 testID="addressbar-overflow-btn"
                                 accessibilityLabel={t("addressBar.hiddenFolders")}
                                 tooltip={<TooltipBubble label={t("addressBar.hiddenFolders")} />}
-                                class={`h-6 w-6 items-center justify-center rounded-full hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                                style={rowShape()} focusVisibleStyle={focusRing()}
+                                class={`h-6 w-6 items-center justify-center ${rowFeedback()}`}
                               >
                                 <Icon name="more-horizontal" size={13} tone="muted" />
                               </BaseButton>
@@ -566,8 +569,9 @@ export function AddressBar(props: {
                                   label: item().segment.label,
                                 })}
                                 onPress={() => navigate(item().segment.path)}
-                                style={{ maxWidth: item().maxTextWidth + 18 }}
-                                class={`h-6 min-w-0 flex-row items-center overflow-hidden rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                                style={{ ...rowShape(), maxWidth: item().maxTextWidth + 18 }}
+                                focusVisibleStyle={focusRing()}
+                                class={`h-6 min-w-0 flex-row items-center overflow-hidden px-2 ${rowFeedback()}`}
                               >
                                 <TruncatedText
                                   text={item().segment.label}
@@ -673,6 +677,7 @@ export function AddressBar(props: {
             }
           >
             <Input
+              embedded
               ref={(r) => {
                 pathInput = r;
                 props.onPathInputRef?.(r);
@@ -738,6 +743,7 @@ export function AddressBar(props: {
               }
             />
             <Input
+              embedded
               ref={(r) => {
                 localSearchInputRef = r;
                 props.onSearchInputRef?.(r);
@@ -820,7 +826,7 @@ export function AddressBar(props: {
               />
             </If>
             <If when={quickSearchEnabled() && !isHomeView(currentPath())}>
-              <BaseButton
+              <CompactButton
                 testID="search-scope-toggle"
                 accessibilityLabel={
                   searchScope() === "global"
@@ -838,11 +844,8 @@ export function AddressBar(props: {
                   />
                 }
                 onPress={() => toggleSearchScope()}
-                class={`min-h-6 shrink-0 flex-row items-center rounded-full px-2 py-0.5 focus-visible:outline-none ${
-                  searchScope() === "global"
-                    ? "bg-primary/15"
-                    : "bg-muted/80 hover:bg-muted"
-                }`}
+                selected={searchScope() === "global"}
+                class="min-h-6 shrink-0 flex-row items-center px-2 py-0.5"
               >
                 <Text
                   class={`text-[11px] font-medium ${
@@ -853,7 +856,7 @@ export function AddressBar(props: {
                     ? t("addressBar.scopeGlobalShort")
                     : t("addressBar.scopeFolderShort")}
                 </Text>
-              </BaseButton>
+              </CompactButton>
             </If>
           </View>
         </If>
@@ -890,8 +893,8 @@ export function AddressBar(props: {
             >
               <View
                 testID="path-autocomplete-popup"
-                style={{ width: Math.max(320, Math.min(680, anchor().width)) }}
-                class="rounded-xl border border-border bg-popover p-1.5 shadow-xl gap-0.5"
+                style={{ ...panelStyle("popover"), width: Math.max(320, Math.min(680, anchor().width)) }}
+                class="border bg-popover p-1.5 gap-0.5"
               >
                 <View class="flex-row items-center justify-between px-2 py-1">
                   <Text class="text-[11px] font-medium text-muted-foreground">
@@ -915,11 +918,9 @@ export function AddressBar(props: {
                         selected={active()}
                         accessibilityLabel={t("addressBar.autocompleteLabel", { label: row().item.label })}
                         onPress={() => commitSuggestion(row().item.path)}
-                        class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 ${
-                          active()
-                            ? "bg-accent"
-                            : "hover:bg-muted active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={rowShape()}
+                        focusVisibleStyle={focusRing()}
+                        class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback(active())}`}
                       >
                         <Icon
                           name={iconName()}

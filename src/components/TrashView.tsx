@@ -1,3 +1,6 @@
+import { CompactButton } from "../ui/Button";
+import { SearchField } from "../ui/SearchField";
+import { focusRing, rowFeedback, rowShape, rowState } from "../ui/chrome";
 import { pathConflict, withPaths } from "../store/pathConflicts";
 import type { PressEvent } from "nsh";
 import { Clipboard, computed, effect, List, resource, signal, View } from "nsh";
@@ -25,10 +28,8 @@ import {
   EmptyState,
   Icon,
   IconButton,
-  Input,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
 } from "../ui";
 
@@ -322,26 +323,17 @@ export function TrashView() {
         </View>
 
         <View class="flex-row items-center gap-2">
-          <View class="h-7 w-56 flex-row items-center gap-1.5 rounded-full border border-input bg-background px-2.5">
-            <Icon name="search" size={13} tone="muted" />
-            <Input
+          <View class="w-56">
+            <SearchField
+              compact
+              testID="trash-filter-input"
               value={filterQuery()}
               onChange={filterQuery.set}
+              onClear={() => filterQuery.set("")}
               placeholder={t("trash.filterPlaceholder")}
               accessibilityLabel={t("trash.filterA11y")}
-              returnKeyType="search"
-              testID="trash-filter-input"
-              class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
+              clearLabel={t("trash.clearFilterA11y")}
             />
-            <If when={filterQuery().length > 0}>
-              <IconButton
-                icon="x"
-                size="xs"
-                accessibilityLabel={t("trash.clearFilterA11y")}
-                onPress={() => filterQuery.set("")}
-                class="size-4 rounded-full"
-              />
-            </If>
           </View>
 
           <Button
@@ -392,15 +384,12 @@ export function TrashView() {
             {(opt) => {
               const active = () => sortBy() === opt().id;
               return (
-                <BaseButton
+                <CompactButton
                   selected={active()}
                   accessibilityLabel={t("trash.sortByA11y", { label: opt().label() })}
                   onPress={() => toggleSort(opt().id)}
-                  class={`h-6 flex-row items-center gap-1 rounded-(--radius) px-2 text-xs ${
-                    active()
-                      ? "bg-accent font-medium text-foreground"
-                      : "hover:bg-muted text-muted-foreground"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  kind="segment"
+                  class="h-6 flex-row items-center gap-1 px-2 text-xs"
                 >
                   <Text
                     class={`text-xs ${
@@ -416,7 +405,7 @@ export function TrashView() {
                       tone="primary"
                     />
                   </If>
-                </BaseButton>
+                </CompactButton>
               );
             }}
           </Each>
@@ -443,7 +432,9 @@ export function TrashView() {
                   selectedIds().length === all.length ? [] : all,
                 );
               }}
-              class="px-1.5 py-0.5 rounded-sm hover:bg-muted"
+              style={rowShape()}
+              focusVisibleStyle={focusRing()}
+              class={`px-1.5 py-0.5 ${rowFeedback()}`}
             >
               <Text class="text-xs text-muted-foreground">
                 {activeSelectedIds().length === visibleItems().length &&
@@ -523,11 +514,9 @@ export function TrashView() {
                         accessibilityLabel={item().name}
                         accessibilityState={{ selected: isSelected() }}
                         onPress={(e) => handleRowPress(item(), e)}
-                        class={`h-9 flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
-                          isSelected()
-                            ? "border-primary/50 bg-accent"
-                            : "border-transparent hover:bg-muted active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={rowShape()}
+                        focusVisibleStyle={focusRing()}
+                        class={`h-9 flex-row items-center border px-2 ${rowState(isSelected(), isSelected())}`}
                       >
                         <View class="flex-1 min-w-44 overflow-hidden flex-row items-center gap-2 pe-2">
                           <FileEntryIcon entry={iconEntry()} size={16} showGitBadge={false} />

@@ -1,6 +1,6 @@
+import { CompactButton } from "../ui/Button";
 import type { InputRef } from "nsh";
 import { effect, linkedSignal, View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
 import type { ArchiveFormat } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { t } from "../i18n";
@@ -13,7 +13,7 @@ import {
   extractArchiveEntry,
   resolveArchivePasswordPrompt,
 } from "../store";
-import { Button, Dialog, Field, Input, MOTION_CLASSES, Text } from "../ui";
+import { Switch, Button, Dialog, Field, Input, Text } from "../ui";
 
 const ARCHIVE_FORMATS: { id: ArchiveFormat; label: string; ext: string }[] = [
   { id: "zip", label: "ZIP", ext: ".zip" },
@@ -205,15 +205,11 @@ export function ExplorerDialogs() {
                           {(fmt) => {
                             const selected = () => format() === fmt().id;
                             return (
-                              <BaseButton
+                              <CompactButton
                                 selected={selected()}
                                 accessibilityLabel={t("dialogs.formatLabel", { label: fmt().label })}
                                 onPress={() => format.set(fmt().id)}
-                                class={`h-8 flex-1 min-w-[18%] items-center justify-center rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                                  selected()
-                                    ? "border-primary bg-accent"
-                                    : "border-border bg-card hover:bg-muted"
-                                } ${MOTION_CLASSES.hoverWash}`}
+                                class="h-8 flex-1 min-w-[18%] items-center justify-center border px-2"
                               >
                                 <Text
                                   class={`text-xs ${
@@ -222,7 +218,7 @@ export function ExplorerDialogs() {
                                 >
                                   {fmt().label}
                                 </Text>
-                              </BaseButton>
+                              </CompactButton>
                             );
                           }}
                         </Each>
@@ -286,13 +282,11 @@ export function ExplorerDialogs() {
                   </If>
                 </View>
                 <View class="flex-row items-center gap-2.5 pt-0.5">
-                  <Switch
+                  <Switch size="sm"
                     checked={showExtractedFiles()}
-                    onChange={({ checked }) => showExtractedFiles.set(checked)}
+                    onCheckedChange={(checked) => showExtractedFiles.set(checked)}
                     accessibilityLabel={t("dialogs.extractShowFiles")}
                     testID="dialog-extract-show-switch"
-                    trackClass="w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                    thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4.5"
                   />
                   <Text class="text-xs text-foreground">{t("dialogs.extractShowFiles")}</Text>
                 </View>

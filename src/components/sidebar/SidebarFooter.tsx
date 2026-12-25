@@ -1,4 +1,5 @@
-// Bottom Settings footer aligned with StatusBar (h-8) and quiet update status pill.
+import { CompactButton } from "../../ui/Button";
+import { compactPress, focusRing, navigationFeedback, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../../i18n";
@@ -14,29 +15,31 @@ import {
   updateStatus,
 } from "../../store";
 import { requestSettingsSection } from "../settings/settingsShared";
-import { Icon, MOTION_CLASSES, Text, TooltipBubble } from "../../ui";
+import { Icon, Text, TooltipBubble } from "../../ui";
 
 export function SidebarFooter() {
+  const selected = () => isSettingsView(currentPath());
   return (
-    <View class="h-8 flex-row items-center border-t border-border">
+    <View class="shrink-0 flex-row items-center pb-2 pt-1">
       <BaseButton
-        selected={isSettingsView(currentPath())}
+        testID="sidebar-settings"
+        selected={selected()}
         accessibilityLabel={t("common.settings")}
         onPress={openSettings}
-        class={`h-full flex-1 min-w-0 flex-row items-center gap-2 px-4 focus-visible:outline-2 focus-visible:outline-ring ${
-          isSettingsView(currentPath())
-            ? "bg-accent"
-            : "hover:bg-sidebar-accent active:bg-accent"
-        } ${MOTION_CLASSES.hoverWash}`}
+        hitSlop={{ left: 8, right: 8, top: 4, bottom: 4 }}
+        style={navigationStyle(selected())}
+        activeStyle={compactPress().activeStyle}
+        focusVisibleStyle={focusRing()}
+        class={`mx-2 h-8 flex-1 min-w-0 flex-row items-center gap-2.5 px-3 ${navigationFeedback(selected())}`}
       >
         <Icon
           name="settings"
           size={14}
-          tone={isSettingsView(currentPath()) ? "primary" : "muted"}
+          tone={selected() ? "primary" : "muted"}
         />
         <Text
           class={`truncate text-[13px] ${
-            isSettingsView(currentPath())
+            selected()
               ? "font-semibold text-foreground"
               : "text-muted-foreground"
           }`}
@@ -46,7 +49,7 @@ export function SidebarFooter() {
       </BaseButton>
 
       <If when={updateStatus() === "available"}>
-        <View class="h-full shrink-0 flex-row items-center px-1.5">
+        <View class="h-8 shrink-0 flex-row items-center px-1.5">
           <BaseButton
             testID="sidebar-update-btn"
             accessibilityLabel={t("sidebar.updateAvailableA11y", {
@@ -68,7 +71,10 @@ export function SidebarFooter() {
                 openUpdateDownloadPage();
               }
             }}
-            class={`size-6 shrink-0 items-center justify-center rounded-(--radius) bg-transparent hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+            style={{ ...rowShape(), ...compactPress().transition }}
+            activeStyle={compactPress().activeStyle}
+            focusVisibleStyle={focusRing()}
+            class={`size-6 shrink-0 items-center justify-center bg-transparent ${rowFeedback()}`}
           >
             <Icon name="circle-arrow-down" size={14} tone="primary" />
           </BaseButton>
@@ -76,7 +82,7 @@ export function SidebarFooter() {
       </If>
 
       <If when={updateStatus() === "downloading"}>
-        <View class="h-full shrink-0 flex-row items-center px-1.5">
+        <View class="h-8 shrink-0 flex-row items-center px-1.5">
           <BaseButton
             testID="sidebar-update-btn"
             accessibilityLabel={t("sidebar.updateDownloadingA11y", {
@@ -101,7 +107,10 @@ export function SidebarFooter() {
               requestSettingsSection("about");
               openSettings();
             }}
-            class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full bg-transparent px-1.5 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+            style={{ ...rowShape(), ...compactPress().transition }}
+            activeStyle={compactPress().activeStyle}
+            focusVisibleStyle={focusRing()}
+            class={`h-6 shrink-0 flex-row items-center gap-1 bg-transparent px-1.5 ${rowFeedback()}`}
           >
             <Icon
               name="loader-circle"
@@ -119,8 +128,8 @@ export function SidebarFooter() {
       </If>
 
       <If when={updateStatus() === "ready"}>
-        <View class="h-full shrink-0 flex-row items-center px-1.5">
-          <BaseButton
+        <View class="h-8 shrink-0 flex-row items-center px-1.5">
+          <CompactButton
             testID="sidebar-update-btn"
             accessibilityLabel={t("sidebar.updateReadyA11y", {
               version: availableUpdate()?.version ?? "",
@@ -134,13 +143,14 @@ export function SidebarFooter() {
               />
             }
             onPress={() => void applyUpdateNow()}
-            class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 hover:bg-primary/20 active:bg-primary/30 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+            kind="action"
+            class="h-6 shrink-0 flex-row items-center gap-1 border px-2"
           >
             <Icon name="arrow-up" size={12} tone="primary" />
             <Text class="text-xs font-medium text-primary">
               {t("sidebar.updateRestartBtn")}
             </Text>
-          </BaseButton>
+          </CompactButton>
         </View>
       </If>
     </View>

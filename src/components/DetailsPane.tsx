@@ -1,3 +1,4 @@
+import { panelStyle, rowShape } from "../ui/chrome";
 import { computed, Image, Scroll, signal, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview } from "file-preview";
@@ -200,7 +201,7 @@ export function DetailsPane() {
           /* Current directory summary when nothing is selected */
           <View class="gap-4">
             <View class="items-center gap-2 pt-2">
-              <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
+              <View style={rowShape()} class="size-16 items-center justify-center bg-muted/60">
                 <Icon name="folder" size={34} tone="folder" />
               </View>
               <Text class="text-center text-sm font-semibold text-foreground">
@@ -235,15 +236,16 @@ export function DetailsPane() {
                     <If
                       when={previewImageSrc(entry()).length > 0 && !imageFailed()[imageRevision(entry())]}
                       else={
-                        <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
+                        <View style={rowShape()} class="size-16 items-center justify-center bg-muted/60">
                           <FileEntryIcon entry={entry()} size={32} />
                         </View>
                       }
                     >
                       <View
                         testID="details-image-preview"
-                        class={`h-44 w-full items-center justify-center overflow-hidden rounded-lg border border-border p-2 ${
-                          isSvgEntry(entry()) ? "bg-white" : "bg-background"
+                        style={panelStyle("card")}
+                        class={`h-44 w-full items-center justify-center overflow-hidden border p-2 ${
+                          isSvgEntry(entry()) ? "bg-card" : "bg-background"
                         }`}
                       >
                         <Image
@@ -267,7 +269,8 @@ export function DetailsPane() {
                 >
                   <View
                     testID="details-3d-preview"
-                    class="h-52 w-full overflow-hidden rounded-lg border border-border bg-background"
+                    style={panelStyle("card")}
+                    class="h-52 w-full overflow-hidden border bg-background"
                   >
                     <If
                       when={model3dRes()?.model3d}

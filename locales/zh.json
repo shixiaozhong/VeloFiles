@@ -85,6 +85,7 @@
     "noTaggedItemsDesc": "右键点击任意文件或文件夹并选择“标签”即可添加标记。"
   },
   "accents": {
+    "theme": "主题默认",
     "system": "跟随系统",
     "blue": "蓝色",
     "purple": "紫色",
@@ -1029,8 +1030,11 @@
       "previewSample": "流畅清晰的现代文件管理器 — 常规 / 中等 / 半粗字重预览"
     },
     "theme": {
-      "title": "主题",
-      "desc": "选择 VeloFiles 在窗口和窗格中的外观风格。",
+      "designTitle": "主题风格",
+      "designDesc": "切换控件、面板和菜单的外观，保留当前颜色模式。",
+      "classic": "VeloFiles 经典",
+      "title": "颜色模式",
+      "desc": "跟随系统，或为当前主题选择浅色、深色或深灰。",
       "system": "跟随系统",
       "systemA11y": "跟随系统主题",
       "light": "浅色",
@@ -1067,7 +1071,7 @@
     },
     "backdrop": {
       "title": "窗口材质",
-      "desc": "在 Windows 11 上将壁纸云母或亚克力毛玻璃效果融入标题栏、侧边栏与窗口框架。",
+      "desc": "在 Windows 11 上为标题栏、侧边栏和工作区统一应用云母或亚克力效果。",
       "mica": "Mica 云母",
       "micaA11y": "Mica 窗口材质",
       "micaAlt": "Mica Alt",
@@ -1419,7 +1423,7 @@
       "fitContain": "完整适应",
       "fitFill": "拉伸填充",
       "surfaceOpacityTitle": "界面面板不透明度",
-      "surfaceOpacityDesc": "调节主文件区面板的磨砂遮罩浓度（同时作用于个性壁纸与云母/亚克力材质）。",
+      "surfaceOpacityDesc": "调节标题栏、侧边栏和工作区覆盖在壁纸或窗口材质上的主题底色浓度。",
       "contextMenuTip": "提示：可在文件列表中右键任意图片选择「设为窗口壁纸」，或右键文件夹设为轮换目录。",
       "resetBtn": "恢复默认"
     },

@@ -1,3 +1,5 @@
+import { RowCheckMark } from "../ui/RowCheckMark";
+import { badgeStyle, checkedRow, focusRing, rowShape } from "../ui/chrome";
 // Dry-Run preview dialog showing every planned Auto-Tidy action before applying with atomic Ctrl+Z undo.
 import { Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -18,7 +20,6 @@ import {
   Dialog,
   EmptyState,
   Icon,
-  MOTION_CLASSES,
   Text,
   TruncatedText,
 } from "../ui";
@@ -82,7 +83,7 @@ export function TidyDryRunDialog() {
         folder: dlg()?.folderPath ? folderTitleFromPath(dlg()!.folderPath) : "",
       })}
       description={t("tidyRules.dryRun.desc")}
-      class="w-[680px]"
+      width={680}
       testID="tidy-dryrun-dialog"
       footer={
         <>
@@ -181,23 +182,11 @@ export function TidyDryRunDialog() {
                           selected={checked()}
                           accessibilityLabel={`${source()} ${targetText()}`}
                           onPress={() => toggleItem(item().id)}
-                          class={`flex-row items-center gap-2.5 rounded-(--radius) border px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                            checked()
-                              ? "border-border bg-card hover:bg-muted/60"
-                              : "border-transparent bg-background/40 opacity-65 hover:bg-muted/50"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          style={rowShape()}
+                          focusVisibleStyle={focusRing()}
+                          class={`flex-row items-center gap-2.5 border px-2.5 py-2 ${checkedRow(checked())}`}
                         >
-                          <View
-                            class={`size-4 shrink-0 items-center justify-center rounded-sm border ${
-                              checked()
-                                ? "border-primary bg-primary"
-                                : "border-input bg-background"
-                            }`}
-                          >
-                            <If when={checked()}>
-                              <Icon name="check" size={11} tone="primary-foreground" />
-                            </If>
-                          </View>
+                          <RowCheckMark checked={checked()} />
 
                           <Icon
                             name={item().entry.isDir ? "folder" : "file"}
@@ -232,7 +221,7 @@ export function TidyDryRunDialog() {
                                 </Each>
                               </If>
                               <If when={item().conflict}>
-                                <Text class="shrink-0 rounded-sm bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                                <Text style={badgeStyle("warning")} class="shrink-0 px-1.5 py-0.5 text-[10px] font-medium text-warning">
                                   {item().willSkip
                                     ? t("tidyRules.dryRun.conflictSkip")
                                     : t("tidyRules.dryRun.conflictExists")}

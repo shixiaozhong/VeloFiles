@@ -1,3 +1,4 @@
+import { panelStyle } from "../ui/chrome";
 import { Overlay, View } from "nsh";
 import { t } from "../i18n";
 import {
@@ -54,7 +55,7 @@ export function FileDragGhost() {
             >
               <View
                 testID="file-drag-ghost"
-                class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+                style={panelStyle("popover", true)} class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
               >
                 <Icon
                   name={dragIcon()}
@@ -100,7 +101,7 @@ export function FileDragGhost() {
               >
                 <View
                   testID="tab-drag-ghost"
-                  class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+                  style={panelStyle("popover", true)} class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
                 >
                   <Icon name={tabGhostIcon()} size={14} tone="primary" />
                   <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
@@ -126,7 +127,7 @@ export function FileDragGhost() {
             >
               <View
                 testID="pane-drag-ghost"
-                class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+                style={panelStyle("popover", true)} class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
               >
                 <Icon name="columns-2" size={14} tone="primary" />
                 <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>

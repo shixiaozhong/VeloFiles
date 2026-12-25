@@ -1,3 +1,4 @@
+import { focusRing, rowFeedback, rowShape } from "../ui/chrome";
 import {
   cancelPendingRename,
   handleItemAuxClick,
@@ -48,7 +49,7 @@ import {
   sortKeyForPath,
   type PaneId,
 } from "../store";
-import { Icon, MOTION_CLASSES, Text, TruncatedText } from "../ui";
+import { Icon, Text, TruncatedText } from "../ui";
 import { createArrayListSource } from "./file-list/listSources";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { InlineRenameInput } from "./InlineRenameInput";
@@ -144,6 +145,8 @@ function AncestorColumn(props: {
               <View onAuxClick={(e) => handleItemAuxClick(entry(), e)}>
                 <BaseButton
                   selected={isHighlighted(entry().path)}
+                  style={rowShape()}
+                  focusVisibleStyle={focusRing()}
                   onFileDragEnter={() => props.externalDrop.enter(entry())}
                   onFileDragLeave={props.externalDrop.leave}
                   onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
@@ -160,7 +163,9 @@ function AncestorColumn(props: {
                   }}
                   class={`${
                     compactView() ? "h-6" : "h-7"
-                  } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                  } flex-row items-center gap-2 px-2 ${rowFeedback(isHighlighted(entry().path))} ${
+                    props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""
+                  }`}
                 >
                   <FileEntryIcon entry={entry()} size={16} />
                   <TruncatedText
@@ -310,6 +315,8 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
               >
                 <BaseButton
                   selected={isSelected(entry().path)}
+                  style={rowShape()}
+                  focusVisibleStyle={focusRing()}
                   onFileDragEnter={() => props.externalDrop.enter(entry())}
                   onFileDragLeave={props.externalDrop.leave}
                   onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
@@ -319,9 +326,11 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
                   }}
                   class={`${
                     compactView() ? "h-6" : "h-7"
-                  } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${
+                  } flex-row items-center gap-2 px-2 ${rowFeedback(isSelected(entry().path))} ${
+                    props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""
+                  } ${
                     isCut(entry().path) ? "opacity-50" : ""
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  }`}
                 >
                   <FileEntryIcon entry={entry()} size={16} />
                   <If

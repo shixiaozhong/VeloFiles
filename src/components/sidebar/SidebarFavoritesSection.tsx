@@ -1,3 +1,4 @@
+import { containerShape, dropFeedback, focusRing, navigationFeedback, navigationStyle, rowFeedback, rowShape, segmentStyle, segmentTrack } from "../../ui/chrome";
 // Draggable Favorites and File Tags tabbed section in the Sidebar.
 import { batch, cleanup, effect, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -36,7 +37,6 @@ import {
   Icon,
   IconButton,
   MenuItem,
-  MOTION_CLASSES,
   Separator,
   Text,
   TruncatedText,
@@ -194,11 +194,12 @@ export function SidebarFavoritesSection(props: {
             void pinDroppedFolders(e.uris);
           }
         }}
-        class={`gap-0.5 rounded-lg p-0.5 ${
+        style={containerShape()}
+        class={`gap-0.5 p-0.5 ${
           props.drag.dropTarget()?.zone === "favorites" ||
           extDropFavorites() ||
           internalFavDropHovered()
-            ? "border border-dashed border-primary/70 bg-accent/45"
+            ? `border border-dashed ${dropFeedback()}`
             : ""
         }`}
       >
@@ -218,7 +219,8 @@ export function SidebarFavoritesSection(props: {
             <BaseButton
               accessibilityLabel={t("sidebar.toggleFavTags")}
               onPress={props.toggleFavoritesOpen}
-              class={`size-5 items-center justify-center rounded-sm hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+              style={rowShape()}
+              class={`size-5 items-center justify-center ${rowFeedback()}`}
             >
               <Icon
                 name={props.favoritesOpen() ? "chevron-down" : "chevron-right"}
@@ -226,7 +228,7 @@ export function SidebarFavoritesSection(props: {
                 tone="muted"
               />
             </BaseButton>
-            <View class="flex-1 flex-row items-center gap-0.5 rounded-(--radius) bg-muted/50 p-0.5">
+            <View style={segmentTrack()} class="flex-1 flex-row items-center gap-0.5 p-0.5">
               <View
                 ref={(r) =>
                   registerDropTarget({
@@ -253,13 +255,11 @@ export function SidebarFavoritesSection(props: {
                     favTab.set("favorites");
                     props.setFavoritesOpen(true);
                   }}
-                  class={`min-h-6 w-full items-center justify-center rounded-sm px-0.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring active:bg-accent ${
-                    isDropTargetHovered(FAV_TAB_DROP_ID)
-                      ? "bg-primary/20"
-                      : activeFavTab() === "favorites"
-                        ? "bg-card shadow-2xs"
-                        : "hover:bg-sidebar-accent"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  style={segmentStyle(!isDropTargetHovered(FAV_TAB_DROP_ID) && activeFavTab() === "favorites")}
+                  focusVisibleStyle={focusRing()}
+                  class={`min-h-6 w-full items-center justify-center px-0.5 py-0.5 ${
+                    isDropTargetHovered(FAV_TAB_DROP_ID) ? dropFeedback() : activeFavTab() === "favorites" ? "" : rowFeedback()
+                  }`}
                 >
                   <Text
                     class={`truncate text-xs ${
@@ -298,13 +298,11 @@ export function SidebarFavoritesSection(props: {
                       favTab.set("tags");
                       props.setFavoritesOpen(true);
                     }}
-                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 rounded-sm px-0.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring active:bg-accent ${
-                      isDropTargetHovered(TAGS_TAB_DROP_ID)
-                        ? "bg-primary/20"
-                        : activeFavTab() === "tags"
-                          ? "bg-card shadow-2xs"
-                          : "hover:bg-sidebar-accent"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    style={segmentStyle(!isDropTargetHovered(TAGS_TAB_DROP_ID) && activeFavTab() === "tags")}
+                    focusVisibleStyle={focusRing()}
+                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 px-0.5 py-0.5 ${
+                      isDropTargetHovered(TAGS_TAB_DROP_ID) ? dropFeedback() : activeFavTab() === "tags" ? "" : rowFeedback()
+                    }`}
                   >
                     <Text
                       class={`truncate text-xs ${
@@ -333,11 +331,11 @@ export function SidebarFavoritesSection(props: {
                       favTab.set("smart");
                       props.setFavoritesOpen(true);
                     }}
-                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 rounded-sm px-0.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring active:bg-accent ${
-                      activeFavTab() === "smart"
-                        ? "bg-card shadow-2xs"
-                        : "hover:bg-sidebar-accent"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    style={segmentStyle(activeFavTab() === "smart")}
+                    focusVisibleStyle={focusRing()}
+                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 px-0.5 py-0.5 ${
+                      activeFavTab() === "smart" ? "" : rowFeedback()
+                    }`}
                   >
                     <Text
                       class={`truncate text-xs ${
@@ -391,8 +389,8 @@ export function SidebarFavoritesSection(props: {
                       testID="sidebar-favorites-drop-hint"
                       class={`h-9 items-center justify-center rounded-(--radius) border border-dashed mt-0.5 ${
                         internalFavDropHovered() || extDropFavorites()
-                          ? "border-primary bg-primary/10"
-                          : "border-primary/50"
+                          ? dropFeedback()
+                          : dropFeedback(false)
                       }`}
                     >
                       <Text class="text-xs text-muted-foreground">
@@ -453,7 +451,7 @@ export function SidebarFavoritesSection(props: {
                           }}
                           class={`rounded-(--radius) ${
                             dragging() ? "opacity-40" : ""
-                          } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
+                          } ${targeted() ? `border ${dropFeedback()}` : ""}`}
                         >
                           <SidebarFolderContextMenu
                             path={() => entry().item.path}
@@ -479,15 +477,9 @@ export function SidebarFavoritesSection(props: {
                                       navigate(targetPath, undefined, { keepZone: true });
                                     });
                                   }}
-                                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
-                                    active()
-                                      ? props.isShortcutCursor("sidebar-favorites", entry().item.path)
-                                        ? "border-primary/70 bg-accent"
-                                        : "border-transparent bg-accent"
-                                      : props.isShortcutCursor("sidebar-favorites", entry().item.path)
-                                        ? "border-primary/70 bg-sidebar-accent"
-                                        : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                                  } ${MOTION_CLASSES.hoverWash}`}
+                                  style={navigationStyle(active(), props.isShortcutCursor("sidebar-favorites", entry().item.path))}
+                                  focusVisibleStyle={focusRing()}
+                                  class={`h-7 flex-row items-center gap-2 border px-2 ${navigationFeedback(active())}`}
                                 >
                                   <FolderShortcutIcon
                                     path={entry().item.path}
@@ -538,8 +530,8 @@ export function SidebarFavoritesSection(props: {
                       testID="sidebar-favorites-drop-hint"
                       class={`mt-1 h-7 flex-row items-center justify-center gap-1 rounded-(--radius) border border-dashed px-2 ${
                         internalFavDropHovered() || extDropFavorites()
-                          ? "border-primary bg-primary/10"
-                          : "border-primary/45 bg-accent/20"
+                          ? dropFeedback()
+                          : dropFeedback(false)
                       }`}
                     >
                       <Icon name="pin" size={11} tone="primary" />
@@ -587,7 +579,7 @@ export function SidebarFavoritesSection(props: {
                         if (isMiddleAuxClick(e)) openNewTab(viewPath());
                       }}
                       class={`rounded-(--radius) ${
-                        tagHovered() ? "border border-primary bg-primary/15" : ""
+                        tagHovered() ? `border ${dropFeedback()}` : ""
                       }`}
                     >
                       <BaseButton
@@ -596,11 +588,9 @@ export function SidebarFavoritesSection(props: {
                           label: localizedTagLabel(tag().id),
                         })}
                         onPress={() => navigate(viewPath())}
-                        class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                          active()
-                            ? "bg-accent"
-                            : "hover:bg-sidebar-accent active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={navigationStyle(active())}
+                        focusVisibleStyle={focusRing()}
+                        class={`h-7 flex-row items-center gap-2 px-2 ${navigationFeedback(active())}`}
                       >
                         <View
                           style={{ backgroundColor: tag().hex }}

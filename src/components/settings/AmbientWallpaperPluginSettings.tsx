@@ -1,7 +1,8 @@
+import { CompactButton } from "../../ui/Button";
+import { containerShape, panelStyle, rowShape, segmentTrack } from "../../ui/chrome";
 // Dedicated rich settings sub-page for the official `official.ambient-wallpaper` plugin,
 // rendered inside Settings -> Plugins -> Ambient Wallpaper settings.
 import { Image, signal, View } from "nsh";
-import { Button as BaseButton, Slider, Switch } from "nsh/base";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
 import {
@@ -34,13 +35,9 @@ import {
   type AmbientWallpaperFit,
   type AmbientWallpaperSourceMode,
 } from "../../store";
-import { Badge, Button, Icon, IconButton, MOTION_CLASSES, Text } from "../../ui";
+import { Switch, Slider, Badge, Button, Icon, IconButton, Text } from "../../ui";
 import { SettingGroupRow } from "./settingsShared";
 
-const SWITCH_TRACK_CLASS =
-  "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
-const SWITCH_THUMB_CLASS =
-  "size-4 rounded-full bg-foreground/80 shadow-xs transition-transform checked:translate-x-4.5 checked:bg-primary-foreground";
 
 const SOURCE_MODES: { id: AmbientWallpaperSourceMode; label: () => string }[] = [
   { id: "image", label: () => t("settings.ambientWallpaper.modeImage") },
@@ -58,10 +55,6 @@ function extractFileName(p: string): string {
   if (!trimmed) return "";
   const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
-}
-
-function sliderNumeric(value: number | [number, number]): number {
-  return Array.isArray(value) ? value[0] : value;
 }
 
 export function AmbientWallpaperPluginSettings() {
@@ -110,7 +103,7 @@ export function AmbientWallpaperPluginSettings() {
       {/* Live Wallpaper Preview Card (shown whenever an active image is selected) */}
       <If when={wallpaperActiveImageUri()}>
         {(uri) => (
-          <View class="relative h-32 overflow-hidden rounded-xl border border-border bg-background">
+          <View style={containerShape()} class="relative h-32 overflow-hidden border border-border bg-background">
             <Image
               src={uri()}
               blurRadius={wallpaperImageBlur()}
@@ -124,7 +117,7 @@ export function AmbientWallpaperPluginSettings() {
               }
               style={{ opacity: Math.max(0.15, wallpaperImageOpacity() / 100) }}
             />
-            <View class="absolute inset-x-3 bottom-2.5 flex-row items-center justify-between gap-2 rounded-lg border border-border/70 bg-popover/85 px-2.5 py-1.5">
+            <View style={rowShape()} class="absolute inset-x-3 bottom-2.5 flex-row items-center justify-between gap-2 border border-border/70 bg-popover/85 px-2.5 py-1.5">
               <View class="flex-1 min-w-0 flex-row items-center gap-2">
                 <Icon name="image" size={13} tone="primary" />
                 <Text class="flex-1 truncate text-xs font-medium text-foreground">
@@ -157,36 +150,29 @@ export function AmbientWallpaperPluginSettings() {
       </If>
 
       {/* Group 1: Wallpaper Source & Rotation */}
-      <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+      <View style={panelStyle("card")} class="overflow-hidden border">
         <SettingGroupRow
           icon="image"
           title={t("settings.ambientWallpaper.sourceTitle")}
           description={t("settings.ambientWallpaper.sourceDesc")}
           right={
-            <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card/75 p-0.5">
+            <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
               <Each of={SOURCE_MODES} key={(m) => m.id}>
                 {(opt) => {
                   const active = () => wallpaperSourceMode() === opt().id;
                   return (
-                    <BaseButton
+                    <CompactButton
                       testID={`wallpaper-mode-${opt().id}`}
                       selected={active()}
                       accessibilityLabel={opt().label()}
                       onPress={() => setWallpaperSourceMode(opt().id)}
-                      class={`h-7 rounded-md px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                        active()
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-transparent text-muted-foreground hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      kind="segment"
+                      class="h-7 px-2.5 items-center justify-center"
                     >
-                      <Text
-                        class={`text-xs ${
-                          active() ? "font-semibold text-primary-foreground" : "text-muted-foreground"
-                        }`}
-                      >
+                      <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                         {opt().label()}
                       </Text>
-                    </BaseButton>
+                    </CompactButton>
                   );
                 }}
               </Each>
@@ -240,10 +226,8 @@ export function AmbientWallpaperPluginSettings() {
                   <Switch
                     testID="wallpaper-auto-rotate-switch"
                     checked={wallpaperAutoRotate()}
-                    onChange={({ checked }) => setWallpaperAutoRotate(checked)}
+                    onCheckedChange={(checked) => setWallpaperAutoRotate(checked)}
                     accessibilityLabel={t("settings.ambientWallpaper.autoRotateTitle")}
-                    trackClass={SWITCH_TRACK_CLASS}
-                    thumbClass={SWITCH_THUMB_CLASS}
                   />
                 }
               />
@@ -254,33 +238,24 @@ export function AmbientWallpaperPluginSettings() {
                   description={t("settings.ambientWallpaper.rotateIntervalDesc")}
                   last
                   right={
-                    <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card/75 p-0.5">
+                    <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
                       <Each of={WALLPAPER_ROTATE_INTERVAL_OPTIONS} key={(m) => String(m)}>
                         {(mins) => {
                           const active = () => wallpaperRotateMinutes() === mins();
                           return (
-                            <BaseButton
+                            <CompactButton
                               selected={active()}
                               accessibilityLabel={t("settings.ambientWallpaper.minutesUnit", {
                                 count: mins(),
                               })}
                               onPress={() => setWallpaperRotateMinutes(mins())}
-                              class={`h-7 rounded-md px-2 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                                active()
-                                  ? "bg-primary text-primary-foreground"
-                                  : "bg-transparent text-muted-foreground hover:bg-muted"
-                              } ${MOTION_CLASSES.hoverWash}`}
+                              kind="segment"
+                              class="h-7 px-2 items-center justify-center"
                             >
-                              <Text
-                                class={`text-xs tabular-nums ${
-                                  active()
-                                    ? "font-semibold text-primary-foreground"
-                                    : "text-muted-foreground"
-                                }`}
-                              >
+                              <Text class={`text-xs tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                                 {t("settings.ambientWallpaper.minutesUnit", { count: mins() })}
                               </Text>
-                            </BaseButton>
+                            </CompactButton>
                           );
                         }}
                       </Each>
@@ -323,7 +298,7 @@ export function AmbientWallpaperPluginSettings() {
       </View>
 
       {/* Group 2: Live Opacity, Blur & Fit Controls */}
-      <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+      <View style={panelStyle("card")} class="overflow-hidden border">
         {/* Wallpaper Opacity */}
         <View class="gap-2 border-b border-border/60 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
@@ -344,12 +319,8 @@ export function AmbientWallpaperPluginSettings() {
             max={100}
             step={1}
             accessibilityLabel={t("settings.ambientWallpaper.imageOpacityTitle")}
-            onChange={(e) => setWallpaperImageOpacity(sliderNumeric(e.value), false)}
-            onChangeEnd={(e) => setWallpaperImageOpacity(sliderNumeric(e.value), true)}
-            trackClass="h-6 justify-center"
-            indicatorClass="h-1.5 rounded-full bg-muted"
-            rangeClass="rounded-full bg-primary"
-            thumbClass="size-4 rounded-full border-2 border-primary bg-card shadow-xs focus-visible:outline-2 focus-visible:outline-ring"
+            onValueChange={(value) => setWallpaperImageOpacity(value, false)}
+            onValueCommit={(value) => setWallpaperImageOpacity(value, true)}
           />
         </View>
 
@@ -373,12 +344,8 @@ export function AmbientWallpaperPluginSettings() {
             max={24}
             step={1}
             accessibilityLabel={t("settings.ambientWallpaper.imageBlurTitle")}
-            onChange={(e) => setWallpaperImageBlur(sliderNumeric(e.value), false)}
-            onChangeEnd={(e) => setWallpaperImageBlur(sliderNumeric(e.value), true)}
-            trackClass="h-6 justify-center"
-            indicatorClass="h-1.5 rounded-full bg-muted"
-            rangeClass="rounded-full bg-primary"
-            thumbClass="size-4 rounded-full border-2 border-primary bg-card shadow-xs focus-visible:outline-2 focus-visible:outline-ring"
+            onValueChange={(value) => setWallpaperImageBlur(value, false)}
+            onValueCommit={(value) => setWallpaperImageBlur(value, true)}
           />
         </View>
 
@@ -388,30 +355,23 @@ export function AmbientWallpaperPluginSettings() {
           title={t("settings.ambientWallpaper.fitTitle")}
           description={t("settings.ambientWallpaper.fitDesc")}
           right={
-            <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card/75 p-0.5">
+            <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
               <Each of={FIT_MODES} key={(f) => f.id}>
                 {(opt) => {
                   const active = () => wallpaperImageFit() === opt().id;
                   return (
-                    <BaseButton
+                    <CompactButton
                       testID={`wallpaper-fit-${opt().id}`}
                       selected={active()}
                       accessibilityLabel={opt().label()}
                       onPress={() => setWallpaperImageFit(opt().id)}
-                      class={`h-7 rounded-md px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                        active()
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-transparent text-muted-foreground hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      kind="segment"
+                      class="h-7 px-2.5 items-center justify-center"
                     >
-                      <Text
-                        class={`text-xs ${
-                          active() ? "font-semibold text-primary-foreground" : "text-muted-foreground"
-                        }`}
-                      >
+                      <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                         {opt().label()}
                       </Text>
-                    </BaseButton>
+                    </CompactButton>
                   );
                 }}
               </Each>
@@ -439,12 +399,8 @@ export function AmbientWallpaperPluginSettings() {
             max={100}
             step={1}
             accessibilityLabel={t("settings.ambientWallpaper.surfaceOpacityTitle")}
-            onChange={(e) => setWallpaperSurfaceOpacity(sliderNumeric(e.value), false)}
-            onChangeEnd={(e) => setWallpaperSurfaceOpacity(sliderNumeric(e.value), true)}
-            trackClass="h-6 justify-center"
-            indicatorClass="h-1.5 rounded-full bg-muted"
-            rangeClass="rounded-full bg-primary"
-            thumbClass="size-4 rounded-full border-2 border-primary bg-card shadow-xs focus-visible:outline-2 focus-visible:outline-ring"
+            onValueChange={(value) => setWallpaperSurfaceOpacity(value, false)}
+            onValueCommit={(value) => setWallpaperSurfaceOpacity(value, true)}
           />
         </View>
       </View>

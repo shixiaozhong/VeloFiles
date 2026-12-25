@@ -1,3 +1,4 @@
+import { dropFeedback, panelStyle, rowFeedback } from "../ui/chrome";
 // Collapsible bottom File Shelf dock for collecting files across folders before moving or copying.
 import { cleanup, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -31,7 +32,6 @@ import {
   Button,
   Icon,
   IconButton,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   TruncatedText,
@@ -63,11 +63,11 @@ function ShelfDropSurface(props: {
       testID="shelf-panel"
       class={`w-full border-t px-3 py-2 gap-2 ${
         props.dropHovered()
-          ? "border-primary bg-primary/12"
+          ? dropFeedback()
           : props.draggingForShelf()
-            ? "border-primary/50 bg-primary/5"
+            ? dropFeedback(false)
             : "border-border bg-background"
-      } ${MOTION_CLASSES.hoverWash}`}
+      }`}
     >
       {props.children as any}
     </View>
@@ -92,15 +92,15 @@ function ShelfCollapsedDropHint(props: { dropHovered: () => boolean }) {
       testID="shelf-drag-drop-hint"
       class={`w-full border-t px-3 py-1.5 ${
         props.dropHovered()
-          ? "border-primary bg-primary/12"
-          : "border-primary/40 bg-primary/5"
-      } ${MOTION_CLASSES.hoverWash}`}
+          ? dropFeedback()
+          : dropFeedback(false)
+      }`}
     >
       <View
         class={`h-8 w-full flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-dashed px-3 ${
           props.dropHovered()
-            ? "border-primary bg-primary/15"
-            : "border-primary/50 bg-background/80"
+            ? dropFeedback()
+            : dropFeedback(false)
         }`}
       >
         <Icon name="inbox" size={13} tone="primary" />
@@ -196,9 +196,9 @@ export function ShelfPanel() {
               testID="shelf-empty-hint"
               class={`h-9 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-dashed px-3 ${
                 dropHovered()
-                  ? "border-primary bg-primary/15"
+                  ? dropFeedback()
                   : draggingForShelf()
-                    ? "border-primary/55 bg-primary/5"
+                    ? dropFeedback(false)
                     : "border-border bg-card/60"
               }`}
             >
@@ -250,7 +250,8 @@ export function ShelfPanel() {
                       onResponderRelease={finishFileDrag}
                       onResponderTerminate={cancelFileDrag}
                       onResponderTerminationRequest={() => false}
-                      class={`h-8 max-w-56 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card ps-2 pe-1 hover:border-primary/40 ${MOTION_CLASSES.hoverWash}`}
+                      style={panelStyle("card")}
+                      class={`h-8 max-w-56 flex-row items-center gap-1.5 border bg-card ps-2 pe-1 ${rowFeedback()}`}
                     >
                       <BaseButton
                         accessibilityLabel={item().entry.path}
@@ -292,8 +293,8 @@ export function ShelfPanel() {
                   testID="shelf-inline-drop-hint"
                   class={`h-8 shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-dashed px-2.5 ${
                     dropHovered()
-                      ? "border-primary bg-primary/15"
-                      : "border-primary/50 bg-primary/5"
+                      ? dropFeedback()
+                      : dropFeedback(false)
                   }`}
                 >
                   <Icon name="plus" size={12} tone="primary" />

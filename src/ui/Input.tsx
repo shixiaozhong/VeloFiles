@@ -1,9 +1,9 @@
-import type { InputRef, ViewRef } from "nsh";
-import { signal, View } from "nsh";
-import { Input as BaseInput } from "nsh/base";
-import { Text } from "./Text";
+import type { InputRef } from "nsh";
+import { Input as ThemedInput } from "shadcn-nsh/input";
+import { Field as ThemedField, FieldLabel, FieldDescription, FieldError } from "shadcn-nsh/field";
 
 export function Input(props: {
+  embedded?: boolean;
   value: string;
   onChange: (value: string) => void;
   onSubmit?: () => void;
@@ -23,16 +23,25 @@ export function Input(props: {
   ref?: (input: InputRef) => void;
 }) {
   return (
-    <BaseInput
+    <ThemedInput
+      variant={props.embedded ? "ghost" : "default"}
+      size={props.embedded ? "sm" : "md"}
+      style={props.embedded ? { paddingHorizontal: 2, paddingVertical: 0 } : undefined}
+      focusStyle={props.embedded ? {
+        // The containing bar owns the focus indicator.
+        borderColor: "transparent",
+        borderBottomWidth: 0,
+        outlineWidth: 0,
+      } : undefined}
       ref={props.ref}
       value={props.value}
-      onChange={({ value }) => props.onChange(value)}
+      onValueChange={(value) => props.onChange(value)}
       onSubmit={() => props.onSubmit?.()}
       onFocus={props.onFocus}
       onBlur={props.onBlur}
       placeholder={props.placeholder}
       accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-      accessibilityState={props.invalid ? { invalid: true } : undefined}
+      invalid={props.invalid}
       autoFocus={props.autoFocus}
       selectTextOnFocus={props.selectTextOnFocus}
       multiline={props.multiline}
@@ -40,9 +49,7 @@ export function Input(props: {
       scrollbar={props.scrollbar}
       returnKeyType={props.returnKeyType}
       testID={props.testID}
-      class={`h-8 rounded-(--radius) border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground ${
-        props.invalid ? "border-destructive" : "border-input focus:border-ring"
-      } ${props.class ?? ""}`}
+      class={props.class}
     />
   );
 }
@@ -61,36 +68,28 @@ export function Field(props: {
   testID?: string;
   ref?: (input: InputRef) => void;
 }) {
-  const line = signal<ViewRef>();
-  const message = () => props.error ?? props.help;
   return (
-    <View class="gap-1.5">
-      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
-      <BaseInput
+    <ThemedField invalid={!!props.error}>
+      <FieldLabel>{props.label}</FieldLabel>
+      <ThemedInput
         ref={props.ref}
         value={props.value}
-        onChange={({ value }) => props.onChange(value)}
+        onValueChange={(value) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}
         placeholder={props.placeholder}
         masked={props.masked}
         selectTextOnFocus={props.selectTextOnFocus}
         accessibilityLabel={props.label}
-        accessibilityState={{ invalid: !!props.error }}
-        accessibilityDescribedBy={message() ? (line() ?? null) : null}
+        invalid={!!props.error}
         returnKeyType={props.returnKeyType}
         testID={props.testID}
-        class={`h-8 rounded-(--radius) border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground ${
-          props.error ? "border-destructive" : "border-input focus:border-ring"
-        }`}
       />
-      <If when={message()}>
-        <Text
-          ref={line}
-          class={`text-xs ${props.error ? "text-destructive" : "text-muted-foreground"}`}
-        >
-          {message()}
-        </Text>
+      <If when={props.error}>
+        {(message) => <FieldError>{message()}</FieldError>}
       </If>
-    </View>
+      <If when={!props.error && props.help}>
+        {(help) => <FieldDescription>{help()}</FieldDescription>}
+      </If>
+    </ThemedField>
   );
 }
