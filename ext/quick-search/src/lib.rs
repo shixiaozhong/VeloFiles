@@ -34,7 +34,7 @@ pub mod svc_runtime {
     pub use crate::service_ipc::{
         BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest,
         PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, installed_service_exe_path,
-        legacy_service_exe_path,
+        legacy_service_exe_path, send_request, SetupFailure,
     };
     pub use crate::volume::VolumeIndex;
 }
@@ -59,16 +59,14 @@ impl QuickSearch {
 
     /// Asynchronously probes the background index service and returns current indexing status
     /// without blocking the UI thread.
-    pub async fn status_async() -> IndexStatus {
+    pub async fn status_async() -> Result<IndexStatus, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(index::status)
-                .await
-                .unwrap_or_else(|_| index::status())
+            blocking(index::status).await.map_err(|e| e.to_string())
         }
         #[cfg(target_arch = "wasm32")]
         {
-            index::status()
+            Ok(index::status())
         }
     }
 
@@ -171,12 +169,18 @@ impl QuickSearch {
 
     /// Prompts once via Windows UAC to install and start the `VeloFilesIndexService` background Windows
     /// service so normal non-elevated runs get instant full-disk NTFS MFT search with zero UAC.
-    pub fn install_service() -> Result<(), String> {
+    pub async fn install_service() -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return blocking(service_ipc::install_service).await.map_err(|e| e.to_string())?;
+        #[cfg(target_arch = "wasm32")]
         service_ipc::install_service()
     }
 
     /// Prompts via Windows UAC to stop and remove the `VeloFilesIndexService` background Windows service.
-    pub fn uninstall_service() -> Result<(), String> {
+    pub async fn uninstall_service() -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return blocking(service_ipc::uninstall_service).await.map_err(|e| e.to_string())?;
+        #[cfg(target_arch = "wasm32")]
         service_ipc::uninstall_service()
     }
 }

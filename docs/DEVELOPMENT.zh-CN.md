@@ -30,6 +30,12 @@ nsh build
 nsh run
 ```
 
+### 索引服务版本和升级
+
+客户端和服务共用 [`BUNDLED_SERVICE_VERSION`](../ext/quick-search/src/service_ipc.rs)，独立版本从 `1.0.0` 开始。发布需要替换已安装服务的改动时，递增此版本，并从同一份源码重新构建服务和应用。仅修改 UI 或 `nsh.json` 的应用版本时，保留服务版本。旧服务未报告版本时，客户端在连接后比较文件内容。
+
+升级会先备份旧文件，保留 Windows 服务注册，并检查新进程是否运行且通过命名管道报告了预期版本。索引构建可以稍后完成。升级失败时会尝试恢复原文件和运行状态。运行 `cargo test --manifest-path ext/quick-search/Cargo.toml` 和 `nsh test tests/indexService.test.tsx` 可使用临时文件和模拟服务验证这些流程，无需安装系统服务。
+
 ### 从 NSH 0.10.1 升级已有工作区
 
 如果生成的宿主因两份 `nsh-core` 出现 Rust 类型不匹配，请检查 `.nsh/rust/Cargo.lock`。仅当其中同时存在 0.10.1 和 0.11.0 时，执行以下命令统一版本。此操作只更新本地宿主锁文件，保留编译缓存。

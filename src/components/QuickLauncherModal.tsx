@@ -17,6 +17,7 @@ import {
   iconStyle,
   indexStatus,
   installIndexService,
+  serviceUpdating,
   launcherFocusSeq,
   launcherNotice,
   launcherOpen,
@@ -277,6 +278,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             <View desktop={props.standalone ? { windowDrag: false } : undefined}>
               <CompactButton
                 accessibilityLabel={t("launcher.installServiceA11y")}
+                disabled={serviceUpdating()}
                 onPress={installIndexService}
                 kind="action"
                 class="h-6 flex-row items-center gap-1 border px-2"

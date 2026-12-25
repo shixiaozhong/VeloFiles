@@ -12,22 +12,23 @@
 //! - `--console`: Run the index + Named Pipe server in the foreground for diagnostics
 
 #[cfg(windows)]
+#[path = "service/setup.rs"]
+mod setup;
+
+#[cfg(windows)]
 mod service_app {
     use std::collections::HashMap;
-    use std::fs::{self, File, OpenOptions};
+    use std::fs::{File, OpenOptions};
     use std::io::{BufRead, BufReader, Write};
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, RwLock};
     use std::time::{Duration, Instant};
 
     use quick_search::svc_runtime::{
-        LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_DISPLAY_NAME,
-        SERVICE_NAME, VolumeIndex, installed_service_exe_path, legacy_service_exe_path,
+        PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_NAME, VolumeIndex,
         list_fixed_drives, parse_query, poll_usn_updates, scan_fixed_volume, search_volumes_raw,
         watch_non_ntfs_volume,
     };
@@ -55,7 +56,6 @@ mod service_app {
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     use windows::core::{PCWSTR, PWSTR};
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const PIPE_ACCEPTOR_WORKERS: usize = 4;
     /// Release the in-memory index back to ~3-5 MB standby after 20s with no UI heartbeat
     /// (i.e. when VeloFiles has completely exited).
@@ -550,124 +550,6 @@ mod service_app {
             .collect()
     }
 
-    fn run_sc(args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
-        Command::new("sc.exe")
-            .args(args)
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-    }
-
-    /// Removes the legacy `NshIndexService` and `%ProgramData%\NshFileExplorer\nsh-index-service.exe`
-    /// if present so upgraded machines only run `VeloFilesIndexService`.
-    fn cleanup_legacy_service() {
-        let _ = run_sc(&["stop", LEGACY_SERVICE_NAME]);
-        std::thread::sleep(Duration::from_millis(250));
-        let _ = run_sc(&["delete", LEGACY_SERVICE_NAME]);
-        let legacy_exe = legacy_service_exe_path();
-        if legacy_exe.exists() {
-            let _ = fs::remove_file(&legacy_exe);
-        }
-        if let Some(parent) = legacy_exe.parent() {
-            let _ = fs::remove_dir(parent);
-        }
-    }
-
-    /// Copies the service binary into `%ProgramData%\VeloFiles`, migrates any legacy service,
-    /// registers, and starts the SCM service.
-    pub fn install_self() -> Result<(), String> {
-        let current = std::env::current_exe()
-            .map_err(|e| format!("Failed to locate current binary: {e}"))?;
-        let target = installed_service_exe_path();
-
-        let same_binary = current
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&target.to_string_lossy());
-
-        cleanup_legacy_service();
-
-        // Stop any existing instance before overwriting binary (wait up to ~6s for SCM exit).
-        let _ = run_sc(&["stop", SERVICE_NAME]);
-        let mut copied = same_binary;
-        if !copied {
-            for _ in 0..40 {
-                std::thread::sleep(Duration::from_millis(150));
-                if let Some(parent) = target.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                if fs::copy(&current, &target).is_ok() {
-                    copied = true;
-                    break;
-                }
-            }
-        }
-
-        if !copied {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create ProgramData folder: {e}"))?;
-            }
-            fs::copy(&current, &target)
-                .map_err(|e| format!("Failed to copy service binary to {}: {e}", target.display()))?;
-        }
-
-        let _ = run_sc(&["delete", SERVICE_NAME]);
-        std::thread::sleep(Duration::from_millis(250));
-
-        let target_str = target.to_string_lossy().into_owned();
-        let status = run_sc(&[
-            "create",
-            SERVICE_NAME,
-            "binPath=",
-            &target_str,
-            "start=",
-            "auto",
-            "DisplayName=",
-            SERVICE_DISPLAY_NAME,
-        ])
-        .map_err(|e| format!("Failed to invoke sc.exe create: {e}"))?;
-        if !status.success() {
-            return Err(format!("sc.exe create failed with exit code {:?}", status.code()));
-        }
-
-        let _ = run_sc(&[
-            "description",
-            SERVICE_NAME,
-            "Maintains a real-time NTFS MFT/USN file index for VeloFiles Quick Search.",
-        ]);
-        let _ = run_sc(&[
-            "failure",
-            SERVICE_NAME,
-            "reset=",
-            "86400",
-            "actions=",
-            "restart/5000/restart/15000/\"\"/0",
-        ]);
-
-        let start_status =
-            run_sc(&["start", SERVICE_NAME]).map_err(|e| format!("Failed to start service: {e}"))?;
-        if !start_status.success() {
-            return Err(format!(
-                "sc.exe start failed with exit code {:?}",
-                start_status.code()
-            ));
-        }
-
-        Ok(())
-    }
-
-    /// Stops and deletes `VeloFilesIndexService` (and any legacy `NshIndexService`) and removes the installed executable.
-    pub fn uninstall_self() -> Result<(), String> {
-        let _ = run_sc(&["stop", SERVICE_NAME]);
-        std::thread::sleep(Duration::from_millis(400));
-        let _ = run_sc(&["delete", SERVICE_NAME]);
-        let target = installed_service_exe_path();
-        if target.exists() {
-            let _ = fs::remove_file(&target);
-        }
-        cleanup_legacy_service();
-        Ok(())
-    }
-
     /// Runs the Named Pipe server + on-demand NTFS/ReFS indexer until `STOP_FLAG` is set.
     ///
     /// - Starts in low-memory `"standby"` (~3-5 MB) and wakes automatically when VeloFiles connects.
@@ -918,19 +800,14 @@ fn main() {
     #[cfg(windows)]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        if args.iter().any(|a| a == "--install") {
-            if let Err(e) = service_app::install_self() {
-                eprintln!("Install failed: {e}");
-                std::process::exit(1);
+        if let [arg] = args.as_slice() {
+            if matches!(arg.as_str(), "--install" | "--uninstall") {
+                if let Err(reason) = setup::run(arg == "--install") {
+                    eprintln!("Index service setup failed: {reason:?}");
+                    std::process::exit(reason as i32);
+                }
+                return;
             }
-            return;
-        }
-        if args.iter().any(|a| a == "--uninstall") {
-            if let Err(e) = service_app::uninstall_self() {
-                eprintln!("Uninstall failed: {e}");
-                std::process::exit(1);
-            }
-            return;
         }
         if args.iter().any(|a| a == "--console") {
             eprintln!("Running VeloFiles Index Service in console mode…");

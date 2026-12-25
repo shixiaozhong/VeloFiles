@@ -31,6 +31,7 @@ import {
   iconStyle,
   indexStatus,
   installIndexService,
+  serviceUpdating,
   languagePref,
   launchAtLogin,
   launchAtLoginBusy,
@@ -900,6 +901,7 @@ export function OnboardingModal() {
                         else={
                           <CompactButton
                             testID="onboarding-install-service-btn"
+                            disabled={serviceUpdating()}
                             accessibilityLabel={t("launcher.installServiceA11y")}
                             onPress={installIndexService}
                             kind="action"

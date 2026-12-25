@@ -104,7 +104,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                 <View class="flex-row flex-wrap gap-2">
                   <CompactButton
                     accessibilityLabel={t("launcher.rebuildIndexA11y")}
-                    disabled={indexStatus().state === "indexing"}
+                    disabled={serviceUpdating() || indexStatus().state === "indexing"}
                     onPress={rebuildSearchIndex}
                     class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                   >
@@ -114,6 +114,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                   <If when={!indexStatus().serviceInstalled}>
                     <CompactButton
                       accessibilityLabel={t("launcher.installServiceA11y")}
+                      disabled={serviceUpdating()}
                       onPress={installIndexService}
                       kind="action"
                       class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
@@ -142,6 +143,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                   <If when={indexStatus().serviceInstalled}>
                     <CompactButton
                       accessibilityLabel={t("settings.launcher.uninstallServiceA11y")}
+                      disabled={serviceUpdating()}
                       onPress={uninstallIndexService}
                       class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                     >
