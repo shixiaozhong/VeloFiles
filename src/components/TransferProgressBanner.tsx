@@ -118,11 +118,11 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
       />
       <View class="flex-1 min-w-0 gap-1">
         <View class="flex-row items-center justify-between gap-3">
-          <Text class="truncate text-xs font-medium text-foreground">
+          <Text class="truncate font-medium text-foreground">
             {heading()}
             {props.tx.currentName ? ` · ${props.tx.currentName}` : ""}
           </Text>
-          <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+          <Text variant="detail" class="shrink-0 text-muted-foreground tabular-nums">
             {telemetry()}
           </Text>
         </View>
@@ -180,14 +180,14 @@ function PendingRow(props: { task: BackgroundTask }) {
       class="shrink-0 flex-row items-center gap-3 border-t border-border bg-card px-3 py-1.5"
     >
       <Icon name="timer" size={14} tone={queued() ? "muted" : "primary"} />
-      <Text class="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+      <Text class="min-w-0 flex-1 truncate font-medium text-foreground">
         {t(`tasks.kind.${props.task.kind}`)}
         {props.task.label ? ` · ${props.task.label}` : ""}
       </Text>
       <If when={props.task.progress !== undefined && !queued()}>
         <ProgressBar class="w-24" value={props.task.progress ?? 0} />
       </If>
-      <Text class="text-xs text-muted-foreground">{t(`tasks.${props.task.status}`)}</Text>
+      <Text variant="detail" class="text-muted-foreground">{t(`tasks.${props.task.status}`)}</Text>
       <If when={Boolean(props.task.cancel)}>
         <Button
           testID={queued() ? "transfer-queued-cancel" : "operation-cancel"}
@@ -206,8 +206,8 @@ function FailureLabel(props: { task: FinishedTask }) {
   return (
     <View class="min-w-0 flex-1 flex-row items-center gap-2">
       <Icon name="alert-circle" tone="destructive" size={14} />
-      <Text class="text-xs text-destructive">{t("tasks.failed")}</Text>
-      <Text class="min-w-0 flex-1 truncate text-xs text-foreground">
+      <Text variant="detail" class="text-destructive">{t("tasks.failed")}</Text>
+      <Text class="min-w-0 flex-1 truncate text-foreground">
         {t(`tasks.kind.${props.task.kind}`)}
         {props.task.label ? ` · ${props.task.label}` : ""}
       </Text>

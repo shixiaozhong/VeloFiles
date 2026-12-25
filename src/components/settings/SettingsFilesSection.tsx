@@ -101,7 +101,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                 accessibilityLabel={t("tasks.decrease")}
                 onPress={() => setTaskLimit(taskLimit() - 1)}
               />
-              <Text class="text-sm font-semibold">{taskLimit()}</Text>
+              <Text variant="control">{taskLimit()}</Text>
               <IconButton
                 icon="plus"
                 variant="outline"
@@ -178,7 +178,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
           <If
             when={pinnedShellVerbs().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.pinnedMenu.empty")}
               </Text>
             }
@@ -250,7 +250,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                         dragPreview={
                           <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/50 bg-popover px-2.5 py-1.5">
                             <Icon name="grip-vertical" size={13} tone="primary" />
-                            <Text class="text-xs font-medium text-popover-foreground">
+                            <Text class="font-medium text-popover-foreground">
                               {verb().label}
                             </Text>
                           </View>
@@ -284,7 +284,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                             )}
                           </If>
                         </View>
-                        <Text class="flex-1 truncate text-xs font-medium text-foreground">
+                        <Text class="flex-1 truncate font-medium text-foreground">
                           {verb().label}
                         </Text>
                         <If when={verb().hasSubmenu}>

@@ -70,7 +70,7 @@ export function PluginRuntime() {
 
   return (
     <View testID="plugins-runtime" class="gap-3">
-      <Text class="text-xs text-muted-foreground">
+      <Text variant="detail" class="text-muted-foreground">
         {failed() ? t("settings.plugins.runtimeError") : rows() == null ? t("settings.plugins.runtimeLoading")
           : rows()?.length ? t("settings.plugins.runtimeInfo") : t("settings.plugins.runtimeEmpty")}
       </Text>
@@ -78,7 +78,7 @@ export function PluginRuntime() {
         {(row) => (
           <View testID={`plugin-runtime-${row().id}`} style={panelStyle("card")} class="gap-2 border p-4">
             <View class="flex-row flex-wrap items-center gap-2">
-              <Text class="text-[13px] font-semibold text-foreground">{name(row().id)}</Text>
+              <Text class="font-semibold text-foreground">{name(row().id)}</Text>
               <If when={getInstalledPlugin(row().id)?.manifest}>
                 {(manifest) => (
                   <>
@@ -97,25 +97,25 @@ export function PluginRuntime() {
                   onPress={() => { PluginHost.stopService(row().id); generation++; void refresh(); }} />
               </If>
             </View>
-            <Text class="text-xs text-foreground tabular-nums">
+            <Text variant="detail" class="text-foreground tabular-nums">
               {t("settings.plugins.runtimeStats", {
                 calls: row().calls, reuse: row().calls ? Math.round(row().reused * 100 / row().calls) + "%" : "—",
                 avg: row().calls ? (row().elapsedMs / row().calls).toFixed(2) : "—", p95: row().p95?.toFixed(2) ?? "—",
               })}
             </Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
+            <Text variant="detail" class="text-muted-foreground tabular-nums">
               {t("settings.plugins.runtimeFaults", { errors: row().failures, timeouts: row().timeouts, trips: row().trips })}
             </Text>
             <Each of={row().workers} key={(item) => item.pid}>
               {(w) => (
                 <View class="flex-row flex-wrap gap-3 border-t border-border pt-2">
-                  <Text class="text-xs text-foreground tabular-nums">
+                  <Text variant="detail" class="text-foreground tabular-nums">
                     {`PID ${w().pid}   ·   ${w().seconds} s   ·   CPU ${w().usage?.cpu == null ? "—" : w().usage?.cpu?.toFixed(1) + "%"}`}
                   </Text>
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {t("settings.plugins.runtimeMemory", { mem: bytes(w().usage?.workingSet), peak: bytes(w().usage?.peakCommit) })}
                   </Text>
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {t("settings.plugins.runtimeIO", { read: bytes(w().usage?.read), written: bytes(w().usage?.written) })}
                   </Text>
                 </View>

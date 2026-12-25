@@ -828,7 +828,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           class="flex-row items-center gap-2.5 border-b border-warning/35 bg-warning/10 px-3 py-1.5"
         >
           <Icon name="alert-circle" size={14} tone="warning" />
-          <Text class="flex-1 truncate text-xs font-medium text-foreground">
+          <Text class="flex-1 truncate font-medium text-foreground">
             {t("diskTree.externalChangesMsg", {
               count: externalChangeCount().toLocaleString(),
             })}
@@ -866,14 +866,14 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                   when={admission() === "cancelled" || progress()?.state === "cancelled"}
                   else={
                     <>
-                      <Text class="text-sm font-semibold text-foreground">
+                      <Text variant="section" class="text-foreground">
                         {admission() === "queued"
                           ? t("tasks.queued")
                           : t("diskTree.scanning", { path: props.rootPath })}
                       </Text>
                       <If when={progress()}>
                         {(p) => (
-                          <Text class="text-xs text-muted-foreground tabular-nums">
+                          <Text variant="detail" class="text-muted-foreground tabular-nums">
                             {t("diskTree.scanProgress", {
                               files: p().scannedFiles.toLocaleString(),
                               dirs: p().scannedDirs.toLocaleString(),
@@ -891,7 +891,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                     </>
                   }
                 >
-                  <Text class="text-sm font-medium text-foreground">
+                  <Text class="font-medium text-foreground">
                     {t("diskTree.scanCancelled")}
                   </Text>
                   <Button
@@ -904,7 +904,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 </If>
               }
             >
-              <Text class="text-sm font-medium text-destructive">
+              <Text class="font-medium text-destructive">
                 {progress()?.error ?? statusMsg() ?? t("diskTree.scanFailed")}
               </Text>
               <Button
@@ -976,7 +976,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                     class="h-6 flex-1 items-center justify-center px-2"
                   >
                     <Text
-                      class={`text-xs ${
+                      variant="control" class={`${
                         listTab() === "items"
                           ? "font-semibold text-foreground"
                           : "font-medium text-muted-foreground"
@@ -997,7 +997,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                     class="h-6 flex-1 items-center justify-center px-2"
                   >
                     <Text
-                      class={`text-xs ${
+                      variant="control" class={`${
                         listTab() === "largest"
                           ? "font-semibold text-foreground"
                           : "font-medium text-muted-foreground"
@@ -1041,7 +1041,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                           when={(nodeView()?.largestFiles.length ?? 0) > 0}
                           else={
                             <View class="flex-1 py-8 items-center justify-center">
-                              <Text class="text-xs text-muted-foreground">
+                              <Text variant="detail" class="text-muted-foreground">
                                 {t("diskTree.noFilesFound")}
                               </Text>
                             </View>
@@ -1080,7 +1080,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                         when={(nodeView()?.crowdedFolders.length ?? 0) > 0}
                         else={
                           <View class="flex-1 py-8 items-center justify-center">
-                            <Text class="text-xs text-muted-foreground">
+                            <Text variant="detail" class="text-muted-foreground">
                               {t("diskTree.noSubfoldersWithFiles")}
                             </Text>
                           </View>
@@ -1124,7 +1124,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                     when={(nodeView()?.children.length ?? 0) > 0}
                     else={
                       <View class="flex-1 py-8 items-center justify-center">
-                        <Text class="text-xs text-muted-foreground">{t("diskTree.emptyFolder")}</Text>
+                        <Text variant="detail" class="text-muted-foreground">{t("diskTree.emptyFolder")}</Text>
                       </View>
                     }
                   >
@@ -1186,7 +1186,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                 >
                   <View class="flex-1 min-h-0">
                     <View class="h-7 shrink-0 flex-row items-center justify-between gap-2 border-b border-border bg-muted/35 px-2.5">
-                      <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
+                      <Text variant="caption" class="truncate text-muted-foreground tabular-nums">
                         {(searchResult()?.totalMatches ?? 0) === 1
                           ? t("diskTree.matchOne", { size: formatBytes(searchResult()?.totalBytes ?? 0) })
                           : t("diskTree.matchMany", {
@@ -1198,7 +1198,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                         <If when={selectedCategory()}>
                           {(cat) => (
                             <View style={rowShape()} class="bg-accent px-1.5 py-0.5">
-                              <Text class="text-[11px] font-medium text-foreground capitalize">
+                              <Text variant="caption" class="font-medium text-foreground capitalize">
                                 {localizedDiskCategoryLabel(cat(), cat())}
                               </Text>
                             </View>
@@ -1211,7 +1211,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                           focusVisibleStyle={focusRing()}
                           class={`px-1.5 py-0.5 ${rowFeedback()}`}
                         >
-                          <Text class="text-[11px] text-primary">{t("common.clear")}</Text>
+                          <Text variant="control" class="text-primary">{t("common.clear")}</Text>
                         </BaseButton>
                       </View>
                     </View>
@@ -1219,7 +1219,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
                       when={(searchResult()?.items.length ?? 0) > 0}
                       else={
                         <View class="flex-1 gap-2 py-8 items-center justify-center">
-                          <Text class="text-xs text-muted-foreground">
+                          <Text variant="detail" class="text-muted-foreground">
                             {t("diskTree.noMatchingFiles")}
                           </Text>
                           <Button

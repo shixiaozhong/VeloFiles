@@ -53,14 +53,14 @@ export function TablePreviewBody(props: { table: TablePreview; revision: string 
   return (
     <View class="flex-1 min-h-0">
       <View class="h-8 flex-row items-center justify-between border-b border-border bg-card px-4">
-        <Text class="text-xs font-medium text-muted-foreground tabular-nums">
+        <Text variant="detail" class="font-medium text-muted-foreground tabular-nums">
           {t("quickLook.tableSummary", {
             cols: props.table.headers.length,
             rows: props.table.totalRows,
           })}
         </Text>
         <If when={props.table.truncated}>
-          <Text class="text-xs text-muted-foreground">
+          <Text variant="detail" class="text-muted-foreground">
             {t("quickLook.tableTruncated", { rows: props.table.rows.length })}
           </Text>
         </If>

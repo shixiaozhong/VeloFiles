@@ -71,7 +71,7 @@ export function SmartOrganizePluginSettings() {
       >
         <If when={tidyAutoWatchEnabled()}>
           <View class="gap-2 border-t border-border pt-3">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {t("settings.smart.autoWatchDebounceLabel")}
             </Text>
             <View class="flex-row flex-wrap gap-2">
@@ -86,15 +86,15 @@ export function SmartOrganizePluginSettings() {
                 )}
               </Each>
             </View>
-            <Text class="text-[11px] text-muted-foreground">
+            <Text variant="caption" class="text-muted-foreground">
               {t("settings.smart.autoWatchSafetyHint")}
             </Text>
             <View class="flex-row items-center justify-between gap-3 border-t border-border/60 pt-2.5">
               <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.smart.autoWatchNotifyLabel")}
                 </Text>
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("settings.smart.autoWatchNotifyHint")}
                 </Text>
               </View>
@@ -127,7 +127,7 @@ export function SmartOrganizePluginSettings() {
           <If
             when={tidyRules().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.smart.tidyRulesEmpty")}
               </Text>
             }
@@ -161,7 +161,7 @@ export function SmartOrganizePluginSettings() {
                         <View class="min-w-0 flex-row items-center gap-1.5">
                           <TruncatedText
                             text={tidyRuleDisplayName(rule())}
-                            class={`min-w-0 shrink truncate text-xs font-medium ${
+                            variant="control" class={`min-w-0 shrink truncate font-medium ${
                               rule().enabled ? "text-foreground" : "text-muted-foreground"
                             }`}
                           />
@@ -178,7 +178,7 @@ export function SmartOrganizePluginSettings() {
                         </View>
                         <TruncatedText
                           text={formatTidyRuleActionsSummary(rule())}
-                          class="truncate text-[11px] text-muted-foreground"
+                          variant="caption" class="truncate text-muted-foreground"
                         />
                       </View>
                       <View class="shrink-0 flex-row items-center gap-1">
@@ -240,7 +240,7 @@ export function SmartOrganizePluginSettings() {
               </Each>
             </View>
             <If when={tidyRules().length > 1}>
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("settings.smart.tidyRulesOrderHint")}
               </Text>
             </If>
@@ -292,7 +292,7 @@ export function SmartOrganizePluginSettings() {
         <If
           when={tidyAuditLog().length > 0}
           else={
-            <Text class="text-xs text-muted-foreground">
+            <Text variant="detail" class="text-muted-foreground">
               {t("settings.smart.auditEmpty")}
             </Text>
           }
@@ -323,10 +323,10 @@ export function SmartOrganizePluginSettings() {
                             count: log().appliedCount,
                             folder: folderTitleFromPath(log().folderPath),
                           })}
-                          class="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                          class="min-w-0 flex-1 truncate font-medium text-foreground"
                         />
                       </View>
-                      <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
+                      <Text variant="caption" class="truncate text-muted-foreground tabular-nums">
                         {formatDate(log().timestampMs)}
                         {log().ruleNames.length > 0 ? ` · ${log().ruleNames.join(", ")}` : ""}
                       </Text>

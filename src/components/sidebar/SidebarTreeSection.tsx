@@ -182,7 +182,7 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                       style={{ paddingLeft: row().depth * 14 + 26 }}
                       class="h-6 flex-row items-center px-1.5"
                     >
-                      <Text class="truncate text-xs text-muted-foreground">{row().label}</Text>
+                      <Text variant="detail" class="truncate text-muted-foreground">{row().label}</Text>
                     </View>
                   }
                 >
@@ -270,10 +270,10 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                               <TruncatedText
                                 text={row().label}
                                 disabled={Boolean(drive() && (drive()?.totalBytes ?? 0) > 0)}
-                                class="flex-1 truncate text-[13px] text-sidebar-foreground"
+                                class="flex-1 truncate text-sidebar-foreground"
                               />
                               <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
-                                <Text class="text-xs text-muted-foreground tabular-nums">
+                                <Text variant="detail" class="text-muted-foreground tabular-nums">
                                   {formatBytes(drive()!.freeBytes)}
                                 </Text>
                               </If>

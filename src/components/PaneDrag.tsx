@@ -48,7 +48,7 @@ export function PaneDropSurface(props: { zone: PaneDropZone }) {
         >
           <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
             <Icon name="arrow-left-right" size={16} tone="primary" />
-            <Text class="text-xs font-semibold text-foreground">{t("app.dropSwapPanes")}</Text>
+            <Text class="font-semibold text-foreground">{t("app.dropSwapPanes")}</Text>
           </View>
         </View>
       </If>
@@ -67,7 +67,7 @@ export function PaneDragPreview(props: { title: string }) {
         class="flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
       >
         <Icon name="columns-2" size={14} tone="primary" />
-        <Text class="text-xs font-medium text-popover-foreground">{props.title}</Text>
+        <Text class="font-medium text-popover-foreground">{props.title}</Text>
         <If when={label()}>{(badge) => <Badge label={badge()} />}</If>
       </View>
     </View>

@@ -40,7 +40,7 @@ function ThemeTile(props: { id: DesignTheme }) {
         </View>
       </View>
       <View class="flex-row items-center gap-1">
-        <Text class="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{label()}</Text>
+        <Text variant="control" class="min-w-0 flex-1 truncate text-foreground">{label()}</Text>
         <If when={selected()}><Icon name="check" size={13} tone="primary" /></If>
       </View>
     </CompactButton>

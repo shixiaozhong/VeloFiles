@@ -277,7 +277,7 @@ export function OptionChip(props: {
         {(ic) => <Icon name={ic()} size={13} tone={props.selected ? "primary" : "muted"} />}
       </If>
       <Text
-        class={`truncate text-xs ${
+        variant="control" class={`truncate ${
           props.selected ? "font-semibold text-foreground" : "text-muted-foreground"
         }`}
       >
@@ -302,9 +302,9 @@ export function SettingCard(props: {
     >
       <View class="flex-row items-center justify-between gap-4">
         <View class="flex-1 min-w-0 gap-0.5">
-          <Text class="text-[13px] font-medium text-foreground">{props.title}</Text>
+          <Text variant="setting" class="text-foreground">{props.title}</Text>
           <If when={props.description}>
-            {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+            {(desc) => <Text variant="detail" class="text-muted-foreground">{desc()}</Text>}
           </If>
         </View>
         {props.right}
@@ -330,16 +330,16 @@ export function SettingGroupRow(props: {
             <Icon name={props.icon} size={15} tone="muted" />
           </View>
           <View class="flex-1 min-w-0 gap-0.5">
-            <Text class="text-[13px] font-medium text-foreground">{props.title}</Text>
+            <Text variant="setting" class="text-foreground">{props.title}</Text>
             <If when={props.description}>
-              {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+              {(desc) => <Text variant="detail" class="text-muted-foreground">{desc()}</Text>}
             </If>
           </View>
         </View>
         <View class="shrink-0">{props.right}</View>
       </View>
       <If when={props.note}>
-        {(note) => <Text class="pl-8 text-xs text-muted-foreground">{note()}</Text>}
+        {(note) => <Text variant="detail" class="pl-8 text-muted-foreground">{note()}</Text>}
       </If>
     </View>
   );

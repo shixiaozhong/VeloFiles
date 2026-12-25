@@ -463,7 +463,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                               }
                             />
                             <Text
-                              class={`flex-1 truncate text-xs ${
+                              variant="control" class={`flex-1 truncate ${
                                 isActive()
                                   ? "font-medium text-foreground"
                                   : "text-muted-foreground"
@@ -601,7 +601,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                 size={12}
                 tone="primary"
               />
-              <Text class="text-xs font-medium text-primary">
+              <Text variant="control" class="font-medium text-primary">
                 {isCrossWindowTabDropHovered()
                   ? t("tabs.dropMoveToWindow")
                   : activePaneDrag()

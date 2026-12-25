@@ -299,7 +299,7 @@ export function ExplorerDialogs() {
 
                   <If when={singleDialog()?.kind === "compress"}>
                     <View class="gap-1.5">
-                      <Text class="text-xs font-medium text-muted-foreground">{t("dialogs.format")}</Text>
+                      <Text variant="detail" class="font-medium text-muted-foreground">{t("dialogs.format")}</Text>
                       <View class="flex-row flex-wrap gap-1.5">
                         <Each of={ARCHIVE_FORMATS} key={(f) => f.id}>
                           {(fmt) => {
@@ -312,7 +312,7 @@ export function ExplorerDialogs() {
                                 class="h-8 flex-1 min-w-[18%] items-center justify-center border px-2"
                               >
                                 <Text
-                                  class={`text-xs ${
+                                  variant="control" class={`${
                                     selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                                   }`}
                                 >
@@ -342,14 +342,14 @@ export function ExplorerDialogs() {
               }
             >
               <View class="gap-3">
-                <Text class="truncate text-xs text-muted-foreground">
+                <Text variant="detail" class="truncate text-muted-foreground">
                   {(() => {
                     const dlg = singleDialog();
                     return dlg?.kind === "extract" ? dlg.entry.name : "";
                   })()}
                 </Text>
                 <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">
+                  <Text variant="detail" class="font-medium text-muted-foreground">
                     {t("dialogs.extractDestLabel")}
                   </Text>
                   <View class="flex-row items-center gap-2">
@@ -378,7 +378,7 @@ export function ExplorerDialogs() {
                     />
                   </View>
                   <If when={error()}>
-                    {(msg) => <Text class="text-xs text-destructive">{msg()}</Text>}
+                    {(msg) => <Text variant="detail" class="text-destructive">{msg()}</Text>}
                   </If>
                 </View>
                 <View class="flex-row items-center gap-2.5 pt-0.5">
@@ -388,14 +388,14 @@ export function ExplorerDialogs() {
                     accessibilityLabel={t("dialogs.extractShowFiles")}
                     testID="dialog-extract-show-switch"
                   />
-                  <Text class="text-xs text-foreground">{t("dialogs.extractShowFiles")}</Text>
+                  <Text class="text-foreground">{t("dialogs.extractShowFiles")}</Text>
                 </View>
               </View>
             </If>
           }
         >
           <View class="gap-2">
-            <Text class="text-xs text-muted-foreground">
+            <Text variant="detail" class="text-muted-foreground">
               {(() => {
                 const dlg = singleDialog();
                 return dlg?.kind === "archivePassword" ? dlg.archiveName : "";

@@ -47,7 +47,7 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
       <View class="gap-5">
         {/* Group 1: Quick Look & Details Pane */}
         <View class="gap-2.5">
-          <Text class="text-sm font-semibold text-foreground">
+          <Text variant="section" class="text-foreground">
             {t("settings.preview.generalGroup")}
           </Text>
           <View
@@ -85,7 +85,7 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
 
         {/* Group 2: Video & Audio */}
         <View class="gap-2.5">
-          <Text class="text-sm font-semibold text-foreground">
+          <Text variant="section" class="text-foreground">
             {t("settings.preview.mediaGroup")}
           </Text>
           <View
@@ -135,7 +135,7 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
 
         {/* Group 3: Code, Text & Markdown */}
         <View class="gap-2.5">
-          <Text class="text-sm font-semibold text-foreground">
+          <Text variant="section" class="text-foreground">
             {t("settings.preview.codeGroup")}
           </Text>
           <View
@@ -172,7 +172,7 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
                           kind="segment"
                           class="h-6 px-2.5 items-center justify-center"
                         >
-                          <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                          <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                             {opt().label()}
                           </Text>
                         </CompactButton>
@@ -201,7 +201,7 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
                           kind="segment"
                           class="h-6 px-2 items-center justify-center"
                         >
-                          <Text class={`text-xs tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                          <Text variant="control" class={`tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                             {label()}
                           </Text>
                         </CompactButton>

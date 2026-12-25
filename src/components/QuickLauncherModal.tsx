@@ -252,7 +252,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             accessibilityLabel={t("launcher.inputA11y")}
             returnKeyType="search"
             testID="launcher-search-input"
-            class="h-8 flex-1 border-0 bg-transparent px-0 text-sm text-foreground"
+            class="h-8 flex-1 border-0 bg-transparent px-0 text-foreground"
           />
           <If when={launcherQuery().length > 0}>
             <IconButton
@@ -273,7 +273,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
           desktop={props.standalone ? { windowDrag: true } : undefined}
           class="flex-row items-center justify-between gap-2 border-b border-border bg-card/60 px-3.5 py-1.5"
         >
-          <Text class="truncate text-xs text-muted-foreground">{statusLine()}</Text>
+          <Text variant="detail" class="truncate text-muted-foreground">{statusLine()}</Text>
           <If when={!indexStatus().serviceConnected && !indexStatus().isElevated}>
             <View desktop={props.standalone ? { windowDrag: false } : undefined}>
               <CompactButton
@@ -284,7 +284,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                 class="h-6 flex-row items-center gap-1 border px-2"
               >
                 <Icon name="shield" size={11} tone="primary" />
-                <Text class="text-xs font-medium text-primary">{t("launcher.installService")}</Text>
+                <Text variant="control" class="font-medium text-primary">{t("launcher.installService")}</Text>
               </CompactButton>
             </View>
           </If>
@@ -294,7 +294,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
         <If when={launcherNotice()}>
           {(notice) => (
             <View class="border-b border-border bg-accent/60 px-3.5 py-1.5">
-              <Text class="text-xs text-foreground">{notice()}</Text>
+              <Text class="text-foreground">{notice()}</Text>
             </View>
           )}
         </If>
@@ -313,12 +313,12 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
             <If when={!launcherAwaitingFirstFileResult()}>
               <View class="items-center justify-center gap-1.5 py-12 px-4">
                 <Icon name="search" size={22} tone="muted" />
-                <Text class="text-sm font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {indexStatus().state === "indexing"
                     ? t("launcher.buildingIndex")
                     : t("launcher.noResults")}
                 </Text>
-                <Text class="text-center text-xs text-muted-foreground">
+                <Text variant="detail" class="text-center text-muted-foreground">
                   {indexStatus().mode === "fallback"
                     ? t("launcher.fallbackHint")
                     : t("launcher.searchHint")}
@@ -353,7 +353,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                   <LauncherItemIcon item={item()} />
                   <View class="flex-1 min-w-0 overflow-hidden gap-0.5">
                     <Text
-                      class={`min-w-0 overflow-hidden truncate text-sm ${
+                      variant="control" class={`min-w-0 overflow-hidden truncate ${
                         isSelected()
                           ? "font-semibold text-foreground"
                           : "font-medium text-foreground"
@@ -361,7 +361,7 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
                     >
                       {item().title}
                     </Text>
-                    <Text class="min-w-0 overflow-hidden truncate text-xs text-muted-foreground">
+                    <Text variant="detail" class="min-w-0 overflow-hidden truncate text-muted-foreground">
                       {item().subtitle}
                     </Text>
                   </View>
@@ -389,10 +389,10 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
           desktop={props.standalone ? { windowDrag: true } : undefined}
           class="flex-row items-center justify-between gap-2 border-t border-border bg-card/70 px-3.5 py-2"
         >
-          <Text class="truncate text-xs text-muted-foreground">
+          <Text variant="detail" class="truncate text-muted-foreground">
             {t("launcher.footerHints")}
           </Text>
-          <Text class="shrink-0 font-mono text-xs text-muted-foreground">
+          <Text variant="detail" class="shrink-0 font-mono text-muted-foreground">
             {t("launcher.hitsMeta", {
               count: launcherResults().length,
               ms: launcherSearchMeta().elapsedMs.toFixed(1),

@@ -307,7 +307,7 @@ export function DiskTreeHealthPanel(props: {
                 accessibilityLabel={t("diskTree.health.ageA11y")}
                 class="h-6 flex-row items-center gap-1 border px-2"
               >
-                <Text class="text-xs text-foreground tabular-nums">
+                <Text variant="detail" class="text-foreground tabular-nums">
                   {t("diskTree.health.agePrefix", { days: minAgeDays() })}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
@@ -327,7 +327,7 @@ export function DiskTreeHealthPanel(props: {
 
           <If when={report()}>
             {(r) => (
-              <Text class="truncate text-xs text-muted-foreground tabular-nums">
+              <Text variant="detail" class="truncate text-muted-foreground tabular-nums">
                 {t("diskTree.health.summary", {
                   count: r().items.length.toLocaleString(),
                   total: formatBytes(r().totalReclaimableBytes),
@@ -363,7 +363,7 @@ export function DiskTreeHealthPanel(props: {
             class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback()} ${disabledFade()}`}
           >
             <RowCheckMark checked={safeSelectState() === "partial" ? "indeterminate" : safeSelectState() === "all"} />
-            <Text class="text-xs font-medium text-foreground">
+            <Text class="font-medium text-foreground">
               {t("diskTree.health.selectSafe")}
             </Text>
           </BaseButton>
@@ -405,11 +405,11 @@ export function DiskTreeHealthPanel(props: {
                   size={14}
                   tone={selectedCategory() === "all" ? "primary" : "muted"}
                 />
-                <Text class="truncate text-xs font-medium text-foreground">
+                <Text class="truncate font-medium text-foreground">
                   {t("diskTree.health.catAll")}
                 </Text>
               </View>
-              <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+              <Text variant="detail" class="shrink-0 text-muted-foreground tabular-nums">
                 {formatBytes(report()?.totalReclaimableBytes ?? 0)}
               </Text>
             </CompactButton>
@@ -432,15 +432,15 @@ export function DiskTreeHealthPanel(props: {
                           size={14}
                           tone={isSelected() ? "primary" : "muted"}
                         />
-                        <Text class="truncate text-xs font-medium text-foreground">
+                        <Text class="truncate font-medium text-foreground">
                           {healthCategoryLabel(cat().category)}
                         </Text>
                       </View>
-                      <Text class="shrink-0 text-xs font-medium text-foreground tabular-nums">
+                      <Text variant="detail" class="shrink-0 font-medium text-foreground tabular-nums">
                         {formatBytes(cat().totalBytes)}
                       </Text>
                     </View>
-                    <Text class="pl-5 text-[11px] text-muted-foreground tabular-nums">
+                    <Text variant="caption" class="pl-5 text-muted-foreground tabular-nums">
                       {cat().itemCount.toLocaleString()}
                     </Text>
                   </CompactButton>
@@ -461,7 +461,7 @@ export function DiskTreeHealthPanel(props: {
               size={13}
               tone={idleOnly() ? "primary" : "muted"}
             />
-            <Text class="text-xs text-foreground">{t("diskTree.health.idleOnly")}</Text>
+            <Text class="text-foreground">{t("diskTree.health.idleOnly")}</Text>
           </CompactButton>
         </View>
 
@@ -515,7 +515,7 @@ export function DiskTreeHealthPanel(props: {
 
                           <View class="flex-1 min-w-0 gap-0.5">
                             <View class="flex-row items-center gap-1.5">
-                              <Text class="truncate text-xs font-medium text-foreground">
+                              <Text class="truncate font-medium text-foreground">
                                 {item().name}
                               </Text>
                               <Badge
@@ -528,17 +528,17 @@ export function DiskTreeHealthPanel(props: {
                               />
                               <Badge tone="muted" label={healthRuleLabel(item().ruleId)} />
                               <If when={item().idleDays > 0}>
-                                <Text class="text-[11px] text-muted-foreground tabular-nums">
+                                <Text variant="caption" class="text-muted-foreground tabular-nums">
                                   {t("diskTree.health.idleDays", { days: item().idleDays })}
                                 </Text>
                               </If>
                             </View>
                             <View class="flex-row items-center gap-2">
-                              <Text class="truncate font-mono text-[11px] text-muted-foreground">
+                              <Text variant="caption" class="truncate font-mono text-muted-foreground">
                                 {item().parentPath}
                               </Text>
                               <If when={item().relatedPath}>
-                                <Text class="shrink-0 text-[11px] text-primary tabular-nums">
+                                <Text variant="caption" class="shrink-0 text-primary tabular-nums">
                                   {t("diskTree.health.extractedSibling", {
                                     name: siblingName(),
                                     size: formatBytes(item().relatedSize),
@@ -549,11 +549,11 @@ export function DiskTreeHealthPanel(props: {
                           </View>
 
                           <View class="shrink-0 items-end">
-                            <Text class="text-xs font-semibold text-foreground tabular-nums">
+                            <Text variant="detail" class="font-semibold text-foreground tabular-nums">
                               {formatBytes(item().size)}
                             </Text>
                             <If when={item().isDir}>
-                              <Text class="text-[11px] text-muted-foreground tabular-nums">
+                              <Text variant="caption" class="text-muted-foreground tabular-nums">
                                 {t("diskTree.filesCount", {
                                   count: item().fileCount.toLocaleString(),
                                 })}
@@ -615,7 +615,7 @@ export function DiskTreeHealthPanel(props: {
       <If when={props.statusMsg}>
         {(msg) => (
           <View class="h-8 shrink-0 flex-row items-center justify-end border-t border-border bg-card px-3">
-            <Text class="truncate text-xs text-primary">{msg()}</Text>
+            <Text variant="control" class="truncate text-primary">{msg()}</Text>
           </View>
         )}
       </If>

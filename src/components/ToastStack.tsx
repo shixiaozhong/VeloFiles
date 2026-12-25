@@ -83,7 +83,7 @@ function ToastCard(props: { item: ToastItem }) {
       </View>
 
       <Text
-        class={`flex-1 min-w-0 select-text line-clamp-4 text-xs leading-5 ${
+        class={`flex-1 min-w-0 select-text line-clamp-4 leading-5 ${
           props.item.tone === "error" ? "text-foreground" : "text-popover-foreground"
         }`}
       >
@@ -103,7 +103,7 @@ function ToastCard(props: { item: ToastItem }) {
               kind="action"
               class="h-6 items-center justify-center border px-2"
             >
-              <Text class="text-[11px] font-semibold text-primary">{act().label}</Text>
+              <Text variant="control" class="font-semibold text-primary">{act().label}</Text>
             </CompactButton>
           )}
         </If>

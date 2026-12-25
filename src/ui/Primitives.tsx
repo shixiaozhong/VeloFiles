@@ -7,24 +7,17 @@ import { computed, fontScale, signal } from "nsh";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { Text } from "./Text";
-import { parseBaseTextMetrics } from "./typography";
-
-function fontMetricsFromClass(className?: string): { fontSize: number; weightScale: number } {
-  const cls = className ?? "";
-  const base = parseBaseTextMetrics(cls).fontSize;
-  const fontSize = Math.max(8, base * fontScale());
-  const weightScale = /\bfont-(medium|semibold|bold)\b/.test(cls) ? 1.04 : 1.0;
-  return { fontSize, weightScale };
-}
+import { textMetrics, type TextVariant } from "./typography";
 
 /**
  * Estimates single-line rendered width (in points) for proportional UI sans-serif text
  * (Segoe UI / SF Pro / Inter + CJK fallback), calibrated conservatively so non-truncated
  * strings do not false-positive when a `<Text>` shrinks to its own intrinsic width.
  */
-export function estimateRenderedTextWidth(text: string, className?: string): number {
+export function estimateRenderedTextWidth(text: string, variant?: TextVariant, className = ""): number {
   if (!text) return 0;
-  const { fontSize, weightScale } = fontMetricsFromClass(className);
+  const metrics = textMetrics(variant, className);
+  const weightScale = Number(metrics.fontWeight) >= 500 || /\bfont-(medium|semibold|bold)\b/.test(className) ? 1.04 : 1;
   let units = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
@@ -63,7 +56,7 @@ export function estimateRenderedTextWidth(text: string, className?: string): num
       units += 0.51;
     }
   }
-  return units * fontSize * weightScale;
+  return (units * metrics.fontSize * weightScale + (metrics.letterSpacing ?? 0) * (text.length - 1)) * fontScale();
 }
 
 export function isTextLayoutTruncated(
@@ -72,6 +65,7 @@ export function isTextLayoutTruncated(
   availableWidth: number,
   maxLines = 1,
   className?: string,
+  variant?: TextVariant,
 ): boolean {
   const trimmed = fullText.trim();
   if (!trimmed) return false;
@@ -90,7 +84,7 @@ export function isTextLayoutTruncated(
       : lines.reduce((m, l) => Math.max(m, l.bounds.size.width), 0);
   if (measuredWidth <= 0) return false;
 
-  const estimated = estimateRenderedTextWidth(trimmed, className);
+  const estimated = estimateRenderedTextWidth(trimmed, variant, className);
   if (maxLines <= 1) {
     return estimated > measuredWidth + 6;
   }
@@ -105,6 +99,7 @@ export function isTextLayoutTruncated(
  */
 export function TruncatedText(props: {
   text: string;
+  variant?: TextVariant;
   tooltipText?: string;
   maxLines?: number;
   knownWidth?: number;
@@ -117,12 +112,13 @@ export function TruncatedText(props: {
       if (props.disabled) return false;
       const w = props.knownWidth ?? 0;
       if (w <= 0) return false;
-      const estimated = estimateRenderedTextWidth(props.text.trim(), props.class);
+      const estimated = estimateRenderedTextWidth(props.text.trim(), props.variant, props.class);
       const maxL = props.maxLines ?? 1;
       return maxL <= 1 ? estimated > w + 6 : estimated > w * maxL * 0.88 + 8;
     };
     return (
       <Text
+        variant={props.variant}
         class={props.class}
         style={props.style}
         tooltip={isClipped() ? <TooltipBubble label={props.tooltipText ?? props.text} /> : undefined}
@@ -142,11 +138,13 @@ export function TruncatedText(props: {
       boxWidth(),
       props.maxLines ?? 1,
       props.class,
+      props.variant,
     );
   });
 
   return (
     <Text
+      variant={props.variant}
       class={props.class}
       style={props.style}
       tooltip={
@@ -218,9 +216,9 @@ export function EmptyState(props: {
     <Empty class="flex-1" selectable={false}>
       <EmptyHeader>
         <EmptyMedia variant="icon"><Icon name={props.icon} size={22} tone="muted" /></EmptyMedia>
-        <EmptyTitle>{props.title}</EmptyTitle>
+        <EmptyTitle style={textMetrics("section")}>{props.title}</EmptyTitle>
         <If when={props.description}>
-          {(desc) => <EmptyDescription>{desc()}</EmptyDescription>}
+          {(desc) => <EmptyDescription style={textMetrics("detail")}>{desc()}</EmptyDescription>}
         </If>
       </EmptyHeader>
       <If when={props.action}><EmptyContent>{props.action}</EmptyContent></If>

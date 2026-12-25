@@ -2,6 +2,7 @@ import type { JSX } from "nsh";
 import {
   Dialog as ThemedDialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "shadcn-nsh/dialog";
+import { textMetrics } from "./typography";
 
 export function Dialog(props: {
   open: boolean;
@@ -24,11 +25,11 @@ export function Dialog(props: {
         scroll={false}
       >
         <DialogHeader>
-          <If when={props.heading} else={<DialogTitle>{props.title}</DialogTitle>}>
+          <If when={props.heading} else={<DialogTitle style={textMetrics("page")}>{props.title}</DialogTitle>}>
             {props.heading}
           </If>
           <If when={props.description}>
-            {(desc) => <DialogDescription>{desc()}</DialogDescription>}
+            {(desc) => <DialogDescription style={textMetrics("detail")}>{desc()}</DialogDescription>}
           </If>
         </DialogHeader>
         {props.children}

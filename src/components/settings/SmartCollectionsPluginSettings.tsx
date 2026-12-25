@@ -57,7 +57,7 @@ export function SmartCollectionsPluginSettings() {
       >
         <If when={smartCollectionsDefaultRecursive()}>
           <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {t("settings.smart.defaultDepthLabel")}
             </Text>
             <View class="flex-row items-center gap-1.5">
@@ -94,7 +94,7 @@ export function SmartCollectionsPluginSettings() {
           <If
             when={smartCollections().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("smartCollections.sidebarEmpty")}
               </Text>
             }
@@ -115,7 +115,7 @@ export function SmartCollectionsPluginSettings() {
                         <View class="min-w-0 flex-row items-center gap-1.5">
                           <TruncatedText
                             text={smartCollectionDisplayName(col())}
-                            class="min-w-0 shrink truncate text-xs font-medium text-foreground"
+                            class="min-w-0 shrink truncate font-medium text-foreground"
                           />
                           <If when={scopeLabel().length > 0}>
                             <Badge label={scopeLabel()} class="shrink-0" />
@@ -123,7 +123,7 @@ export function SmartCollectionsPluginSettings() {
                         </View>
                         <TruncatedText
                           text={formatCollectionConditionsLine(col())}
-                          class="truncate text-[11px] text-muted-foreground"
+                          variant="caption" class="truncate text-muted-foreground"
                         />
                       </View>
                       <View class="shrink-0 flex-row items-center gap-1">

@@ -1,3 +1,4 @@
+import { textMetrics } from "./typography";
 import type { InputRef } from "nsh";
 import { Input as ThemedInput } from "shadcn-nsh/input";
 import { Field as ThemedField, FieldLabel, FieldDescription, FieldError } from "shadcn-nsh/field";
@@ -26,7 +27,7 @@ export function Input(props: {
     <ThemedInput
       variant={props.embedded ? "ghost" : "default"}
       size={props.embedded ? "sm" : "md"}
-      style={props.embedded ? { paddingHorizontal: 2, paddingVertical: 0 } : undefined}
+      style={{ ...textMetrics("control"), ...(props.embedded && { paddingHorizontal: 2, paddingVertical: 0 }) }}
       focusStyle={props.embedded ? {
         // The containing bar owns the focus indicator.
         borderColor: "transparent",
@@ -78,6 +79,7 @@ export function Field(props: {
         onSubmit={() => props.onSubmit?.()}
         placeholder={props.placeholder}
         masked={props.masked}
+        style={textMetrics("control")}
         selectTextOnFocus={props.selectTextOnFocus}
         accessibilityLabel={props.label}
         invalid={!!props.error}

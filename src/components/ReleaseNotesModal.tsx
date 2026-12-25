@@ -129,12 +129,12 @@ export function ReleaseNotesModal() {
                 <View class="flex-1 min-w-0 gap-0.5">
                   <Text
                     role="header"
-                    class="truncate text-lg font-semibold text-popover-foreground"
+                    variant="page" class="truncate text-popover-foreground"
                   >
                     {t("releaseNotes.title", { version: info().version })}
                   </Text>
                   <If when={Boolean(info().date)}>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("releaseNotes.releasedOn", { date: info().date ?? "" })}
                     </Text>
                   </If>
@@ -160,7 +160,7 @@ export function ReleaseNotesModal() {
                     <If
                       when={resolvedNotes().trim().length > 0}
                       else={
-                        <Text class="text-sm text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("releaseNotes.empty")}
                         </Text>
                       }
@@ -178,7 +178,7 @@ export function ReleaseNotesModal() {
                       <View class="gap-2.5">
                         <Each of={parsed().introParagraphs} key={(p) => p}>
                           {(para) => (
-                            <Text class="text-sm leading-6 text-popover-foreground">
+                            <Text class="leading-6 text-popover-foreground">
                               {para()}
                             </Text>
                           )}
@@ -196,7 +196,7 @@ export function ReleaseNotesModal() {
                             <View
                               class={`size-1.5 rounded-full ${TONE_DOT_BG[sec().tone]}`}
                             />
-                            <Text class={`text-xs font-semibold ${TONE_TEXT[sec().tone]}`}>
+                            <Text variant="control" class={`font-semibold ${TONE_TEXT[sec().tone]}`}>
                               {sectionLabel(sec().heading, sec().tone)}
                             </Text>
                           </View>
@@ -213,12 +213,12 @@ export function ReleaseNotesModal() {
                                       />
                                       <View class="flex-1 min-w-0 gap-0.5">
                                         <If when={item().title.length > 0}>
-                                          <Text class="text-[13px] font-semibold leading-5 text-foreground">
+                                          <Text class="font-semibold leading-5 text-foreground">
                                             {item().title}
                                           </Text>
                                         </If>
                                         <If when={item().body.length > 0}>
-                                          <Text class="text-xs leading-5 text-muted-foreground">
+                                          <Text variant="detail" class="leading-5 text-muted-foreground">
                                             {item().body}
                                           </Text>
                                         </If>
@@ -238,12 +238,12 @@ export function ReleaseNotesModal() {
                                   <View class="flex-row gap-2.5">
                                     <View style={containerShape()} class="flex-1 min-w-0 gap-1 border border-success/20 bg-success/5 p-3.5">
                                       <If when={pair()[0].title.length > 0}>
-                                        <Text class="text-[13px] font-semibold leading-5 text-foreground">
+                                        <Text class="font-semibold leading-5 text-foreground">
                                           {pair()[0].title}
                                         </Text>
                                       </If>
                                       <If when={pair()[0].body.length > 0}>
-                                        <Text class="text-xs leading-5 text-muted-foreground">
+                                        <Text variant="detail" class="leading-5 text-muted-foreground">
                                           {pair()[0].body}
                                         </Text>
                                       </If>
@@ -255,12 +255,12 @@ export function ReleaseNotesModal() {
                                       {(second) => (
                                         <View style={containerShape()} class="flex-1 min-w-0 gap-1 border border-success/20 bg-success/5 p-3.5">
                                           <If when={second().title.length > 0}>
-                                            <Text class="text-[13px] font-semibold leading-5 text-foreground">
+                                            <Text class="font-semibold leading-5 text-foreground">
                                               {second().title}
                                             </Text>
                                           </If>
                                           <If when={second().body.length > 0}>
-                                            <Text class="text-xs leading-5 text-muted-foreground">
+                                            <Text variant="detail" class="leading-5 text-muted-foreground">
                                               {second().body}
                                             </Text>
                                           </If>

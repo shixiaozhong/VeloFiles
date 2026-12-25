@@ -58,9 +58,9 @@ function fmtDim(v: number): string {
 function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
   return (
     <View class="gap-0.5">
-      <Text class="text-xs text-muted-foreground">{props.label}</Text>
+      <Text variant="detail" class="text-muted-foreground">{props.label}</Text>
       <Text
-        class={`select-text line-clamp-3 text-xs text-foreground ${props.mono ? "font-mono" : ""}`}
+        class={`select-text line-clamp-3 text-foreground ${props.mono ? "font-mono" : ""}`}
       >
         {props.value}
       </Text>
@@ -204,7 +204,7 @@ export function DetailsPane() {
               <View style={rowShape()} class="size-16 items-center justify-center bg-muted/60">
                 <Icon name="folder" size={34} tone="folder" />
               </View>
-              <Text class="text-center text-sm font-semibold text-foreground">
+              <Text variant="section" class="text-center text-foreground">
                 {folderTitleFromPath(currentPath())}
               </Text>
               <Badge label={t("detailsPane.currentFolder")} />
@@ -276,7 +276,7 @@ export function DetailsPane() {
                       when={model3dRes()?.model3d}
                       else={
                         <View class="flex-1 items-center justify-center p-4">
-                          <Text class="text-xs text-muted-foreground">
+                          <Text variant="detail" class="text-muted-foreground">
                             {model3dRes.state() === "pending"
                               ? t("detailsPane.preview3dLoading")
                               : t("detailsPane.preview3dUnavailable")}
@@ -289,7 +289,7 @@ export function DetailsPane() {
                   </View>
                 </If>
                 <Text
-                  class="select-text text-center text-sm font-semibold text-foreground"
+                  variant="section" class="select-text text-center text-foreground"
                 >
                   {entry().name}
                 </Text>
@@ -399,9 +399,9 @@ export function DetailsPane() {
                 <View class="gap-2">
                   <Separator />
                   <View class="flex-row items-center justify-between">
-                    <Text class="text-xs font-medium text-muted-foreground">{t("common.preview")}</Text>
+                    <Text variant="detail" class="font-medium text-muted-foreground">{t("common.preview")}</Text>
                     <If when={textPreview()?.truncated}>
-                      <Text class="text-xs text-muted-foreground">{t("detailsPane.first8kb")}</Text>
+                      <Text variant="detail" class="text-muted-foreground">{t("detailsPane.first8kb")}</Text>
                     </If>
                   </View>
                   <If
@@ -412,20 +412,20 @@ export function DetailsPane() {
                         else={
                           <View class="max-h-64 rounded-(--radius) border border-border bg-background p-2.5 overflow-hidden">
                             <Text
-                              class="select-text font-mono text-xs text-foreground"
+                              class="select-text font-mono text-foreground"
                             >
                               {textPreview()?.content ?? ""}
                             </Text>
                           </View>
                         }
                       >
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("detailsPane.binaryUnavailable")}
                         </Text>
                       </If>
                     }
                   >
-                    <Text class="text-xs text-muted-foreground">{t("detailsPane.readingPreview")}</Text>
+                    <Text variant="detail" class="text-muted-foreground">{t("detailsPane.readingPreview")}</Text>
                   </If>
                 </View>
               </If>

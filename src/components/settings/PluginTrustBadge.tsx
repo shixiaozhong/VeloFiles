@@ -26,7 +26,7 @@ export function PluginTrustBadge(props: {
         class="shrink-0 flex-row items-center gap-1 bg-official/10 px-1.5 py-0.5"
       >
         <Icon name="badge-check" tone="official" size={13} />
-        <Text class="text-[11px] font-medium text-official">{t("settings.plugins.verifiedBadge")}</Text>
+        <Text variant="caption" class="font-medium text-official">{t("settings.plugins.verifiedBadge")}</Text>
       </View>
     </If>
   );

@@ -185,7 +185,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
               class="h-8 flex-row items-center gap-1.5 border px-3"
             >
               <Icon name="rotate-ccw" size={12} tone="muted" class="shrink-0" />
-              <Text class="text-xs font-medium text-foreground">
+              <Text variant="setting" class="text-foreground">
                 {t("settings.shortcuts.resetAll")}
               </Text>
             </CompactButton>
@@ -201,7 +201,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
           >
             <View class="flex-1 flex-row items-center gap-2">
               <Icon name="keyboard" size={14} tone="primary" class="shrink-0" />
-              <Text class="flex-1 text-xs text-foreground">
+              <Text class="flex-1 text-foreground">
                 {t("settings.shortcuts.recordingHint", {
                   action: t(getShortcutDefinition(shortcutRecording()!).labelKey),
                 })}
@@ -212,7 +212,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
               onPress={stopRecording}
               class="h-6 border px-2"
             >
-              <Text class="text-[11px] font-medium text-foreground">{t("common.cancel")}</Text>
+              <Text variant="control" class="font-medium text-foreground">{t("common.cancel")}</Text>
             </CompactButton>
           </View>
         </If>
@@ -223,7 +223,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
           else={
             <View style={panelStyle("card")} class="items-center justify-center gap-1.5 border py-10 px-4">
               <Icon name="search" size={18} tone="muted" />
-              <Text class="text-xs font-medium text-foreground">
+              <Text variant="setting" class="text-foreground">
                 {t("settings.shortcuts.noMatching")}
               </Text>
             </View>
@@ -232,7 +232,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
           <Each of={visibleGroups()} key={(g) => g.group.id}>
             {(entry) => (
               <View class="gap-2.5">
-                <Text class="text-sm font-semibold text-foreground">
+                <Text variant="section" class="text-foreground">
                   {t(entry().group.titleKey)}
                 </Text>
                 <View
@@ -268,7 +268,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                               <Icon name={def.icon} size={15} tone="muted" class="shrink-0" />
                               <View class="min-w-0 flex-1 gap-0.5">
                                 <View class="flex-row items-center gap-1.5">
-                                  <Text class="text-[13px] font-medium text-foreground">
+                                  <Text variant="setting" class="text-foreground">
                                     {t(def.labelKey)}
                                   </Text>
                                   <If when={customized()}>
@@ -278,11 +278,11 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                                     />
                                   </If>
                                 </View>
-                                <Text class="text-xs leading-relaxed text-muted-foreground">
+                                <Text variant="detail" class="leading-relaxed text-muted-foreground">
                                   {t(def.descKey)}
                                 </Text>
                                 <If when={spacePreviewDisabledNote()}>
-                                  <Text class="text-[11px] text-warning">
+                                  <Text variant="caption" class="text-warning">
                                     {t("settings.shortcuts.quickLookDisabledNote")}
                                   </Text>
                                 </If>
@@ -304,7 +304,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                                     class="h-7 min-w-[84px] flex-row items-center justify-center border px-2.5"
                                   >
                                     <Text
-                                      class={`text-xs font-medium ${
+                                      variant="control" class={`font-medium ${
                                         currentLabel()
                                           ? "text-foreground"
                                           : "text-muted-foreground"
@@ -346,7 +346,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                                     }}
                                     onBlur={() => { if (isRecording()) stopRecording(); }}
                                     onValueChange={(value) => record(def.id, value)}
-                                    class="h-7 min-w-[120px] flex-row items-center justify-center px-2.5 text-xs font-semibold"
+                                    class="h-7 min-w-[120px] flex-row items-center justify-center px-2.5 font-semibold"
                                   />
                                 </View>
                               </If>
@@ -399,7 +399,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                                         tone="destructive"
                                         class="shrink-0"
                                       />
-                                      <Text class="flex-1 text-xs text-destructive">
+                                      <Text variant="detail" class="flex-1 text-destructive">
                                         {fb().kind === "error" ? (fb() as { message: string }).message : ""}
                                       </Text>
                                     </View>
@@ -417,7 +417,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                                         tone="warning"
                                         class="shrink-0"
                                       />
-                                      <Text class="flex-1 text-xs text-foreground">
+                                      <Text class="flex-1 text-foreground">
                                         {fb().kind === "conflict"
                                           ? t("settings.shortcuts.conflictMessage", {
                                               key: (fb() as { label: string }).label,
@@ -454,7 +454,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                                         onPress={() => feedback.set(null)}
                                         class="h-6 border px-2.5"
                                       >
-                                        <Text class="text-[11px] font-medium text-foreground">
+                                        <Text variant="control" class="font-medium text-foreground">
                                           {t("common.cancel")}
                                         </Text>
                                       </CompactButton>
@@ -478,10 +478,10 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
         <If when={filterQuery().trim().length === 0}>
           <View class="gap-2.5">
             <View class="gap-0.5">
-              <Text class="text-sm font-semibold text-foreground">
+              <Text variant="section" class="text-foreground">
                 {t("settings.shortcuts.builtinTitle")}
               </Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.shortcuts.builtinDesc")}
               </Text>
             </View>
@@ -499,7 +499,7 @@ export function SettingsShortcutsSection(props: { showCard: ShowCardFn }) {
                         : "border-b border-border/50"
                     }`}
                   >
-                    <Text class="flex-1 text-xs text-foreground">{row().action()}</Text>
+                    <Text class="flex-1 text-foreground">{row().action()}</Text>
                     <Badge label={row().keys()} />
                   </View>
                 )}

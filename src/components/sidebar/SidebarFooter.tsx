@@ -37,7 +37,7 @@ export function SidebarFooter() {
           tone={selected() ? "primary" : "muted"}
         />
         <Text
-          class={`truncate text-[13px] ${
+          class={`truncate ${
             selected()
               ? "font-semibold text-foreground"
               : "text-muted-foreground"

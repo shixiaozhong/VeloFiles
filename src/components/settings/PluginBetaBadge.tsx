@@ -17,7 +17,7 @@ export function PluginBetaBadge(props: { beta?: boolean }) {
         focusVisibleStyle={focusRing()}
         class="shrink-0 px-1"
       >
-        <Text class="text-[10px] font-medium text-warning">Beta</Text>
+        <Text variant="caption" class="font-medium text-warning">Beta</Text>
       </View>
     </If>
   );

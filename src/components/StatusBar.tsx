@@ -62,7 +62,7 @@ export function StatusBar() {
     >
       {/* Left: counts & selection size */}
       <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
-        <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+        <Text variant="detail" class="shrink-0 text-muted-foreground tabular-nums">
           {paneIsGlobalSearch(activePane()) || shownCount() === totalCount()
             ? shownCount() === 1
               ? t("statusBar.countSingle")
@@ -72,7 +72,7 @@ export function StatusBar() {
 
         <If when={selCount() > 0}>
           <Separator vertical class="h-3 shrink-0" />
-          <Text class="shrink-0 text-xs text-foreground tabular-nums">
+          <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
             {t("statusBar.selectedCount", { count: selCount() })}
             {selBytes() > 0 ? ` (${formatBytes(selBytes())})` : ""}
           </Text>
@@ -121,23 +121,23 @@ export function StatusBar() {
                           : "primary"
                     }
                   />
-                  <Text class="max-w-36 truncate text-xs font-medium text-foreground">
+                  <Text variant="detail" class="max-w-36 truncate font-medium text-foreground">
                     {repo().branch}
                   </Text>
                   <If when={repo().ahead > 0 || repo().behind > 0}>
-                    <Text class="text-xs text-muted-foreground tabular-nums">
+                    <Text variant="detail" class="text-muted-foreground tabular-nums">
                       {`${repo().ahead > 0 ? `↑${repo().ahead}` : ""}${
                         repo().ahead > 0 && repo().behind > 0 ? " " : ""
                       }${repo().behind > 0 ? `↓${repo().behind}` : ""}`}
                     </Text>
                   </If>
                   <If when={repo().conflictCount > 0}>
-                    <Text class="text-xs font-medium text-warning tabular-nums">
+                    <Text variant="detail" class="font-medium text-warning tabular-nums">
                       {`${repo().conflictCount}!`}
                     </Text>
                   </If>
                   <If when={repo().conflictCount === 0 && dirtyTotal() > 0}>
-                    <Text class="text-xs text-destructive tabular-nums">
+                    <Text variant="detail" class="text-destructive tabular-nums">
                       {`•${dirtyTotal()}`}
                     </Text>
                   </If>
@@ -152,7 +152,7 @@ export function StatusBar() {
           {(clip) => (
             <>
               <Separator vertical class="h-3 shrink-0" />
-              <Text class="shrink-0 text-xs text-muted-foreground">
+              <Text variant="detail" class="shrink-0 text-muted-foreground">
                 {clip().mode === "cut"
                   ? t("statusBar.cutCount", { count: clip().paths.length })
                   : t("statusBar.copiedCount", { count: clip().paths.length })}
@@ -195,7 +195,7 @@ export function StatusBar() {
               }
             />
             <If when={shelfCount() > 0}>
-              <Text class="text-xs font-medium text-foreground tabular-nums">
+              <Text variant="detail" class="font-medium text-foreground tabular-nums">
                 {String(shelfCount())}
               </Text>
             </If>

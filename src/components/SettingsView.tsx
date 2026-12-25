@@ -126,7 +126,7 @@ export function SettingsView() {
         <View class="shrink-0 gap-3 px-3 pt-5 pb-3">
           <View class="flex-row items-center gap-2 px-1">
             <Icon name="settings" size={16} tone="primary" />
-            <Text class="text-sm font-semibold text-foreground">{t("common.settings")}</Text>
+            <Text variant="section" class="text-foreground">{t("common.settings")}</Text>
           </View>
 
           <SearchField
@@ -174,7 +174,7 @@ export function SettingsView() {
                     tone={selected() ? "primary" : "muted"}
                   />
                   <Text
-                    class={`flex-1 truncate text-[13px] ${
+                    variant="control" class={`flex-1 truncate ${
                       selected()
                         ? "font-semibold text-foreground"
                         : "font-medium text-muted-foreground"
@@ -224,10 +224,10 @@ export function SettingsView() {
         <View testID="settings-content-column" class="w-full max-w-[760px] gap-5">
           {/* Page Heading */}
           <View class="gap-1">
-            <Text role="header" class="text-lg font-semibold text-foreground">
+            <Text role="header" variant="page" class="text-foreground">
               {isSearching() ? t("settings.searchResults") : currentSectionMeta().label()}
             </Text>
-            <Text class="text-xs text-muted-foreground">
+            <Text variant="detail" class="text-muted-foreground">
               {isSearching()
                 ? t("settings.showingMatching", { query: filterQuery().trim() })
                 : currentSectionMeta().description()}
@@ -251,8 +251,8 @@ export function SettingsView() {
           <If when={!anyVisibleCard()}>
             <View style={panelStyle("card")} class="items-center justify-center gap-2 border py-12 px-4">
               <Icon name="search" size={20} tone="muted" />
-              <Text class="text-sm font-medium text-foreground">{t("settings.noMatchingTitle")}</Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="section" class="text-foreground">{t("settings.noMatchingTitle")}</Text>
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.noMatchingDesc")}
               </Text>
             </View>

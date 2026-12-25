@@ -25,7 +25,7 @@ export function BreadcrumbButton(props: {
         text={props.label}
         knownWidth={props.maxTextWidth}
         style={{ maxWidth: props.maxTextWidth }}
-        class="min-w-0 truncate text-xs font-medium text-foreground"
+        variant="control" class="min-w-0 truncate text-foreground"
       />
     </BaseButton>
   );

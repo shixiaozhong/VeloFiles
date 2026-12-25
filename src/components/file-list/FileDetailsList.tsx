@@ -143,7 +143,7 @@ export function FileDetailsList(props: {
               style={{ width: props.cols.location }}
               class="h-7 shrink-0 flex-row items-center px-2"
             >
-              <Text class="truncate text-xs text-muted-foreground">
+              <Text variant="detail" class="truncate text-muted-foreground">
                 {t("fileList.locationColumn")}
               </Text>
             </View>
@@ -177,7 +177,7 @@ export function FileDetailsList(props: {
               style={{ width: props.cols.actions }}
               class="h-7 shrink-0 flex-row items-center justify-end pe-1"
             >
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("fileList.actionsColumn")}
               </Text>
             </View>
@@ -323,7 +323,7 @@ export function FileDetailsList(props: {
                                     text={displayEntryName(entry(), showFileExtensions())}
                                     tooltipText={entry().name}
                                     knownWidth={Math.max(40, props.cols.name - 32)}
-                                    class="min-w-0 flex-1 overflow-hidden truncate text-[13px] text-foreground"
+                                    class="min-w-0 flex-1 overflow-hidden truncate text-foreground"
                                   />
                                 }
                               >
@@ -339,27 +339,27 @@ export function FileDetailsList(props: {
                                 <TruncatedText
                                   text={FileSystem.parentDir(entry().path) ?? ""}
                                   knownWidth={Math.max(40, props.cols.location - 16)}
-                                  class="min-w-0 flex-1 overflow-hidden truncate text-xs text-muted-foreground"
+                                  variant="detail" class="min-w-0 flex-1 overflow-hidden truncate text-muted-foreground"
                                 />
                               </View>
                             </If>
                             <Text
                               style={{ width: props.cols.modified }}
-                              class="shrink-0 truncate px-2 text-xs text-muted-foreground tabular-nums"
+                              variant="detail" class="shrink-0 truncate px-2 text-muted-foreground tabular-nums"
                             >
                               {formatDate(entry().modifiedMs)}
                             </Text>
                             <If when={!dualPaneEnabled() && !showLocationCols()}>
                               <Text
                                 style={{ width: props.cols.kind }}
-                                class="shrink-0 truncate px-2 text-xs text-muted-foreground"
+                                variant="detail" class="shrink-0 truncate px-2 text-muted-foreground"
                               >
                                 {kindLabel(entry())}
                               </Text>
                             </If>
                             <Text
                               style={{ width: props.cols.size }}
-                              class="shrink-0 truncate px-2 text-right text-xs text-muted-foreground tabular-nums"
+                              variant="detail" class="shrink-0 truncate px-2 text-right text-muted-foreground tabular-nums"
                             >
                               {entry().isDir
                                 ? (() => {

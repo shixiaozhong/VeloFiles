@@ -1,4 +1,4 @@
-import { SettingPicker } from "../../ui/SelectField";
+import { Picker } from "shadcn-nsh/select";
 // General & Startup settings section (tray, tab restore, Windows shell integration, window mode, default location, terminal).
 import { Image, platform, signal, View } from "nsh";
 import { panelStyle } from "../../ui/chrome";
@@ -197,7 +197,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
     <>
       <If when={props.showCard("general", STARTUP_GROUP_KEYWORDS)}>
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">
+        <Text variant="section" class="text-foreground">
           {t("settings.launcher.startupSectionTitle")}
         </Text>
         <View
@@ -337,7 +337,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
 
       <If when={props.showCard("general", TERMINAL_GROUP_KEYWORDS)}>
         <View class="gap-2.5">
-          <Text class="text-sm font-semibold text-foreground">
+          <Text variant="section" class="text-foreground">
             {t("settings.terminal.sectionTitle")}
           </Text>
           <View
@@ -352,10 +352,10 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                     <Icon name="terminal" size={15} tone="muted" />
                   </View>
                   <View class="flex-1 min-w-0 gap-0.5">
-                    <Text class="text-[13px] font-medium text-foreground">
+                    <Text variant="setting" class="text-foreground">
                       {t("settings.terminal.title")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.terminal.desc")}
                     </Text>
                   </View>
@@ -378,9 +378,10 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                         }
                         class="shrink-0"
                       >
-                        <SettingPicker
+                        <Picker
                           title={selectedTerminalLabel()}
                           open={terminalMenuOpen()}
+                          style={{ minWidth: 160, maxWidth: 260, height: 32, minHeight: 32 }}
                           leading={
                             <If
                               when={selectedTerminalIconUri()}
@@ -477,7 +478,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                   !selectedDetectedTerminal()
                 }
               >
-                <Text class="pl-8 text-xs text-destructive">
+                <Text variant="detail" class="pl-8 text-destructive">
                   {t("settings.terminal.notFoundHint", { id: terminalApp() })}
                 </Text>
               </If>
@@ -499,7 +500,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                       }}
                       placeholder={t("settings.terminal.customPlaceholder")}
                       accessibilityLabel={t("settings.terminal.customPathA11y")}
-                      class="h-8 flex-1 text-xs"
+                      class="h-8 flex-1"
                     />
                     <Button
                       testID="terminal-custom-browse-btn"
@@ -523,10 +524,10 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                     </If>
                   </View>
                   <If when={terminalBrowseError()}>
-                    {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
+                    {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
                   </If>
                   <If when={!terminalBrowseError() && !hasCustomTerminalPath()}>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.terminal.customHint")}
                     </Text>
                   </If>

@@ -10,6 +10,23 @@ WinUI is the default. VeloFiles Classic uses the original neutral surfaces, 6pt 
 | Choose a design preview | Focus ring, hover wash and pressed feedback | No scale |
 | Standard controls and dialogs | Active shadcn-nsh control and surface presets | Use the library's reduced motion settings |
 
+## Desktop typography
+
+`src/ui/typography.ts` defines the shared desktop scale. Use `Text` or `TruncatedText` with a `variant` for interface copy. The default is `body`. Native controls and shadcn-nsh use the same sizes through `textMetrics` and the resolved theme tokens. Keep document and code preview typography with the content renderer.
+
+| Variant | Size / line height | Use |
+| --- | --- | --- |
+| `caption` | 11 / 16 | Badges and small annotations |
+| `detail` | 12 / 16 | Descriptions, metadata and status |
+| `body` | 13 / 18 | File names, menu options and ordinary text |
+| `control` | 13 / 18 | Buttons, pickers, text fields and tabs |
+| `setting` | 13 / 18 | Settings row names, medium weight |
+| `section` | 14 / 20 | Group headings and empty states |
+| `page` | 18 / 26 | Page and dialog headings |
+| `display` | 20 / 28 | Welcome heading |
+
+The active design supplies weight and letter spacing. Keep explicit emphasis for selected states and settings labels. The font preference defaults to 14 at 100% and applies once through NSH font scaling. Measure truncated text using the same variant and current scale. Keep control heights and file row targets stable across designs.
+
 ## Window background
 
 Keep one continuous theme tint above the wallpaper or Windows material and below all content. Title bar, address bar, sidebar and workspace share it. Keep resting embedded fields clear on this layer. In Settings, let group backgrounds show the same surface as the navigation rail. Keep the theme’s card borders and shadows to separate groups. Preserve the fills of controls, theme previews and popovers.

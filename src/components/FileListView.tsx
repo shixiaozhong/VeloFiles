@@ -957,7 +957,7 @@ export function FileListView(props: {
             >
               <View class="flex-1 min-w-0 flex-row items-center gap-2">
                 <Icon name="hard-drive" size={14} tone="primary" />
-                <Text class="truncate text-xs text-foreground tabular-nums">
+                <Text variant="detail" class="truncate text-foreground tabular-nums">
                   {paneGlobalSearchMeta(pane()).loading
                     ? t("fileList.searchingAllDisks", { query: paneGlobalSearchMeta(pane()).query })
                     : t("fileList.globalSearchSummary", {
@@ -1222,7 +1222,7 @@ export function FileListView(props: {
             }
           >
             <View class="flex-1 items-center justify-center">
-              <Text class="text-sm text-muted-foreground">{t("fileList.loadingFolder")}</Text>
+              <Text variant="detail" class="text-muted-foreground">{t("fileList.loadingFolder")}</Text>
             </View>
           </If>
         }
@@ -1333,7 +1333,7 @@ export function FileListView(props: {
           >
             <Icon name="search" size={12} tone={ta().matched ? "primary" : "muted"} />
             <Text
-              class={`text-xs font-medium font-mono ${
+              class={`font-medium font-mono ${
                 ta().matched ? "text-foreground" : "text-muted-foreground"
               }`}
             >
@@ -1359,7 +1359,7 @@ export function FileListView(props: {
         >
           <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
             <Icon name="folder-plus" size={16} tone="primary" />
-            <Text class="text-xs font-semibold text-foreground">
+            <Text class="font-semibold text-foreground">
               {t("fileList.dropToCopyInto", { folder: folderTitleFromPath(externalDrop.target()) })}
             </Text>
           </View>

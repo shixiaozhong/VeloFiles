@@ -209,12 +209,12 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
             </View>
             <View class="flex-1 min-w-0 gap-1">
               <View class="flex-row flex-wrap items-center gap-2">
-                <Text class="text-lg font-semibold text-foreground">
+                <Text variant="page" class="text-foreground">
                   {nshManifest.name}
                 </Text>
                 <Badge label={`v${nshManifest.version}`} />
               </View>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.about.tagline")}
               </Text>
             </View>
@@ -265,7 +265,7 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
 
         {/* Argus-Style Grouped Updates Section */}
         <View class="gap-2.5">
-          <Text class="text-sm font-semibold text-foreground">
+          <Text variant="section" class="text-foreground">
             {t("settings.about.updateTitle")}
           </Text>
 
@@ -292,16 +292,16 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                     />
                   </View>
                   <View class="flex-1 min-w-0 gap-0.5">
-                    <Text class="text-[13px] font-medium text-foreground">
+                    <Text variant="setting" class="text-foreground">
                       {statusHeadline()}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.about.updateCurrentVersion", { version: nshManifest.version })}
                     </Text>
                     <If when={lastUpdateCheckAt() !== null}>
                       <Text
                         testID="about-last-checked-text"
-                        class="text-xs text-muted-foreground tabular-nums"
+                        variant="detail" class="text-muted-foreground tabular-nums"
                       >
                         {t("settings.about.updateLastChecked", {
                           time: formatLastCheckedTime(lastUpdateCheckAt()!),
@@ -328,19 +328,19 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
               <If when={updateStatus() !== "idle"}>
                 <View testID="about-update-status" class="gap-2 pl-8">
                   <If when={updateStatus() === "up-to-date"}>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.about.updateUpToDate", { version: nshManifest.version })}
                     </Text>
                   </If>
 
                   <If when={updateStatus() === "dev"}>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.about.updateDevNotice")}
                     </Text>
                   </If>
 
                   <If when={updateStatus() === "error"}>
-                    <Text class="text-xs text-destructive">
+                    <Text variant="detail" class="text-destructive">
                       {t("settings.about.updateError", {
                         error: updateError() ?? t("common.unknownError"),
                       })}
@@ -389,7 +389,7 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                   <If when={updateStatus() === "downloading"}>
                     <View class="gap-2 pt-0.5">
                       <View class="flex-row items-center justify-between gap-2">
-                        <Text class="font-mono text-xs text-muted-foreground tabular-nums">
+                        <Text variant="detail" class="font-mono text-muted-foreground tabular-nums">
                           {downloadProgressText()}
                         </Text>
                         <Button
@@ -557,10 +557,10 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                       <Icon name="arrow-up-down" size={15} tone="muted" />
                     </View>
                     <View class="flex-1 min-w-0 gap-0.5">
-                      <Text class="text-[13px] font-medium text-foreground">
+                      <Text variant="setting" class="text-foreground">
                         {t("settings.about.updateProxyTitle")}
                       </Text>
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {updateRouteMode() === "proxy"
                           ? t("settings.about.updateProxyDescOnly")
                           : t("settings.about.updateProxyDesc")}
@@ -587,10 +587,10 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                       placeholder={t("settings.about.updateProxyCustomPlaceholder")}
                       accessibilityLabel={t("settings.about.updateProxyCustomA11y")}
                       onChange={(val) => setUpdateCustomProxyUrl(val)}
-                      class="h-8 text-xs"
+                      class="h-8"
                     />
                     <If when={customProxyInvalid()}>
-                      <Text class="text-xs text-destructive">
+                      <Text variant="detail" class="text-destructive">
                         {t("settings.about.updateProxyCustomInvalid")}
                       </Text>
                     </If>
@@ -610,7 +610,7 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
           >
             <View class="flex-1 min-w-[180px] flex-row items-center gap-2">
               <Icon name="shield" size={14} tone="primary" />
-              <Text class="flex-1 text-xs text-foreground">
+              <Text class="flex-1 text-foreground">
                 {t("launcher.updateServiceHint")}
               </Text>
             </View>

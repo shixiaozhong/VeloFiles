@@ -145,7 +145,7 @@ export function ColumnHeader(props: {
           props.alignEnd ? "justify-end" : "justify-start"
         }`}
       >
-        <Text class="truncate text-xs font-medium text-muted-foreground">{props.label}</Text>
+        <Text variant="detail" class="truncate font-medium text-muted-foreground">{props.label}</Text>
         <If when={active()}>
           <Icon
             name={paneSortDir(props.pane) === "asc" ? "chevron-up" : "chevron-down"}
@@ -237,8 +237,8 @@ export function GroupSectionHeader(props: {
               size={13}
               tone="muted"
             />
-            <Text class="text-xs font-semibold text-primary">{props.label}</Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">({props.count})</Text>
+            <Text variant="control" class="font-semibold text-primary">{props.label}</Text>
+            <Text variant="detail" class="text-muted-foreground tabular-nums">({props.count})</Text>
             <View class="ms-1 h-px flex-1 bg-border" />
           </BaseButton>
         }
@@ -401,7 +401,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                 when={allSegs().length > 0}
                 else={
                   <Text
-                    class={`truncate text-xs ${
+                    variant="control" class={`truncate ${
                       isActive() ? "font-semibold text-foreground" : "text-muted-foreground"
                     }`}
                   >
@@ -424,7 +424,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                           focusVisibleStyle={focusRing()}
                           class={`h-6 items-center justify-center px-1 ${rowFeedback()}`}
                         >
-                          <Text class="text-xs text-muted-foreground">…</Text>
+                          <Text variant="detail" class="text-muted-foreground">…</Text>
                         </BaseButton>
                         <Icon name="chevron-right" size={11} tone="muted" />
                       </View>
@@ -447,7 +447,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                           class={`h-6 max-w-28 items-center justify-center px-1 ${rowFeedback()}`}
                         >
                           <Text
-                            class={`truncate text-xs ${
+                            variant="control" class={`truncate ${
                               idx() === visibleSegs().length - 1 && isActive()
                                 ? "font-semibold text-foreground"
                                 : "text-muted-foreground"
@@ -495,7 +495,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
             accessibilityLabel={t("fileList.panePathInput", { pane: pane() })}
             returnKeyType="done"
             testID={`pane-${pane()}-path-input`}
-            class="h-6 px-1.5 text-xs"
+            class="h-6 px-1.5"
           />
           <PanePathEscapeKey onEscape={cancelEdit} />
         </If>

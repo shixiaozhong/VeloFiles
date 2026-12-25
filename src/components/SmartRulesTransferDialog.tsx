@@ -283,7 +283,7 @@ export function SmartRulesTransferDialog() {
             class="h-7 flex-1 items-center justify-center"
           >
             <Text
-              class={`text-xs ${
+              variant="control" class={`${
                 tab() === "export" ? "font-semibold text-foreground" : "text-muted-foreground"
               }`}
             >
@@ -299,7 +299,7 @@ export function SmartRulesTransferDialog() {
             class="h-7 flex-1 items-center justify-center"
           >
             <Text
-              class={`text-xs ${
+              variant="control" class={`${
                 tab() === "import" ? "font-semibold text-foreground" : "text-muted-foreground"
               }`}
             >
@@ -312,7 +312,7 @@ export function SmartRulesTransferDialog() {
         <If when={tab() === "export"}>
           <View class="gap-2">
             <View class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background/60 px-3 py-1.5">
-              <Text class="text-xs text-muted-foreground tabular-nums">
+              <Text variant="detail" class="text-muted-foreground tabular-nums">
                 {t("tidyRules.transfer.exportSelectedSummary", {
                   selected: selectedExportCount(),
                   total: exportableItems().length,
@@ -339,7 +339,7 @@ export function SmartRulesTransferDialog() {
             <If
               when={exportableItems().length > 0}
               else={
-                <Text class="py-6 text-center text-xs text-muted-foreground">
+                <Text variant="detail" class="py-6 text-center text-muted-foreground">
                   {t("tidyRules.transfer.noExportItems")}
                 </Text>
               }
@@ -363,7 +363,7 @@ export function SmartRulesTransferDialog() {
                           <View class="min-w-0 flex-row items-center gap-1.5">
                             <TruncatedText
                               text={item().name}
-                              class="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                              class="min-w-0 flex-1 truncate font-medium text-foreground"
                             />
                             <If when={scope() === "all"}>
                               <Badge
@@ -378,7 +378,7 @@ export function SmartRulesTransferDialog() {
                           </View>
                           <TruncatedText
                             text={item().subtitle}
-                            class="truncate text-[11px] text-muted-foreground"
+                            variant="caption" class="truncate text-muted-foreground"
                           />
                         </View>
                       </BaseButton>
@@ -394,7 +394,7 @@ export function SmartRulesTransferDialog() {
         <If when={tab() === "import"}>
           <View class="gap-2.5">
             <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("tidyRules.transfer.pasteHint")}
               </Text>
               <Button
@@ -416,11 +416,11 @@ export function SmartRulesTransferDialog() {
               }}
               placeholder={t("tidyRules.transfer.jsonPlaceholder")}
               accessibilityLabel={t("tidyRules.transfer.importTab")}
-              class="h-32 text-xs"
+              class="h-32"
             />
 
             <View class="flex-row items-center gap-2">
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("tidyRules.transfer.importModeLabel")}:
               </Text>
               <View class="flex-row items-center gap-1.5">
@@ -431,7 +431,7 @@ export function SmartRulesTransferDialog() {
                   onPress={() => importMode.set("merge")}
                   class="h-7 border px-2.5 items-center justify-center"
                 >
-                  <Text class="text-xs text-foreground">
+                  <Text class="text-foreground">
                     {t("tidyRules.transfer.modeMerge")}
                   </Text>
                 </CompactButton>
@@ -442,7 +442,7 @@ export function SmartRulesTransferDialog() {
                   onPress={() => importMode.set("replace")}
                   class="h-7 border px-2.5 items-center justify-center"
                 >
-                  <Text class="text-xs text-foreground">
+                  <Text class="text-foreground">
                     {t("tidyRules.transfer.modeReplace")}
                   </Text>
                 </CompactButton>
@@ -453,7 +453,7 @@ export function SmartRulesTransferDialog() {
               <View class="gap-1.5 rounded-(--radius) border border-border bg-background/60 p-2.5">
                 <View class="flex-row items-center gap-1.5">
                   <Icon name="check" size={13} tone="primary" />
-                  <Text class="text-xs font-medium text-foreground">
+                  <Text class="font-medium text-foreground">
                     {t("tidyRules.transfer.detectedSummary", {
                       rules: preview().tidyRulesCount,
                     })}
@@ -470,7 +470,7 @@ export function SmartRulesTransferDialog() {
                 <If when={importAutoWatchConflicts().length > 0}>
                   <View style={rowShape()} class="mt-1 flex-row items-start gap-1.5 bg-muted/70 px-2 py-1.5">
                     <Icon name="alert-circle" size={13} tone="muted" class="mt-0.5 shrink-0" />
-                    <Text class="flex-1 text-[11px] text-muted-foreground">
+                    <Text variant="caption" class="flex-1 text-muted-foreground">
                       {t("tidyRules.transfer.importAutoWatchWarning", {
                         count: importAutoWatchConflicts().length,
                         names: importAutoWatchConflicts().join("、"),
@@ -484,7 +484,7 @@ export function SmartRulesTransferDialog() {
             <If when={importError() || preview().error}>
               <View class="flex-row items-center gap-2 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 py-2">
                 <Icon name="alert-circle" size={14} tone="destructive" />
-                <Text class="flex-1 text-xs text-destructive">
+                <Text variant="detail" class="flex-1 text-destructive">
                   {importError() ?? preview().error}
                 </Text>
               </View>

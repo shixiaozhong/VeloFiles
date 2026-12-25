@@ -76,7 +76,7 @@ export function DiskTreeControlsBar(props: {
           <If
             when={(props.nodeView?.breadcrumbs.length ?? 0) > 0}
             else={
-              <Text class="truncate text-xs font-medium text-foreground">
+              <Text class="truncate font-medium text-foreground">
                 {props.rootPath}
               </Text>
             }
@@ -103,7 +103,7 @@ export function DiskTreeControlsBar(props: {
                       class={`h-6 flex-row items-center gap-1 px-1.5 ${rowFeedback()} ${disabledFade()}`}
                     >
                       <Text
-                        class={`text-xs ${
+                        variant="control" class={`${
                           crumb().path.toLowerCase() === props.focusedPath.toLowerCase()
                             ? "font-semibold text-foreground"
                             : "text-muted-foreground"
@@ -111,7 +111,7 @@ export function DiskTreeControlsBar(props: {
                       >
                         {crumb().name}
                       </Text>
-                      <Text class="text-[11px] text-muted-foreground tabular-nums">
+                      <Text variant="caption" class="text-muted-foreground tabular-nums">
                         ({formatBytes(crumb().totalBytes)})
                       </Text>
                     </BaseButton>
@@ -125,7 +125,7 @@ export function DiskTreeControlsBar(props: {
         <View class="shrink-0 flex-row items-center gap-1.5">
           <If when={props.nodeView}>
             {(nv) => (
-              <Text class="text-xs text-muted-foreground tabular-nums">
+              <Text variant="detail" class="text-muted-foreground tabular-nums">
                 {t("diskTree.summary", {
                   size: formatBytes(nv().totalBytes),
                   files: nv().fileCount.toLocaleString(),
@@ -181,7 +181,7 @@ export function DiskTreeControlsBar(props: {
                 tone={props.viewMode === "analyzer" ? "primary" : "muted"}
               />
               <Text
-                class={`text-xs ${
+                variant="control" class={`${
                   props.viewMode === "analyzer"
                     ? "font-semibold text-foreground"
                     : "font-medium text-muted-foreground"
@@ -205,7 +205,7 @@ export function DiskTreeControlsBar(props: {
                 tone={props.viewMode === "duplicates" ? "primary" : "muted"}
               />
               <Text
-                class={`text-xs ${
+                variant="control" class={`${
                   props.viewMode === "duplicates"
                     ? "font-semibold text-foreground"
                     : "font-medium text-muted-foreground"
@@ -229,7 +229,7 @@ export function DiskTreeControlsBar(props: {
                 tone={props.viewMode === "health" ? "primary" : "muted"}
               />
               <Text
-                class={`text-xs ${
+                variant="control" class={`${
                   props.viewMode === "health"
                     ? "font-semibold text-foreground"
                     : "font-medium text-muted-foreground"
@@ -255,7 +255,7 @@ export function DiskTreeControlsBar(props: {
                       class="h-6 items-center justify-center px-2.5"
                     >
                       <Text
-                        class={`text-xs ${
+                        variant="control" class={`${
                           diskTreeMetric() === opt().id
                             ? "font-semibold text-foreground"
                             : "font-medium text-muted-foreground"
@@ -277,7 +277,7 @@ export function DiskTreeControlsBar(props: {
                     class="h-6 flex-row items-center gap-1 border px-2"
                   >
                     <Icon name="arrow-up-down" size={12} tone="muted" />
-                    <Text class="text-xs text-foreground">
+                    <Text class="text-foreground">
                       {t("diskTree.sortPrefix", { label: sortShortLabel(diskTreeSort(), diskTreeMetric()) })}
                     </Text>
                     <Icon name="chevron-down" size={11} tone="muted" />
@@ -309,7 +309,7 @@ export function DiskTreeControlsBar(props: {
                   size={12}
                   tone={diskTreeShowHidden() ? "primary" : "muted"}
                 />
-                <Text class="text-xs text-foreground">{t("diskTree.hiddenFiles")}</Text>
+                <Text class="text-foreground">{t("diskTree.hiddenFiles")}</Text>
               </CompactButton>
 
               <CompactButton
@@ -324,7 +324,7 @@ export function DiskTreeControlsBar(props: {
                   size={12}
                   tone={diskTreeApparentSize() ? "primary" : "muted"}
                 />
-                <Text class="text-xs text-foreground">{t("diskTree.apparentSize")}</Text>
+                <Text class="text-foreground">{t("diskTree.apparentSize")}</Text>
               </CompactButton>
             </>
           </If>
@@ -333,7 +333,7 @@ export function DiskTreeControlsBar(props: {
         <View class="flex-row items-center gap-1.5">
           <If when={props.viewMode === "analyzer"}>
             <View class="h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2">
-              <Text class="text-xs text-foreground tabular-nums">
+              <Text variant="detail" class="text-foreground tabular-nums">
                 {t("diskTree.depthValue", { depth: diskTreeDepth() })}
               </Text>
               <IconButton
@@ -364,7 +364,7 @@ export function DiskTreeControlsBar(props: {
                 class="h-6 flex-row items-center gap-1.5 border px-2"
               >
                 <Icon name="zap" size={12} tone="muted" />
-                <Text class="text-xs text-foreground tabular-nums">
+                <Text variant="detail" class="text-foreground tabular-nums">
                   {t("diskTree.workerShort", {
                     preset: workerPresetLabel(
                       resolveEffectiveDiskTreeWorkerPreset(diskTreeWorkerPreset(), props.cpuCount),
@@ -377,10 +377,10 @@ export function DiskTreeControlsBar(props: {
             }
           >
             <View class="flex-row items-center justify-between gap-4 px-2.5 py-1">
-              <Text class="text-[11px] font-medium text-muted-foreground">
+              <Text variant="caption" class="font-medium text-muted-foreground">
                 {t("diskTree.scanWorkers")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {t("diskTree.cpusBadge", { count: props.cpuCount })}
               </Text>
             </View>

@@ -346,12 +346,12 @@ export function VideoPreviewBody(props: {
                 <View class="flex-row items-center gap-3">
                   <If when={videoSize()}>
                     {(sz) => (
-                      <Text class="text-xs text-muted-foreground tabular-nums">
+                      <Text variant="detail" class="text-muted-foreground tabular-nums">
                         {sz().width} × {sz().height}
                       </Text>
                     )}
                   </If>
-                  <Text class="text-xs font-medium text-foreground tabular-nums">
+                  <Text variant="detail" class="font-medium text-foreground tabular-nums">
                     {formatMediaTime(displayTime())} / {formatMediaTime(duration())}
                   </Text>
                 </View>
@@ -366,8 +366,8 @@ export function VideoPreviewBody(props: {
               <Icon name="film" size={40} tone="media" />
             </View>
             <View class="items-center gap-1">
-              <Text class="text-sm font-semibold text-foreground">{props.name}</Text>
-              <Text class="text-xs text-muted-foreground">{err()}</Text>
+              <Text variant="section" class="text-foreground">{props.name}</Text>
+              <Text variant="detail" class="text-muted-foreground">{err()}</Text>
             </View>
             <Button
               label={t("common.openWithDefaultApp")}
@@ -567,8 +567,8 @@ export function AudioPreviewBody(props: {
             <Icon name="music" size={30} tone={playing() ? "primary" : "media"} />
           </View>
           <View class="flex-1 min-w-0 gap-1">
-            <Text class="truncate text-base font-semibold text-foreground">{props.name}</Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
+            <Text variant="page" class="truncate text-foreground">{props.name}</Text>
+            <Text variant="detail" class="text-muted-foreground tabular-nums">
               {props.kind} • {formatBytes(props.size)}
               {duration() > 0 ? ` • ${formatMediaTime(duration())}` : ""}
             </Text>
@@ -591,10 +591,10 @@ export function AudioPreviewBody(props: {
                   onValueChange={seekTo}
                 />
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {formatMediaTime(currentTime())}
                   </Text>
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {formatMediaTime(duration())}
                   </Text>
                 </View>
@@ -668,7 +668,7 @@ export function AudioPreviewBody(props: {
         >
           {(err) => (
             <View style={containerShape()} class="items-center gap-3 border border-border bg-background/60 p-4">
-              <Text class="text-xs text-muted-foreground">{err()}</Text>
+              <Text variant="detail" class="text-muted-foreground">{err()}</Text>
               <Button
                 label="Open with default app"
                 icon="external-link"

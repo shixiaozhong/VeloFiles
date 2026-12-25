@@ -56,11 +56,11 @@ export function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
               <View class="flex-1 min-w-0 overflow-hidden">
                 <TruncatedText
                   text={archiveTitle()}
-                  class="truncate text-xs font-semibold text-foreground"
+                  class="truncate font-semibold text-foreground"
                 />
                 <TruncatedText
                   text={archiveSubline()}
-                  class="truncate text-xs text-muted-foreground"
+                  variant="detail" class="truncate text-muted-foreground"
                 />
               </View>
             </View>
@@ -113,7 +113,7 @@ export function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
               <View class="min-w-0 overflow-hidden flex-row items-center gap-2">
                 <TruncatedText
                   text={threeMfTitle()}
-                  class="min-w-0 shrink truncate text-sm font-semibold text-foreground"
+                  variant="section" class="min-w-0 shrink truncate text-foreground"
                 />
                 <Badge label={threeMfApp()} class="shrink-0" />
               </View>
@@ -123,13 +123,13 @@ export function ArchiveHeaderBanner(props: { path: string; pane: PaneId }) {
                     <TruncatedText
                       text={`${t("fileList.threeMfBy", { designer: designer() })} ·`}
                       tooltipText={t("fileList.threeMfBy", { designer: designer() })}
-                      class="max-w-44 shrink truncate text-xs text-muted-foreground"
+                      variant="detail" class="max-w-44 shrink truncate text-muted-foreground"
                     />
                   )}
                 </If>
                 <TruncatedText
                   text={threeMfSummaryText()}
-                  class="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums"
+                  variant="detail" class="min-w-0 flex-1 truncate text-muted-foreground tabular-nums"
                 />
               </View>
             </View>

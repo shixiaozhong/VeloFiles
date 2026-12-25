@@ -228,7 +228,7 @@ export function SidebarFavoritesSection(props: {
                   }`}
                 >
                   <Text
-                    class={`truncate text-xs ${
+                    variant="control" class={`truncate ${
                       activeFavTab() === "favorites"
                         ? "font-semibold text-foreground"
                         : "font-medium text-muted-foreground"
@@ -265,7 +265,7 @@ export function SidebarFavoritesSection(props: {
                     }`}
                   >
                     <Text
-                      class={`truncate text-xs ${
+                      variant="control" class={`truncate ${
                         activeFavTab() === "tags"
                           ? "font-semibold text-foreground"
                           : "font-medium text-muted-foreground"
@@ -274,7 +274,7 @@ export function SidebarFavoritesSection(props: {
                       {t("common.tags")}
                     </Text>
                     <If when={totalTaggedCount() > 0}>
-                      <Text class="text-[10px] text-muted-foreground tabular-nums">
+                      <Text variant="caption" class="text-muted-foreground tabular-nums">
                         {totalTaggedCount()}
                       </Text>
                     </If>
@@ -298,7 +298,7 @@ export function SidebarFavoritesSection(props: {
                     }`}
                   >
                     <Text
-                      class={`truncate text-xs ${
+                      variant="control" class={`truncate ${
                         activeFavTab() === "smart"
                           ? "font-semibold text-foreground"
                           : "font-medium text-muted-foreground"
@@ -340,7 +340,7 @@ export function SidebarFavoritesSection(props: {
                     when={draggingShortcut() !== null || extDropFavorites() || draggingFolders()}
                     else={
                       <View class="h-7 flex-row items-center px-2">
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("sidebar.noPinnedFolders")}
                         </Text>
                       </View>
@@ -355,7 +355,7 @@ export function SidebarFavoritesSection(props: {
                           : dropFeedback(false)
                       }`}
                     >
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("sidebar.dropForFavorites")}
                       </Text>
                     </View>
@@ -440,7 +440,7 @@ export function SidebarFavoritesSection(props: {
                                       entry().item.id,
                                       entry().item.label,
                                     )}
-                                    class="flex-1 truncate text-[13px] text-sidebar-foreground"
+                                    class="flex-1 truncate text-sidebar-foreground"
                                   />
                                   <Icon name="pin" size={11} tone="muted" />
                                 </BaseButton>
@@ -483,7 +483,7 @@ export function SidebarFavoritesSection(props: {
                       }`}
                     >
                       <Icon name="pin" size={11} tone="primary" />
-                      <Text class="truncate text-xs text-primary">
+                      <Text variant="control" class="truncate text-primary">
                         {t("sidebar.dropForFavorites")}
                       </Text>
                     </View>
@@ -542,11 +542,11 @@ export function SidebarFavoritesSection(props: {
                           style={{ backgroundColor: tag().hex }}
                           class="size-2.5 shrink-0 rounded-full"
                         />
-                        <Text class="flex-1 truncate text-[13px] text-sidebar-foreground">
+                        <Text class="flex-1 truncate text-sidebar-foreground">
                           {localizedTagLabel(tag().id)}
                         </Text>
                         <If when={count() > 0}>
-                          <Text class="text-xs text-muted-foreground tabular-nums">{count()}</Text>
+                          <Text variant="detail" class="text-muted-foreground tabular-nums">{count()}</Text>
                         </If>
                       </BaseButton>
                     </View>

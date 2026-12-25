@@ -120,7 +120,7 @@ export function AmbientWallpaperPluginSettings() {
             <View style={rowShape()} class="absolute inset-x-3 bottom-2.5 flex-row items-center justify-between gap-2 border border-border/70 bg-popover/85 px-2.5 py-1.5">
               <View class="flex-1 min-w-0 flex-row items-center gap-2">
                 <Icon name="image" size={13} tone="primary" />
-                <Text class="flex-1 truncate text-xs font-medium text-foreground">
+                <Text class="flex-1 truncate font-medium text-foreground">
                   {extractFileName(wallpaperActiveImagePath())}
                 </Text>
               </View>
@@ -169,7 +169,7 @@ export function AmbientWallpaperPluginSettings() {
                       kind="segment"
                       class="h-7 px-2.5 items-center justify-center"
                     >
-                      <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                      <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                         {opt().label()}
                       </Text>
                     </CompactButton>
@@ -252,7 +252,7 @@ export function AmbientWallpaperPluginSettings() {
                               kind="segment"
                               class="h-7 px-2 items-center justify-center"
                             >
-                              <Text class={`text-xs tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                              <Text variant="control" class={`tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                                 {t("settings.ambientWallpaper.minutesUnit", { count: mins() })}
                               </Text>
                             </CompactButton>
@@ -303,10 +303,10 @@ export function AmbientWallpaperPluginSettings() {
         <View class="gap-2 border-b border-border/60 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
             <View class="flex-1 min-w-0 gap-0.5">
-              <Text class="text-[13px] font-medium text-foreground">
+              <Text variant="setting" class="text-foreground">
                 {t("settings.ambientWallpaper.imageOpacityTitle")}
               </Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.ambientWallpaper.imageOpacityDesc")}
               </Text>
             </View>
@@ -328,10 +328,10 @@ export function AmbientWallpaperPluginSettings() {
         <View class="gap-2 border-b border-border/60 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
             <View class="flex-1 min-w-0 gap-0.5">
-              <Text class="text-[13px] font-medium text-foreground">
+              <Text variant="setting" class="text-foreground">
                 {t("settings.ambientWallpaper.imageBlurTitle")}
               </Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.ambientWallpaper.imageBlurDesc")}
               </Text>
             </View>
@@ -368,7 +368,7 @@ export function AmbientWallpaperPluginSettings() {
                       kind="segment"
                       class="h-7 px-2.5 items-center justify-center"
                     >
-                      <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                      <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                         {opt().label()}
                       </Text>
                     </CompactButton>
@@ -383,10 +383,10 @@ export function AmbientWallpaperPluginSettings() {
         <View class="gap-2 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
             <View class="flex-1 min-w-0 gap-0.5">
-              <Text class="text-[13px] font-medium text-foreground">
+              <Text variant="setting" class="text-foreground">
                 {t("settings.ambientWallpaper.surfaceOpacityTitle")}
               </Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.ambientWallpaper.surfaceOpacityDesc")}
               </Text>
             </View>
@@ -407,7 +407,7 @@ export function AmbientWallpaperPluginSettings() {
 
       {/* Footer Tip & Reset */}
       <View class="flex-row items-center justify-between gap-3 px-1">
-        <Text class="flex-1 text-xs text-muted-foreground">
+        <Text variant="detail" class="flex-1 text-muted-foreground">
           {t("settings.ambientWallpaper.contextMenuTip")}
         </Text>
         <Button

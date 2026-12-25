@@ -70,7 +70,7 @@ function ShelfCollapsedDropHint(props: { dropHovered: () => boolean }) {
         }`}
       >
         <Icon name="inbox" size={13} tone="primary" />
-        <Text class="text-xs font-medium text-primary">
+        <Text variant="control" class="font-medium text-primary">
           {props.dropHovered() ? t("shelf.dropToStage") : t("shelf.dropHere")}
         </Text>
       </View>
@@ -112,12 +112,12 @@ export function ShelfPanel() {
                 size={14}
                 tone={drop.hovered() || draggingForShelf() || hasItems() ? "primary" : "muted"}
               />
-              <Text class="text-xs font-semibold text-foreground">{t("shelf.title")}</Text>
+              <Text class="font-semibold text-foreground">{t("shelf.title")}</Text>
               <If when={hasItems()}>
                 <Badge label={String(shelfCount())} tone="default" />
               </If>
               <If when={shelfTotalBytes() > 0}>
-                <Text class="text-xs text-muted-foreground tabular-nums">
+                <Text variant="detail" class="text-muted-foreground tabular-nums">
                   {formatBytes(shelfTotalBytes())}
                 </Text>
               </If>
@@ -180,7 +180,7 @@ export function ShelfPanel() {
                   <Icon name="inbox" size={13} tone="primary" />
                 </If>
                 <Text
-                  class={`text-xs ${
+                  variant="control" class={`${
                     draggingForShelf() || drop.hovered()
                       ? "font-medium text-primary"
                       : "text-muted-foreground"
@@ -220,7 +220,7 @@ export function ShelfPanel() {
                           <FileEntryIcon entry={item().entry} size={16} showGitBadge={false} />
                           <TruncatedText
                             text={item().entry.name}
-                            class="max-w-36 truncate text-xs font-medium text-foreground"
+                            class="max-w-36 truncate font-medium text-foreground"
                           />
                           <TooltipBubble
                             label={
@@ -254,7 +254,7 @@ export function ShelfPanel() {
                     }`}
                   >
                     <Icon name="plus" size={12} tone="primary" />
-                    <Text class="text-xs font-medium text-primary">
+                    <Text variant="control" class="font-medium text-primary">
                       {drop.hovered() ? t("shelf.dropToStage") : t("shelf.dropHere")}
                     </Text>
                   </View>

@@ -34,7 +34,7 @@ export function SidebarSmartList() {
         when={smartCollections().length > 0}
         else={
           <View class="gap-1 px-2 py-1">
-            <Text class="text-[11px] text-muted-foreground">
+            <Text variant="caption" class="text-muted-foreground">
               {t("smartCollections.sidebarEmpty")}
             </Text>
             <BaseButton
@@ -45,7 +45,7 @@ export function SidebarSmartList() {
               class={`h-6 self-start flex-row items-center gap-1 px-1.5 ${rowFeedback()}`}
             >
               <Icon name="rotate-ccw" size={11} tone="primary" />
-              <Text class="text-[11px] font-medium text-primary">
+              <Text variant="control" class="font-medium text-primary">
                 {t("smartCollections.resetDefaults")}
               </Text>
             </BaseButton>
@@ -77,7 +77,7 @@ export function SidebarSmartList() {
                     />
                     <TruncatedText
                       text={label()}
-                      class={`flex-1 truncate text-[13px] ${
+                      class={`flex-1 truncate ${
                         active()
                           ? "font-semibold text-foreground"
                           : "text-sidebar-foreground"

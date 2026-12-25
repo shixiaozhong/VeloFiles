@@ -259,12 +259,12 @@ export function MenuItem(props: {
           )}
         </If>
         <Text
-          class={`flex-1 truncate text-[13px] ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
+          class={`flex-1 truncate ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
         >
           {props.label}
         </Text>
         <If when={props.shortcut}>
-          {(sc) => <Text class="text-xs text-muted-foreground">{sc()}</Text>}
+          {(sc) => <Text variant="detail" class="text-muted-foreground">{sc()}</Text>}
         </If>
         <If when={props.checked !== undefined && hasLeadingIcon()}>
           <View class="w-4 shrink-0 items-center justify-center">
@@ -334,7 +334,7 @@ export function MenuSub(props: {
               )}
             </If>
           </View>
-          <Text class="flex-1 truncate text-[13px] text-popover-foreground">{props.label}</Text>
+          <Text class="flex-1 truncate text-popover-foreground">{props.label}</Text>
           <Icon name="chevron-right" size={13} tone="muted" />
         </View>
       }

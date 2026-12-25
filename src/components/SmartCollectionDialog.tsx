@@ -359,7 +359,7 @@ export function SmartCollectionDialog() {
           />
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {t("smartCollections.editor.iconLabel")}
             </Text>
             <View class="flex-row flex-wrap gap-1">
@@ -385,7 +385,7 @@ export function SmartCollectionDialog() {
         {/* 2. Search Scopes (Directories) */}
         <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-xs font-semibold text-foreground">
+            <Text variant="section" class="text-foreground">
               {t("smartCollections.editor.scopesTitle")}
             </Text>
             <Button
@@ -402,7 +402,7 @@ export function SmartCollectionDialog() {
           <If
             when={roots().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("smartCollections.editor.noScopes")}
               </Text>
             }
@@ -414,7 +414,7 @@ export function SmartCollectionDialog() {
                     <Icon name="folder" size={13} tone="folder" class="shrink-0" />
                     <TruncatedText
                       text={dir()}
-                      class="flex-1 min-w-0 truncate text-xs text-foreground"
+                      class="flex-1 min-w-0 truncate text-foreground"
                     />
                     <IconButton
                       icon="x"
@@ -434,7 +434,7 @@ export function SmartCollectionDialog() {
           {/* Quick-add built-in folders (row 1) & user-saved custom folders (row 2) */}
           <View class="gap-1.5 pt-0.5">
             <View class="flex-row flex-wrap items-center gap-1.5">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("smartCollections.editor.quickAdd")}:
               </Text>
               <Each of={quickFolders()} key={(q) => q.id}>
@@ -445,13 +445,13 @@ export function SmartCollectionDialog() {
                     class="h-6 flex-row items-center gap-1 border px-2"
                   >
                     <Icon name="plus" size={10} tone="muted" />
-                    <Text class="text-[11px] text-foreground">{q().label}</Text>
+                    <Text variant="control" class="text-foreground">{q().label}</Text>
                   </CompactButton>
                 )}
               </Each>
             </View>
             <View class="flex-row flex-wrap items-center gap-1.5">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("smartCollections.editor.savedQuickAdd")}:
               </Text>
               <Each of={customQuickFolders()} key={(q) => q.path}>
@@ -464,7 +464,7 @@ export function SmartCollectionDialog() {
                       class="h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <Icon name="plus" size={10} tone="primary" />
-                      <Text class="max-w-[120px] truncate text-[11px] text-foreground">
+                      <Text variant="control" class="max-w-[120px] truncate text-foreground">
                         {q().label}
                       </Text>
                     </BaseButton>
@@ -496,7 +496,7 @@ export function SmartCollectionDialog() {
                 class="h-6 flex-row items-center gap-1 border border-dashed px-2"
               >
                 <Icon name="folder-plus" size={10} tone="muted" />
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("smartCollections.editor.addQuickFolder")}
                 </Text>
               </CompactButton>
@@ -512,14 +512,14 @@ export function SmartCollectionDialog() {
                 onCheckedChange={(checked) => recursive.set(checked)}
                 accessibilityLabel={t("smartCollections.editor.includeSubfolders")}
               />
-              <Text class="text-xs text-foreground">
+              <Text class="text-foreground">
                 {t("smartCollections.editor.includeSubfolders")}
               </Text>
             </View>
 
             <If when={recursive()}>
               <View class="flex-row items-center gap-1">
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("smartCollections.editor.maxDepth")}:
                 </Text>
                 <Each of={DEPTH_CHOICES} key={(d) => d}>
@@ -533,7 +533,7 @@ export function SmartCollectionDialog() {
                         class="h-6 min-w-6 items-center justify-center border px-1.5"
                       >
                         <Text
-                          class={`text-[11px] tabular-nums ${
+                          variant="control" class={`tabular-nums ${
                             selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                           }`}
                         >
@@ -552,7 +552,7 @@ export function SmartCollectionDialog() {
         <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-xs font-semibold text-foreground">
+              <Text variant="section" class="text-foreground">
                 {t("smartCollections.editor.rulesTitle")}
               </Text>
               <View style={segmentTrack()} class="flex-row items-center border border-border p-0.5">
@@ -565,7 +565,7 @@ export function SmartCollectionDialog() {
                   class="h-6 px-2 items-center justify-center"
                 >
                   <Text
-                    class={`text-[11px] ${
+                    variant="control" class={`${
                       matchMode() === "all"
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground"
@@ -583,7 +583,7 @@ export function SmartCollectionDialog() {
                   class="h-6 px-2 items-center justify-center"
                 >
                   <Text
-                    class={`text-[11px] ${
+                    variant="control" class={`${
                       matchMode() === "any"
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground"
@@ -604,7 +604,7 @@ export function SmartCollectionDialog() {
                   <Icon name="check" size={11} tone="primary" />
                 </If>
                 <Text
-                  class={`text-[11px] tabular-nums ${
+                  variant="control" class={`tabular-nums ${
                     selectConditions()
                       ? "font-semibold text-foreground"
                       : "text-muted-foreground"
@@ -630,7 +630,7 @@ export function SmartCollectionDialog() {
           <If
             when={conditions().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("smartCollections.editor.noConditionsHint")}
               </Text>
             }
@@ -695,7 +695,7 @@ export function SmartCollectionDialog() {
                                   : t("smartCollections.editor.nameValuePlaceholder")
                             }
                             accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                            class="h-7 flex-1 text-xs"
+                            class="h-7 flex-1"
                           />
                           <CompactButton
                             selected={Boolean(cond().caseSensitive)}
@@ -708,7 +708,7 @@ export function SmartCollectionDialog() {
                             class="h-7 px-1.5 shrink-0 items-center justify-center border"
                           >
                             <Text
-                              class={`text-[11px] font-medium ${
+                              variant="control" class={`font-medium ${
                                 cond().caseSensitive ? "text-primary" : "text-muted-foreground"
                               }`}
                             >
@@ -723,7 +723,7 @@ export function SmartCollectionDialog() {
                             onChange={(val) => updateCondition(cond().id, { value: val })}
                             placeholder="stl, obj, glb, 3mf"
                             accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                            class="h-7 flex-1 text-xs"
+                            class="h-7 flex-1"
                           />
                         </If>
 
@@ -744,7 +744,7 @@ export function SmartCollectionDialog() {
                             onChange={(val) => updateCondition(cond().id, sizePatch(val, sizeParts().unit))}
                             placeholder="100"
                             accessibilityLabel={t("smartCollections.editor.sizeAmountA11y")}
-                            class="h-7 flex-1 text-xs tabular-nums"
+                            class="h-7 flex-1 tabular-nums"
                           />
                           <View class="flex-row items-center gap-0.5 shrink-0">
                             <Each of={["KB", "MB", "GB"] as const} key={(u) => u}>
@@ -758,7 +758,7 @@ export function SmartCollectionDialog() {
                                     class="h-7 px-1.5 items-center justify-center border"
                                   >
                                     <Text
-                                      class={`text-[11px] ${
+                                      variant="control" class={`${
                                         selected()
                                           ? "font-semibold text-foreground"
                                           : "text-muted-foreground"
@@ -784,9 +784,9 @@ export function SmartCollectionDialog() {
                             }}
                             placeholder="7"
                             accessibilityLabel={t("smartCollections.editor.daysA11y")}
-                            class="h-7 w-20 text-xs tabular-nums"
+                            class="h-7 w-20 tabular-nums"
                           />
-                          <Text class="text-xs text-muted-foreground">
+                          <Text variant="detail" class="text-muted-foreground">
                             {t("smartCollections.editor.daysUnit")}
                           </Text>
                         </If>
@@ -804,7 +804,7 @@ export function SmartCollectionDialog() {
                                     class="h-7 flex-1 items-center justify-center border"
                                   >
                                     <Text
-                                      class={`text-xs ${
+                                      variant="control" class={`${
                                         selected()
                                           ? "font-semibold text-foreground"
                                           : "text-muted-foreground"
@@ -823,7 +823,7 @@ export function SmartCollectionDialog() {
                           <If
                             when={cond().op === "hasColor"}
                             else={
-                              <Text class="px-1 text-xs text-muted-foreground">
+                              <Text variant="detail" class="px-1 text-muted-foreground">
                                 {t("smartCollections.editor.noValueNeeded")}
                               </Text>
                             }
@@ -875,7 +875,7 @@ export function SmartCollectionDialog() {
               class="flex-row items-center gap-2 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 py-2"
             >
               <Icon name="alert-circle" size={14} tone="destructive" class="shrink-0" />
-              <Text class="flex-1 text-xs text-destructive">{msg()}</Text>
+              <Text variant="detail" class="flex-1 text-destructive">{msg()}</Text>
             </View>
           )}
         </If>

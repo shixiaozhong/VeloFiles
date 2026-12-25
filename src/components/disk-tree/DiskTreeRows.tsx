@@ -68,13 +68,13 @@ export function DiskChildRow(props: {
               size={14}
               tone={props.item.isDir ? "folder" : "muted"}
             />
-            <Text class="flex-1 truncate text-xs font-medium text-foreground">
+            <Text class="flex-1 truncate font-medium text-foreground">
               {props.item.name}
             </Text>
-            <Text class="shrink-0 text-xs text-foreground tabular-nums">
+            <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
               {props.primaryStat}
             </Text>
-            <Text class="w-12 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+            <Text variant="caption" class="w-12 shrink-0 text-right text-muted-foreground tabular-nums">
               {props.secondaryStat}
             </Text>
           </View>
@@ -138,14 +138,14 @@ export function DiskLargestRow(props: {
           <View class="flex-row items-center gap-2">
             <Icon name={itemIcon(false, props.file.category)} size={14} tone="muted" />
             <View class="flex-1 min-w-0">
-              <Text class="truncate text-xs font-medium text-foreground">
+              <Text class="truncate font-medium text-foreground">
                 {props.file.name}
               </Text>
-              <Text class="truncate text-[11px] text-muted-foreground">
+              <Text variant="caption" class="truncate text-muted-foreground">
                 {props.file.parentPath}
               </Text>
             </View>
-            <Text class="shrink-0 text-xs text-foreground tabular-nums">
+            <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
               {formatBytes(props.file.size)}
             </Text>
           </View>
@@ -203,18 +203,18 @@ export function DiskCrowdedFolderRow(props: {
           <View class="flex-row items-center gap-2">
             <Icon name="folder" size={14} tone="folder" />
             <View class="flex-1 min-w-0">
-              <Text class="truncate text-xs font-medium text-foreground">
+              <Text class="truncate font-medium text-foreground">
                 {props.folder.name}
               </Text>
-              <Text class="truncate text-[11px] text-muted-foreground">
+              <Text variant="caption" class="truncate text-muted-foreground">
                 {props.folder.parentPath}
               </Text>
             </View>
             <View class="shrink-0 items-end">
-              <Text class="text-xs text-foreground tabular-nums">
+              <Text variant="detail" class="text-foreground tabular-nums">
                 {t("diskTree.filesCount", { count: props.folder.directFiles.toLocaleString() })}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {formatBytes(props.folder.size)}
               </Text>
             </View>

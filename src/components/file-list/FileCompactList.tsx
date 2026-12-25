@@ -146,7 +146,7 @@ function CompactListItem(props: CompactListItemProps) {
                   text={displayEntryName(entry(), showFileExtensions())}
                   tooltipText={entry().name}
                   knownWidth={Math.max(40, (props.itemWidth ?? COMPACT_LIST_COL_WIDTH) - 40)}
-                  class="min-w-0 flex-1 overflow-hidden truncate text-[13px] text-foreground"
+                  class="min-w-0 flex-1 overflow-hidden truncate text-foreground"
                 />
               }
             >

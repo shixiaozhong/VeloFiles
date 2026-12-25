@@ -98,7 +98,7 @@ export function SectionHeader(props: {
             size={12}
             tone="muted"
           />
-          <Text class="text-xs font-semibold text-muted-foreground">{props.title}</Text>
+          <Text variant="detail" class="font-semibold text-muted-foreground">{props.title}</Text>
         </BaseButton>
       }
     >
@@ -126,7 +126,7 @@ export function SectionHeader(props: {
           onPress={() => props.onPressTitle?.()}
           class="flex-1 min-w-0 flex-row items-center ps-0.5 pe-2 focus-visible:outline-none"
         >
-          <Text class="text-xs font-semibold text-muted-foreground">{props.title}</Text>
+          <Text variant="detail" class="font-semibold text-muted-foreground">{props.title}</Text>
         </BaseButton>
       </View>
     </If>

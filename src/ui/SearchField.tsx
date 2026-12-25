@@ -1,6 +1,7 @@
 import type { InputRef } from "nsh";
 import { InputGroup, InputGroupInput } from "shadcn-nsh/input-group";
 import { IconButton } from "./Button";
+import { textMetrics } from "./typography";
 import { Icon } from "./Icon";
 
 // Only the group paints the field. The leading icon and clear action stay
@@ -35,8 +36,8 @@ export function SearchField(props: {
         placeholder={props.placeholder}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
         returnKeyType="search"
-        class="min-w-0 flex-1 text-xs"
-        style={{ height: 24, minHeight: 0, paddingHorizontal: 0, paddingVertical: 0 }}
+        class="min-w-0 flex-1"
+        style={{ ...textMetrics("control"), height: 24, minHeight: 0, paddingHorizontal: 0, paddingVertical: 0 }}
       />
       <If when={props.clearVisible ?? props.value.length > 0}>
         <IconButton

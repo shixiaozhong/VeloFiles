@@ -95,7 +95,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
             <If when={quickSearchEnabled()}>
               <View class="gap-3 border-t border-border pt-3">
                 <View class="flex-row items-center justify-between gap-2">
-                  <Text class="flex-1 text-xs text-muted-foreground">{formatIndexSummary()}</Text>
+                  <Text variant="detail" class="flex-1 text-muted-foreground">{formatIndexSummary()}</Text>
                   <If when={indexStatus().serviceConnected}>
                     <Badge label={t("settings.launcher.serviceActive")} />
                   </If>
@@ -109,7 +109,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                     class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                   >
                     <Icon name="refresh-cw" size={13} tone="muted" class="shrink-0" />
-                    <Text class="truncate text-xs text-foreground">{t("launcher.rebuildIndex")}</Text>
+                    <Text class="truncate text-foreground">{t("launcher.rebuildIndex")}</Text>
                   </CompactButton>
                   <If when={!indexStatus().serviceInstalled}>
                     <CompactButton
@@ -120,7 +120,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                       class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                     >
                       <Icon name="shield" size={13} tone="primary" class="shrink-0" />
-                      <Text class="truncate text-xs font-medium text-primary">
+                      <Text variant="control" class="truncate font-medium text-primary">
                         {t("launcher.installService")}
                       </Text>
                     </CompactButton>
@@ -135,7 +135,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                       class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                     >
                       <Icon name="download" size={13} tone="primary" class="shrink-0" />
-                      <Text class="truncate text-xs font-medium text-primary">
+                      <Text variant="control" class="truncate font-medium text-primary">
                         {serviceUpdating() ? t("launcher.updatingServiceBtn") : t("launcher.updateService")}
                       </Text>
                     </CompactButton>
@@ -148,14 +148,14 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                       class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                     >
                       <Icon name="trash-2" size={13} tone="destructive" class="shrink-0" />
-                      <Text class="truncate text-xs text-foreground">
+                      <Text class="truncate text-foreground">
                         {t("settings.launcher.uninstallService")}
                       </Text>
                     </CompactButton>
                   </If>
                 </View>
                 <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-                  <Text class="text-xs text-muted-foreground">
+                  <Text variant="detail" class="text-muted-foreground">
                     {t("launcher.updateServiceHint")}
                   </Text>
                 </If>
@@ -206,7 +206,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                     </Each>
                   </View>
                   <If when={globalHotkeyError()}>
-                    {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
+                    {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
                   </If>
                 </View>
               </If>
@@ -240,7 +240,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
             >
               <View class="gap-3">
                 <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">
+                  <Text variant="detail" class="font-medium text-muted-foreground">
                     {t("settings.diskTree.metricLabel")}
                   </Text>
                   <View class="flex-row gap-2">
@@ -260,7 +260,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                 <Separator class="my-0" />
 
                 <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">
+                  <Text variant="detail" class="font-medium text-muted-foreground">
                     {t("settings.diskTree.sortLabel")}
                   </Text>
                   <View class="flex-row gap-2">
@@ -294,10 +294,10 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
               <View class="gap-3">
                 <View class="flex-row items-center justify-between gap-4">
                   <View class="flex-1 min-w-0 gap-0.5">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("settings.diskTree.includeHiddenTitle")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.diskTree.includeHiddenDesc")}
                     </Text>
                   </View>
@@ -312,10 +312,10 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
 
                 <View class="flex-row items-center justify-between gap-4">
                   <View class="flex-1 min-w-0 gap-0.5">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("settings.diskTree.apparentTitle")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.diskTree.apparentDesc")}
                     </Text>
                   </View>
@@ -381,7 +381,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                           class={selected() ? "opacity-100" : "opacity-0"}
                         />
                         <Text
-                          class={`w-36 truncate text-xs ${
+                          variant="control" class={`w-36 truncate ${
                             selected()
                               ? "font-semibold text-foreground"
                               : "font-medium text-foreground"
@@ -395,7 +395,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                             class="h-full rounded-full bg-primary"
                           />
                         </View>
-                        <Text class="w-20 text-right text-xs text-muted-foreground tabular-nums">
+                        <Text variant="detail" class="w-20 text-right text-muted-foreground tabular-nums">
                           {workers() === 1
                             ? t("diskTree.workerCountOne")
                             : t("diskTree.workerCountMany", { count: workers() })}

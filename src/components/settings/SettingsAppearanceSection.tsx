@@ -1,4 +1,5 @@
 import { CompactButton } from "../../ui/Button";
+import { textMetrics } from "../../ui/typography";
 import { InputGroup } from "shadcn-nsh/input-group";
 import { focusRing, panelStyle, rowFeedback, rowShape } from "../../ui/chrome";
 // Appearance settings section (language, theme, accent color, window backdrop, typography, file icons).
@@ -289,7 +290,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                 style={{ backgroundColor: systemAccentSwatch() }}
               />
               <Text
-                class={`flex-1 truncate text-xs ${
+                variant="control" class={`flex-1 truncate ${
                   accentColor() === "system"
                     ? "font-semibold text-foreground"
                     : "text-muted-foreground"
@@ -297,7 +298,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               >
                 {localizedAccentLabel("system")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {systemAccentHex()
                   ? systemAccentHex()!.toUpperCase()
                   : t("settings.accent.systemFallback")}
@@ -330,7 +331,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                         }}
                       />
                       <Text
-                        class={`flex-1 truncate text-xs ${
+                        variant="control" class={`flex-1 truncate ${
                           selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                         }`}
                       >
@@ -364,7 +365,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                 style={{ backgroundColor: customAccentSwatch() }}
               />
               <Text
-                class={`flex-1 truncate text-xs ${
+                variant="control" class={`flex-1 truncate ${
                   accentColor() === "custom"
                     ? "font-semibold text-foreground"
                     : "text-muted-foreground"
@@ -372,7 +373,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               >
                 {localizedAccentLabel("custom")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {customAccentColor().toUpperCase()}
               </Text>
               <If when={accentColor() === "custom"}>
@@ -431,55 +432,59 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                       />
 
                       <View class="gap-0.5">
-                        <Text class="text-[10px] font-medium text-muted-foreground">HEX</Text>
+                        <Text variant="caption" class="font-medium text-muted-foreground">HEX</Text>
                         <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
                           <ColorField
+                            style={textMetrics("control")}
                             testID="accent-custom-hex-field"
                             format="hex"
                             accessibilityLabel={t("settings.accent.customHexA11y")}
                             placeholder="#0067C0"
-                            class="h-6 flex-1 min-w-0 bg-transparent px-2.5 text-xs text-foreground tabular-nums focus:outline-none"
+                            class="h-6 flex-1 min-w-0 bg-transparent px-2.5 text-foreground tabular-nums focus:outline-none"
                           />
                         </InputGroup>
                       </View>
 
                       <View class="flex-row items-center gap-1.5">
                         <View class="flex-1 gap-0.5">
-                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                          <Text variant="caption" class="text-center font-medium text-muted-foreground">
                             R
                           </Text>
                           <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
                             <ColorField
+                              style={textMetrics("control")}
                               colorSpace="rgb"
                               channel="red"
                               accessibilityLabel="R"
-                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-xs text-foreground tabular-nums focus:outline-none"
+                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-foreground tabular-nums focus:outline-none"
                             />
                           </InputGroup>
                         </View>
                         <View class="flex-1 gap-0.5">
-                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                          <Text variant="caption" class="text-center font-medium text-muted-foreground">
                             G
                           </Text>
                           <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
                             <ColorField
+                              style={textMetrics("control")}
                               colorSpace="rgb"
                               channel="green"
                               accessibilityLabel="G"
-                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-xs text-foreground tabular-nums focus:outline-none"
+                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-foreground tabular-nums focus:outline-none"
                             />
                           </InputGroup>
                         </View>
                         <View class="flex-1 gap-0.5">
-                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                          <Text variant="caption" class="text-center font-medium text-muted-foreground">
                             B
                           </Text>
                           <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
                             <ColorField
+                              style={textMetrics("control")}
                               colorSpace="rgb"
                               channel="blue"
                               accessibilityLabel="B"
-                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-xs text-foreground tabular-nums focus:outline-none"
+                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-foreground tabular-nums focus:outline-none"
                             />
                           </InputGroup>
                         </View>
@@ -491,7 +496,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
             </If>
 
             <If when={colorStyle() === "monochrome"}>
-              <Text class="pt-0.5 text-[11px] text-muted-foreground">
+              <Text variant="caption" class="pt-0.5 text-muted-foreground">
                 {t("settings.accent.monochromeNote")}
               </Text>
             </If>
@@ -563,7 +568,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
           <View class="gap-3">
             {/* Font Family selector */}
             <View class="gap-2">
-              <Text class="text-xs font-medium text-muted-foreground">
+              <Text variant="detail" class="font-medium text-muted-foreground">
                 {t("settings.typography.fontFamily")}
               </Text>
               <View testID="font-family-selector" class="flex-row gap-2">
@@ -609,7 +614,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                         onChange={(v) => fontSearchQuery.set(v)}
                         placeholder={t("settings.typography.searchPlaceholder")}
                         testID="system-font-search"
-                        class="h-7 text-xs"
+                        class="h-7"
                       />
                     </View>
                     <If when={systemFonts().length > 0}>
@@ -635,7 +640,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                         when={filteredSystemFonts().length > 0}
                         else={
                           <View class="h-16 items-center justify-center">
-                            <Text class="text-xs text-muted-foreground">
+                            <Text variant="detail" class="text-muted-foreground">
                               {t("settings.typography.noMatchingFonts", {
                                 query: fontSearchQuery().trim(),
                               })}
@@ -666,7 +671,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                               >
                                 <Text
                                   style={{ fontFamily: previewFamily() }}
-                                  class={`flex-1 truncate text-xs ${
+                                  variant="control" class={`flex-1 truncate ${
                                     selected()
                                       ? "font-semibold text-foreground"
                                       : "text-foreground"
@@ -676,7 +681,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                                 </Text>
                                 <Text
                                   style={{ fontFamily: previewFamily() }}
-                                  class="shrink-0 text-xs text-muted-foreground"
+                                  variant="detail" class="shrink-0 text-muted-foreground"
                                 >
                                   Aa 中文
                                 </Text>
@@ -691,7 +696,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                     }
                   >
                     <View class="h-16 items-center justify-center">
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("settings.typography.loadingFonts")}
                       </Text>
                     </View>
@@ -705,7 +710,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
             {/* Font Size selector + fine stepper */}
             <View class="gap-2">
               <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-xs font-medium text-muted-foreground">
+                <Text variant="detail" class="font-medium text-muted-foreground">
                   {t("settings.typography.fontSize")}
                 </Text>
                 <View class="flex-row items-center gap-1.5">
@@ -758,10 +763,10 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               style={rowShape()}
               class="gap-0.5 border border-border/80 bg-card px-3 py-2"
             >
-              <Text class="text-sm font-semibold text-foreground">
+              <Text variant="section" class="text-foreground">
                 {liveTypographyPreviewHeading()}
               </Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.typography.previewSample")}
               </Text>
             </View>

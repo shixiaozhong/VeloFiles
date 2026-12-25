@@ -113,7 +113,7 @@ export function FileEntryTooltip(props: { entry: FileEntry }) {
       <View testID="file-entry-tooltip" class="gap-0.5">
         <Each of={lines()} key={(_, idx) => `${idx}`}>
           {(line) => (
-            <Text class="text-xs leading-4 text-popover-foreground">{line()}</Text>
+            <Text variant="detail" class="leading-4 text-popover-foreground">{line()}</Text>
           )}
         </Each>
       </View>

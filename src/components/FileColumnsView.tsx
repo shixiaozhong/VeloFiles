@@ -155,7 +155,7 @@ function ColumnRow(props: {
             <TruncatedText
               text={displayEntryName(props.entry, showFileExtensions())}
               tooltipText={props.entry.name}
-              class={`min-w-0 flex-1 overflow-hidden truncate text-xs text-foreground ${
+              class={`min-w-0 flex-1 overflow-hidden truncate text-foreground ${
                 props.ancestor && props.selected ? "font-medium" : ""
               }`}
             />
@@ -248,7 +248,7 @@ function AncestorColumn(props: {
     >
       <ColumnDropSurface clip={clip()} drop={columnDrop} />
       <View class="h-8 flex-row items-center border-b border-border px-3">
-        <Text class="flex-1 truncate text-xs font-medium text-muted-foreground">
+        <Text variant="detail" class="flex-1 truncate font-medium text-muted-foreground">
           {props.label}
         </Text>
       </View>
@@ -291,7 +291,7 @@ function AncestorColumn(props: {
         }
       >
         <View class="flex-1 items-center justify-center p-4">
-          <Text class="text-xs text-muted-foreground">{t("common.loading")}</Text>
+          <Text variant="detail" class="text-muted-foreground">{t("common.loading")}</Text>
         </View>
       </If>
     </View>
@@ -381,10 +381,10 @@ function ActiveColumn(props: {
       class="flex-1 min-w-56 bg-card"
     >
       <View class="h-8 flex-row items-center justify-between border-b border-border px-3">
-        <Text class="flex-1 truncate text-xs font-semibold text-foreground">
+        <Text class="flex-1 truncate font-semibold text-foreground">
           {props.label}
         </Text>
-        <Text class="text-xs text-muted-foreground tabular-nums">
+        <Text variant="detail" class="text-muted-foreground tabular-nums">
           {entries().length}
         </Text>
       </View>
@@ -392,7 +392,7 @@ function ActiveColumn(props: {
         when={entries().length > 0}
         else={
           <View class="flex-1 items-center justify-center p-6">
-            <Text class="text-xs text-muted-foreground">{t("fileList.emptyFolderShort")}</Text>
+            <Text variant="detail" class="text-muted-foreground">{t("fileList.emptyFolderShort")}</Text>
           </View>
         }
       >

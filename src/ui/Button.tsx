@@ -31,12 +31,6 @@ const ICON_SIZE_BOX: Record<ButtonSize, string> = {
   md: "size-8",
 };
 
-const SIZE_TEXT: Record<ButtonSize, string> = {
-  xs: "text-xs",
-  sm: "text-xs",
-  md: "text-sm",
-};
-
 const SIZE_ICON: Record<ButtonSize, number> = {
   xs: 13,
   sm: 14,
@@ -134,7 +128,7 @@ export function Button(props: {
           {(name) => <Icon name={name()} size={SIZE_ICON[size()]} tone={iconTone()} />}
         </If>
         <If when={props.label}>
-          {(label) => <Text class={`min-w-0 truncate font-medium ${SIZE_TEXT[size()]} ${VARIANT_TEXT[variant()]}`}>{label()}</Text>}
+          {(label) => <Text variant="control" class={`min-w-0 truncate ${VARIANT_TEXT[variant()]}`}>{label()}</Text>}
         </If>
         {props.children}
         <If when={props.trailingIcon}>
@@ -160,7 +154,7 @@ export function Button(props: {
           {(name) => <Icon name={name()} size={SIZE_ICON[size()]} tone={iconTone()} />}
         </If>
         <If when={props.label}>
-          {(text) => <Text class={`min-w-0 truncate font-medium ${SIZE_TEXT[size()]} ${VARIANT_TEXT[variant()]}`}>{text()}</Text>}
+          {(text) => <Text variant="control" class={`min-w-0 truncate ${VARIANT_TEXT[variant()]}`}>{text()}</Text>}
         </If>
         {props.children}
         <If when={props.trailingIcon}>

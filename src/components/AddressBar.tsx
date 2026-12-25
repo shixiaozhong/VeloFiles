@@ -120,7 +120,7 @@ export function computeBreadcrumbLayout(
   const currentMaxText = Math.min(220, Math.max(88, Math.floor(budget * 0.52)));
 
   const naturalWidths = segments.map((s) =>
-    Math.ceil(estimateRenderedTextWidth(s.label, "text-xs font-medium")),
+    Math.ceil(estimateRenderedTextWidth(s.label, "control")),
   );
   const cappedTextWidths = segments.map((_, idx) => {
     const cap = idx === segments.length - 1 ? currentMaxText : ancestorMaxText;
@@ -608,7 +608,7 @@ export function AddressBar(props: {
                               <If
                                 when={isLinuxView(currentPath())}
                                 else={
-                                  <Text class="px-1 text-xs font-medium text-muted-foreground">
+                                  <Text variant="detail" class="px-1 font-medium text-muted-foreground">
                                     {isSettingsView(currentPath())
                                       ? t("common.settings")
                                       : t("common.home")}
@@ -617,7 +617,7 @@ export function AddressBar(props: {
                               >
                                 <View class="flex-row items-center gap-1.5 px-1.5">
                                   <Icon name="linux" size={13} tone="primary" />
-                                  <Text class="text-xs font-medium text-foreground">
+                                  <Text variant="control" class="text-foreground">
                                     {t("sidebar.wsl")}
                                   </Text>
                                 </View>
@@ -626,7 +626,7 @@ export function AddressBar(props: {
                           >
                             <View class="flex-row items-center gap-1.5 px-1.5">
                               <Icon name="trash-2" size={12} tone="primary" />
-                              <Text class="text-xs font-medium text-foreground">
+                              <Text variant="control" class="text-foreground">
                                 {t("common.recycleBin")}
                               </Text>
                             </View>
@@ -636,7 +636,7 @@ export function AddressBar(props: {
                         {(dtRoot) => (
                           <View class="flex-row items-center gap-1.5 px-1.5 min-w-0">
                             <Icon name="chart-pie" size={12} tone="primary" />
-                            <Text class="truncate text-xs font-medium text-foreground">
+                            <Text variant="control" class="truncate text-foreground">
                               {t("tabs.diskTreePrefix", { name: dtRoot() })}
                             </Text>
                           </View>
@@ -650,7 +650,7 @@ export function AddressBar(props: {
                           style={{ backgroundColor: tagDef(color()).hex }}
                           class="size-2.5 rounded-full"
                         />
-                        <Text class="text-xs font-medium text-foreground">
+                        <Text variant="control" class="text-foreground">
                           {t("tags.tagTitle", { label: localizedTagLabel(tagDef(color()).id) })}
                         </Text>
                       </View>
@@ -664,7 +664,7 @@ export function AddressBar(props: {
                         size={12}
                         tone="primary"
                       />
-                      <Text class="truncate text-xs font-medium text-foreground">
+                      <Text variant="control" class="truncate text-foreground">
                         {smartCollectionForPath(currentPath())
                           ? smartCollectionDisplayName(smartCollectionForPath(currentPath())!)
                           : t("smartCollections.title")}
@@ -708,7 +708,7 @@ export function AddressBar(props: {
               accessibilityLabel={t("addressBar.folderPath")}
               returnKeyType="done"
               testID="path-input"
-              class="h-6 border-0 bg-transparent px-1 text-xs"
+              class="h-6 border-0 bg-transparent px-1"
             />
             <PathAutocompleteKeys
               onStep={stepSuggestion}
@@ -774,7 +774,7 @@ export function AddressBar(props: {
               }
               returnKeyType="search"
               testID="search-input"
-              class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
+              class="h-6 flex-1 border-0 bg-transparent px-0"
             />
             <If when={searchFocused()}>
               <SearchInputKeys
@@ -852,7 +852,7 @@ export function AddressBar(props: {
                 class="min-h-6 shrink-0 flex-row items-center px-2 py-0.5"
               >
                 <Text
-                  class={`text-[11px] font-medium ${
+                  variant="control" class={`font-medium ${
                     searchScope() === "global" ? "text-primary" : "text-muted-foreground"
                   }`}
                 >
@@ -901,10 +901,10 @@ export function AddressBar(props: {
                 class="border bg-popover p-1.5 gap-0.5"
               >
                 <View class="flex-row items-center justify-between px-2 py-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">
+                  <Text variant="caption" class="font-medium text-muted-foreground">
                     {t("addressBar.foldersAndDrives")}
                   </Text>
-                  <Text class="text-[11px] text-muted-foreground">
+                  <Text variant="caption" class="text-muted-foreground">
                     {t("addressBar.autocompleteHint")}
                   </Text>
                 </View>
@@ -932,7 +932,7 @@ export function AddressBar(props: {
                           tone={row().item.kind === "folder" ? "folder" : "primary"}
                         />
                         <Text
-                          class={`flex-1 truncate text-xs ${
+                          variant="control" class={`flex-1 truncate ${
                             active() ? "font-semibold text-foreground" : "text-foreground"
                           }`}
                         >
@@ -940,7 +940,7 @@ export function AddressBar(props: {
                         </Text>
                         <If when={row().item.detail}>
                           {(detail) => (
-                            <Text class="max-w-[50%] truncate text-[11px] text-muted-foreground">
+                            <Text variant="caption" class="max-w-[50%] truncate text-muted-foreground">
                               {detail()}
                             </Text>
                           )}

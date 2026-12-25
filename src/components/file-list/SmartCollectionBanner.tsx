@@ -71,23 +71,23 @@ export function SmartCollectionBanner(props: { path: string; pane: PaneId }) {
           <View class="min-w-0 flex-row items-center gap-2">
             <TruncatedText
               text={title()}
-              class="min-w-0 shrink truncate text-xs font-semibold text-foreground"
+              class="min-w-0 shrink truncate font-semibold text-foreground"
             />
             <If when={scopeChip().length > 0}>
               <Badge label={scopeChip()} class="shrink-0" />
             </If>
             <If when={statusText().length > 0}>
-              <Text class="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="shrink-0 text-muted-foreground tabular-nums">
                 {statusText()}
               </Text>
             </If>
           </View>
           <TruncatedText
             text={summary()}
-            class="truncate text-[11px] text-muted-foreground"
+            variant="caption" class="truncate text-muted-foreground"
           />
           <If when={(meta()?.missingRoots.length ?? 0) > 0}>
-            <Text class="truncate text-[11px] text-warning">
+            <Text variant="caption" class="truncate text-warning">
               {t("smartCollections.missingRootsWarn", {
                 count: meta()!.missingRoots.length,
               })}

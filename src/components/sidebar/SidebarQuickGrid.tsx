@@ -73,7 +73,7 @@ export function SidebarQuickGrid(props: {
           when={gridRows().length > 0}
           else={
             <View style={containerShape()} class="h-12 items-center justify-center border border-dashed border-primary/50">
-              <Text class="text-xs text-muted-foreground">{t("sidebar.dropPinIcon")}</Text>
+              <Text variant="detail" class="text-muted-foreground">{t("sidebar.dropPinIcon")}</Text>
             </View>
           }
         >
@@ -147,7 +147,7 @@ export function SidebarQuickGrid(props: {
                                   fallbackIcon={quickAccessIcon(cell().item.id ?? "folder")}
                                   fallbackTone={quickTone(cell().item.id)}
                                 />
-                                <Text class="truncate text-xs text-sidebar-foreground">
+                                <Text variant="control" class="truncate text-sidebar-foreground">
                                   {localizedQuickAccessLabel(cell().item.id, cell().item.label)}
                                 </Text>
                               </BaseButton>

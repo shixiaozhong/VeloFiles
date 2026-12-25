@@ -107,7 +107,7 @@ export function Model3dPluginSettings() {
                     kind="segment"
                     class="h-6 px-2 items-center justify-center"
                   >
-                    <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
                   </CompactButton>
@@ -135,7 +135,7 @@ export function Model3dPluginSettings() {
                     kind="segment"
                     class="h-6 px-2.5 items-center justify-center"
                   >
-                    <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
                   </CompactButton>
@@ -163,7 +163,7 @@ export function Model3dPluginSettings() {
                     kind="segment"
                     class="h-6 px-2.5 items-center justify-center"
                   >
-                    <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
                   </CompactButton>
@@ -179,7 +179,7 @@ export function Model3dPluginSettings() {
         description={t("settings.preview.model3dColorDesc")}
         right={
           <View class="flex-row items-center gap-2">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {model3dColorLabel(previewModel3dColor())}
             </Text>
             <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-1">
@@ -226,7 +226,7 @@ export function Model3dPluginSettings() {
                     kind="segment"
                     class="h-6 px-2 items-center justify-center"
                   >
-                    <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
                   </CompactButton>

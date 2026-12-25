@@ -402,18 +402,18 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
           class="min-h-8 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-1.5"
         >
           <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <Text class="text-xs font-medium text-foreground tabular-nums">
+            <Text variant="detail" class="font-medium text-foreground tabular-nums">
               {fmtDim(props.model.sizeX)} × {fmtDim(props.model.sizeY)} ×{" "}
               {fmtDim(props.model.sizeZ)} {props.model.unit}
             </Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
+            <Text variant="detail" class="text-muted-foreground tabular-nums">
               • {t("quickLook.tris", { count: props.model.triangleCount.toLocaleString() })}
             </Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
+            <Text variant="detail" class="text-muted-foreground tabular-nums">
               • {t("quickLook.verts", { count: props.model.vertexCount.toLocaleString() })}
             </Text>
             <If when={props.model.objectCount > 1}>
-              <Text class="text-xs text-muted-foreground tabular-nums">
+              <Text variant="detail" class="text-muted-foreground tabular-nums">
                 • {t("quickLook.objects", { count: props.model.objectCount })}
               </Text>
             </If>
@@ -428,7 +428,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
               />
             </If>
           </View>
-          <Text class="shrink-0 text-xs text-muted-foreground">
+          <Text variant="detail" class="shrink-0 text-muted-foreground">
             {t("quickLook.modelHints")}
           </Text>
         </View>

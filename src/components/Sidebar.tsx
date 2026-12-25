@@ -99,7 +99,7 @@ export function Sidebar() {
               tone={isHomeView(currentPath()) ? "primary" : "folder"}
             />
             <Text
-              class={`text-[13px] ${
+              class={`${
                 isHomeView(currentPath())
                   ? "font-semibold text-foreground"
                   : "text-sidebar-foreground"
@@ -160,7 +160,7 @@ export function Sidebar() {
                     tone={isTrashView(currentPath()) ? "primary" : "muted"}
                   />
                   <Text
-                    class={`flex-1 truncate text-[13px] ${
+                    class={`flex-1 truncate ${
                       isTrashView(currentPath())
                         ? "font-semibold text-foreground"
                         : "text-sidebar-foreground"

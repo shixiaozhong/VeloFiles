@@ -103,7 +103,7 @@ function FileDragBadge(props: { drag: ActiveFileDrag; pointer: FilePointer }) {
         class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
       >
         <Icon name={dragIcon()} size={14} tone="primary" />
-        <Text class="min-w-0 shrink truncate text-xs font-medium text-popover-foreground">{label()}</Text>
+        <Text class="min-w-0 shrink truncate font-medium text-popover-foreground">{label()}</Text>
         <If when={actionBadge()}>
           {(badge) => <Badge label={badge()} />}
         </If>
@@ -143,7 +143,7 @@ export function TabDragPreview(props: { tabId: string; title: string }) {
               size={14}
               tone="primary"
             />
-            <Text class="text-xs font-medium text-popover-foreground">{props.title}</Text>
+            <Text class="font-medium text-popover-foreground">{props.title}</Text>
             <If when={target().label}>{(label) => <Badge label={label()} />}</If>
           </View>
         )}

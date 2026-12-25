@@ -283,8 +283,8 @@ function IntroHighlightCard(props: { item: IntroHighlightDef }) {
       <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-accent">
         <Icon name={props.item.icon} size={16} tone="primary" />
       </View>
-      <Text class="text-[13px] font-semibold text-foreground">{props.item.title()}</Text>
-      <Text class="text-xs leading-4 text-muted-foreground">{props.item.desc()}</Text>
+      <Text class="font-semibold text-foreground">{props.item.title()}</Text>
+      <Text variant="detail" class="leading-4 text-muted-foreground">{props.item.desc()}</Text>
     </View>
   );
 }
@@ -292,10 +292,10 @@ function IntroHighlightCard(props: { item: IntroHighlightDef }) {
 function StepHeading(props: { title: string; subtitle: string }) {
   return (
     <View class="gap-0.5 pb-1">
-      <Text role="header" class="text-base font-semibold text-popover-foreground">
+      <Text role="header" variant="page" class="text-popover-foreground">
         {props.title}
       </Text>
-      <Text class="text-xs text-muted-foreground">{props.subtitle}</Text>
+      <Text variant="detail" class="text-muted-foreground">{props.subtitle}</Text>
     </View>
   );
 }
@@ -314,12 +314,12 @@ function OnboardingIntroStep() {
         </View>
         <View class="items-center gap-1">
           <View class="flex-row items-center gap-2">
-            <Text role="header" class="text-xl font-semibold text-popover-foreground">
+            <Text role="header" variant="display" class="text-popover-foreground">
               {t("onboarding.intro.title")}
             </Text>
             <Badge label={`v${nshManifest.version}`} />
           </View>
-          <Text class="max-w-[540px] text-center text-xs leading-5 text-muted-foreground">
+          <Text variant="detail" class="max-w-[540px] text-center leading-5 text-muted-foreground">
             {t("onboarding.intro.tagline")}
           </Text>
         </View>
@@ -339,7 +339,7 @@ function OnboardingIntroStep() {
 
       {/* Gentle Reassurance */}
       <View style={rowShape()} class="border border-border/60 bg-card/50 px-4 py-2">
-        <Text class="text-center text-xs text-muted-foreground">
+        <Text variant="detail" class="text-center text-muted-foreground">
           {t("onboarding.intro.footerHint")}
         </Text>
       </View>
@@ -351,9 +351,9 @@ function OnboardingSection(props: { title: string; subtitle?: string; children?:
   return (
     <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
       <View class="gap-0.5">
-        <Text class="text-xs font-semibold text-foreground">{props.title}</Text>
+        <Text class="font-semibold text-foreground">{props.title}</Text>
         <If when={props.subtitle}>
-          {(sub) => <Text class="text-[11px] text-muted-foreground">{sub()}</Text>}
+          {(sub) => <Text variant="caption" class="text-muted-foreground">{sub()}</Text>}
         </If>
       </View>
       {props.children}
@@ -377,16 +377,16 @@ function OnboardingGroupRow(props: {
             <Icon name={props.icon} size={15} tone="muted" />
           </View>
           <View class="flex-1 min-w-0 gap-0.5">
-            <Text class="text-xs font-medium text-foreground">{props.title}</Text>
+            <Text class="font-medium text-foreground">{props.title}</Text>
             <If when={props.description}>
-              {(desc) => <Text class="text-[11px] text-muted-foreground">{desc()}</Text>}
+              {(desc) => <Text variant="caption" class="text-muted-foreground">{desc()}</Text>}
             </If>
           </View>
         </View>
         <View class="shrink-0">{props.right}</View>
       </View>
       <If when={props.note}>
-        {(note) => <Text class="pl-8 text-[11px] text-muted-foreground">{note()}</Text>}
+        {(note) => <Text variant="caption" class="pl-8 text-muted-foreground">{note()}</Text>}
       </If>
     </View>
   );
@@ -400,13 +400,13 @@ function ShortcutTipCard(props: { item: ShortcutCardDef }) {
           <Icon name={props.item.icon} size={14} tone="primary" />
         </View>
         <View style={rowShape()} class="border border-border bg-card px-2 py-0.5">
-          <Text class="text-[11px] font-medium text-foreground tabular-nums">
+          <Text variant="caption" class="font-medium text-foreground tabular-nums">
             {props.item.keys()}
           </Text>
         </View>
       </View>
-      <Text class="text-xs font-semibold text-foreground">{props.item.title()}</Text>
-      <Text class="text-[11px] leading-4 text-muted-foreground">{props.item.desc()}</Text>
+      <Text class="font-semibold text-foreground">{props.item.title()}</Text>
+      <Text variant="caption" class="leading-4 text-muted-foreground">{props.item.desc()}</Text>
     </View>
   );
 }
@@ -490,10 +490,10 @@ function OnboardingBrowsingStep() {
           </View>
           <View class="flex-row items-center justify-between gap-4 border-t border-border/60 pt-2">
             <View class="flex-1 min-w-0 gap-0.5">
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="font-medium text-foreground">
                 {t("onboarding.browsing.showExtensionsTitle")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("onboarding.browsing.showExtensionsDesc")}
               </Text>
             </View>
@@ -510,10 +510,10 @@ function OnboardingBrowsingStep() {
       <If when={platform.os === "windows" || desktopAvailable}>
         <View class="gap-1.5">
           <View class="flex-row items-center justify-between px-0.5">
-            <Text class="text-xs font-semibold text-foreground">
+            <Text class="font-semibold text-foreground">
               {t("onboarding.browsing.windowsIntegrationTitle")}
             </Text>
-            <Text class="text-[11px] text-muted-foreground">
+            <Text variant="caption" class="text-muted-foreground">
               {t("onboarding.browsing.windowsIntegrationHint")}
             </Text>
           </View>
@@ -657,7 +657,7 @@ export function OnboardingModal() {
                           when={isDone()}
                           else={
                             <Text
-                              class={`text-[10px] font-semibold tabular-nums ${
+                              variant="caption" class={`font-semibold tabular-nums ${
                                 isActive() ? "text-primary-foreground" : "text-muted-foreground"
                               }`}
                             >
@@ -669,7 +669,7 @@ export function OnboardingModal() {
                         </If>
                       </View>
                       <Text
-                        class={`truncate text-xs ${
+                        variant="control" class={`truncate ${
                           isActive()
                             ? "font-semibold text-foreground"
                             : "text-muted-foreground"
@@ -758,7 +758,7 @@ export function OnboardingModal() {
                         style={{ backgroundColor: systemAccentSwatch() }}
                       />
                       <Text
-                        class={`flex-1 truncate text-xs ${
+                        variant="control" class={`flex-1 truncate ${
                           accentColor() === "system"
                             ? "font-semibold text-foreground"
                             : "text-muted-foreground"
@@ -792,7 +792,7 @@ export function OnboardingModal() {
                                 }}
                               />
                               <Text
-                                class={`flex-1 truncate text-xs ${
+                                variant="control" class={`flex-1 truncate ${
                                   selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                                 }`}
                               >
@@ -875,10 +875,10 @@ export function OnboardingModal() {
                         <Icon name="search" size={15} tone="primary" />
                       </View>
                       <View class="flex-1 min-w-0 gap-0.5">
-                        <Text class="text-[13px] font-semibold text-foreground">
+                        <Text class="font-semibold text-foreground">
                           {t("settings.launcher.title")}
                         </Text>
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("settings.launcher.desc")}
                         </Text>
                       </View>
@@ -893,7 +893,7 @@ export function OnboardingModal() {
 
                   <If when={quickSearchEnabled()}>
                     <View class="flex-row items-center justify-between gap-3 border-t border-border/60 pt-3">
-                      <Text class="flex-1 text-xs text-muted-foreground">
+                      <Text variant="detail" class="flex-1 text-muted-foreground">
                         {formatIndexSummary()}
                       </Text>
                       <If
@@ -908,7 +908,7 @@ export function OnboardingModal() {
                             class="h-8 shrink-0 flex-row items-center gap-1.5 border px-3"
                           >
                             <Icon name="shield" size={13} tone="primary" />
-                            <Text class="text-xs font-medium text-primary">
+                            <Text variant="control" class="font-medium text-primary">
                               {t("launcher.installService")}
                             </Text>
                           </CompactButton>
@@ -933,10 +933,10 @@ export function OnboardingModal() {
                       <Icon name="chart-pie" size={15} tone="primary" />
                     </View>
                     <View class="flex-1 min-w-0 gap-0.5">
-                      <Text class="text-[13px] font-semibold text-foreground">
+                      <Text class="font-semibold text-foreground">
                         {t("settings.diskTree.title")}
                       </Text>
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("settings.diskTree.desc")}
                       </Text>
                     </View>
@@ -959,10 +959,10 @@ export function OnboardingModal() {
                       <Icon name="puzzle" size={15} tone="primary" />
                     </View>
                     <View class="flex-1 min-w-0 gap-0.5">
-                      <Text class="text-[13px] font-semibold text-foreground">
+                      <Text class="font-semibold text-foreground">
                         {t("onboarding.tools.pluginsTitle")}
                       </Text>
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("onboarding.tools.pluginsDesc")}
                       </Text>
                     </View>
@@ -988,7 +988,7 @@ export function OnboardingModal() {
                   )}
                 </Each>
                 <View style={rowShape()} class="border border-border/70 bg-card/60 px-3.5 py-2.5">
-                  <Text class="text-center text-xs text-muted-foreground">
+                  <Text variant="detail" class="text-center text-muted-foreground">
                     {t("onboarding.shortcuts.footerHint")}
                   </Text>
                 </View>
@@ -1002,7 +1002,7 @@ export function OnboardingModal() {
               <If
                 when={!isLastStep()}
                 else={
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {t("onboarding.stepCount", {
                       current: stepIndex() + 1,
                       total: STEPS.length,

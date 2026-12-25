@@ -109,19 +109,19 @@ export function GitPluginSettings() {
       >
         <View class="gap-3 border-t border-border pt-3">
           <If when={env().available && env().executablePath.length > 0}>
-            <Text class="truncate text-xs text-muted-foreground">
+            <Text variant="detail" class="truncate text-muted-foreground">
               {t("settings.git.resolvedPath", { path: env().executablePath })}
             </Text>
           </If>
 
           <If when={!env().available}>
-            <Text class="text-xs text-muted-foreground">
+            <Text variant="detail" class="text-muted-foreground">
               {t("settings.git.fallbackHint")}
             </Text>
           </If>
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-foreground">
+            <Text class="font-medium text-foreground">
               {t("settings.git.executablePathLabel")}
             </Text>
             <View class="flex-row items-center gap-2">
@@ -132,7 +132,7 @@ export function GitPluginSettings() {
                 onSubmit={applyDraftPath}
                 placeholder={t("settings.git.executablePathPlaceholder")}
                 accessibilityLabel={t("settings.git.executablePathA11y")}
-                class="h-8 flex-1 text-xs"
+                class="h-8 flex-1"
               />
               <Button
                 testID="settings-git-exe-apply-btn"
@@ -199,7 +199,7 @@ export function GitPluginSettings() {
             }
           />
           <View class="gap-2 px-4 py-3">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {t("settings.git.legendTitle")}
             </Text>
             <View class="flex-row flex-wrap items-center gap-3">
@@ -207,7 +207,7 @@ export function GitPluginSettings() {
                 {(kind) => (
                   <View class="flex-row items-center gap-1.5">
                     <GitStatusGlyph status={kind()} badgeSize={16} />
-                    <Text class="text-xs text-foreground">{gitStatusLabel(kind())}</Text>
+                    <Text class="text-foreground">{gitStatusLabel(kind())}</Text>
                   </View>
                 )}
               </Each>
@@ -223,10 +223,10 @@ export function GitPluginSettings() {
           <View class="gap-4 border-t border-border pt-3">
             <View class="flex-row items-center justify-between gap-4">
               <View class="flex-1 min-w-0 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.liveWatchTitle")}
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text variant="detail" class="text-muted-foreground">
                   {t("settings.git.liveWatchDesc")}
                 </Text>
               </View>
@@ -240,10 +240,10 @@ export function GitPluginSettings() {
 
             <View class="flex-row items-center justify-between gap-4">
               <View class="flex-1 min-w-0 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.scanChildReposTitle")}
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text variant="detail" class="text-muted-foreground">
                   {t("settings.git.scanChildReposDesc")}
                 </Text>
               </View>
@@ -257,10 +257,10 @@ export function GitPluginSettings() {
 
             <View class="flex-row items-center justify-between gap-4">
               <View class="flex-1 min-w-0 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.localDrivesOnlyTitle")}
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text variant="detail" class="text-muted-foreground">
                   {t("settings.git.localDrivesOnlyDesc")}
                 </Text>
               </View>
@@ -273,7 +273,7 @@ export function GitPluginSettings() {
             </View>
 
             <View class="gap-1.5">
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="font-medium text-foreground">
                 {t("settings.git.timeoutTitle")}
               </Text>
               <View class="flex-row gap-2">
@@ -292,7 +292,7 @@ export function GitPluginSettings() {
 
             <If when={gitScanChildRepos()}>
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.maxChildReposTitle")}
                 </Text>
                 <View class="flex-row gap-2">
@@ -310,7 +310,7 @@ export function GitPluginSettings() {
               </View>
 
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.concurrencyTitle")}
                 </Text>
                 <View class="flex-row gap-2">

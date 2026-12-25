@@ -28,12 +28,12 @@ function EntryComparisonCard(props: {
   return (
     <View style={panelStyle("card")} class="gap-1.5 border bg-card p-3">
       <View class="flex-row items-center justify-between gap-2">
-        <Text class="text-xs font-semibold text-foreground">{props.roleLabel}</Text>
+        <Text class="font-semibold text-foreground">{props.roleLabel}</Text>
         <View class="flex-row items-center gap-1.5">
           <If when={props.badgeText}>
             {(badge) => <Badge label={badge()} />}
           </If>
-          <Text class="text-xs text-muted-foreground">
+          <Text variant="detail" class="text-muted-foreground">
             {t("conflict.inFolder", { folder: props.folderName })}
           </Text>
         </View>
@@ -41,8 +41,8 @@ function EntryComparisonCard(props: {
       <View class="flex-row items-center gap-2.5">
         <Icon name={icon().name} size={18} tone={icon().tone} />
         <View class="flex-1 min-w-0 gap-0.5">
-          <Text class="truncate text-sm font-medium text-foreground">{props.entry.name}</Text>
-          <Text class="truncate text-xs text-muted-foreground tabular-nums">{metaLine()}</Text>
+          <Text class="truncate font-medium text-foreground">{props.entry.name}</Text>
+          <Text variant="detail" class="truncate text-muted-foreground tabular-nums">{metaLine()}</Text>
         </View>
       </View>
     </View>
@@ -160,7 +160,7 @@ export function TransferConflictDialog() {
 
               <If when={prompt().totalConflicts > 1}>
                 <View class="flex-row items-center justify-between gap-3 pt-1">
-                  <Text class="flex-1 text-xs text-foreground">
+                  <Text class="flex-1 text-foreground">
                     {t("conflict.applyAll", { count: remaining() })}
                   </Text>
                   <Switch

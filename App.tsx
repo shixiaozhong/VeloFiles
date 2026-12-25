@@ -399,7 +399,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                                   >
                                     <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
                                       <Icon name="columns-2" size={16} tone="primary" />
-                                      <Text class="text-xs font-semibold text-foreground">
+                                      <Text variant="control" class="font-semibold text-foreground">
                                         {side() === "left" ? t("app.dropSplitLeft") : t("app.dropSplitRight")}
                                       </Text>
                                     </View>

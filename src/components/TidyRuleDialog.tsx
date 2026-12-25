@@ -615,13 +615,13 @@ export function TidyRuleDialog() {
               onCheckedChange={(checked) => enabled.set(checked)}
               accessibilityLabel={t("tidyRules.editor.enabledLabel")}
             />
-            <Text class="text-xs text-foreground">{t("tidyRules.editor.enabledLabel")}</Text>
+            <Text class="text-foreground">{t("tidyRules.editor.enabledLabel")}</Text>
           </View>
         </View>
 
         {/* 2. Target Folder */}
         <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
-          <Text class="text-xs font-semibold text-foreground">
+          <Text variant="section" class="text-foreground">
             {t("tidyRules.editor.targetFolderTitle")}
           </Text>
           <View class="flex-row items-center gap-2">
@@ -634,7 +634,7 @@ export function TidyRuleDialog() {
               }}
               placeholder="C:\Users\...\Downloads"
               accessibilityLabel={t("tidyRules.editor.targetFolderTitle")}
-              class="h-8 flex-1 text-xs"
+              class="h-8 flex-1"
             />
             <Button
               label={t("tidyRules.editor.browse")}
@@ -647,7 +647,7 @@ export function TidyRuleDialog() {
           </View>
           <View class="gap-1.5">
             <View class="flex-row flex-wrap items-center gap-1.5">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("smartCollections.editor.quickAdd")}:
               </Text>
               <Each of={quickFolders()} key={(q) => q.id}>
@@ -657,13 +657,13 @@ export function TidyRuleDialog() {
                     onPress={() => targetFolder.set(q().path)}
                     class="h-6 flex-row items-center gap-1 border px-2"
                   >
-                    <Text class="text-[11px] text-foreground">{q().label}</Text>
+                    <Text variant="control" class="text-foreground">{q().label}</Text>
                   </CompactButton>
                 )}
               </Each>
             </View>
             <View class="flex-row flex-wrap items-center gap-1.5">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("smartCollections.editor.savedQuickAdd")}:
               </Text>
               <Each of={customQuickFolders()} key={(q) => q.path}>
@@ -675,7 +675,7 @@ export function TidyRuleDialog() {
                       onPress={() => targetFolder.set(q().path)}
                       class="h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
                     >
-                      <Text class="max-w-[120px] truncate text-[11px] text-foreground">
+                      <Text variant="control" class="max-w-[120px] truncate text-foreground">
                         {q().label}
                       </Text>
                     </BaseButton>
@@ -707,7 +707,7 @@ export function TidyRuleDialog() {
                 class="h-6 flex-row items-center gap-1 border border-dashed px-2"
               >
                 <Icon name="folder-plus" size={10} tone="muted" />
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("smartCollections.editor.addQuickFolder")}
                 </Text>
               </CompactButton>
@@ -720,13 +720,13 @@ export function TidyRuleDialog() {
                 onCheckedChange={(checked) => recursive.set(checked)}
                 accessibilityLabel={t("smartCollections.editor.includeSubfolders")}
               />
-              <Text class="text-xs text-foreground">
+              <Text class="text-foreground">
                 {t("smartCollections.editor.includeSubfolders")}
               </Text>
             </View>
             <If when={recursive()}>
               <View class="flex-row items-center gap-1">
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("smartCollections.editor.maxDepth")}:
                 </Text>
                 <Each of={DEPTH_CHOICES} key={(d) => d}>
@@ -737,7 +737,7 @@ export function TidyRuleDialog() {
                       onPress={() => maxDepth.set(d())}
                       class="h-6 min-w-6 items-center justify-center border px-1.5"
                     >
-                      <Text class="text-[11px] text-foreground tabular-nums">{d()}</Text>
+                      <Text variant="control" class="text-foreground tabular-nums">{d()}</Text>
                     </CompactButton>
                   )}
                 </Each>
@@ -753,11 +753,11 @@ export function TidyRuleDialog() {
                   onCheckedChange={(checked) => autoWatch.set(checked)}
                   accessibilityLabel={t("tidyRules.editor.autoWatchLabel")}
                 />
-                <Text class="text-xs text-foreground">
+                <Text class="text-foreground">
                   {t("tidyRules.editor.autoWatchLabel")}
                 </Text>
               </View>
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("tidyRules.editor.autoWatchHint")}
               </Text>
             </View>
@@ -768,7 +768,7 @@ export function TidyRuleDialog() {
         <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-xs font-semibold text-foreground">
+              <Text variant="section" class="text-foreground">
                 {t("smartCollections.editor.rulesTitle")}
               </Text>
               <View style={segmentTrack()} class="flex-row items-center border border-border p-0.5">
@@ -780,7 +780,7 @@ export function TidyRuleDialog() {
                   class="h-6 px-2 items-center justify-center"
                 >
                   <Text
-                    class={`text-[11px] ${
+                    variant="control" class={`${
                       matchMode() === "all"
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground"
@@ -797,7 +797,7 @@ export function TidyRuleDialog() {
                   class="h-6 px-2 items-center justify-center"
                 >
                   <Text
-                    class={`text-[11px] ${
+                    variant="control" class={`${
                       matchMode() === "any"
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground"
@@ -818,7 +818,7 @@ export function TidyRuleDialog() {
                   <Icon name="check" size={11} tone="primary" />
                 </If>
                 <Text
-                  class={`text-[11px] tabular-nums ${
+                  variant="control" class={`tabular-nums ${
                     selectConditions()
                       ? "font-semibold text-foreground"
                       : "text-muted-foreground"
@@ -889,7 +889,7 @@ export function TidyRuleDialog() {
                           onChange={(val) => updateCondition(cond().id, { value: val })}
                           placeholder={cond().op === "regex" ? "^invoice_\\d+\\.pdf$" : "*.pdf"}
                           accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                          class="h-7 flex-1 text-xs"
+                          class="h-7 flex-1"
                         />
                       </If>
                       <If when={cond().field === "extension"}>
@@ -898,7 +898,7 @@ export function TidyRuleDialog() {
                           onChange={(val) => updateCondition(cond().id, { value: val })}
                           placeholder="exe, msi, pdf"
                           accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                          class="h-7 flex-1 text-xs"
+                          class="h-7 flex-1"
                         />
                       </If>
                       <If when={cond().field === "category"}>
@@ -917,7 +917,7 @@ export function TidyRuleDialog() {
                           onChange={(val) => updateCondition(cond().id, sizePatch(val, sizeParts().unit))}
                           placeholder="100"
                           accessibilityLabel={t("smartCollections.editor.sizeAmountA11y")}
-                          class="h-7 flex-1 text-xs tabular-nums"
+                          class="h-7 flex-1 tabular-nums"
                         />
                         <Each of={["KB", "MB", "GB"] as const} key={(u) => u}>
                           {(u) => (
@@ -927,7 +927,7 @@ export function TidyRuleDialog() {
                               onPress={() => updateCondition(cond().id, sizePatch(sizeParts().amount, u()))}
                               class="h-7 px-1.5 items-center justify-center border"
                             >
-                              <Text class="text-[11px] text-foreground">{u()}</Text>
+                              <Text variant="control" class="text-foreground">{u()}</Text>
                             </CompactButton>
                           )}
                         </Each>
@@ -942,9 +942,9 @@ export function TidyRuleDialog() {
                             });
                           }}
                           accessibilityLabel={t("smartCollections.editor.daysA11y")}
-                          class="h-7 w-20 text-xs tabular-nums"
+                          class="h-7 w-20 tabular-nums"
                         />
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("smartCollections.editor.daysUnit")}
                         </Text>
                       </If>
@@ -957,7 +957,7 @@ export function TidyRuleDialog() {
                               onPress={() => updateCondition(cond().id, { value: et() })}
                               class="h-7 flex-1 items-center justify-center border"
                             >
-                              <Text class="text-xs text-foreground">
+                              <Text class="text-foreground">
                                 {t(`smartCollections.entryTypes.${et()}`)}
                               </Text>
                             </CompactButton>
@@ -968,7 +968,7 @@ export function TidyRuleDialog() {
                         <If
                           when={cond().op === "hasColor"}
                           else={
-                            <Text class="px-1 text-xs text-muted-foreground">
+                            <Text variant="detail" class="px-1 text-muted-foreground">
                               {t("smartCollections.editor.noValueNeeded")}
                             </Text>
                           }
@@ -1013,7 +1013,7 @@ export function TidyRuleDialog() {
         <View style={panelStyle("card")} class="gap-2.5 border bg-card p-3">
           <View class="flex-row items-center justify-between gap-2">
             <View class="flex-row items-center gap-2">
-              <Text class="text-xs font-semibold text-foreground">
+              <Text variant="section" class="text-foreground">
                 {t("tidyRules.editor.actionTitle")}
               </Text>
               <If when={actionSteps().length > 1}>
@@ -1067,7 +1067,7 @@ export function TidyRuleDialog() {
                       class="h-full flex-1 min-w-0 flex-row items-center gap-2 hover:opacity-85"
                     >
                       <View class="size-5 shrink-0 items-center justify-center rounded-full bg-primary/12">
-                        <Text class="text-[11px] font-semibold text-primary tabular-nums">
+                        <Text variant="caption" class="font-semibold text-primary tabular-nums">
                           {idx() + 1}
                         </Text>
                       </View>
@@ -1083,7 +1083,7 @@ export function TidyRuleDialog() {
                       </If>
                       <TruncatedText
                         text={formatActionStepSummary(step())}
-                        class="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+                        variant="detail" class="min-w-0 flex-1 truncate text-muted-foreground"
                       />
                     </BaseButton>
 
@@ -1116,10 +1116,10 @@ export function TidyRuleDialog() {
           {/* Unified end-to-end pipeline example preview */}
           <View class="flex-row items-start gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-2">
             <Icon name="eye" size={12} tone="primary" class="mt-0.5 shrink-0" />
-            <Text class="shrink-0 text-[11px] leading-4 text-muted-foreground">
+            <Text variant="caption" class="shrink-0 leading-4 text-muted-foreground">
               {t("tidyRules.editor.previewExample")}:
             </Text>
-            <Text class="min-w-0 flex-1 text-[11px] leading-4 font-medium text-foreground">
+            <Text variant="control" class="min-w-0 flex-1 leading-4 font-medium text-foreground">
               {pipelinePreviewText()}
             </Text>
           </View>
@@ -1132,7 +1132,7 @@ export function TidyRuleDialog() {
               class="flex-row items-center gap-2 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 py-2"
             >
               <Icon name="alert-circle" size={14} tone="destructive" class="shrink-0" />
-              <Text class="flex-1 text-xs text-destructive">{msg()}</Text>
+              <Text variant="detail" class="flex-1 text-destructive">{msg()}</Text>
             </View>
           )}
         </If>
@@ -1193,7 +1193,7 @@ export function TidyRuleDialog() {
                         class="h-7 flex-1 min-w-20 items-center justify-center border px-2"
                       >
                         <Text
-                          class={`text-xs ${
+                          variant="control" class={`${
                             selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                           }`}
                         >
@@ -1208,7 +1208,7 @@ export function TidyRuleDialog() {
               <If when={step().kind === "move"}>
                 <View class="gap-2.5">
                   <View class="gap-1">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("tidyRules.editor.destBaseLabel")}
                     </Text>
                     <View class="flex-row items-center gap-2">
@@ -1218,7 +1218,7 @@ export function TidyRuleDialog() {
                         onChange={updateEditingStepMoveBaseDir}
                         placeholder={t("tidyRules.editor.destBasePlaceholder")}
                         accessibilityLabel={t("tidyRules.editor.destBaseLabel")}
-                        class="h-8 flex-1 text-xs"
+                        class="h-8 flex-1"
                       />
                       <If when={step().moveBaseDir.trim().length > 0}>
                         <IconButton
@@ -1239,7 +1239,7 @@ export function TidyRuleDialog() {
                       />
                     </View>
                     <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
-                      <Text class="text-[11px] text-muted-foreground">
+                      <Text variant="caption" class="text-muted-foreground">
                         {t("smartCollections.editor.savedQuickAdd")}:
                       </Text>
                       <Each of={customDestQuickFolders()} key={(q) => q.path}>
@@ -1251,7 +1251,7 @@ export function TidyRuleDialog() {
                               onPress={() => updateEditingStepMoveBaseDir(q().path)}
                               class="h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
                             >
-                              <Text class="max-w-[120px] truncate text-[11px] text-foreground">
+                              <Text variant="control" class="max-w-[120px] truncate text-foreground">
                                 {q().label}
                               </Text>
                             </BaseButton>
@@ -1285,7 +1285,7 @@ export function TidyRuleDialog() {
                         class="h-6 flex-row items-center gap-1 border border-dashed px-2"
                       >
                         <Icon name="folder-plus" size={10} tone="muted" />
-                        <Text class="text-[11px] text-muted-foreground">
+                        <Text variant="caption" class="text-muted-foreground">
                           {t("smartCollections.editor.addQuickFolder")}
                         </Text>
                       </CompactButton>
@@ -1293,7 +1293,7 @@ export function TidyRuleDialog() {
                   </View>
 
                   <View class="gap-1.5">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("tidyRules.editor.subfolderModeLabel")}
                     </Text>
                     <View class="flex-row flex-wrap items-center gap-1.5">
@@ -1312,7 +1312,7 @@ export function TidyRuleDialog() {
                                 class="h-6 border px-2.5 items-center justify-center"
                               >
                                 <Text
-                                  class={`text-[11px] ${
+                                  variant="control" class={`${
                                     active()
                                       ? "font-medium text-foreground"
                                       : "text-muted-foreground"
@@ -1330,7 +1330,7 @@ export function TidyRuleDialog() {
                     <If when={step().moveSubMode === "date"}>
                       <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
                         <View class="flex-row items-center gap-1.5">
-                          <Text class="text-[11px] text-muted-foreground">
+                          <Text variant="caption" class="text-muted-foreground">
                             {t("tidyRules.editor.dateSourceLabel")}:
                           </Text>
                           <CompactButton
@@ -1341,7 +1341,7 @@ export function TidyRuleDialog() {
                             class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
-                              class={`text-[11px] ${
+                              variant="control" class={`${
                                 step().moveDateSource === "now"
                                   ? "font-medium text-foreground"
                                   : "text-muted-foreground"
@@ -1358,7 +1358,7 @@ export function TidyRuleDialog() {
                             class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
-                              class={`text-[11px] ${
+                              variant="control" class={`${
                                 step().moveDateSource === "modified"
                                   ? "font-medium text-foreground"
                                   : "text-muted-foreground"
@@ -1370,7 +1370,7 @@ export function TidyRuleDialog() {
                         </View>
 
                         <View class="flex-row items-center gap-1.5">
-                          <Text class="text-[11px] text-muted-foreground">
+                          <Text variant="caption" class="text-muted-foreground">
                             {t("tidyRules.editor.dateFormatLabel")}:
                           </Text>
                           <CompactButton
@@ -1381,7 +1381,7 @@ export function TidyRuleDialog() {
                             class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
-                              class={`text-[11px] ${
+                              variant="control" class={`${
                                 step().moveDateFormat === "ym"
                                   ? "font-medium text-foreground"
                                   : "text-muted-foreground"
@@ -1398,7 +1398,7 @@ export function TidyRuleDialog() {
                             class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
-                              class={`text-[11px] ${
+                              variant="control" class={`${
                                 step().moveDateFormat === "ymd"
                                   ? "font-medium text-foreground"
                                   : "text-muted-foreground"
@@ -1418,17 +1418,17 @@ export function TidyRuleDialog() {
                         onChange={(val) => patchEditingStep({ moveCustomSubfolder: val })}
                         placeholder={t("tidyRules.editor.customSubfolderPlaceholder")}
                         accessibilityLabel={t("tidyRules.editor.subModeCustom")}
-                        class="h-8 text-xs"
+                        class="h-8"
                       />
                     </If>
 
-                    <Text class="text-[11px] text-muted-foreground">
+                    <Text variant="caption" class="text-muted-foreground">
                       {moveHintKeyForStep(step())}
                     </Text>
                   </View>
 
                   <View class="flex-row items-center gap-2">
-                    <Text class="text-[11px] text-muted-foreground">
+                    <Text variant="caption" class="text-muted-foreground">
                       {t("tidyRules.editor.conflictLabel")}:
                     </Text>
                     <Each of={CONFLICT_POLICIES} key={(cp) => cp}>
@@ -1439,7 +1439,7 @@ export function TidyRuleDialog() {
                           onPress={() => patchEditingStep({ conflictPolicy: cp() })}
                           class="h-6 border px-2 items-center justify-center"
                         >
-                          <Text class="text-[11px] text-foreground">
+                          <Text variant="control" class="text-foreground">
                             {t(`tidyRules.conflict.${cp()}`)}
                           </Text>
                         </CompactButton>
@@ -1451,7 +1451,7 @@ export function TidyRuleDialog() {
 
               <If when={step().kind === "tag"}>
                 <View class="flex-row items-center gap-2 py-1">
-                  <Text class="text-xs text-muted-foreground">
+                  <Text variant="detail" class="text-muted-foreground">
                     {t("tidyRules.editor.pickTagColor")}:
                   </Text>
                   <Each of={TAG_COLORS} key={(tc) => tc.id}>
@@ -1476,10 +1476,10 @@ export function TidyRuleDialog() {
               <If when={step().kind === "rename"}>
                 <View class="gap-2">
                   <View class="gap-0.5">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("tidyRules.editor.renameTemplateLabel")}
                     </Text>
-                    <Text class="text-[11px] text-muted-foreground">
+                    <Text variant="caption" class="text-muted-foreground">
                       {t("tidyRules.editor.renameTemplateHint")}
                     </Text>
                   </View>
@@ -1488,10 +1488,10 @@ export function TidyRuleDialog() {
                     onChange={(val) => patchEditingStep({ renameTemplate: val })}
                     placeholder="{year}-{month}_{name}"
                     accessibilityLabel={t("tidyRules.editor.renameTemplateLabel")}
-                    class="h-8 text-xs"
+                    class="h-8"
                   />
                   <View class="flex-row flex-wrap items-center gap-1.5">
-                    <Text class="text-[11px] text-muted-foreground">
+                    <Text variant="caption" class="text-muted-foreground">
                       {t("tidyRules.editor.templatesLabel")}:
                     </Text>
                     <Each of={RENAME_TEMPLATE_PRESETS} key={(p) => p.tpl}>
@@ -1506,7 +1506,7 @@ export function TidyRuleDialog() {
                             class="h-6 border px-2.5 items-center justify-center"
                           >
                             <Text
-                              class={`text-[11px] ${
+                              variant="control" class={`${
                                 active() ? "font-medium text-foreground" : "text-muted-foreground"
                               }`}
                             >
@@ -1523,10 +1523,10 @@ export function TidyRuleDialog() {
               <If when={step().kind === "extract"}>
                 <View class="gap-2">
                   <View class="gap-0.5">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("tidyRules.editor.extractDestLabel")}
                     </Text>
-                    <Text class="text-[11px] text-muted-foreground">
+                    <Text variant="caption" class="text-muted-foreground">
                       {t("tidyRules.editor.extractDestHint")}
                     </Text>
                   </View>
@@ -1535,10 +1535,10 @@ export function TidyRuleDialog() {
                     onChange={(val) => patchEditingStep({ extractDestTemplate: val })}
                     placeholder="{name}"
                     accessibilityLabel={t("tidyRules.editor.extractDestLabel")}
-                    class="h-8 text-xs"
+                    class="h-8"
                   />
                   <View class="flex-row flex-wrap items-center gap-1.5">
-                    <Text class="text-[11px] text-muted-foreground">
+                    <Text variant="caption" class="text-muted-foreground">
                       {t("tidyRules.editor.templatesLabel")}:
                     </Text>
                     <Each of={EXTRACT_TEMPLATE_PRESETS} key={(p) => p.tpl}>
@@ -1553,7 +1553,7 @@ export function TidyRuleDialog() {
                             class="h-6 border px-2.5 items-center justify-center"
                           >
                             <Text
-                              class={`text-[11px] ${
+                              variant="control" class={`${
                                 active() ? "font-medium text-foreground" : "text-muted-foreground"
                               }`}
                             >
@@ -1572,7 +1572,7 @@ export function TidyRuleDialog() {
                       }
                       accessibilityLabel={t("tidyRules.editor.trashArchiveAfter")}
                     />
-                    <Text class="text-xs text-foreground">
+                    <Text class="text-foreground">
                       {t("tidyRules.editor.trashArchiveAfter")}
                     </Text>
                   </View>
@@ -1580,7 +1580,7 @@ export function TidyRuleDialog() {
               </If>
 
               <If when={step().kind === "trash"}>
-                <Text class="text-xs text-muted-foreground">
+                <Text variant="detail" class="text-muted-foreground">
                   {t("tidyRules.editor.trashSafetyNote")}
                 </Text>
               </If>
@@ -1588,10 +1588,10 @@ export function TidyRuleDialog() {
               {/* Step-level live example preview */}
               <View class="flex-row items-start gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-2">
                 <Icon name="eye" size={12} tone="primary" class="mt-0.5 shrink-0" />
-                <Text class="shrink-0 text-[11px] leading-4 text-muted-foreground">
+                <Text variant="caption" class="shrink-0 leading-4 text-muted-foreground">
                   {t("tidyRules.editor.previewExample")}:
                 </Text>
-                <Text class="min-w-0 flex-1 text-[11px] leading-4 font-medium text-foreground">
+                <Text variant="control" class="min-w-0 flex-1 leading-4 font-medium text-foreground">
                   {editingStepPreviewText()}
                 </Text>
               </View>
@@ -1600,7 +1600,7 @@ export function TidyRuleDialog() {
                 {(msg) => (
                   <View class="flex-row items-center gap-2 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 py-2">
                     <Icon name="alert-circle" size={14} tone="destructive" class="shrink-0" />
-                    <Text class="flex-1 text-xs text-destructive">{msg()}</Text>
+                    <Text variant="detail" class="flex-1 text-destructive">{msg()}</Text>
                   </View>
                 )}
               </If>

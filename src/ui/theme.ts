@@ -12,7 +12,7 @@ import {
   ambientTintSeed, buildExplorerTheme, DARK_GRAY_SURFACE, resolveAccentSeedHex, softenHex,
   tintDarkSurfaces, tintLightSurfaces, type AccentColor, type ColorStyle, type ThemePreference,
 } from "./themes";
-import { resolveThemeFontStack, type FontFamilyPreference } from "./typography";
+import { desktopTypeTokens, resolveThemeFontStack, type FontFamilyPreference } from "./typography";
 
 export const DESIGNS = ["winui", "material", "heroui", "shadcn", "apple", "classic"] as const;
 export type DesignTheme = (typeof DESIGNS)[number];
@@ -118,7 +118,7 @@ export function resolveDesignTheme(
   });
   const vars = resolved.theme.cssVars;
   const cssVars = {
-    theme: vars.theme,
+    theme: { ...vars.theme, ...desktopTypeTokens },
     light: explorerRoles(vars.light, original.light, legacy),
     dark: explorerRoles(vars.dark, original.dark, legacy),
   };

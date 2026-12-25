@@ -74,17 +74,17 @@ function ErrorFallbackCard(props: {
             <Icon name="alert-circle" size={18} tone="destructive" />
           </View>
           <View class="flex-1 min-w-0 gap-1">
-            <Text class="text-sm font-semibold text-foreground">
+            <Text variant="section" class="text-foreground">
               {props.title ?? t("errorBoundary.title")}
             </Text>
-            <Text class="text-xs leading-5 text-muted-foreground">
+            <Text variant="detail" class="leading-5 text-muted-foreground">
               {t("errorBoundary.desc")}
             </Text>
           </View>
         </View>
 
         <View style={containerShape()} class="border border-border bg-muted/40 px-3 py-2">
-          <Text class="select-text line-clamp-4 font-mono text-xs text-foreground">
+          <Text class="select-text line-clamp-4 font-mono text-foreground">
             {errorText}
           </Text>
         </View>

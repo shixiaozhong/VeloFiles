@@ -37,7 +37,7 @@ export function TidyDragHandle(props: {
         dragPreview={
           <View style={panelStyle("popover", true)} class="pointer-events-none flex-row items-center gap-2 border border-primary/50 bg-popover px-2.5 py-1.5">
             <Icon name="grip-vertical" size={14} tone="primary" />
-            <Text class="max-w-64 truncate text-xs font-medium text-popover-foreground">{props.label}</Text>
+            <Text class="max-w-64 truncate font-medium text-popover-foreground">{props.label}</Text>
           </View>
         }
         onKeyDown={(e) => {

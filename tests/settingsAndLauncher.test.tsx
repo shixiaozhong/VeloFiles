@@ -149,6 +149,14 @@ test("location and color style selects share compact sizing and persist independ
   await app.waitFor(location);
   const trigger = app.layout(location)!;
   expect(trigger.height).toBe(32);
+  const section = app.spanStyle("text:Startup & Windows integration");
+  expect(app.spanStyle("id:settings-content-column >> text:General").fontSize).toBe(18);
+  expect(section.fontSize).toBe(14);
+  expect(section.fontWeight).toBe(500);
+  expect(Math.abs(section.letterSpacing - 0.15)).toBeLessThan(0.01);
+  const setting = app.spanStyle("text:Default open location");
+  expect(setting.fontSize).toBe(13);
+  expect(setting.fontWeight).toBe(500);
   expect(app.layout("id:terminal-app-trigger")!.height).toBe(trigger.height);
   expect(app.spanStyle("text:System default").fontSize).toBe(13);
   await app.press(location);
@@ -353,6 +361,10 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   // Switch font size via preset pill and fine + stepper and verify live native setFontScale() scaling
   await app.press("id:font-size-option-16");
   expect(Math.abs(app.spanStyle("text:Home").fontSize - (13 * 16) / 14)).toBeLessThan(0.05);
+  const page = app.spanStyle("id:settings-content-column >> text:Appearance");
+  expect(Math.abs(page.fontSize - (18 * 16) / 14)).toBeLessThan(0.05);
+  expect(Math.abs(app.spanStyle("text:Font size").fontSize - (12 * 16) / 14)).toBeLessThan(0.05);
+  expect(Math.abs(app.spanStyle("text:Font & size").fontSize - (13 * 16) / 14)).toBeLessThan(0.05);
 
   await app.press("id:font-size-inc");
   expect(Math.abs(app.spanStyle("text:Home").fontSize - (13 * 17) / 14)).toBeLessThan(0.05);
@@ -1203,6 +1215,7 @@ test("opens welcome onboarding guide on fresh packaged launch, steps through all
   // Brand-new packaged install opens on the calm Welcome Intro page (Step 1)
   await app.waitFor("id:onboarding-modal");
   await app.waitFor("id:onboarding-step-welcome");
+  expect(app.spanStyle("text:Welcome to VeloFiles").fontSize).toBe(20);
   expect(app.shows("id:onboarding-back-btn")).toBe(false);
 
   // Step 2: Personalize Appearance (pick Dark theme & Green accent live)
@@ -1570,6 +1583,15 @@ test("switches design without losing appearance or file manager state", async ()
     expect(app.layout("id:accent-option-theme")!.height).toBe(32);
     expect(app.layout("id:accent-option-system")!.height).toBe(36);
     expect(app.layout("id:sidebar-settings")!.height).toBe(32);
+    const body = app.spanStyle("text:Home");
+    expect(body.fontSize).toBe(13);
+    expect(body.letterSpacing).toBe(id === "material" ? 0.25 : 0);
+    const page = app.spanStyle("id:settings-content-column >> text:Appearance");
+    expect(page.fontWeight).toBe(id === "material" ? 400 : 600);
+    const control = app.spanStyle("text:System default");
+    expect(control.fontSize).toBe(13);
+    expect(control.fontWeight).toBe(id === "winui" || id === "apple" ? 400 : 500);
+    expect(Math.abs(control.letterSpacing - (id === "material" ? 0.1 : 0))).toBeLessThan(0.01);
   }
   await app.press("id:accent-option-theme");
   await app.waitUntil(() => {
@@ -1590,6 +1612,11 @@ for (const id of DESIGNS) {
       const result = resolveDesignTheme(id, "dark-gray", "custom", "system", null, "#0d9488", style);
       const original = buildExplorerTheme("dark-gray", "custom", "system", null, "#0d9488", style);
       expect(result.id).toBe(id);
+      const typography = result.theme.cssVars.theme;
+      const sizes = { caption: 11, detail: 12, body: 13, label: 13, title: 14, headline: 18, display: 20 };
+      for (const [role, size] of Object.entries(sizes)) {
+        expect(typography[`text-${role}`]).toBe(`${size}px`);
+      }
       for (const scheme of ["light", "dark"] as const) {
         const tokens = result.theme.cssVars[scheme];
         const previous = original.cssVars[scheme];

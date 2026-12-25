@@ -53,7 +53,7 @@ function MiniChip(props: {
       class="h-7 flex-1 items-center justify-center border px-2"
     >
       <Text
-        class={`truncate text-xs ${
+        class={`truncate ${
           props.selected ? "font-semibold text-foreground" : "text-muted-foreground"
         }`}
       >
@@ -267,7 +267,7 @@ export function BatchRenameDialog() {
                   onCheckedChange={(checked) => caseSensitive.set(checked)}
                   accessibilityLabel={t("batchRename.matchCaseA11y")}
                 />
-                <Text class="text-xs text-muted-foreground">{t("batchRename.matchCase")}</Text>
+                <Text variant="detail" class="text-muted-foreground">{t("batchRename.matchCase")}</Text>
               </View>
               <View class="flex-row items-center gap-2">
                 <Switch size="sm"
@@ -275,7 +275,7 @@ export function BatchRenameDialog() {
                   onCheckedChange={(checked) => includeExtension.set(checked)}
                   accessibilityLabel={t("batchRename.includeExtA11y")}
                 />
-                <Text class="text-xs text-muted-foreground">{t("batchRename.includeExt")}</Text>
+                <Text variant="detail" class="text-muted-foreground">{t("batchRename.includeExt")}</Text>
               </View>
             </View>
           </View>
@@ -346,7 +346,7 @@ export function BatchRenameDialog() {
             </View>
             <View class="flex-row items-center gap-3">
               <View class="flex-1 gap-1">
-                <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.padding")}</Text>
+                <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.padding")}</Text>
                 <View class="flex-row gap-1">
                   <Each of={[1, 2, 3, 4]} key={(d) => String(d)}>
                     {(d) => (
@@ -360,7 +360,7 @@ export function BatchRenameDialog() {
                 </View>
               </View>
               <View class="w-40 gap-1">
-                <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.position")}</Text>
+                <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.position")}</Text>
                 <View class="flex-row gap-1">
                   <MiniChip
                     label={t("batchRename.suffix")}
@@ -376,7 +376,7 @@ export function BatchRenameDialog() {
               </View>
             </View>
             <View class="gap-1">
-              <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.separator")}</Text>
+              <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.separator")}</Text>
               <View class="flex-row gap-1">
                 <Each of={SEPARATOR_OPTIONS} key={(s) => s.id}>
                   {(sep) => (
@@ -396,7 +396,7 @@ export function BatchRenameDialog() {
         <If when={mode() === "case"}>
           <View class="gap-2.5">
             <View class="gap-1">
-              <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.nameCasing")}</Text>
+              <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.nameCasing")}</Text>
               <View class="flex-row flex-wrap gap-1.5">
                 <Each of={CASE_OPTIONS} key={(c) => c.id}>
                   {(opt) => (
@@ -426,7 +426,7 @@ export function BatchRenameDialog() {
         {/* Live Preview */}
         <View class="gap-1.5">
           <View class="flex-row items-center justify-between">
-            <Text class="text-xs font-medium text-muted-foreground">{t("common.preview")}</Text>
+            <Text variant="detail" class="font-medium text-muted-foreground">{t("common.preview")}</Text>
             <Badge
               label={
                 plan().errorCount > 0
@@ -451,7 +451,7 @@ export function BatchRenameDialog() {
                         isError() ? "bg-destructive/10" : isReady() ? "bg-card" : ""
                       }`}
                     >
-                      <Text class="flex-1 truncate text-xs text-muted-foreground">
+                      <Text variant="detail" class="flex-1 truncate text-muted-foreground">
                         {item().originalName}
                       </Text>
                       <Icon
@@ -461,7 +461,7 @@ export function BatchRenameDialog() {
                       />
                       <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
                         <Text
-                          class={`truncate text-xs ${
+                          variant="detail" class={`truncate ${
                             isError()
                               ? "font-medium text-destructive"
                               : isReady()
@@ -473,7 +473,7 @@ export function BatchRenameDialog() {
                         </Text>
                         <If when={item().reason}>
                           {(reason) => (
-                            <Text class="shrink-0 text-[11px] text-destructive">
+                            <Text variant="caption" class="shrink-0 text-destructive">
                               ({reason()})
                             </Text>
                           )}
@@ -488,7 +488,7 @@ export function BatchRenameDialog() {
         </View>
 
         <If when={submitError()}>
-          {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
+          {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
         </If>
       </View>
     </Dialog>
