@@ -1,5 +1,5 @@
 import { CompactButton } from "../../ui/Button";
-import { compactPress, focusRing, navigationFeedback, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
+import { compactPress, focusRing, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../../i18n";
@@ -27,10 +27,10 @@ export function SidebarFooter() {
         accessibilityLabel={t("common.settings")}
         onPress={openSettings}
         hitSlop={{ left: 8, right: 8, top: 4, bottom: 4 }}
-        style={navigationStyle(selected())}
+        style={navigationStyle()}
         activeStyle={compactPress().activeStyle}
         focusVisibleStyle={focusRing()}
-        class={`mx-2 h-8 flex-1 min-w-0 flex-row items-center gap-2.5 px-3 ${navigationFeedback(selected())}`}
+        class={`mx-2 h-8 flex-1 min-w-0 flex-row items-center gap-2.5 px-3 ${rowFeedback(selected())}`}
       >
         <Icon
           name="settings"

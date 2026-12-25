@@ -7,7 +7,6 @@ import hero from "shadcn-nsh/themes/heroui";
 import material from "shadcn-nsh/themes/material";
 import gallery from "shadcn-nsh/themes/nsh-gallery";
 import shadcn from "shadcn-nsh/themes/shadcn";
-import glass from "shadcn-nsh/themes/solid-glass";
 import winui from "shadcn-nsh/themes/winui";
 import {
   ambientTintSeed, buildExplorerTheme, DARK_GRAY_SURFACE, resolveAccentSeedHex, softenHex,
@@ -15,14 +14,14 @@ import {
 } from "./themes";
 import { resolveThemeFontStack, type FontFamilyPreference } from "./typography";
 
-export const DESIGNS = ["winui", "classic", "apple", "shadcn", "material", "heroui", "solid-glass"] as const;
+export const DESIGNS = ["winui", "material", "heroui", "shadcn", "apple", "classic"] as const;
 export type DesignTheme = (typeof DESIGNS)[number];
 export const DEFAULT_DESIGN: DesignTheme = "winui";
 export function isDesignTheme(value: unknown): value is DesignTheme {
   return typeof value === "string" && DESIGNS.some((id) => id === value);
 }
 
-const presets = { winui, classic: gallery, apple, shadcn, material, heroui: hero, "solid-glass": glass };
+const presets = { winui, classic: gallery, apple, shadcn, material, heroui: hero };
 
 type Palette = Record<string, string>;
 const classic = buildExplorerTheme("system", "blue").cssVars;

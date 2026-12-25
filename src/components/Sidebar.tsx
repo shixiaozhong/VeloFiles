@@ -1,4 +1,4 @@
-import { compactPress, focusRing, navigationFeedback, navigationStyle } from "../ui/chrome";
+import { compactPress, focusRing, navigationStyle, rowFeedback } from "../ui/chrome";
 // Navigation sidebar composing Quick Access, Favorites/Tags, Cloud Drives, This PC tree, WSL, Trash, and Settings footer.
 import { Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -89,10 +89,10 @@ export function Sidebar() {
             selected={isHomeView(currentPath())}
             accessibilityLabel={t("common.home")}
             onPress={() => navigate(HOME_VIEW_PATH)}
-            style={navigationStyle(isHomeView(currentPath()))}
+            style={navigationStyle()}
             activeStyle={compactPress().activeStyle}
             focusVisibleStyle={focusRing()}
-            class={`h-8 flex-row items-center gap-2.5 px-3 ${navigationFeedback(isHomeView(currentPath()))}`}
+            class={`h-8 flex-row items-center gap-2.5 px-3 ${rowFeedback(isHomeView(currentPath()))}`}
           >
             <Icon
               name="home"
@@ -152,10 +152,10 @@ export function Sidebar() {
                   selected={isTrashView(currentPath())}
                   accessibilityLabel={t("common.recycleBin")}
                   onPress={openTrash}
-                  style={navigationStyle(isTrashView(currentPath()))}
+                  style={navigationStyle()}
                   activeStyle={compactPress().activeStyle}
                   focusVisibleStyle={focusRing()}
-                  class={`h-7 flex-row items-center gap-2 px-2 ${navigationFeedback(isTrashView(currentPath()))}`}
+                  class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback(isTrashView(currentPath()))}`}
                 >
                   <Icon
                     name="trash-2"

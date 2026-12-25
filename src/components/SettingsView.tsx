@@ -1,5 +1,5 @@
 import { SearchField } from "../ui/SearchField";
-import { compactPress, focusRing, navigationFeedback, navigationStyle, panelStyle } from "../ui/chrome";
+import { compactPress, focusRing, navigationStyle, panelStyle, rowFeedback } from "../ui/chrome";
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
 import type { ScrollRef } from "nsh";
 import { cleanup, effect, linkedSignal, Scroll, signal, View } from "nsh";
@@ -163,10 +163,10 @@ export function SettingsView() {
                     scrollRef?.scrollTo({ y: 0, animated: false });
                     persistCurrentState();
                   }}
-                  style={navigationStyle(selected())}
+                  style={navigationStyle()}
                   activeStyle={compactPress().activeStyle}
                   focusVisibleStyle={focusRing()}
-                  class={`h-8 flex-row items-center gap-2.5 px-3 ${navigationFeedback(selected())}`}
+                  class={`h-8 flex-row items-center gap-2.5 px-3 ${rowFeedback(selected())}`}
                 >
                   <Icon
                     name={sec().icon}

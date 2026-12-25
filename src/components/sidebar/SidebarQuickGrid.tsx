@@ -1,4 +1,4 @@
-import { containerShape, dropFeedback, focusRing, navigationFeedback, navigationStyle } from "../../ui/chrome";
+import { containerShape, dropFeedback, focusRing, navigationStyle, rowState } from "../../ui/chrome";
 // Draggable 3-column Quick Access icon grid in the Sidebar.
 import { batch, computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -142,9 +142,9 @@ export function SidebarQuickGrid(props: {
                                     navigate(targetPath, undefined, { keepZone: true });
                                   });
                                 }}
-                                style={navigationStyle(active(), props.isShortcutCursor("sidebar-grid", cell().item.path))}
+                                style={navigationStyle()}
                                 focusVisibleStyle={focusRing()}
-                                class={`w-full items-center justify-center gap-1 border py-2 ${navigationFeedback(active())}`}
+                                class={`w-full items-center justify-center gap-1 border py-2 ${rowState(active(), props.isShortcutCursor("sidebar-grid", cell().item.path))}`}
                               >
                                 <FolderShortcutIcon
                                   path={cell().item.path}

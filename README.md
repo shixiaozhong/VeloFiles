@@ -26,7 +26,7 @@ English · [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Design themes** — Open Settings → Appearance to switch from WinUI to VeloFiles Classic, Apple, shadcn, Material, HeroUI or Solid Glass. Color mode and accent are saved separately.
+- **Design themes** — Open Settings → Appearance to switch from WinUI to VeloFiles Classic, Apple, shadcn, Material or HeroUI. Color mode and accent are saved separately.
 - **Tabs and dual panes** — Switch between folders in tabs or open two side by side to drag files between them.
 - **File Shelf** — Collect files from different folders, then copy, move or compress them together.
 - **File search** — Find files by name or pinyin initials and filter by extension or tag. Enable indexing to search the whole drive.

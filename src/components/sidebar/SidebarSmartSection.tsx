@@ -1,4 +1,4 @@
-import { focusRing, navigationFeedback, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
+import { focusRing, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
 // Smart Collections (`smart://`) list rendered inside the Sidebar Favorites/Tags/Smart tabbed section.
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -66,9 +66,9 @@ export function SidebarSmartList() {
                     accessibilityLabel={label()}
                     testID={`sidebar-smart-${col().id}`}
                     onPress={() => navigate(targetPath())}
-                    style={navigationStyle(active())}
+                    style={navigationStyle()}
                     focusVisibleStyle={focusRing()}
-                    class={`h-7 flex-row items-center gap-2 px-2 ${navigationFeedback(active())}`}
+                    class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback(active())}`}
                   >
                     <Icon
                       name={col().icon}

@@ -1534,10 +1534,11 @@ test("switches design without losing appearance or file manager state", async ()
   await app.press("id:settings-nav-appearance");
   await app.waitFor("id:design-theme-winui");
   await app.waitFor("id:design-theme-native", { state: "gone" });
+  expect(DESIGNS).toEqual(["winui", "material", "heroui", "shadcn", "apple", "classic"]);
   expect(app.accessibility("id:design-theme-winui")?.selected).toBe(true);
   await app.press("label:Dark Gray theme");
   await app.press("label:Purple accent");
-  for (const id of ["classic", "apple", "material", "shadcn", "heroui", "solid-glass", "winui"]) {
+  for (const id of ["classic", "apple", "material", "shadcn", "heroui", "winui"]) {
     await app.press("id:design-theme-" + id);
     await app.waitUntil(() => {
       const stored = app.storage()["explorer.prefs.v1"];

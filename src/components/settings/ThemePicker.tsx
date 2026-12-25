@@ -12,7 +12,6 @@ const labels: Record<DesignTheme, () => string> = {
   shadcn: () => "shadcn",
   material: () => "Material",
   heroui: () => "HeroUI",
-  "solid-glass": () => "Solid Glass",
 };
 
 // Preview each preset's palette without temporarily changing the global theme.
@@ -27,7 +26,7 @@ function ThemeTile(props: { id: DesignTheme }) {
       accessibilityLabel={label()}
       onPress={() => setDesignTheme(props.id)}
       kind="tile"
-      class="min-w-[136px] grow basis-[23%] gap-2 border p-2"
+      class="min-w-[136px] grow basis-[30%] gap-2 border p-2"
     >
       <View class="h-12 flex-row gap-1.5 overflow-hidden p-1.5" style={{ ...previewStyle(8), backgroundColor: colors().background }}>
         <View class="w-1/4 gap-1 pt-1">

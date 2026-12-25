@@ -1,4 +1,4 @@
-import { navigationFeedback, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
+import { navigationStyle, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // This PC (user home + drives) expandable folder tree section in the Sidebar.
 import { batch, cleanup, computed, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -211,8 +211,8 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                           extDropFolder.set(null);
                           importDroppedFiles(e.uris, row().id);
                         }}
-                        style={navigationStyle(active(), cursor(), treeDropHovered())}
-                        class={`min-h-7 flex-row items-stretch border ${navigationFeedback(active() || treeDropHovered())}`}
+                        style={navigationStyle()}
+                        class={`min-h-7 flex-row items-stretch border ${rowState(active(), cursor(), treeDropHovered())}`}
                       >
                         <If when={row().depth > 0}>
                           <View

@@ -1,4 +1,4 @@
-import { containerShape, dropFeedback, focusRing, navigationFeedback, navigationStyle, rowFeedback, rowShape, segmentStyle, segmentTrack } from "../../ui/chrome";
+import { containerShape, dropFeedback, focusRing, navigationStyle, rowFeedback, rowShape, rowState, segmentStyle, segmentTrack } from "../../ui/chrome";
 // Draggable Favorites and File Tags tabbed section in the Sidebar.
 import { batch, cleanup, effect, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -477,9 +477,9 @@ export function SidebarFavoritesSection(props: {
                                       navigate(targetPath, undefined, { keepZone: true });
                                     });
                                   }}
-                                  style={navigationStyle(active(), props.isShortcutCursor("sidebar-favorites", entry().item.path))}
+                                  style={navigationStyle()}
                                   focusVisibleStyle={focusRing()}
-                                  class={`h-7 flex-row items-center gap-2 border px-2 ${navigationFeedback(active())}`}
+                                  class={`h-7 flex-row items-center gap-2 border px-2 ${rowState(active(), props.isShortcutCursor("sidebar-favorites", entry().item.path))}`}
                                 >
                                   <FolderShortcutIcon
                                     path={entry().item.path}
@@ -588,9 +588,9 @@ export function SidebarFavoritesSection(props: {
                           label: localizedTagLabel(tag().id),
                         })}
                         onPress={() => navigate(viewPath())}
-                        style={navigationStyle(active())}
+                        style={navigationStyle()}
                         focusVisibleStyle={focusRing()}
-                        class={`h-7 flex-row items-center gap-2 px-2 ${navigationFeedback(active())}`}
+                        class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback(active())}`}
                       >
                         <View
                           style={{ backgroundColor: tag().hex }}

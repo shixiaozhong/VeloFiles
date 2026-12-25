@@ -1,4 +1,4 @@
-import { navigationFeedback, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
+import { navigationStyle, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // Windows 11 File Explorer-aligned Linux (WSL) top-level tree node with lazy distro & folder expansion.
 import { cleanup, computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -125,8 +125,8 @@ export function SidebarWslSection() {
         <ContextMenu
           trigger={
             <View
-              style={navigationStyle(rootActive())}
-              class={`min-h-7 flex-row items-stretch border ${navigationFeedback(rootActive())}`}
+              style={navigationStyle()}
+              class={`min-h-7 flex-row items-stretch border ${rowState(rootActive())}`}
             >
               <View class="w-6 shrink-0 flex-col items-stretch">
                 <BaseButton
@@ -249,8 +249,8 @@ export function SidebarWslSection() {
                             extDropFolder.set(null);
                             importDroppedFiles(e.uris, row().id);
                           }}
-                          style={navigationStyle(active(), false, dropHovered())}
-                          class={`min-h-7 flex-row items-stretch border ${navigationFeedback(active() || dropHovered())}`}
+                          style={navigationStyle()}
+                          class={`min-h-7 flex-row items-stretch border ${rowState(active(), false, dropHovered())}`}
                         >
                           <View
                             onPress={() => navigate(row().id)}

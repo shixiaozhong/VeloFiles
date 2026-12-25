@@ -2,7 +2,7 @@
 
 ## Runtime themes
 
-WinUI is the default. VeloFiles Classic uses the original neutral surfaces, 6pt corners and accent palettes. Apple, Material, shadcn, HeroUI and Solid Glass share the same file manager layout. Keep file rows, title bar hit targets, selection, focus and scroll identity stable on a live switch. Use shadcn-nsh for control geometry and feedback. File, Git and plugin roles remain application tokens. Apply the resolved palette once through selectTheme.
+WinUI is the default. VeloFiles Classic uses the original neutral surfaces, 6pt corners and accent palettes. Apple, Material, shadcn and HeroUI share the same file manager layout. Keep file rows, title bar hit targets, selection, focus and scroll identity stable on a live switch. Use shadcn-nsh for control geometry and feedback. File, Git and plugin roles remain application tokens. Apply the resolved palette once through selectTheme.
 
 | Interaction | Motion | Reduced motion |
 | --- | --- | --- |

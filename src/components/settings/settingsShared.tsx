@@ -104,7 +104,7 @@ export const ABOUT_KEYWORDS =
 
 export const SETTINGS_KEYWORDS = {
   language: "language locale english chinese 简体中文 语言 跟随系统",
-  theme: "appearance theme winui apple material shadcn heroui solid glass classic native 经典 设计 风格 dark light gray color mode 主题 深色 浅色 深灰 外观",
+  theme: "appearance theme winui apple material shadcn heroui classic native 经典 设计 风格 dark light gray color mode 主题 深色 浅色 深灰 外观",
   accent:
     "accent color swatch custom picker hex system windows follow blue purple green orange rose slate 强调色 颜色 自定义 取色 调色盘 跟随系统 系统",
   colorStyle:

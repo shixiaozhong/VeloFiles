@@ -60,21 +60,10 @@ function selectedTabStyle(): ViewStyle {
   };
 }
 
-export function navigationFeedback(selected: boolean) {
-  return selected ? "" : rowFeedback();
-}
-
-// Top-level navigation shares the selected tab face and the card corner
-// token. Keep the compact control radius for file rows and inline actions.
-export function navigationStyle(selected: boolean, cursor = false, drop = false): ViewStyle {
-  return {
-    ...containerShape(),
-    ...compactPress().transition,
-    ...(selected ? selectedTabStyle() : {}),
-    // Navigation rows keep their existing one-point cursor/drag border slot.
-    borderColor: cursor ? colors.ring : "transparent",
-    ...(drop ? control("button").tinted.style : {}),
-  };
+// Navigation uses list selection and hover feedback. Keep the larger corners
+// and compact press transition without borrowing the active tab's elevation.
+export function navigationStyle(): ViewStyle {
+  return { ...containerShape(), ...compactPress().transition };
 }
 
 export function disabledFade() {
