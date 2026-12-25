@@ -150,12 +150,15 @@ test("location and color style selects share compact sizing and persist independ
   const trigger = app.layout(location)!;
   expect(trigger.height).toBe(32);
   expect(app.layout("id:terminal-app-trigger")!.height).toBe(trigger.height);
+  expect(app.spanStyle("text:System default").fontSize).toBe(13);
   await app.press(location);
   await app.waitFor("User folder");
+  expect(app.spanStyle("text:User folder").fontSize).toBe(13);
   const folder = app.layout("text:User folder")!;
   await app.press("User folder");
   const prefs = () => JSON.parse(String(app.storage()["explorer.prefs.v1"] ?? "{}"));
   await app.waitUntil(() => prefs().defaultOpenLocation === "user");
+  expect(app.spanStyle("text:User folder").fontSize).toBe(13);
 
   await app.press("id:settings-nav-appearance");
   await app.waitFor(style);
@@ -166,6 +169,7 @@ test("location and color style selects share compact sizing and persist independ
   expect(app.layout("text:Ambient")!.height).toBe(folder.height);
   await app.press("Ambient");
   await app.waitUntil(() => prefs().colorStyle === "ambient");
+  expect(app.spanStyle("text:Ambient").fontSize).toBe(13);
   expect(prefs().defaultOpenLocation).toBe("user");
 
   await app.press("id:settings-nav-about");
@@ -173,6 +177,8 @@ test("location and color style selects share compact sizing and persist independ
     await app.waitFor("id:" + id);
     expect(app.layout("id:" + id)!.height).toBe(trigger.height);
   }
+  expect(app.spanStyle("text:Auto (GitHub, proxy)").fontSize).toBe(13);
+  expect(app.spanStyle("text:gh-proxy.com").fontSize).toBe(13);
 });
 
 test("moves the task limit to file settings and discards previous task records", async () => {

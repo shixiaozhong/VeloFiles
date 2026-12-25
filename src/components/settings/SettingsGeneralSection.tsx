@@ -1,4 +1,4 @@
-import { Picker } from "shadcn-nsh/select";
+import { SettingPicker } from "../../ui/SelectField";
 // General & Startup settings section (tray, tab restore, Windows shell integration, window mode, default location, terminal).
 import { Image, platform, signal, View } from "nsh";
 import { panelStyle } from "../../ui/chrome";
@@ -378,10 +378,9 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                         }
                         class="shrink-0"
                       >
-                        <Picker
+                        <SettingPicker
                           title={selectedTerminalLabel()}
                           open={terminalMenuOpen()}
-                          style={{ minWidth: 160, maxWidth: 260, height: 32, minHeight: 32 }}
                           leading={
                             <If
                               when={selectedTerminalIconUri()}
