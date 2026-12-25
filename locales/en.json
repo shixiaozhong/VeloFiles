@@ -275,8 +275,6 @@
     "collapseNamed": "Collapse %{label}",
     "expandNamed": "Expand %{label}",
     "updateBtn": "Update",
-    "updateDownloadingShort": "Updating",
-    "updateRestartBtn": "Restart",
     "updateAvailableA11y": "Update v%{version} available, download now",
     "updateAvailableTooltip": "VeloFiles v%{version} is available — click to download",
     "updateDownloadingA11y": "Downloading update v%{version}",

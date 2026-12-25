@@ -62,7 +62,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Drive usage bar fill | Static / `transition-all duration-200` on refresh | Instant |
 | File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories); Git status overlays appear cleanly without row enter motion | None |
 | Status bar Git branch pill | Theme hover and pressed fills | Instant |
-| Sidebar update pill & download spinner | `animate-spin` loop while downloading; `MOTION_CLASSES.buttonPress` (`active:scale-[0.97]`) on action pill | `motion-reduce:animate-none` / `motion-reduce:active:scale-100` |
+| Sidebar update button | A fixed 24 × 24 button swaps between download, spinner and restart icons. Only the spinner rotates. All states use the sidebar's compact press feedback. | `motion-reduce:animate-none` and shared reduced-motion press feedback |
 | File Shelf dock show / hide & drop highlight | `LayoutAnimation` (`200ms`) on open/close; `transition-colors duration-120` drop-target highlight | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Transfer pause / resume banner state | Semantic `warning` progress bar & icon swap with instant pause/resume button feedback | Instant |
 | Task results | Remove progress immediately on completion or cancellation. Use the existing toast for feedback and keep only failures in the bottom bar until dismissed. | Instant |

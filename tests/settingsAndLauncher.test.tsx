@@ -420,6 +420,8 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
   await devApp.waitFor("Automatic updates are only available in packaged release builds.");
 
   // 3) Packaged runtime with auto-download disabled -> check finds update -> Sidebar Update button -> downloads to ready
+  let finishDownload!: () => void;
+  let restartRequested = false;
   const updApp = await open(APP_ENTRY, {
     ...DESKTOP,
     storage: {
@@ -435,9 +437,9 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
           canInstall: true,
           shell: false,
         },
-        downloadUpdate: null,
+        downloadUpdate: () => new Promise<void>((resolve) => { finishDownload = resolve; }),
         installOnQuit: null,
-        installAndRestart: null,
+        installAndRestart: () => { restartRequested = true; },
       },
     },
   });
@@ -452,6 +454,8 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
   await updApp.waitFor("id:sidebar-update-btn");
   const settingsButton = updApp.layout("id:sidebar-settings")!;
   const updateButton = updApp.layout("id:sidebar-update-btn")!;
+  expect(updateButton.width).toBe(24);
+  expect(updateButton.height).toBe(24);
   expect(settingsButton.x + settingsButton.width).toBeLessThanOrEqual(updateButton.x);
   expect(settingsButton.y + settingsButton.height / 2).toBe(updateButton.y + updateButton.height / 2);
   await updApp.waitFor("id:about-view-release-notes-btn");
@@ -464,9 +468,18 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
   await updApp.press("id:release-notes-close-btn");
   await updApp.waitFor("id:release-notes-modal", { state: "gone" });
 
-  // Clicking Sidebar Update button downloads and transitions to ready (install-now button visible)
+  // Changing the icon must not resize the Settings row or move the update target.
   await updApp.press("id:sidebar-update-btn");
+  await updApp.waitFor("label:Downloading update v0.2.0");
+  expect(updApp.layout("id:sidebar-update-btn")).toEqual(updateButton);
+  expect(updApp.layout("id:sidebar-settings")).toEqual(settingsButton);
+  finishDownload();
   await updApp.waitFor("id:about-install-now-btn");
+  await updApp.waitFor("label:Update v0.2.0 ready, restart to install");
+  expect(updApp.layout("id:sidebar-update-btn")).toEqual(updateButton);
+  expect(updApp.layout("id:sidebar-settings")).toEqual(settingsButton);
+  await updApp.press("id:sidebar-update-btn");
+  await updApp.waitUntil(() => restartRequested);
 });
 
 test("automatically opens What's New release notes modal once after upgrading from a previous version", async () => {
