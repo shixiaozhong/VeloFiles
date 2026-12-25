@@ -83,6 +83,13 @@ mod win {
     const WAIT_OBJECT_0: u32 = 0;
     const WAIT_TIMEOUT: u32 = 258;
     const HEALTH_INTERVAL: u32 = if cfg!(test) { 100 } else { 2_000 };
+    /// Change buffer per request. 16 KB overflows on folders with thousands of entries.
+    const WATCH_BUFFER_BYTES: usize = 64 * 1024;
+    /// `GetOverlappedResult` reports a dropped change buffer with these errors. Redirected
+    /// (SMB/NAS) paths also answer every change-notify request with `ERROR_MORE_DATA` at once,
+    /// even when nothing changed, which the watcher must treat as "notifications unavailable".
+    const ERROR_MORE_DATA: u32 = 234;
+    const ERROR_NOTIFY_ENUM_DIR: u32 = 1022;
 
     #[repr(C)]
     struct Overlapped {
@@ -172,9 +179,10 @@ mod win {
                 .spawn(move || {
                     // The stop event interrupts both a pending read and retry backoff.
                     let mut retry = 0u32;
+                    let mut reconnecting = false;
                     while !loop_stop_flag.load(Ordering::Acquire) {
                         if let Some(dir) = open_dir(&wide) {
-                            let armed = watch_loop(
+                            let outcome = watch_loop(
                                 dir,
                                 io_event,
                                 stop_event,
@@ -182,20 +190,36 @@ mod win {
                                 &key,
                                 recursive,
                                 &wide,
-                                retry != 0,
+                                reconnecting,
                             );
                             unsafe {
                                 CloseHandle(dir);
                             }
-                            if armed {
-                                retry = 0;
+                            if loop_stop_flag.load(Ordering::Acquire) {
+                                break;
                             }
-                        }
-                        if loop_stop_flag.load(Ordering::Acquire) {
-                            break;
-                        }
-                        if retry == 0 {
-                            mark_dirty(&key);
+                            match outcome {
+                                WatchExit::Stopped | WatchExit::Unsupported => break,
+                                WatchExit::Lost => {
+                                    // A working watch broke (handle unbound or read error): refresh
+                                    // once, then reconnect with backoff. The successful re-arm
+                                    // reports a rebound so consumers rebuild their baseline.
+                                    reconnecting = true;
+                                    retry = 0;
+                                    mark_dirty(&key);
+                                }
+                            }
+                        } else {
+                            if loop_stop_flag.load(Ordering::Acquire) {
+                                break;
+                            }
+                            // The directory does not exist right now: refresh once so a pane
+                            // showing it notices, then keep retrying with backoff and report a
+                            // rebound if it appears again.
+                            if !reconnecting {
+                                reconnecting = true;
+                                mark_dirty(&key);
+                            }
                         }
                         let delay = (250u32 << retry.min(5)).min(8_000);
                         retry = retry.saturating_add(1);
@@ -285,6 +309,51 @@ mod win {
         id == original
     }
 
+    /// What a failed `ReadDirectoryChangesW` completion means for the watch.
+    #[derive(Debug, PartialEq)]
+    pub(super) enum ReadFailure {
+        /// Buffer overflow on a healthy watch: contents were dropped, but something changed.
+        Changed,
+        /// A previously healthy watch failed; reconnect.
+        Lost,
+        /// Notifications appear unavailable on this location; stop watching quietly.
+        Unsupported,
+        /// First immediate failure; try once more before giving up.
+        Retry,
+    }
+
+    pub(super) fn classify_read_failure(
+        err: u32,
+        healthy: bool,
+        immediate_failures: u32,
+    ) -> ReadFailure {
+        let overflow = err == ERROR_MORE_DATA || err == ERROR_NOTIFY_ENUM_DIR;
+        if overflow && healthy {
+            return ReadFailure::Changed;
+        }
+        if healthy {
+            return ReadFailure::Lost;
+        }
+        if immediate_failures >= 2 {
+            ReadFailure::Unsupported
+        } else {
+            ReadFailure::Retry
+        }
+    }
+
+    /// How a single watch session ended.
+    enum WatchExit {
+        /// Stop requested by the caller.
+        Stopped,
+        /// A working watch broke (directory unbound/replaced, or the read failed); the caller
+        /// should mark the directory dirty and reconnect.
+        Lost,
+        /// The location cannot deliver change notifications: requests fail immediately on
+        /// every attempt (some SMB/NAS shares answer every change-notify with ERROR_MORE_DATA).
+        /// Retrying would spin and keep the folder permanently reloading, so the caller stops.
+        Unsupported,
+    }
+
     fn watch_loop(
         dir_handle: isize,
         io_event: isize,
@@ -294,11 +363,13 @@ mod win {
         recursive: bool,
         wide: &[u16],
         reconnecting: bool,
-    ) -> bool {
+    ) -> WatchExit {
         let identity = directory_id(dir_handle);
         let mut armed = false;
+        let mut healthy = false;
+        let mut immediate_failures = 0u32;
         let mut checked = std::time::Instant::now();
-        let mut buf = vec![0u8; 16 * 1024];
+        let mut buf = vec![0u8; WATCH_BUFFER_BYTES];
         let mut overlapped = Box::new(Overlapped {
             internal: 0,
             internal_high: 0,
@@ -312,7 +383,7 @@ mod win {
 
         loop {
             if stop_flag.load(Ordering::Acquire) {
-                break;
+                return WatchExit::Stopped;
             }
             overlapped.internal = 0;
             overlapped.internal_high = 0;
@@ -337,7 +408,11 @@ mod win {
                 )
             };
             if ok == 0 {
-                break;
+                return if healthy || armed {
+                    WatchExit::Lost
+                } else {
+                    WatchExit::Unsupported
+                };
             }
 
             if !armed && reconnecting {
@@ -362,6 +437,7 @@ mod win {
                     if !still_bound(wide, identity) {
                         break WAIT_TIMEOUT;
                     }
+                    healthy = true;
                     checked = std::time::Instant::now();
                 }
                 if result != WAIT_TIMEOUT {
@@ -379,14 +455,30 @@ mod win {
                     )
                 };
                 if got == 0 {
-                    // Reopen after the failed read.
-                    break;
+                    let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
+                    if !healthy {
+                        immediate_failures += 1;
+                    }
+                    match classify_read_failure(err, healthy, immediate_failures) {
+                        ReadFailure::Changed => {
+                            // Change buffer overflowed: contents were dropped, but the directory
+                            // did change. Refresh once and re-arm.
+                            mark_dirty(key);
+                            continue;
+                        }
+                        ReadFailure::Lost => return WatchExit::Lost,
+                        ReadFailure::Unsupported => return WatchExit::Unsupported,
+                        ReadFailure::Retry => continue,
+                    }
                 }
                 // Even if transferred == 0 (kernel buffer overflow), directory changed.
+                healthy = true;
+                immediate_failures = 0;
                 mark_dirty(key);
             } else {
-                // Stop requested (WAIT_OBJECT_0) or unexpected wait error: cancel pending I/O
-                // and wait for completion so the kernel never writes into freed `buf`/`overlapped`.
+                // Stop requested (WAIT_OBJECT_0), an unexpected wait error, or the health check
+                // found the directory unbound: cancel pending I/O and wait for completion so the
+                // kernel never writes into freed `buf`/`overlapped`.
                 unsafe {
                     CancelIoEx(dir_handle, &*overlapped as *const Overlapped);
                     let mut transferred: u32 = 0;
@@ -397,11 +489,17 @@ mod win {
                         1,
                     );
                 }
-                break;
+                if wait == WAIT_OBJECT_0 || stop_flag.load(Ordering::Acquire) {
+                    return WatchExit::Stopped;
+                }
+                // A watch that never passed a health check should not be reconnected in a loop.
+                return if healthy {
+                    WatchExit::Lost
+                } else {
+                    WatchExit::Unsupported
+                };
             }
         }
-
-        armed
     }
 
     fn mark_dirty(key: &str) {
@@ -625,5 +723,28 @@ pub fn stop_all_watchers() {
     }
     if let Ok(mut set) = dirty_dirs().lock() {
         set.clear();
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::win::{ReadFailure, classify_read_failure};
+
+    #[test]
+    fn classifies_change_notification_failures() {
+        // A healthy watch whose change buffer overflowed refreshes once and re-arms.
+        assert_eq!(classify_read_failure(234, true, 0), ReadFailure::Changed);
+        assert_eq!(classify_read_failure(1022, true, 0), ReadFailure::Changed);
+        // Any other failure on a healthy watch reconnects.
+        assert_eq!(classify_read_failure(5, true, 0), ReadFailure::Lost);
+        // Some SMB/NAS shares fail every change-notify request immediately: retry once,
+        // then stop watching instead of spinning and keeping the folder reloading.
+        assert_eq!(classify_read_failure(234, false, 1), ReadFailure::Retry);
+        assert_eq!(
+            classify_read_failure(234, false, 2),
+            ReadFailure::Unsupported
+        );
+        assert_eq!(classify_read_failure(5, false, 1), ReadFailure::Retry);
+        assert_eq!(classify_read_failure(5, false, 2), ReadFailure::Unsupported);
     }
 }

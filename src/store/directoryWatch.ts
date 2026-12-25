@@ -12,6 +12,7 @@ import { autoWatchTargets, tidyRulesVersion } from "./tidyRules";
 import { resetTidyWatchBaselines, notifyTidyWatchedDirChanges, stopTidyAutoWatch, syncTidyAutoWatch } from "./tidyWatch";
 
 const SMART_LIVE_REFRESH_DEBOUNCE_MS = 450;
+const PANE_REFRESH_RETRY_MS = 250;
 
 function normalizeWatchKey(path: string): string {
   const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
@@ -23,12 +24,42 @@ let dirWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastWatchedKeySignature = "";
 let registered = { immediate: [] as string[], recursive: [] as string[] };
 const smartRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const paneRefreshRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function clearSmartRefreshTimers() {
   for (const timer of smartRefreshTimers.values()) {
     clearTimeout(timer);
   }
   smartRefreshTimers.clear();
+  for (const timer of paneRefreshRetryTimers.values()) {
+    clearTimeout(timer);
+  }
+  paneRefreshRetryTimers.clear();
+}
+
+/**
+ * Refreshes a pane after a watcher notification. If that pane is still loading a listing
+ * (slow folders, network shares), the refresh is coalesced and applied once the load settles
+ * so a burst of change notifications can never cancel an in-flight listing and leave the
+ * folder stuck on "Loading folder...".
+ */
+function schedulePaneRefresh(storeIndex: number, pane: "left" | "right", expectedPath: string) {
+  const timerKey = `${storeIndex}:${pane}`;
+  if (paneRefreshRetryTimers.has(timerKey)) return;
+  const attempt = () => {
+    paneRefreshRetryTimers.delete(timerKey);
+    const store = getAllTabsStores()[storeIndex];
+    if (!store) return;
+    const cur = store.activeTab();
+    const curPath = pane === "left" ? cur.left.path : cur.right.path;
+    if (curPath !== expectedPath) return;
+    if (store.paneListingLoading(pane)) {
+      paneRefreshRetryTimers.set(timerKey, setTimeout(attempt, PANE_REFRESH_RETRY_MS));
+      return;
+    }
+    store.bumpRefreshTick(pane);
+  };
+  attempt();
 }
 
 function scheduleSmartPaneRefresh(
@@ -190,7 +221,7 @@ export function syncDirWatchers(paused = false) {
             !isNonDirectoryPath(cur.left.path) &&
             dirty.has(normalizeWatchKey(cur.left.path))
           ) {
-            store.bumpRefreshTick("left");
+            schedulePaneRefresh(i, "left", cur.left.path);
           }
 
           if (cur.dualPane) {
@@ -200,7 +231,7 @@ export function syncDirWatchers(paused = false) {
               !isNonDirectoryPath(cur.right.path) &&
               dirty.has(normalizeWatchKey(cur.right.path))
             ) {
-              store.bumpRefreshTick("right");
+              schedulePaneRefresh(i, "right", cur.right.path);
             }
           }
         }
