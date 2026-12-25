@@ -1,6 +1,6 @@
 // Internal drag-and-drop coordinator for moving/copying entries onto folders, tabs, sidebar, and dual panes.
-import type { GestureResponderEvent, Point, ViewRef } from "nsh";
-import { signal, untracked, windowSize } from "nsh";
+import type { Point, ViewRef } from "nsh";
+import { signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -16,7 +16,9 @@ import {
   showNotice,
 } from "./actions";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
-import { addPathsToShelf, SHELF_DROP_SENTINEL } from "./shelf";
+import { moveSidebarShortcut } from "./preferences/shortcuts";
+import type { ShortcutZone } from "./preferences/model";
+import { addPathsToShelf } from "./shelf";
 import { isTagColor } from "./tags";
 import { currentWindowId, openWindows } from "./windows";
 import {
@@ -38,97 +40,38 @@ import {
   type PaneId,
 } from "./tabs";
 
-export type DropTargetKind =
-  | "folder"
-  | "tab"
-  | "sidebar"
-  | "pane"
-  | "shelf"
-  | "favorites"
-  | "tab-bar"
-  | "tag"
-  | "tags-tab";
-
-export const FAVORITES_DROP_SENTINEL = "__favorites__";
-export const TAB_BAR_DROP_SENTINEL = "__tabbar__";
-export const TAGS_TAB_DROP_SENTINEL = "__tags_tab__";
-
-function isSpecialDropKind(kind: DropTargetKind): boolean {
-  return (
-    kind === "shelf" ||
-    kind === "favorites" ||
-    kind === "tab-bar" ||
-    kind === "tag" ||
-    kind === "tags-tab"
-  );
-}
-
-export interface RegisteredDropTarget {
-  id: string;
-  kind: DropTargetKind;
-  priority: number;
-  ref: ViewRef;
-  getDestPath: () => string;
-  getLabel: () => string;
-}
+export type FileDragSource = {
+  path: string;
+  name: string;
+  isDir: boolean;
+} & (
+  | { kind: "file-entry"; pane: PaneId }
+  | { kind: "sidebar-shortcut"; zone: ShortcutZone }
+  | { kind: "shelf-item" }
+);
 
 export interface ActiveFileDrag {
   windowId: string;
+  source: FileDragSource;
   paths: string[];
   dirPaths: string[];
-  primaryName: string;
-  sourcePane: PaneId;
   mode: TransferKind;
-  fromSidebarShortcut?: boolean;
-  fromShelf?: boolean;
-  /** Present only when NSH owns the gesture and the preview. */
-  listSourcePath?: string;
-  x: number;
-  y: number;
 }
 
-export interface ResolvedDropTarget {
-  id: string;
-  kind: DropTargetKind;
-  destPath: string;
-  label: string;
-}
+export type FileDropAction =
+  | { kind: "folder" | "tab" | "sidebar" | "pane" | "tag"; destPath: string; label: string }
+  | { kind: "shortcut"; zone: ShortcutZone; index: number }
+  | { kind: "shelf" | "favorites" | "tab-bar" | "tags-tab" };
 
-interface MeasuredDropTarget extends ResolvedDropTarget {
-  priority: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+export type ResolvedDropTarget = FileDropAction & { id: string };
 
-const _targetsByWindow = new Map<string, Map<string, RegisteredDropTarget>>();
 const _activeFileDrag = signal<ActiveFileDrag | null>(null);
 const _hoveredDropTarget = signal<ResolvedDropTarget | null>(null);
-const _draggingFoldersWindowId = signal<string | null>(null);
-const _dragFromSidebarWindowId = signal<string | null>(null);
-let overListTarget = false;
-const handingOffListDrag = signal(false);
-export const listDragEnabled = () => !handingOffListDrag();
-
-function targetsForWindow(winId: string): Map<string, RegisteredDropTarget> {
-  let map = _targetsByWindow.get(winId);
-  if (!map) {
-    map = new Map();
-    _targetsByWindow.set(winId, map);
-  }
-  return map;
-}
-
-let activeFileDragWindowId: string | null = null;
 let fileDragWindowBounds: { width: number; height: number } | null = null;
-let externalDragInFlight = false;
+const externalDragInFlight = signal(false);
+export const fileDragEnabled = () => !externalDragInFlight();
 let activeExternalDragDone: Promise<void> | null = null;
 let recentExternalDrag: { paths: Set<string>; finishedAt: number | null } | null = null;
-let measuredTargets: MeasuredDropTarget[] = [];
-let measureGen = 0;
-let pendingMeasure: Promise<void> | null = null;
-let remeasureTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** True when `path` was just handed off to an outbound OS drag (used to ignore accidental self-drops). */
 export function isRecentExternalDragPath(path: string): boolean {
@@ -158,33 +101,26 @@ export function waitForExternalDragIfActive(paths: readonly string[]): Promise<v
   return activeExternalDragDone;
 }
 
-function clearRemeasureTimer() {
-  if (remeasureTimer !== null) {
-    clearTimeout(remeasureTimer);
-    remeasureTimer = null;
-  }
-}
-
-function scheduleDragRemeasure(winId: string) {
-  if (remeasureTimer !== null) return;
-  remeasureTimer = setTimeout(() => {
-    remeasureTimer = null;
-    if (activeFileDragWindowId !== winId) return;
-    const gen = ++measureGen;
-    pendingMeasure = captureDropMeasurements(gen, winId);
-  }, 16);
-}
-
 export const activeFileDrag = () => {
   const drag = _activeFileDrag();
   return drag && drag.windowId === currentWindowId() ? drag : null;
 };
-export const isDraggingFolders = () => _draggingFoldersWindowId() === currentWindowId();
-export const isFileDragFromSidebar = () => _dragFromSidebarWindowId() === currentWindowId();
+export const isDraggingFolders = () => !!activeFileDrag()?.dirPaths.length;
+export const draggingShortcut = () => {
+  const source = activeFileDrag()?.source;
+  return source?.kind === "sidebar-shortcut" ? source : null;
+};
+export const shortcutDropSlot = () => {
+  const target = hoveredDropTarget();
+  return target?.kind === "shortcut" ? target : null;
+};
+function canStage(drag: ActiveFileDrag) {
+  return drag.source.kind !== "shelf-item" &&
+    drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
+}
 export const isDraggingForShelf = () => {
   const drag = activeFileDrag();
-  if (!drag || drag.fromShelf) return false;
-  return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
+  return !!drag && canStage(drag);
 };
 export const hoveredDropTarget = () => {
   const drag = _activeFileDrag();
@@ -198,29 +134,6 @@ export const isPathBeingDragged = (path: string) => {
   return drag.paths.some((p) => p.toLowerCase() === key);
 };
 
-// NSH hit-tests folders, breadcrumbs and panes for list drags. The same
-// targets still need measured bounds for shelf and sidebar drags.
-function needsMeasurement(kind: DropTargetKind, fromList: boolean) {
-  return !fromList || (kind !== "folder" && kind !== "pane");
-}
-
-export function registerDropTarget(target: RegisteredDropTarget) {
-  const winId = currentWindowId();
-  const map = targetsForWindow(winId);
-  const prev = map.get(target.id);
-  map.set(target.id, target);
-  // Only re-measure when a new or remounted target appears mid-drag (never subscribe to _activeFileDrag).
-  if (activeFileDragWindowId === winId && (!prev || prev.ref !== target.ref)) {
-    if (needsMeasurement(target.kind, !!untracked(_activeFileDrag)?.listSourcePath)) {
-      scheduleDragRemeasure(winId);
-    }
-  }
-}
-
-export function unregisterDropTarget(id: string) {
-  targetsForWindow(currentWindowId()).delete(id);
-}
-
 function normalizePathKey(path: string): string {
   const clean = path.replace(/[\\/]+$/, "");
   if (/^[a-zA-Z]:$/.test(clean)) return `${clean.toLowerCase()}\\`;
@@ -228,30 +141,22 @@ function normalizePathKey(path: string): string {
 }
 
 function canDropOnTarget(drag: ActiveFileDrag, target: ResolvedDropTarget): boolean {
-  if (
-    drag.fromSidebarShortcut &&
-    (target.kind === "favorites" || target.kind === "sidebar")
-  ) {
-    return false;
-  }
-  if (target.kind === "shelf" || target.destPath === SHELF_DROP_SENTINEL) {
-    if (drag.fromShelf) return false;
-    return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
-  }
-  if (
-    target.kind === "tag" ||
-    target.kind === "tags-tab" ||
-    target.destPath === TAGS_TAB_DROP_SENTINEL
-  ) {
-    return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
-  }
-  if (
-    target.kind === "favorites" ||
-    target.destPath === FAVORITES_DROP_SENTINEL ||
-    target.kind === "tab-bar" ||
-    target.destPath === TAB_BAR_DROP_SENTINEL
-  ) {
-    return drag.dirPaths.length > 0;
+  const source = drag.source.kind;
+  switch (target.kind) {
+    case "shortcut":
+      return source === "sidebar-shortcut";
+    case "sidebar":
+      if (source === "sidebar-shortcut") return false;
+      break;
+    case "favorites":
+      return source !== "sidebar-shortcut" && drag.dirPaths.length > 0;
+    case "tab-bar":
+      return drag.dirPaths.length > 0;
+    case "shelf":
+      return canStage(drag);
+    case "tag":
+    case "tags-tab":
+      return drag.paths.some((p) => !isArchiveView(p) && !isVirtualView(p));
   }
   const destPath = target.destPath;
   if (!destPath || isNonDirectoryPath(destPath)) return false;
@@ -285,21 +190,129 @@ function canDropOnTarget(drag: ActiveFileDrag, target: ResolvedDropTarget): bool
   return true;
 }
 
-function pointInTarget(x: number, y: number, t: MeasuredDropTarget): boolean {
-  return x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h;
+export function startFileDrag(
+  source: FileDragSource,
+  paths: string[],
+  dirPaths: string[],
+  copy: boolean,
+) {
+  const winId = currentWindowId();
+  const rawWinBounds = Window.get(winId)?.state()?.bounds;
+  const fallbackSize = windowSize();
+  fileDragWindowBounds =
+    rawWinBounds && rawWinBounds.size.width > 0 && rawWinBounds.size.height > 0
+      ? { width: rawWinBounds.size.width, height: rawWinBounds.size.height }
+      : fallbackSize.width > 0 && fallbackSize.height > 0
+        ? { width: fallbackSize.width, height: fallbackSize.height }
+        : null;
+  _hoveredDropTarget.set(null);
+  _activeFileDrag.set({
+    windowId: winId,
+    source,
+    paths,
+    dirPaths: dirPaths.filter((p) => !isArchiveView(p) && !isVirtualView(p)),
+    mode: copy ? "copy" : "move",
+  });
 }
 
-function hitTestTarget(
-  x: number,
-  y: number,
-  drag: ActiveFileDrag,
-): ResolvedDropTarget | null {
-  for (const t of measuredTargets) {
-    if (!pointInTarget(x, y, t)) continue;
-    if (!canDropOnTarget(drag, t)) continue;
-    return { id: t.id, kind: t.kind, destPath: t.destPath, label: t.label };
+function handoffToExternalFileDrag(paths: string[]) {
+  if (externalDragInFlight() || paths.length === 0) return;
+  if (typeof OsShell.startExternalFileDrag !== "function") return;
+
+  // The receiving application can choose MOVE until the drag loop ends.
+  const release = reservePaths({ write: paths });
+  if (typeof release === "string") {
+    cancelFileDrag();
+    showNotice(release, true);
+    return;
   }
-  return null;
+  // Removing dragValue ends NSH's drag before OLE takes mouse capture.
+  externalDragInFlight.set(true);
+  recentExternalDrag = {
+    paths: new Set(paths.map(normalizePathKey)),
+    finishedAt: null,
+  };
+  cancelFileDrag();
+
+  const done = Promise.resolve()
+    .then(() => OsShell.startExternalFileDrag(paths))
+    .then((result) => {
+      if (result && !result.cancelled) {
+        invalidateFolderSizesForPaths(paths);
+        bumpRefreshTickAllWindows();
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      release();
+      externalDragInFlight.set(false);
+      if (activeExternalDragDone === done) activeExternalDragDone = null;
+      if (recentExternalDrag) {
+        recentExternalDrag.finishedAt = Date.now();
+      }
+    });
+  activeExternalDragDone = done;
+}
+
+// NSH owns all in-window hit testing. Only Windows OLE needs window coordinates.
+export function updateFileDrag(pageX: number, pageY: number, copy: boolean) {
+  const drag = activeFileDrag();
+  if (!drag) return;
+  setFileDragCopyMode(copy);
+  const bounds = fileDragWindowBounds;
+  if (!bounds || drag.source.kind === "sidebar-shortcut") return;
+  if (pageX < 0 || pageY < 0 || pageX > bounds.width || pageY > bounds.height) {
+    handoffToExternalFileDrag(drag.paths.filter((p) => !!p && !isNonDirectoryPath(p)));
+  }
+}
+
+export function hoverFileDrop(target: ResolvedDropTarget | null) {
+  const drag = activeFileDrag();
+  _hoveredDropTarget.set(drag && target && canDropOnTarget(drag, target) ? target : null);
+}
+
+/** Keep the action badge in sync even when the pointer is stationary. */
+export function setFileDragCopyMode(copy: boolean) {
+  const drag = activeFileDrag();
+  const mode = copy ? "copy" : "move";
+  if (drag && drag.mode !== mode) _activeFileDrag.set({ ...drag, mode });
+}
+
+export function finishFileDrag(target: ResolvedDropTarget | null, copy: boolean) {
+  const drag = activeFileDrag();
+  cancelFileDrag();
+  if (!drag || !target || !canDropOnTarget(drag, target)) return;
+
+  const origin = captureActionOrigin();
+  switch (target.kind) {
+    case "shortcut":
+      if (drag.source.kind === "sidebar-shortcut") {
+        moveSidebarShortcut(drag.source.zone, drag.source.path, target.zone, target.index);
+      }
+      return;
+    case "shelf":
+      void addPathsToShelf(drag.paths, origin);
+      return;
+    case "favorites":
+      void pinFolderPaths(drag.dirPaths, origin);
+      return;
+    case "tab-bar":
+      void openFolderPathsInTabs(drag.dirPaths, origin);
+      return;
+    case "tag":
+      if (isTagColor(target.destPath)) tagPathsWithColor(drag.paths, target.destPath, origin);
+      return;
+    case "tags-tab":
+      return; // Hovering the tab only reveals the color rows.
+    default:
+      dropEntriesToFolder(copy ? "copy" : "move", drag.paths, target.destPath, origin);
+  }
+}
+
+export function cancelFileDrag() {
+  fileDragWindowBounds = null;
+  _activeFileDrag.set(null);
+  _hoveredDropTarget.set(null);
 }
 
 function measureWithTimeout(ref: ViewRef, timeoutMs = 400) {
@@ -328,248 +341,6 @@ function measureWithTimeout(ref: ViewRef, timeoutMs = 400) {
         }
       });
   });
-}
-
-async function captureDropMeasurements(gen: number, winId: string): Promise<void> {
-  const collected: MeasuredDropTarget[] = [];
-  const jobs: Promise<void>[] = [];
-
-  const fromList = !!_activeFileDrag()?.listSourcePath;
-  for (const target of targetsForWindow(winId).values()) {
-    if (!needsMeasurement(target.kind, fromList)) continue;
-    const destPath = target.getDestPath();
-    if (!isSpecialDropKind(target.kind) && (!destPath || isNonDirectoryPath(destPath))) continue;
-    const label = target.getLabel();
-    jobs.push(
-      measureWithTimeout(target.ref).then((m) => {
-        if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-        collected.push({
-          id: target.id,
-          kind: target.kind,
-          priority: target.priority,
-          destPath,
-          label,
-          x: m.pagePosition.x,
-          y: m.pagePosition.y,
-          w: m.bounds.size.width,
-          h: m.bounds.size.height,
-        });
-      }),
-    );
-  }
-
-  await Promise.all(jobs);
-  if (gen !== measureGen) return;
-
-  collected.sort((a, b) => b.priority - a.priority);
-  measuredTargets = collected;
-
-  const cur = _activeFileDrag();
-  if (cur && !overListTarget) {
-    _hoveredDropTarget.set(hitTestTarget(cur.x, cur.y, cur));
-  }
-}
-
-export function startFileDrag(
-  paths: string[],
-  primaryName: string,
-  sourcePane: PaneId,
-  pageX: number,
-  pageY: number,
-  copyMode: boolean,
-  dirPaths: string[] = [],
-  options?: { fromSidebarShortcut?: boolean; fromShelf?: boolean; listSourcePath?: string },
-) {
-  if (paths.length === 0) return;
-  const winId = currentWindowId();
-  const cleanDirPaths = dirPaths.filter((p) => !isArchiveView(p) && !isVirtualView(p));
-  const fromSidebar = Boolean(options?.fromSidebarShortcut);
-  const fromShelf = Boolean(options?.fromShelf);
-  clearRemeasureTimer();
-  overListTarget = false;
-  activeFileDragWindowId = winId;
-  const rawWinBounds = Window.get(winId)?.state()?.bounds;
-  const fallbackSize = windowSize();
-  fileDragWindowBounds =
-    rawWinBounds && rawWinBounds.size.width > 0 && rawWinBounds.size.height > 0
-      ? { width: rawWinBounds.size.width, height: rawWinBounds.size.height }
-      : fallbackSize.width > 0 && fallbackSize.height > 0
-        ? { width: fallbackSize.width, height: fallbackSize.height }
-        : null;
-  const gen = ++measureGen;
-  measuredTargets = [];
-  _hoveredDropTarget.set(null);
-  _draggingFoldersWindowId.set(cleanDirPaths.length > 0 ? winId : null);
-  _dragFromSidebarWindowId.set(fromSidebar ? winId : null);
-  _activeFileDrag.set({
-    windowId: winId,
-    paths,
-    dirPaths: cleanDirPaths,
-    primaryName,
-    sourcePane,
-    mode: copyMode ? "copy" : "move",
-    fromSidebarShortcut: fromSidebar,
-    fromShelf,
-    listSourcePath: options?.listSourcePath,
-    x: pageX,
-    y: pageY,
-  });
-  pendingMeasure = captureDropMeasurements(gen, winId);
-}
-
-function handoffToExternalFileDrag(paths: string[]) {
-  if (externalDragInFlight || paths.length === 0) return;
-  if (typeof OsShell.startExternalFileDrag !== "function") return;
-
-  // The receiving application can choose MOVE until the drag loop ends.
-  const release = reservePaths({ write: paths });
-  if (typeof release === "string") {
-    cancelFileDrag();
-    showNotice(release, true);
-    return;
-  }
-  externalDragInFlight = true;
-  // Removing dragValue ends NSH's drag before OLE takes mouse capture.
-  if (_activeFileDrag()?.listSourcePath) handingOffListDrag.set(true);
-  recentExternalDrag = {
-    paths: new Set(paths.map(normalizePathKey)),
-    finishedAt: null,
-  };
-  cancelFileDrag();
-
-  const done = Promise.resolve()
-    .then(() => OsShell.startExternalFileDrag(paths))
-    .then((result) => {
-      if (result && !result.cancelled) {
-        invalidateFolderSizesForPaths(paths);
-        bumpRefreshTickAllWindows();
-      }
-    })
-    .catch(() => {})
-    .finally(() => {
-      release();
-      externalDragInFlight = false;
-      handingOffListDrag.set(false);
-      if (activeExternalDragDone === done) activeExternalDragDone = null;
-      if (recentExternalDrag) {
-        recentExternalDrag.finishedAt = Date.now();
-      }
-    });
-  activeExternalDragDone = done;
-}
-
-/** NSH supplies a target on enter/drop, null over the window fallback, and
- * no target change on pointer moves. Only the fallback needs hit testing. */
-export function updateFileDrag(
-  pageX: number,
-  pageY: number,
-  copyMode: boolean,
-  target?: ResolvedDropTarget | null,
-) {
-  const cur = _activeFileDrag();
-  if (!cur) return;
-
-  // NSH ends the in-window hover as soon as the pointer crosses the edge.
-  const margin = cur.listSourcePath ? 0 : 4;
-  const outsideWindow =
-    fileDragWindowBounds !== null &&
-    (pageX < -margin ||
-      pageY < -margin ||
-      pageX > fileDragWindowBounds.width + margin ||
-      pageY > fileDragWindowBounds.height + margin);
-
-  if (outsideWindow && !cur.fromSidebarShortcut && !externalDragInFlight) {
-    const localPaths = cur.paths.filter(
-      (p) => Boolean(p) && !isArchiveView(p) && !isNonDirectoryPath(p),
-    );
-    if (localPaths.length > 0 && typeof OsShell.startExternalFileDrag === "function") {
-      handoffToExternalFileDrag(localPaths);
-      return;
-    }
-  }
-
-  if (target !== undefined) overListTarget = target !== null;
-  if (overListTarget) {
-    // NSH moves the preview. Avoid notifying every mounted row on every pixel.
-    setFileDragCopyMode(copyMode);
-    if (target) _hoveredDropTarget.set(canDropOnTarget(cur, target) ? target : null);
-    return;
-  }
-
-  const next: ActiveFileDrag = {
-    ...cur,
-    mode: copyMode ? "copy" : "move",
-    x: pageX,
-    y: pageY,
-  };
-  _activeFileDrag.set(next);
-  _hoveredDropTarget.set(hitTestTarget(pageX, pageY, next));
-}
-
-/** Keep the action badge in sync even when the pointer is stationary. */
-export function setFileDragCopyMode(copy: boolean) {
-  const drag = activeFileDrag();
-  const mode = copy ? "copy" : "move";
-  if (drag && drag.mode !== mode) _activeFileDrag.set({ ...drag, mode });
-}
-
-export function finishFileDrag(event?: GestureResponderEvent) {
-  const cur = _activeFileDrag();
-  let target = _hoveredDropTarget();
-  const measureJob = overListTarget ? null : pendingMeasure;
-  overListTarget = false;
-
-  clearRemeasureTimer();
-  activeFileDragWindowId = null;
-  fileDragWindowBounds = null;
-  _draggingFoldersWindowId.set(null);
-  _dragFromSidebarWindowId.set(null);
-  _activeFileDrag.set(null);
-  _hoveredDropTarget.set(null);
-  if (!cur) return;
-
-  // Ctrl can change while the pointer is stationary over the destination.
-  const mode = event ? (event.modifiers.control ? "copy" : "move") : cur.mode;
-  const origin = captureActionOrigin();
-
-  void (async () => {
-    if (!target && measureJob) {
-      await measureJob;
-      if (pendingMeasure !== measureJob) return;
-      target = hitTestTarget(cur.x, cur.y, cur);
-    }
-    measuredTargets = [];
-    pendingMeasure = null;
-    if (target) {
-      if (target.kind === "shelf") {
-        void addPathsToShelf(cur.paths, origin);
-      } else if (target.kind === "favorites") {
-        void pinFolderPaths(cur.dirPaths, origin);
-      } else if (target.kind === "tab-bar") {
-        void openFolderPathsInTabs(cur.dirPaths, origin);
-      } else if (target.kind === "tag" && isTagColor(target.destPath)) {
-        tagPathsWithColor(cur.paths, target.destPath, origin);
-      } else if (target.kind === "tags-tab") {
-        // Hovering the Tags tab switcher only reveals the tag list; drop onto a color row to tag.
-      } else {
-        dropEntriesToFolder(mode, cur.paths, target.destPath, origin);
-      }
-    }
-  })();
-}
-
-export function cancelFileDrag() {
-  clearRemeasureTimer();
-  overListTarget = false;
-  activeFileDragWindowId = null;
-  fileDragWindowBounds = null;
-  measureGen += 1;
-  pendingMeasure = null;
-  measuredTargets = [];
-  _draggingFoldersWindowId.set(null);
-  _dragFromSidebarWindowId.set(null);
-  _activeFileDrag.set(null);
-  _hoveredDropTarget.set(null);
 }
 
 // ---------------------------------------------------------------------------
@@ -1194,7 +965,6 @@ export function registerTabBarDropRef(ref: ViewRef | null) {
 
 /** Releases all registered drag-drop refs when a window unmounts. */
 export function cleanupWindowDragRefs(winId: string) {
-  _targetsByWindow.delete(winId);
   _tabRefsByWindow.delete(winId);
   _workspaceDropRefs.delete(winId);
   _tabBarDropRefs.delete(winId);

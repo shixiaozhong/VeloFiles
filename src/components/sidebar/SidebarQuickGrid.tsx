@@ -5,9 +5,10 @@ import { quickAccessIcon } from "../../format";
 import { localizedQuickAccessLabel, t } from "../../i18n";
 import {
   currentPath,
+  draggingShortcut,
+  shortcutDropSlot,
   customFavorites,
   importDroppedFiles,
-  isDropTargetHovered,
   moveSidebarShortcut,
   navigate,
   openNewTab,
@@ -23,12 +24,12 @@ import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
 import {
   normalizeSidebarPath,
   quickTone,
-  sidebarShortcutRefKey,
 } from "./sidebarShared";
-import type { SidebarShortcutDragController } from "./sidebarShortcutDrag";
+import { createShortcutDrag } from "./sidebarShortcutDrag";
+import { FileDragPreview } from "../FileDragGhost";
+import { createFileDropTarget } from "../fileDrag";
 
 export function SidebarQuickGrid(props: {
-  drag: SidebarShortcutDragController;
   isShortcutCursor: (zone: "sidebar-favorites" | "sidebar-grid", path: string) => boolean;
   onFocusShortcut: (path: string) => void;
 }) {
@@ -47,16 +48,24 @@ export function SidebarQuickGrid(props: {
     return rows;
   });
 
+  const gridDrop = createFileDropTarget(
+    "sidebar:grid",
+    () => ({ kind: "shortcut", zone: "grid", index: quickGridItems().length }),
+    (source) => source.kind === "sidebar-shortcut",
+  );
   const showGridZone = () =>
-    quickGridItems().length > 0 || props.drag.dragState()?.zone === "favorites";
+    quickGridItems().length > 0 || draggingShortcut()?.zone === "favorites";
 
   return (
-    <If when={showGridZone()}>
+    <View style={showGridZone() ? undefined : { display: "none" }}>
       <View
-        ref={(r) => props.drag.setGridZoneRef(r)}
+        canDrop={gridDrop.canDrop}
+        onDragEnter={gridDrop.enter}
+        onDragLeave={gridDrop.leave}
+        onDrop={gridDrop.drop}
         testID="sidebar-quick-grid"
         class={`gap-1 rounded-lg p-0.5 ${
-          props.drag.dropTarget()?.zone === "grid" ? "bg-accent/35" : ""
+          shortcutDropSlot()?.zone === "grid" ? "bg-accent/35" : ""
         }`}
       >
         <If
@@ -75,32 +84,18 @@ export function SidebarQuickGrid(props: {
                     const active = () =>
                       normalizeSidebarPath(currentPath()) ===
                       normalizeSidebarPath(cell().item.path);
-                    const dragging = () => props.drag.isDraggingItem("grid", cell().item.path);
-                    const targeted = () =>
-                      props.drag.isDropSlot("grid", cell().index) ||
-                      extDropFolder() === cell().item.path ||
-                      isDropTargetHovered(
-                        `sidebar-${sidebarShortcutRefKey("grid", cell().item.path)}`,
-                      );
+                    const { drop, dragging, value } = createShortcutDrag(
+                      "grid", () => cell().item, () => cell().index,
+                    );
+                    const targeted = () => drop.hovered() || extDropFolder() === cell().item.path;
                     return (
                       <View
-                        ref={(r) => props.drag.setItemRef("grid", cell().item.path, r)}
-                        onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 8}
-                        onResponderGrant={(e) => {
-                          props.drag.startDrag(
-                            "grid",
-                            cell().item,
-                            e.pageX,
-                            e.pageY,
-                            Boolean(e.modifiers?.control),
-                          );
-                          return true;
-                        }}
-                        onResponderMove={(e) =>
-                          props.drag.updateDrag(e.pageX, e.pageY, Boolean(e.modifiers?.control))
-                        }
-                        onResponderRelease={props.drag.finishDrag}
-                        onResponderTerminate={props.drag.cancelDrag}
+                        dragValue={value()}
+                        dragPreview={<FileDragPreview zone="grid" path={cell().item.path} />}
+                        canDrop={drop.canDrop}
+                        onDragEnter={drop.enter}
+                        onDragLeave={drop.leave}
+                        onDrop={drop.drop}
                         onFileDragEnter={() => extDropFolder.set(cell().item.path)}
                         onFileDragLeave={() => {
                           if (extDropFolder() === cell().item.path) extDropFolder.set(null);
@@ -187,6 +182,6 @@ export function SidebarQuickGrid(props: {
           </Each>
         </If>
       </View>
-    </If>
+    </View>
   );
 }

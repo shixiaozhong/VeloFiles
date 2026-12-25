@@ -29,7 +29,7 @@ import {
 } from "../../store";
 import { Icon, MOTION_CLASSES, TruncatedText } from "../../ui";
 import { FileDragPreview } from "../FileDragGhost";
-import { createFolderDropTarget, entryDragValue } from "./fileDrag";
+import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { GitStatusBadgeOverlay } from "../GitStatusBadge";
 import { InlineRenameInput } from "../InlineRenameInput";
@@ -405,7 +405,6 @@ export function FileGridList(props: {
                                 onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                                 onContextMenu={onContextMenu}
                                 tooltip={!renaming() ? <FileEntryTooltip entry={entry()} /> : undefined}
-                                ref={drop.ref}
                                 dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
                                 dragPreview={<FileDragPreview pane={pane()} path={entry().path} />}
                                 canDrop={drop.canDrop}

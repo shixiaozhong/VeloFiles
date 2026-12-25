@@ -26,7 +26,7 @@ import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileDragGhost } from "./src/components/FileDragGhost";
 import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
-import { listDragWindow } from "./src/components/file-list/fileDrag";
+import { fileDragWindow } from "./src/components/fileDrag";
 import { resolveMouseNavigationAction } from "./src/components/explorerMouseInteractions";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { OnboardingModal } from "./src/components/OnboardingModal";
@@ -165,7 +165,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   // pressing thumb side buttons (XButton1/XButton2) frequently nudges the pointer past
   // onAuxClick's press slop, and rapid consecutive presses send WM_XBUTTONDBLCLK on Windows.
   const handleWindowMouseUp = (e: MouseEvent) => {
-    listDragWindow.mouseUp(e);
+    fileDragWindow.mouseUp(e);
     const allowed =
       shortcutRecording() === null &&
       activeDialog() === null &&
@@ -190,16 +190,16 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       testID={`explorer-window-${props.windowId}`}
       onTouchStartCapture={(e) => {
         setFocusedWindowId(props.windowId);
-        listDragWindow.start(e);
+        fileDragWindow.start(e);
         notePrimaryPointerPress();
       }}
-      onTouchMoveCapture={listDragWindow.move}
-      onTouchEndCapture={listDragWindow.end}
-      onTouchCancelCapture={listDragWindow.cancel}
-      canDrop={listDragWindow.canDrop}
-      onDragEnter={listDragWindow.enter}
-      onDragLeave={listDragWindow.leave}
-      onDrop={listDragWindow.drop}
+      onTouchMoveCapture={fileDragWindow.move}
+      onTouchEndCapture={fileDragWindow.end}
+      onTouchCancelCapture={fileDragWindow.cancel}
+      canDrop={fileDragWindow.canDrop}
+      onDragEnter={fileDragWindow.enter}
+      onDragLeave={fileDragWindow.leave}
+      onDrop={fileDragWindow.drop}
       onContextMenu={() => dismissOpenContextMenus()}
       onMouseUp={handleWindowMouseUp}
       onKeyDown={(e) => {

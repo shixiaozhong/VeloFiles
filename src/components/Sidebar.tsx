@@ -1,10 +1,11 @@
 // Navigation sidebar composing Quick Access, Favorites/Tags, Cloud Drives, This PC tree, WSL, Trash, and Settings footer.
-import { Scroll, signal, View } from "nsh";
+import { computed, linkedSignal, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../i18n";
 import {
   activeDialog,
   currentPath,
+  draggingShortcut,
   HOME_VIEW_PATH,
   isHomeView,
   isTrashView,
@@ -30,21 +31,19 @@ import {
   normalizeSidebarPath,
   SidebarShortcutsKeymap,
 } from "./sidebar/sidebarShared";
-import { createSidebarShortcutDragController } from "./sidebar/sidebarShortcutDrag";
 import { SidebarTreeSection } from "./sidebar/SidebarTreeSection";
 import { SidebarWslSection } from "./sidebar/SidebarWslSection";
 import { isMiddleAuxClick } from "./explorerMouseInteractions";
 
 export function Sidebar() {
-  const favoritesOpen = signal(true);
+  // Reopen the destination on shortcut drags without expanding it for normal files.
+  const movingShortcut = computed(() => !!draggingShortcut());
+  const favoritesOpen = linkedSignal(() => {
+    movingShortcut();
+    return true;
+  });
   const focusedShortcutPath = signal<string | null>(null);
   const extDragOverSidebar = signal(false);
-
-  const drag = createSidebarShortcutDragController({
-    ensureFavoritesOpen: () => {
-      if (!favoritesOpen()) favoritesOpen.set(true);
-    },
-  });
 
   const sidebarOverlaysIdle = () =>
     !activeDialog() &&
@@ -109,7 +108,6 @@ export function Sidebar() {
 
         {/* Draggable Quick Access Icon Grid (3 per row, interoperable with Favorites below) */}
         <SidebarQuickGrid
-          drag={drag}
           isShortcutCursor={isShortcutCursor}
           onFocusShortcut={(p) => focusedShortcutPath.set(p)}
         />
@@ -118,7 +116,6 @@ export function Sidebar() {
 
         {/* Draggable Favorites / Tags / Smart Collections Tabbed Section */}
         <SidebarFavoritesSection
-          drag={drag}
           favoritesOpen={() => favoritesOpen()}
           setFavoritesOpen={(open) => favoritesOpen.set(open)}
           toggleFavoritesOpen={() => favoritesOpen.update((v) => !v)}
@@ -182,7 +179,6 @@ export function Sidebar() {
         </View>
       </Scroll>
 
-      {/* Drag preview is rendered by the unified FileDragGhost overlay */}
 
       {/* Bottom Settings Footer aligned with StatusBar (h-8) and quiet update pill */}
       <SidebarFooter />

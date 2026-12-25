@@ -21,7 +21,6 @@ import {
   isCrossWindowTabDropHovered,
   isDiskTreeView,
   isDraggingFolders,
-  isDropTargetHovered,
   isHomeView,
   isLinuxView,
   isNonDirectoryPath,
@@ -36,7 +35,6 @@ import {
   openDroppedFoldersInTabs,
   openNewTab,
   openWindowCount,
-  registerDropTarget,
   registerTabBarDropRef,
   registerTabElement,
   reopenClosedTab,
@@ -47,13 +45,11 @@ import {
   splitPaneToNewTab,
   startTabDrag,
   chromeTranslucent,
-  TAB_BAR_DROP_SENTINEL,
   tabReorderIndicator,
   tabs,
   tabTitle,
   togglePinTab,
   toggleSidebar,
-  unregisterDropTarget,
   unregisterTabElement,
   updateTabDrag,
 } from "../store";
@@ -67,6 +63,7 @@ import {
   Text,
   TooltipBubble,
 } from "../ui";
+import { createFileDropTarget, createFolderDropTarget } from "./fileDrag";
 import {
   adjacentTabId,
   createTabDoubleClickDetector,
@@ -134,9 +131,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
     }
   };
 
+  const barDrop = createFileDropTarget(TAB_BAR_DROP_ID, () => ({ kind: "tab-bar" }));
   const draggingFolders = () => isDraggingFolders();
   const tabBarFolderDropHovered = () =>
-    isDropTargetHovered(TAB_BAR_DROP_ID) || extDropTabBar();
+    barDrop.hovered() || extDropTabBar();
   const hasDropIndicator = () =>
     Boolean(
       activePaneDrag() ||
@@ -242,7 +240,6 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
   cleanup(() => {
     tabScrollRef = null;
     registerTabBarDropRef(null);
-    unregisterDropTarget(TAB_BAR_DROP_ID);
   });
 
   return (
@@ -264,17 +261,11 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             const w = Math.floor(e.bounds.size.width);
             if (w > 0 && w !== tabBarWidth()) tabBarWidth.set(w);
           }}
-          ref={(r) => {
-            registerTabBarDropRef(r);
-            registerDropTarget({
-              id: TAB_BAR_DROP_ID,
-              kind: "tab-bar",
-              priority: 18,
-              ref: r,
-              getDestPath: () => TAB_BAR_DROP_SENTINEL,
-              getLabel: () => t("tabs.newTab"),
-            });
-          }}
+          ref={registerTabBarDropRef}
+          canDrop={barDrop.canDrop}
+          onDragEnter={barDrop.enter}
+          onDragLeave={barDrop.leave}
+          onDrop={barDrop.drop}
           onFileDragEnter={() => extDropTabBar.set(true)}
           onFileDragLeave={() => extDropTabBar.set(false)}
           onFileDrop={(e) => {
@@ -347,12 +338,15 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                 const smartCol = () => smartCollectionForPath(activePath());
                 const onSmart = () => isSmartView(activePath());
                 const dropId = `tab:${tab().id}`;
-                cleanup(() => {
-                  unregisterDropTarget(dropId);
-                  unregisterTabElement(tab().id);
-                });
+                const drop = createFolderDropTarget(
+                  dropId,
+                  () => isNonDirectoryPath(activePath()) ? "" : activePath(),
+                  title,
+                  "tab",
+                );
+                cleanup(() => unregisterTabElement(tab().id));
                 const dropHovered = () =>
-                  isDropTargetHovered(dropId) || isTabSplitDropHovered(tab().id);
+                  drop.hovered() || isTabSplitDropHovered(tab().id);
                 const reorderSide = () => tabReorderIndicator(tab().id);
                 const draggingTab = () => isTabBeingDragged(tab().id);
                 const canDragTab = () => tabs().length > 1 || openWindowCount() > 1;
@@ -408,18 +402,11 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                     <ContextMenu
                       trigger={
                         <View
-                          ref={(r) => {
-                            registerTabElement(tab().id, r);
-                            registerDropTarget({
-                              id: dropId,
-                              kind: "tab",
-                              priority: 25,
-                              ref: r,
-                              getDestPath: () =>
-                                isNonDirectoryPath(activePath()) ? "" : activePath(),
-                              getLabel: () => title(),
-                            });
-                          }}
+                          ref={(r) => registerTabElement(tab().id, r)}
+                          canDrop={drop.canDrop}
+                          onDragEnter={drop.enter}
+                          onDragLeave={drop.leave}
+                          onDrop={drop.drop}
                           onAuxClick={(e) => {
                             if (shouldMiddleClickCloseTab(e.button, Boolean(tab().pinned))) {
                               handleCloseTab(tab().id);

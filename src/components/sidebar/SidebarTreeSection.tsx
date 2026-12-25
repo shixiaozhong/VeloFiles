@@ -1,5 +1,5 @@
 // This PC (user home + drives) expandable folder tree section in the Sidebar.
-import { batch, cleanup, computed, linkedSignal, signal, View } from "nsh";
+import { batch, computed, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
@@ -10,16 +10,13 @@ import {
   drives,
   HOME_VIEW_PATH,
   importDroppedFiles,
-  isDropTargetHovered,
   isFavorite,
   keyboardZone,
   navigate,
   openNewTab,
-  registerDropTarget,
   setKeyboardZone,
   showHidden,
   toggleFavorite,
-  unregisterDropTarget,
 } from "../../store";
 import {
   Icon,
@@ -30,6 +27,7 @@ import {
   TooltipBubble,
   TruncatedText,
 } from "../../ui";
+import { createFolderDropTarget } from "../fileDrag";
 import {
   LOADING_SUFFIX,
   normalizeSidebarPath,
@@ -166,8 +164,9 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                 return Math.max(0, Math.min(1, (d.totalBytes - d.freeBytes) / d.totalBytes));
               };
               const treeDropId = `sidebar-tree:${normalizeSidebarPath(row().id)}`;
-              cleanup(() => unregisterDropTarget(treeDropId));
-              const treeDropHovered = () => isDropTargetHovered(treeDropId);
+              const drop = createFolderDropTarget(
+                treeDropId, () => row().id, () => row().label, "sidebar",
+              );
               const selectRow = () => {
                 batch(() => {
                   treeSelectedId.set(row().id);
@@ -193,16 +192,10 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                     trigger={(onContextMenu) => (
                       <View
                         onContextMenu={onContextMenu}
-                        ref={(r) =>
-                          registerDropTarget({
-                            id: treeDropId,
-                            kind: "sidebar",
-                            priority: 20,
-                            ref: r,
-                            getDestPath: () => row().id,
-                            getLabel: () => row().label,
-                          })
-                        }
+                        canDrop={drop.canDrop}
+                        onDragEnter={drop.enter}
+                        onDragLeave={drop.leave}
+                        onDrop={drop.drop}
                         onFileDragEnter={() => extDropFolder.set(row().id)}
                         onFileDragLeave={() => {
                           if (extDropFolder() === row().id) extDropFolder.set(null);
@@ -212,7 +205,7 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                           importDroppedFiles(e.uris, row().id);
                         }}
                         class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                          extDropFolder() === row().id || treeDropHovered()
+                          extDropFolder() === row().id || drop.hovered()
                             ? "border-primary bg-accent/60"
                             : active()
                               ? cursor()

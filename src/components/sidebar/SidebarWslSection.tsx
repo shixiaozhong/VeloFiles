@@ -1,5 +1,5 @@
 // Windows 11 File Explorer-aligned Linux (WSL) top-level tree node with lazy distro & folder expansion.
-import { cleanup, computed, signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { WslDistroItem } from "os-shell";
@@ -8,7 +8,6 @@ import { t } from "../../i18n";
 import {
   currentPath,
   importDroppedFiles,
-  isDropTargetHovered,
   isFavorite,
   isLinuxView,
   LINUX_VIEW_PATH,
@@ -16,10 +15,8 @@ import {
   openExplorerWindow,
   openInTerminal,
   openNewTab,
-  registerDropTarget,
   showHidden,
   toggleFavorite,
-  unregisterDropTarget,
   wslDistros,
 } from "../../store";
 import {
@@ -32,6 +29,7 @@ import {
   TooltipBubble,
   TruncatedText,
 } from "../../ui";
+import { createFolderDropTarget } from "../fileDrag";
 import { LOADING_SUFFIX, normalizeSidebarPath } from "./sidebarShared";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
 
@@ -209,8 +207,9 @@ export function SidebarWslSection() {
                 const active = () =>
                   normalizeSidebarPath(currentPath()) === normalizeSidebarPath(row().id);
                 const dropId = `sidebar-wsl:${normalizeSidebarPath(row().id)}`;
-                cleanup(() => unregisterDropTarget(dropId));
-                const dropHovered = () => isDropTargetHovered(dropId);
+                const drop = createFolderDropTarget(
+                  dropId, () => row().id, () => row().label, "sidebar",
+                );
                 const distroTooltip = () => {
                   const d = row().distro;
                   if (!d) return undefined;
@@ -234,16 +233,10 @@ export function SidebarWslSection() {
                     <ContextMenu
                       trigger={
                         <View
-                          ref={(r) =>
-                            registerDropTarget({
-                              id: dropId,
-                              kind: "sidebar",
-                              priority: 20,
-                              ref: r,
-                              getDestPath: () => row().id,
-                              getLabel: () => row().label,
-                            })
-                          }
+                          canDrop={drop.canDrop}
+                          onDragEnter={drop.enter}
+                          onDragLeave={drop.leave}
+                          onDrop={drop.drop}
                           onFileDragEnter={() => extDropFolder.set(row().id)}
                           onFileDragLeave={() => {
                             if (extDropFolder() === row().id) extDropFolder.set(null);
@@ -253,7 +246,7 @@ export function SidebarWslSection() {
                             importDroppedFiles(e.uris, row().id);
                           }}
                           class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                            extDropFolder() === row().id || dropHovered()
+                            extDropFolder() === row().id || drop.hovered()
                               ? "border-primary bg-accent/60"
                               : active()
                                 ? "border-transparent bg-accent"

@@ -108,7 +108,7 @@ import {
   COMPACT_LIST_COL_WIDTH,
   FileCompactList,
 } from "./file-list/FileCompactList";
-import { createFolderDropTarget } from "./file-list/fileDrag";
+import { createFolderDropTarget } from "./fileDrag";
 import { cancelPendingRename, createExternalDrop } from "./file-list/fileListInteractions";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
@@ -884,7 +884,6 @@ export function FileListView(props: {
           onMouseLeave={() => props.onHoverChange?.(false)}
           ref={(r) => {
             paneFocusRef = r;
-            paneDrop.ref(r);
           }}
           canDrop={paneDrop.canDrop}
           onDragEnter={paneDrop.enter}

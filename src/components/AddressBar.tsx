@@ -4,7 +4,7 @@ import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
 import { isMiddleAuxClick } from "./explorerMouseInteractions";
-import { createFolderDropTarget } from "./file-list/fileDrag";
+import { createFolderDropTarget } from "./fileDrag";
 import {
   archiveViewPath,
   canGoBack,
@@ -173,7 +173,6 @@ function AddressBreadcrumb(props: { item: VisibleBreadcrumbSegment }) {
   );
   return (
     <View
-      ref={drop.ref}
       canDrop={drop.canDrop}
       onDragEnter={drop.enter}
       onDragLeave={drop.leave}

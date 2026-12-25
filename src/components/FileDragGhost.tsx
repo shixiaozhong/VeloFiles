@@ -10,6 +10,7 @@ import {
   isArchiveView,
   type ActiveFileDrag,
   type PaneId,
+  type ShortcutZone,
 } from "../store";
 import { Badge, Icon, Text } from "../ui";
 
@@ -18,16 +19,17 @@ function FileDragBadge(props: { drag: ActiveFileDrag }) {
   const fromArchive = () => drag().paths.every((p) => isArchiveView(p));
   const label = () =>
     drag().paths.length === 1
-      ? drag().primaryName
+      ? drag().source.name
       : t("statusBar.countMany", { count: drag().paths.length });
   const actionBadge = () => {
     const target = hoveredDropTarget();
-    if (!target) return null;
+    if (!target || target.kind === "shortcut") return null;
     if (target.kind === "shelf") return t("dragGhost.addToShelf");
     if (target.kind === "favorites") return t("dragGhost.pinToFavorites");
     if (target.kind === "tab-bar") return t("dragGhost.openInNewTab");
     if (target.kind === "tag") return t("dragGhost.addTag", { label: target.label });
     if (target.kind === "tags-tab") return t("dragGhost.dropOnTag");
+    if (!("label" in target)) return null;
     if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
     return drag().mode === "copy"
       ? t("dragGhost.copyTo", { label: target.label })
@@ -40,7 +42,7 @@ function FileDragBadge(props: { drag: ActiveFileDrag }) {
     if (kind === "tab-bar") return "plus";
     if (kind === "tag" || kind === "tags-tab") return "tag";
     if (fromArchive()) return "folder-plus";
-    if (drag().fromSidebarShortcut && !kind) return "folder";
+    if (drag().source.kind === "sidebar-shortcut" && (!kind || kind === "shortcut")) return "folder";
     return drag().mode === "copy" ? "copy" : "file";
   };
 
@@ -58,39 +60,30 @@ function FileDragBadge(props: { drag: ActiveFileDrag }) {
   );
 }
 
-/** NSH anchors and clips the preview of the source row. */
-export function FileDragPreview(props: { pane: PaneId; path: string }) {
+/** NSH anchors and clips the preview of the source. */
+export function FileDragPreview(props: { path: string; pane?: PaneId; zone?: ShortcutZone }) {
   const source = () => {
     const drag = activeFileDrag();
-    return drag?.sourcePane === props.pane && drag.listSourcePath === props.path ? drag : null;
+    if (!drag || drag.source.path !== props.path) return null;
+    const source = drag.source;
+    if (source.kind === "file-entry") return source.pane === props.pane ? drag : null;
+    if (source.kind === "sidebar-shortcut") return source.zone === props.zone ? drag : null;
+    return !props.pane && !props.zone ? drag : null;
   };
   return (
-    <View class="pointer-events-none pl-3.5 pt-3.5">
+    <View
+      class="pointer-events-none pl-3.5 pt-3.5"
+      style={hoveredDropTarget()?.kind === "shelf" ? { transform: [{ translateY: -58 }] } : undefined}
+    >
       <If when={source()}>{(drag) => <FileDragBadge drag={drag()} />}</If>
     </View>
   );
 }
 
-/** Floating ghost pill that follows the pointer while dragging file(s), folder(s), or tabs. */
+/** Tab and pane gestures still draw their own floating preview. */
 export function FileDragGhost() {
-  const legacyDrag = () => {
-    const drag = activeFileDrag();
-    return drag?.listSourcePath ? null : drag;
-  };
   return (
     <>
-      <If when={legacyDrag()}>
-        {(drag) => (
-          <Overlay
-            anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-            placement="bottom"
-            align="start"
-          >
-            <FileDragBadge drag={drag()} />
-          </Overlay>
-        )}
-      </If>
-
       <If when={activeTabDrag()}>
         {(drag) => {
           const target = () => hoveredTabDropTarget();

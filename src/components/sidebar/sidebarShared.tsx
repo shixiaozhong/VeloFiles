@@ -15,31 +15,6 @@ import { Icon, type IconTone, MOTION_CLASSES, Text } from "../../ui";
 
 export const LOADING_SUFFIX = "::__loading";
 
-export interface ActiveDrag {
-  zone: ShortcutZone;
-  item: FavoriteFolder;
-  x: number;
-  y: number;
-}
-
-export interface DropTarget {
-  zone: ShortcutZone;
-  index: number;
-}
-
-export interface MeasuredRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export interface MeasuredItemRect extends MeasuredRect {
-  zone: ShortcutZone;
-  index: number;
-  path: string;
-}
-
 export interface VisibleTreeRow {
   id: string;
   label: string;
@@ -97,10 +72,6 @@ export function cloudTone(provider: string): IconTone {
     default:
       return "primary";
   }
-}
-
-export function pointInRect(x: number, y: number, r: MeasuredRect): boolean {
-  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }
 
 export function SectionHeader(props: {
