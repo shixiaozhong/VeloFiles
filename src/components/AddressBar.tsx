@@ -6,6 +6,7 @@ import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
 import { isMiddleAuxClick } from "./explorerMouseInteractions";
+import { createFolderDropTarget } from "./fileDrag";
 import {
   archiveViewPath,
   canGoBack,
@@ -72,6 +73,7 @@ import {
   type PathSuggestion,
 } from "../pathAutocomplete";
 import {
+  BreadcrumbButton,
   Icon,
   IconButton,
   Input,
@@ -79,7 +81,6 @@ import {
   MenuItem,
   Text,
   TooltipBubble,
-  TruncatedText,
 } from "../ui";
 import { estimateRenderedTextWidth } from "../ui/Primitives";
 
@@ -162,6 +163,35 @@ export function computeBreadcrumbLayout(
   });
 
   return { hidden, visible };
+}
+
+function AddressBreadcrumb(props: { item: VisibleBreadcrumbSegment }) {
+  // The enclosing Each keys the lifetime of this target by its full path.
+  const drop = createFolderDropTarget(
+    `breadcrumb:${props.item.segment.path}`,
+    () => props.item.segment.path,
+    () => props.item.segment.label,
+  );
+  return (
+    <View
+      canDrop={drop.canDrop}
+      onDragEnter={drop.enter}
+      onDragLeave={drop.leave}
+      onDrop={drop.drop}
+      onAuxClick={(e) => {
+        if (isMiddleAuxClick(e)) openNewTab(props.item.segment.path);
+      }}
+      class="min-w-0"
+    >
+      <BreadcrumbButton
+        label={props.item.segment.label}
+        accessibilityLabel={t("addressBar.navigateTo", { label: props.item.segment.label })}
+        onPress={() => navigate(props.item.segment.path)}
+        maxTextWidth={props.item.maxTextWidth}
+        dropHovered={drop.hovered()}
+      />
+    </View>
+  );
 }
 
 /** Active while editing the address bar path so Tab, arrows, and Escape drive autocomplete cleanly. */
@@ -556,33 +586,7 @@ export function AddressBar(props: {
                             <View class="px-0.5 shrink-0">
                               <Icon name="chevron-right" size={12} tone="muted" />
                             </View>
-                            <View
-                              onAuxClick={(e) => {
-                                if (isMiddleAuxClick(e)) {
-                                  openNewTab(item().segment.path);
-                                }
-                              }}
-                              class="min-w-0"
-                            >
-                              <BaseButton
-                                accessibilityLabel={t("addressBar.navigateTo", {
-                                  label: item().segment.label,
-                                })}
-                                onPress={() => navigate(item().segment.path)}
-                                style={{ ...rowShape(), maxWidth: item().maxTextWidth + 18 }}
-                                focusVisibleStyle={focusRing()}
-                                class={`h-6 min-w-0 flex-row items-center overflow-hidden px-2 ${rowFeedback()}`}
-                              >
-                                <TruncatedText
-                                  text={item().segment.label}
-                                  knownWidth={item().maxTextWidth}
-                                  style={{ maxWidth: item().maxTextWidth }}
-                                  class={`min-w-0 truncate text-xs font-medium ${
-                                    item().isCurrent ? "text-foreground" : "text-foreground"
-                                  }`}
-                                />
-                              </BaseButton>
-                            </View>
+                            <AddressBreadcrumb item={item()} />
                           </View>
                         )}
                       </Each>

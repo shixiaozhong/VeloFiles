@@ -256,6 +256,15 @@ export function bumpRefreshTick(pane?: PaneId, options?: { invalidateFolderSizes
   currentTabsStore().bumpRefreshTick(pane, options);
 }
 
+// Ancestor columns have independent directory resources outside the active pane listing.
+const columnListings = new Set<{ path: string; refresh: () => void }>();
+
+export function registerColumnListing(path: string, refresh: () => void) {
+  const listing = { path, refresh };
+  columnListings.add(listing);
+  return () => { columnListings.delete(listing); };
+}
+
 /** Pass actual entry paths, including both sides of a move. Only active tabs own listings. */
 export function refreshChangedPaths(paths: readonly string[], options?: { refreshDrives?: boolean }) {
   if (!paths.length) return;
@@ -270,6 +279,9 @@ export function refreshChangedPaths(paths: readonly string[], options?: { refres
     }
   }
   batch(() => {
+    for (const column of columnListings) {
+      if (affected(column.path)) column.refresh();
+    }
     for (const store of _tabsStores.values()) {
       const tab = store.activeTab();
       refreshPane(store, "left", tab.left.path);
@@ -282,6 +294,7 @@ export function refreshChangedPaths(paths: readonly string[], options?: { refres
 export function bumpRefreshTickAllWindows() {
   void refreshGlobalDrives();
   batch(() => {
+    for (const column of columnListings) column.refresh();
     for (const store of _tabsStores.values()) {
       store.bumpRefreshTick();
     }

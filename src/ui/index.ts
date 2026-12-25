@@ -4,6 +4,7 @@ export { Slider } from "shadcn-nsh/slider";
 export { ShortcutInput } from "shadcn-nsh/shortcut-input";
 export { ColorArea, ColorPicker, ColorSlider } from "shadcn-nsh/color-picker";
 export { Card } from "shadcn-nsh/card";
+export { BreadcrumbButton } from "./BreadcrumbButton";
 export { Button, IconButton, TooltipBubble } from "./Button";
 export type { ButtonSize, ButtonVariant } from "./Button";
 export { Dialog } from "./Dialog";

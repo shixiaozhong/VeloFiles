@@ -85,9 +85,8 @@ export interface FinishedTask {
   windowId: string;
   kind: TaskKind;
   label?: string;
-  status: TaskResult;
+  status: "failed";
 }
-const MAX_FINISHED_TASKS = 50;
 const finished = signal<FinishedTask[]>([]);
 export const finishedTasks = () => tasksForWindow(finished());
 
@@ -182,10 +181,9 @@ export function registerTask(kind: TaskKind, options: TaskOptions = {}): Backgro
         logWarn("tasks", `Could not release ${kind}`, err);
       } finally {
         releaseSlot?.();
-        if (!hidden && !retrying) {
-          finished.update((items) =>
-            [{ id, windowId, kind, label, status: result }, ...items].slice(0, MAX_FINISHED_TASKS),
-          );
+        // Operations already show a toast on success or cancellation.
+        if (result === "failed" && !hidden && !retrying) {
+          finished.update((items) => [{ id, windowId, kind, label, status: result }, ...items]);
         }
         notify();
         options.onFinish?.(result);

@@ -1,5 +1,5 @@
 import { dropFeedback, focusRing, rowFeedback, rowShape, rowState } from "../ui/chrome";
-import { cleanup, View } from "nsh";
+import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
@@ -14,14 +14,11 @@ import {
   gitShowStatusBarBranch,
   isGitStatusActive,
   isDraggingForShelf,
-  isDropTargetHovered,
   isNonDirectoryPath,
   paneIsGlobalSearch,
   rawEntries,
-  registerDropTarget,
   selectedEntries,
   setViewMode,
-  SHELF_DROP_SENTINEL,
   shelfCount,
   shelfOpen,
   shortcutLabel,
@@ -31,16 +28,14 @@ import {
   toggleDualPane,
   toggleShelf,
   triggerGitStatusRefresh,
-  unregisterDropTarget,
   viewMode,
   visibleEntries,
 } from "../store";
 import { Icon, IconButton, Separator, Text, TooltipBubble } from "../ui";
+import { createShelfDropTarget } from "./fileDrag";
 
 export function StatusBar() {
-  const SHELF_PILL_DROP_ID = "shelf:statusbar";
-  cleanup(() => unregisterDropTarget(SHELF_PILL_DROP_ID));
-  const shelfDropHovered = () => isDropTargetHovered(SHELF_PILL_DROP_ID);
+  const shelfDrop = createShelfDropTarget("shelf:statusbar");
   const draggingForShelf = () => isDraggingForShelf();
   const totalCount = () => rawEntries().length;
   const shownCount = () => visibleEntries().length;
@@ -169,47 +164,46 @@ export function StatusBar() {
 
       {/* Right: Shelf toggle + compact view & details toggles */}
       <View class="shrink-0 flex-row items-center gap-1">
-        <BaseButton
-          ref={(r) =>
-            registerDropTarget({
-              id: SHELF_PILL_DROP_ID,
-              kind: "shelf",
-              priority: 55,
-              ref: r,
-              getDestPath: () => SHELF_DROP_SENTINEL,
-              getLabel: () => t("shelf.title"),
-            })
-          }
-          testID="statusbar-shelf-btn"
-          selected={shelfOpen()}
-          accessibilityLabel={t("shelf.toggleTooltip")}
-          onPress={toggleShelf}
-          style={rowShape()}
-          focusVisibleStyle={focusRing()}
-          class={`h-6 shrink-0 flex-row items-center gap-1 border px-1.5 ${
-            shelfDropHovered()
-              ? dropFeedback()
-              : draggingForShelf()
-                ? `border-dashed ${dropFeedback(false)}`
-                : rowState(shelfOpen())
-          }`}
+        <View
+          canDrop={shelfDrop.canDrop}
+          onDragEnter={shelfDrop.enter}
+          onDragLeave={shelfDrop.leave}
+          onDrop={shelfDrop.drop}
         >
-          <Icon
-            name="inbox"
-            size={12}
-            tone={
-              shelfDropHovered() || draggingForShelf() || shelfOpen() || shelfCount() > 0
-                ? "primary"
-                : "muted"
-            }
-          />
-          <If when={shelfCount() > 0}>
-            <Text class="text-xs font-medium text-foreground tabular-nums">
-              {String(shelfCount())}
-            </Text>
-          </If>
-          <TooltipBubble label={t("shelf.toggleTooltip")} shortcut={shortcutLabel("fileShelf")} placement="top" />
-        </BaseButton>
+          <BaseButton
+            testID="statusbar-shelf-btn"
+            selected={shelfOpen()}
+            accessibilityLabel={t("shelf.toggleTooltip")}
+            onPress={toggleShelf}
+            style={rowShape()}
+            focusVisibleStyle={focusRing()}
+            class={`h-6 shrink-0 flex-row items-center gap-1 border px-1.5 ${
+              shelfDrop.hovered()
+                ? dropFeedback()
+                : draggingForShelf()
+                  ? `border-dashed ${dropFeedback(false)}`
+                  : rowState(shelfOpen())
+            }`}
+          >
+            <Icon
+              name="inbox"
+              size={12}
+              tone={
+                shelfDrop.hovered() || draggingForShelf() || shelfOpen() || shelfCount() > 0
+                  ? "primary"
+                  : "muted"
+              }
+            />
+            <If when={shelfCount() > 0}>
+              <Text class="text-xs font-medium text-foreground tabular-nums">
+                {String(shelfCount())}
+              </Text>
+            </If>
+            <If when={!draggingForShelf()}>
+              <TooltipBubble label={t("shelf.toggleTooltip")} shortcut={shortcutLabel("fileShelf")} placement="top" />
+            </If>
+          </BaseButton>
+        </View>
         <Separator vertical class="h-3 shrink-0" />
         <IconButton
           icon="list"

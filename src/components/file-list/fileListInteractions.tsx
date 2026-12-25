@@ -153,7 +153,7 @@ export function TagDots(props: { path: string }) {
 let lastPress = { pane: "" as string, path: "", at: 0 };
 
 let nextDropSlot = 1;
-export function allocateDropSlotId(pane: PaneId, mode: "grid" | "list"): string {
+export function allocateDropSlotId(pane: PaneId, mode: "grid" | "list" | "columns"): string {
   return `folder:${pane}:${mode}:${nextDropSlot++}`;
 }
 

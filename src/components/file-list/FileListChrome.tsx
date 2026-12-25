@@ -8,8 +8,6 @@ import { t } from "../../i18n";
 import {
   activePane,
   archiveViewPath,
-  cancelPaneDrag,
-  finishPaneDrag,
   goBack,
   goUp,
   HOME_VIEW_PATH,
@@ -34,11 +32,9 @@ import {
   setSort,
   setViewMode,
   splitPaneToNewTab,
-  startPaneDrag,
   swapDualPanes,
   syncPaneToOther,
   toggleDualPane,
-  updatePaneDrag,
   type DetailsColumnKey,
   type GridIconSize,
   type PaneId,
@@ -52,6 +48,7 @@ import {
   Text,
   TooltipBubble,
 } from "../../ui";
+import { paneDragValue, PaneDragPreview } from "../PaneDrag";
 
 function ColumnResizeHandle(props: {
   col: DetailsColumnKey;
@@ -352,20 +349,13 @@ export function DualPaneHeader(props: { pane: PaneId }) {
   return (
     <View
       testID={`pane-${pane()}-header`}
-      onMoveShouldSetResponder={(_e, g) => !editing() && Math.hypot(g.dx, g.dy) > 8}
-      onResponderGrant={(e) => {
-        const title = isHomeView(path())
-          ? t("common.home")
-          : isLinuxView(path())
-            ? t("sidebar.wsl")
-            : folderTitleFromPath(path());
-        startPaneDrag(pane(), title, e.pageX, e.pageY);
-        return true;
-      }}
-      onResponderMove={(e) => updatePaneDrag(e.pageX, e.pageY)}
-      onResponderRelease={finishPaneDrag}
-      onResponderTerminate={cancelPaneDrag}
-      onResponderTerminationRequest={() => false}
+      dragValue={editing() ? undefined : paneDragValue(pane())}
+      dragPreview={
+        <PaneDragPreview
+          title={isHomeView(path()) ? t("common.home")
+            : isLinuxView(path()) ? t("sidebar.wsl") : folderTitleFromPath(path())}
+        />
+      }
       class={`h-9 flex-row items-center gap-1 border-t-2 border-b border-b-border px-1.5 ${
         isActive()
           ? "border-t-primary bg-accent/55"

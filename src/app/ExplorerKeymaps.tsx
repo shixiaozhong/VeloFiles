@@ -2,6 +2,8 @@
 import type { InputRef, KeyBindingOptions } from "nsh";
 import { cleanup, effect, keymap } from "nsh";
 import { is3mfPath } from "../archivePath";
+import { fileDragWindow } from "../components/fileDrag";
+import { abortTabGesture } from "../components/tabDrag";
 import { cancelPendingRename } from "../components/file-list/fileListInteractions";
 import {
   activeDialog,
@@ -11,10 +13,8 @@ import {
   activeTabDrag,
   activeTabId,
   cancelConflictPrompt,
-  cancelFileDrag,
   cancelInlineRename,
   cancelPaneDrag,
-  cancelTabDrag,
   clearSelection,
   clearTypeAhead,
   closeDialog,
@@ -399,6 +399,13 @@ export function bindExplorerWindowKeymaps(options: {
   getSearchInput: () => InputRef | undefined;
   onCloseWindow: () => void;
 }) {
+  // Windows dispatches Escape with the copy/split modifier as a separate
+  // shortcut. NSH already cancels the unmodified gesture.
+  effect(() => {
+    if (activeFileDrag()) return keymap.bind("ctrl+escape", fileDragWindow.cancel, { when: "always" });
+    if (activeTabDrag()) return keymap.bind("shift+escape", abortTabGesture, { when: "always" });
+  });
+
   effect(() => {
     // Suspend all Explorer shortcuts while the user is recording a new keybinding in Settings.
     if (shortcutRecording() !== null) return;
@@ -551,9 +558,9 @@ export function bindExplorerWindowKeymaps(options: {
         } else if (inlineRename()) {
           cancelInlineRename();
         } else if (activeFileDrag()) {
-          cancelFileDrag();
+          fileDragWindow.cancel();
         } else if (activeTabDrag()) {
-          cancelTabDrag();
+          abortTabGesture();
         } else if (activePaneDrag()) {
           cancelPaneDrag();
         } else if (quickLookEntry()) {

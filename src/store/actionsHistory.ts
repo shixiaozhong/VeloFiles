@@ -4,6 +4,7 @@ import { batch, signal } from "nsh";
 import { FileSystem, type FileEntry, type TransferPair } from "explorer-fs";
 import { OsShell, type TrashItem } from "os-shell";
 import { folderTitleFromPath } from "../format";
+import type { NewFileType } from "../newItems";
 import { localizeNativeError, t } from "../i18n";
 import { isArchiveView } from "../archivePath";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
@@ -556,17 +557,22 @@ export function createFolder(name: string): string | null {
   }
 }
 
-export function createFile(name: string): string | null {
+export function createFile(name: string, ext: NewFileType = "txt", shortcutTarget = ""): string | null {
   try {
     const pane = activePane();
     const parent = paneState(pane).path;
+    if (isNonDirectoryPath(parent)) return t("actions.cannotCreateInView");
     const conflict = pathConflict({ write: [childPath(parent, name.trim())] });
     if (conflict) return conflict;
-    const created = FileSystem.createFile(parent, name);
+    const created = ext === "txt" || ext === "md"
+      ? FileSystem.createFile(parent, name)
+      : FileSystem.createDocument(parent, name, shortcutTarget);
     invalidateFolderSizesForPaths([created]);
     batch(() => {
       setDialogState(null);
-      updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
+      updatePane(pane, (p) => ({
+        ...p, selectedPaths: [created], selectionAnchor: created, selectionFocus: created,
+      }));
       refreshChangedPaths([created], { refreshDrives: false });
     });
     return null;

@@ -1,7 +1,7 @@
 import { CompactButton } from "../ui/Button";
 import { Checkbox } from "shadcn-nsh/checkbox";
 import { SelectField } from "../ui/SelectField";
-import { compactPress, dropFeedback, focusRing, panelStyle, rowFeedback, rowShape, segmentTrack } from "../ui/chrome";
+import { compactPress, focusRing, panelStyle, rowFeedback, rowShape, segmentTrack } from "../ui/chrome";
 import {
   MOVE_SUBFOLDER_OPTIONS,
   type ActionStepDraft,
@@ -75,6 +75,7 @@ import {
   TooltipBubble,
   TruncatedText,
 } from "../ui";
+import { TidyDragHandle } from "./TidyDragHandle";
 
 const FIELD_OPTIONS: readonly SmartConditionField[] = [
   "name",
@@ -150,7 +151,6 @@ function formatPreviewDest(resolvedDir: string, baseFolder: string, fileName?: s
 }
 
 const MAX_ACTION_STEPS = 5;
-const ACTION_ROW_PITCH = 42; // h-9 (36px) + gap-1.5 (6px)
 
 type StepEditorModalState = {
   mode: "add" | "edit";
@@ -198,8 +198,6 @@ export function TidyRuleDialog() {
     });
   }
   const stepEditor = resetOnOpen<StepEditorModalState>(null);
-  const draggingStepId = resetOnOpen<string | null>(null);
-  const draggingStepOffsetY = resetOnOpen(0);
   const error = resetOnOpen<string | null>(null);
   const pickingFolder = resetOnOpen(false);
   let nameInput: InputRef | undefined;
@@ -355,12 +353,6 @@ export function TidyRuleDialog() {
       return copy;
     });
     if (error()) error.set(null);
-  };
-
-  const moveActionStep = (index: number, delta: -1 | 1) => {
-    const target = actionSteps()[index];
-    if (!target) return;
-    reorderActionStep(target.id, index + delta);
   };
 
   const pickDestFolderForEditingStep = async () => {
@@ -1047,83 +1039,23 @@ export function TidyRuleDialog() {
           <View class="gap-1.5">
             <Each of={actionSteps()} key={(s) => s.id}>
               {(step, idx) => {
-                let dragStartPageY = 0;
-                let dragOriginIdx = 0;
                 const isMulti = () => actionSteps().length > 1;
-                const isDragging = () => draggingStepId() === step().id;
                 return (
                   <View
                     testID={`tidy-action-step-${idx()}`}
-                    style={{
-                      ...(isDragging() ? panelStyle("popover", true) : rowShape()),
-                      zIndex: isDragging() ? 10 : 0,
-                      transform: isDragging()
-                        ? [{ translateY: draggingStepOffsetY() }]
-                        : undefined,
-                    }}
-                    class={`h-9 flex-row items-center gap-2 border px-2 ${
-                      isDragging()
-                        ? dropFeedback()
-                        : `border-border bg-card ${rowFeedback()}`
-                    }`}
+                    style={rowShape()}
+                    class={`relative h-9 flex-row items-center gap-2 border border-border bg-card px-2 ${rowFeedback()}`}
                   >
                     <If when={isMulti()}>
-                      <View
+                      <TidyDragHandle
+                        kind="tidy-step"
+                        id={step().id}
+                        index={idx()}
+                        label={formatActionStepSummary(step())}
                         testID={`tidy-drag-step-${idx()}`}
-                        focusable
-                        accessibilityLabel={t("tidyRules.editor.dragStepA11y", {
-                          index: idx() + 1,
-                        })}
-                        style={{ cursor: isDragging() ? "grabbing" : "grab" }}
-                        onStartShouldSetResponder={() => actionSteps().length > 1}
-                        onMoveShouldSetResponder={() => actionSteps().length > 1}
-                        onResponderTerminationRequest={() => false}
-                        onResponderGrant={(e) => {
-                          dragStartPageY = e.pageY;
-                          dragOriginIdx = actionSteps().findIndex((s) => s.id === step().id);
-                          draggingStepId.set(step().id);
-                          draggingStepOffsetY.set(0);
-                          return true;
-                        }}
-                        onResponderMove={(e) => {
-                          const list = actionSteps();
-                          if (list.length <= 1) return;
-                          const dy = e.pageY - dragStartPageY;
-                          const targetIdx = Math.max(
-                            0,
-                            Math.min(
-                              list.length - 1,
-                              dragOriginIdx + Math.round(dy / ACTION_ROW_PITCH),
-                            ),
-                          );
-                          reorderActionStep(step().id, targetIdx);
-                          const residual = dy - (targetIdx - dragOriginIdx) * ACTION_ROW_PITCH;
-                          draggingStepOffsetY.set(
-                            Math.max(
-                              -ACTION_ROW_PITCH * 0.6,
-                              Math.min(ACTION_ROW_PITCH * 0.6, residual),
-                            ),
-                          );
-                        }}
-                        onResponderRelease={() => {
-                          draggingStepId.set(null);
-                          draggingStepOffsetY.set(0);
-                        }}
-                        onResponderTerminate={() => {
-                          draggingStepId.set(null);
-                          draggingStepOffsetY.set(0);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "ArrowUp") {
-                            moveActionStep(idx(), -1);
-                          } else if (e.key === "ArrowDown") {
-                            moveActionStep(idx(), 1);
-                          }
-                        }}
-                        class="h-full w-5 shrink-0 items-center justify-center opacity-60 hover:opacity-100 focus-visible:outline-none"
-                      >
-                        <Icon name="grip-vertical" size={14} tone="muted" />
-                      </View>
+                        accessibilityLabel={t("tidyRules.editor.dragStepA11y", { index: idx() + 1 })}
+                        reorder={reorderActionStep}
+                      />
                     </If>
 
                     <BaseButton

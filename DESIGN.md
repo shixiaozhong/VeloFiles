@@ -49,10 +49,12 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | State Change | Tool & Tokens | Reduced Motion |
 | --- | --- | --- |
 | Toolbar / command button hover | Library button hover or list wash | Instant feedback |
+| File drag over a breadcrumb | Highlight the valid destination with the theme drop feedback and a primary outline. The drag badge shows the action and folder. Both update immediately with the pointer. | Instant |
 | Toolbar / command button press | Theme button press or compact press feedback | No transform |
 | Shift over the toolbar or menu delete action | Swap the label and shortcut immediately, keeping the icon and press feedback in place | Same instant label change |
 | Sidebar item & file row hover / press | Current list hover, press and selected fills, without scaling | Instant |
 | Active tab switch & overflow scroll | Theme indicator, smooth scroll into view | Instant scroll |
+| New menu and document dialog | Reuse the menu and dialog transitions. Show system icons with a fallback and group related document types with separators. Selecting a type opens its naming field with the base name selected. | No additional animation |
 | Dropdown Menu & ContextMenu open / close | Theme menu popup recipe | Library reduced motion settings |
 | Dialog (New Folder / New File / Rename) open / close | `Dialog` `animation="fade"` | Instant |
 | Grid image to Quick Look and back | Shared image bounds with object containment (base, 240ms) when both surfaces are ready | Instant, skip the shared transition |
@@ -63,7 +65,13 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Sidebar update pill & download spinner | `animate-spin` loop while downloading; `MOTION_CLASSES.buttonPress` (`active:scale-[0.97]`) on action pill | `motion-reduce:animate-none` / `motion-reduce:active:scale-100` |
 | File Shelf dock show / hide & drop highlight | `LayoutAnimation` (`200ms`) on open/close; `transition-colors duration-120` drop-target highlight | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Transfer pause / resume banner state | Semantic `warning` progress bar & icon swap with instant pause/resume button feedback | Instant |
-| Tab drag-to-detach ghost | Floating `FileDragGhost` badge & icon swap (`external-link`) when dragged away from the tab bar | Instant |
+| Task results | Remove progress immediately on completion or cancellation. Use the existing toast for feedback and keep only failures in the bottom bar until dismissed. | Instant |
+| File list, shortcut and Shelf drags | NSH `dragPreview` follows the pointer. Highlight valid folders, shortcuts, tags, Shelf surfaces and tab destinations. Update the badge on hover and Ctrl changes. Clear on release, Escape or handoff to Windows. | Instant, no added transitions |
+| Sidebar drag between sections | Highlight the insertion slot immediately. Hovering over the Favorites or Tags switch for 320 ms reveals its targets while keeping the drag source mounted. | Keep the hover delay, no animated transition |
+| Column drags | Use the file preview for ancestor and active rows. Dim sources and highlight the receiving column or folder. | Instant |
+| Pane header drag | Move the NSH preview with the pointer. Highlight the opposite pane for swap or the title bar for detach. Clear on drop or Escape. | Instant |
+| Organizer rules and steps | Show a grip and label preview. Highlight the receiving row and apply the new order only on release. | Instant |
+| Tab drag | NSH moves the preview. Show an insertion line on reorder, a highlighted tab after 400 ms of dwell or immediately with Shift, and a left or right highlight over the workspace. Show a window badge for detach or transfer. | Keep the dwell delay, no animation |
 | Release Notes ("What's New") modal | `Dialog` `animation="fade"` | Instant |
 | First-run Welcome Onboarding modal (`OnboardingModal`) | Modal fade with immediate chip selection | Instant |
 | DiskTree mode switcher (`Analyzer` / `Duplicates` / `Health`) & filter pills | Theme tab indicator and focus ring | Instant |

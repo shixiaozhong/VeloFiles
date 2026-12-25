@@ -733,6 +733,7 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
     await app.press("id:official-plugin-install-btn-official.file-preview-pack");
     await app.waitFor("id:plugin-review-approve");
     await app.press("id:plugin-review-approve");
+    await app.waitFor("id:plugin-review-approve", { state: "gone" });
     await app.waitFor("id:official-plugin-manage-btn-official.file-preview-pack");
     await app.press("id:official-plugin-manage-btn-official.file-preview-pack");
     await app.waitFor("id:plugin-settings-subpage");

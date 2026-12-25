@@ -1,7 +1,7 @@
 // E2E tests for file transfer, conflicts, undo/redo, tags, batch rename, drag & drop, and folder sizes.
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
-import type { SystemIconRequest, TrashItem } from "os-shell";
+import { OsShell, type SystemIconRequest, type TrashItem } from "os-shell";
 import { renameSelectionEnd } from "../src/components/InlineRenameInput";
 import { formatBytes, pathToFileUrl } from "../src/format";
 import { createExternalDrop } from "../src/components/file-list/fileListInteractions";
@@ -291,6 +291,9 @@ test("partially completed cut can be undone, redone and retried for remaining fi
     await app.keyboard.press("mod+v");
     await app.waitFor("label:a.txt");
     await app.waitUntil(() => app.texts().some((text) => text.includes("Moved 1 of 2")));
+    await app.waitFor("id:transfer-results >> text:Failed");
+    await app.press("id:tasks-clear-finished");
+    await app.waitFor("id:transfer-results", { state: "gone" });
     await app.keyboard.press("mod+z");
     await app.waitFor("This folder is empty");
     expect((await FileSystem.listDir(source, true)).entries[0].name).toBe("a.txt");
@@ -628,6 +631,7 @@ test("cutting a folder preserves nested tags at the collision-resolved destinati
     await app.keyboard.press("mod+v");
     await app.waitFor("id:transfer-conflict-dialog");
     await app.press("id:conflict-keep-both");
+    await app.waitFor("id:transfer-conflict-dialog", { state: "gone" });
     await app.waitFor("label:docs - Copy");
     const moved = (dest + "\\docs - Copy\\notes.txt").toLowerCase();
     await app.waitUntil(() => tagPaths().includes(moved));
@@ -728,6 +732,111 @@ test("resolves copy and move name conflicts with Overwrite, Skip, Keep both, and
     );
     expect(afterBatch.get("x.txt")).toBe(nonEmptySize);
     expect(afterBatch.get("y.txt")).toBe(nonEmptySize);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("New menu creates the chosen format and protects existing files", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "new-types-" + Date.now());
+  try {
+    FileSystem.createFile(root, "New Markdown document.md");
+    FileSystem.writeTextFile(root + "\\keep.json", "original");
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:keep.json");
+    const choose = async (label: string) => {
+      // The previous dialog can still cover the toolbar during its exit animation.
+      await app.waitFor("id:dialog-submit", { state: "gone" });
+      await app.press("id:new-menu-trigger");
+      await app.waitFor("label:" + label);
+      expect(app.shows("label:ZIP archive")).toBe(false);
+      await app.press("label:" + label);
+      await app.waitFor("id:dialog-name-input");
+    };
+    await choose("Markdown document");
+    expect(app.value("id:dialog-name-input")).toBe("New Markdown document (2).md");
+    await app.keyboard.press("m");
+    expect(app.value("id:dialog-name-input")).toBe("m.md");
+    await app.keyboard.press("enter");
+    await app.waitFor("label:m.md");
+
+    await choose("JSON file");
+    await app.keyboard.press("mod+a");
+    await app.type("id:dialog-name-input", "keep");
+    await app.press("id:dialog-submit");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("already exists")));
+    expect((await FileSystem.statEntries([root + "\\keep.json"]))[0].size).toBe(8);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+
+    for (const [label, ext] of [
+      ["Word document", "docx"], ["Excel worksheet", "xlsx"], ["PowerPoint presentation", "pptx"],
+      ["BMP image", "bmp"], ["CSV file", "csv"], ["JSON file", "json"],
+    ]) {
+      await choose(label);
+      const name = app.value("id:dialog-name-input")!;
+      expect(name.endsWith("." + ext)).toBe(true);
+      await app.press("id:dialog-submit");
+      await app.waitFor("label:" + name);
+      expect((await FileSystem.statEntries([root + "\\" + name]))[0].size > 0).toBe(true);
+    }
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("New shortcut from the blank area menu checks the target and accepts a folder", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "new-folder-link-" + Date.now());
+  try {
+    const folder = FileSystem.createDir(root, "Example");
+    FileSystem.createFile(root, "Example - Shortcut.lnk");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: { "os-shell": { "OsShell.pickFolder": () => folder } },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:Example");
+    await app.rightClick("id:pane-left-row-gutter >> nth=0");
+    await app.waitFor("More options");
+    await app.hover("text:New >> nth=1");
+    await app.waitFor("label:Shortcut");
+    expect(app.shows("label:ZIP archive")).toBe(false);
+    await app.press("label:Shortcut");
+    await app.waitFor("id:shortcut-target-input");
+    await app.press("id:dialog-submit");
+    await app.waitFor("Enter or choose an existing file or folder path.");
+    await app.press("label:Choose folder");
+    await app.waitUntil(() => app.value("id:shortcut-target-input") === folder);
+    const name = "Example - Shortcut (2).lnk";
+    expect(app.value("id:dialog-name-input")).toBe(name);
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+    expect(OsShell.resolveShortcutTarget(root + "\\" + name)?.toLowerCase()).toBe(folder.toLowerCase());
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("New shortcut uses the selection and resolves to the original item", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "new-shortcut-" + Date.now());
+  try {
+    const source = FileSystem.createFile(root, "original.txt");
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:original.txt");
+    await app.press("label:original.txt");
+    await app.press("id:new-menu-trigger");
+    await app.press("label:Shortcut");
+    await app.waitFor("id:shortcut-target-input");
+    expect(app.value("id:shortcut-target-input")).toBe(source);
+    const name = app.value("id:dialog-name-input")!;
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+    expect(OsShell.resolveShortcutTarget(root + "\\" + name)?.toLowerCase()).toBe(source.toLowerCase());
   } finally {
     FileSystem.deleteEntries([root]);
   }
@@ -899,6 +1008,195 @@ test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo"
     } finally {
       FileSystem.deleteEntries([otherTabDir]);
     }
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+async function directoryNames(dir: string) {
+  return (await FileSystem.listDir(dir, true)).entries.map((entry) => entry.name).sort();
+}
+
+for (const mode of ["Details", "List", "Small icons"]) {
+  test(`drags a selection into a folder in ${mode} and honors Ctrl release`, async () => {
+    const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "list-drag-" + Date.now());
+    try {
+      const dest = FileSystem.createDir(root, "destination");
+      FileSystem.createFile(root, "first.txt");
+      FileSystem.createFile(root, "second.txt");
+      const app = await open(APP_ENTRY, DESKTOP);
+      await app.waitFor("App.tsx");
+      await enterFolder(app, root);
+      await app.waitFor("label:first.txt");
+      if (mode !== "Details") {
+        await app.press("id:view-menu-trigger");
+        await app.waitFor(`label:${mode}`);
+        await app.press(`label:${mode}`);
+        await app.waitFor(mode === "List" ? "id:pane-left-compact-list" : "id:pane-left-grid");
+      }
+      await app.press("label:first.txt");
+      await app.keyboard.down("ctrl");
+      await app.press("label:second.txt");
+      await app.waitFor("2 selected");
+      await app.dragAndHold("label:first.txt", "label:destination");
+      await app.waitFor("Copy to destination");
+      await app.keyboard.up("ctrl");
+      await app.drop();
+      await app.waitFor("label:first.txt", { state: "gone" });
+      expect(await directoryNames(root)).toEqual(["destination"]);
+      expect(await directoryNames(dest)).toEqual(["first.txt", "second.txt"]);
+    } finally {
+      FileSystem.deleteEntries([root]);
+    }
+  });
+}
+
+test("updates the drop folder when scrolling a virtual list during a drag", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "scroll-drag-" + Date.now());
+  try {
+    const folders = new Map<string, string>();
+    for (let i = 0; i < 100; i++) {
+      const name = "folder-" + String(i).padStart(2, "0");
+      folders.set(name, FileSystem.createDir(root, name));
+    }
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:folder-00");
+    await app.dragAndHold("label:folder-00", "label:folder-06");
+    await app.waitFor("Move to folder-06");
+    await app.scroll("id:pane-left-list", 2800);
+    await app.waitUntil(() => app.texts().some((t) => /^Move to folder-[6-9]/.test(t)));
+    const dest = app.texts().find((t) => t.startsWith("Move to folder-"))!.slice("Move to ".length);
+    await app.drop();
+    await app.waitFor(`Moved 1 item to ${dest}`);
+    expect(await directoryNames(folders.get(dest)!)).toEqual(["folder-00"]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("drops on a file in the opposite pane using the pane directory", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "pane-drag-" + Date.now());
+  try {
+    const left = FileSystem.createDir(root, "left-side");
+    const right = FileSystem.createDir(root, "right-side");
+    FileSystem.createFile(left, "source.txt");
+    FileSystem.createFile(right, "existing.txt");
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, left);
+    await app.waitFor("label:source.txt");
+    await app.press("label:Dual pane >> nth=0");
+    await app.waitFor("id:pane-right-header");
+    await app.press("label:Edit right pane path");
+    await app.waitFor("id:pane-right-path-input");
+    await app.keyboard.press("backspace");
+    await app.type("id:pane-right-path-input", right);
+    await app.keyboard.press("enter");
+    await app.waitFor("label:existing.txt");
+    await app.dragAndHold("label:source.txt", "label:existing.txt");
+    await app.waitFor("Move to right-side");
+    await app.drop();
+    await app.waitFor("Moved 1 item to right-side");
+    expect(await directoryNames(left)).toEqual([]);
+    expect(await directoryNames(right)).toEqual(["existing.txt", "source.txt"]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("accepts Shelf drags on folder rows and breadcrumbs", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "shelf-drag-" + Date.now());
+  try {
+    const parent = FileSystem.createDir(root, "Parent");
+    const child = FileSystem.createDir(parent, "Child");
+    const dest = FileSystem.createDir(child, "destination");
+    FileSystem.createFile(child, "staged.txt");
+    const app = await open(APP_ENTRY, { ...DESKTOP, width: 1600 });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, child);
+    await app.waitFor("label:staged.txt");
+    await app.press("label:staged.txt");
+    await app.press("id:commandbar-add-shelf-btn");
+    const item = "id:shelf-item-staged.txt";
+    await app.waitFor(item);
+    await app.keyboard.down("ctrl");
+    await app.dragAndHold(item, "label:destination");
+    await app.waitFor("Copy to destination");
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor("Copied 1 item to destination");
+    await app.dragAndHold(item, "label:Navigate to Parent");
+    await app.waitFor("Move to Parent");
+    await app.drop();
+    await app.waitFor("Moved 1 item to Parent");
+    expect(await directoryNames(dest)).toEqual(["staged.txt"]);
+    expect(await directoryNames(parent)).toEqual(["Child", "staged.txt"]);
+    expect(await directoryNames(child)).toEqual(["destination"]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("drops files on address bar breadcrumbs to move, undo, or Ctrl-copy", async () => {
+  const app = await open(APP_ENTRY, { ...DESKTOP, width: 1600 });
+  await app.waitFor("App.tsx");
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "crumb-" + Date.now());
+  try {
+    const parent = FileSystem.createDir(root, "Parent");
+    const child = FileSystem.createDir(parent, "Child");
+    FileSystem.createFile(child, "report.txt");
+    await enterFolder(app, child);
+    const file = "label:report.txt";
+    await app.waitFor(file);
+
+    // Check the drive target without writing to the root of the developer's drive.
+    const drive = FileSystem.pathSegments(child)[0].label;
+    await app.dragAndHold(file, `label:Navigate to ${drive}`);
+    await app.waitFor(`Move to ${drive}`);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:file-drag-ghost", { state: "gone" });
+    await app.drop();
+    expect(await directoryNames(child)).toEqual(["report.txt"]);
+
+    await app.dragAndHold(file, "label:Navigate to Parent");
+    await app.waitFor("Move to Parent");
+    await app.drop();
+    await app.waitFor(file, { state: "gone" });
+    expect(await directoryNames(parent)).toEqual(["Child", "report.txt"]);
+    expect(await directoryNames(child)).toEqual([]);
+
+    await app.keyboard.press("mod+z");
+    await app.waitFor(file);
+    expect(await directoryNames(parent)).toEqual(["Child"]);
+
+    await app.keyboard.down("ctrl");
+    await app.dragAndHold(file, "label:Navigate to Child");
+    await app.waitFor("id:file-drag-ghost");
+    expect(app.shows("Copy to Child")).toBe(false);
+    await app.drop();
+    expect(await directoryNames(child)).toEqual(["report.txt"]);
+
+    const ancestor = root.split("\\").pop()!;
+    await app.dragAndHold(file, `label:Navigate to ${ancestor}`);
+    await app.waitFor(`Copy to ${ancestor}`);
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor(`Copied 1 item to ${ancestor}`);
+    expect(app.shows("id:transfer-results")).toBe(false);
+    expect(await directoryNames(root)).toEqual(["Parent", "report.txt"]);
+    expect(await directoryNames(child)).toEqual(["report.txt"]);
+
+    // Ctrl can also be pressed after the pointer stops over the target.
+    await app.dragAndHold(file, "label:Navigate to Parent");
+    await app.waitFor("Move to Parent");
+    await app.keyboard.down("ctrl");
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor("Copied 1 item to Parent");
+    expect(await directoryNames(parent)).toEqual(["Child", "report.txt"]);
+    expect(await directoryNames(child)).toEqual(["report.txt"]);
   } finally {
     FileSystem.deleteEntries([root]);
   }
@@ -1139,12 +1437,9 @@ test("shows live non-blocking delete progress banner and supports cancelling mid
     await app.waitFor("Deletion cancelled");
     expect(jobCancelled).toBe(true);
 
-    // The result stays inline after the live controls disappear.
-    await app.waitFor("id:transfer-results");
-    await app.waitFor("Cancelled");
+    // Only the toast reports cancellation, with no duplicate task row.
+    expect(app.shows("id:transfer-results")).toBe(false);
     expect(app.shows("id:task-center-toggle")).toBe(false);
-    await app.press("id:tasks-clear-finished");
-    await app.waitFor("id:transfer-results", { state: "gone" });
     expect(app.storage()["explorer.tasks.v1"]).toBe(undefined);
   } finally {
     FileSystem.deleteEntries([root]);
@@ -1212,10 +1507,9 @@ for (const mode of ["Details", "List", "Small icons", "Columns view"]) {
       await app.waitFor("label:drop-target");
       await app.dropFiles("label:drop-target", [pathToFileUrl(source)]);
       await app.waitUntil(() => app.texts().some((t) => t.includes("Copied 1 item to")));
-      const names = async (dir: string) => (await FileSystem.listDir(dir, true)).entries.map((e) => e.name);
-      expect(await names(folder)).toEqual(["external file.txt"]);
-      expect(await names(pane)).toEqual(["drop-target"]);
-      expect(await names(root)).toContain("external file.txt");
+      expect(await directoryNames(folder)).toEqual(["external file.txt"]);
+      expect(await directoryNames(pane)).toEqual(["drop-target"]);
+      expect(await directoryNames(root)).toContain("external file.txt");
     } finally {
       FileSystem.deleteEntries([root]);
     }

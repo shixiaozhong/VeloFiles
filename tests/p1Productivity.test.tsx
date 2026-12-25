@@ -78,6 +78,120 @@ test("File Shelf collects files across folders, copies them, and moves them with
   }
 });
 
+test("reorders sidebar shortcuts, moves between zones and keeps the source on tag hover", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "shortcut-drag-" + Date.now());
+  try {
+    const shortcut = (label: string) => ({ label, path: FileSystem.createDir(root, label) });
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        "explorer.prefs.v1": JSON.stringify({
+          quickGridCustomized: true,
+          quickGrid: [shortcut("North"), shortcut("South")],
+          favorites: [shortcut("East"), shortcut("West")],
+        }),
+      },
+    });
+    await app.waitFor("label:Favorite East");
+    const north = "label:North";
+    const south = "label:South";
+    const east = "label:Favorite East";
+    const west = "label:Favorite West";
+    await app.drag(south, north);
+    await app.waitUntil(() => app.layout(south)!.x < app.layout(north)!.x);
+    await app.drag(west, east);
+    await app.waitUntil(() => app.layout(west)!.y < app.layout(east)!.y);
+    await app.drag(north, west);
+    await app.waitFor("label:Favorite North");
+    await app.drag(east, south);
+    await app.waitFor("label:East");
+    expect(app.layout("label:East")!.x < app.layout(south)!.x).toBe(true);
+
+    await app.dragAndHold(west, "id:sidebar-tags-tab-btn");
+    await app.waitFor("id:sidebar-tag-red");
+    await app.waitFor("id:file-drag-ghost");
+    await app.keyboard.press("escape");
+    await app.drop();
+    await app.waitFor("id:file-drag-ghost", { state: "gone" });
+    await app.press("id:sidebar-favorites-tab-btn");
+    await app.waitFor(west);
+    expect((await FileSystem.listDir(root, true)).entries.map((e) => e.name).sort()).toEqual([
+      "East", "North", "South", "West",
+    ]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("accepts a favorite in the empty icon grid and drops files into the new shortcut", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "empty-grid-" + Date.now());
+  try {
+    const path = FileSystem.createDir(root, "Work");
+    FileSystem.createFile(root, "draft.txt");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        "explorer.prefs.v1": JSON.stringify({
+          quickGridCustomized: true, quickGrid: [], favorites: [{ label: "Work", path }],
+        }),
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:draft.txt");
+    const favorite = "label:Favorite Work";
+    const row = app.layout(favorite)!;
+    // The empty grid appears below Home only once a favorite starts moving.
+    const zone = app.layout("id:sidebar-favorites-drop")!;
+    await app.dragAndHold(favorite, { x: 0, y: zone.y + 12 - (row.y + row.height / 2) });
+    await app.waitFor("id:sidebar-quick-grid");
+    await app.drop();
+    const gridItem = "id:sidebar-quick-grid >> label:Work";
+    await app.waitFor(gridItem);
+    await app.drag("label:draft.txt", gridItem);
+    await app.waitFor("Moved 1 item to Work");
+    expect((await FileSystem.listDir(path, true)).entries.map((e) => e.name)).toEqual(["draft.txt"]);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("drops on the Shelf button and panel, then Ctrl-copies a staged file to a favorite", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "dock-drag-" + Date.now());
+  try {
+    const dest = FileSystem.createDir(root, "inbox");
+    FileSystem.createFile(root, "first.txt");
+    FileSystem.createFile(root, "second.txt");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        "explorer.prefs.v1": JSON.stringify({ favorites: [{ label: "Inbox", path: dest }] }),
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:first.txt");
+    await app.drag("label:first.txt", "id:statusbar-shelf-btn");
+    const first = "id:shelf-item-first.txt";
+    await app.waitFor(first);
+    await app.drag("label:second.txt", "id:shelf-panel");
+    await app.waitFor("id:shelf-item-second.txt");
+    await app.dragAndHold(first, "id:statusbar-shelf-btn");
+    expect(app.texts("id:file-drag-ghost")).toEqual(["first.txt"]);
+    await app.drop();
+    await app.dragAndHold(first, "label:Favorite Inbox");
+    await app.waitFor("Move to inbox");
+    await app.keyboard.down("ctrl");
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor("Copied 1 item to inbox");
+    expect((await FileSystem.listDir(dest, true)).entries.map((e) => e.name)).toEqual(["first.txt"]);
+    expect((await FileSystem.listDir(root, true)).entries.length).toBe(3);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("TransferProgressBanner supports pausing, resuming, and cancelling an active transfer", async () => {
   const curDir = FileSystem.currentDir();
   const root = FileSystem.createDir(curDir + "\\.nsh", "pause-transfer-e2e-" + Date.now());
@@ -218,6 +332,15 @@ test("Sidebar renders detected Cloud Drives and WSL distributions, navigates on 
     await app.waitFor("id:sidebar-linux-root");
     expect(app.shows("id:sidebar-wsl-Ubuntu-24.04")).toBe(false);
 
+    // The sidebar's NSH targets should resolve the actual provider paths.
+    await enterFolder(app, root);
+    await app.waitFor("label:UbuntuDemo");
+    await app.dragAndHold("label:UbuntuDemo", "id:sidebar-cloud-onedrive");
+    await app.waitFor("Move to OneDrive - Personal");
+    await app.keyboard.press("escape");
+    await app.drop();
+    await app.waitFor("id:file-drag-ghost", { state: "gone" });
+
     // Clicking Cloud Drive navigates into its folder
     await app.press("id:sidebar-cloud-onedrive");
     await app.waitFor("label:cloud-doc.txt");
@@ -229,6 +352,13 @@ test("Sidebar renders detected Cloud Drives and WSL distributions, navigates on 
     // Expanding Linux node reveals distros, and expanding a distro reveals its Linux subfolders
     await app.press("id:sidebar-linux-toggle");
     await app.waitFor("id:sidebar-wsl-Ubuntu-24.04");
+    await enterFolder(app, fakeOneDrive);
+    await app.waitFor("label:cloud-doc.txt");
+    await app.keyboard.down("ctrl");
+    await app.drag("label:cloud-doc.txt", "id:sidebar-wsl-Ubuntu-24.04");
+    await app.keyboard.up("ctrl");
+    await app.waitFor("Copied 1 item to UbuntuDemo");
+    expect((await FileSystem.listDir(fakeWslDir, true)).entries.map((e) => e.name)).toContain("cloud-doc.txt");
     await app.press("id:sidebar-wsl-toggle-Ubuntu-24.04");
     await app.waitFor("label:home");
 

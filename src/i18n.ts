@@ -130,6 +130,7 @@ export function localizeNativeError(raw: string): string {
       dest: restore[2], backup: restore[3], error: localizeNativeError(restore[4]),
     });
   }
+  if (msg === "Invalid shortcut target.") return t("dialogs.invalidShortcutTarget");
   if (msg.startsWith("RECYCLE_TOO_LARGE:")) return t("nativeErrors.recycleTooLarge");
   if (msg.startsWith("RECYCLE_UNAVAILABLE:")) return t("nativeErrors.recycleUnavailable");
   if (msg === "Recycle Bin operation cancelled.") return t("nativeErrors.recycleCancelled");

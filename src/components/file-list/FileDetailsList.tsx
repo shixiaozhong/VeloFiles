@@ -6,15 +6,12 @@ import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
 import {
-  cancelFileDrag,
   clearSelection,
   clearTypeAhead,
   compactView,
   dualPaneEnabled,
-  finishFileDrag,
   folderSizeFor,
   isArchiveView,
-  isDropTargetHovered,
   isFolderSizeCalculating,
   isSmartView,
   isInlineRenaming,
@@ -23,17 +20,16 @@ import {
   openQuickLook,
   paneIsGlobalSearch,
   paneState,
-  registerDropTarget,
   requestPaneFocus,
   selectOnly,
   setActivePane,
   showFileExtensions,
   smoothScrolling,
-  unregisterDropTarget,
-  updateFileDrag,
   type PaneId,
 } from "../../store";
 import { IconButton, Text, TruncatedText } from "../../ui";
+import { FileDragPreview } from "../FileDragGhost";
+import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
@@ -69,7 +65,6 @@ export function FileDetailsList(props: {
   externalDrop: ExternalDrop;
   entryMenuPaths: (entry: FileEntry) => string[];
   ensureEntrySelectedForMenu: (entry: FileEntry) => void;
-  beginEntryDrag: (entry: FileEntry, pageX: number, pageY: number, copyMode: boolean) => void;
   onListRef: (ref: ListRef | undefined) => void;
   onViewportWidth: (w: number) => void;
   onScrollMetrics: (scrollTop: number, viewportHeight: number) => void;
@@ -250,13 +245,11 @@ export function FileDetailsList(props: {
                 }
               >
                 {(entry) => {
-                  const canAcceptDrop = () => entry().isDir && !isArchiveView(entry().path);
-                  let dropSlotId: string | null = null;
-                  cleanup(() => {
-                    if (dropSlotId) unregisterDropTarget(dropSlotId);
-                  });
-                  const dropHovered = () =>
-                    dropSlotId !== null && isDropTargetHovered(dropSlotId);
+                  const drop = createFolderDropTarget(
+                    allocateDropSlotId(pane(), "list"),
+                    () => props.entryDropDest(entry()),
+                    () => entry().name,
+                  );
                   const dragged = () => isPathBeingDragged(entry().path);
                   const renaming = () => isInlineRenaming(pane(), entry().path);
                   return (
@@ -288,20 +281,12 @@ export function FileDetailsList(props: {
                             onFileDragLeave={props.externalDrop.leave}
                             onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                             onContextMenu={onContextMenu}
-                            ref={(r) => {
-                              if (!canAcceptDrop()) return;
-                              if (!dropSlotId) {
-                                dropSlotId = allocateDropSlotId(pane(), "list");
-                              }
-                              registerDropTarget({
-                                id: dropSlotId,
-                                kind: "folder",
-                                priority: 30,
-                                ref: r,
-                                getDestPath: () => props.entryDropDest(entry()),
-                                getLabel: () => entry().name,
-                              });
-                            }}
+                            dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
+                            dragPreview={<FileDragPreview pane={pane()} path={entry().path} />}
+                            canDrop={drop.canDrop}
+                            onDragEnter={drop.enter}
+                            onDragLeave={drop.leave}
+                            onDrop={drop.drop}
                             accessible={!renaming()}
                             focusable={!renaming()}
                             role="option"
@@ -318,30 +303,12 @@ export function FileDetailsList(props: {
                             onAuxClick={(e) => {
                               if (!renaming()) handleItemAuxClick(entry(), e);
                             }}
-                            onMoveShouldSetResponder={(_e, g) =>
-                              !renaming() && props.canDragEntries() && Math.hypot(g.dx, g.dy) > 6
-                            }
-                            onResponderGrant={(e) => {
-                              props.beginEntryDrag(
-                                entry(),
-                                e.pageX,
-                                e.pageY,
-                                Boolean(e.modifiers.control),
-                              );
-                              return true;
-                            }}
-                            onResponderMove={(e) =>
-                              updateFileDrag(e.pageX, e.pageY, Boolean(e.modifiers.control))
-                            }
-                            onResponderRelease={finishFileDrag}
-                            onResponderTerminate={cancelFileDrag}
-                            onResponderTerminationRequest={() => false}
                             style={rowShape()}
                             class={`${
                               compactView() ? "h-6" : "h-7"
                             } w-full flex-row items-center border px-2 focus-visible:outline-none ${
                               rowState(props.isSelected(entry().path), props.isFocusCursor(entry().path),
-                                dropHovered() || props.externalDrop.hovered(entry()))
+                                drop.hovered() || props.externalDrop.hovered(entry()))
                             } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
                           >
                             <View
