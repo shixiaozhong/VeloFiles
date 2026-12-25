@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { PluginHost } from "plugin-host";
 import { refreshInstalledPlugins } from "../src/store";
-import { APP_ENTRY, deletePluginFixture, DESKTOP } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, deletePluginFixture, DESKTOP } from "./testHelpers";
 
 function makeTempFixture(tag: string): string {
   const base = FileSystem.currentDir();
@@ -55,8 +55,7 @@ test("Smart Collections are opt-in: hidden by default, enabled via Settings, and
     await app.waitFor("id:plugins-catalog-view");
     await app.press("id:plugins-category-files");
     await app.press("id:official-plugin-install-btn-official.smart-collections");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
+    await approvePluginReview(app);
     await app.waitFor("id:official-plugin-manage-btn-official.smart-collections");
     await app.press("id:official-plugin-manage-btn-official.smart-collections");
     await app.waitFor("id:settings-smart-section");

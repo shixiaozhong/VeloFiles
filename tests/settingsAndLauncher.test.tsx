@@ -32,7 +32,7 @@ import {
   isAccentColor,
   normalizeHexColor,
 } from "../src/ui";
-import { APP_ENTRY, DESKTOP } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, DESKTOP } from "./testHelpers";
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
@@ -731,9 +731,7 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
     await app.waitFor("id:settings-plugins-section");
     await app.waitFor("id:plugins-catalog-view");
     await app.press("id:official-plugin-install-btn-official.file-preview-pack");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
-    await app.waitFor("id:plugin-review-approve", { state: "gone" });
+    await approvePluginReview(app);
     await app.waitFor("id:official-plugin-manage-btn-official.file-preview-pack");
     await app.press("id:official-plugin-manage-btn-official.file-preview-pack");
     await app.waitFor("id:plugin-settings-subpage");

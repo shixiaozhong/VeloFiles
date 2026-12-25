@@ -11,7 +11,7 @@ import {
   OFFICIAL_PREVIEW_PACK_PLUGIN_ID,
   refreshInstalledPlugins,
 } from "../src/store";
-import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, DESKTOP, enterFolder } from "./testHelpers";
 
 test("bundled catalog only selects native packages for the current platform", () => {
   const catalog = JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[];
@@ -72,8 +72,7 @@ test("migrates unsigned official plugins only after review and keeps preferences
     expect((await PluginHost.scanPluginInventory()).legacyOfficialIds.includes(disabled)).toBe(true);
     for (const id of [disabled, enabled]) {
       await app.press(`id:plugin-migrate-${id}`);
-      await app.waitFor("id:plugin-review-approve");
-      await app.press("id:plugin-review-approve");
+      await approvePluginReview(app);
       await app.waitFor(`id:installed-plugin-${id}`);
       expect(app.accessibility(`id:plugin-enable-switch-${id}`)?.checked).toBe(String(id === enabled));
     }
@@ -125,8 +124,7 @@ test("migrates the retired 3D plugin once, preferring an existing preview pack",
       await app.waitFor(`id:plugin-migrate-${id}`);
       expect(app.shows(`id:plugin-migrate-${oldId}`)).toBe(false);
       await app.press(`id:plugin-migrate-${id}`);
-      await app.waitFor("id:plugin-review-approve");
-      await app.press("id:plugin-review-approve");
+      await approvePluginReview(app);
       await app.waitFor(`id:installed-plugin-${id}`);
       expect(app.accessibility(`id:plugin-enable-switch-${id}`)?.checked).toBe(String(both));
       const saved = JSON.parse(app.storage()[key]);
@@ -432,8 +430,7 @@ test("browses the official plugin catalog by category and search, inspects detai
     await app.waitFor("id:plugin-review-approve", { state: "gone" });
     expect(app.shows("id:official-plugin-installed-badge-official.dev-snippets")).toBe(false);
     await app.press("id:plugin-detail-install-btn");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
+    await approvePluginReview(app);
     await app.waitFor("id:official-plugin-installed-badge-official.dev-snippets");
     expect(app.accessibility("id:plugin-detail-trust")?.label).toBe("Verified");
     await app.keyboard.press("escape");
@@ -490,8 +487,7 @@ test("installs official Ambient Wallpaper plugin, sets wallpaper via right-click
     await app.press("id:settings-nav-plugins");
     await app.waitFor("id:official-plugin-official.ambient-wallpaper");
     await app.press("id:official-plugin-install-btn-official.ambient-wallpaper");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
+    await approvePluginReview(app);
     await app.waitFor("id:official-plugin-installed-badge-official.ambient-wallpaper");
 
     // Open dedicated Ambient Wallpaper settings sub-page
