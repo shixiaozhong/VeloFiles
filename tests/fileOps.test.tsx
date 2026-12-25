@@ -291,6 +291,9 @@ test("partially completed cut can be undone, redone and retried for remaining fi
     await app.keyboard.press("mod+v");
     await app.waitFor("label:a.txt");
     await app.waitUntil(() => app.texts().some((text) => text.includes("Moved 1 of 2")));
+    await app.waitFor("id:transfer-results >> text:Failed");
+    await app.press("id:tasks-clear-finished");
+    await app.waitFor("id:transfer-results", { state: "gone" });
     await app.keyboard.press("mod+z");
     await app.waitFor("This folder is empty");
     expect((await FileSystem.listDir(source, true)).entries[0].name).toBe("a.txt");
@@ -951,6 +954,7 @@ test("drops files on address bar breadcrumbs to move, undo, or Ctrl-copy", async
     await app.drop();
     await app.keyboard.up("ctrl");
     await app.waitFor(`Copied 1 item to ${ancestor}`);
+    expect(app.shows("id:transfer-results")).toBe(false);
     expect(await names(root)).toEqual(["Parent", "report.txt"]);
     expect(await names(child)).toEqual(["report.txt"]);
 
@@ -1203,12 +1207,9 @@ test("shows live non-blocking delete progress banner and supports cancelling mid
     await app.waitFor("Deletion cancelled");
     expect(jobCancelled).toBe(true);
 
-    // The result stays inline after the live controls disappear.
-    await app.waitFor("id:transfer-results");
-    await app.waitFor("Cancelled");
+    // Only the toast reports cancellation, with no duplicate task row.
+    expect(app.shows("id:transfer-results")).toBe(false);
     expect(app.shows("id:task-center-toggle")).toBe(false);
-    await app.press("id:tasks-clear-finished");
-    await app.waitFor("id:transfer-results", { state: "gone" });
     expect(app.storage()["explorer.tasks.v1"]).toBe(undefined);
   } finally {
     FileSystem.deleteEntries([root]);

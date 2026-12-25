@@ -526,8 +526,8 @@
     "applyAllA11y": "Apply to all remaining conflicts"
   },
   "tasks": {
-    "finishedCount": "Finished (%{count})",
-    "clearFinished": "Clear finished tasks",
+    "failedCount": "Failed (%{count})",
+    "clearFailed": "Clear failed tasks",
     "limit": "Concurrent tasks across all windows",
     "hint": "File operations take priority. With two or more slots, one is reserved for them.",
     "increase": "Increase task limit",

@@ -526,8 +526,8 @@
     "applyAllA11y": "对剩余所有冲突应用相同操作"
   },
   "tasks": {
-    "finishedCount": "已结束 %{count} 项",
-    "clearFinished": "清除已结束任务",
+    "failedCount": "失败 %{count} 项",
+    "clearFailed": "清除失败记录",
     "limit": "所有窗口的并发任务上限",
     "hint": "文件操作优先。并发上限大于 1 时，为前台操作预留 1 个名额。",
     "increase": "增加并发上限",
