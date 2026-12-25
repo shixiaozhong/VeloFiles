@@ -1,3 +1,4 @@
+import { focusRing, rowFeedback, rowShape } from "../ui/chrome";
 import {
   allocateDropSlotId,
   cancelPendingRename,
@@ -51,7 +52,7 @@ import {
   sortKeyForPath,
   type PaneId,
 } from "../store";
-import { Icon, MOTION_CLASSES, Text, TruncatedText } from "../ui";
+import { Icon, Text, TruncatedText } from "../ui";
 import { createArrayListSource } from "./file-list/listSources";
 import { createFolderDropTarget, entryDragValue } from "./fileDrag";
 import { FileDragPreview } from "./FileDragGhost";
@@ -132,6 +133,8 @@ function ColumnRow(props: {
       </If>
       <BaseButton
         selected={props.selected}
+        style={rowShape()}
+        focusVisibleStyle={focusRing()}
         onFileDragEnter={() => props.externalDrop.enter(props.entry)}
         onFileDragLeave={props.externalDrop.leave}
         onFileDrop={(e) => props.externalDrop.drop(e.uris, props.entry)}
@@ -141,11 +144,11 @@ function ColumnRow(props: {
         }}
         class={`${
           compactView() ? "h-6" : "h-7"
-        } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${
+        } flex-row items-center gap-2 px-2 ${rowFeedback(props.selected)} ${
           drop.hovered() || props.externalDrop.hovered(props.entry) ? "ring-2 ring-inset ring-primary" : ""
-        } focus-visible:outline-2 focus-visible:outline-ring ${
+        } ${
           props.cut || isPathBeingDragged(props.entry.path) ? "opacity-50" : ""
-        } ${MOTION_CLASSES.hoverWash}`}
+        }`}
       >
         <FileEntryIcon entry={props.entry} size={16} />
         <If

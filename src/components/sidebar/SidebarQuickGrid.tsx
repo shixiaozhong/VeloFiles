@@ -1,3 +1,4 @@
+import { containerShape, dropFeedback, focusRing, navigationStyle, rowState } from "../../ui/chrome";
 // Draggable 3-column Quick Access icon grid in the Sidebar.
 import { batch, computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -17,7 +18,7 @@ import {
   setKeyboardZone,
   type FavoriteFolder,
 } from "../../store";
-import { MenuItem, MOTION_CLASSES, Text } from "../../ui";
+import { MenuItem, Text } from "../../ui";
 import { FolderShortcutIcon } from "../FileEntryIcon";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
 import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
@@ -64,14 +65,15 @@ export function SidebarQuickGrid(props: {
         onDragLeave={gridDrop.leave}
         onDrop={gridDrop.drop}
         testID="sidebar-quick-grid"
-        class={`gap-1 rounded-lg p-0.5 ${
-          shortcutDropSlot()?.zone === "grid" ? "bg-accent/35" : ""
+        style={containerShape()}
+        class={`gap-1 p-0.5 ${
+          shortcutDropSlot()?.zone === "grid" ? dropFeedback() : ""
         }`}
       >
         <If
           when={gridRows().length > 0}
           else={
-            <View class="h-12 items-center justify-center rounded-(--radius) border border-dashed border-primary/50">
+            <View style={containerShape()} class="h-12 items-center justify-center border border-dashed border-primary/50">
               <Text class="text-xs text-muted-foreground">{t("sidebar.dropPinIcon")}</Text>
             </View>
           }
@@ -109,9 +111,10 @@ export function SidebarQuickGrid(props: {
                             openNewTab(resolveShortcutNavigationPath(cell().item));
                           }
                         }}
-                        class={`flex-1 min-w-0 rounded-(--radius) ${
+                        style={containerShape()}
+                        class={`flex-1 min-w-0 ${
                           dragging() ? "opacity-40" : ""
-                        } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
+                        } ${targeted() ? `border ${dropFeedback()}` : ""}`}
                       >
                         <SidebarFolderContextMenu
                           path={() => cell().item.path}
@@ -135,15 +138,9 @@ export function SidebarQuickGrid(props: {
                                     navigate(targetPath, undefined, { keepZone: true });
                                   });
                                 }}
-                                class={`w-full items-center justify-center gap-1 rounded-(--radius) border py-2 focus-visible:outline-none ${
-                                  active()
-                                    ? props.isShortcutCursor("sidebar-grid", cell().item.path)
-                                      ? "border-primary/70 bg-accent"
-                                      : "border-transparent bg-accent"
-                                    : props.isShortcutCursor("sidebar-grid", cell().item.path)
-                                      ? "border-primary/70 bg-sidebar-accent"
-                                      : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                                } ${MOTION_CLASSES.hoverWash}`}
+                                style={navigationStyle()}
+                                focusVisibleStyle={focusRing()}
+                                class={`w-full items-center justify-center gap-1 border py-2 ${rowState(active(), props.isShortcutCursor("sidebar-grid", cell().item.path))}`}
                               >
                                 <FolderShortcutIcon
                                   path={cell().item.path}

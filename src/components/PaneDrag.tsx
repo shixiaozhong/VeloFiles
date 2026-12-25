@@ -1,3 +1,4 @@
+import { containerShape, panelStyle } from "../ui/chrome";
 import { View } from "nsh";
 import { t } from "../i18n";
 import {
@@ -42,9 +43,10 @@ export function PaneDropSurface(props: { zone: PaneDropZone }) {
       <If when={swap()}>
         <View
           testID={`pane-swap-preview-${props.zone}`}
-          class="absolute inset-2 z-20 items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10"
+          style={containerShape()}
+          class="absolute inset-2 z-20 items-center justify-center border-2 border-dashed border-primary bg-primary/10"
         >
-          <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
+          <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
             <Icon name="arrow-left-right" size={16} tone="primary" />
             <Text class="text-xs font-semibold text-foreground">{t("app.dropSwapPanes")}</Text>
           </View>
@@ -61,7 +63,8 @@ export function PaneDragPreview(props: { title: string }) {
     <View class="pointer-events-none pl-3.5 pt-3.5">
       <View
         testID="pane-drag-ghost"
-        class="flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+        style={panelStyle("popover", true)}
+        class="flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
       >
         <Icon name="columns-2" size={14} tone="primary" />
         <Text class="text-xs font-medium text-popover-foreground">{props.title}</Text>

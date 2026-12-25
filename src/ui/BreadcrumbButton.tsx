@@ -1,5 +1,5 @@
 import { Button as BaseButton } from "nsh/base";
-import { MOTION_CLASSES } from "./motion";
+import { dropFeedback, focusRing, rowFeedback, rowShape } from "./chrome";
 import { TruncatedText } from "./Primitives";
 
 export function BreadcrumbButton(props: {
@@ -13,11 +13,12 @@ export function BreadcrumbButton(props: {
     <BaseButton
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
-      style={{ maxWidth: props.maxTextWidth + 18 }}
-      class={`h-6 min-w-0 flex-row items-center overflow-hidden rounded-full px-2 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash} ${
+      style={{ ...rowShape(), maxWidth: props.maxTextWidth + 18 }}
+      focusVisibleStyle={focusRing()}
+      class={`h-6 min-w-0 flex-row items-center overflow-hidden px-2 ${
         props.dropHovered
-          ? "bg-primary/15 outline-1 outline-primary"
-          : "hover:bg-muted active:bg-accent"
+          ? `outline-1 outline-primary ${dropFeedback()}`
+          : rowFeedback()
       }`}
     >
       <TruncatedText

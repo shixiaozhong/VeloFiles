@@ -1,6 +1,7 @@
+import { CompactButton } from "../../ui/Button";
+import { panelStyle, segmentTrack } from "../../ui/chrome";
 // File Preview settings section (Quick Look Space shortcut, media playback defaults, code/Markdown).
 import { View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import {
   PREVIEW_TEXT_LIMIT_PRESETS,
@@ -23,17 +24,13 @@ import {
   type PreviewMarkdownMode,
   type PreviewTextLimitKb,
 } from "../../store";
-import { MOTION_CLASSES, Text } from "../../ui";
+import { Switch, Text } from "../../ui";
 import {
   PREVIEW_KEYWORDS,
   SettingGroupRow,
   type ShowCardFn,
 } from "./settingsShared";
 
-const SWITCH_TRACK_CLASS =
-  "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
-const SWITCH_THUMB_CLASS =
-  "size-4 rounded-full bg-foreground/80 shadow-xs transition-transform checked:translate-x-4.5 checked:bg-primary-foreground";
 
 const MARKDOWN_MODES: { id: PreviewMarkdownMode; label: () => string }[] = [
   { id: "rendered", label: () => t("settings.preview.mdRendered") },
@@ -55,7 +52,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
           </Text>
           <View
             testID="preview-general-group"
-            class="overflow-hidden rounded-xl border border-border bg-background/50"
+            style={panelStyle("card")}
+            class="overflow-hidden border"
           >
             <SettingGroupRow
               icon="keyboard"
@@ -64,10 +62,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={previewSpaceQuickLook()}
-                  onChange={({ checked }) => setPreviewSpaceQuickLook(checked)}
+                  onCheckedChange={(checked) => setPreviewSpaceQuickLook(checked)}
                   accessibilityLabel={t("settings.preview.spaceTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -79,10 +75,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={previewDetailsPaneText()}
-                  onChange={({ checked }) => setPreviewDetailsPaneText(checked)}
+                  onCheckedChange={(checked) => setPreviewDetailsPaneText(checked)}
                   accessibilityLabel={t("settings.preview.detailsTextTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -96,7 +90,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
           </Text>
           <View
             testID="preview-media-group"
-            class="overflow-hidden rounded-xl border border-border bg-background/50"
+            style={panelStyle("card")}
+            class="overflow-hidden border"
           >
             <SettingGroupRow
               icon="play"
@@ -105,10 +100,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={previewMediaAutoPlay()}
-                  onChange={({ checked }) => setPreviewMediaAutoPlay(checked)}
+                  onCheckedChange={(checked) => setPreviewMediaAutoPlay(checked)}
                   accessibilityLabel={t("settings.preview.autoPlayTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -119,10 +112,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={previewMediaMuted()}
-                  onChange={({ checked }) => setPreviewMediaMuted(checked)}
+                  onCheckedChange={(checked) => setPreviewMediaMuted(checked)}
                   accessibilityLabel={t("settings.preview.mutedTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -134,10 +125,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={previewMediaLoop()}
-                  onChange={({ checked }) => setPreviewMediaLoop(checked)}
+                  onCheckedChange={(checked) => setPreviewMediaLoop(checked)}
                   accessibilityLabel={t("settings.preview.loopTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -151,7 +140,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
           </Text>
           <View
             testID="preview-code-group"
-            class="overflow-hidden rounded-xl border border-border bg-background/50"
+            style={panelStyle("card")}
+            class="overflow-hidden border"
           >
             <SettingGroupRow
               icon="file-code"
@@ -160,10 +150,8 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={previewCodeWrap()}
-                  onChange={({ checked }) => setPreviewCodeWrap(checked)}
+                  onCheckedChange={(checked) => setPreviewCodeWrap(checked)}
                   accessibilityLabel={t("settings.preview.codeWrapTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -172,29 +160,22 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               title={t("settings.preview.markdownModeTitle")}
               description={t("settings.preview.markdownModeDesc")}
               right={
-                <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+                <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
                   <Each of={MARKDOWN_MODES} key={(m) => m.id}>
                     {(opt) => {
                       const active = () => previewMarkdownMode() === opt().id;
                       return (
-                        <BaseButton
+                        <CompactButton
                           selected={active()}
                           accessibilityLabel={opt().label()}
                           onPress={() => setPreviewMarkdownMode(opt().id)}
-                          class={`h-6 rounded-md px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                            active()
-                              ? "bg-primary"
-                              : "bg-transparent hover:bg-muted/70"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          kind="segment"
+                          class="h-6 px-2.5 items-center justify-center"
                         >
-                          <Text
-                            class={`text-xs font-medium ${
-                              active() ? "text-primary-foreground" : "text-foreground"
-                            }`}
-                          >
+                          <Text class={`text-xs ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                             {opt().label()}
                           </Text>
-                        </BaseButton>
+                        </CompactButton>
                       );
                     }}
                   </Each>
@@ -207,30 +188,23 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               description={t("settings.preview.textLimitDesc")}
               last
               right={
-                <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+                <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
                   <Each of={[...PREVIEW_TEXT_LIMIT_PRESETS]} key={(kb) => String(kb)}>
                     {(kb) => {
                       const active = () => previewTextMaxKb() === kb();
                       const label = () => formatLimitLabel(kb());
                       return (
-                        <BaseButton
+                        <CompactButton
                           selected={active()}
                           accessibilityLabel={label()}
                           onPress={() => setPreviewTextMaxKb(kb())}
-                          class={`h-6 rounded-md px-2 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                            active()
-                              ? "bg-primary"
-                              : "bg-transparent hover:bg-muted/70"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          kind="segment"
+                          class="h-6 px-2 items-center justify-center"
                         >
-                          <Text
-                            class={`text-xs font-medium tabular-nums ${
-                              active() ? "text-primary-foreground" : "text-foreground"
-                            }`}
-                          >
+                          <Text class={`text-xs tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                             {label()}
                           </Text>
-                        </BaseButton>
+                        </CompactButton>
                       );
                     }}
                   </Each>

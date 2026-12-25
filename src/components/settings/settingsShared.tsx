@@ -1,11 +1,13 @@
+import { CompactButton } from "../../ui/Button";
 // Shared primitives, section registry, and keyword-matching helpers for SettingsView.
 import type { JSX } from "nsh";
 import { platform, signal, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
 import { indexStatus, type PluginCategory } from "../../store";
-import { Icon, MOTION_CLASSES, Text, type IconName } from "../../ui";
+import { Card, Icon, Text, type IconName } from "../../ui";
+
+export { SelectField as SettingSelect } from "../../ui/SelectField";
 
 export type SettingsSectionId =
   | "general"
@@ -102,7 +104,7 @@ export const ABOUT_KEYWORDS =
 
 export const SETTINGS_KEYWORDS = {
   language: "language locale english chinese 简体中文 语言 跟随系统",
-  theme: "appearance theme dark light gray color mode 主题 深色 浅色 深灰 外观",
+  theme: "appearance theme winui apple material shadcn heroui classic native 经典 设计 风格 dark light gray color mode 主题 深色 浅色 深灰 外观",
   accent:
     "accent color swatch custom picker hex system windows follow blue purple green orange rose slate 强调色 颜色 自定义 取色 调色盘 跟随系统 系统",
   colorStyle:
@@ -264,16 +266,12 @@ export function OptionChip(props: {
   onPress: () => void;
 }) {
   return (
-    <BaseButton
+    <CompactButton
       selected={props.selected}
       testID={props.testID}
       accessibilityLabel={props.a11y ?? props.label}
       onPress={props.onPress}
-      class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-        props.selected
-          ? "border-primary bg-accent/85"
-          : "border-border/80 bg-card/75 hover:bg-muted/80"
-      } ${MOTION_CLASSES.hoverWash}`}
+      class="h-8 flex-1 flex-row items-center justify-center gap-1.5 border px-3"
     >
       <If when={props.icon}>
         {(ic) => <Icon name={ic()} size={13} tone={props.selected ? "primary" : "muted"} />}
@@ -285,18 +283,23 @@ export function OptionChip(props: {
       >
         {props.label}
       </Text>
-    </BaseButton>
+    </CompactButton>
   );
 }
 
 export function SettingCard(props: {
+  testID?: string;
   title: string;
   description?: string;
   right?: JSX.Element;
   children?: JSX.Element;
 }) {
   return (
-    <View class="gap-3 rounded-xl border border-border bg-background/50 p-4">
+    // Like grouped settings rows, keep the theme frame over the shared window tint.
+    <Card
+      testID={props.testID}
+      style={{ backgroundColor: "transparent", paddingHorizontal: 16, paddingVertical: 14, gap: 12 }}
+    >
       <View class="flex-row items-center justify-between gap-4">
         <View class="flex-1 min-w-0 gap-0.5">
           <Text class="text-[13px] font-medium text-foreground">{props.title}</Text>
@@ -307,7 +310,7 @@ export function SettingCard(props: {
         {props.right}
       </View>
       <If when={props.children}>{props.children}</If>
-    </View>
+    </Card>
   );
 }
 

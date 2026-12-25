@@ -9,7 +9,7 @@ import {
   cleanupGitStatusJobs,
   refreshInstalledPlugins,
 } from "../src/store";
-import { APP_ENTRY, DESKTOP } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, DESKTOP } from "./testHelpers";
 
 test("keeps Git inactive until installed from the official plugin catalog, then enables live StatusBar branch pill and dedicated Git settings subpage", async () => {
   const curDir = FileSystem.currentDir();
@@ -35,8 +35,7 @@ test("keeps Git inactive until installed from the official plugin catalog, then 
     await app.press("id:plugins-category-developer");
     await app.waitFor("id:official-plugin-official.git-integration");
     await app.press("id:official-plugin-install-btn-official.git-integration");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
+    await approvePluginReview(app);
     await app.waitFor("id:official-plugin-manage-btn-official.git-integration");
 
     // 3. Close Settings immediately -> real `velofiles-git-integration.exe` auto-probes and populates StatusBar branch pill live!

@@ -1,0 +1,105 @@
+# NSH keys for the shadcn-nsh controls used in VeloFiles.
+_version: 2
+
+ui.progress.stepLabel:
+  en: "%{label}, %{state}"
+  zh: "%{label}，%{state}"
+ui.progress.stepUpcoming:
+  en: Upcoming
+  zh: 待开始
+ui.progress.stepCurrent:
+  en: In progress
+  zh: 进行中
+ui.progress.stepDone:
+  en: Complete
+  zh: 已完成
+ui.shortcutInput.placeholder:
+  en: Record a shortcut
+  zh: 录制快捷键
+ui.shortcutInput.recording:
+  en: Press keys…
+  zh: 请按下快捷键…
+ui.sheet.grabber:
+  en: Resize sheet
+  zh: 调整面板大小
+ui.copied:
+  en: Copied
+  zh: 已复制
+ui.colorPicker.format:
+  en: "%{name} format, %{format}"
+  zh: "%{name}的格式，%{format}"
+ui.colorPicker.hex:
+  en: "%{name} hex code"
+  zh: "%{name}的十六进制色值"
+ui.colorPicker.channel:
+  en: "%{channel} for %{name}"
+  zh: "%{name}的%{channel}通道"
+ui.colorPicker.opacity:
+  en: "Opacity of %{name}"
+  zh: "%{name}的不透明度"
+ui.colorPicker.copy:
+  en: "Copy the value of %{name}"
+  zh: "复制%{name}的色值"
+ui.colorPicker.dropper:
+  en: "Sample %{name} from screen"
+  zh: "从屏幕选择%{name}"
+ui.colorPicker.area:
+  en: "Adjust saturation and brightness for %{name}"
+  zh: "调整%{name}的饱和度和亮度"
+ui.colorPicker.hue:
+  en: "Hue of %{name}"
+  zh: "%{name}的色相"
+ui.colorPicker.alpha:
+  en: "Alpha for %{name}"
+  zh: "%{name}透明度"
+ui.colorPicker.trigger:
+  en: "%{label}, %{color}"
+  zh: "%{label}，%{color}"
+ui.colorPicker.formatHex:
+  en: "HEX"
+  zh: "HEX"
+ui.colorPicker.formatRgb:
+  en: "RGB"
+  zh: "RGB"
+ui.colorPicker.formatHsl:
+  en: "HSL"
+  zh: "HSL"
+ui.colorPicker.formatHsb:
+  en: "HSB"
+  zh: "HSB"
+ui.colorPicker.formatOklch:
+  en: "OKLCH"
+  zh: "OKLCH"
+ui.colorPicker.channelRed:
+  en: "Red"
+  zh: "红"
+ui.colorPicker.channelGreen:
+  en: "Green"
+  zh: "绿"
+ui.colorPicker.channelBlue:
+  en: "Blue"
+  zh: "蓝"
+ui.colorPicker.channelHue:
+  en: "Hue"
+  zh: "色相"
+ui.colorPicker.channelSaturation:
+  en: "Saturation"
+  zh: "饱和度"
+ui.colorPicker.channelBrightness:
+  en: "Brightness"
+  zh: "亮度"
+ui.colorPicker.channelLightness:
+  en: "Lightness"
+  zh: "明度"
+ui.colorPicker.channelChroma:
+  en: "Chroma"
+  zh: "色度"
+ui.select.placeholder:
+  en: Select an option
+  zh: 请选择
+ui.clear:
+  en: Clear
+  zh: 清除
+ui.noResults:
+  en: No matches
+  zh: 没有匹配项

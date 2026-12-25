@@ -5,13 +5,13 @@ import {
   ContextMenu as BaseContextMenu,
   Menu as BaseMenu,
   MenuItem as BaseMenuItem,
-  MenuSeparator as BaseMenuSeparator,
   Submenu as BaseSubmenu,
 } from "nsh/base";
+import { menuPopup, MenuItem as ThemedItem, MenuSeparator as ThemedSeparator } from "shadcn-nsh/menu";
 import { t } from "../i18n";
 import { TooltipBubble } from "./Button";
-import { Icon, type IconName, type IconTone } from "./Icon";
-import { MOTION_CLASSES } from "./motion";
+import { Icon, iconSource, type IconName, type IconTone } from "./Icon";
+import { disabledFade, focusRing, menuFeedback, menuSurface, rowShape } from "./chrome";
 import { Text } from "./Text";
 
 export function Menu(props: {
@@ -22,6 +22,9 @@ export function Menu(props: {
   placement?: "top" | "bottom" | "left" | "right";
   children?: JSX.Element;
 }) {
+  // The trigger is an arbitrary explorer subtree. Use the library popup
+  // recipe while keeping NSH's trigger and controlled dismissal contract.
+  const surface = menuPopup({ minWidth: 176, get side() { return props.placement; } });
   return (
     <BaseMenu
       open={props.open}
@@ -29,10 +32,11 @@ export function Menu(props: {
       align={props.align ?? "start"}
       placement={props.placement ?? "bottom"}
       offset={4}
-      popupClass={MOTION_CLASSES.popupSurface}
-      popupStartingClass={MOTION_CLASSES.popupStarting}
-      popupEndingClass={MOTION_CLASSES.popupEnding}
-      backdropClass="bg-black/30"
+      popupStyle={menuSurface(surface.popupStyle)}
+      popupStartingStyle={surface.popupStartingStyle}
+      popupMacos={surface.popupMacos}
+      popupWindows={surface.popupWindows}
+      backdropStyle={surface.backdropStyle}
       trigger={props.trigger}
     >
       {props.children}
@@ -108,6 +112,7 @@ export function ContextMenu(props: {
     openContextMenuEntries.delete(entry);
   });
 
+  const surface = menuPopup({ minWidth: 176 });
   return (
     <BaseContextMenu
       open={effectiveOpen()}
@@ -128,10 +133,11 @@ export function ContextMenu(props: {
       offset={4}
       class={props.class}
       style={props.style}
-      popupClass={MOTION_CLASSES.popupSurface}
-      popupStartingClass={MOTION_CLASSES.popupStarting}
-      popupEndingClass={MOTION_CLASSES.popupEnding}
-      backdropClass="bg-black/30"
+      popupStyle={menuSurface(surface.popupStyle)}
+      popupStartingStyle={surface.popupStartingStyle}
+      popupMacos={surface.popupMacos}
+      popupWindows={surface.popupWindows}
+      backdropStyle={surface.backdropStyle}
       trigger={props.trigger}
     >
       {props.children}
@@ -168,9 +174,10 @@ export function MenuQuickAction(props: {
       accessibilityLabel={props.label}
       tooltip={<TooltipBubble label={props.label} shortcut={props.shortcut} />}
       onSelect={props.onSelect}
-      class={`size-7 items-center justify-center rounded-(--radius) hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-35 ${
+      style={rowShape()}
+      class={`size-7 items-center justify-center ${menuFeedback()} ${disabledFade()} ${
         props.active ? "bg-accent/70" : ""
-      } ${MOTION_CLASSES.hoverWash}`}
+      }`}
     >
       <Icon name={props.icon} size={14} tone={tone()} />
     </BaseMenuItem>
@@ -193,66 +200,81 @@ export function MenuItem(props: {
   const hasLeadingIcon = () => Boolean(props.iconUri || props.icon);
 
   return (
-    <BaseMenuItem
-      checked={props.checked}
-      disabled={props.disabled}
-      destructive={props.destructive}
-      accessibilityLabel={props.label}
-      onSelect={props.onSelect}
-      class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1 hover:bg-muted focus:bg-muted active:bg-accent disabled:opacity-40 ${MOTION_CLASSES.hoverWash} ${props.class ?? ""}`}
-    >
-      <View class="w-4 items-center justify-center">
-        <If
-          when={props.checked !== undefined && !hasLeadingIcon()}
-          else={
-            <If
-              when={props.iconUri}
-              else={
-                <If when={props.icon}>
-                  {(name) => <Icon name={name()} size={14} tone={iconTone()} />}
-                </If>
-              }
-            >
-              {(uri) => (
-                <Image
-                  src={uri()}
-                  accessibilityElementsHidden
-                  class="object-contain"
-                  style={{ width: 14, height: 14 }}
-                />
-              )}
-            </If>
-          }
-        >
-          <If when={props.checked}>
-            <Icon name="check" size={14} tone="primary" />
-          </If>
-        </If>
-      </View>
-      <If when={props.dotColor}>
-        {(hex) => (
-          <View
-            style={{ backgroundColor: hex() }}
-            class="size-2.5 shrink-0 rounded-full"
-          />
-        )}
-      </If>
-      <Text
-        class={`flex-1 truncate text-[13px] ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
+    <If when={props.checked !== undefined || !!props.iconUri || !!props.dotColor} else={
+      <ThemedItem
+        icon={props.icon ? iconSource(props.icon) : undefined}
+        disabled={props.disabled}
+        destructive={props.destructive}
+        accessibilityLabel={props.label}
+        onSelect={() => props.onSelect?.()}
+        class={props.class}
+        shortcut={props.shortcut}
       >
         {props.label}
-      </Text>
-      <If when={props.shortcut}>
-        {(sc) => <Text class="text-xs text-muted-foreground">{sc()}</Text>}
-      </If>
-      <If when={props.checked !== undefined && hasLeadingIcon()}>
-        <View class="w-4 shrink-0 items-center justify-center">
-          <If when={props.checked}>
-            <Icon name="check" size={14} tone="primary" />
+      </ThemedItem>
+    }>
+      <BaseMenuItem
+        checked={props.checked}
+        disabled={props.disabled}
+        destructive={props.destructive}
+        accessibilityLabel={props.label}
+        onSelect={props.onSelect}
+        style={rowShape()}
+        class={`flex-row items-center gap-2 px-2.5 py-1 ${menuFeedback()} ${disabledFade()} ${props.class ?? ""}`}
+      >
+        <View class="w-4 items-center justify-center">
+          <If
+            when={props.checked !== undefined && !hasLeadingIcon()}
+            else={
+              <If
+                when={props.iconUri}
+                else={
+                  <If when={props.icon}>
+                    {(name) => <Icon name={name()} size={14} tone={iconTone()} />}
+                  </If>
+                }
+              >
+                {(uri) => (
+                  <Image
+                    src={uri()}
+                    accessibilityElementsHidden
+                    class="object-contain"
+                    style={{ width: 14, height: 14 }}
+                  />
+                )}
+              </If>
+            }
+          >
+            <If when={props.checked}>
+              <Icon name="check" size={14} tone="primary" />
+            </If>
           </If>
         </View>
-      </If>
-    </BaseMenuItem>
+        <If when={props.dotColor}>
+          {(hex) => (
+            <View
+              style={{ backgroundColor: hex() }}
+              class="size-2.5 shrink-0 rounded-full"
+            />
+          )}
+        </If>
+        <Text
+          class={`flex-1 truncate text-[13px] ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}
+        >
+          {props.label}
+        </Text>
+        <If when={props.shortcut}>
+          {(sc) => <Text class="text-xs text-muted-foreground">{sc()}</Text>}
+        </If>
+        <If when={props.checked !== undefined && hasLeadingIcon()}>
+          <View class="w-4 shrink-0 items-center justify-center">
+            <If when={props.checked}>
+              <Icon name="check" size={14} tone="primary" />
+            </If>
+          </View>
+        </If>
+      </BaseMenuItem>
+    </If>
   );
 }
 
@@ -290,7 +312,8 @@ export function MenuSub(props: {
       trigger={
         <View
           onMouseEnter={() => props.onHoverTrigger?.()}
-          class={`flex-row items-center gap-2 rounded-(--radius) px-2.5 py-1 hover:bg-muted focus:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          class={`flex-row items-center gap-2 px-2.5 py-1 ${menuFeedback()}`}
         >
           <View class="w-4 items-center justify-center">
             <If
@@ -343,7 +366,9 @@ export function MenuPinnableRow(props: {
           />
         }
         onPress={props.onTogglePin}
-        class={`size-6 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent ${MOTION_CLASSES.hoverWash}`}
+        focusVisibleStyle={focusRing()}
+        style={rowShape()}
+        class={`size-6 shrink-0 items-center justify-center ${menuFeedback()}`}
       >
         <Icon
           name={props.pinned ? "pin-off" : "pin"}
@@ -356,5 +381,5 @@ export function MenuPinnableRow(props: {
 }
 
 export function MenuSeparator() {
-  return <BaseMenuSeparator class="my-0.5 h-px bg-border" />;
+  return <ThemedSeparator />;
 }

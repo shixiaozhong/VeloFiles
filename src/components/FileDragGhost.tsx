@@ -1,3 +1,4 @@
+import { panelStyle } from "../ui/chrome";
 import { View } from "nsh";
 import { t } from "../i18n";
 import {
@@ -47,7 +48,8 @@ function FileDragBadge(props: { drag: ActiveFileDrag }) {
   return (
     <View
       testID="file-drag-ghost"
-      class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+      style={panelStyle("popover", true)}
+      class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
     >
       <Icon name={dragIcon()} size={14} tone="primary" />
       <Text class="text-xs font-medium text-popover-foreground">{label()}</Text>
@@ -91,7 +93,8 @@ export function TabDragPreview(props: { tabId: string; title: string }) {
         {(target) => (
           <View
             testID="tab-drag-ghost"
-            class="flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+            style={panelStyle("popover", true)}
+            class="flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
           >
             <Icon
               name={target().kind === "other-window" ? "app-window"

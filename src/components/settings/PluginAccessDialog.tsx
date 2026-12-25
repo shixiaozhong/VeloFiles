@@ -57,7 +57,7 @@ export function PluginAccessDialog(props: { windowId: string }) {
   return (
     <Dialog testID="plugin-access-dialog" title={t("settings.plugins.reviewTitle")}
       open={!!current()} onOpenChange={(open) => { if (!open && current()) finishPluginReview(false); }}
-      class="w-[460px]"
+      width={460}
       footer={
         <View class="flex-row items-center gap-2">
           <Button testID="plugin-review-cancel" label={t("settings.plugins.cancelPlugin")} variant="outline"

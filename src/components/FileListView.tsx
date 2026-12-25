@@ -1,3 +1,4 @@
+import { containerShape, panelStyle } from "../ui/chrome";
 import type { ListRef, ViewRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
@@ -1323,8 +1324,8 @@ export function FileListView(props: {
         {(ta) => (
           <View
             testID={`pane-${pane()}-typeahead`}
-            style={{ pointerEvents: "none" }}
-            class={`absolute right-3 bottom-3 z-20 flex-row items-center gap-1.5 rounded-lg border px-2.5 py-1 shadow-md ${
+            style={{ ...panelStyle("popover", true), pointerEvents: "none" }}
+            class={`absolute right-3 bottom-3 z-20 flex-row items-center gap-1.5 border px-2.5 py-1 ${
               ta().matched
                 ? "border-primary/40 bg-popover"
                 : "border-destructive/40 bg-popover"
@@ -1349,14 +1350,14 @@ export function FileListView(props: {
       {/* External OS file drop target highlight */}
       <If when={Boolean(externalDrop.target())}>
         <View
-          style={{ pointerEvents: "none" }}
+          style={{ ...containerShape(), pointerEvents: "none" }}
           class={`absolute inset-2 z-20 items-center justify-center ${
             externalDrop.target() === state().path
-              ? "rounded-xl border-2 border-dashed border-primary bg-primary/10"
+              ? "border-2 border-dashed border-primary bg-primary/10"
               : ""
           }`}
         >
-          <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
+          <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
             <Icon name="folder-plus" size={16} tone="primary" />
             <Text class="text-xs font-semibold text-foreground">
               {t("fileList.dropToCopyInto", { folder: folderTitleFromPath(externalDrop.target()) })}

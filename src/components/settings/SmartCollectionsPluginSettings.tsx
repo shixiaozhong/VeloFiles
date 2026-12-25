@@ -1,6 +1,5 @@
 // Opt-in dynamic Smart Collections (`smart://`) settings section with unified CRUD management.
 import { View } from "nsh";
-import { Switch } from "nsh/base";
 import { folderTitleFromPath } from "../../format";
 import { t } from "../../i18n";
 import {
@@ -18,7 +17,7 @@ import {
   smartCollectionsMaxDepth,
   type SmartCollection,
 } from "../../store";
-import { Badge, Button, Icon, IconButton, Text, TruncatedText } from "../../ui";
+import { Switch, Badge, Button, Icon, IconButton, Text, TruncatedText } from "../../ui";
 import {
   OptionChip,
   SettingCard,
@@ -51,10 +50,8 @@ export function SmartCollectionsPluginSettings() {
           <Switch
             testID="settings-smart-recursive-toggle"
             checked={smartCollectionsDefaultRecursive()}
-            onChange={({ checked }) => setSmartCollectionsDefaultRecursive(checked)}
+            onCheckedChange={(checked) => setSmartCollectionsDefaultRecursive(checked)}
             accessibilityLabel={t("settings.smart.defaultRecursiveA11y")}
-            trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-            thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
           />
         }
       >

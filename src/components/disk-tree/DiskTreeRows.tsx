@@ -1,10 +1,11 @@
+import { focusRing, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // Virtualized row items and scoped keyboard shortcut component for DiskTree analyzer.
 import { keymap, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { CrowdedFolderItem, DiskChildItem, LargestFileItem } from "disk-tree";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
-import { ContextMenu, Icon, MenuItem, MenuSeparator, MOTION_CLASSES, Text } from "../../ui";
+import { ContextMenu, Icon, MenuItem, MenuSeparator, Text } from "../../ui";
 import { itemIcon } from "./diskTreeHelpers";
 
 export function DiskTreeKeymap(props: {
@@ -51,11 +52,11 @@ export function DiskChildRow(props: {
               : props.item.name
           }
           onPress={props.onPress}
-          class={`gap-1 rounded-(--radius) border px-2 py-1.5 focus-visible:outline-none ${
-            props.highlighted
-              ? "border-primary/50 bg-accent"
-              : "border-transparent hover:bg-muted active:bg-accent"
-          } ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          focusVisibleStyle={focusRing()}
+          class={`gap-1 border px-2 py-1.5 ${
+            rowState(props.highlighted, props.highlighted)
+          }`}
         >
           <View class="flex-row items-center gap-2">
             <View
@@ -130,7 +131,9 @@ export function DiskLargestRow(props: {
         <BaseButton
           accessibilityLabel={props.file.name}
           onPress={props.onReveal}
-          class={`gap-1 rounded-(--radius) px-2 py-1.5 hover:bg-muted active:bg-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          focusVisibleStyle={focusRing()}
+          class={`gap-1 px-2 py-1.5 ${rowFeedback()}`}
         >
           <View class="flex-row items-center gap-2">
             <Icon name={itemIcon(false, props.file.category)} size={14} tone="muted" />
@@ -193,7 +196,9 @@ export function DiskCrowdedFolderRow(props: {
         <BaseButton
           accessibilityLabel={props.folder.name}
           onPress={props.onDrill}
-          class={`gap-1 rounded-(--radius) px-2 py-1.5 hover:bg-muted active:bg-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          focusVisibleStyle={focusRing()}
+          class={`gap-1 px-2 py-1.5 ${rowFeedback()}`}
         >
           <View class="flex-row items-center gap-2">
             <Icon name="folder" size={14} tone="folder" />

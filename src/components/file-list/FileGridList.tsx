@@ -1,3 +1,4 @@
+import { mediaOverlayStyle, previewStyle, rowShape, rowState } from "../../ui/chrome";
 // Virtualized Grid view for FileListView with responsive icon size presets, grouping, and drag/drop.
 import type { ListRef, ViewRef } from "nsh";
 import { cleanup, effect, Image, List, signal, View } from "nsh";
@@ -27,7 +28,7 @@ import {
   smoothScrolling,
   type PaneId,
 } from "../../store";
-import { Icon, MOTION_CLASSES, TruncatedText } from "../../ui";
+import { Icon, TruncatedText } from "../../ui";
 import { FileDragPreview } from "../FileDragGhost";
 import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
@@ -140,7 +141,8 @@ function SvgGridThumbnail(props: {
       <View class={`relative ${props.thumbClass} items-center justify-center`}>
         <View
           testID="grid-svg-thumbnail"
-          class={`size-full items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1 ${
+          style={previewStyle()}
+          class={`size-full items-center justify-center overflow-hidden border border-border/60 bg-card p-1 ${
             props.entry.isHidden ? "opacity-50" : ""
           }`}
         >
@@ -201,7 +203,8 @@ function ShellGridThumbnail(props: {
     >
       <View class={`relative ${props.thumbClass} items-center justify-center`}>
         <View
-          class={`relative size-full items-center justify-center overflow-hidden rounded-md ${
+          style={previewStyle()}
+          class={`relative size-full items-center justify-center overflow-hidden ${
             isVideo() ? "border border-border/60 bg-muted/50" : ""
           } ${props.entry.isHidden ? "opacity-50" : ""}`}
         >
@@ -220,8 +223,8 @@ function ShellGridThumbnail(props: {
           />
           <If when={isVideo()}>
             <View
-              style={{ pointerEvents: "none" }}
-              class={`absolute right-1.5 bottom-1.5 ${badgeBoxClass()} items-center justify-center rounded-full bg-black/55`}
+              style={{ ...mediaOverlayStyle(), pointerEvents: "none" }}
+              class={`absolute right-1.5 bottom-1.5 ${badgeBoxClass()} items-center justify-center rounded-full`}
             >
               <Icon name="play-filled" size={badgeIconSize()} tone="inverse" />
             </View>
@@ -427,21 +430,15 @@ export function FileGridList(props: {
                                 onAuxClick={(e) => {
                                   if (!renaming()) handleItemAuxClick(entry(), e);
                                 }}
-                                class={`w-full min-w-0 overflow-hidden items-center justify-start rounded-(--radius) border focus-visible:outline-none ${
+                                style={rowShape()}
+                                class={`w-full min-w-0 overflow-hidden items-center justify-start border focus-visible:outline-none ${
                                   compactView()
                                     ? "gap-1 px-1.5 py-1.5"
                                     : "gap-1.5 px-2 py-2"
                                 } ${
-                                  (drop.hovered() || props.externalDrop.hovered(entry()))
-                                    ? "border-primary bg-primary/15"
-                                    : props.isSelected(entry().path)
-                                      ? props.isFocusCursor(entry().path)
-                                        ? "border-primary bg-accent"
-                                        : "border-primary/40 bg-accent"
-                                      : "border-transparent hover:bg-muted active:bg-accent"
-                                } ${
-                                  props.isCut(entry().path) || dragged() ? "opacity-45" : ""
-                                } ${MOTION_CLASSES.hoverWash}`}
+                                  rowState(props.isSelected(entry().path), props.isFocusCursor(entry().path),
+                                    drop.hovered() || props.externalDrop.hovered(entry()))
+                                } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
                               >
                                 <If
                                   when={isSvgEntry(entry()) && !isArchiveView(entry().path)}
@@ -472,7 +469,8 @@ export function FileGridList(props: {
                                             class={`relative ${gridMetrics().thumbClass} items-center justify-center`}
                                           >
                                             <View
-                                              class={`size-full items-center justify-center overflow-hidden rounded-md ${
+                                              style={previewStyle()}
+                                              class={`size-full items-center justify-center overflow-hidden ${
                                                 entry().isHidden ? "opacity-50" : ""
                                               }`}
                                             >

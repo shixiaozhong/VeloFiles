@@ -1,3 +1,4 @@
+import { panelStyle } from "../../ui/chrome";
 // Shared row interaction helpers, tag dot badges, hover infotips, and thumbnail failure cache.
 import type { AuxClickEvent, PressEvent } from "nsh";
 import { signal, View } from "nsh";
@@ -105,7 +106,7 @@ export function FileEntryTooltip(props: { entry: FileEntry }) {
       offset={6}
       delay={550}
       onOpen={triggerFetch}
-      class="max-w-72 rounded-(--radius) border border-border bg-popover px-2.5 py-2 shadow-md"
+      style={panelStyle("popover")} class="max-w-72 border bg-popover px-2.5 py-2"
       startingClass="opacity-0 scale-95"
       endingClass="opacity-0 scale-95"
     >

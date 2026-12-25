@@ -14,6 +14,13 @@ export async function enterFolder(app: Awaited<ReturnType<typeof open>>, path: s
   await app.keyboard.press("enter");
 }
 
+export async function approvePluginReview(app: Awaited<ReturnType<typeof open>>) {
+  await app.waitFor("id:plugin-review-approve");
+  await app.press("id:plugin-review-approve");
+  // Installation may finish while the closing dialog still intercepts clicks.
+  await app.waitFor("id:plugin-access-dialog", { state: "gone" });
+}
+
 /** Windows may still hold the sidecar image briefly after stopService returns. */
 export async function deletePluginFixture(path: string) {
   for (const wait of [20, 50, 100, 200, 400, 800, 1600]) {

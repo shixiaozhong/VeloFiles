@@ -382,6 +382,10 @@ const TONE_CLASS: Record<IconTone, string> = {
   inverse: "text-white",
 };
 
+export function iconSource(name: IconName): string {
+  return ICONS[name];
+}
+
 export function Icon(props: {
   name: IconName;
   size?: number;

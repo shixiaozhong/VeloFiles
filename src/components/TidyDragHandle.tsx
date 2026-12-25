@@ -1,3 +1,4 @@
+import { rowShape, panelStyle } from "../ui/chrome";
 import { View } from "nsh";
 import { Icon, Text } from "../ui";
 
@@ -20,8 +21,8 @@ export function TidyDragHandle(props: {
     <>
       {/* The receiving row includes half of the gap on either side. */}
       <View
-        style={{ pointerEvents: "none" }}
-        class="absolute inset-x-0 -inset-y-[3px] rounded-(--radius) data-drag-over:bg-primary/10 data-drag-over:ring-2 data-drag-over:ring-inset data-drag-over:ring-primary"
+        style={{ ...rowShape(), pointerEvents: "none" }}
+        class="absolute inset-x-0 -inset-y-[3px] data-drag-over:bg-primary/10 data-drag-over:ring-2 data-drag-over:ring-inset data-drag-over:ring-primary"
         canDrop={accepts}
         onDrop={({ value }) => {
           if (accepts(value)) props.reorder(value.id, props.index);
@@ -34,7 +35,7 @@ export function TidyDragHandle(props: {
         style={{ cursor: "grab" }}
         dragValue={{ kind: props.kind, id: props.id }}
         dragPreview={
-          <View class="pointer-events-none flex-row items-center gap-2 rounded-md border border-primary/50 bg-popover px-2.5 py-1.5 shadow-lg">
+          <View style={panelStyle("popover", true)} class="pointer-events-none flex-row items-center gap-2 border border-primary/50 bg-popover px-2.5 py-1.5">
             <Icon name="grip-vertical" size={14} tone="primary" />
             <Text class="max-w-64 truncate text-xs font-medium text-popover-foreground">{props.label}</Text>
           </View>

@@ -1,3 +1,4 @@
+import { selectionBoxStyle } from "../../ui/chrome";
 // Rubber-band (marquee) drag selection controller, pure geometry hit-testers, and overlay for FileListView.
 import type {
   GestureResponderEvent,
@@ -717,6 +718,7 @@ export function MarqueeOverlay(props: {
           testID={`pane-${props.pane}-marquee`}
           style={{
             position: "absolute",
+            ...selectionBoxStyle(),
             left: rect().left,
             top: rect().top,
             width: rect().width,
@@ -724,7 +726,7 @@ export function MarqueeOverlay(props: {
             pointerEvents: "none",
             zIndex: 15,
           }}
-          class="rounded-[2px] border border-primary/80 bg-primary/15"
+          class="border"
         />
       )}
     </If>

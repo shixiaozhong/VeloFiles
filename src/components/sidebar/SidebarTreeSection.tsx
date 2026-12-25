@@ -1,3 +1,4 @@
+import { navigationStyle, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // This PC (user home + drives) expandable folder tree section in the Sidebar.
 import { batch, computed, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -21,7 +22,6 @@ import {
 import {
   Icon,
   MenuItem,
-  MOTION_CLASSES,
   ProgressBar,
   Text,
   TooltipBubble,
@@ -204,17 +204,8 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                           extDropFolder.set(null);
                           importDroppedFiles(e.uris, row().id);
                         }}
-                        class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                          extDropFolder() === row().id || drop.hovered()
-                            ? "border-primary bg-accent/60"
-                            : active()
-                              ? cursor()
-                                ? "border-primary/70 bg-accent"
-                                : "border-transparent bg-accent"
-                              : cursor()
-                                ? "border-primary/70 bg-sidebar-accent"
-                                : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={navigationStyle()}
+                        class={`min-h-7 flex-row items-stretch border ${rowState(active(), cursor(), extDropFolder() === row().id || drop.hovered())}`}
                       >
                         <If when={row().depth > 0}>
                           <View
@@ -237,7 +228,7 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                               onPress={() => toggleExpand(row().id)}
                               class="h-6 w-6 items-center justify-center ps-1 pt-0.5 focus-visible:outline-none"
                             >
-                              <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+                              <View style={rowShape()} class={`size-4 items-center justify-center ${rowFeedback()}`}>
                                 <Icon
                                   name={isExpanded() ? "chevron-down" : "chevron-right"}
                                   size={12}

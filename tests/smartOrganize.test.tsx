@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { PluginHost } from "plugin-host";
 import { refreshInstalledPlugins } from "../src/store";
-import { APP_ENTRY, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
 
 function makeTempFixture(tag: string): string {
   const base = FileSystem.currentDir();
@@ -21,8 +21,7 @@ async function installOrganizer(app: Awaited<ReturnType<typeof open>>) {
   await app.waitFor("id:plugins-catalog-view");
   await app.press("id:plugins-category-automation");
   await app.press("id:official-plugin-install-btn-official.smart-organize");
-  await app.waitFor("id:plugin-review-approve");
-  await app.press("id:plugin-review-approve");
+  await approvePluginReview(app);
   await app.waitFor("id:official-plugin-manage-btn-official.smart-organize");
   await app.press("id:official-plugin-manage-btn-official.smart-organize");
   await app.waitFor("id:settings-tidy-new-btn");

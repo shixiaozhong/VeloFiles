@@ -1,3 +1,7 @@
+import { CompactButton } from "../ui/Button";
+import { Checkbox } from "shadcn-nsh/checkbox";
+import { SelectField } from "../ui/SelectField";
+import { compactPress, focusRing, panelStyle, rowFeedback, rowShape, segmentTrack } from "../ui/chrome";
 import {
   MOVE_SUBFOLDER_OPTIONS,
   type ActionStepDraft,
@@ -11,7 +15,7 @@ import {
 // Visual rule editor dialog for creating and editing Folder Auto-Tidy rules.
 import type { InputRef } from "nsh";
 import { effect, linkedSignal, Scroll, signal, View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import {
   FileSystem,
   type ConflictPolicy,
@@ -59,6 +63,7 @@ import {
   type TidyRuleDraft,
 } from "../store";
 import {
+  Switch,
   Badge,
   Button,
   Dialog,
@@ -66,9 +71,6 @@ import {
   Icon,
   IconButton,
   Input,
-  Menu,
-  MenuItem,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   TruncatedText,
@@ -567,7 +569,7 @@ export function TidyRuleDialog() {
         isEdit() ? t("tidyRules.editor.editTitle") : t("tidyRules.editor.createTitle")
       }
       description={t("tidyRules.editor.description")}
-      class="w-[660px]"
+      width={660}
       testID="tidy-rule-dialog"
       footer={
         <>
@@ -608,19 +610,17 @@ export function TidyRuleDialog() {
             />
           </View>
           <View class="h-8 flex-row items-center gap-2 pb-1">
-            <Switch
+            <Switch size="sm"
               checked={enabled()}
-              onChange={({ checked }) => enabled.set(checked)}
+              onCheckedChange={(checked) => enabled.set(checked)}
               accessibilityLabel={t("tidyRules.editor.enabledLabel")}
-              trackClass="w-9 rounded-full bg-muted p-0.5 checked:bg-primary"
-              thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4"
             />
             <Text class="text-xs text-foreground">{t("tidyRules.editor.enabledLabel")}</Text>
           </View>
         </View>
 
         {/* 2. Target Folder */}
-        <View class="gap-2 rounded-lg border border-border bg-background/50 p-3">
+        <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
           <Text class="text-xs font-semibold text-foreground">
             {t("tidyRules.editor.targetFolderTitle")}
           </Text>
@@ -652,13 +652,13 @@ export function TidyRuleDialog() {
               </Text>
               <Each of={quickFolders()} key={(q) => q.id}>
                 {(q) => (
-                  <BaseButton
+                  <CompactButton
                     accessibilityLabel={q().label}
                     onPress={() => targetFolder.set(q().path)}
-                    class={`h-6 flex-row items-center gap-1 rounded-full border border-border bg-card px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                    class="h-6 flex-row items-center gap-1 border px-2"
                   >
                     <Text class="text-[11px] text-foreground">{q().label}</Text>
-                  </BaseButton>
+                  </CompactButton>
                 )}
               </Each>
             </View>
@@ -673,7 +673,7 @@ export function TidyRuleDialog() {
                       tooltip={<TooltipBubble label={q().path} />}
                       accessibilityLabel={q().label}
                       onPress={() => targetFolder.set(q().path)}
-                      class={`h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      class="h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <Text class="max-w-[120px] truncate text-[11px] text-foreground">
                         {q().label}
@@ -689,35 +689,36 @@ export function TidyRuleDialog() {
                         name: q().label,
                       })}
                       onPress={() => removeTidySourceQuickFolder(q().path)}
-                      class={`size-4 items-center justify-center rounded-full hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      style={{ ...rowShape(), ...compactPress().transition }}
+                      activeStyle={compactPress().activeStyle}
+                      focusVisibleStyle={focusRing()}
+                      class={`size-4 items-center justify-center ${rowFeedback()}`}
                     >
                       <Icon name="x" size={9} tone="muted" />
                     </BaseButton>
                   </View>
                 )}
               </Each>
-              <BaseButton
+              <CompactButton
                 testID="tidy-quick-add-custom-btn"
                 disabled={pickingFolder()}
                 accessibilityLabel={t("smartCollections.editor.pickQuickFolderTitle")}
                 onPress={() => void pickCustomQuickFolder()}
-                class={`h-6 flex-row items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 hover:border-primary/60 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                class="h-6 flex-row items-center gap-1 border border-dashed px-2"
               >
                 <Icon name="folder-plus" size={10} tone="muted" />
                 <Text class="text-[11px] text-muted-foreground">
                   {t("smartCollections.editor.addQuickFolder")}
                 </Text>
-              </BaseButton>
+              </CompactButton>
             </View>
           </View>
           <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
             <View class="flex-row items-center gap-2">
-              <Switch
+              <Switch size="sm"
                 checked={recursive()}
-                onChange={({ checked }) => recursive.set(checked)}
+                onCheckedChange={(checked) => recursive.set(checked)}
                 accessibilityLabel={t("smartCollections.editor.includeSubfolders")}
-                trackClass="w-9 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4"
               />
               <Text class="text-xs text-foreground">
                 {t("smartCollections.editor.includeSubfolders")}
@@ -730,18 +731,14 @@ export function TidyRuleDialog() {
                 </Text>
                 <Each of={DEPTH_CHOICES} key={(d) => d}>
                   {(d) => (
-                    <BaseButton
+                    <CompactButton
                       selected={maxDepth() === d()}
                       accessibilityLabel={String(d())}
                       onPress={() => maxDepth.set(d())}
-                      class={`h-6 min-w-6 items-center justify-center rounded-(--radius) border px-1.5 ${
-                        maxDepth() === d()
-                          ? "border-primary bg-accent"
-                          : "border-border bg-card hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      class="h-6 min-w-6 items-center justify-center border px-1.5"
                     >
                       <Text class="text-[11px] text-foreground tabular-nums">{d()}</Text>
-                    </BaseButton>
+                    </CompactButton>
                   )}
                 </Each>
               </View>
@@ -750,13 +747,11 @@ export function TidyRuleDialog() {
           <If when={tidyAutoWatchEnabled()}>
             <View class="gap-1 border-t border-border pt-2">
               <View class="flex-row items-center gap-2">
-                <Switch
+                <Switch size="sm"
                   testID="tidy-rule-autowatch-switch"
                   checked={autoWatch()}
-                  onChange={({ checked }) => autoWatch.set(checked)}
+                  onCheckedChange={(checked) => autoWatch.set(checked)}
                   accessibilityLabel={t("tidyRules.editor.autoWatchLabel")}
-                  trackClass="w-9 rounded-full bg-muted p-0.5 checked:bg-primary"
-                  thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4"
                 />
                 <Text class="text-xs text-foreground">
                   {t("tidyRules.editor.autoWatchLabel")}
@@ -770,20 +765,19 @@ export function TidyRuleDialog() {
         </View>
 
         {/* 3. Conditions */}
-        <View class="gap-2 rounded-lg border border-border bg-background/50 p-3">
+        <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row items-center gap-1.5">
               <Text class="text-xs font-semibold text-foreground">
                 {t("smartCollections.editor.rulesTitle")}
               </Text>
-              <View class="flex-row items-center rounded-(--radius) border border-border bg-card p-0.5">
-                <BaseButton
+              <View style={segmentTrack()} class="flex-row items-center border border-border p-0.5">
+                <CompactButton
                   selected={matchMode() === "all"}
                   accessibilityLabel={t("smartCollections.editor.matchAll")}
                   onPress={() => matchMode.set("all")}
-                  class={`h-6 rounded-sm px-2 items-center justify-center ${
-                    matchMode() === "all" ? "bg-accent" : "hover:bg-muted"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  kind="segment"
+                  class="h-6 px-2 items-center justify-center"
                 >
                   <Text
                     class={`text-[11px] ${
@@ -794,14 +788,13 @@ export function TidyRuleDialog() {
                   >
                     {t("smartCollections.editor.matchAll")}
                   </Text>
-                </BaseButton>
-                <BaseButton
+                </CompactButton>
+                <CompactButton
                   selected={matchMode() === "any"}
                   accessibilityLabel={t("smartCollections.editor.matchAny")}
                   onPress={() => matchMode.set("any")}
-                  class={`h-6 rounded-sm px-2 items-center justify-center ${
-                    matchMode() === "any" ? "bg-accent" : "hover:bg-muted"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  kind="segment"
+                  class="h-6 px-2 items-center justify-center"
                 >
                   <Text
                     class={`text-[11px] ${
@@ -812,18 +805,14 @@ export function TidyRuleDialog() {
                   >
                     {t("smartCollections.editor.matchAny")}
                   </Text>
-                </BaseButton>
+                </CompactButton>
               </View>
-              <BaseButton
+              <CompactButton
                 testID="tidy-select-conditions-btn"
                 selected={selectConditions()}
                 accessibilityLabel={t("smartCollections.editor.selectConditionsA11y")}
                 onPress={toggleSelectConditions}
-                class={`h-7 flex-row items-center gap-1 rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                  selectConditions()
-                    ? "border-primary bg-accent"
-                    : "border-border bg-card hover:bg-muted"
-                } ${MOTION_CLASSES.hoverWash}`}
+                class="h-7 flex-row items-center gap-1 border px-2"
               >
                 <If when={selectConditions()}>
                   <Icon name="check" size={11} tone="primary" />
@@ -839,7 +828,7 @@ export function TidyRuleDialog() {
                     ? `${t("smartCollections.editor.selectConditions")} (${selectedConditionCount()}/${conditions().length})`
                     : t("smartCollections.editor.selectConditions")}
                 </Text>
-              </BaseButton>
+              </CompactButton>
             </View>
             <Button
               label={t("smartCollections.editor.addCondition")}
@@ -866,67 +855,32 @@ export function TidyRuleDialog() {
                     }`}
                   >
                     <If when={selectConditions()}>
-                      <BaseButton
+                      <Checkbox
+                        size="sm"
                         testID={`tidy-cond-check-${cond().id}`}
-                        selected={isRowSelected()}
+                        checked={isRowSelected()}
                         accessibilityLabel={t("smartCollections.editor.toggleConditionA11y")}
-                        onPress={() => toggleConditionSelected(cond().id)}
-                        class={`size-4 shrink-0 items-center justify-center rounded-sm border focus-visible:outline-2 focus-visible:outline-ring ${
-                          isRowSelected()
-                            ? "border-primary bg-primary"
-                            : "border-input bg-background hover:border-primary/60"
-                        }`}
-                      >
-                        <If when={isRowSelected()}>
-                          <Icon name="check" size={11} tone="primary-foreground" />
-                        </If>
-                      </BaseButton>
+                        onCheckedChange={() => toggleConditionSelected(cond().id)}
+                        class="shrink-0"
+                      />
                     </If>
-                    <Menu
-                      trigger={
-                        <BaseButton
-                          accessibilityLabel={t("smartCollections.editor.fieldA11y")}
-                          class={`h-7 w-24 shrink-0 flex-row items-center justify-between gap-1 rounded-(--radius) border border-input bg-background px-2 hover:bg-muted ${MOTION_CLASSES.hoverWash}`}
-                        >
-                          <Text class="truncate text-xs text-foreground">
-                            {t(`smartCollections.fields.${cond().field}`)}
-                          </Text>
-                          <Icon name="chevron-down" size={11} tone="muted" class="shrink-0" />
-                        </BaseButton>
-                      }
-                    >
-                      <Each of={FIELD_OPTIONS} key={(f) => f}>
-                        {(f) => (
-                          <MenuItem
-                            label={t(`smartCollections.fields.${f()}`)}
-                            onSelect={() => changeConditionField(cond().id, f())}
-                          />
-                        )}
-                      </Each>
-                    </Menu>
+                    <SelectField
+                      compact
+                      width={96}
+                      accessibilityLabel={t("smartCollections.editor.fieldA11y")}
+                      value={cond().field}
+                      options={FIELD_OPTIONS.map((id) => ({ id, label: () => t(`smartCollections.fields.${id}`) }))}
+                      onChange={(id) => changeConditionField(cond().id, id)}
+                    />
 
-                    <Menu
-                      trigger={
-                        <BaseButton
-                          accessibilityLabel={t("smartCollections.editor.operatorA11y")}
-                          class={`h-7 w-28 shrink-0 flex-row items-center justify-between gap-1 rounded-(--radius) border border-input bg-background px-2 hover:bg-muted ${MOTION_CLASSES.hoverWash}`}
-                        >
-                          <Text class="truncate text-xs text-foreground">
-                            {t(`smartCollections.ops.${cond().op}`)}
-                          </Text>
-                          <Icon name="chevron-down" size={11} tone="muted" class="shrink-0" />
-                        </BaseButton>
-                      }
-                    >
-                      <Each of={opsForRow()} key={(op) => op}>
-                        {(op) => (
-                          <MenuItem
-                            label={t(`smartCollections.ops.${op()}`)}
-                            onSelect={() => updateCondition(cond().id, { op: op() })}
-                          />
-                        )}
-                      </Each>
-                    </Menu>
+                    <SelectField
+                      compact
+                      width={112}
+                      accessibilityLabel={t("smartCollections.editor.operatorA11y")}
+                      value={cond().op}
+                      options={opsForRow().map((id) => ({ id, label: () => t(`smartCollections.ops.${id}`) }))}
+                      onChange={(id) => updateCondition(cond().id, { op: id })}
+                    />
 
                     <View class="flex-1 min-w-0 flex-row items-center gap-1">
                       <If when={cond().field === "name"}>
@@ -948,28 +902,14 @@ export function TidyRuleDialog() {
                         />
                       </If>
                       <If when={cond().field === "category"}>
-                        <Menu
-                          trigger={
-                            <BaseButton
-                              accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                              class={`h-7 flex-1 flex-row items-center justify-between gap-1 rounded-(--radius) border border-input bg-background px-2 hover:bg-muted ${MOTION_CLASSES.hoverWash}`}
-                            >
-                              <Text class="truncate text-xs text-foreground">
-                                {t(`smartCollections.categories.${normalizeSmartCategory(cond().value)}`)}
-                              </Text>
-                              <Icon name="chevron-down" size={11} tone="muted" class="shrink-0" />
-                            </BaseButton>
-                          }
-                        >
-                          <Each of={CATEGORY_OPTIONS} key={(cat) => cat}>
-                            {(cat) => (
-                              <MenuItem
-                                label={t(`smartCollections.categories.${cat()}`)}
-                                onSelect={() => updateCondition(cond().id, { value: cat() })}
-                              />
-                            )}
-                          </Each>
-                        </Menu>
+                        <SelectField
+                          compact
+                          width="fill"
+                          accessibilityLabel={t("smartCollections.editor.valueA11y")}
+                          value={normalizeSmartCategory(cond().value)}
+                          options={CATEGORY_OPTIONS.map((id) => ({ id, label: () => t(`smartCollections.categories.${id}`) }))}
+                          onChange={(id) => updateCondition(cond().id, { value: id })}
+                        />
                       </If>
                       <If when={cond().field === "size"}>
                         <Input
@@ -981,18 +921,14 @@ export function TidyRuleDialog() {
                         />
                         <Each of={["KB", "MB", "GB"] as const} key={(u) => u}>
                           {(u) => (
-                            <BaseButton
+                            <CompactButton
                               selected={sizeParts().unit === u()}
                               accessibilityLabel={u()}
                               onPress={() => updateCondition(cond().id, sizePatch(sizeParts().amount, u()))}
-                              class={`h-7 px-1.5 items-center justify-center rounded-(--radius) border ${
-                                sizeParts().unit === u()
-                                  ? "border-primary bg-accent"
-                                  : "border-border bg-background hover:bg-muted"
-                              }`}
+                              class="h-7 px-1.5 items-center justify-center border"
                             >
                               <Text class="text-[11px] text-foreground">{u()}</Text>
-                            </BaseButton>
+                            </CompactButton>
                           )}
                         </Each>
                       </If>
@@ -1015,20 +951,16 @@ export function TidyRuleDialog() {
                       <If when={cond().field === "entryType"}>
                         <Each of={["file"] as const} key={(et) => et}>
                           {(et) => (
-                            <BaseButton
+                            <CompactButton
                               selected={(cond().value || "file") === et()}
                               accessibilityLabel={t(`smartCollections.entryTypes.${et()}`)}
                               onPress={() => updateCondition(cond().id, { value: et() })}
-                              class={`h-7 flex-1 items-center justify-center rounded-(--radius) border ${
-                                (cond().value || "file") === et()
-                                  ? "border-primary bg-accent"
-                                  : "border-border bg-background hover:bg-muted"
-                              }`}
+                              class="h-7 flex-1 items-center justify-center border"
                             >
                               <Text class="text-xs text-foreground">
                                 {t(`smartCollections.entryTypes.${et()}`)}
                               </Text>
-                            </BaseButton>
+                            </CompactButton>
                           )}
                         </Each>
                       </If>
@@ -1044,21 +976,18 @@ export function TidyRuleDialog() {
                           <View class="flex-row items-center gap-1 px-1">
                             <Each of={TAG_COLORS} key={(tc) => tc.id}>
                               {(tc) => (
-                                <BaseButton
+                                <CompactButton
                                   selected={cond().value === tc().id}
                                   accessibilityLabel={t(`tags.${tc().id}`)}
                                   onPress={() => updateCondition(cond().id, { value: tc().id })}
-                                  class={`size-6 items-center justify-center rounded-full border ${
-                                    cond().value === tc().id
-                                      ? "border-primary bg-accent"
-                                      : "border-transparent hover:bg-muted"
-                                  }`}
+                                  kind="swatch"
+                                  class="size-6 items-center justify-center rounded-full border"
                                 >
                                   <View
                                     style={{ backgroundColor: tc().hex }}
                                     class="size-3 rounded-full"
                                   />
-                                </BaseButton>
+                                </CompactButton>
                               )}
                             </Each>
                           </View>
@@ -1081,7 +1010,7 @@ export function TidyRuleDialog() {
         </View>
 
         {/* 4. Multi-step Action Summary List (compact rows + sub-dialog detail editor) */}
-        <View class="gap-2.5 rounded-lg border border-border bg-background/50 p-3">
+        <View style={panelStyle("card")} class="gap-2.5 border bg-card p-3">
           <View class="flex-row items-center justify-between gap-2">
             <View class="flex-row items-center gap-2">
               <Text class="text-xs font-semibold text-foreground">
@@ -1114,7 +1043,8 @@ export function TidyRuleDialog() {
                 return (
                   <View
                     testID={`tidy-action-step-${idx()}`}
-                    class="relative h-9 flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted/60"
+                    style={rowShape()}
+                    class={`relative h-9 flex-row items-center gap-2 border border-border bg-card px-2 ${rowFeedback()}`}
                   >
                     <If when={isMulti()}>
                       <TidyDragHandle
@@ -1132,7 +1062,9 @@ export function TidyRuleDialog() {
                       testID={`tidy-edit-step-row-${idx()}`}
                       accessibilityLabel={t("tidyRules.editor.editStepA11y", { index: idx() + 1 })}
                       onPress={() => openEditActionStepModal(idx())}
-                      class={`h-full flex-1 min-w-0 flex-row items-center gap-2 rounded-sm hover:opacity-85 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      style={rowShape()}
+                      focusVisibleStyle={focusRing()}
+                      class="h-full flex-1 min-w-0 flex-row items-center gap-2 hover:opacity-85"
                     >
                       <View class="size-5 shrink-0 items-center justify-center rounded-full bg-primary/12">
                         <Text class="text-[11px] font-semibold text-primary tabular-nums">
@@ -1220,7 +1152,7 @@ export function TidyRuleDialog() {
               index: (stepEditor()?.stepIndex ?? 0) + 1,
             })
       }
-      class="w-[580px]"
+      width={580}
       testID="tidy-step-editor-dialog"
       footer={
         <>
@@ -1253,16 +1185,12 @@ export function TidyRuleDialog() {
                   {(k) => {
                     const selected = () => step().kind === k();
                     return (
-                      <BaseButton
+                      <CompactButton
                         testID={`tidy-action-kind-${k()}`}
                         selected={selected()}
                         accessibilityLabel={t(`tidyRules.actionKinds.${k()}`)}
                         onPress={() => patchEditingStep({ kind: k() })}
-                        class={`h-7 flex-1 min-w-20 items-center justify-center rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                          selected()
-                            ? "border-primary bg-accent"
-                            : "border-border bg-card hover:bg-muted"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        class="h-7 flex-1 min-w-20 items-center justify-center border px-2"
                       >
                         <Text
                           class={`text-xs ${
@@ -1271,7 +1199,7 @@ export function TidyRuleDialog() {
                         >
                           {t(`tidyRules.actionKinds.${k()}`)}
                         </Text>
-                      </BaseButton>
+                      </CompactButton>
                     );
                   }}
                 </Each>
@@ -1321,7 +1249,7 @@ export function TidyRuleDialog() {
                               tooltip={<TooltipBubble label={q().path} />}
                               accessibilityLabel={q().label}
                               onPress={() => updateEditingStepMoveBaseDir(q().path)}
-                              class={`h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                              class="h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
                             >
                               <Text class="max-w-[120px] truncate text-[11px] text-foreground">
                                 {q().label}
@@ -1339,25 +1267,28 @@ export function TidyRuleDialog() {
                                 name: q().label,
                               })}
                               onPress={() => removeTidyDestQuickFolder(q().path)}
-                              class={`size-4 items-center justify-center rounded-full hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                              style={{ ...rowShape(), ...compactPress().transition }}
+                              activeStyle={compactPress().activeStyle}
+                              focusVisibleStyle={focusRing()}
+                              class={`size-4 items-center justify-center ${rowFeedback()}`}
                             >
                               <Icon name="x" size={9} tone="muted" />
                             </BaseButton>
                           </View>
                         )}
                       </Each>
-                      <BaseButton
+                      <CompactButton
                         testID="tidy-dest-quick-add-custom-btn"
                         disabled={pickingFolder()}
                         accessibilityLabel={t("smartCollections.editor.pickQuickFolderTitle")}
                         onPress={() => void pickCustomDestQuickFolderForEditingStep()}
-                        class={`h-6 flex-row items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 hover:border-primary/60 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                        class="h-6 flex-row items-center gap-1 border border-dashed px-2"
                       >
                         <Icon name="folder-plus" size={10} tone="muted" />
                         <Text class="text-[11px] text-muted-foreground">
                           {t("smartCollections.editor.addQuickFolder")}
                         </Text>
-                      </BaseButton>
+                      </CompactButton>
                     </View>
                   </View>
 
@@ -1373,16 +1304,12 @@ export function TidyRuleDialog() {
                           const active = () => step().moveSubMode === opt().id;
                           return (
                             <If when={visible()}>
-                              <BaseButton
+                              <CompactButton
                                 testID={`tidy-submode-${opt().id}`}
                                 selected={active()}
                                 accessibilityLabel={t(opt().labelKey)}
                                 onPress={() => patchEditingStep({ moveSubMode: opt().id })}
-                                class={`h-6 rounded-full border px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                                  active()
-                                    ? "border-primary bg-accent"
-                                    : "border-border bg-card hover:bg-muted"
-                                } ${MOTION_CLASSES.hoverWash}`}
+                                class="h-6 border px-2.5 items-center justify-center"
                               >
                                 <Text
                                   class={`text-[11px] ${
@@ -1393,7 +1320,7 @@ export function TidyRuleDialog() {
                                 >
                                   {t(opt().labelKey)}
                                 </Text>
-                              </BaseButton>
+                              </CompactButton>
                             </If>
                           );
                         }}
@@ -1406,16 +1333,12 @@ export function TidyRuleDialog() {
                           <Text class="text-[11px] text-muted-foreground">
                             {t("tidyRules.editor.dateSourceLabel")}:
                           </Text>
-                          <BaseButton
+                          <CompactButton
                             testID="tidy-date-src-now"
                             selected={step().moveDateSource === "now"}
                             accessibilityLabel={t("tidyRules.editor.dateSourceNow")}
                             onPress={() => patchEditingStep({ moveDateSource: "now" })}
-                            class={`h-6 rounded-(--radius) border px-2 items-center justify-center ${
-                              step().moveDateSource === "now"
-                                ? "border-primary bg-accent"
-                                : "border-border bg-card hover:bg-muted"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
                               class={`text-[11px] ${
@@ -1426,17 +1349,13 @@ export function TidyRuleDialog() {
                             >
                               {t("tidyRules.editor.dateSourceNow")}
                             </Text>
-                          </BaseButton>
-                          <BaseButton
+                          </CompactButton>
+                          <CompactButton
                             testID="tidy-date-src-modified"
                             selected={step().moveDateSource === "modified"}
                             accessibilityLabel={t("tidyRules.editor.dateSourceModified")}
                             onPress={() => patchEditingStep({ moveDateSource: "modified" })}
-                            class={`h-6 rounded-(--radius) border px-2 items-center justify-center ${
-                              step().moveDateSource === "modified"
-                                ? "border-primary bg-accent"
-                                : "border-border bg-card hover:bg-muted"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
                               class={`text-[11px] ${
@@ -1447,23 +1366,19 @@ export function TidyRuleDialog() {
                             >
                               {t("tidyRules.editor.dateSourceModified")}
                             </Text>
-                          </BaseButton>
+                          </CompactButton>
                         </View>
 
                         <View class="flex-row items-center gap-1.5">
                           <Text class="text-[11px] text-muted-foreground">
                             {t("tidyRules.editor.dateFormatLabel")}:
                           </Text>
-                          <BaseButton
+                          <CompactButton
                             testID="tidy-date-fmt-ym"
                             selected={step().moveDateFormat === "ym"}
                             accessibilityLabel={t("tidyRules.editor.dateFormatYm")}
                             onPress={() => patchEditingStep({ moveDateFormat: "ym" })}
-                            class={`h-6 rounded-(--radius) border px-2 items-center justify-center ${
-                              step().moveDateFormat === "ym"
-                                ? "border-primary bg-accent"
-                                : "border-border bg-card hover:bg-muted"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
                               class={`text-[11px] ${
@@ -1474,17 +1389,13 @@ export function TidyRuleDialog() {
                             >
                               {t("tidyRules.editor.dateFormatYm")}
                             </Text>
-                          </BaseButton>
-                          <BaseButton
+                          </CompactButton>
+                          <CompactButton
                             testID="tidy-date-fmt-ymd"
                             selected={step().moveDateFormat === "ymd"}
                             accessibilityLabel={t("tidyRules.editor.dateFormatYmd")}
                             onPress={() => patchEditingStep({ moveDateFormat: "ymd" })}
-                            class={`h-6 rounded-(--radius) border px-2 items-center justify-center ${
-                              step().moveDateFormat === "ymd"
-                                ? "border-primary bg-accent"
-                                : "border-border bg-card hover:bg-muted"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="h-6 border px-2 items-center justify-center"
                           >
                             <Text
                               class={`text-[11px] ${
@@ -1495,7 +1406,7 @@ export function TidyRuleDialog() {
                             >
                               {t("tidyRules.editor.dateFormatYmd")}
                             </Text>
-                          </BaseButton>
+                          </CompactButton>
                         </View>
                       </View>
                     </If>
@@ -1522,20 +1433,16 @@ export function TidyRuleDialog() {
                     </Text>
                     <Each of={CONFLICT_POLICIES} key={(cp) => cp}>
                       {(cp) => (
-                        <BaseButton
+                        <CompactButton
                           selected={step().conflictPolicy === cp()}
                           accessibilityLabel={t(`tidyRules.conflict.${cp()}`)}
                           onPress={() => patchEditingStep({ conflictPolicy: cp() })}
-                          class={`h-6 rounded-(--radius) border px-2 items-center justify-center ${
-                            step().conflictPolicy === cp()
-                              ? "border-primary bg-accent"
-                              : "border-border bg-card hover:bg-muted"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          class="h-6 border px-2 items-center justify-center"
                         >
                           <Text class="text-[11px] text-foreground">
                             {t(`tidyRules.conflict.${cp()}`)}
                           </Text>
-                        </BaseButton>
+                        </CompactButton>
                       )}
                     </Each>
                   </View>
@@ -1549,21 +1456,18 @@ export function TidyRuleDialog() {
                   </Text>
                   <Each of={TAG_COLORS} key={(tc) => tc.id}>
                     {(tc) => (
-                      <BaseButton
+                      <CompactButton
                         selected={step().tagColor === tc().id}
                         accessibilityLabel={t(`tags.${tc().id}`)}
                         onPress={() => patchEditingStep({ tagColor: tc().id })}
-                        class={`size-7 items-center justify-center rounded-full border ${
-                          step().tagColor === tc().id
-                            ? "border-primary bg-accent"
-                            : "border-transparent hover:bg-muted"
-                        }`}
+                        kind="swatch"
+                        class="size-7 items-center justify-center rounded-full border"
                       >
                         <View
                           style={{ backgroundColor: tc().hex }}
                           class="size-3.5 rounded-full"
                         />
-                      </BaseButton>
+                      </CompactButton>
                     )}
                   </Each>
                 </View>
@@ -1594,16 +1498,12 @@ export function TidyRuleDialog() {
                       {(preset) => {
                         const active = () => step().renameTemplate.trim() === preset().tpl;
                         return (
-                          <BaseButton
+                          <CompactButton
                             selected={active()}
                             accessibilityLabel={t(preset().labelKey)}
                             tooltip={<TooltipBubble label={preset().tpl} />}
                             onPress={() => patchEditingStep({ renameTemplate: preset().tpl })}
-                            class={`h-6 rounded-full border px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                              active()
-                                ? "border-primary bg-accent"
-                                : "border-border bg-card hover:bg-muted"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="h-6 border px-2.5 items-center justify-center"
                           >
                             <Text
                               class={`text-[11px] ${
@@ -1612,7 +1512,7 @@ export function TidyRuleDialog() {
                             >
                               {t(preset().labelKey)}
                             </Text>
-                          </BaseButton>
+                          </CompactButton>
                         );
                       }}
                     </Each>
@@ -1645,16 +1545,12 @@ export function TidyRuleDialog() {
                       {(preset) => {
                         const active = () => step().extractDestTemplate.trim() === preset().tpl;
                         return (
-                          <BaseButton
+                          <CompactButton
                             selected={active()}
                             accessibilityLabel={t(preset().labelKey)}
                             tooltip={<TooltipBubble label={preset().tpl} />}
                             onPress={() => patchEditingStep({ extractDestTemplate: preset().tpl })}
-                            class={`h-6 rounded-full border px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                              active()
-                                ? "border-primary bg-accent"
-                                : "border-border bg-card hover:bg-muted"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="h-6 border px-2.5 items-center justify-center"
                           >
                             <Text
                               class={`text-[11px] ${
@@ -1663,20 +1559,18 @@ export function TidyRuleDialog() {
                             >
                               {t(preset().labelKey)}
                             </Text>
-                          </BaseButton>
+                          </CompactButton>
                         );
                       }}
                     </Each>
                   </View>
                   <View class="flex-row items-center gap-2">
-                    <Switch
+                    <Switch size="sm"
                       checked={step().trashArchiveAfter}
-                      onChange={({ checked }) =>
+                      onCheckedChange={(checked) =>
                         patchEditingStep({ trashArchiveAfter: checked })
                       }
                       accessibilityLabel={t("tidyRules.editor.trashArchiveAfter")}
-                      trackClass="w-9 rounded-full bg-muted p-0.5 checked:bg-primary"
-                      thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4"
                     />
                     <Text class="text-xs text-foreground">
                       {t("tidyRules.editor.trashArchiveAfter")}
@@ -1729,7 +1623,7 @@ export function TidyRuleDialog() {
             })
           : ""
       }
-      class="w-[420px]"
+      width={420}
       testID="tidy-delete-confirm-dialog"
       footer={
         <>

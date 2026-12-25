@@ -1,3 +1,4 @@
+import { dropFeedback, focusRing, rowFeedback, rowShape, rowState } from "../ui/chrome";
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { formatBytes } from "../format";
@@ -30,7 +31,7 @@ import {
   viewMode,
   visibleEntries,
 } from "../store";
-import { Icon, IconButton, MOTION_CLASSES, Separator, Text, TooltipBubble } from "../ui";
+import { Icon, IconButton, Separator, Text, TooltipBubble } from "../ui";
 import { createShelfDropTarget } from "./fileDrag";
 
 export function StatusBar() {
@@ -105,7 +106,9 @@ export function StatusBar() {
                   testID="statusbar-git-pill"
                   accessibilityLabel={tooltipText()}
                   onPress={() => triggerGitStatusRefresh(currentPath())}
-                  class={`h-6 shrink-0 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                  style={rowShape()}
+                  focusVisibleStyle={focusRing()}
+                  class={`h-6 shrink-0 flex-row items-center gap-1 px-1.5 ${rowFeedback()}`}
                 >
                   <Icon
                     name="git-branch"
@@ -172,15 +175,15 @@ export function StatusBar() {
             selected={shelfOpen()}
             accessibilityLabel={t("shelf.toggleTooltip")}
             onPress={toggleShelf}
-            class={`h-6 shrink-0 flex-row items-center gap-1 rounded-(--radius) border px-1.5 focus-visible:outline-2 focus-visible:outline-ring ${
+            style={rowShape()}
+            focusVisibleStyle={focusRing()}
+            class={`h-6 shrink-0 flex-row items-center gap-1 border px-1.5 ${
               shelfDrop.hovered()
-                ? "border-primary bg-primary/20"
+                ? dropFeedback()
                 : draggingForShelf()
-                  ? "border-dashed border-primary/55 bg-primary/10"
-                  : shelfOpen()
-                    ? "border-transparent bg-accent"
-                    : "border-transparent hover:bg-muted active:bg-accent"
-            } ${MOTION_CLASSES.hoverWash}`}
+                  ? `border-dashed ${dropFeedback(false)}`
+                  : rowState(shelfOpen())
+            }`}
           >
             <Icon
               name="inbox"

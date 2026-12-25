@@ -1,6 +1,6 @@
+import { focusRing, panelStyle, rowFeedback, rowShape } from "../../ui/chrome";
 // Files & Folders settings section (hidden items, tags, auto folder sizes, Quick Access sync, pinned shell verbs).
 import { Image, signal, View } from "nsh";
-import { Switch } from "nsh/base";
 import { t } from "../../i18n";
 import {
   autoCalculateFolderSizes,
@@ -23,7 +23,7 @@ import {
 import { setTaskLimit } from "../../store/backgroundTasks";
 import { MAX_TASKS, MIN_TASKS } from "../../store/taskScheduler";
 import { taskLimit } from "../../store/taskSettings";
-import { Badge, Button, Icon, IconButton, Text } from "../../ui";
+import { Switch, Badge, Button, Icon, IconButton, Text } from "../../ui";
 import { SettingCard, SETTINGS_KEYWORDS, type ShowCardFn } from "./settingsShared";
 
 interface PinnedVerbDragPayload {
@@ -52,10 +52,8 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
           right={
             <Switch
               checked={rememberFolderView()}
-              onChange={({ checked }) => setRememberFolderView(checked)}
+              onCheckedChange={(checked) => setRememberFolderView(checked)}
               accessibilityLabel={t("settings.rememberFolderView.title")}
-              trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-              thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
             />
           }
         />
@@ -68,10 +66,8 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
           right={
             <Switch
               checked={showHidden()}
-              onChange={() => toggleShowHidden()}
+              onCheckedChange={() => toggleShowHidden()}
               accessibilityLabel={t("settings.hidden.title")}
-              trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-              thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
             />
           }
         />
@@ -84,10 +80,8 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
           right={
             <Switch
               checked={fileTagsEnabled()}
-              onChange={({ checked }) => setFileTagsEnabled(checked)}
+              onCheckedChange={(checked) => setFileTagsEnabled(checked)}
               accessibilityLabel={t("settings.fileTags.a11y")}
-              trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-              thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
             />
           }
         />
@@ -128,10 +122,8 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
           right={
             <Switch
               checked={autoCalculateFolderSizes()}
-              onChange={({ checked }) => setAutoCalculateFolderSizes(checked)}
+              onCheckedChange={(checked) => setAutoCalculateFolderSizes(checked)}
               accessibilityLabel={t("settings.folderSizes.title")}
-              trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-              thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
             />
           }
         />
@@ -231,7 +223,8 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                               : targetIdx + 1;
                         reorderPinnedShellVerb(value.key, destIdx, true);
                       }}
-                      class="relative h-9 flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted/60 data-drag-over:border-primary/60 data-drag-over:bg-accent/50"
+                      style={rowShape()}
+                      class={`relative h-9 flex-row items-center gap-2 border border-border bg-card px-2 ${rowFeedback()} data-drag-over:border-primary/60 data-drag-over:bg-accent/50`}
                     >
                       <If when={indicatorEdge() === "before"}>
                         <View
@@ -255,7 +248,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                             : undefined
                         }
                         dragPreview={
-                          <View class="flex-row items-center gap-2 rounded-md border border-primary/50 bg-popover px-2.5 py-1.5 shadow-lg">
+                          <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/50 bg-popover px-2.5 py-1.5">
                             <Icon name="grip-vertical" size={13} tone="primary" />
                             <Text class="text-xs font-medium text-popover-foreground">
                               {verb().label}
@@ -263,6 +256,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                           </View>
                         }
                         style={{ cursor: canDrag() ? "grab" : "default" }}
+                        focusVisibleStyle={focusRing()}
                         onKeyDown={(e) => {
                           if (e.key === "ArrowUp") {
                             movePinnedShellVerb(verb().key, "up");
@@ -270,7 +264,7 @@ export function SettingsFilesSection(props: { showCard: ShowCardFn }) {
                             movePinnedShellVerb(verb().key, "down");
                           }
                         }}
-                        class="flex-1 min-w-0 h-full flex-row items-center gap-2 data-dragging:opacity-45 focus-visible:outline-none"
+                        class="flex-1 min-w-0 h-full flex-row items-center gap-2 data-dragging:opacity-45"
                       >
                         <View class="w-4 items-center justify-center opacity-60">
                           <Icon name="grip-vertical" size={14} tone="muted" />

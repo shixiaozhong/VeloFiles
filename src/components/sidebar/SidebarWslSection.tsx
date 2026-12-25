@@ -1,3 +1,4 @@
+import { navigationStyle, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // Windows 11 File Explorer-aligned Linux (WSL) top-level tree node with lazy distro & folder expansion.
 import { computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -24,7 +25,6 @@ import {
   Icon,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   TruncatedText,
@@ -123,11 +123,8 @@ export function SidebarWslSection() {
         <ContextMenu
           trigger={
             <View
-              class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                rootActive()
-                  ? "border-transparent bg-accent"
-                  : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-              } ${MOTION_CLASSES.hoverWash}`}
+              style={navigationStyle()}
+              class={`min-h-7 flex-row items-stretch border ${rowState(rootActive())}`}
             >
               <View class="w-6 shrink-0 flex-col items-stretch">
                 <BaseButton
@@ -140,7 +137,7 @@ export function SidebarWslSection() {
                   onPress={() => linuxOpen.update((v) => !v)}
                   class="h-7 w-6 items-center justify-center ps-1 focus-visible:outline-none"
                 >
-                  <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+                  <View style={rowShape()} class={`size-4 items-center justify-center ${rowFeedback()}`}>
                     <Icon
                       name={linuxOpen() ? "chevron-down" : "chevron-right"}
                       size={12}
@@ -245,13 +242,8 @@ export function SidebarWslSection() {
                             extDropFolder.set(null);
                             importDroppedFiles(e.uris, row().id);
                           }}
-                          class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                            extDropFolder() === row().id || drop.hovered()
-                              ? "border-primary bg-accent/60"
-                              : active()
-                                ? "border-transparent bg-accent"
-                                : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          style={navigationStyle()}
+                          class={`min-h-7 flex-row items-stretch border ${rowState(active(), false, extDropFolder() === row().id || drop.hovered())}`}
                         >
                           <View
                             onPress={() => navigate(row().id)}
@@ -277,7 +269,7 @@ export function SidebarWslSection() {
                                 onPress={() => toggleExpand(row().id)}
                                 class="h-7 w-6 items-center justify-center ps-1 focus-visible:outline-none"
                               >
-                                <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+                                <View style={rowShape()} class={`size-4 items-center justify-center ${rowFeedback()}`}>
                                   <Icon
                                     name={isExpanded() ? "chevron-down" : "chevron-right"}
                                     size={12}

@@ -1,3 +1,7 @@
+import { CompactButton } from "../../ui/Button";
+import { RowCheckMark } from "../../ui/RowCheckMark";
+import { Checkbox } from "shadcn-nsh/checkbox";
+import { checkedRow, disabledFade, focusRing, rowFeedback, rowShape } from "../../ui/chrome";
 import { pathConflict } from "../../store/pathConflicts";
 // Zero-I/O Smart Space Health advisor built over DiskArena (dev caches, old installers, extracted archives, dumps/logs).
 import { computed, effect, List, signal, View } from "nsh";
@@ -28,7 +32,6 @@ import {
   Menu,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
 } from "../../ui";
 import {
@@ -299,16 +302,16 @@ export function DiskTreeHealthPanel(props: {
           <Menu
             align="start"
             trigger={
-              <BaseButton
+              <CompactButton
                 testID="health-age-btn"
                 accessibilityLabel={t("diskTree.health.ageA11y")}
-                class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                class="h-6 flex-row items-center gap-1 border px-2"
               >
                 <Text class="text-xs text-foreground tabular-nums">
                   {t("diskTree.health.agePrefix", { days: minAgeDays() })}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
-              </BaseButton>
+              </CompactButton>
             }
           >
             <Each of={[...HEALTH_AGE_OPTIONS]} key={(o) => String(o.days)}>
@@ -355,22 +358,11 @@ export function DiskTreeHealthPanel(props: {
             }
             accessibilityLabel={t("diskTree.health.selectSafe")}
             onPress={toggleSelectSafe}
-            class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-45 ${MOTION_CLASSES.hoverWash}`}
+            style={rowShape()}
+            focusVisibleStyle={focusRing()}
+            class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback()} ${disabledFade()}`}
           >
-            <View
-              class={`size-4 shrink-0 items-center justify-center rounded-sm border ${
-                safeSelectState() !== "none"
-                  ? "border-primary bg-primary"
-                  : "border-input bg-card"
-              }`}
-            >
-              <If when={safeSelectState() === "all"}>
-                <Icon name="check" size={11} tone="primary-foreground" />
-              </If>
-              <If when={safeSelectState() === "partial"}>
-                <Icon name="minus" size={11} tone="primary-foreground" />
-              </If>
-            </View>
+            <RowCheckMark checked={safeSelectState() === "partial" ? "indeterminate" : safeSelectState() === "all"} />
             <Text class="text-xs font-medium text-foreground">
               {t("diskTree.health.selectSafe")}
             </Text>
@@ -400,16 +392,12 @@ export function DiskTreeHealthPanel(props: {
         {/* Left Category Summary Rail */}
         <View class="w-60 shrink-0 justify-between border-r border-border bg-card p-2.5">
           <View class="gap-1">
-            <BaseButton
+            <CompactButton
               testID="health-cat-all"
               selected={selectedCategory() === "all"}
               accessibilityLabel={t("diskTree.health.catAll")}
               onPress={() => selectedCategory.set("all")}
-              class={`flex-row items-center justify-between gap-2 rounded-(--radius) border px-2.5 py-2 focus-visible:outline-none ${
-                selectedCategory() === "all"
-                  ? "border-primary/50 bg-accent"
-                  : "border-transparent hover:bg-muted"
-              } ${MOTION_CLASSES.hoverWash}`}
+              class="flex-row items-center justify-between gap-2 border px-2.5 py-2"
             >
               <View class="flex-row items-center gap-2 min-w-0">
                 <Icon
@@ -424,22 +412,18 @@ export function DiskTreeHealthPanel(props: {
               <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {formatBytes(report()?.totalReclaimableBytes ?? 0)}
               </Text>
-            </BaseButton>
+            </CompactButton>
 
             <Each of={report()?.categories ?? []} key={(c) => c.category}>
               {(cat) => {
                 const isSelected = () => selectedCategory() === cat().category;
                 return (
-                  <BaseButton
+                  <CompactButton
                     testID={`health-cat-${cat().category}`}
                     selected={isSelected()}
                     accessibilityLabel={healthCategoryLabel(cat().category)}
                     onPress={() => selectedCategory.set(cat().category)}
-                    class={`gap-0.5 rounded-(--radius) border px-2.5 py-2 focus-visible:outline-none ${
-                      isSelected()
-                        ? "border-primary/50 bg-accent"
-                        : "border-transparent hover:bg-muted"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    class="gap-0.5 border px-2.5 py-2"
                   >
                     <View class="flex-row items-center justify-between gap-2">
                       <View class="flex-row items-center gap-2 min-w-0">
@@ -459,22 +443,18 @@ export function DiskTreeHealthPanel(props: {
                     <Text class="pl-5 text-[11px] text-muted-foreground tabular-nums">
                       {cat().itemCount.toLocaleString()}
                     </Text>
-                  </BaseButton>
+                  </CompactButton>
                 );
               }}
             </Each>
           </View>
 
-          <BaseButton
+          <CompactButton
             testID="health-idle-toggle"
             selected={idleOnly()}
             accessibilityLabel={t("diskTree.health.idleOnly")}
             onPress={() => idleOnly.update((v) => !v)}
-            class={`h-8 flex-row items-center gap-2 rounded-(--radius) border px-2.5 focus-visible:outline-none ${
-              idleOnly()
-                ? "border-primary/40 bg-accent"
-                : "border-border bg-card hover:bg-muted"
-            } ${MOTION_CLASSES.hoverWash}`}
+            class="h-8 flex-row items-center gap-2 border px-2.5"
           >
             <Icon
               name={idleOnly() ? "check" : "info"}
@@ -482,7 +462,7 @@ export function DiskTreeHealthPanel(props: {
               tone={idleOnly() ? "primary" : "muted"}
             />
             <Text class="text-xs text-foreground">{t("diskTree.health.idleOnly")}</Text>
-          </BaseButton>
+          </CompactButton>
         </View>
 
         {/* Right Virtualized Findings List */}
@@ -514,28 +494,18 @@ export function DiskTreeHealthPanel(props: {
                   <ContextMenu
                     trigger={
                       <View
-                        class={`gap-1.5 rounded-(--radius) border px-3 py-2 bg-card ${
-                          isChecked()
-                            ? "border-primary/45 bg-accent/60"
-                            : "border-border hover:bg-muted/60"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={rowShape()}
+                        class={`gap-1.5 border px-3 py-2 ${checkedRow(isChecked())}`}
                       >
                         <View class="flex-row items-center gap-2.5">
-                          <BaseButton
+                          <Checkbox
+                            size="sm"
                             testID={`health-check-${item().name}`}
-                            selected={isChecked()}
+                            checked={isChecked()}
                             accessibilityLabel={`Select ${item().path}`}
-                            onPress={() => toggleItem(item().path)}
-                            class={`size-4 shrink-0 items-center justify-center rounded-sm border focus-visible:outline-2 focus-visible:outline-ring ${
-                              isChecked()
-                                ? "border-primary bg-primary"
-                                : "border-input bg-card hover:border-primary/60"
-                            }`}
-                          >
-                            <If when={isChecked()}>
-                              <Icon name="check" size={11} tone="primary-foreground" />
-                            </If>
-                          </BaseButton>
+                            onCheckedChange={() => toggleItem(item().path)}
+                            class="shrink-0"
+                          />
 
                           <Icon
                             name={item().isDir ? "folder" : healthCategoryIcon(item().category)}

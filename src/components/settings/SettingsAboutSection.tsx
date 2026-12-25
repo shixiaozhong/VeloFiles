@@ -1,6 +1,6 @@
+import { containerShape, panelStyle } from "../../ui/chrome";
 // About section (application identity, Argus-style grouped update controls, and index service updates).
 import { cleanup, Clipboard, Image, Notifications, signal, View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
 import { OsShell } from "os-shell";
 import appIcon from "../../../assets/icon.png";
 import nshManifest from "../../../nsh.json";
@@ -51,13 +51,11 @@ import {
   type UpdateRouteMode,
 } from "../../store";
 import {
+  Switch,
   Badge,
   Button,
   Icon,
   Input,
-  Menu,
-  MenuItem,
-  MOTION_CLASSES,
   Text,
   type IconName,
 } from "../../ui";
@@ -66,15 +64,12 @@ import {
   formatIndexSummary,
   formatPlatformName,
   SettingGroupRow,
+  SettingSelect,
   type ShowCardFn,
 } from "./settingsShared";
 
 const GITHUB_REPO_URL = "https://github.com/shixiaozhong/VeloFiles";
 
-const SWITCH_TRACK_CLASS =
-  "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
-const SWITCH_THUMB_CLASS =
-  "size-4 rounded-full bg-foreground/80 shadow-xs transition-transform checked:translate-x-5 checked:bg-primary-foreground";
 
 const UPDATE_ROUTE_OPTIONS: { id: UpdateRouteMode; label: () => string }[] = [
   { id: "auto", label: () => t("settings.about.updateRouteAuto") },
@@ -167,10 +162,6 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
     return formatBytes(prog.received);
   };
 
-  const routeLabel = () =>
-    UPDATE_ROUTE_OPTIONS.find((opt) => opt.id === updateRouteMode())?.label() ??
-    t("settings.about.updateRouteAuto");
-
   const proxyLabel = () => {
     const preset = updateProxyPreset();
     if (preset === "custom") {
@@ -205,10 +196,11 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
         {/* Brand Hero Card */}
         <View
           testID="about-hero-card"
-          class="gap-4 rounded-xl border border-border bg-background/50 p-5"
+          style={panelStyle("card")}
+          class="gap-4 border p-5"
         >
           <View class="flex-row items-center gap-4">
-            <View class="size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-card p-1.5">
+            <View style={containerShape()} class="size-14 shrink-0 items-center justify-center overflow-hidden border border-border/70 bg-card p-1.5">
               <Image
                 src={appIcon}
                 accessibilityElementsHidden
@@ -279,7 +271,8 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
 
           <View
             testID="about-updates-group"
-            class="overflow-hidden rounded-xl border border-border bg-background/50"
+            style={panelStyle("card")}
+            class="overflow-hidden border"
           >
             {/* Row 1: Update Status + Check / Download / Install Controls */}
             <View class="gap-2.5 border-b border-border/60 px-4 py-3.5">
@@ -465,13 +458,11 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                 <Switch
                   testID="about-auto-check-switch"
                   checked={autoCheckUpdates()}
-                  onChange={(e) => {
-                    setAutoCheckUpdates(e.checked);
-                    syncAutoCheckUpdatesSchedule(e.checked);
+                  onCheckedChange={(checked) => {
+                    setAutoCheckUpdates(checked);
+                    syncAutoCheckUpdatesSchedule(checked);
                   }}
                   accessibilityLabel={t("settings.about.updateAutoCheckTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -485,10 +476,10 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                 <Switch
                   testID="about-auto-download-switch"
                   checked={autoDownloadUpdates()}
-                  onChange={(e) => {
-                    setAutoDownloadUpdates(e.checked);
+                  onCheckedChange={(checked) => {
+                    setAutoDownloadUpdates(checked);
                     if (
-                      e.checked &&
+                      checked &&
                       updateStatus() === "available" &&
                       availableUpdate()?.canInstall
                     ) {
@@ -496,8 +487,6 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                     }
                   }}
                   accessibilityLabel={t("settings.about.updateAutoDownloadTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -511,10 +500,8 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                 <Switch
                   testID="about-notify-update-switch"
                   checked={notifyOnUpdate()}
-                  onChange={(e) => toggleNotifyOnUpdate(e.checked)}
+                  onCheckedChange={(checked) => toggleNotifyOnUpdate(checked)}
                   accessibilityLabel={t("settings.about.updateNotifyTitle")}
-                  trackClass={SWITCH_TRACK_CLASS}
-                  thumbClass={SWITCH_THUMB_CLASS}
                 />
               }
             />
@@ -536,10 +523,8 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                   <Switch
                     testID="about-show-release-notes-switch"
                     checked={showReleaseNotesAfterUpdate()}
-                    onChange={(e) => setShowReleaseNotesAfterUpdate(e.checked)}
+                    onCheckedChange={(checked) => setShowReleaseNotesAfterUpdate(checked)}
                     accessibilityLabel={t("settings.about.updateShowNotesTitle")}
-                    trackClass={SWITCH_TRACK_CLASS}
-                    thumbClass={SWITCH_THUMB_CLASS}
                   />
                 </View>
               }
@@ -552,29 +537,14 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
               description={t("settings.about.updateRouteDesc")}
               last={updateRouteMode() === "github"}
               right={
-                <Menu
-                  align="end"
-                  trigger={
-                    <BaseButton
-                      testID="about-update-route-trigger"
-                      accessibilityLabel={t("settings.about.updateRouteA11y")}
-                      class={`h-8 flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                    >
-                      <Text class="text-xs text-foreground">{routeLabel()}</Text>
-                      <Icon name="chevron-down" size={12} tone="muted" />
-                    </BaseButton>
-                  }
-                >
-                  <Each of={UPDATE_ROUTE_OPTIONS} key={(opt) => opt.id}>
-                    {(opt) => (
-                      <MenuItem
-                        label={opt().label()}
-                        icon={updateRouteMode() === opt().id ? "check" : undefined}
-                        onSelect={() => setUpdateRouteMode(opt().id)}
-                      />
-                    )}
-                  </Each>
-                </Menu>
+                <SettingSelect
+                  testID="about-update-route-trigger"
+                  accessibilityLabel={t("settings.about.updateRouteA11y")}
+                  value={updateRouteMode()}
+                  options={UPDATE_ROUTE_OPTIONS}
+                  onChange={setUpdateRouteMode}
+                  width={224}
+                />
               }
             />
 
@@ -598,29 +568,14 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                     </View>
                   </View>
                   <View class="shrink-0">
-                    <Menu
-                      align="end"
-                      trigger={
-                        <BaseButton
-                          testID="about-update-proxy-trigger"
-                          accessibilityLabel={t("settings.about.updateProxyA11y")}
-                          class={`h-8 flex-row items-center gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                        >
-                          <Text class="text-xs text-foreground">{proxyLabel()}</Text>
-                          <Icon name="chevron-down" size={12} tone="muted" />
-                        </BaseButton>
-                      }
-                    >
-                      <Each of={UPDATE_PROXY_OPTIONS} key={(opt) => opt.id}>
-                        {(opt) => (
-                          <MenuItem
-                            label={opt().label()}
-                            icon={updateProxyPreset() === opt().id ? "check" : undefined}
-                            onSelect={() => setUpdateProxyPreset(opt().id)}
-                          />
-                        )}
-                      </Each>
-                    </Menu>
+                    <SettingSelect
+                      testID="about-update-proxy-trigger"
+                      accessibilityLabel={t("settings.about.updateProxyA11y")}
+                      value={updateProxyPreset()}
+                      options={UPDATE_PROXY_OPTIONS}
+                      onChange={setUpdateProxyPreset}
+                      selectedLabel={proxyLabel()}
+                    />
                   </View>
                 </View>
 
@@ -650,7 +605,8 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
         <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
           <View
             testID="about-service-update-notice"
-            class="flex-row flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/30 bg-accent/60 px-4 py-3"
+            style={containerShape()}
+            class="flex-row flex-wrap items-center justify-between gap-2.5 border border-primary/30 bg-accent/60 px-4 py-3"
           >
             <View class="flex-1 min-w-[180px] flex-row items-center gap-2">
               <Icon name="shield" size={14} tone="primary" />

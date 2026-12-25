@@ -1,3 +1,4 @@
+import { containerShape } from "../ui/chrome";
 import { Clipboard, computed, linkedSignal, View } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -117,7 +118,7 @@ export function PropertiesDialog() {
           <View testID="properties-dialog" class="gap-4">
             {/* Header */}
             <View class="flex-row items-center gap-3">
-              <View class="size-12 items-center justify-center rounded-xl bg-muted/60">
+              <View style={containerShape()} class="size-12 items-center justify-center bg-muted/60">
                 <FileEntryIcon entry={entry()} size={32} />
               </View>
               <View class="flex-1 min-w-0 gap-1">

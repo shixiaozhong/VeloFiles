@@ -96,6 +96,8 @@ export {
   sidebarWidth,
   detailsWidth,
   themePref,
+  designTheme,
+  setDesignTheme,
   accentColor,
   customAccentColor,
   colorStyle,

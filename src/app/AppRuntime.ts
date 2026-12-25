@@ -102,7 +102,7 @@ export function setupAppRuntime(options: {
   effect(() => {
     const pref = accentColor();
     const sysHex = systemAccentColor();
-    if (pref !== "system") {
+    if (pref !== "system" && pref !== "theme") {
       lastSystemAccentKey = null;
       return;
     }
@@ -110,7 +110,7 @@ export function setupAppRuntime(options: {
     if (lastSystemAccentKey === key) return;
     lastSystemAccentKey = key;
     queueMicrotask(() => {
-      if (!disposed && accentColor() === "system") {
+      if (!disposed && (accentColor() === "system" || accentColor() === "theme")) {
         applyCurrentAppearance();
       }
     });

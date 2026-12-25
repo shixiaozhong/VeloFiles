@@ -1,3 +1,4 @@
+import { rowShape, rowState } from "../../ui/chrome";
 // Virtualized Details view for FileListView with resizable columns, grouping, global search columns, and drag/drop.
 import type { ListRef } from "nsh";
 import { cleanup, effect, List, Scroll, View } from "nsh";
@@ -26,7 +27,7 @@ import {
   smoothScrolling,
   type PaneId,
 } from "../../store";
-import { IconButton, MOTION_CLASSES, Text, TruncatedText } from "../../ui";
+import { IconButton, Text, TruncatedText } from "../../ui";
 import { FileDragPreview } from "../FileDragGhost";
 import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
@@ -302,19 +303,13 @@ export function FileDetailsList(props: {
                             onAuxClick={(e) => {
                               if (!renaming()) handleItemAuxClick(entry(), e);
                             }}
+                            style={rowShape()}
                             class={`${
                               compactView() ? "h-6" : "h-7"
-                            } w-full flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
-                              (drop.hovered() || props.externalDrop.hovered(entry()))
-                                ? "border-primary bg-primary/15"
-                                : props.isSelected(entry().path)
-                                  ? props.isFocusCursor(entry().path)
-                                    ? "border-primary/60 bg-accent"
-                                    : "border-transparent bg-accent"
-                                  : "border-transparent hover:bg-muted active:bg-accent"
-                            } ${
-                              props.isCut(entry().path) || dragged() ? "opacity-45" : ""
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            } w-full flex-row items-center border px-2 focus-visible:outline-none ${
+                              rowState(props.isSelected(entry().path), props.isFocusCursor(entry().path),
+                                drop.hovered() || props.externalDrop.hovered(entry()))
+                            } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
                           >
                             <View
                               style={{ width: props.cols.name }}

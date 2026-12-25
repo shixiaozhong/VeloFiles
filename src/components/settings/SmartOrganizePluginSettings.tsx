@@ -1,7 +1,8 @@
+import { CompactButton } from "../../ui/Button";
+import { rowShape } from "../../ui/chrome";
 // Opt-in Folder Auto-Tidy Rules, Background Auto-Watch, Audit Log, and JSON I/O settings section.
 import { View } from "nsh";
 import { TidyDragHandle } from "../TidyDragHandle";
-import { Button as BaseButton, Switch } from "nsh/base";
 import { folderTitleFromPath, formatDate } from "../../format";
 import { t } from "../../i18n";
 import {
@@ -29,7 +30,7 @@ import {
   toggleTidyRuleAutoWatch,
   toggleTidyRuleEnabled,
 } from "../../store";
-import { Badge, Button, Icon, IconButton, MOTION_CLASSES, Text, TooltipBubble, TruncatedText } from "../../ui";
+import { Switch, Badge, Button, Icon, IconButton, Text, TooltipBubble, TruncatedText } from "../../ui";
 import {
   OptionChip,
   SettingCard,
@@ -47,10 +48,8 @@ export function SmartOrganizePluginSettings() {
           <Switch
             testID="settings-tidy-banner-toggle"
             checked={tidyBannerEnabled()}
-            onChange={({ checked }) => setTidyBannerEnabled(checked)}
+            onCheckedChange={(checked) => setTidyBannerEnabled(checked)}
             accessibilityLabel={t("settings.smart.tidyBannerA11y")}
-            trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-            thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
           />
         }
       />
@@ -62,13 +61,11 @@ export function SmartOrganizePluginSettings() {
           <Switch
             testID="settings-tidy-autowatch-toggle"
             checked={tidyAutoWatchEnabled()}
-            onChange={({ checked }) => {
+            onCheckedChange={(checked) => {
               setTidyAutoWatchEnabled(checked);
               if (!checked) stopTidyAutoWatch();
             }}
             accessibilityLabel={t("settings.smart.autoWatchA11y")}
-            trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-            thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
           />
         }
       >
@@ -101,13 +98,11 @@ export function SmartOrganizePluginSettings() {
                   {t("settings.smart.autoWatchNotifyHint")}
                 </Text>
               </View>
-              <Switch
+              <Switch size="sm"
                 testID="settings-tidy-autowatch-notify-toggle"
                 checked={tidyAutoWatchNotify()}
-                onChange={({ checked }) => setTidyAutoWatchNotify(checked)}
+                onCheckedChange={(checked) => setTidyAutoWatchNotify(checked)}
                 accessibilityLabel={t("settings.smart.autoWatchNotifyLabel")}
-                trackClass="w-9 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4"
               />
             </View>
           </View>
@@ -143,7 +138,8 @@ export function SmartOrganizePluginSettings() {
                   return (
                     <View
                       testID={`settings-tidy-rule-${rule().id}`}
-                      class="relative h-14 flex-row items-center gap-2 rounded-(--radius) border border-border bg-background/60 px-2.5"
+                      style={rowShape()}
+                      class="relative h-14 flex-row items-center gap-2 border border-border bg-background/60 px-2.5"
                     >
                       <If when={tidyRules().length > 1}>
                         <TidyDragHandle
@@ -158,10 +154,8 @@ export function SmartOrganizePluginSettings() {
                       </If>
                       <Switch
                         checked={rule().enabled}
-                        onChange={({ checked }) => toggleTidyRuleEnabled(rule().id, checked)}
+                        onCheckedChange={(checked) => toggleTidyRuleEnabled(rule().id, checked)}
                         accessibilityLabel={tidyRuleDisplayName(rule())}
-                        trackClass="w-8 rounded-full bg-muted p-0.5 checked:bg-primary"
-                        thumbClass="size-3 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4"
                       />
                       <View class="flex-1 min-w-0 gap-0.5">
                         <View class="min-w-0 flex-row items-center gap-1.5">
@@ -189,7 +183,7 @@ export function SmartOrganizePluginSettings() {
                       </View>
                       <View class="shrink-0 flex-row items-center gap-1">
                         <If when={tidyAutoWatchEnabled()}>
-                          <BaseButton
+                          <CompactButton
                             testID={`settings-tidy-autowatch-rule-${rule().id}`}
                             selected={Boolean(rule().autoWatch)}
                             tooltip={
@@ -207,18 +201,14 @@ export function SmartOrganizePluginSettings() {
                                 : t("tidyRules.enableRuleAutoWatch")
                             }
                             onPress={() => toggleTidyRuleAutoWatch(rule().id, !rule().autoWatch)}
-                            class={`size-6 items-center justify-center rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring ${
-                              rule().autoWatch
-                                ? "bg-primary/15 hover:bg-primary/25"
-                                : "hover:bg-muted active:bg-accent"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="size-6 items-center justify-center"
                           >
                             <Icon
                               name="zap"
                               size={13}
                               tone={rule().autoWatch ? "primary" : "muted"}
                             />
-                          </BaseButton>
+                          </CompactButton>
                         </If>
                         <IconButton
                           icon="eye"

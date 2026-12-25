@@ -9,6 +9,7 @@ import type {
   FontFamilyPreference,
   FontSizePreference,
   ThemePreference,
+  DesignTheme,
 } from "../../ui";
 import type {
   ViewMode,
@@ -53,6 +54,7 @@ export interface SavedPrefs {
   sidebarOpen?: boolean;
   sidebarWidth?: number;
   detailsWidth?: number;
+  designTheme?: DesignTheme;
   theme?: ThemePreference;
   accentColor?: AccentColor;
   customAccentColor?: string;
@@ -143,6 +145,7 @@ export function persistPrefs() {
     sidebarOpen: state._sidebarOpen(),
     sidebarWidth: state._sidebarWidth(),
     detailsWidth: state._detailsWidth(),
+    designTheme: state._designTheme(),
     theme: state._themePref(),
     accentColor: state._accentColor(),
     customAccentColor: state._customAccentColor(),

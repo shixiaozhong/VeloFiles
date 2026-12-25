@@ -631,6 +631,7 @@ test("cutting a folder preserves nested tags at the collision-resolved destinati
     await app.keyboard.press("mod+v");
     await app.waitFor("id:transfer-conflict-dialog");
     await app.press("id:conflict-keep-both");
+    await app.waitFor("id:transfer-conflict-dialog", { state: "gone" });
     await app.waitFor("label:docs - Copy");
     const moved = (dest + "\\docs - Copy\\notes.txt").toLowerCase();
     await app.waitUntil(() => tagPaths().includes(moved));
@@ -746,6 +747,8 @@ test("New menu creates the chosen format and protects existing files", async () 
     await enterFolder(app, root);
     await app.waitFor("label:keep.json");
     const choose = async (label: string) => {
+      // The previous dialog can still cover the toolbar during its exit animation.
+      await app.waitFor("id:dialog-submit", { state: "gone" });
       await app.press("id:new-menu-trigger");
       await app.waitFor("label:" + label);
       expect(app.shows("label:ZIP archive")).toBe(false);

@@ -1,3 +1,4 @@
+import { dropFeedback, focusRing, rowFeedback, tabStyle } from "../ui/chrome";
 import type { PressEvent, ScrollRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, reduceMotion, Scroll, signal, View } from "nsh";
 import { TitleBar } from "nsh/base";
@@ -53,7 +54,6 @@ import {
   IconButton,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
 } from "../ui";
@@ -267,9 +267,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             void openDroppedFoldersInTabs(e.uris);
           }}
           onWheel={handleTabBarWheel}
-          class={`flex-1 min-w-0 flex-row items-end gap-1 rounded-t-lg ${
+          style={tabStyle(false)}
+          class={`flex-1 min-w-0 flex-row items-end gap-1 ${
             isTabBarDetachHovered() || tabBarFolderDropHovered() || isCrossWindowTabDropHovered()
-              ? "bg-primary/10"
+              ? dropFeedback()
               : ""
           }`}
         >
@@ -407,16 +408,17 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                               handleCloseTab(tab().id);
                             }
                           }}
-                          style={{ width: tabLayout().tabWidth }}
-                          class={`h-8 flex-row items-center rounded-t-lg border-x border-t px-2 gap-1 ${
+                          style={{
+                            width: tabLayout().tabWidth,
+                            ...tabStyle(isActive() && !dropHovered()),
+                          }}
+                          class={`h-8 flex-row items-center border-x border-t px-2 gap-1 ${
                             dropHovered()
-                              ? "border-primary bg-primary/15"
+                              ? dropFeedback()
                               : isActive()
-                                ? chromeTranslucent()
-                                  ? "border-border/70 bg-card/60 shadow-xs"
-                                  : "border-border bg-card shadow-xs"
-                                : "border-transparent bg-transparent hover:bg-muted/60"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                                ? "border-border bg-card"
+                                : `border-transparent bg-transparent ${rowFeedback()}`
+                          }`}
                         >
                           <View
                             accessible
@@ -426,7 +428,8 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                             accessibilityState={{ selected: isActive() }}
                             tooltip={activeTabDrag() ? undefined : <TooltipBubble label={tabTooltip()} />}
                             onPress={(e) => handleTabPress(tab().id, Boolean(tab().pinned), e)}
-                            class="flex-1 min-w-0 flex-row items-center gap-1.5 py-1 focus-visible:outline-2 focus-visible:outline-ring"
+                            focusVisibleStyle={focusRing()}
+                            class="flex-1 min-w-0 flex-row items-center gap-1.5 py-1"
                           >
                             <Icon
                               name={
@@ -584,12 +587,13 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                     ? "tabbar-detach-indicator"
                     : "tabbar-drop-folder-indicator"
               }
-              class={`h-8 min-w-28 shrink-0 flex-row items-center justify-center gap-1.5 rounded-t-lg border-x border-t border-dashed px-2.5 ${
+              style={tabStyle(false)}
+              class={`h-8 min-w-28 shrink-0 flex-row items-center justify-center gap-1.5 border-x border-t border-dashed px-2.5 ${
                 isTabBarDetachHovered() ||
                 tabBarFolderDropHovered() ||
                 isCrossWindowTabDropHovered()
-                  ? "border-primary bg-primary/15"
-                  : "border-primary/45 bg-primary/5"
+                  ? dropFeedback()
+                  : dropFeedback(false)
               }`}
             >
               <Icon

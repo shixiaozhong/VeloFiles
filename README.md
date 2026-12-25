@@ -26,6 +26,7 @@ English · [简体中文](README.zh-CN.md)
 
 ## Features
 
+- **Design themes** — Open Settings → Appearance to switch from WinUI to VeloFiles Classic, Apple, shadcn, Material or HeroUI. Color mode and accent are saved separately.
 - **Tabs and dual panes** — Switch between folders in tabs or open two side by side to drag files between them.
 - **File Shelf** — Collect files from different folders, then copy, move or compress them together.
 - **File search** — Find files by name or pinyin initials and filter by extension or tag. Enable indexing to search the whole drive.
@@ -140,6 +141,8 @@ When [reporting a bug](https://github.com/shixiaozhong/VeloFiles/issues/new?temp
 To contribute, see the [development guide](docs/DEVELOPMENT.md), [plugin protocol](docs/PLUGINS.md) and [design notes](DESIGN.md).
 
 ## Acknowledgments
+
+[shadcn-nsh](https://github.com/aningdev/shadcn-nsh) provides the theme engine and shared controls.
 
 Thank you to the [Native Shell (NSH)](https://nsh.dev/) team for the native desktop framework, the [Rust](https://www.rust-lang.org/) community for the tools and libraries VeloFiles relies on, and [Lucide](https://lucide.dev/) for the interface icons.
 
