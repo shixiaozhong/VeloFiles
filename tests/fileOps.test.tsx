@@ -1,7 +1,7 @@
 // E2E tests for file transfer, conflicts, undo/redo, tags, batch rename, drag & drop, and folder sizes.
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
-import type { SystemIconRequest, TrashItem } from "os-shell";
+import { OsShell, type SystemIconRequest, type TrashItem } from "os-shell";
 import { renameSelectionEnd } from "../src/components/InlineRenameInput";
 import { formatBytes, pathToFileUrl } from "../src/format";
 import { createExternalDrop } from "../src/components/file-list/fileListInteractions";
@@ -731,6 +731,109 @@ test("resolves copy and move name conflicts with Overwrite, Skip, Keep both, and
     );
     expect(afterBatch.get("x.txt")).toBe(nonEmptySize);
     expect(afterBatch.get("y.txt")).toBe(nonEmptySize);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("New menu creates the chosen format and protects existing files", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "new-types-" + Date.now());
+  try {
+    FileSystem.createFile(root, "New Markdown document.md");
+    FileSystem.writeTextFile(root + "\\keep.json", "original");
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:keep.json");
+    const choose = async (label: string) => {
+      await app.press("id:new-menu-trigger");
+      await app.waitFor("label:" + label);
+      expect(app.shows("label:ZIP archive")).toBe(false);
+      await app.press("label:" + label);
+      await app.waitFor("id:dialog-name-input");
+    };
+    await choose("Markdown document");
+    expect(app.value("id:dialog-name-input")).toBe("New Markdown document (2).md");
+    await app.keyboard.press("m");
+    expect(app.value("id:dialog-name-input")).toBe("m.md");
+    await app.keyboard.press("enter");
+    await app.waitFor("label:m.md");
+
+    await choose("JSON file");
+    await app.keyboard.press("mod+a");
+    await app.type("id:dialog-name-input", "keep");
+    await app.press("id:dialog-submit");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("already exists")));
+    expect((await FileSystem.statEntries([root + "\\keep.json"]))[0].size).toBe(8);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+
+    for (const [label, ext] of [
+      ["Word document", "docx"], ["Excel worksheet", "xlsx"], ["PowerPoint presentation", "pptx"],
+      ["BMP image", "bmp"], ["CSV file", "csv"], ["JSON file", "json"],
+    ]) {
+      await choose(label);
+      const name = app.value("id:dialog-name-input")!;
+      expect(name.endsWith("." + ext)).toBe(true);
+      await app.press("id:dialog-submit");
+      await app.waitFor("label:" + name);
+      expect((await FileSystem.statEntries([root + "\\" + name]))[0].size > 0).toBe(true);
+    }
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("New shortcut from the blank area menu checks the target and accepts a folder", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "new-folder-link-" + Date.now());
+  try {
+    const folder = FileSystem.createDir(root, "Example");
+    FileSystem.createFile(root, "Example - Shortcut.lnk");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: { "os-shell": { "OsShell.pickFolder": () => folder } },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:Example");
+    await app.rightClick("id:pane-left-row-gutter >> nth=0");
+    await app.waitFor("More options");
+    await app.hover("text:New >> nth=1");
+    await app.waitFor("label:Shortcut");
+    expect(app.shows("label:ZIP archive")).toBe(false);
+    await app.press("label:Shortcut");
+    await app.waitFor("id:shortcut-target-input");
+    await app.press("id:dialog-submit");
+    await app.waitFor("Enter or choose an existing file or folder path.");
+    await app.press("label:Choose folder");
+    await app.waitUntil(() => app.value("id:shortcut-target-input") === folder);
+    const name = "Example - Shortcut (2).lnk";
+    expect(app.value("id:dialog-name-input")).toBe(name);
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+    expect(OsShell.resolveShortcutTarget(root + "\\" + name)?.toLowerCase()).toBe(folder.toLowerCase());
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("New shortcut uses the selection and resolves to the original item", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "new-shortcut-" + Date.now());
+  try {
+    const source = FileSystem.createFile(root, "original.txt");
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:original.txt");
+    await app.press("label:original.txt");
+    await app.press("id:new-menu-trigger");
+    await app.press("label:Shortcut");
+    await app.waitFor("id:shortcut-target-input");
+    expect(app.value("id:shortcut-target-input")).toBe(source);
+    const name = app.value("id:dialog-name-input")!;
+    await app.press("id:dialog-submit");
+    await app.waitFor("id:dialog-name-input", { state: "gone" });
+    expect(OsShell.resolveShortcutTarget(root + "\\" + name)?.toLowerCase()).toBe(source.toLowerCase());
   } finally {
     FileSystem.deleteEntries([root]);
   }

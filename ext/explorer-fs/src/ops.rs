@@ -296,13 +296,28 @@ pub fn create_dir(parent: &str, name: &str) -> Result<String, String> {
 }
 
 pub fn create_file(parent: &str, name: &str) -> Result<String, String> {
+    create_file_with_contents(parent, name, &[])
+}
+
+pub(crate) fn create_file_with_contents(
+    parent: &str,
+    name: &str,
+    contents: &[u8],
+) -> Result<String, String> {
+    use std::io::Write;
+
     let trimmed = name.trim();
     validate_entry_name(trimmed)?;
     let target = Path::new(parent).join(trimmed);
     if entry_exists(&target)? {
         return Err(format!("“{trimmed}” already exists."));
     }
-    fs::File::create_new(&target).map_err(|e| format!("Could not create file: {e}"))?;
+    let mut file = fs::File::create_new(&target).map_err(|e| format!("Could not create file: {e}"))?;
+    if let Err(err) = file.write_all(contents) {
+        drop(file);
+        let _ = fs::remove_file(&target);
+        return Err(format!("Could not create file: {err}"));
+    }
     Ok(target.to_string_lossy().into_owned())
 }
 

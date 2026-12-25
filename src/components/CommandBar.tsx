@@ -35,8 +35,6 @@ import {
   openExtractCurrentArchiveDialog,
   chromeTranslucent,
   openExtractDialog,
-  openNewFileDialog,
-  openNewFolderDialog,
   openRenameDialog,
   paneIsGlobalSearch,
   parseArchiveViewPath,
@@ -75,6 +73,7 @@ import {
   MenuSeparator,
   MenuSub,
 } from "../ui";
+import { NewMenuItems } from "./NewMenuItems";
 import { DeleteAction } from "./DeleteAction";
 
 /** Compact Command Bar inside the main canvas when browsing a folder. */
@@ -113,34 +112,23 @@ export function CommandBar() {
           else={
             <>
               <If when={!inTagView()}>
-          <Menu
-            trigger={
-              <Button
-                label={t("commandBar.new")}
-                icon="plus"
-                iconTone="primary"
-                trailingIcon="chevron-down"
-                variant="outline"
-                size="xs"
-                testID="new-menu-trigger"
-              />
-            }
-          >
-            <MenuItem
-              label={t("commandBar.newFolderEllipsis")}
-              icon="folder-plus"
-              shortcut={shortcutLabel("newFolder")}
-              onSelect={openNewFolderDialog}
-            />
-            <MenuItem
-              label={t("commandBar.newTextFileEllipsis")}
-              icon="file-plus"
-              onSelect={openNewFileDialog}
-            />
-          </Menu>
-
-          <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
-        </If>
+                <Menu
+                  trigger={
+                    <Button
+                      label={t("commandBar.new")}
+                      icon="plus"
+                      iconTone="primary"
+                      trailingIcon="chevron-down"
+                      variant="outline"
+                      size="xs"
+                      testID="new-menu-trigger"
+                    />
+                  }
+                >
+                  <NewMenuItems />
+                </Menu>
+                <ToolbarSeparator class="mx-1 h-4 w-px bg-border" />
+              </If>
 
         <ToolbarGroup accessibilityLabel={t("commandBar.clipboard")} class="flex-row items-center gap-0.5">
           <IconButton
