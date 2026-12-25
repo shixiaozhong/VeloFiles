@@ -97,6 +97,7 @@ import {
   createViewZoomWheelStepper,
   stepViewZoomPreset,
 } from "./explorerMouseInteractions";
+import { PaneDropSurface } from "./PaneDrag";
 import { FileColumnsView } from "./FileColumnsView";
 import { HomeView } from "./HomeView";
 import { ShellContextMenuHost } from "./ShellContextMenu";
@@ -1339,6 +1340,10 @@ export function FileListView(props: {
             </Text>
           </View>
         )}
+      </If>
+
+      <If when={dualPaneEnabled()}>
+        <PaneDropSurface zone={pane()} />
       </If>
 
       {/* External OS file drop target highlight */}

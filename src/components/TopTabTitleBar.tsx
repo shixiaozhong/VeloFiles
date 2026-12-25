@@ -34,7 +34,6 @@ import {
   openDroppedFoldersInTabs,
   openNewTab,
   openWindowCount,
-  registerTabBarDropRef,
   reopenClosedTab,
   selectTab,
   shortcutLabel,
@@ -236,7 +235,6 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
 
   cleanup(() => {
     tabScrollRef = null;
-    registerTabBarDropRef(null);
   });
 
   return (
@@ -258,7 +256,6 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             const w = Math.floor(e.bounds.size.width);
             if (w > 0 && w !== tabBarWidth()) tabBarWidth.set(w);
           }}
-          ref={registerTabBarDropRef}
           canDrop={barDrop.canDrop}
           onDragEnter={barDrop.enter}
           onDragLeave={barDrop.leave}

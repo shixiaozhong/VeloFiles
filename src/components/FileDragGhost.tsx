@@ -1,11 +1,9 @@
-import { Overlay, View } from "nsh";
+import { View } from "nsh";
 import { t } from "../i18n";
 import {
   activeFileDrag,
-  activePaneDrag,
   activeTabDrag,
   hoveredDropTarget,
-  hoveredPaneDropTarget,
   hoveredTabDropTarget,
   isArchiveView,
   type ActiveFileDrag,
@@ -107,36 +105,5 @@ export function TabDragPreview(props: { tabId: string; title: string }) {
         )}
       </If>
     </View>
-  );
-}
-
-export function FileDragGhost() {
-  return (
-    <>
-      <If when={activePaneDrag()}>
-        {(drag) => {
-          const actionBadge = () => hoveredPaneDropTarget()?.label ?? null;
-
-          return (
-            <Overlay
-              anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-              placement="bottom"
-              align="start"
-            >
-              <View
-                testID="pane-drag-ghost"
-                class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
-              >
-                <Icon name="columns-2" size={14} tone="primary" />
-                <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
-                <If when={actionBadge()}>
-                  {(badge) => <Badge label={badge()} />}
-                </If>
-              </View>
-            </Overlay>
-          );
-        }}
-      </If>
-    </>
   );
 }

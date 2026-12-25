@@ -1,5 +1,5 @@
 // Internal drag-and-drop coordinator for moving/copying entries onto folders, tabs, sidebar, and dual panes.
-import type { Point, ViewRef } from "nsh";
+import type { Point } from "nsh";
 import { signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
@@ -30,8 +30,6 @@ import {
   isVirtualView,
   moveTabToNewWindow,
   moveTabToWindow,
-  splitPaneToNewTab,
-  swapDualPanes,
   tabTitle,
   type PaneId,
 } from "./tabs";
@@ -41,7 +39,7 @@ export type FileDragSource = {
   name: string;
   isDir: boolean;
 } & (
-  | { kind: "file-entry"; pane: PaneId }
+  | { kind: "file-entry"; pane: PaneId; ancestor?: boolean }
   | { kind: "sidebar-shortcut"; zone: ShortcutZone }
   | { kind: "shelf-item" }
 );
@@ -534,209 +532,46 @@ export function cancelTabDrag() {
 // Dual-Pane Header Drag & Drop (Detach up to Tab Bar / Swap across Workspace)
 // ---------------------------------------------------------------------------
 
-export interface ActivePaneDrag {
+export interface PaneDragSource {
+  kind: "explorer-pane";
   windowId: string;
+  tabId: string;
   sourcePane: PaneId;
-  title: string;
-  x: number;
-  y: number;
 }
 
-export interface ResolvedPaneDropTarget {
-  kind: "tabbar" | "swap";
-  label: string;
-}
-
-interface MeasuredBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-const _workspaceDropRefs = new Map<string, ViewRef>();
-const _tabBarDropRefs = new Map<string, ViewRef>();
-const _activePaneDrag = signal<ActivePaneDrag | null>(null);
-const _hoveredPaneDropTarget = signal<ResolvedPaneDropTarget | null>(null);
-
-let measuredTabBarBox: MeasuredBox | null = null;
-let measuredPaneWorkspaceBox: MeasuredBox | null = null;
-let paneMeasureGen = 0;
-let pendingPaneMeasure: Promise<void> | null = null;
+export type PaneDropZone = PaneId | "tabbar" | null;
+const _activePaneDrag = signal<(PaneDragSource & { over: PaneDropZone }) | null>(null);
 
 export const activePaneDrag = () => {
   const drag = _activePaneDrag();
   return drag && drag.windowId === currentWindowId() ? drag : null;
 };
-export const hoveredPaneDropTarget = () => {
-  const drag = _activePaneDrag();
-  return drag && drag.windowId === currentWindowId() ? _hoveredPaneDropTarget() : null;
-};
 export const isPaneBeingDragged = (pane: PaneId) => activePaneDrag()?.sourcePane === pane;
-export const isTabBarDetachHovered = () => hoveredPaneDropTarget()?.kind === "tabbar";
-export const workspaceSwapDropSide = (): PaneId | null => {
+export const isTabBarDetachHovered = () => activePaneDrag()?.over === "tabbar";
+export function workspaceSwapDropSide(): PaneId | null {
   const drag = activePaneDrag();
-  const target = hoveredPaneDropTarget();
-  if (!drag || target?.kind !== "swap") return null;
-  return drag.sourcePane === "left" ? "right" : "left";
-};
-
-export function registerWorkspaceDropRef(ref: ViewRef | null) {
-  const winId = currentWindowId();
-  if (ref) _workspaceDropRefs.set(winId, ref);
-  else _workspaceDropRefs.delete(winId);
+  if (!drag || drag.over === drag.sourcePane || drag.over === "tabbar") return null;
+  return drag.over;
 }
 
-export function registerTabBarDropRef(ref: ViewRef | null) {
-  const winId = currentWindowId();
-  if (ref) _tabBarDropRefs.set(winId, ref);
-  else _tabBarDropRefs.delete(winId);
-}
-
-/** Releases all registered drag-drop refs when a window unmounts. */
-export function cleanupWindowDragRefs(winId: string) {
-  _workspaceDropRefs.delete(winId);
-  _tabBarDropRefs.delete(winId);
-  if (_activeFileDrag()?.windowId === winId) {
-    cancelFileDrag();
-  }
-  if (_activeTabDrag()?.windowId === winId) {
-    cancelTabDrag();
-  }
-  if (_activePaneDrag()?.windowId === winId) {
-    cancelPaneDrag();
-  }
-}
-
-function hitTestPaneDrop(
-  x: number,
-  y: number,
-  drag: ActivePaneDrag,
-): ResolvedPaneDropTarget | null {
-  const bar = measuredTabBarBox;
-  const ws = measuredPaneWorkspaceBox;
-  // Match anywhere across the full top tab/title bar band (including empty space right of the last tab).
-  const tabBarBottom = bar
-    ? Math.max(bar.y + bar.h + 24, 60)
-    : ws
-      ? Math.max(ws.y - 48, 60)
-      : 60;
-  if (y <= tabBarBottom) {
-    return { kind: "tabbar", label: t("dragGhost.detachToNewTab") };
-  }
-
-  if (ws && x >= ws.x && x <= ws.x + ws.w && y >= ws.y && y <= ws.y + ws.h) {
-    const overSide: PaneId = x < ws.x + ws.w / 2 ? "left" : "right";
-    if (overSide !== drag.sourcePane) {
-      return { kind: "swap", label: t("dragGhost.swapPanes") };
-    }
-  }
-
-  return null;
-}
-
-async function capturePaneDropMeasurements(gen: number, winId: string): Promise<void> {
-  let barBox: MeasuredBox | null = null;
-  let wsBox: MeasuredBox | null = null;
-  const jobs: Promise<void>[] = [];
-  const barRef = _tabBarDropRefs.get(winId) ?? null;
-  const wsRef = _workspaceDropRefs.get(winId) ?? null;
-
-  if (barRef) {
-    jobs.push(
-      barRef
-        .measure()
-        .then((m) => {
-          if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-          barBox = {
-            x: m.pagePosition.x,
-            y: m.pagePosition.y,
-            w: m.bounds.size.width,
-            h: m.bounds.size.height,
-          };
-        })
-        .catch(() => {}),
-    );
-  }
-
-  if (wsRef) {
-    jobs.push(
-      wsRef
-        .measure()
-        .then((m) => {
-          if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-          wsBox = {
-            x: m.pagePosition.x,
-            y: m.pagePosition.y,
-            w: m.bounds.size.width,
-            h: m.bounds.size.height,
-          };
-        })
-        .catch(() => {}),
-    );
-  }
-
-  await Promise.all(jobs);
-  if (gen !== paneMeasureGen) return;
-
-  measuredTabBarBox = barBox;
-  measuredPaneWorkspaceBox = wsBox;
-
-  const cur = _activePaneDrag();
-  if (cur) {
-    _hoveredPaneDropTarget.set(hitTestPaneDrop(cur.x, cur.y, cur));
-  }
-}
-
-export function startPaneDrag(sourcePane: PaneId, title: string, pageX: number, pageY: number) {
-  const winId = currentWindowId();
-  const gen = ++paneMeasureGen;
-  measuredTabBarBox = null;
-  measuredPaneWorkspaceBox = null;
-  _hoveredPaneDropTarget.set(null);
-  _activePaneDrag.set({ windowId: winId, sourcePane, title, x: pageX, y: pageY });
-  pendingPaneMeasure = capturePaneDropMeasurements(gen, winId);
-}
-
-export function updatePaneDrag(pageX: number, pageY: number) {
-  const cur = _activePaneDrag();
-  if (!cur) return;
-  const next: ActivePaneDrag = { ...cur, x: pageX, y: pageY };
-  _activePaneDrag.set(next);
-  _hoveredPaneDropTarget.set(hitTestPaneDrop(pageX, pageY, next));
-}
-
-export function finishPaneDrag() {
-  const cur = _activePaneDrag();
-  let target = _hoveredPaneDropTarget();
-  const measureJob = pendingPaneMeasure;
-
-  _activePaneDrag.set(null);
-  _hoveredPaneDropTarget.set(null);
-  if (!cur) return;
-
-  void (async () => {
-    if (!target && measureJob) {
-      await measureJob;
-      target = hitTestPaneDrop(cur.x, cur.y, cur);
-    }
-    measuredTabBarBox = null;
-    measuredPaneWorkspaceBox = null;
-    pendingPaneMeasure = null;
-    if (!target) return;
-    if (target.kind === "tabbar") {
-      splitPaneToNewTab(cur.sourcePane);
-    } else if (target.kind === "swap") {
-      swapDualPanes();
-    }
-  })();
+export function hoverPaneDrop(source: PaneDragSource, over: PaneDropZone) {
+  _activePaneDrag.set({ ...source, over });
 }
 
 export function cancelPaneDrag() {
-  paneMeasureGen += 1;
-  pendingPaneMeasure = null;
-  measuredTabBarBox = null;
-  measuredPaneWorkspaceBox = null;
   _activePaneDrag.set(null);
-  _hoveredPaneDropTarget.set(null);
+}
+
+export function finishPaneDrag(source: PaneDragSource, over: PaneDropZone) {
+  cancelPaneDrag();
+  const store = getTabsStore(source.windowId);
+  if (!store || store.activeTabId() !== source.tabId || !store.activeTab().dualPane) return;
+  if (over === "tabbar") store.splitPaneToNewTab(source.sourcePane);
+  else if (over && over !== source.sourcePane) store.swapDualPanes();
+}
+
+export function cleanupWindowDrags(winId: string) {
+  if (_activeFileDrag()?.windowId === winId) cancelFileDrag();
+  if (_activeTabDrag()?.windowId === winId) cancelTabDrag();
+  if (_activePaneDrag()?.windowId === winId) cancelPaneDrag();
 }

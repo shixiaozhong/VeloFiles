@@ -49,6 +49,9 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Task results | Remove progress immediately on completion or cancellation. Use the existing toast for feedback and keep only failures in the bottom bar until dismissed. | Instant |
 | File list, shortcut and Shelf drags | NSH `dragPreview` follows the pointer. Highlight valid folders, shortcuts, tags, Shelf surfaces and tab destinations. Update the badge on hover and Ctrl changes. Clear on release, Escape or handoff to Windows. | Instant, no added transitions |
 | Sidebar drag between sections | Highlight the insertion slot immediately. Hovering over the Favorites or Tags switch for 320 ms reveals its targets while keeping the drag source mounted. | Keep the hover delay, no animated transition |
+| Column drags | Use the file preview for ancestor and active rows. Dim sources and highlight the receiving column or folder. | Instant |
+| Pane header drag | Move the NSH preview with the pointer. Highlight the opposite pane for swap or the title bar for detach. Clear on drop or Escape. | Instant |
+| Organizer rules and steps | Show a grip and label preview. Highlight the receiving row and apply the new order only on release. | Instant |
 | Tab drag | NSH moves the preview. Show an insertion line on reorder, a highlighted tab after 400 ms of dwell or immediately with Shift, and a left or right highlight over the workspace. Show a window badge for detach or transfer. | Keep the dwell delay, no animation |
 | Release Notes ("What's New") modal | `Dialog` `animation="fade"` | Instant |
 | First-run Welcome Onboarding modal (`OnboardingModal`) | `Dialog` `animation="fade"`; step indicator & option chip wash via `MOTION_CLASSES.hoverWash` (`duration-120`) | Instant |

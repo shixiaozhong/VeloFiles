@@ -21,9 +21,9 @@ import {
 import { cancelPendingRename } from "./file-list/fileListInteractions";
 
 // Keep dragValue small. Only a file-list source expands to the current selection.
-export function entryDragValue(pane: PaneId, entry: FileEntry): FileDragSource | undefined {
+export function entryDragValue(pane: PaneId, entry: FileEntry, ancestor = false): FileDragSource | undefined {
   if (!fileDragEnabled()) return undefined;
-  return { kind: "file-entry", pane, path: entry.path, name: entry.name, isDir: entry.isDir };
+  return { kind: "file-entry", pane, ancestor, path: entry.path, name: entry.name, isDir: entry.isDir };
 }
 
 export function shelfDragValue(entry: FileEntry): FileDragSource | undefined {
@@ -48,6 +48,7 @@ function matchesSource(value: FileDragSource) {
 
 // NSH drop events carry the payload and local coordinates, but no modifiers.
 let control = false;
+let cancelled = false;
 let releaseControl: boolean | undefined;
 let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -56,7 +57,8 @@ function begin(source: FileDragSource) {
   const { path, isDir } = source;
   let paths = [path];
   let dirs = isDir ? [path] : [];
-  if (source.kind === "file-entry") {
+  // Ancestor columns show a different directory and never own the pane selection.
+  if (source.kind === "file-entry" && !source.ancestor) {
     const selected = paneState(source.pane).selectedPaths;
     if (selected.includes(path)) paths = selected;
     else selectOnly(path, source.pane);
@@ -72,7 +74,7 @@ function begin(source: FileDragSource) {
 }
 
 function enter(source: FileDragSource, target: ResolvedDropTarget | null) {
-  if (!fileDragEnabled()) return;
+  if (cancelled || !fileDragEnabled()) return;
   if (leaveTimer !== undefined) clearTimeout(leaveTimer);
   leaveTimer = undefined;
   if (!activeFileDrag()) begin(source);
@@ -135,6 +137,7 @@ export function createShelfDropTarget(id: string) {
 export const fileDragWindow = {
   ...createFileDropTarget("window", () => null),
   start(e: GestureResponderEvent) {
+    cancelled = false;
     releaseControl = undefined;
     control = e.modifiers.control;
   },
@@ -150,6 +153,10 @@ export const fileDragWindow = {
     control = e.modifiers.control;
   },
   cancel() {
-    if (activeFileDrag()) cancelFileDrag();
+    if (!activeFileDrag()) return;
+    // A modified Escape can leave NSH tracking the pointer. Ignore subsequent
+    // target changes until a new press instead of starting the copy again.
+    cancelled = true;
+    cancelFileDrag();
   },
 };

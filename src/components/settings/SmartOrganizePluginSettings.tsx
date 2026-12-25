@@ -1,5 +1,6 @@
 // Opt-in Folder Auto-Tidy Rules, Background Auto-Watch, Audit Log, and JSON I/O settings section.
-import { signal, View } from "nsh";
+import { View } from "nsh";
+import { TidyDragHandle } from "../TidyDragHandle";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { folderTitleFromPath, formatDate } from "../../format";
 import { t } from "../../i18n";
@@ -35,14 +36,8 @@ import {
 } from "./settingsShared";
 
 const DEBOUNCE_PRESETS = [2, 4, 6, 10] as const;
-const RULE_ROW_PITCH = 62; // h-14 (56px) + gap-1.5 (6px)
 
 export function SmartOrganizePluginSettings() {
-  const draggingRuleId = signal<string | null>(null);
-  const draggingRuleOffsetY = signal(0);
-  let dragStartPageY = 0;
-  let dragOriginIdx = 0;
-
   return (
     <View class="gap-4">
       <SettingCard
@@ -144,83 +139,22 @@ export function SmartOrganizePluginSettings() {
           >
             <View class="gap-1.5">
               <Each of={tidyRules()} key={(r) => r.id}>
-                {(rule) => {
-                  const isDragging = () => draggingRuleId() === rule().id;
-                  const isMulti = () => tidyRules().length > 1;
+                {(rule, idx) => {
                   return (
                     <View
                       testID={`settings-tidy-rule-${rule().id}`}
-                      style={{
-                        zIndex: isDragging() ? 10 : 0,
-                        transform: isDragging()
-                          ? [{ translateY: draggingRuleOffsetY() }]
-                          : undefined,
-                      }}
-                      class={`h-14 flex-row items-center gap-2 rounded-(--radius) border px-2.5 ${
-                        isDragging()
-                          ? "border-primary bg-accent shadow-md"
-                          : "border-border bg-background/60"
-                      }`}
+                      class="relative h-14 flex-row items-center gap-2 rounded-(--radius) border border-border bg-background/60 px-2.5"
                     >
-                      <If when={isMulti()}>
-                        <View
+                      <If when={tidyRules().length > 1}>
+                        <TidyDragHandle
+                          kind="tidy-rule"
+                          id={rule().id}
+                          index={idx()}
+                          label={tidyRuleDisplayName(rule())}
                           testID={`settings-tidy-drag-${rule().id}`}
-                          focusable
-                          accessibilityLabel={t("tidyRules.dragRuleA11y", {
-                            name: tidyRuleDisplayName(rule()),
-                          })}
-                          style={{ cursor: isDragging() ? "grabbing" : "grab" }}
-                          onStartShouldSetResponder={() => tidyRules().length > 1}
-                          onMoveShouldSetResponder={() => tidyRules().length > 1}
-                          onResponderTerminationRequest={() => false}
-                          onResponderGrant={(e) => {
-                            dragStartPageY = e.pageY;
-                            dragOriginIdx = tidyRules().findIndex((r) => r.id === rule().id);
-                            draggingRuleId.set(rule().id);
-                            draggingRuleOffsetY.set(0);
-                            return true;
-                          }}
-                          onResponderMove={(e) => {
-                            const list = tidyRules();
-                            if (list.length <= 1) return;
-                            const dy = e.pageY - dragStartPageY;
-                            const targetIdx = Math.max(
-                              0,
-                              Math.min(
-                                list.length - 1,
-                                dragOriginIdx + Math.round(dy / RULE_ROW_PITCH),
-                              ),
-                            );
-                            reorderTidyRule(rule().id, targetIdx);
-                            const residual = dy - (targetIdx - dragOriginIdx) * RULE_ROW_PITCH;
-                            draggingRuleOffsetY.set(
-                              Math.max(
-                                -RULE_ROW_PITCH * 0.6,
-                                Math.min(RULE_ROW_PITCH * 0.6, residual),
-                              ),
-                            );
-                          }}
-                          onResponderRelease={() => {
-                            draggingRuleId.set(null);
-                            draggingRuleOffsetY.set(0);
-                          }}
-                          onResponderTerminate={() => {
-                            draggingRuleId.set(null);
-                            draggingRuleOffsetY.set(0);
-                          }}
-                          onKeyDown={(e) => {
-                            const curIdx = tidyRules().findIndex((r) => r.id === rule().id);
-                            if (curIdx < 0) return;
-                            if (e.key === "ArrowUp") {
-                              reorderTidyRule(rule().id, curIdx - 1);
-                            } else if (e.key === "ArrowDown") {
-                              reorderTidyRule(rule().id, curIdx + 1);
-                            }
-                          }}
-                          class="h-full w-5 shrink-0 items-center justify-center opacity-55 hover:opacity-100 focus-visible:outline-none"
-                        >
-                          <Icon name="grip-vertical" size={14} tone="muted" />
-                        </View>
+                          accessibilityLabel={t("tidyRules.dragRuleA11y", { name: tidyRuleDisplayName(rule()) })}
+                          reorder={reorderTidyRule}
+                        />
                       </If>
                       <Switch
                         checked={rule().enabled}

@@ -23,6 +23,13 @@ export function tabDragValue(sourceTabId: string): TabDragSource {
   return { kind: "explorer-tab", windowId: currentWindowId(), sourceTabId };
 }
 
+// NSH may keep reporting native over/drop after a modified Escape.
+let cancelled = false;
+export function abortTabGesture() {
+  cancelled = true;
+  cancelTabDrag();
+}
+
 function tabDropTarget(
   locate: (event: DropEvent) => TabDropLocation,
   accepts?: (source: TabDragSource) => boolean,
@@ -30,12 +37,12 @@ function tabDropTarget(
   return {
     canDrop: (value: unknown) => isTab(value) && (!accepts || accepts(value)),
     over(event: DropEvent) {
-      if (isTab(event.value)) hoverTabDrop(event.value, locate(event));
+      if (!cancelled && isTab(event.value)) hoverTabDrop(event.value, locate(event));
     },
     // A change of target sends leave followed by over. Escape sends only leave.
     leave: cancelTabDrag,
     drop(event: DropEvent) {
-      if (isTab(event.value)) finishTabDrag(event.value, locate(event));
+      if (!cancelled && isTab(event.value)) finishTabDrag(event.value, locate(event));
     },
   };
 }
@@ -89,6 +96,7 @@ export function createWindowTabDrop() {
       left: -extent().x, right: -extent().x, top: -extent().y, bottom: -extent().y,
     }),
     start(e: GestureResponderEvent) {
+      cancelled = false;
       releaseShift = undefined;
       setTabDragShift(e.modifiers.shift);
     },

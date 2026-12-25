@@ -433,6 +433,11 @@ test("tab drag keeps edge reordering, cancels dwell, and splits immediately with
   expect(app.layout(source)!.x < app.layout(target)!.x).toBe(true);
 
   await app.keyboard.down("shift");
+  await app.dragAndHold(source, target);
+  await app.waitFor("Split with src");
+  await app.keyboard.press("escape");
+  await app.drop();
+  expect(app.shows("id:pane-right-header")).toBe(false);
   await app.drag(source, target);
   await app.keyboard.up("shift");
   await app.waitFor("role:tab[src | tests]");
@@ -607,6 +612,18 @@ test("drags a top tab onto another tab or workspace half to split into Dual Pane
     await app.waitFor("label:beta-item.txt");
     await app.waitFor("label:left pane: tab-beta");
     await app.waitFor("label:right pane: tab-alpha");
+
+    // Hover and cancel, then swap by dropping onto the opposite pane.
+    await app.dragAndHold("id:pane-left-header", "id:pane-right");
+    await app.waitFor("id:pane-swap-preview-right");
+    await app.keyboard.press("escape");
+    await app.drop();
+    await app.waitFor("id:pane-swap-preview-right", { state: "gone" });
+    await app.waitFor("label:left pane: tab-beta");
+    await app.drag("id:pane-left-header", "id:pane-right");
+    await app.waitFor("label:left pane: tab-alpha");
+    await app.drag("id:pane-right-header", "id:pane-left-header");
+    await app.waitFor("label:left pane: tab-beta");
 
     // 4. Drag right pane header STRAIGHT UP into empty space of the top tab bar -> detaches tab-alpha
     const rightHeader = app.layout("id:pane-right-header")!;
@@ -1355,6 +1372,64 @@ test("supports double-click close, middle-click close, and wheel tab switching i
     await app.press("role:tab[KeepTab]");
     await app.waitUntil(() => app.quit() === true);
     expect(app.quit()).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("column drag moves and copies across ancestors without changing the current folder", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "drag-columns-" + Date.now());
+  try {
+    const current = FileSystem.createDir(root, "leaf");
+    const sub = FileSystem.createDir(current, "child");
+    const sibling = FileSystem.createDir(root, "sibling");
+    FileSystem.createFile(current, "leaf.txt");
+    FileSystem.createFile(root, "ancestor.txt");
+    const app = await open(APP_ENTRY, { ...DESKTOP, width: 1000 });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, current);
+    await app.waitFor("label:leaf.txt");
+    await app.press("label:Columns view >> nth=0");
+    await app.waitFor("id:columns-view");
+    const row = (name: string) => "id:columns-view >> label:" + name;
+    await app.waitFor(row("ancestor.txt"));
+    await app.waitFor(row("child"));
+    await app.wait(100);
+    // After automatic horizontal scrolling, a clipped column extends behind
+    // the sidebar. Its rows must not receive a drag over blank sidebar space.
+    const viewport = app.layout("id:columns-view")!;
+    const file = app.layout(row("leaf.txt"))!;
+    await app.dragAndHold(row("leaf.txt"), {
+      x: viewport.x - 26 - (file.x + file.width / 2),
+      y: viewport.y + 139 - (file.y + file.height / 2),
+    });
+    await app.waitFor("id:file-drag-ghost");
+    expect(app.texts("id:file-drag-ghost")).toEqual(["leaf.txt"]);
+    await app.keyboard.press("escape");
+    await app.drop();
+    await app.press(row("leaf.txt"));
+    await app.dragAndHold(row("ancestor.txt"), row("child"));
+    await app.waitFor("Move to child");
+    await app.drop();
+    await app.waitFor(row("ancestor.txt"), { state: "gone" });
+    expect((await FileSystem.listDir(sub, true)).entries.map((e) => e.name)).toEqual(["ancestor.txt"]);
+    await app.keyboard.down("ctrl");
+    await app.dragAndHold(row("leaf.txt"), row("sibling"));
+    await app.waitFor("Copy to sibling");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:file-drag-ghost", { state: "gone" });
+    await app.drop();
+    expect((await FileSystem.listDir(sibling, true)).entries.length).toBe(0);
+    await app.dragAndHold(row("leaf.txt"), row("sibling"));
+    await app.waitFor("Copy to sibling");
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor("Copied 1 item to sibling");
+    expect((await FileSystem.listDir(sibling, true)).entries.map((e) => e.name)).toEqual(["leaf.txt"]);
+    await app.waitFor(row("leaf.txt"));
+    await app.drag(row("leaf.txt"), row("child"));
+    await app.waitFor(row("leaf.txt"), { state: "gone" });
+    expect((await FileSystem.listDir(sub, true)).entries.map((e) => e.name)).toContain("leaf.txt");
   } finally {
     FileSystem.deleteEntries([root]);
   }
