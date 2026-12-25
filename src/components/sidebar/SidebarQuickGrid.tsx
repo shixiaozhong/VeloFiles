@@ -27,7 +27,6 @@ import {
   quickTone,
 } from "./sidebarShared";
 import { createShortcutDrag } from "./sidebarShortcutDrag";
-import { FileDragPreview } from "../FileDragGhost";
 import { createFileDropTarget } from "../fileDrag";
 
 export function SidebarQuickGrid(props: {
@@ -93,7 +92,6 @@ export function SidebarQuickGrid(props: {
                     return (
                       <View
                         dragValue={value()}
-                        dragPreview={<FileDragPreview zone="grid" path={cell().item.path} />}
                         canDrop={drop.canDrop}
                         onDragEnter={drop.enter}
                         onDragLeave={drop.leave}

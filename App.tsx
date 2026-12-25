@@ -29,6 +29,7 @@ import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
 import { createWindowTabDrop, workspaceTabDrop } from "./src/components/tabDrag";
 import { fileDragWindow } from "./src/components/fileDrag";
+import { createFileDragPointer, FileDragPreview } from "./src/components/FileDragGhost";
 import { resolveMouseNavigationAction } from "./src/components/explorerMouseInteractions";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { OnboardingModal } from "./src/components/OnboardingModal";
@@ -161,6 +162,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   const hasBackdrop = () => surfaceBackdropTranslucent();
   const isAcrylic = () => hasBackdrop() && windowBackdrop() === "popover";
   const windowTabDrop = createWindowTabDrop();
+  const filePointer = createFileDragPointer();
 
   // Use onMouseUp rather than onAuxClick for window-level Back/Forward side buttons:
   // pressing thumb side buttons (XButton1/XButton2) frequently nudges the pointer past
@@ -192,11 +194,13 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       testID={`explorer-window-${props.windowId}`}
       onTouchStartCapture={(e) => {
         setFocusedWindowId(props.windowId);
+        filePointer.track(e);
         fileDragWindow.start(e);
         windowTabDrop.start(e);
         notePrimaryPointerPress();
       }}
       onTouchMoveCapture={(e) => {
+        filePointer.track(e);
         fileDragWindow.move(e);
         setTabDragShift(e.modifiers.shift);
       }}
@@ -460,6 +464,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       <OnboardingModal />
       <PluginAccessDialog windowId={props.windowId} />
       <ToastStack transferHeight={transferHeight()} />
+      <FileDragPreview pointer={filePointer} />
     </View>
   );
 }

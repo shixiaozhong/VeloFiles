@@ -21,7 +21,6 @@ import {
   type PaneId,
 } from "../../store";
 import { TruncatedText } from "../../ui";
-import { FileDragPreview } from "../FileDragGhost";
 import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { InlineRenameInput } from "../InlineRenameInput";
@@ -109,7 +108,6 @@ function CompactListItem(props: CompactListItemProps) {
             onContextMenu={onContextMenu}
             tooltip={!renaming() ? <FileEntryTooltip entry={entry()} /> : undefined}
             dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
-            dragPreview={<FileDragPreview pane={pane()} path={entry().path} />}
             canDrop={drop.canDrop}
             onDragEnter={drop.enter}
             onDragLeave={drop.leave}

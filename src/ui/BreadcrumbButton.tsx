@@ -17,7 +17,7 @@ export function BreadcrumbButton(props: {
       focusVisibleStyle={focusRing()}
       class={`h-6 min-w-0 flex-row items-center overflow-hidden px-2 ${
         props.dropHovered
-          ? `outline-1 outline-primary ${dropFeedback()}`
+          ? `outline-1 -outline-offset-1 outline-primary ${dropFeedback()}`
           : rowFeedback()
       }`}
     >

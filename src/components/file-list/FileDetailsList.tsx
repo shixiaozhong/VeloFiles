@@ -28,7 +28,6 @@ import {
   type PaneId,
 } from "../../store";
 import { IconButton, Text, TruncatedText } from "../../ui";
-import { FileDragPreview } from "../FileDragGhost";
 import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { InlineRenameInput } from "../InlineRenameInput";
@@ -282,7 +281,6 @@ export function FileDetailsList(props: {
                             onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                             onContextMenu={onContextMenu}
                             dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
-                            dragPreview={<FileDragPreview pane={pane()} path={entry().path} />}
                             canDrop={drop.canDrop}
                             onDragEnter={drop.enter}
                             onDragLeave={drop.leave}

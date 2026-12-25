@@ -55,7 +55,6 @@ import {
 import { Icon, Text, TruncatedText } from "../ui";
 import { createArrayListSource } from "./file-list/listSources";
 import { createFolderDropTarget, entryDragValue } from "./fileDrag";
-import { FileDragPreview } from "./FileDragGhost";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { InlineRenameInput } from "./InlineRenameInput";
 
@@ -125,7 +124,6 @@ function ColumnRow(props: {
         if (!props.renaming) handleItemAuxClick(props.entry, e);
       }}
       dragValue={props.renaming ? undefined : entryDragValue(props.pane, props.entry, props.ancestor)}
-      dragPreview={<FileDragPreview pane={props.pane} path={props.entry.path} />}
       class="relative"
     >
       <If when={props.entry.isDir}>

@@ -27,7 +27,6 @@ import {
   TooltipBubble,
   TruncatedText,
 } from "../ui";
-import { FileDragPreview } from "./FileDragGhost";
 import { createShelfDropTarget, shelfDragValue } from "./fileDrag";
 import { FileEntryIcon } from "./FileEntryIcon";
 
@@ -206,7 +205,6 @@ export function ShelfPanel() {
                       <View
                         testID={`shelf-item-${item().entry.name}`}
                         dragValue={shelfDragValue(item().entry)}
-                        dragPreview={<FileDragPreview path={item().entry.path} />}
                         style={panelStyle("card")}
                         class={`h-8 max-w-56 flex-row items-center gap-1.5 border bg-card ps-2 pe-1 ${rowFeedback()}`}
                       >

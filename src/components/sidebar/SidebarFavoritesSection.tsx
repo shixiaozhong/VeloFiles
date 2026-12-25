@@ -49,7 +49,6 @@ import {
   SectionHeader,
 } from "./sidebarShared";
 import { createShortcutDrag } from "./sidebarShortcutDrag";
-import { FileDragPreview } from "../FileDragGhost";
 import { createFileDropTarget } from "../fileDrag";
 
 const FAVORITES_DROP_ID = "sidebar:favorites";
@@ -380,7 +379,6 @@ export function SidebarFavoritesSection(props: {
                         <View
                           style={keepFavoriteSource() ? { height: 0 } : containerShape()}
                           dragValue={value()}
-                          dragPreview={<FileDragPreview zone="favorites" path={entry().item.path} />}
                           canDrop={drop.canDrop}
                           onDragEnter={drop.enter}
                           onDragLeave={drop.leave}

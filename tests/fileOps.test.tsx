@@ -910,6 +910,37 @@ test("batch renames multiple selected files with F2, live preview, and Ctrl+Z / 
   }
 });
 
+test("keeps one drag preview over blank space and clears it on Escape and release", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "drag-blank-" + Date.now());
+  try {
+    FileSystem.createFile(root, "sample.3mf");
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    const file = "label:sample.3mf";
+    await app.waitFor(file);
+    const source = app.layout(file)!;
+    const ghost = "id:file-drag-ghost";
+    for (const x of [380, DESKTOP.width - 8]) {
+      await app.dragAndHold(file, {
+        x: x - source.x - source.width / 2,
+        y: 500 - source.y - source.height / 2,
+      });
+      await app.waitFor(ghost);
+      expect(app.texts(ghost)).toEqual(["sample.3mf"]);
+      if (x === 380) {
+        await app.keyboard.press("escape");
+        await app.waitFor(ghost, { state: "gone" });
+      }
+      await app.drop();
+      await app.waitFor(ghost, { state: "gone" });
+      expect(await directoryNames(root)).toEqual(["sample.3mf"]);
+    }
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("drags files into a subfolder (move & Ctrl-copy) and across tabs with Undo", async () => {
   const curDir = FileSystem.currentDir();
   const app = await open(APP_ENTRY, DESKTOP);

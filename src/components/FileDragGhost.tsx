@@ -1,5 +1,5 @@
 import { panelStyle } from "../ui/chrome";
-import { View } from "nsh";
+import { cleanup, createAnimatedValue, View, type GestureResponderEvent } from "nsh";
 import { t } from "../i18n";
 import {
   activeFileDrag,
@@ -8,12 +8,43 @@ import {
   hoveredTabDropTarget,
   isArchiveView,
   type ActiveFileDrag,
-  type PaneId,
-  type ShortcutZone,
 } from "../store";
 import { Badge, Icon, Text } from "../ui";
 
-function FileDragBadge(props: { drag: ActiveFileDrag }) {
+// Remember the press and first move even before NSH resolves the first destination.
+// Position changes must never invalidate the rows subscribed to activeFileDrag.
+export function createFileDragPointer() {
+  let x = 0, y = 0;
+  let move: ((x: number, y: number) => void) | undefined;
+  return {
+    track(e: GestureResponderEvent) {
+      x = e.pageX;
+      y = e.pageY;
+      move?.(x, y);
+    },
+    bind(update: (x: number, y: number) => void) {
+      move = update;
+      update(x, y);
+      cleanup(() => {
+        if (move === update) move = undefined;
+      });
+      return () => update(x, y);
+    },
+  };
+}
+
+type FilePointer = ReturnType<typeof createFileDragPointer>;
+
+function FileDragBadge(props: { drag: ActiveFileDrag; pointer: FilePointer }) {
+  const x = createAnimatedValue();
+  const y = createAnimatedValue();
+  let width = Infinity, height = Infinity;
+  let badgeWidth = 0, badgeHeight = 0;
+  // Only translation changes during a drag. Re-clamp when the window or action label resizes.
+  const place = props.pointer.bind((px, py) => {
+    x.set(Math.max(0, Math.min(px + 14, width - badgeWidth)));
+    y.set(Math.max(0, Math.min(py + 14, height - badgeHeight)));
+  });
   const drag = () => props.drag;
   const fromArchive = () => drag().paths.every((p) => isArchiveView(p));
   const label = () =>
@@ -47,36 +78,46 @@ function FileDragBadge(props: { drag: ActiveFileDrag }) {
 
   return (
     <View
-      testID="file-drag-ghost"
-      style={panelStyle("popover", true)}
-      class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
+      class="pointer-events-none absolute inset-0 z-50 items-start"
+      onLayout={({ bounds }) => {
+        width = bounds.size.width;
+        height = bounds.size.height;
+        place();
+      }}
     >
-      <Icon name={dragIcon()} size={14} tone="primary" />
-      <Text class="text-xs font-medium text-popover-foreground">{label()}</Text>
-      <If when={actionBadge()}>
-        {(badge) => <Badge label={badge()} />}
-      </If>
+      <View
+        testID="file-drag-ghost"
+        onLayout={({ bounds }) => {
+          badgeWidth = bounds.size.width;
+          badgeHeight = bounds.size.height;
+          place();
+        }}
+        style={{
+          ...panelStyle("popover", true),
+          transform: [
+            { translateX: x },
+            { translateY: y },
+            { translateY: hoveredDropTarget()?.kind === "shelf" ? -58 : 0 },
+          ],
+        }}
+        class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
+      >
+        <Icon name={dragIcon()} size={14} tone="primary" />
+        <Text class="min-w-0 shrink truncate text-xs font-medium text-popover-foreground">{label()}</Text>
+        <If when={actionBadge()}>
+          {(badge) => <Badge label={badge()} />}
+        </If>
+      </View>
     </View>
   );
 }
 
-/** NSH anchors and clips the preview of the source. */
-export function FileDragPreview(props: { path: string; pane?: PaneId; zone?: ShortcutZone }) {
-  const source = () => {
-    const drag = activeFileDrag();
-    if (!drag || drag.source.path !== props.path) return null;
-    const source = drag.source;
-    if (source.kind === "file-entry") return source.pane === props.pane ? drag : null;
-    if (source.kind === "sidebar-shortcut") return source.zone === props.zone ? drag : null;
-    return !props.pane && !props.zone ? drag : null;
-  };
+/** Keep a single preview outside scrolling and recycled drag sources. */
+export function FileDragPreview(props: { pointer: FilePointer }) {
   return (
-    <View
-      class="pointer-events-none pl-3.5 pt-3.5"
-      style={hoveredDropTarget()?.kind === "shelf" ? { transform: [{ translateY: -58 }] } : undefined}
-    >
-      <If when={source()}>{(drag) => <FileDragBadge drag={drag()} />}</If>
-    </View>
+    <If when={activeFileDrag()}>
+      {(drag) => <FileDragBadge drag={drag()} pointer={props.pointer} />}
+    </If>
   );
 }
 
