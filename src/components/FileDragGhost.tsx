@@ -8,67 +8,87 @@ import {
   hoveredPaneDropTarget,
   hoveredTabDropTarget,
   isArchiveView,
+  type ActiveFileDrag,
+  type PaneId,
 } from "../store";
 import { Badge, Icon, Text } from "../ui";
 
+function FileDragBadge(props: { drag: ActiveFileDrag }) {
+  const drag = () => props.drag;
+  const fromArchive = () => drag().paths.every((p) => isArchiveView(p));
+  const label = () =>
+    drag().paths.length === 1
+      ? drag().primaryName
+      : t("statusBar.countMany", { count: drag().paths.length });
+  const actionBadge = () => {
+    const target = hoveredDropTarget();
+    if (!target) return null;
+    if (target.kind === "shelf") return t("dragGhost.addToShelf");
+    if (target.kind === "favorites") return t("dragGhost.pinToFavorites");
+    if (target.kind === "tab-bar") return t("dragGhost.openInNewTab");
+    if (target.kind === "tag") return t("dragGhost.addTag", { label: target.label });
+    if (target.kind === "tags-tab") return t("dragGhost.dropOnTag");
+    if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
+    return drag().mode === "copy"
+      ? t("dragGhost.copyTo", { label: target.label })
+      : t("dragGhost.moveTo", { label: target.label });
+  };
+  const dragIcon = () => {
+    const kind = hoveredDropTarget()?.kind;
+    if (kind === "shelf") return "inbox";
+    if (kind === "favorites") return "pin";
+    if (kind === "tab-bar") return "plus";
+    if (kind === "tag" || kind === "tags-tab") return "tag";
+    if (fromArchive()) return "folder-plus";
+    if (drag().fromSidebarShortcut && !kind) return "folder";
+    return drag().mode === "copy" ? "copy" : "file";
+  };
+
+  return (
+    <View
+      testID="file-drag-ghost"
+      class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+    >
+      <Icon name={dragIcon()} size={14} tone="primary" />
+      <Text class="text-xs font-medium text-popover-foreground">{label()}</Text>
+      <If when={actionBadge()}>
+        {(badge) => <Badge label={badge()} />}
+      </If>
+    </View>
+  );
+}
+
+/** NSH anchors and clips the preview of the source row. */
+export function FileDragPreview(props: { pane: PaneId; path: string }) {
+  const source = () => {
+    const drag = activeFileDrag();
+    return drag?.sourcePane === props.pane && drag.listSourcePath === props.path ? drag : null;
+  };
+  return (
+    <View class="pointer-events-none pl-3.5 pt-3.5">
+      <If when={source()}>{(drag) => <FileDragBadge drag={drag()} />}</If>
+    </View>
+  );
+}
+
 /** Floating ghost pill that follows the pointer while dragging file(s), folder(s), or tabs. */
 export function FileDragGhost() {
+  const legacyDrag = () => {
+    const drag = activeFileDrag();
+    return drag?.listSourcePath ? null : drag;
+  };
   return (
     <>
-      <If when={activeFileDrag()}>
-        {(drag) => {
-          const fromArchive = () => drag().paths.every((p) => isArchiveView(p));
-          const label = () =>
-            drag().paths.length === 1
-              ? drag().primaryName
-              : t("statusBar.countMany", { count: drag().paths.length });
-          const actionBadge = () => {
-            const target = hoveredDropTarget();
-            if (!target) return null;
-            if (target.kind === "shelf") return t("dragGhost.addToShelf");
-            if (target.kind === "favorites") return t("dragGhost.pinToFavorites");
-            if (target.kind === "tab-bar") return t("dragGhost.openInNewTab");
-            if (target.kind === "tag") return t("dragGhost.addTag", { label: target.label });
-            if (target.kind === "tags-tab") return t("dragGhost.dropOnTag");
-            if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
-            return drag().mode === "copy"
-              ? t("dragGhost.copyTo", { label: target.label })
-              : t("dragGhost.moveTo", { label: target.label });
-          };
-          const dragIcon = () => {
-            const kind = hoveredDropTarget()?.kind;
-            if (kind === "shelf") return "inbox";
-            if (kind === "favorites") return "pin";
-            if (kind === "tab-bar") return "plus";
-            if (kind === "tag" || kind === "tags-tab") return "tag";
-            if (fromArchive()) return "folder-plus";
-            if (drag().fromSidebarShortcut && !kind) return "folder";
-            return drag().mode === "copy" ? "copy" : "file";
-          };
-
-          return (
-            <Overlay
-              anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-              placement="bottom"
-              align="start"
-            >
-              <View
-                testID="file-drag-ghost"
-                class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
-              >
-                <Icon
-                  name={dragIcon()}
-                  size={14}
-                  tone="primary"
-                />
-                <Text class="text-xs font-medium text-popover-foreground">{label()}</Text>
-                <If when={actionBadge()}>
-                  {(badge) => <Badge label={badge()} />}
-                </If>
-              </View>
-            </Overlay>
-          );
-        }}
+      <If when={legacyDrag()}>
+        {(drag) => (
+          <Overlay
+            anchor={{ x: drag().x + 14, y: drag().y + 14 }}
+            placement="bottom"
+            align="start"
+          >
+            <FileDragBadge drag={drag()} />
+          </Overlay>
+        )}
       </If>
 
       <If when={activeTabDrag()}>

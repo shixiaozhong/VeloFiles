@@ -1,6 +1,6 @@
 // Internal drag-and-drop coordinator for moving/copying entries onto folders, tabs, sidebar, and dual panes.
 import type { GestureResponderEvent, Point, ViewRef } from "nsh";
-import { signal, windowSize } from "nsh";
+import { signal, untracked, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { FileSystem, type TransferKind } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -81,6 +81,8 @@ export interface ActiveFileDrag {
   mode: TransferKind;
   fromSidebarShortcut?: boolean;
   fromShelf?: boolean;
+  /** Present only when NSH owns the gesture and the preview. */
+  listSourcePath?: string;
   x: number;
   y: number;
 }
@@ -105,6 +107,9 @@ const _activeFileDrag = signal<ActiveFileDrag | null>(null);
 const _hoveredDropTarget = signal<ResolvedDropTarget | null>(null);
 const _draggingFoldersWindowId = signal<string | null>(null);
 const _dragFromSidebarWindowId = signal<string | null>(null);
+let overListTarget = false;
+const handingOffListDrag = signal(false);
+export const listDragEnabled = () => !handingOffListDrag();
 
 function targetsForWindow(winId: string): Map<string, RegisteredDropTarget> {
   let map = _targetsByWindow.get(winId);
@@ -193,6 +198,12 @@ export const isPathBeingDragged = (path: string) => {
   return drag.paths.some((p) => p.toLowerCase() === key);
 };
 
+// NSH hit-tests folders, breadcrumbs and panes for list drags. The same
+// targets still need measured bounds for shelf and sidebar drags.
+function needsMeasurement(kind: DropTargetKind, fromList: boolean) {
+  return !fromList || (kind !== "folder" && kind !== "pane");
+}
+
 export function registerDropTarget(target: RegisteredDropTarget) {
   const winId = currentWindowId();
   const map = targetsForWindow(winId);
@@ -200,7 +211,9 @@ export function registerDropTarget(target: RegisteredDropTarget) {
   map.set(target.id, target);
   // Only re-measure when a new or remounted target appears mid-drag (never subscribe to _activeFileDrag).
   if (activeFileDragWindowId === winId && (!prev || prev.ref !== target.ref)) {
-    scheduleDragRemeasure(winId);
+    if (needsMeasurement(target.kind, !!untracked(_activeFileDrag)?.listSourcePath)) {
+      scheduleDragRemeasure(winId);
+    }
   }
 }
 
@@ -214,7 +227,7 @@ function normalizePathKey(path: string): string {
   return clean.toLowerCase();
 }
 
-function canDropOnTarget(drag: ActiveFileDrag, target: MeasuredDropTarget): boolean {
+function canDropOnTarget(drag: ActiveFileDrag, target: ResolvedDropTarget): boolean {
   if (
     drag.fromSidebarShortcut &&
     (target.kind === "favorites" || target.kind === "sidebar")
@@ -321,7 +334,9 @@ async function captureDropMeasurements(gen: number, winId: string): Promise<void
   const collected: MeasuredDropTarget[] = [];
   const jobs: Promise<void>[] = [];
 
+  const fromList = !!_activeFileDrag()?.listSourcePath;
   for (const target of targetsForWindow(winId).values()) {
+    if (!needsMeasurement(target.kind, fromList)) continue;
     const destPath = target.getDestPath();
     if (!isSpecialDropKind(target.kind) && (!destPath || isNonDirectoryPath(destPath))) continue;
     const label = target.getLabel();
@@ -350,7 +365,7 @@ async function captureDropMeasurements(gen: number, winId: string): Promise<void
   measuredTargets = collected;
 
   const cur = _activeFileDrag();
-  if (cur) {
+  if (cur && !overListTarget) {
     _hoveredDropTarget.set(hitTestTarget(cur.x, cur.y, cur));
   }
 }
@@ -363,7 +378,7 @@ export function startFileDrag(
   pageY: number,
   copyMode: boolean,
   dirPaths: string[] = [],
-  options?: { fromSidebarShortcut?: boolean; fromShelf?: boolean },
+  options?: { fromSidebarShortcut?: boolean; fromShelf?: boolean; listSourcePath?: string },
 ) {
   if (paths.length === 0) return;
   const winId = currentWindowId();
@@ -371,6 +386,7 @@ export function startFileDrag(
   const fromSidebar = Boolean(options?.fromSidebarShortcut);
   const fromShelf = Boolean(options?.fromShelf);
   clearRemeasureTimer();
+  overListTarget = false;
   activeFileDragWindowId = winId;
   const rawWinBounds = Window.get(winId)?.state()?.bounds;
   const fallbackSize = windowSize();
@@ -394,6 +410,7 @@ export function startFileDrag(
     mode: copyMode ? "copy" : "move",
     fromSidebarShortcut: fromSidebar,
     fromShelf,
+    listSourcePath: options?.listSourcePath,
     x: pageX,
     y: pageY,
   });
@@ -412,6 +429,8 @@ function handoffToExternalFileDrag(paths: string[]) {
     return;
   }
   externalDragInFlight = true;
+  // Removing dragValue ends NSH's drag before OLE takes mouse capture.
+  if (_activeFileDrag()?.listSourcePath) handingOffListDrag.set(true);
   recentExternalDrag = {
     paths: new Set(paths.map(normalizePathKey)),
     finishedAt: null,
@@ -430,6 +449,7 @@ function handoffToExternalFileDrag(paths: string[]) {
     .finally(() => {
       release();
       externalDragInFlight = false;
+      handingOffListDrag.set(false);
       if (activeExternalDragDone === done) activeExternalDragDone = null;
       if (recentExternalDrag) {
         recentExternalDrag.finishedAt = Date.now();
@@ -438,16 +458,25 @@ function handoffToExternalFileDrag(paths: string[]) {
   activeExternalDragDone = done;
 }
 
-export function updateFileDrag(pageX: number, pageY: number, copyMode: boolean) {
+/** NSH supplies a target on enter/drop, null over the window fallback, and
+ * no target change on pointer moves. Only the fallback needs hit testing. */
+export function updateFileDrag(
+  pageX: number,
+  pageY: number,
+  copyMode: boolean,
+  target?: ResolvedDropTarget | null,
+) {
   const cur = _activeFileDrag();
   if (!cur) return;
 
+  // NSH ends the in-window hover as soon as the pointer crosses the edge.
+  const margin = cur.listSourcePath ? 0 : 4;
   const outsideWindow =
     fileDragWindowBounds !== null &&
-    (pageX < -4 ||
-      pageY < -4 ||
-      pageX > fileDragWindowBounds.width + 4 ||
-      pageY > fileDragWindowBounds.height + 4);
+    (pageX < -margin ||
+      pageY < -margin ||
+      pageX > fileDragWindowBounds.width + margin ||
+      pageY > fileDragWindowBounds.height + margin);
 
   if (outsideWindow && !cur.fromSidebarShortcut && !externalDragInFlight) {
     const localPaths = cur.paths.filter(
@@ -457,6 +486,14 @@ export function updateFileDrag(pageX: number, pageY: number, copyMode: boolean) 
       handoffToExternalFileDrag(localPaths);
       return;
     }
+  }
+
+  if (target !== undefined) overListTarget = target !== null;
+  if (overListTarget) {
+    // NSH moves the preview. Avoid notifying every mounted row on every pixel.
+    setFileDragCopyMode(copyMode);
+    if (target) _hoveredDropTarget.set(canDropOnTarget(cur, target) ? target : null);
+    return;
   }
 
   const next: ActiveFileDrag = {
@@ -479,7 +516,8 @@ export function setFileDragCopyMode(copy: boolean) {
 export function finishFileDrag(event?: GestureResponderEvent) {
   const cur = _activeFileDrag();
   let target = _hoveredDropTarget();
-  const measureJob = pendingMeasure;
+  const measureJob = overListTarget ? null : pendingMeasure;
+  overListTarget = false;
 
   clearRemeasureTimer();
   activeFileDragWindowId = null;
@@ -497,6 +535,7 @@ export function finishFileDrag(event?: GestureResponderEvent) {
   void (async () => {
     if (!target && measureJob) {
       await measureJob;
+      if (pendingMeasure !== measureJob) return;
       target = hitTestTarget(cur.x, cur.y, cur);
     }
     measuredTargets = [];
@@ -521,6 +560,7 @@ export function finishFileDrag(event?: GestureResponderEvent) {
 
 export function cancelFileDrag() {
   clearRemeasureTimer();
+  overListTarget = false;
   activeFileDragWindowId = null;
   fileDragWindowBounds = null;
   measureGen += 1;

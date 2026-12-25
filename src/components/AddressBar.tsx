@@ -4,6 +4,7 @@ import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
 import { isMiddleAuxClick } from "./explorerMouseInteractions";
+import { createFolderDropTarget } from "./file-list/fileDrag";
 import {
   archiveViewPath,
   canGoBack,
@@ -21,7 +22,6 @@ import {
   HOME_VIEW_PATH,
   isArchiveView,
   isBrowsableArchivePath,
-  isDropTargetHovered,
   isHomeView,
   isLinuxView,
   isNonDirectoryPath,
@@ -47,7 +47,6 @@ import {
   smartCollectionsMaxDepth,
   recentPaths,
   refresh,
-  registerDropTarget,
   requestPaneFocus,
   searchQuery,
   searchScope,
@@ -63,7 +62,6 @@ import {
   toggleDetailsPane,
   toggleDualPane,
   toggleSearchScope,
-  unregisterDropTarget,
 } from "../store";
 import {
   computeTabCompletion,
@@ -168,20 +166,18 @@ export function computeBreadcrumbLayout(
 
 function AddressBreadcrumb(props: { item: VisibleBreadcrumbSegment }) {
   // The enclosing Each keys the lifetime of this target by its full path.
-  const dropId = `breadcrumb:${props.item.segment.path}`;
-  cleanup(() => unregisterDropTarget(dropId));
+  const drop = createFolderDropTarget(
+    `breadcrumb:${props.item.segment.path}`,
+    () => props.item.segment.path,
+    () => props.item.segment.label,
+  );
   return (
     <View
-      ref={(ref) =>
-        registerDropTarget({
-          id: dropId,
-          kind: "folder",
-          priority: 30,
-          ref,
-          getDestPath: () => props.item.segment.path,
-          getLabel: () => props.item.segment.label,
-        })
-      }
+      ref={drop.ref}
+      canDrop={drop.canDrop}
+      onDragEnter={drop.enter}
+      onDragLeave={drop.leave}
+      onDrop={drop.drop}
       onAuxClick={(e) => {
         if (isMiddleAuxClick(e)) openNewTab(props.item.segment.path);
       }}
@@ -192,7 +188,7 @@ function AddressBreadcrumb(props: { item: VisibleBreadcrumbSegment }) {
         accessibilityLabel={t("addressBar.navigateTo", { label: props.item.segment.label })}
         onPress={() => navigate(props.item.segment.path)}
         maxTextWidth={props.item.maxTextWidth}
-        dropHovered={isDropTargetHovered(dropId)}
+        dropHovered={drop.hovered()}
       />
     </View>
   );

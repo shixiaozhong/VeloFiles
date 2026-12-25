@@ -5,27 +5,23 @@ import { cleanup, List, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { displayEntryName } from "../../format";
 import {
-  cancelFileDrag,
   clearSelection,
   clearTypeAhead,
   compactView,
-  finishFileDrag,
   isArchiveView,
-  isDropTargetHovered,
   isInlineRenaming,
   isPathBeingDragged,
   paneGridColumnCount,
   paneState,
-  registerDropTarget,
   requestPaneFocus,
   setActivePane,
   showFileExtensions,
   smoothScrolling,
-  unregisterDropTarget,
-  updateFileDrag,
   type PaneId,
 } from "../../store";
 import { MOTION_CLASSES, TruncatedText } from "../../ui";
+import { FileDragPreview } from "../FileDragGhost";
+import { createFolderDropTarget, entryDragValue } from "./fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
@@ -69,7 +65,6 @@ interface CompactListItemProps {
   externalDrop: ExternalDrop;
   entryMenuPaths: (entry: FileEntry) => string[];
   ensureEntrySelectedForMenu: (entry: FileEntry) => void;
-  beginEntryDrag: (entry: FileEntry, pageX: number, pageY: number, copyMode: boolean) => void;
   onEntryTouchStart: () => void;
 }
 
@@ -77,13 +72,11 @@ function CompactListItem(props: CompactListItemProps) {
   const pane = () => props.pane;
   const entry = () => props.entry;
   const state = () => paneState(pane());
-  let dropSlotId = "";
-  cleanup(() => {
-    if (dropSlotId) unregisterDropTarget(dropSlotId);
-  });
-
-  const canAcceptDrop = () => Boolean(props.entryDropDest(entry()));
-  const dropHovered = () => Boolean(dropSlotId && isDropTargetHovered(dropSlotId));
+  const drop = createFolderDropTarget(
+    allocateDropSlotId(pane(), "list"),
+    () => props.entryDropDest(entry()),
+    () => entry().name,
+  );
   const dragged = () => isPathBeingDragged(entry().path);
   const renaming = () => isInlineRenaming(pane(), entry().path);
 
@@ -114,20 +107,13 @@ function CompactListItem(props: CompactListItemProps) {
             onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
             onContextMenu={onContextMenu}
             tooltip={!renaming() ? <FileEntryTooltip entry={entry()} /> : undefined}
-            ref={(r) => {
-              if (!canAcceptDrop()) return;
-              if (!dropSlotId) {
-                dropSlotId = allocateDropSlotId(pane(), "list");
-              }
-              registerDropTarget({
-                id: dropSlotId,
-                kind: "folder",
-                priority: 30,
-                ref: r,
-                getDestPath: () => props.entryDropDest(entry()),
-                getLabel: () => entry().name,
-              });
-            }}
+            ref={drop.ref}
+            dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
+            dragPreview={<FileDragPreview pane={pane()} path={entry().path} />}
+            canDrop={drop.canDrop}
+            onDragEnter={drop.enter}
+            onDragLeave={drop.leave}
+            onDrop={drop.drop}
             accessible={!renaming()}
             focusable={!renaming()}
             role="option"
@@ -144,28 +130,10 @@ function CompactListItem(props: CompactListItemProps) {
             onAuxClick={(e) => {
               if (!renaming()) handleItemAuxClick(entry(), e);
             }}
-            onMoveShouldSetResponder={(_e, g) =>
-              !renaming() && props.canDragEntries() && Math.hypot(g.dx, g.dy) > 6
-            }
-            onResponderGrant={(e) => {
-              props.beginEntryDrag(
-                entry(),
-                e.pageX,
-                e.pageY,
-                Boolean(e.modifiers.control),
-              );
-              return true;
-            }}
-            onResponderMove={(e) =>
-              updateFileDrag(e.pageX, e.pageY, Boolean(e.modifiers.control))
-            }
-            onResponderRelease={finishFileDrag}
-            onResponderTerminate={cancelFileDrag}
-            onResponderTerminationRequest={() => false}
             class={`${
               compactView() ? "h-6" : "h-7"
             } w-full flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
-              (dropHovered() || props.externalDrop.hovered(entry()))
+              (drop.hovered() || props.externalDrop.hovered(entry()))
                 ? "border-primary bg-primary/15"
                 : props.isSelected(entry().path)
                   ? props.isFocusCursor(entry().path)
@@ -222,7 +190,6 @@ export interface FileCompactListProps {
   externalDrop: ExternalDrop;
   entryMenuPaths: (entry: FileEntry) => string[];
   ensureEntrySelectedForMenu: (entry: FileEntry) => void;
-  beginEntryDrag: (entry: FileEntry, pageX: number, pageY: number, copyMode: boolean) => void;
   onListRef: (ref: ListRef | undefined) => void;
   onViewportSize: (w: number, h: number) => void;
   onScrollMetrics: (offset: number, viewportExtent: number) => void;
@@ -354,7 +321,6 @@ function FlatCompactList(props: FileCompactListProps) {
                   externalDrop={props.externalDrop}
                   entryMenuPaths={props.entryMenuPaths}
                   ensureEntrySelectedForMenu={props.ensureEntrySelectedForMenu}
-                  beginEntryDrag={props.beginEntryDrag}
                   onEntryTouchStart={marquee.markEntryTouchStart}
                 />
               )}
@@ -484,7 +450,6 @@ function GroupedCompactList(props: FileCompactListProps) {
                           externalDrop={props.externalDrop}
                           entryMenuPaths={props.entryMenuPaths}
                           ensureEntrySelectedForMenu={props.ensureEntrySelectedForMenu}
-                          beginEntryDrag={props.beginEntryDrag}
                           onEntryTouchStart={marquee.markEntryTouchStart}
                         />
                       </View>

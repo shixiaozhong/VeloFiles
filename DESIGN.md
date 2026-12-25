@@ -47,6 +47,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | File Shelf dock show / hide & drop highlight | `LayoutAnimation` (`200ms`) on open/close; `transition-colors duration-120` drop-target highlight | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Transfer pause / resume banner state | Semantic `warning` progress bar & icon swap with instant pause/resume button feedback | Instant |
 | Task results | Remove progress immediately on completion or cancellation. Use the existing toast for feedback and keep only failures in the bottom bar until dismissed. | Instant |
+| File list drag | NSH `dragPreview` follows the pointer. Dim selected entries, highlight valid destinations, and update the action badge on hover and Ctrl changes. Clear on release, Escape or handoff to Windows. | Instant, no added transitions |
 | Tab drag-to-detach ghost | Floating `FileDragGhost` badge & icon swap (`external-link`) when dragged away from the tab bar | Instant |
 | Release Notes ("What's New") modal | `Dialog` `animation="fade"` | Instant |
 | First-run Welcome Onboarding modal (`OnboardingModal`) | `Dialog` `animation="fade"`; step indicator & option chip wash via `MOTION_CLASSES.hoverWash` (`duration-120`) | Instant |

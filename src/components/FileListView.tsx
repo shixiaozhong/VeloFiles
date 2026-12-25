@@ -37,7 +37,6 @@ import {
   HOME_VIEW_PATH,
   inlineRename,
   isArchiveView,
-  isDropTargetHovered,
   isFavorite,
   isHomeView,
   isLinuxView,
@@ -72,7 +71,6 @@ import {
   propertiesEntry,
   quickLookEntry,
   refresh,
-  registerDropTarget,
   removeFavorite,
   requestGitStatusForDir,
   requestPaneFocus,
@@ -87,14 +85,12 @@ import {
   setSearchScope,
   setViewMode,
   shortcutRecording,
-  startFileDrag,
   supportsColumnsViewForPath,
   tagColorFromPath,
   unlockArchiveAndRefresh,
   tagDef,
   typeAheadChar,
   typeAheadState,
-  unregisterDropTarget,
   type PaneId,
 } from "../store";
 import {
@@ -112,6 +108,7 @@ import {
   COMPACT_LIST_COL_WIDTH,
   FileCompactList,
 } from "./file-list/FileCompactList";
+import { createFolderDropTarget } from "./file-list/fileDrag";
 import { cancelPendingRename, createExternalDrop } from "./file-list/fileListInteractions";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
@@ -809,35 +806,18 @@ export function FileListView(props: {
     return set !== null && set.has(normalizeDirKey(path));
   };
 
-  const paneDropId = () => `pane:${pane()}`;
-  cleanup(() => unregisterDropTarget(paneDropId()));
-
   const canAcceptPaneDrop = () => !isNonDirectoryPath(state().path);
   const canDragEntries = () =>
     !isNonDirectoryPath(state().path) || isArchiveView(state().path);
   const entryDropDest = (entry: FileEntry): string =>
     entry.isDir && !isArchiveView(entry.path) ? entry.path : "";
 
-  const beginEntryDrag = (
-    entry: FileEntry,
-    pageX: number,
-    pageY: number,
-    copyMode: boolean,
-  ) => {
-    if (!canDragEntries()) return;
-    const selected = state().selectedPaths;
-    const dragPaths = selected.includes(entry.path) ? selected : [entry.path];
-    if (!selected.includes(entry.path)) {
-      selectOnly(entry.path, pane());
-    }
-    const visibleByPath = new Map(entries().map((item) => [item.path, item]));
-    const dirPaths = dragPaths.filter((p) => {
-      if (isArchiveView(p)) return false;
-      const found = visibleByPath.get(p);
-      return found ? found.isDir : p === entry.path && entry.isDir;
-    });
-    startFileDrag(dragPaths, entry.name, pane(), pageX, pageY, copyMode, dirPaths);
-  };
+  const paneDrop = createFolderDropTarget(
+    `pane:${pane()}`,
+    () => (canAcceptPaneDrop() ? state().path : ""),
+    () => folderTitleFromPath(state().path),
+    "pane",
+  );
 
   const entryMenuPaths = (entry: FileEntry) => {
     const selected = state().selectedPaths;
@@ -904,20 +884,12 @@ export function FileListView(props: {
           onMouseLeave={() => props.onHoverChange?.(false)}
           ref={(r) => {
             paneFocusRef = r;
-            registerDropTarget({
-              id: paneDropId(),
-              kind: "pane",
-              priority: 10,
-              ref: r,
-              getDestPath: () => (canAcceptPaneDrop() ? state().path : ""),
-              getLabel: () => {
-                const parsed = parseArchiveViewPath(state().path);
-                return parsed
-                  ? folderTitleFromPath(parsed.innerPath || parsed.archivePath)
-                  : folderTitleFromPath(state().path);
-              },
-            });
+            paneDrop.ref(r);
           }}
+          canDrop={paneDrop.canDrop}
+          onDragEnter={paneDrop.enter}
+          onDragLeave={paneDrop.leave}
+          onDrop={paneDrop.drop}
           focusable
           testID={`pane-${pane()}`}
           onFocus={() => setPaneTextFocus(pane(), false)}
@@ -965,7 +937,7 @@ export function FileListView(props: {
           onFileDragLeave={externalDrop.leave}
           onFileDrop={(e) => externalDrop.drop(e.uris)}
           class={`relative flex-1 min-w-0 bg-transparent focus-visible:outline-none ${
-            isDropTargetHovered(paneDropId()) ? "ring-2 ring-inset ring-primary/60" : ""
+            paneDrop.hovered() ? "ring-2 ring-inset ring-primary/60" : ""
           }`}
         >
       {/* Independent per-pane navigation bar & active focus highlight in Dual Pane mode */}
@@ -1061,7 +1033,6 @@ export function FileListView(props: {
                                 externalDrop={externalDrop}
                                 entryMenuPaths={entryMenuPaths}
                                 ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                                beginEntryDrag={beginEntryDrag}
                                 onListRef={(r) => setModeListRef("details", r)}
                                 onViewportWidth={(w) => {
                                   if (Math.abs(w - detailsViewportWidth()) >= 2) {
@@ -1092,7 +1063,6 @@ export function FileListView(props: {
                               externalDrop={externalDrop}
                               entryMenuPaths={entryMenuPaths}
                               ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                              beginEntryDrag={beginEntryDrag}
                               onListRef={(r) => setModeListRef("list", r)}
                               onViewportSize={(w, h) => {
                                 setPaneListViewportSize(pane(), w, h);
@@ -1121,7 +1091,6 @@ export function FileListView(props: {
                           externalDrop={externalDrop}
                           entryMenuPaths={entryMenuPaths}
                           ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                          beginEntryDrag={beginEntryDrag}
                           onListRef={(r) => setModeListRef("grid", r)}
                           onViewportWidth={(w) => setPaneGridViewportWidth(pane(), w)}
                           onScrollMetrics={(top, h) => {

@@ -11,29 +11,25 @@ import {
   isSvgEntry,
 } from "../../format";
 import {
-  cancelFileDrag,
   clearSelection,
   clearTypeAhead,
   compactView,
   currentWindowId,
-  finishFileDrag,
   isArchiveView,
-  isDropTargetHovered,
   isInlineRenaming,
   isPathBeingDragged,
   paneGridColumnCount,
   paneGridSize,
   paneState,
-  registerDropTarget,
   requestPaneFocus,
   setActivePane,
   showFileExtensions,
   smoothScrolling,
-  unregisterDropTarget,
-  updateFileDrag,
   type PaneId,
 } from "../../store";
 import { Icon, MOTION_CLASSES, TruncatedText } from "../../ui";
+import { FileDragPreview } from "../FileDragGhost";
+import { createFolderDropTarget, entryDragValue } from "./fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { GitStatusBadgeOverlay } from "../GitStatusBadge";
 import { InlineRenameInput } from "../InlineRenameInput";
@@ -248,7 +244,6 @@ export function FileGridList(props: {
   externalDrop: ExternalDrop;
   entryMenuPaths: (entry: FileEntry) => string[];
   ensureEntrySelectedForMenu: (entry: FileEntry) => void;
-  beginEntryDrag: (entry: FileEntry, pageX: number, pageY: number, copyMode: boolean) => void;
   onListRef: (ref: ListRef | undefined) => void;
   onViewportWidth: (w: number) => void;
   onScrollMetrics: (scrollTop: number, viewportHeight: number) => void;
@@ -380,13 +375,11 @@ export function FileGridList(props: {
                 >
                   <Each of={items()} key={(e) => e.path}>
                     {(entry) => {
-                      const canAcceptDrop = () => entry().isDir && !isArchiveView(entry().path);
-                      let dropSlotId: string | null = null;
-                      cleanup(() => {
-                        if (dropSlotId) unregisterDropTarget(dropSlotId);
-                      });
-                      const dropHovered = () =>
-                        dropSlotId !== null && isDropTargetHovered(dropSlotId);
+                      const drop = createFolderDropTarget(
+                        allocateDropSlotId(pane(), "grid"),
+                        () => props.entryDropDest(entry()),
+                        () => entry().name,
+                      );
                       const dragged = () => isPathBeingDragged(entry().path);
                       const renaming = () => isInlineRenaming(pane(), entry().path);
                       return (
@@ -412,20 +405,13 @@ export function FileGridList(props: {
                                 onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                                 onContextMenu={onContextMenu}
                                 tooltip={!renaming() ? <FileEntryTooltip entry={entry()} /> : undefined}
-                                ref={(r) => {
-                                  if (!canAcceptDrop()) return;
-                                  if (!dropSlotId) {
-                                    dropSlotId = allocateDropSlotId(pane(), "grid");
-                                  }
-                                  registerDropTarget({
-                                    id: dropSlotId,
-                                    kind: "folder",
-                                    priority: 30,
-                                    ref: r,
-                                    getDestPath: () => props.entryDropDest(entry()),
-                                    getLabel: () => entry().name,
-                                  });
-                                }}
+                                ref={drop.ref}
+                                dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
+                                dragPreview={<FileDragPreview pane={pane()} path={entry().path} />}
+                                canDrop={drop.canDrop}
+                                onDragEnter={drop.enter}
+                                onDragLeave={drop.leave}
+                                onDrop={drop.drop}
                                 accessible={!renaming()}
                                 focusable={!renaming()}
                                 role="option"
@@ -442,36 +428,12 @@ export function FileGridList(props: {
                                 onAuxClick={(e) => {
                                   if (!renaming()) handleItemAuxClick(entry(), e);
                                 }}
-                                onMoveShouldSetResponder={(_e, g) =>
-                                  !renaming() &&
-                                  props.canDragEntries() &&
-                                  Math.hypot(g.dx, g.dy) > 6
-                                }
-                                onResponderGrant={(e) => {
-                                  props.beginEntryDrag(
-                                    entry(),
-                                    e.pageX,
-                                    e.pageY,
-                                    Boolean(e.modifiers.control),
-                                  );
-                                  return true;
-                                }}
-                                onResponderMove={(e) =>
-                                  updateFileDrag(
-                                    e.pageX,
-                                    e.pageY,
-                                    Boolean(e.modifiers.control),
-                                  )
-                                }
-                                onResponderRelease={finishFileDrag}
-                                onResponderTerminate={cancelFileDrag}
-                                onResponderTerminationRequest={() => false}
                                 class={`w-full min-w-0 overflow-hidden items-center justify-start rounded-(--radius) border focus-visible:outline-none ${
                                   compactView()
                                     ? "gap-1 px-1.5 py-1.5"
                                     : "gap-1.5 px-2 py-2"
                                 } ${
-                                  (dropHovered() || props.externalDrop.hovered(entry()))
+                                  (drop.hovered() || props.externalDrop.hovered(entry()))
                                     ? "border-primary bg-primary/15"
                                     : props.isSelected(entry().path)
                                       ? props.isFocusCursor(entry().path)
