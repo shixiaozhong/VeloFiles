@@ -26,6 +26,7 @@ import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileDragGhost } from "./src/components/FileDragGhost";
 import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
+import { createWindowTabDrop, workspaceTabDrop } from "./src/components/tabDrag";
 import { fileDragWindow } from "./src/components/fileDrag";
 import { resolveMouseNavigationAction } from "./src/components/explorerMouseInteractions";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
@@ -111,6 +112,7 @@ import {
   scheduleStartupUpdateCheck,
   setDetailsWidth,
   setFileDragCopyMode,
+  setTabDragShift,
   setFocusedWindowId,
   setSidebarWidth,
   shortcutRecording,
@@ -159,6 +161,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
 
   const hasBackdrop = () => surfaceBackdropTranslucent();
   const isAcrylic = () => hasBackdrop() && windowBackdrop() === "popover";
+  const windowTabDrop = createWindowTabDrop();
   cleanup(() => registerWorkspaceDropRef(null));
 
   // Use onMouseUp rather than onAuxClick for window-level Back/Forward side buttons:
@@ -166,6 +169,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   // onAuxClick's press slop, and rapid consecutive presses send WM_XBUTTONDBLCLK on Windows.
   const handleWindowMouseUp = (e: MouseEvent) => {
     fileDragWindow.mouseUp(e);
+    windowTabDrop.mouseUp(e);
     const allowed =
       shortcutRecording() === null &&
       activeDialog() === null &&
@@ -191,10 +195,17 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       onTouchStartCapture={(e) => {
         setFocusedWindowId(props.windowId);
         fileDragWindow.start(e);
+        windowTabDrop.start(e);
         notePrimaryPointerPress();
       }}
-      onTouchMoveCapture={fileDragWindow.move}
-      onTouchEndCapture={fileDragWindow.end}
+      onTouchMoveCapture={(e) => {
+        fileDragWindow.move(e);
+        setTabDragShift(e.modifiers.shift);
+      }}
+      onTouchEndCapture={(e) => {
+        fileDragWindow.end(e);
+        windowTabDrop.end(e);
+      }}
       onTouchCancelCapture={fileDragWindow.cancel}
       canDrop={fileDragWindow.canDrop}
       onDragEnter={fileDragWindow.enter}
@@ -204,9 +215,11 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       onMouseUp={handleWindowMouseUp}
       onKeyDown={(e) => {
         if (e.key === "Control") setFileDragCopyMode(true);
+        if (e.key === "Shift") setTabDragShift(true);
       }}
       onKeyUp={(e) => {
         if (e.key === "Control") setFileDragCopyMode(false);
+        if (e.key === "Shift") setTabDragShift(false);
       }}
       class={
         !hasBackdrop()
@@ -216,6 +229,13 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
             : "relative flex-1 bg-transparent"
       }
     >
+      <View
+        style={windowTabDrop.style()}
+        canDrop={windowTabDrop.canDrop}
+        onDragOver={windowTabDrop.over}
+        onDragLeave={windowTabDrop.leave}
+        onDrop={windowTabDrop.drop}
+      />
       <If when={wallpaperPluginActive() ? wallpaperActiveImageUri() : null}>
         {(uri) => (
           <View
@@ -317,7 +337,11 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                             </If>
 
                             <View
-                              ref={(r) => registerWorkspaceDropRef(r)}
+                              ref={registerWorkspaceDropRef}
+                              canDrop={workspaceTabDrop.canDrop}
+                              onDragOver={workspaceTabDrop.over}
+                              onDragLeave={workspaceTabDrop.leave}
+                              onDrop={workspaceTabDrop.drop}
                               class="relative flex-1 min-h-0 min-w-0"
                             >
                               <ResizablePanelGroup

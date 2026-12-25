@@ -80,53 +80,39 @@ export function FileDragPreview(props: { path: string; pane?: PaneId; zone?: Sho
   );
 }
 
-/** Tab and pane gestures still draw their own floating preview. */
+/** NSH moves the preview. Reordering uses only the insertion line. */
+export function TabDragPreview(props: { tabId: string; title: string }) {
+  const action = () => {
+    if (activeTabDrag()?.sourceTabId !== props.tabId) return null;
+    const target = hoveredTabDropTarget();
+    return target?.kind === "reorder" ? null : target;
+  };
+  return (
+    <View class="pointer-events-none pl-3.5 pt-3.5">
+      <If when={action()}>
+        {(target) => (
+          <View
+            testID="tab-drag-ghost"
+            class="flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
+          >
+            <Icon
+              name={target().kind === "other-window" ? "app-window"
+                : target().kind === "detach-window" ? "external-link" : "columns-2"}
+              size={14}
+              tone="primary"
+            />
+            <Text class="text-xs font-medium text-popover-foreground">{props.title}</Text>
+            <If when={target().label}>{(label) => <Badge label={label()} />}</If>
+          </View>
+        )}
+      </If>
+    </View>
+  );
+}
+
 export function FileDragGhost() {
   return (
     <>
-      <If when={activeTabDrag()}>
-        {(drag) => {
-          const target = () => hoveredTabDropTarget();
-          const showGhost = () => {
-            const t = target();
-            if (!t) return drag().y > 58;
-            return t.kind !== "reorder";
-          };
-          const actionBadge = () => {
-            const t = target();
-            if (!t || t.kind === "reorder") return null;
-            return t.label || null;
-          };
-          const tabGhostIcon = () => {
-            const kind = target()?.kind;
-            if (kind === "other-window") return "app-window";
-            if (kind === "detach-window") return "external-link";
-            return "columns-2";
-          };
-
-          return (
-            <If when={showGhost()}>
-              <Overlay
-                anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-                placement="bottom"
-                align="start"
-              >
-                <View
-                  testID="tab-drag-ghost"
-                  class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
-                >
-                  <Icon name={tabGhostIcon()} size={14} tone="primary" />
-                  <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
-                  <If when={actionBadge()}>
-                    {(badge) => <Badge label={badge()} />}
-                  </If>
-                </View>
-              </Overlay>
-            </If>
-          );
-        }}
-      </If>
-
       <If when={activePaneDrag()}>
         {(drag) => {
           const actionBadge = () => hoveredPaneDropTarget()?.label ?? null;

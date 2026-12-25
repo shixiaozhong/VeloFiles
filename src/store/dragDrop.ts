@@ -22,20 +22,16 @@ import { addPathsToShelf } from "./shelf";
 import { isTagColor } from "./tags";
 import { currentWindowId, openWindows } from "./windows";
 import {
-  activeTabId,
   bumpRefreshTickAllWindows,
   canTabAcceptSplit,
   canTabMergeIntoDualPane,
   getTabsStore,
   isNonDirectoryPath,
   isVirtualView,
-  mergeTabIntoDualPane,
   moveTabToNewWindow,
   moveTabToWindow,
-  reorderTab,
   splitPaneToNewTab,
   swapDualPanes,
-  tabs,
   tabTitle,
   type PaneId,
 } from "./tabs";
@@ -315,137 +311,52 @@ export function cancelFileDrag() {
   _hoveredDropTarget.set(null);
 }
 
-function measureWithTimeout(ref: ViewRef, timeoutMs = 400) {
-  return new Promise<Awaited<ReturnType<ViewRef["measure"]>> | null>((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    }, timeoutMs);
-    ref
-      .measure()
-      .then((m) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(m);
-        }
-      })
-      .catch(() => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(null);
-        }
-      });
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Tab-to-Dual-Pane Drag & Drop
-// ---------------------------------------------------------------------------
-
-export interface ActiveTabDrag {
+// NSH resolves the destination and local position. The store owns the
+// reorder/split policy and the only screen-space operation, window transfer.
+export interface TabDragSource {
+  kind: "explorer-tab";
   windowId: string;
   sourceTabId: string;
-  title: string;
-  x: number;
-  y: number;
-  shiftKey: boolean;
 }
 
-export type ResolvedTabDropTarget =
-  | {
-      kind: "tab";
-      targetTabId: string;
-      side: PaneId;
-      label: string;
+export type TabDropLocation =
+  | { kind: "tab"; tabId: string; x: number; y: number; width: number }
+  | { kind: "workspace"; side: PaneId }
+  | { kind: "window"; x: number; y: number; width: number; height: number };
+
+type TabDropTarget =
+  | { kind: "tab" | "workspace"; targetTabId: string; side: PaneId; label: string }
+  | { kind: "reorder"; insertIndex: number; indicatorTabId: string; indicatorSide: PaneId }
+  | { kind: "other-window"; targetWindowId: string; label: string }
+  | { kind: "detach-window"; position: Point; label: string }
+  | { kind: "preview"; label: "" };
+
+const _activeTabDrag = signal<TabDragSource | null>(null);
+// Only repaint the indicators when the visible action changes. The final
+// window position and insertion index are resolved again on release.
+const _hoveredTabDropTarget = signal<TabDropTarget | null>(null, {
+  equals(a, b) {
+    if (!a || !b || a.kind !== b.kind) return a === b;
+    if (a.kind === "reorder" && b.kind === "reorder") {
+      return a.indicatorTabId === b.indicatorTabId && a.indicatorSide === b.indicatorSide;
     }
-  | {
-      kind: "reorder";
-      insertIndex: number;
-      indicatorTabId: string;
-      indicatorSide: "left" | "right";
-      label: string;
+    if (a.kind === "other-window" && b.kind === "other-window") {
+      return a.targetWindowId === b.targetWindowId;
     }
-  | {
-      kind: "workspace";
-      targetTabId: string;
-      side: PaneId;
-      label: string;
+    if ("targetTabId" in a && "targetTabId" in b) {
+      return a.targetTabId === b.targetTabId && a.side === b.side && a.label === b.label;
     }
-  | {
-      kind: "other-window";
-      targetWindowId: string;
-      label: string;
-    }
-  | {
-      kind: "detach-window";
-      label: string;
-    };
-
-interface MeasuredOtherWindow {
-  windowId: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-interface MeasuredTabBox {
-  tabId: string;
-  index: number;
-  label: string;
-  canAcceptSplit: boolean;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-interface MeasuredBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-const _tabRefsByWindow = new Map<string, Map<string, ViewRef>>();
-const _workspaceDropRefs = new Map<string, ViewRef>();
-
-function tabRefsForWindow(winId: string): Map<string, ViewRef> {
-  let map = _tabRefsByWindow.get(winId);
-  if (!map) {
-    map = new Map();
-    _tabRefsByWindow.set(winId, map);
-  }
-  return map;
-}
-
-const _activeTabDrag = signal<ActiveTabDrag | null>(null);
-const _hoveredTabDropTarget = signal<ResolvedTabDropTarget | null>(null);
-
-let measuredTabBoxes: MeasuredTabBox[] = [];
-let measuredWorkspaceBox: MeasuredBox | null = null;
-let measuredTabDragBarBox: MeasuredBox | null = null;
-let measuredWindowBounds: { originX: number; originY: number; width: number; height: number } | null =
-  null;
-let measuredOtherWindows: MeasuredOtherWindow[] = [];
-let sourceTabCountOnDrag = 1;
-let sourceTabIndexOnDrag = -1;
-let canSplitSourceOnDrag = false;
-let tabMeasureGen = 0;
-let pendingTabMeasure: Promise<void> | null = null;
-
+    return true;
+  },
+});
+export const TAB_DROP_ABOVE_WINDOW = 32;
+export const TAB_DROP_BELOW_BAR = 18;
+const TAB_BAR_HEIGHT = 40;
 const TAB_SPLIT_DWELL_MS = 400;
 const TAB_SPLIT_DWELL_MOVE_TOLERANCE = 8;
-let splitDwellTabId: string | null = null;
-let splitDwellAnchorX = 0;
-let splitDwellAnchorY = 0;
-let splitDwellTimer: ReturnType<typeof setTimeout> | null = null;
-let splitDwellArmedTabId: string | null = null;
+let dwell: { tabId: string; x: number; y: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
+let lastLocation: TabDropLocation | null = null;
+let shiftDown = false;
 
 export const activeTabDrag = () => {
   const drag = _activeTabDrag();
@@ -470,446 +381,151 @@ export const workspaceSplitDropSide = (): PaneId | null => {
   const target = hoveredTabDropTarget();
   return target?.kind === "workspace" ? target.side : null;
 };
-export const isTabDetachToWindowHovered = () =>
-  hoveredTabDropTarget()?.kind === "detach-window";
 export const isCrossWindowTabDropHovered = () => {
   const target = _hoveredTabDropTarget();
   return target?.kind === "other-window" && target.targetWindowId === currentWindowId();
 };
 
-export function registerTabElement(tabId: string, ref: ViewRef) {
-  tabRefsForWindow(currentWindowId()).set(tabId, ref);
+function clearTabSplitDwell() {
+  if (dwell && dwell.timer !== null) clearTimeout(dwell.timer);
+  dwell = null;
 }
 
-export function unregisterTabElement(tabId: string) {
-  tabRefsForWindow(currentWindowId()).delete(tabId);
-}
-
-export function registerWorkspaceDropRef(ref: ViewRef | null) {
-  const winId = currentWindowId();
-  if (ref) _workspaceDropRefs.set(winId, ref);
-  else _workspaceDropRefs.delete(winId);
-}
-
-function clearTabSplitDwell(resetArmed = true) {
-  if (splitDwellTimer !== null) {
-    clearTimeout(splitDwellTimer);
-    splitDwellTimer = null;
-  }
-  splitDwellTabId = null;
-  if (resetArmed) {
-    splitDwellArmedTabId = null;
-  }
-}
-
-function findHoveredTabForSplitDwell(
-  x: number,
-  y: number,
-  drag: ActiveTabDrag,
-): MeasuredTabBox | null {
-  if (!canSplitSourceOnDrag) return null;
-  const bar = measuredTabDragBarBox;
-  const tabBarBottom = bar ? bar.y + bar.h : 44;
-  if (y < -32 || y > tabBarBottom + 18) return null;
-  for (const box of measuredTabBoxes) {
-    if (box.tabId === drag.sourceTabId || !box.canAcceptSplit) continue;
-    const edgeMargin = drag.shiftKey ? 0 : Math.min(14, box.w * 0.15);
-    if (x >= box.x + edgeMargin && x <= box.x + box.w - edgeMargin) {
-      return box;
+function splitAfterDwell(hit: Extract<TabDropLocation, { kind: "tab" }>): boolean {
+  if (dwell?.tabId === hit.tabId) {
+    if (dwell.timer === null) return true;
+    if (Math.hypot(hit.x - dwell.x, hit.y - dwell.y) <= TAB_SPLIT_DWELL_MOVE_TOLERANCE) {
+      return false;
     }
   }
-  return null;
-}
-
-function syncTabSplitDwell(x: number, y: number, drag: ActiveTabDrag) {
-  if (drag.shiftKey) {
-    clearTabSplitDwell();
-    return;
-  }
-  const candidate = findHoveredTabForSplitDwell(x, y, drag);
-  if (!candidate) {
-    clearTabSplitDwell();
-    return;
-  }
-  if (splitDwellArmedTabId === candidate.tabId) {
-    return;
-  }
-  if (splitDwellArmedTabId && splitDwellArmedTabId !== candidate.tabId) {
-    splitDwellArmedTabId = null;
-  }
-  if (
-    splitDwellTabId === candidate.tabId &&
-    splitDwellTimer !== null &&
-    Math.hypot(x - splitDwellAnchorX, y - splitDwellAnchorY) <= TAB_SPLIT_DWELL_MOVE_TOLERANCE
-  ) {
-    return;
-  }
-  clearTabSplitDwell(false);
-  const targetId = candidate.tabId;
-  const dragGen = tabMeasureGen;
-  splitDwellTabId = targetId;
-  splitDwellAnchorX = x;
-  splitDwellAnchorY = y;
-  splitDwellTimer = setTimeout(() => {
-    splitDwellTimer = null;
-    if (dragGen !== tabMeasureGen) return;
-    const cur = _activeTabDrag();
-    if (!cur || cur.sourceTabId !== drag.sourceTabId) return;
-    const stillOver = findHoveredTabForSplitDwell(cur.x, cur.y, cur);
-    if (!stillOver || stillOver.tabId !== targetId) return;
-    splitDwellArmedTabId = targetId;
-    _hoveredTabDropTarget.set(hitTestTabDrop(cur.x, cur.y, cur));
+  clearTabSplitDwell();
+  const { tabId, x, y } = hit;
+  const timer = setTimeout(() => {
+    const source = _activeTabDrag();
+    if (!source || !lastLocation || dwell?.timer !== timer) return;
+    dwell.timer = null;
+    _hoveredTabDropTarget.set(resolveTabDrop(source, lastLocation));
   }, TAB_SPLIT_DWELL_MS);
+  dwell = { tabId, x, y, timer };
+  return false;
 }
 
-function hitTestTabDrop(
-  x: number,
-  y: number,
-  drag: ActiveTabDrag,
-): ResolvedTabDropTarget | null {
-  const win = measuredWindowBounds;
-  const bar = measuredTabDragBarBox;
-  const tabBarBottom = bar ? bar.y + bar.h : 44;
+export function setTabDragShift(shift: boolean) {
+  if (shiftDown === shift) return;
+  shiftDown = shift;
+  const source = _activeTabDrag();
+  if (source && lastLocation?.kind === "tab") {
+    _hoveredTabDropTarget.set(resolveTabDrop(source, lastLocation));
+  }
+}
 
-  // Give horizontal tab reordering a generous top corridor (-32px) so slight upward drift
-  // near the top of the title bar never accidentally detaches a window.
-  const outsideWindow =
-    win !== null &&
-    (x < -24 || y < -32 || x > win.width + 24 || y > win.height + 24);
-  if (outsideWindow && win !== null) {
-    const sx = win.originX + x;
-    const sy = win.originY + y;
-    for (const ow of measuredOtherWindows) {
-      if (sx >= ow.x - 8 && sx <= ow.x + ow.w + 8 && sy >= ow.y - 8 && sy <= ow.y + ow.h + 8) {
-        return {
-          kind: "other-window",
-          targetWindowId: ow.windowId,
-          label: t("dragGhost.moveToWindow"),
-        };
+export function canDropTabOnWorkspace(source: TabDragSource) {
+  const store = getTabsStore(source.windowId);
+  if (!store || store.activeTabId() === source.sourceTabId) return false;
+  const from = store.tabs().find((tab) => tab.id === source.sourceTabId);
+  return !!from && canTabMergeIntoDualPane(from) && canTabAcceptSplit(store.activeTab());
+}
+
+function resolveTabDrop(source: TabDragSource, hit: TabDropLocation): TabDropTarget | null {
+  const store = getTabsStore(source.windowId);
+  if (!store) return null;
+  const list = store.tabs();
+  const from = list.findIndex((tab) => tab.id === source.sourceTabId);
+  if (from < 0) return null;
+
+  if (hit.kind !== "tab") clearTabSplitDwell();
+  if (hit.kind === "workspace") {
+    if (!canDropTabOnWorkspace(source)) return null;
+    return {
+      kind: "workspace",
+      targetTabId: store.activeTabId(),
+      side: hit.side,
+      label: hit.side === "left" ? t("dragGhost.splitLeft") : t("dragGhost.splitRight"),
+    };
+  }
+
+  let to: number;
+  if (hit.kind === "window") {
+    const { x, y, width, height } = hit;
+    // Preserve the title-bar drift allowance before detaching near the edges.
+    const outside = x < -24 || y < -TAB_DROP_ABOVE_WINDOW || x > width + 24 || y > height + 24;
+    const origin = Window.get(source.windowId)?.state()?.bounds.origin;
+    const sx = (origin?.x ?? 0) + x;
+    const sy = (origin?.y ?? 0) + y;
+    if (outside) {
+      for (const { id } of openWindows()) {
+        if (id === source.windowId) continue;
+        const state = Window.get(id)?.state();
+        if (!state?.visible) continue;
+        const { origin, size } = state.bounds;
+        if (size.width <= 0 || size.height <= 0) continue;
+        if (sx >= origin.x - 8 && sx <= origin.x + size.width + 8 &&
+            sy >= origin.y - 8 && sy <= origin.y + size.height + 8) {
+          return { kind: "other-window", targetWindowId: id, label: t("dragGhost.moveToWindow") };
+        }
       }
     }
-    if (sourceTabCountOnDrag > 1) {
+    if ((outside || y > TAB_BAR_HEIGHT + 44) && list.length > 1) {
       return {
         kind: "detach-window",
+        position: { x: Math.round(sx - 100), y: Math.round(sy - 20) },
         label: t("dragGhost.detachToNewWindow"),
       };
     }
-    return null;
-  }
-
-  // Horizontal drag inside/near the tab bar reorders tabs with zero dead half-tab zone.
-  if (y >= -32 && y <= tabBarBottom + 18) {
-    if (measuredTabBoxes.length > 1 && sourceTabIndexOnDrag >= 0) {
-      const sourceBox = measuredTabBoxes.find((b) => b.tabId === drag.sourceTabId);
-      if (sourceBox && x >= sourceBox.x && x <= sourceBox.x + sourceBox.w) {
-        return null;
-      }
-
-      let hoveredBox: MeasuredTabBox | null = null;
-      for (const box of measuredTabBoxes) {
-        if (x >= box.x - 4 && x <= box.x + box.w + 4) {
-          hoveredBox = box;
-          break;
-        }
-      }
-      if (!hoveredBox) {
-        const first = measuredTabBoxes[0];
-        const last = measuredTabBoxes[measuredTabBoxes.length - 1];
-        if (x < first.x) {
-          hoveredBox = first;
-        } else if (x > last.x + last.w) {
-          hoveredBox = last;
-        }
-      }
-
-      if (hoveredBox && hoveredBox.tabId !== drag.sourceTabId) {
-        const splitTarget = findHoveredTabForSplitDwell(x, y, drag);
-        if (
-          splitTarget &&
-          splitTarget.tabId === hoveredBox.tabId &&
-          (drag.shiftKey || splitDwellArmedTabId === hoveredBox.tabId)
-        ) {
-          return {
-            kind: "tab",
-            targetTabId: hoveredBox.tabId,
-            side: "right",
-            label: t("dragGhost.splitWith", { label: hoveredBox.label }),
-          };
-        }
-        if (hoveredBox.index < sourceTabIndexOnDrag) {
-          return {
-            kind: "reorder",
-            insertIndex: hoveredBox.index,
-            indicatorTabId: hoveredBox.tabId,
-            indicatorSide: "left",
-            label: "",
-          };
-        }
-        return {
-          kind: "reorder",
-          insertIndex: hoveredBox.index + 1,
-          indicatorTabId: hoveredBox.tabId,
-          indicatorSide: "right",
-          label: "",
-        };
-      }
+    if (y > TAB_BAR_HEIGHT + TAB_DROP_BELOW_BAR) return { kind: "preview", label: "" };
+    if (outside) return null;
+    // Empty space before the first tab or beyond the last tab.
+    to = x < 44 ? 0 : list.length - 1;
+  } else {
+    to = list.findIndex((tab) => tab.id === hit.tabId);
+    const edge = shiftDown ? 0 : Math.min(14, hit.width * 0.15);
+    if (to < 0 || to === from || hit.x < edge || hit.x > hit.width - edge ||
+        !canTabMergeIntoDualPane(list[from]) || !canTabAcceptSplit(list[to])) {
+      clearTabSplitDwell();
+    } else if (shiftDown || splitAfterDwell(hit)) {
+      if (shiftDown) clearTabSplitDwell();
+      return {
+        kind: "tab", targetTabId: hit.tabId, side: "right",
+        label: t("dragGhost.splitWith", { label: tabTitle(list[to]) }),
+      };
     }
-    return null;
   }
-
-  const ws = measuredWorkspaceBox;
-  const curTabId = getTabsStore(drag.windowId)?.activeTabId() ?? activeTabId();
-  if (
-    ws &&
-    curTabId !== drag.sourceTabId &&
-    x >= ws.x &&
-    x <= ws.x + ws.w &&
-    y >= ws.y &&
-    y <= ws.y + ws.h
-  ) {
-    const side: PaneId = x < ws.x + ws.w / 2 ? "left" : "right";
-    return {
-      kind: "workspace",
-      targetTabId: curTabId,
-      side,
-      label: side === "left" ? t("dragGhost.splitLeft") : t("dragGhost.splitRight"),
-    };
-  }
-
-  if (sourceTabCountOnDrag > 1 && (y < -32 || y > tabBarBottom + 44)) {
-    return {
-      kind: "detach-window",
-      label: t("dragGhost.detachToNewWindow"),
-    };
-  }
-
-  return null;
+  if (to < 0 || to === from) return null;
+  return {
+    kind: "reorder",
+    insertIndex: to < from ? to : to + 1,
+    indicatorTabId: list[to].id,
+    indicatorSide: to < from ? "left" : "right",
+  };
 }
 
-async function captureTabDropMeasurements(
-  gen: number,
-  winId: string,
-  sourceTabId: string,
-): Promise<void> {
-  const store = getTabsStore(winId);
-  const allTabs = store ? store.tabs() : tabs();
-  const currentActiveTabId = store ? store.activeTabId() : activeTabId();
-  const sourceTab = allTabs.find((item) => item.id === sourceTabId);
-  const canSplitSource = Boolean(sourceTab && canTabMergeIntoDualPane(sourceTab));
-  const collectedTabs: MeasuredTabBox[] = [];
-  let wsBox: MeasuredBox | null = null;
-  let barBox: MeasuredBox | null = null;
-  const jobs: Promise<void>[] = [];
-  const winTabRefs = tabRefsForWindow(winId);
-  const wsRef = _workspaceDropRefs.get(winId) ?? null;
-  const barRef = _tabBarDropRefs.get(winId) ?? null;
-
-  const rawWinBounds = Window.get(winId)?.state()?.bounds;
-  const surfaceSize = windowSize();
-  const nextWinBounds =
-    rawWinBounds && rawWinBounds.size.width > 0 && rawWinBounds.size.height > 0
-      ? {
-          originX: rawWinBounds.origin.x,
-          originY: rawWinBounds.origin.y,
-          width: surfaceSize.width > 0 ? surfaceSize.width : rawWinBounds.size.width,
-          height: surfaceSize.height > 0 ? surfaceSize.height : rawWinBounds.size.height,
-        }
-      : surfaceSize.width > 0 && surfaceSize.height > 0
-        ? {
-            originX: 0,
-            originY: 0,
-            width: surfaceSize.width,
-            height: surfaceSize.height,
-          }
-        : null;
-
-  for (let index = 0; index < allTabs.length; index++) {
-    const tab = allTabs[index];
-    const ref = winTabRefs.get(tab.id);
-    if (!ref) continue;
-    const label = tabTitle(tab);
-    const canAcceptSplit = tab.id !== sourceTabId && canTabAcceptSplit(tab);
-    jobs.push(
-      measureWithTimeout(ref, 250).then((m) => {
-        if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-        collectedTabs.push({
-          tabId: tab.id,
-          index,
-          label,
-          canAcceptSplit,
-          x: m.pagePosition.x,
-          y: m.pagePosition.y,
-          w: m.bounds.size.width,
-          h: m.bounds.size.height,
-        });
-      }),
-    );
-  }
-
-  if (canSplitSource) {
-    const active = allTabs.find((t) => t.id === currentActiveTabId);
-    if (wsRef && active && active.id !== sourceTabId && canTabAcceptSplit(active)) {
-      jobs.push(
-        measureWithTimeout(wsRef, 250).then((m) => {
-          if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-          wsBox = {
-            x: m.pagePosition.x,
-            y: m.pagePosition.y,
-            w: m.bounds.size.width,
-            h: m.bounds.size.height,
-          };
-        }),
-      );
-    }
-  }
-
-  if (barRef) {
-    jobs.push(
-      measureWithTimeout(barRef, 250).then((m) => {
-        if (!m || m.bounds.size.width <= 0 || m.bounds.size.height <= 0) return;
-        barBox = {
-          x: m.pagePosition.x,
-          y: m.pagePosition.y,
-          w: m.bounds.size.width,
-          h: m.bounds.size.height,
-        };
-      }),
-    );
-  }
-
-  const nextOtherWindows: MeasuredOtherWindow[] = [];
-  for (const w of openWindows()) {
-    if (w.id === winId) continue;
-    const st = Window.get(w.id)?.state();
-    if (st && st.visible !== false && st.bounds.size.width > 0 && st.bounds.size.height > 0) {
-      nextOtherWindows.push({
-        windowId: w.id,
-        x: st.bounds.origin.x,
-        y: st.bounds.origin.y,
-        w: st.bounds.size.width,
-        h: st.bounds.size.height,
-      });
-    }
-  }
-
-  await Promise.all(jobs);
-  if (gen !== tabMeasureGen) return;
-
-  collectedTabs.sort((a, b) => a.index - b.index);
-  measuredTabBoxes = collectedTabs;
-  measuredWorkspaceBox = wsBox;
-  measuredTabDragBarBox = barBox;
-  measuredWindowBounds = nextWinBounds;
-  measuredOtherWindows = nextOtherWindows;
-  sourceTabCountOnDrag = allTabs.length;
-  sourceTabIndexOnDrag = allTabs.findIndex((t) => t.id === sourceTabId);
-  canSplitSourceOnDrag = canSplitSource;
-
-  const cur = _activeTabDrag();
-  if (cur) {
-    syncTabSplitDwell(cur.x, cur.y, cur);
-    _hoveredTabDropTarget.set(hitTestTabDrop(cur.x, cur.y, cur));
-  }
+export function hoverTabDrop(source: TabDragSource, hit: TabDropLocation) {
+  if (!_activeTabDrag()) _activeTabDrag.set(source);
+  lastLocation = hit;
+  _hoveredTabDropTarget.set(resolveTabDrop(source, hit));
 }
 
-export function startTabDrag(
-  sourceTabId: string,
-  title: string,
-  pageX: number,
-  pageY: number,
-  shiftKey = false,
-) {
-  const winId = currentWindowId();
-  const gen = ++tabMeasureGen;
-  clearTabSplitDwell();
-  measuredTabBoxes = [];
-  measuredWorkspaceBox = null;
-  measuredTabDragBarBox = null;
-  measuredWindowBounds = null;
-  measuredOtherWindows = [];
-  const initialList = getTabsStore(winId)?.tabs() ?? tabs();
-  sourceTabCountOnDrag = initialList.length;
-  sourceTabIndexOnDrag = initialList.findIndex((t) => t.id === sourceTabId);
-  const srcTab = initialList[sourceTabIndexOnDrag];
-  canSplitSourceOnDrag = Boolean(srcTab && canTabMergeIntoDualPane(srcTab));
-  _hoveredTabDropTarget.set(null);
-  _activeTabDrag.set({ windowId: winId, sourceTabId, title, x: pageX, y: pageY, shiftKey });
-  pendingTabMeasure = captureTabDropMeasurements(gen, winId, sourceTabId);
-}
-
-export function updateTabDrag(pageX: number, pageY: number, shiftKey = false) {
-  const cur = _activeTabDrag();
-  if (!cur) return;
-  const next: ActiveTabDrag = { ...cur, x: pageX, y: pageY, shiftKey };
-  _activeTabDrag.set(next);
-  syncTabSplitDwell(pageX, pageY, next);
-  _hoveredTabDropTarget.set(hitTestTabDrop(pageX, pageY, next));
-}
-
-export function finishTabDrag() {
-  const cur = _activeTabDrag();
-  let target = _hoveredTabDropTarget();
-  const measureJob = pendingTabMeasure;
-
-  clearTabSplitDwell();
-  _activeTabDrag.set(null);
-  _hoveredTabDropTarget.set(null);
-  if (!cur) return;
-
-  void (async () => {
-    if (!target && measureJob) {
-      await measureJob;
-      target = hitTestTabDrop(cur.x, cur.y, cur);
-    }
-    const winBounds = measuredWindowBounds;
-    measuredTabBoxes = [];
-    measuredWorkspaceBox = null;
-    measuredTabDragBarBox = null;
-    measuredWindowBounds = null;
-    measuredOtherWindows = [];
-    sourceTabIndexOnDrag = -1;
-    canSplitSourceOnDrag = false;
-    pendingTabMeasure = null;
-    if (!target) return;
-    if (target.kind === "reorder") {
-      const store = getTabsStore(cur.windowId);
-      if (store) {
-        store.reorderTab(cur.sourceTabId, target.insertIndex);
-      } else {
-        reorderTab(cur.sourceTabId, target.insertIndex);
-      }
-    } else if (target.kind === "other-window") {
-      moveTabToWindow(cur.sourceTabId, cur.windowId, target.targetWindowId);
-    } else if (target.kind === "detach-window") {
-      const dropPosition: Point | undefined = winBounds
-        ? {
-            x: Math.round(winBounds.originX + cur.x - 100),
-            y: Math.round(winBounds.originY + cur.y - 20),
-          }
-        : undefined;
-      moveTabToNewWindow(cur.sourceTabId, dropPosition, cur.windowId);
-    } else {
-      const store = getTabsStore(cur.windowId);
-      if (store) {
-        store.mergeTabIntoDualPane(cur.sourceTabId, target.targetTabId, target.side);
-      } else {
-        mergeTabIntoDualPane(cur.sourceTabId, target.targetTabId, target.side);
-      }
-    }
-  })();
+export function finishTabDrag(source: TabDragSource, hit: TabDropLocation) {
+  // Re-read tab order, split eligibility and window bounds at release.
+  const target = resolveTabDrop(source, hit);
+  cancelTabDrag();
+  if (!target || target.kind === "preview") return;
+  const { sourceTabId, windowId } = source;
+  const store = getTabsStore(windowId);
+  if (target.kind === "reorder") {
+    store?.reorderTab(sourceTabId, target.insertIndex);
+  } else if (target.kind === "other-window") {
+    moveTabToWindow(sourceTabId, windowId, target.targetWindowId);
+  } else if (target.kind === "detach-window") {
+    moveTabToNewWindow(sourceTabId, target.position, windowId);
+  } else {
+    store?.mergeTabIntoDualPane(sourceTabId, target.targetTabId, target.side);
+  }
 }
 
 export function cancelTabDrag() {
-  tabMeasureGen += 1;
   clearTabSplitDwell();
-  pendingTabMeasure = null;
-  measuredTabBoxes = [];
-  measuredWorkspaceBox = null;
-  measuredTabDragBarBox = null;
-  measuredWindowBounds = null;
-  measuredOtherWindows = [];
-  sourceTabIndexOnDrag = -1;
-  canSplitSourceOnDrag = false;
+  lastLocation = null;
   _activeTabDrag.set(null);
   _hoveredTabDropTarget.set(null);
 }
@@ -931,6 +547,14 @@ export interface ResolvedPaneDropTarget {
   label: string;
 }
 
+interface MeasuredBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const _workspaceDropRefs = new Map<string, ViewRef>();
 const _tabBarDropRefs = new Map<string, ViewRef>();
 const _activePaneDrag = signal<ActivePaneDrag | null>(null);
 const _hoveredPaneDropTarget = signal<ResolvedPaneDropTarget | null>(null);
@@ -957,6 +581,12 @@ export const workspaceSwapDropSide = (): PaneId | null => {
   return drag.sourcePane === "left" ? "right" : "left";
 };
 
+export function registerWorkspaceDropRef(ref: ViewRef | null) {
+  const winId = currentWindowId();
+  if (ref) _workspaceDropRefs.set(winId, ref);
+  else _workspaceDropRefs.delete(winId);
+}
+
 export function registerTabBarDropRef(ref: ViewRef | null) {
   const winId = currentWindowId();
   if (ref) _tabBarDropRefs.set(winId, ref);
@@ -965,7 +595,6 @@ export function registerTabBarDropRef(ref: ViewRef | null) {
 
 /** Releases all registered drag-drop refs when a window unmounts. */
 export function cleanupWindowDragRefs(winId: string) {
-  _tabRefsByWindow.delete(winId);
   _workspaceDropRefs.delete(winId);
   _tabBarDropRefs.delete(winId);
   if (_activeFileDrag()?.windowId === winId) {

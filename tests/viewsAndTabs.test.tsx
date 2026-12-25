@@ -400,6 +400,114 @@ test("supports independent Dual Pane navigation, inline path editing, per-pane v
   }
 });
 
+async function openFolderTab(app: Awaited<ReturnType<typeof open>>, name: string) {
+  await app.press("label:New tab");
+  await app.waitFor("Recent locations");
+  await enterFolder(app, FileSystem.currentDir() + "\\" + name);
+  await app.waitFor(`role:tab[${name}]`);
+}
+
+test("tab drag keeps edge reordering, cancels dwell, and splits immediately with Shift", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await openFolderTab(app, "src");
+  await openFolderTab(app, "tests");
+  const source = "role:tab[tests]";
+  const target = "role:tab[src]";
+  const a = app.layout(target)!;
+  const b = app.layout(source)!;
+  // Slight vertical drift above the title bar must not detach or arm a split.
+  await app.dragAndHold(source, { x: a.x - (b.x + b.width / 2), y: -32 });
+  await app.waitFor("id:tab-reorder-indicator-left");
+  await app.wait(470);
+  expect(app.shows("id:tab-drag-ghost")).toBe(false);
+  await app.drop();
+  await app.waitUntil(() => app.layout(source)!.x < app.layout(target)!.x);
+
+  await app.dragAndHold(source, target);
+  await app.waitFor("Split with src");
+  await app.keyboard.press("escape");
+  await app.drop();
+  await app.waitFor("id:tab-drag-ghost", { state: "gone" });
+  expect(app.shows("id:pane-right-header")).toBe(false);
+  expect(app.layout(source)!.x < app.layout(target)!.x).toBe(true);
+
+  await app.keyboard.down("shift");
+  await app.drag(source, target);
+  await app.keyboard.up("shift");
+  await app.waitFor("role:tab[src | tests]");
+  await app.waitFor("id:pane-right-header");
+});
+
+test("tab drag splits the right workspace half without dropping on a file row", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await openFolderTab(app, "src");
+  await openFolderTab(app, "tests");
+  const source = "role:tab[src]";
+  const tab = app.layout(source)!;
+  const pane = app.layout("id:pane-left")!;
+  await app.dragAndHold(source, {
+    x: pane.x + pane.width * 0.75 - (tab.x + tab.width / 2),
+    y: pane.y + pane.height * 0.35 - (tab.y + tab.height / 2),
+  });
+  await app.waitFor("Split right");
+  await app.drop();
+  await app.waitFor("role:tab[tests | src]");
+  await app.waitFor("label:right pane: src");
+  expect(app.windowIds()).toEqual(["main"]);
+});
+
+test("tab drag cancels outside, detaches, then moves into the other window", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await openFolderTab(app, "src");
+  await openFolderTab(app, "tests");
+  const third = "role:tab[tests]";
+  const box = app.layout(third)!;
+  const outside = { x: -90 - (box.x + box.width / 2), y: 150 };
+  await app.dragAndHold(third, outside);
+  await app.waitFor("id:tab-drag-ghost");
+  await app.keyboard.press("escape");
+  await app.drop();
+  await app.waitFor("id:tab-drag-ghost", { state: "gone" });
+  expect(app.windowIds()).toEqual(["main"]);
+
+  // Detach to the right so part of the new window is outside the main one.
+  await app.drag(third, { x: 850 - (box.x + box.width / 2), y: 230 });
+  await app.waitUntil(() => app.windowIds().length === 2);
+  const other = app.windowIds().find((id) => id !== "main")!;
+  const destination = `id:explorer-window-${other}`;
+  await app.waitFor(`${destination} >> ${third}`);
+  const main = app.window("main").state()!.bounds;
+  const dest = app.window(other).state()!.bounds;
+  const source = "role:tab[src]";
+  const second = app.layout(source)!;
+  await app.dragAndHold(source, {
+    x: main.size.width + 70 - (second.x + second.width / 2),
+    y: dest.origin.y - main.origin.y + 75 - (second.y + second.height / 2),
+  });
+  await app.waitFor(`${destination} >> id:tabbar-cross-window-drop-indicator`);
+  await app.drop();
+  await app.waitFor(`${destination} >> ${source}`);
+  await app.waitFor("id:explorer-window-main >> App.tsx");
+  expect(app.shows(`id:explorer-window-main >> ${source}`)).toBe(false);
+  expect(app.windowIds().length).toBe(2);
+
+  // A single remaining tab can transfer, but must not spawn a spare window.
+  const last = "id:explorer-window-main >> role:tab";
+  const remaining = app.layout(last)!;
+  await app.drag(last, { x: -90 - (remaining.x + remaining.width / 2), y: 150 });
+  expect(app.windowIds().length).toBe(2);
+  await app.drag(last, {
+    x: main.size.width + 70 - (remaining.x + remaining.width / 2),
+    y: dest.origin.y - main.origin.y + 75 - (remaining.y + remaining.height / 2),
+  });
+  await app.waitUntil(() => app.windowIds().length === 1);
+  expect(app.windowIds()).toEqual([other]);
+  await app.waitFor(`${destination} >> App.tsx`);
+});
+
 test("drags a top tab onto another tab or workspace half to split into Dual Pane and detaches back", async () => {
   const curDir = FileSystem.currentDir();
   const stamp = Date.now();
