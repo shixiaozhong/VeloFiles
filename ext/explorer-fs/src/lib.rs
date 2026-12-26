@@ -1556,6 +1556,12 @@ mod tests {
         wait(FileSystem::take_dir_changes);
         fs::create_dir(&dir).unwrap();
         wait(FileSystem::take_rebound_dirs);
+
+        // Replace the newly armed root before any successful read or health check.
+        // The handle still points at a valid directory, but no longer at our path.
+        fs::rename(&dir, parent.join("before-first-change")).unwrap();
+        fs::create_dir(&dir).unwrap();
+        wait(FileSystem::take_rebound_dirs);
         let _ = FileSystem::take_dir_changes();
         fs::write(dir.join("first.txt"), "first").unwrap();
         wait(FileSystem::take_dir_changes);

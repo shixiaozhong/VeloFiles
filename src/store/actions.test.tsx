@@ -38,6 +38,7 @@ import {
 } from "./backgroundTasks";
 import { createTaskScheduler, MAX_TASKS } from "./taskScheduler";
 import { createJobChannels } from "./jobChannels";
+import { refreshWatchedPanes } from "./directoryWatch";
 import { reversiblePairs } from "./actionsHistory";
 import { openExplorerWindow, openWindows, removeExplorerWindow } from "./windows";
 import {
@@ -386,6 +387,63 @@ test("refreshes only affected visible panes across windows, including both sides
     expect(calls).toEqual(["split:right", "other:search-left"]);
   } finally {
     for (const store of [first, second, other]) unregisterTabsStore(store.windowId, store);
+  }
+});
+
+test("a deferred watcher refresh follows its window when an earlier window closes", () => {
+  const first = createTabsStore({ windowId: "watch-first", initialPath: "C:\\one", skipSessionRestore: true });
+  const second = createTabsStore({ windowId: "watch-second", initialPath: "C:\\two", skipSessionRestore: true });
+  registerTabsStore(first.windowId, first);
+  registerTabsStore(second.windowId, second);
+  let loading = true;
+  let calls = 0;
+  second.paneListingLoading = () => loading;
+  second.bumpRefreshTick = () => { calls++; };
+  try {
+    refreshWatchedPanes(new Set(["c:\\two"]));
+    refreshWatchedPanes(new Set(["c:\\two"]));
+    expect(calls).toBe(0);
+    unregisterTabsStore(first.windowId, first);
+    loading = false;
+    refreshWatchedPanes(new Set());
+    refreshWatchedPanes(new Set());
+    expect(calls).toBe(1);
+  } finally {
+    unregisterTabsStore(first.windowId, first);
+    unregisterTabsStore(second.windowId, second);
+    refreshWatchedPanes(new Set());
+  }
+});
+
+test("a new directory can queue its own refresh while the old path is still pending", () => {
+  const store = createTabsStore({
+    windowId: "watch-navigation",
+    initialTab: { ...makeTab("C:\\old"), right: makePane("C:\\other"), dualPane: true },
+    skipSessionRestore: true,
+  });
+  registerTabsStore(store.windowId, store);
+  let loading = true;
+  const calls: string[] = [];
+  store.paneListingLoading = () => loading;
+  store.bumpRefreshTick = (pane) => { calls.push(store.activeTab()[pane!].path); };
+  try {
+    refreshWatchedPanes(new Set(["c:\\old", "c:\\other"]));
+    store.updatePane("left", () => makePane("C:\\new"));
+    refreshWatchedPanes(new Set(["c:\\new"]));
+    expect(calls).toEqual([]);
+    loading = false;
+    refreshWatchedPanes(new Set());
+    expect(calls).toEqual(["C:\\new", "C:\\other"]);
+
+    loading = true;
+    refreshWatchedPanes(new Set(["c:\\new"]));
+    store.updatePane("left", () => makePane("C:\\unrelated"));
+    loading = false;
+    refreshWatchedPanes(new Set());
+    expect(calls).toEqual(["C:\\new", "C:\\other"]);
+  } finally {
+    unregisterTabsStore(store.windowId, store);
+    refreshWatchedPanes(new Set());
   }
 });
 

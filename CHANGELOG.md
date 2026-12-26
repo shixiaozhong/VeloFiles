@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Network folder listing stuck reloading on SMB/NAS shares**: Windows change notifications that fail immediately (some NAS shares answer every `ReadDirectoryChangesW` request with `ERROR_MORE_DATA`) made the directory watcher reconnect every 250 ms, continually marking the folder dirty so large folders never finished loading. The watcher now stops quietly when notifications are unavailable, uses a 64 KB change buffer and keeps backoff for missing roots, and panes coalesce watcher refreshes while a listing is still loading.
 - **Stable click selection in file lists**: Clicking a file or folder no longer rebuilds the row source of virtualized Details, List, Columns and Grid views, so the clicked card stays under the pointer instead of shifting or re-rendering while thumbnails are still loading.
 
 ## [0.6.1] - 2026-12-24
