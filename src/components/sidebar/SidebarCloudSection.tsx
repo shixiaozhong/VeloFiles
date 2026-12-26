@@ -1,26 +1,24 @@
+import { dropFeedback, focusRing, navigationStyle, rowFeedback } from "../../ui/chrome";
 // Cloud Drives section (OneDrive, iCloud, Dropbox, Google Drive, Nutstore, etc.) in the Sidebar.
-import { cleanup, signal, View } from "nsh";
+import { signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../../i18n";
 import {
   cloudDrives,
   currentPath,
-  isDropTargetHovered,
   isFavorite,
   navigate,
   openNewTab,
-  registerDropTarget,
   toggleFavorite,
-  unregisterDropTarget,
 } from "../../store";
 import {
   Icon,
   MenuItem,
-  MOTION_CLASSES,
   Separator,
   TooltipBubble,
   TruncatedText,
 } from "../../ui";
+import { createFolderDropTarget } from "../fileDrag";
 import { cloudTone, normalizeSidebarPath, SectionHeader } from "./sidebarShared";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
 import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
@@ -45,41 +43,32 @@ export function SidebarCloudSection() {
                 const active = () =>
                   normalizeSidebarPath(currentPath()) === normalizeSidebarPath(item().path);
                 const dropId = `sidebar-cloud:${item().path.toLowerCase()}`;
-                cleanup(() => unregisterDropTarget(dropId));
-                const dropHovered = () => isDropTargetHovered(dropId);
+                const drop = createFolderDropTarget(
+                  dropId, () => item().path, () => item().label, "sidebar",
+                );
                 return (
                   <SidebarFolderContextMenu
                     path={() => item().path}
                     label={() => item().label}
                     trigger={(onContextMenu) => (
                       <View
+                        canDrop={drop.canDrop}
+                        onDragEnter={drop.enter}
+                        onDragLeave={drop.leave}
+                        onDrop={drop.drop}
                         onContextMenu={onContextMenu}
                         onAuxClick={(e) => {
                           if (isMiddleAuxClick(e)) openNewTab(item().path);
                         }}
                       >
                         <BaseButton
-                          ref={(r) =>
-                            registerDropTarget({
-                              id: dropId,
-                              kind: "sidebar",
-                              priority: 20,
-                              ref: r,
-                              getDestPath: () => item().path,
-                              getLabel: () => item().label,
-                            })
-                          }
                           selected={active()}
                           accessibilityLabel={item().label}
                           testID={`sidebar-cloud-${item().provider}`}
                           onPress={() => navigate(item().path)}
-                          class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                            dropHovered()
-                              ? "bg-primary/20 outline-1 outline-primary"
-                              : active()
-                                ? "bg-accent"
-                                : "hover:bg-sidebar-accent active:bg-accent"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          style={navigationStyle()}
+                          focusVisibleStyle={focusRing()}
+                          class={`h-7 flex-row items-center gap-2 px-2 ${drop.hovered() ? `outline-1 outline-primary ${dropFeedback()}` : rowFeedback(active())}`}
                         >
                           <Icon
                             name="cloud"
@@ -88,7 +77,7 @@ export function SidebarCloudSection() {
                           />
                           <TruncatedText
                             text={item().label}
-                            class={`flex-1 truncate text-[13px] ${
+                            class={`flex-1 truncate ${
                               active()
                                 ? "font-semibold text-foreground"
                                 : "text-sidebar-foreground"

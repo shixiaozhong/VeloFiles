@@ -9,7 +9,6 @@ import { transferEntries } from "./actionsTransfer";
 import { currentPath, isNonDirectoryPath, isVirtualView, selectedEntries } from "./tabs";
 import { currentWindowId } from "./windows";
 
-export const SHELF_DROP_SENTINEL = "__shelf__";
 
 export interface ShelfItem {
   entry: FileEntry;

@@ -37,7 +37,7 @@ export function PdfPreviewBody(props: {
             disabled={!canPrev()}
             onPress={() => pageIndex.update((i) => Math.max(0, i - 1))}
           />
-          <Text class="text-xs font-medium text-foreground tabular-nums">
+          <Text variant="detail" class="font-medium text-foreground tabular-nums">
             {t("quickLook.pdfPageOf", { current: pageIndex() + 1, total: totalPages() })}
           </Text>
           <Button
@@ -65,7 +65,7 @@ export function PdfPreviewBody(props: {
             </If>
           }
         >
-          <Text class="text-sm text-muted-foreground">
+          <Text variant="detail" class="text-muted-foreground">
             {t("quickLook.pdfRendering", { page: pageIndex() + 1 })}
           </Text>
         </If>

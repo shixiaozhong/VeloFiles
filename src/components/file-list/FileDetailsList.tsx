@@ -1,3 +1,4 @@
+import { rowShape, rowState } from "../../ui/chrome";
 // Virtualized Details view for FileListView with resizable columns, grouping, global search columns, and drag/drop.
 import type { ListRef } from "nsh";
 import { cleanup, effect, List, Scroll, View } from "nsh";
@@ -5,15 +6,12 @@ import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
 import {
-  cancelFileDrag,
   clearSelection,
   clearTypeAhead,
   compactView,
   dualPaneEnabled,
-  finishFileDrag,
   folderSizeFor,
   isArchiveView,
-  isDropTargetHovered,
   isFolderSizeCalculating,
   isSmartView,
   isInlineRenaming,
@@ -22,17 +20,15 @@ import {
   openQuickLook,
   paneIsGlobalSearch,
   paneState,
-  registerDropTarget,
   requestPaneFocus,
   selectOnly,
   setActivePane,
   showFileExtensions,
   smoothScrolling,
-  unregisterDropTarget,
-  updateFileDrag,
   type PaneId,
 } from "../../store";
-import { IconButton, MOTION_CLASSES, Text, TruncatedText } from "../../ui";
+import { IconButton, Text, TruncatedText } from "../../ui";
+import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
@@ -68,7 +64,6 @@ export function FileDetailsList(props: {
   externalDrop: ExternalDrop;
   entryMenuPaths: (entry: FileEntry) => string[];
   ensureEntrySelectedForMenu: (entry: FileEntry) => void;
-  beginEntryDrag: (entry: FileEntry, pageX: number, pageY: number, copyMode: boolean) => void;
   onListRef: (ref: ListRef | undefined) => void;
   onViewportWidth: (w: number) => void;
   onScrollMetrics: (scrollTop: number, viewportHeight: number) => void;
@@ -148,7 +143,7 @@ export function FileDetailsList(props: {
               style={{ width: props.cols.location }}
               class="h-7 shrink-0 flex-row items-center px-2"
             >
-              <Text class="truncate text-xs text-muted-foreground">
+              <Text variant="detail" class="truncate text-muted-foreground">
                 {t("fileList.locationColumn")}
               </Text>
             </View>
@@ -182,7 +177,7 @@ export function FileDetailsList(props: {
               style={{ width: props.cols.actions }}
               class="h-7 shrink-0 flex-row items-center justify-end pe-1"
             >
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("fileList.actionsColumn")}
               </Text>
             </View>
@@ -249,13 +244,11 @@ export function FileDetailsList(props: {
                 }
               >
                 {(entry) => {
-                  const canAcceptDrop = () => entry().isDir && !isArchiveView(entry().path);
-                  let dropSlotId: string | null = null;
-                  cleanup(() => {
-                    if (dropSlotId) unregisterDropTarget(dropSlotId);
-                  });
-                  const dropHovered = () =>
-                    dropSlotId !== null && isDropTargetHovered(dropSlotId);
+                  const drop = createFolderDropTarget(
+                    allocateDropSlotId(pane(), "list"),
+                    () => props.entryDropDest(entry()),
+                    () => entry().name,
+                  );
                   const dragged = () => isPathBeingDragged(entry().path);
                   const renaming = () => isInlineRenaming(pane(), entry().path);
                   return (
@@ -287,20 +280,11 @@ export function FileDetailsList(props: {
                             onFileDragLeave={props.externalDrop.leave}
                             onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                             onContextMenu={onContextMenu}
-                            ref={(r) => {
-                              if (!canAcceptDrop()) return;
-                              if (!dropSlotId) {
-                                dropSlotId = allocateDropSlotId(pane(), "list");
-                              }
-                              registerDropTarget({
-                                id: dropSlotId,
-                                kind: "folder",
-                                priority: 30,
-                                ref: r,
-                                getDestPath: () => props.entryDropDest(entry()),
-                                getLabel: () => entry().name,
-                              });
-                            }}
+                            dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
+                            canDrop={drop.canDrop}
+                            onDragEnter={drop.enter}
+                            onDragLeave={drop.leave}
+                            onDrop={drop.drop}
                             accessible={!renaming()}
                             focusable={!renaming()}
                             role="option"
@@ -317,37 +301,13 @@ export function FileDetailsList(props: {
                             onAuxClick={(e) => {
                               if (!renaming()) handleItemAuxClick(entry(), e);
                             }}
-                            onMoveShouldSetResponder={(_e, g) =>
-                              !renaming() && props.canDragEntries() && Math.hypot(g.dx, g.dy) > 6
-                            }
-                            onResponderGrant={(e) => {
-                              props.beginEntryDrag(
-                                entry(),
-                                e.pageX,
-                                e.pageY,
-                                Boolean(e.modifiers.control),
-                              );
-                              return true;
-                            }}
-                            onResponderMove={(e) =>
-                              updateFileDrag(e.pageX, e.pageY, Boolean(e.modifiers.control))
-                            }
-                            onResponderRelease={finishFileDrag}
-                            onResponderTerminate={cancelFileDrag}
-                            onResponderTerminationRequest={() => false}
+                            style={rowShape()}
                             class={`${
                               compactView() ? "h-6" : "h-7"
-                            } w-full flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
-                              (dropHovered() || props.externalDrop.hovered(entry()))
-                                ? "border-primary bg-primary/15"
-                                : props.isSelected(entry().path)
-                                  ? props.isFocusCursor(entry().path)
-                                    ? "border-primary/60 bg-accent"
-                                    : "border-transparent bg-accent"
-                                  : "border-transparent hover:bg-muted active:bg-accent"
-                            } ${
-                              props.isCut(entry().path) || dragged() ? "opacity-45" : ""
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            } w-full flex-row items-center border px-2 focus-visible:outline-none ${
+                              rowState(props.isSelected(entry().path), props.isFocusCursor(entry().path),
+                                drop.hovered() || props.externalDrop.hovered(entry()))
+                            } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
                           >
                             <View
                               style={{ width: props.cols.name }}
@@ -363,7 +323,7 @@ export function FileDetailsList(props: {
                                     text={displayEntryName(entry(), showFileExtensions())}
                                     tooltipText={entry().name}
                                     knownWidth={Math.max(40, props.cols.name - 32)}
-                                    class="min-w-0 flex-1 overflow-hidden truncate text-[13px] text-foreground"
+                                    class="min-w-0 flex-1 overflow-hidden truncate text-foreground"
                                   />
                                 }
                               >
@@ -379,27 +339,27 @@ export function FileDetailsList(props: {
                                 <TruncatedText
                                   text={FileSystem.parentDir(entry().path) ?? ""}
                                   knownWidth={Math.max(40, props.cols.location - 16)}
-                                  class="min-w-0 flex-1 overflow-hidden truncate text-xs text-muted-foreground"
+                                  variant="detail" class="min-w-0 flex-1 overflow-hidden truncate text-muted-foreground"
                                 />
                               </View>
                             </If>
                             <Text
                               style={{ width: props.cols.modified }}
-                              class="shrink-0 truncate px-2 text-xs text-muted-foreground tabular-nums"
+                              variant="detail" class="shrink-0 truncate px-2 text-muted-foreground tabular-nums"
                             >
                               {formatDate(entry().modifiedMs)}
                             </Text>
                             <If when={!dualPaneEnabled() && !showLocationCols()}>
                               <Text
                                 style={{ width: props.cols.kind }}
-                                class="shrink-0 truncate px-2 text-xs text-muted-foreground"
+                                variant="detail" class="shrink-0 truncate px-2 text-muted-foreground"
                               >
                                 {kindLabel(entry())}
                               </Text>
                             </If>
                             <Text
                               style={{ width: props.cols.size }}
-                              class="shrink-0 truncate px-2 text-right text-xs text-muted-foreground tabular-nums"
+                              variant="detail" class="shrink-0 truncate px-2 text-right text-muted-foreground tabular-nums"
                             >
                               {entry().isDir
                                 ? (() => {

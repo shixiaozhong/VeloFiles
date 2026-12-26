@@ -1,6 +1,6 @@
+import { CompactButton } from "../../ui/Button";
 // Quick Launcher & Search and Disk Space Analyzer (DiskTree) settings sections.
 import { View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import {
   closeAllDiskTreeTabs,
@@ -40,7 +40,7 @@ import {
   type DiskTreeWorkerPreset,
   type GlobalHotkeyCombo,
 } from "../../store";
-import { Badge, Icon, MOTION_CLASSES, Separator, Text } from "../../ui";
+import { Switch, Badge, Icon, Separator, Text } from "../../ui";
 import {
   DISK_TREE_KEYWORDS,
   formatIndexSummary,
@@ -87,73 +87,75 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
             right={
               <Switch
                 checked={quickSearchEnabled()}
-                onChange={(e) => setQuickSearchEnabled(e.checked)}
+                onCheckedChange={(checked) => setQuickSearchEnabled(checked)}
                 accessibilityLabel={t("settings.launcher.enableA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           >
             <If when={quickSearchEnabled()}>
               <View class="gap-3 border-t border-border pt-3">
                 <View class="flex-row items-center justify-between gap-2">
-                  <Text class="flex-1 text-xs text-muted-foreground">{formatIndexSummary()}</Text>
+                  <Text variant="detail" class="flex-1 text-muted-foreground">{formatIndexSummary()}</Text>
                   <If when={indexStatus().serviceConnected}>
                     <Badge label={t("settings.launcher.serviceActive")} />
                   </If>
                 </View>
 
                 <View class="flex-row flex-wrap gap-2">
-                  <BaseButton
+                  <CompactButton
                     accessibilityLabel={t("launcher.rebuildIndexA11y")}
-                    disabled={indexStatus().state === "indexing"}
+                    disabled={serviceUpdating() || indexStatus().state === "indexing"}
                     onPress={rebuildSearchIndex}
-                    class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                    class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                   >
                     <Icon name="refresh-cw" size={13} tone="muted" class="shrink-0" />
-                    <Text class="truncate text-xs text-foreground">{t("launcher.rebuildIndex")}</Text>
-                  </BaseButton>
+                    <Text class="truncate text-foreground">{t("launcher.rebuildIndex")}</Text>
+                  </CompactButton>
                   <If when={!indexStatus().serviceInstalled}>
-                    <BaseButton
+                    <CompactButton
                       accessibilityLabel={t("launcher.installServiceA11y")}
+                      disabled={serviceUpdating()}
                       onPress={installIndexService}
-                      class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-primary/40 bg-accent px-3 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      kind="action"
+                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                     >
                       <Icon name="shield" size={13} tone="primary" class="shrink-0" />
-                      <Text class="truncate text-xs font-medium text-primary">
+                      <Text variant="control" class="truncate font-medium text-primary">
                         {t("launcher.installService")}
                       </Text>
-                    </BaseButton>
+                    </CompactButton>
                   </If>
                   <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-                    <BaseButton
+                    <CompactButton
                       testID="settings-update-service-btn"
                       disabled={serviceUpdating()}
                       accessibilityLabel={t("launcher.updateServiceA11y")}
                       onPress={installIndexService}
-                      class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-primary/40 bg-accent px-3 hover:bg-primary/15 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      kind="action"
+                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                     >
                       <Icon name="download" size={13} tone="primary" class="shrink-0" />
-                      <Text class="truncate text-xs font-medium text-primary">
+                      <Text variant="control" class="truncate font-medium text-primary">
                         {serviceUpdating() ? t("launcher.updatingServiceBtn") : t("launcher.updateService")}
                       </Text>
-                    </BaseButton>
+                    </CompactButton>
                   </If>
                   <If when={indexStatus().serviceInstalled}>
-                    <BaseButton
+                    <CompactButton
                       accessibilityLabel={t("settings.launcher.uninstallServiceA11y")}
+                      disabled={serviceUpdating()}
                       onPress={uninstallIndexService}
-                      class={`h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      class="h-8 min-w-[140px] flex-1 flex-row items-center justify-center gap-1.5 border px-3"
                     >
                       <Icon name="trash-2" size={13} tone="destructive" class="shrink-0" />
-                      <Text class="truncate text-xs text-foreground">
+                      <Text class="truncate text-foreground">
                         {t("settings.launcher.uninstallService")}
                       </Text>
-                    </BaseButton>
+                    </CompactButton>
                   </If>
                 </View>
                 <If when={indexStatus().serviceInstalled && indexStatus().serviceUpdateAvailable}>
-                  <Text class="text-xs text-muted-foreground">
+                  <Text variant="detail" class="text-muted-foreground">
                     {t("launcher.updateServiceHint")}
                   </Text>
                 </If>
@@ -168,10 +170,8 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
               right={
                 <Switch
                   checked={floatingLauncher()}
-                  onChange={(e) => setFloatingLauncher(e.checked)}
+                  onCheckedChange={(checked) => setFloatingLauncher(checked)}
                   accessibilityLabel={t("settings.launcher.floatingA11y")}
-                  trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                  thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                 />
               }
             />
@@ -186,10 +186,8 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
               right={
                 <Switch
                   checked={globalHotkeyEnabled()}
-                  onChange={(e) => setGlobalHotkeyEnabled(e.checked)}
+                  onCheckedChange={(checked) => setGlobalHotkeyEnabled(checked)}
                   accessibilityLabel={t("settings.launcher.hotkeyA11y")}
-                  trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                  thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                 />
               }
             >
@@ -208,7 +206,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                     </Each>
                   </View>
                   <If when={globalHotkeyError()}>
-                    {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
+                    {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
                   </If>
                 </View>
               </If>
@@ -226,13 +224,11 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
             right={
               <Switch
                 checked={diskTreeEnabled()}
-                onChange={({ checked }) => {
+                onCheckedChange={(checked) => {
                   setDiskTreeEnabled(checked);
                   if (!checked) closeAllDiskTreeTabs();
                 }}
                 accessibilityLabel={t("settings.diskTree.enableA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -244,7 +240,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
             >
               <View class="gap-3">
                 <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">
+                  <Text variant="detail" class="font-medium text-muted-foreground">
                     {t("settings.diskTree.metricLabel")}
                   </Text>
                   <View class="flex-row gap-2">
@@ -264,7 +260,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                 <Separator class="my-0" />
 
                 <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">
+                  <Text variant="detail" class="font-medium text-muted-foreground">
                     {t("settings.diskTree.sortLabel")}
                   </Text>
                   <View class="flex-row gap-2">
@@ -298,19 +294,17 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
               <View class="gap-3">
                 <View class="flex-row items-center justify-between gap-4">
                   <View class="flex-1 min-w-0 gap-0.5">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("settings.diskTree.includeHiddenTitle")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.diskTree.includeHiddenDesc")}
                     </Text>
                   </View>
                   <Switch
                     checked={diskTreeShowHidden()}
-                    onChange={({ checked }) => setDiskTreeShowHidden(checked)}
+                    onCheckedChange={(checked) => setDiskTreeShowHidden(checked)}
                     accessibilityLabel={t("settings.diskTree.includeHiddenA11y")}
-                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 </View>
 
@@ -318,19 +312,17 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
 
                 <View class="flex-row items-center justify-between gap-4">
                   <View class="flex-1 min-w-0 gap-0.5">
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {t("settings.diskTree.apparentTitle")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.diskTree.apparentDesc")}
                     </Text>
                   </View>
                   <Switch
                     checked={diskTreeApparentSize()}
-                    onChange={({ checked }) => setDiskTreeApparentSize(checked)}
+                    onCheckedChange={(checked) => setDiskTreeApparentSize(checked)}
                     accessibilityLabel={t("settings.diskTree.apparentA11y")}
-                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 </View>
               </View>
@@ -376,15 +368,11 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                         props.cpuCount,
                       ) === preset().id;
                     return (
-                      <BaseButton
+                      <CompactButton
                         selected={selected()}
                         accessibilityLabel={t("settings.diskTree.workersA11y", { label: preset().label() })}
                         onPress={() => setDiskTreeWorkerPreset(preset().id)}
-                        class={`h-9 flex-row items-center gap-3 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                          selected()
-                            ? "border-primary bg-accent"
-                            : "border-border bg-card hover:bg-muted"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        class="h-9 flex-row items-center gap-3 border px-3"
                       >
                         <Icon
                           name="check"
@@ -393,7 +381,7 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                           class={selected() ? "opacity-100" : "opacity-0"}
                         />
                         <Text
-                          class={`w-36 truncate text-xs ${
+                          variant="control" class={`w-36 truncate ${
                             selected()
                               ? "font-semibold text-foreground"
                               : "font-medium text-foreground"
@@ -407,12 +395,12 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
                             class="h-full rounded-full bg-primary"
                           />
                         </View>
-                        <Text class="w-20 text-right text-xs text-muted-foreground tabular-nums">
+                        <Text variant="detail" class="w-20 text-right text-muted-foreground tabular-nums">
                           {workers() === 1
                             ? t("diskTree.workerCountOne")
                             : t("diskTree.workerCountMany", { count: workers() })}
                         </Text>
-                      </BaseButton>
+                      </CompactButton>
                     );
                   }}
                 </Each>

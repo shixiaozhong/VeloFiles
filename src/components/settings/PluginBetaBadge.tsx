@@ -1,3 +1,4 @@
+import { badgeStyle, focusRing } from "../../ui/chrome";
 import { View } from "nsh";
 import { t } from "../../i18n";
 import { Text, TooltipBubble } from "../../ui";
@@ -12,9 +13,11 @@ export function PluginBetaBadge(props: { beta?: boolean }) {
         accessibilityLabel="Beta"
         accessibilityDescription={hint()}
         tooltip={<TooltipBubble label={hint()} placement="top" />}
-        class="shrink-0 rounded-sm bg-warning/15 px-1 focus-visible:outline-2 focus-visible:outline-ring"
+        style={badgeStyle("warning")}
+        focusVisibleStyle={focusRing()}
+        class="shrink-0 px-1"
       >
-        <Text class="text-[10px] font-medium text-warning">Beta</Text>
+        <Text variant="caption" class="font-medium text-warning">Beta</Text>
       </View>
     </If>
   );

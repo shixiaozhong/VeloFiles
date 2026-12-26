@@ -73,6 +73,8 @@ export function localizedTagLabel(id: string): string {
 /** Localizes an accent color preset label by its stable ID. */
 export function localizedAccentLabel(id: AccentColor): string {
   switch (id) {
+    case "theme":
+      return t("accents.theme");
     case "system":
       return t("accents.system");
     case "blue":
@@ -128,6 +130,7 @@ export function localizeNativeError(raw: string): string {
       dest: restore[2], backup: restore[3], error: localizeNativeError(restore[4]),
     });
   }
+  if (msg === "Invalid shortcut target.") return t("dialogs.invalidShortcutTarget");
   if (msg.startsWith("RECYCLE_TOO_LARGE:")) return t("nativeErrors.recycleTooLarge");
   if (msg.startsWith("RECYCLE_UNAVAILABLE:")) return t("nativeErrors.recycleUnavailable");
   if (msg === "Recycle Bin operation cancelled.") return t("nativeErrors.recycleCancelled");

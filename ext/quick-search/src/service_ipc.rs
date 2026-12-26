@@ -14,8 +14,43 @@ pub const SERVICE_DISPLAY_NAME: &str = "VeloFiles Index Service";
 /// Executable filename for the standalone background index service.
 pub const SERVICE_EXE_NAME: &str = "VeloFilesIndexService.exe";
 
-/// Application / service semantic version synchronized from `nsh.json` at compile time.
-pub const BUNDLED_SERVICE_VERSION: &str = env!("VELOFILES_APP_VERSION");
+/// Independent release version shared by the client and the service. Bump only for service changes.
+/// The last service version derived from the app manifest was 0.6.1.
+pub const BUNDLED_SERVICE_VERSION: &str = "1.0.0";
+
+/// Stable exit codes passed from the elevated helper to the unelevated app.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupFailure {
+    Stage = 10,
+    Stop = 11,
+    Replace = 12,
+    Register = 13,
+    Start = 14,
+    Rollback = 15,
+    Uninstall = 16,
+    Busy = 17,
+    Restored = 18,
+}
+
+#[cfg(any(windows, test))]
+fn setup_result(code: u32) -> Result<(), String> {
+    use SetupFailure::*;
+    let reason = match code {
+        0 => return Ok(()),
+        c if c == Stage as u32 => "Could not prepare the index service files.",
+        c if c == Stop as u32 => "Could not stop the previous index service.",
+        c if c == Replace as u32 => "Could not replace the index service executable.",
+        c if c == Register as u32 => "Could not register the Windows index service.",
+        c if c == Start as u32 => "The index service did not start or respond.",
+        c if c == Rollback as u32 => "Index service update and rollback failed. Check the Windows service and backup.",
+        c if c == Uninstall as u32 => "Could not remove the index service or its files.",
+        c if c == Busy as u32 => "Another index service operation is in progress.",
+        c if c == Restored as u32 => "Index service update failed. The previous version was restored.",
+        _ => "Index service operation failed.",
+    };
+    Err(format!("{reason} (exit {code})"))
+}
 
 /// Legacy SCM service identifier cleaned up automatically during install/uninstall.
 pub const LEGACY_SERVICE_NAME: &str = "NshIndexService";
@@ -347,19 +382,9 @@ pub fn send_cancellable(
     }
 }
 
-/// Returns `true` when `VeloFilesIndexService` is currently installed in `%ProgramData%` or reachable via Named Pipe.
+/// Checking installation must not wake a stopped indexer through a Status request.
 pub fn is_service_installed() -> bool {
-    #[cfg(windows)]
-    {
-        if send_request(&PipeRequest::Status).is_ok() {
-            return true;
-        }
-        installed_service_exe_path().exists()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    cfg!(windows) && installed_service_exe_path().is_file()
 }
 
 /// Target install path for the background service binary: `%ProgramData%\VeloFiles\VeloFilesIndexService.exe`.
@@ -390,41 +415,26 @@ pub fn locate_bundled_service_binary() -> Option<std::path::PathBuf> {
         }
     }
 
-    // 2. Development workspace release / debug builds (via compile-time crate manifest dir).
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    candidates.push(
-        manifest_dir
-            .join("target")
-            .join("release")
-            .join(SERVICE_EXE_NAME),
-    );
-    candidates.push(
-        manifest_dir
-            .join("target")
-            .join("debug")
-            .join(SERVICE_EXE_NAME),
-    );
-
-    // 3. Relative to cwd.
-    if let Ok(cwd) = std::env::current_dir() {
+    // Packaged releases must never elevate a binary found via the working directory.
+    #[cfg(debug_assertions)]
+    {
+        // 2. Development workspace release / debug builds (via compile-time crate manifest dir).
+        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         candidates.push(
-            cwd.join("ext")
-                .join("quick-search")
+            manifest_dir
                 .join("target")
                 .join("release")
+                .join(SERVICE_EXE_NAME),
+        );
+        candidates.push(
+            manifest_dir
+                .join("target")
+                .join("debug")
                 .join(SERVICE_EXE_NAME),
         );
     }
 
     candidates.into_iter().find(|p| p.is_file())
-}
-
-/// Locates `VeloFilesIndexService.exe` across bundled locations and the installed `%ProgramData%` path.
-pub fn locate_service_binary() -> Option<std::path::PathBuf> {
-    locate_bundled_service_binary().or_else(|| {
-        let installed = installed_service_exe_path();
-        installed.is_file().then_some(installed)
-    })
 }
 
 /// Returns `true` when both files exist and their byte contents differ.
@@ -505,7 +515,7 @@ pub fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
 ///
 /// - When the running service reports a valid semantic version, prompts **only** when
 ///   `bundled_version > running_version` (never downgrading a newer installed service).
-/// - When the running service is legacy/unversioned (`None`) or offline, falls back to
+/// - When the running service is legacy/unversioned (`None`), falls back to
 ///   `binaries_differ`.
 pub fn is_bundled_service_newer(
     bundled_version: &str,
@@ -520,15 +530,16 @@ pub fn is_bundled_service_newer(
     binaries_differ
 }
 
-/// Returns `true` when `VeloFilesIndexService.exe` is installed in `%ProgramData%` and the
-/// app-bundled binary is strictly newer (by semver when the running service reports its version,
-/// or by byte diff for legacy/stopped services).
+/// Only compare a live service. A stopped service's different bytes cannot establish upgrade order.
 pub fn is_service_update_available(
     service_connected: bool,
     running_version: Option<&str>,
 ) -> bool {
     #[cfg(windows)]
     {
+        if !service_connected {
+            return false;
+        }
         let installed = installed_service_exe_path();
         if !installed.is_file() {
             return false;
@@ -545,8 +556,7 @@ pub fn is_service_update_available(
 
         // Fast authoritative path: when connected to a versioned service, compare semver directly
         // so an older app build can never falsely prompt to downgrade a newer installed service.
-        if service_connected
-            && let Some(rv) = running_version
+        if let Some(rv) = running_version
             && let (Some(b), Some(r)) = (
                 parse_semver_tuple(BUNDLED_SERVICE_VERSION),
                 parse_semver_tuple(rv),
@@ -574,7 +584,7 @@ pub fn is_service_update_available(
                 if *cached_key == key {
                     return is_bundled_service_newer(
                         BUNDLED_SERVICE_VERSION,
-                        if service_connected { running_version } else { None },
+                        running_version,
                         *cached_val,
                     );
                 }
@@ -587,7 +597,7 @@ pub fn is_service_update_available(
         }
         is_bundled_service_newer(
             BUNDLED_SERVICE_VERSION,
-            if service_connected { running_version } else { None },
+            running_version,
             differs,
         )
     }
@@ -598,68 +608,73 @@ pub fn is_service_update_available(
     }
 }
 
-/// Triggers a single Windows UAC prompt to install and start `VeloFilesIndexService` (`LocalSystem`).
 pub fn install_service() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let bin = locate_service_binary().ok_or_else(|| {
-            "Could not locate VeloFilesIndexService.exe. Build it first with cargo build --release --bin VeloFilesIndexService."
-                .to_owned()
-        })?;
-        run_elevated_service_cmd(&bin, "--install")
-    }
-    #[cfg(not(windows))]
-    {
-        Err("Windows index service is only supported on Windows.".to_owned())
-    }
+    run_setup("--install")
 }
 
-/// Triggers a single Windows UAC prompt to stop and remove `VeloFilesIndexService`.
 pub fn uninstall_service() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let bin = locate_service_binary().ok_or_else(|| {
-            "Could not locate VeloFilesIndexService.exe to run uninstall.".to_owned()
-        })?;
-        run_elevated_service_cmd(&bin, "--uninstall")
-    }
-    #[cfg(not(windows))]
-    {
-        Err("Windows index service is only supported on Windows.".to_owned())
-    }
+    run_setup("--uninstall")
+}
+
+#[cfg(not(windows))]
+fn run_setup(_: &str) -> Result<(), String> {
+    Err("Windows index service is only supported on Windows.".to_owned())
 }
 
 #[cfg(windows)]
-fn run_elevated_service_cmd(bin: &std::path::Path, arg: &str) -> Result<(), String> {
-    use std::ffi::OsStr;
+fn run_setup(arg: &str) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    use windows::core::PCWSTR;
-
-    fn to_wide(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    let verb_w = to_wide(OsStr::new("runas"));
-    let exe_w = to_wide(bin.as_os_str());
-    let arg_w = to_wide(OsStr::new(arg));
-
-    let res = unsafe {
-        ShellExecuteW(
-            HWND::default(),
-            PCWSTR(verb_w.as_ptr()),
-            PCWSTR(exe_w.as_ptr()),
-            PCWSTR(arg_w.as_ptr()),
-            PCWSTR::null(),
-            SW_HIDE,
-        )
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
     };
-    if (res.0 as isize) > 32 {
-        Ok(())
-    } else {
-        Err("UAC elevation was cancelled or denied.".to_owned())
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    use windows::core::{PCWSTR, w};
+
+    let bin = locate_bundled_service_binary()
+        .ok_or("VeloFilesIndexService.exe is missing from the app directory.")?;
+    let exe: Vec<_> = bin.as_os_str().encode_wide().chain([0]).collect();
+    let arg: Vec<_> = arg.encode_utf16().chain([0]).collect();
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(arg.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    // Runs on a blocking worker, including the UAC prompt and process wait.
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let launched = ShellExecuteExW(&mut info);
+        if initialized {
+            CoUninitialize();
+        }
+        launched.map_err(|err| {
+            if err.code() == ERROR_CANCELLED.to_hresult() {
+                "Index service operation cancelled.".to_owned()
+            } else {
+                format!("Could not launch index service setup: {err}")
+            }
+        })?;
+        if info.hProcess.is_invalid() {
+            return Err("No handle for index service setup.".to_owned());
+        }
+        let process = OwnedHandle::from_raw_handle(info.hProcess.0);
+        let handle = HANDLE(process.as_raw_handle());
+        match WaitForSingleObject(handle, 120_000) {
+            WAIT_OBJECT_0 => {
+                let mut code = 0;
+                GetExitCodeProcess(handle, &mut code).map_err(|err| err.to_string())?;
+                setup_result(code)
+            }
+            WAIT_TIMEOUT => Err("Setup is still running. Check the service status later.".to_owned()),
+            _ => Err(windows::core::Error::from_win32().to_string()),
+        }
     }
 }
 
@@ -679,6 +694,22 @@ mod tests {
             name
         ));
         p
+    }
+
+    #[test]
+    fn helper_exit_codes_distinguish_recovery_from_failure() {
+        use super::{SetupFailure, setup_result};
+        assert!(setup_result(0).is_ok());
+        assert!(setup_result(SetupFailure::Restored as u32).unwrap_err().contains("restored"));
+        assert!(setup_result(SetupFailure::Rollback as u32).unwrap_err().contains("rollback failed"));
+        assert!(setup_result(109).unwrap_err().contains("109"));
+    }
+
+    #[test]
+    fn versioned_service_ignores_rebuilds_and_migrates_from_app_versions() {
+        assert!(is_bundled_service_newer(BUNDLED_SERVICE_VERSION, Some("0.6.1"), false));
+        assert!(!is_bundled_service_newer(BUNDLED_SERVICE_VERSION, Some(BUNDLED_SERVICE_VERSION), true));
+        assert!(!super::is_service_update_available(false, None));
     }
 
     #[test]

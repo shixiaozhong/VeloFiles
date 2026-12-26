@@ -1,26 +1,23 @@
+import { Badge as ThemedBadge } from "shadcn-nsh/badge";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription, EmptyContent } from "shadcn-nsh/empty";
+import { Progress } from "shadcn-nsh/progress";
+import { Separator as ThemedSeparator } from "shadcn-nsh/separator";
 import type { JSX, StyleProp, TextLayoutLine, TextStyle } from "nsh";
-import { computed, fontScale, signal, View } from "nsh";
+import { computed, fontScale, signal } from "nsh";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { Text } from "./Text";
-import { parseBaseTextMetrics } from "./typography";
-
-function fontMetricsFromClass(className?: string): { fontSize: number; weightScale: number } {
-  const cls = className ?? "";
-  const base = parseBaseTextMetrics(cls).fontSize;
-  const fontSize = Math.max(8, base * fontScale());
-  const weightScale = /\bfont-(medium|semibold|bold)\b/.test(cls) ? 1.04 : 1.0;
-  return { fontSize, weightScale };
-}
+import { textMetrics, type TextVariant } from "./typography";
 
 /**
  * Estimates single-line rendered width (in points) for proportional UI sans-serif text
  * (Segoe UI / SF Pro / Inter + CJK fallback), calibrated conservatively so non-truncated
  * strings do not false-positive when a `<Text>` shrinks to its own intrinsic width.
  */
-export function estimateRenderedTextWidth(text: string, className?: string): number {
+export function estimateRenderedTextWidth(text: string, variant?: TextVariant, className = ""): number {
   if (!text) return 0;
-  const { fontSize, weightScale } = fontMetricsFromClass(className);
+  const metrics = textMetrics(variant, className);
+  const weightScale = Number(metrics.fontWeight) >= 500 || /\bfont-(medium|semibold|bold)\b/.test(className) ? 1.04 : 1;
   let units = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
@@ -59,7 +56,7 @@ export function estimateRenderedTextWidth(text: string, className?: string): num
       units += 0.51;
     }
   }
-  return units * fontSize * weightScale;
+  return (units * metrics.fontSize * weightScale + (metrics.letterSpacing ?? 0) * (text.length - 1)) * fontScale();
 }
 
 export function isTextLayoutTruncated(
@@ -68,6 +65,7 @@ export function isTextLayoutTruncated(
   availableWidth: number,
   maxLines = 1,
   className?: string,
+  variant?: TextVariant,
 ): boolean {
   const trimmed = fullText.trim();
   if (!trimmed) return false;
@@ -86,7 +84,7 @@ export function isTextLayoutTruncated(
       : lines.reduce((m, l) => Math.max(m, l.bounds.size.width), 0);
   if (measuredWidth <= 0) return false;
 
-  const estimated = estimateRenderedTextWidth(trimmed, className);
+  const estimated = estimateRenderedTextWidth(trimmed, variant, className);
   if (maxLines <= 1) {
     return estimated > measuredWidth + 6;
   }
@@ -101,6 +99,7 @@ export function isTextLayoutTruncated(
  */
 export function TruncatedText(props: {
   text: string;
+  variant?: TextVariant;
   tooltipText?: string;
   maxLines?: number;
   knownWidth?: number;
@@ -113,12 +112,13 @@ export function TruncatedText(props: {
       if (props.disabled) return false;
       const w = props.knownWidth ?? 0;
       if (w <= 0) return false;
-      const estimated = estimateRenderedTextWidth(props.text.trim(), props.class);
+      const estimated = estimateRenderedTextWidth(props.text.trim(), props.variant, props.class);
       const maxL = props.maxLines ?? 1;
       return maxL <= 1 ? estimated > w + 6 : estimated > w * maxL * 0.88 + 8;
     };
     return (
       <Text
+        variant={props.variant}
         class={props.class}
         style={props.style}
         tooltip={isClipped() ? <TooltipBubble label={props.tooltipText ?? props.text} /> : undefined}
@@ -138,11 +138,13 @@ export function TruncatedText(props: {
       boxWidth(),
       props.maxLines ?? 1,
       props.class,
+      props.variant,
     );
   });
 
   return (
     <Text
+      variant={props.variant}
       class={props.class}
       style={props.style}
       tooltip={
@@ -164,8 +166,9 @@ export function TruncatedText(props: {
 
 export function Separator(props: { vertical?: boolean; class?: string }) {
   return (
-    <View
-      class={`${props.vertical ? "h-4 w-px mx-1" : "h-px w-full my-1"} bg-border ${props.class ?? ""}`}
+    <ThemedSeparator
+      orientation={props.vertical ? "vertical" : "horizontal"}
+      class={`${props.vertical ? "h-4 mx-1" : "my-1"} ${props.class ?? ""}`}
     />
   );
 }
@@ -176,33 +179,14 @@ export function ProgressBar(props: {
   tone?: "primary" | "destructive" | "warning";
   class?: string;
 }) {
-  const pct = () => Math.max(0, Math.min(100, Math.round(props.value * 100)));
-  const fillClass = () =>
-    props.tone === "destructive"
-      ? "bg-destructive"
-      : props.tone === "warning"
-        ? "bg-warning"
-        : "bg-primary";
-  const indeterminateFillClass = () =>
-    props.tone === "destructive"
-      ? "bg-destructive/70"
-      : props.tone === "warning"
-        ? "bg-warning/70"
-        : "bg-primary/70";
   return (
-    <View class={`h-1.5 w-full overflow-hidden rounded-full bg-muted ${props.class ?? ""}`}>
-      <If
-        when={props.indeterminate}
-        else={
-          <View
-            class={`h-full rounded-full ${fillClass()}`}
-            style={{ width: `${pct()}%` }}
-          />
-        }
-      >
-        <View class={`h-full w-1/3 rounded-full ${indeterminateFillClass()}`} />
-      </If>
-    </View>
+    <Progress
+      value={Math.max(0, Math.min(100, props.value * 100))}
+      indeterminate={props.indeterminate}
+      tone={props.tone ?? "primary"}
+      height={6}
+      class={props.class}
+    />
   );
 }
 
@@ -211,32 +195,14 @@ export function Badge(props: {
   tone?: "default" | "primary" | "success" | "warning" | "destructive" | "muted";
   class?: string;
 }) {
-  const boxTone = () =>
-    props.tone === "success"
-      ? "bg-success/15"
-      : props.tone === "primary"
-        ? "bg-primary/15"
-        : props.tone === "warning"
-          ? "bg-warning/15"
-          : props.tone === "destructive"
-            ? "bg-destructive/15"
-            : props.tone === "muted"
-              ? "bg-muted"
-              : "bg-secondary";
-  const textTone = () =>
-    props.tone === "success"
-      ? "text-success font-medium"
-      : props.tone === "primary"
-        ? "text-primary font-medium"
-        : props.tone === "warning"
-          ? "text-warning font-medium"
-          : props.tone === "destructive"
-            ? "text-destructive font-medium"
-            : "text-muted-foreground";
+  const tone = () => {
+    const value = props.tone;
+    return !value || value === "default" || value === "muted" ? "neutral" : value;
+  };
   return (
-    <View class={`rounded-sm px-1.5 py-0.5 ${boxTone()} ${props.class ?? ""}`}>
-      <Text class={`text-xs ${textTone()}`}>{props.label}</Text>
-    </View>
+    <ThemedBadge size="sm" tone={tone()} variant={props.tone === "muted" ? "outline" : "default"} class={props.class}>
+      {props.label}
+    </ThemedBadge>
   );
 }
 
@@ -247,17 +213,15 @@ export function EmptyState(props: {
   action?: JSX.Element;
 }) {
   return (
-    <View class="flex-1 items-center justify-center gap-3 p-8">
-      <View class="size-12 items-center justify-center rounded-full bg-muted">
-        <Icon name={props.icon} size={22} tone="muted" />
-      </View>
-      <View class="items-center gap-1">
-        <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+    <Empty class="flex-1" selectable={false}>
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Icon name={props.icon} size={22} tone="muted" /></EmptyMedia>
+        <EmptyTitle style={textMetrics("section")}>{props.title}</EmptyTitle>
         <If when={props.description}>
-          {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+          {(desc) => <EmptyDescription style={textMetrics("detail")}>{desc()}</EmptyDescription>}
         </If>
-      </View>
-      <If when={props.action}>{props.action}</If>
-    </View>
+      </EmptyHeader>
+      <If when={props.action}><EmptyContent>{props.action}</EmptyContent></If>
+    </Empty>
   );
 }

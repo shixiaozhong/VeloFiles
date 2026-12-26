@@ -1,3 +1,4 @@
+import { containerShape, dropFeedback, focusRing, navigationStyle, rowFeedback, rowShape, rowState, segmentStyle, segmentTrack } from "../../ui/chrome";
 // Draggable Favorites and File Tags tabbed section in the Sidebar.
 import { batch, cleanup, effect, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -5,13 +6,12 @@ import { quickAccessIcon } from "../../format";
 import { localizedQuickAccessLabel, localizedTagLabel, t } from "../../i18n";
 import {
   currentPath,
+  draggingShortcut,
+  shortcutDropSlot,
   customFavorites,
-  FAVORITES_DROP_SENTINEL,
   fileTagsEnabled,
   importDroppedFiles,
   isDraggingFolders,
-  isDropTargetHovered,
-  isFileDragFromSidebar,
   isSmartView,
   moveSidebarShortcut,
   navigate,
@@ -19,7 +19,6 @@ import {
   openNewTab,
   pinDroppedFolders,
   quickGridItems,
-  registerDropTarget,
   removeFavorite,
   resolveShortcutNavigationPath,
   setKeyboardZone,
@@ -27,16 +26,15 @@ import {
   TAG_COLORS,
   tagCounts,
   tagDroppedUrisWithColor,
-  TAGS_TAB_DROP_SENTINEL,
   tagViewPath,
-  unregisterDropTarget,
   type TagColor,
+  type FileDragSource,
+  type FileDropAction,
 } from "../../store";
 import {
   Icon,
   IconButton,
   MenuItem,
-  MOTION_CLASSES,
   Separator,
   Text,
   TruncatedText,
@@ -49,16 +47,15 @@ import {
   normalizeSidebarPath,
   quickTone,
   SectionHeader,
-  sidebarShortcutRefKey,
 } from "./sidebarShared";
-import type { SidebarShortcutDragController } from "./sidebarShortcutDrag";
+import { createShortcutDrag } from "./sidebarShortcutDrag";
+import { createFileDropTarget } from "../fileDrag";
 
 const FAVORITES_DROP_ID = "sidebar:favorites";
 const FAV_TAB_DROP_ID = "sidebar:fav-tab";
 const TAGS_TAB_DROP_ID = "sidebar:tags-tab";
 
 export function SidebarFavoritesSection(props: {
-  drag: SidebarShortcutDragController;
   favoritesOpen: () => boolean;
   setFavoritesOpen: (open: boolean) => void;
   toggleFavoritesOpen: () => void;
@@ -71,9 +68,9 @@ export function SidebarFavoritesSection(props: {
   const extDropFavorites = signal(false);
   const extDropTag = signal<TagColor | null>(null);
 
-  const draggingFolders = () => !isFileDragFromSidebar() && isDraggingFolders();
+  const draggingFolders = () => !draggingShortcut() && isDraggingFolders();
   const internalFavDropHovered = () =>
-    isDropTargetHovered(FAVORITES_DROP_ID) || isDropTargetHovered(FAV_TAB_DROP_ID);
+    favoritesDrop.hovered() || favTabDrop.hovered();
   const hasTabs = () => fileTagsEnabled() || smartCollectionsEnabled();
   const activeFavTab = (): "favorites" | "tags" | "smart" => {
     const cur = favTab();
@@ -81,6 +78,10 @@ export function SidebarFavoritesSection(props: {
     if (cur === "smart" && !smartCollectionsEnabled()) return "favorites";
     return cur;
   };
+  // display:none hides NSH's preview. Collapse the dragged row's own bounds so
+  // it stays mounted without covering a color target in the other panel.
+  const keepFavoriteSource = () =>
+    activeFavTab() !== "favorites" && draggingShortcut()?.zone === "favorites";
   const totalTaggedCount = () => {
     const counts = tagCounts();
     return TAG_COLORS.reduce((sum, tag) => sum + counts[tag.id], 0);
@@ -89,7 +90,7 @@ export function SidebarFavoritesSection(props: {
     customFavorites().length > 0 ||
     fileTagsEnabled() ||
     smartCollectionsEnabled() ||
-    props.drag.dragState()?.zone === "grid" ||
+    draggingShortcut()?.zone === "grid" ||
     extDropFavorites() ||
     props.isExternalDragOver() ||
     draggingFolders();
@@ -104,30 +105,15 @@ export function SidebarFavoritesSection(props: {
     prevWasSmartPath = isSmart;
   });
 
-  effect(() => {
-    if (!showFavZone() || activeFavTab() !== "favorites") {
-      unregisterDropTarget(FAVORITES_DROP_ID);
-    } else {
-      const ref = props.drag.getFavZoneRef();
-      if (ref) {
-        registerDropTarget({
-          id: FAVORITES_DROP_ID,
-          kind: "favorites",
-          priority: 15,
-          ref,
-          getDestPath: () => FAVORITES_DROP_SENTINEL,
-          getLabel: () => t("common.favorites"),
-        });
-      }
-    }
-  });
-
-  effect(() => {
-    if (!showFavZone() || !fileTagsEnabled()) {
-      unregisterDropTarget(FAV_TAB_DROP_ID);
-      unregisterDropTarget(TAGS_TAB_DROP_ID);
-    }
-  });
+  const favoritesAction = (source: FileDragSource): FileDropAction =>
+    source.kind === "sidebar-shortcut"
+      ? { kind: "shortcut", zone: "favorites", index: customFavorites().length }
+      : { kind: "favorites" };
+  const favoritesDrop = createFileDropTarget(FAVORITES_DROP_ID, (source) =>
+    activeFavTab() === "favorites" ? favoritesAction(source) : null,
+  );
+  const favTabDrop = createFileDropTarget(FAV_TAB_DROP_ID, favoritesAction);
+  const tagsTabDrop = createFileDropTarget(TAGS_TAB_DROP_ID, () => ({ kind: "tags-tab" }));
 
   let tabSwitchTimer: ReturnType<typeof setTimeout> | null = null;
   const clearTabSwitchTimer = () => {
@@ -138,13 +124,13 @@ export function SidebarFavoritesSection(props: {
   };
 
   effect(() => {
-    const overFavTab = isDropTargetHovered(FAV_TAB_DROP_ID);
-    const overTagsTab = isDropTargetHovered(TAGS_TAB_DROP_ID);
+    const overFavTab = favTabDrop.hovered();
+    const overTagsTab = tagsTabDrop.hovered();
     clearTabSwitchTimer();
     if (overFavTab && (favTab() !== "favorites" || !props.favoritesOpen())) {
       tabSwitchTimer = setTimeout(() => {
         tabSwitchTimer = null;
-        if (isDropTargetHovered(FAV_TAB_DROP_ID)) {
+        if (favTabDrop.hovered()) {
           favTab.set("favorites");
           props.setFavoritesOpen(true);
         }
@@ -152,7 +138,7 @@ export function SidebarFavoritesSection(props: {
     } else if (overTagsTab && (favTab() !== "tags" || !props.favoritesOpen())) {
       tabSwitchTimer = setTimeout(() => {
         tabSwitchTimer = null;
-        if (isDropTargetHovered(TAGS_TAB_DROP_ID)) {
+        if (tagsTabDrop.hovered()) {
           favTab.set("tags");
           props.setFavoritesOpen(true);
         }
@@ -160,30 +146,16 @@ export function SidebarFavoritesSection(props: {
     }
   });
 
-  cleanup(() => {
-    clearTabSwitchTimer();
-    unregisterDropTarget(FAVORITES_DROP_ID);
-    unregisterDropTarget(FAV_TAB_DROP_ID);
-    unregisterDropTarget(TAGS_TAB_DROP_ID);
-  });
+  cleanup(clearTabSwitchTimer);
 
   return (
-    <If when={showFavZone()}>
+    <View style={showFavZone() ? undefined : { display: "none" }}>
       <View
         testID="sidebar-favorites-drop"
-        ref={(r) => {
-          props.drag.setFavZoneRef(r);
-          if (activeFavTab() === "favorites") {
-            registerDropTarget({
-              id: FAVORITES_DROP_ID,
-              kind: "favorites",
-              priority: 15,
-              ref: r,
-              getDestPath: () => FAVORITES_DROP_SENTINEL,
-              getLabel: () => t("common.favorites"),
-            });
-          }
-        }}
+        canDrop={favoritesDrop.canDrop}
+        onDragEnter={favoritesDrop.enter}
+        onDragLeave={favoritesDrop.leave}
+        onDrop={favoritesDrop.drop}
         onFileDragEnter={() => {
           if (activeFavTab() === "favorites") extDropFavorites.set(true);
         }}
@@ -194,11 +166,12 @@ export function SidebarFavoritesSection(props: {
             void pinDroppedFolders(e.uris);
           }
         }}
-        class={`gap-0.5 rounded-lg p-0.5 ${
-          props.drag.dropTarget()?.zone === "favorites" ||
+        style={containerShape()}
+        class={`gap-0.5 p-0.5 ${
+          shortcutDropSlot()?.zone === "favorites" ||
           extDropFavorites() ||
           internalFavDropHovered()
-            ? "border border-dashed border-primary/70 bg-accent/45"
+            ? `border border-dashed ${dropFeedback()}`
             : ""
         }`}
       >
@@ -218,7 +191,8 @@ export function SidebarFavoritesSection(props: {
             <BaseButton
               accessibilityLabel={t("sidebar.toggleFavTags")}
               onPress={props.toggleFavoritesOpen}
-              class={`size-5 items-center justify-center rounded-sm hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+              style={rowShape()}
+              class={`size-5 items-center justify-center ${rowFeedback()}`}
             >
               <Icon
                 name={props.favoritesOpen() ? "chevron-down" : "chevron-right"}
@@ -226,18 +200,12 @@ export function SidebarFavoritesSection(props: {
                 tone="muted"
               />
             </BaseButton>
-            <View class="flex-1 flex-row items-center gap-0.5 rounded-(--radius) bg-muted/50 p-0.5">
+            <View style={segmentTrack()} class="flex-1 flex-row items-center gap-0.5 p-0.5">
               <View
-                ref={(r) =>
-                  registerDropTarget({
-                    id: FAV_TAB_DROP_ID,
-                    kind: "favorites",
-                    priority: 23,
-                    ref: r,
-                    getDestPath: () => FAVORITES_DROP_SENTINEL,
-                    getLabel: () => t("common.favorites"),
-                  })
-                }
+                canDrop={favTabDrop.canDrop}
+                onDragEnter={favTabDrop.enter}
+                onDragLeave={favTabDrop.leave}
+                onDrop={favTabDrop.drop}
                 onFileDragEnter={() => {
                   favTab.set("favorites");
                   props.setFavoritesOpen(true);
@@ -253,16 +221,14 @@ export function SidebarFavoritesSection(props: {
                     favTab.set("favorites");
                     props.setFavoritesOpen(true);
                   }}
-                  class={`min-h-6 w-full items-center justify-center rounded-sm px-0.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring active:bg-accent ${
-                    isDropTargetHovered(FAV_TAB_DROP_ID)
-                      ? "bg-primary/20"
-                      : activeFavTab() === "favorites"
-                        ? "bg-card shadow-2xs"
-                        : "hover:bg-sidebar-accent"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  style={segmentStyle(!favTabDrop.hovered() && activeFavTab() === "favorites")}
+                  focusVisibleStyle={focusRing()}
+                  class={`min-h-6 w-full items-center justify-center px-0.5 py-0.5 ${
+                    favTabDrop.hovered() ? dropFeedback() : activeFavTab() === "favorites" ? "" : rowFeedback()
+                  }`}
                 >
                   <Text
-                    class={`truncate text-xs ${
+                    variant="control" class={`truncate ${
                       activeFavTab() === "favorites"
                         ? "font-semibold text-foreground"
                         : "font-medium text-muted-foreground"
@@ -274,16 +240,10 @@ export function SidebarFavoritesSection(props: {
               </View>
               <If when={fileTagsEnabled()}>
                 <View
-                  ref={(r) =>
-                    registerDropTarget({
-                      id: TAGS_TAB_DROP_ID,
-                      kind: "tags-tab",
-                      priority: 23,
-                      ref: r,
-                      getDestPath: () => TAGS_TAB_DROP_SENTINEL,
-                      getLabel: () => t("common.tags"),
-                    })
-                  }
+                  canDrop={tagsTabDrop.canDrop}
+                  onDragEnter={tagsTabDrop.enter}
+                  onDragLeave={tagsTabDrop.leave}
+                  onDrop={tagsTabDrop.drop}
                   onFileDragEnter={() => {
                     favTab.set("tags");
                     props.setFavoritesOpen(true);
@@ -298,16 +258,14 @@ export function SidebarFavoritesSection(props: {
                       favTab.set("tags");
                       props.setFavoritesOpen(true);
                     }}
-                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 rounded-sm px-0.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring active:bg-accent ${
-                      isDropTargetHovered(TAGS_TAB_DROP_ID)
-                        ? "bg-primary/20"
-                        : activeFavTab() === "tags"
-                          ? "bg-card shadow-2xs"
-                          : "hover:bg-sidebar-accent"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    style={segmentStyle(!tagsTabDrop.hovered() && activeFavTab() === "tags")}
+                    focusVisibleStyle={focusRing()}
+                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 px-0.5 py-0.5 ${
+                      tagsTabDrop.hovered() ? dropFeedback() : activeFavTab() === "tags" ? "" : rowFeedback()
+                    }`}
                   >
                     <Text
-                      class={`truncate text-xs ${
+                      variant="control" class={`truncate ${
                         activeFavTab() === "tags"
                           ? "font-semibold text-foreground"
                           : "font-medium text-muted-foreground"
@@ -316,7 +274,7 @@ export function SidebarFavoritesSection(props: {
                       {t("common.tags")}
                     </Text>
                     <If when={totalTaggedCount() > 0}>
-                      <Text class="text-[10px] text-muted-foreground tabular-nums">
+                      <Text variant="caption" class="text-muted-foreground tabular-nums">
                         {totalTaggedCount()}
                       </Text>
                     </If>
@@ -333,14 +291,14 @@ export function SidebarFavoritesSection(props: {
                       favTab.set("smart");
                       props.setFavoritesOpen(true);
                     }}
-                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 rounded-sm px-0.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring active:bg-accent ${
-                      activeFavTab() === "smart"
-                        ? "bg-card shadow-2xs"
-                        : "hover:bg-sidebar-accent"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    style={segmentStyle(activeFavTab() === "smart")}
+                    focusVisibleStyle={focusRing()}
+                    class={`min-h-6 w-full flex-row items-center justify-center gap-1 px-0.5 py-0.5 ${
+                      activeFavTab() === "smart" ? "" : rowFeedback()
+                    }`}
                   >
                     <Text
-                      class={`truncate text-xs ${
+                      variant="control" class={`truncate ${
                         activeFavTab() === "smart"
                           ? "font-semibold text-foreground"
                           : "font-medium text-muted-foreground"
@@ -365,23 +323,24 @@ export function SidebarFavoritesSection(props: {
             </If>
           </View>
         </If>
-        <If when={props.favoritesOpen()}>
+        {/* Keep the source and color targets mounted when a hover switches tabs. */}
+        <View style={props.favoritesOpen() ? undefined : { display: "none" }}>
           <Scroll class="max-h-[240px]">
             <If when={activeFavTab() === "smart"}>
               <SidebarSmartList />
             </If>
-            <If when={activeFavTab() !== "smart"}>
-              <If
-                when={activeFavTab() === "tags"}
-            else={
+            <View
+              style={activeFavTab() === "favorites" || keepFavoriteSource() ? undefined : { display: "none" }}
+              class={keepFavoriteSource() ? "h-0 overflow-hidden" : ""}
+            >
               <If
                 when={customFavorites().length > 0}
                 else={
                   <If
-                    when={props.drag.dragState() !== null || extDropFavorites() || draggingFolders()}
+                    when={draggingShortcut() !== null || extDropFavorites() || draggingFolders()}
                     else={
                       <View class="h-7 flex-row items-center px-2">
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("sidebar.noPinnedFolders")}
                         </Text>
                       </View>
@@ -389,13 +348,14 @@ export function SidebarFavoritesSection(props: {
                   >
                     <View
                       testID="sidebar-favorites-drop-hint"
-                      class={`h-9 items-center justify-center rounded-(--radius) border border-dashed mt-0.5 ${
+                      style={containerShape()}
+                      class={`h-9 items-center justify-center border border-dashed mt-0.5 ${
                         internalFavDropHovered() || extDropFavorites()
-                          ? "border-primary bg-primary/10"
-                          : "border-primary/50"
+                          ? dropFeedback()
+                          : dropFeedback(false)
                       }`}
                     >
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("sidebar.dropForFavorites")}
                       </Text>
                     </View>
@@ -411,33 +371,18 @@ export function SidebarFavoritesSection(props: {
                       const active = () =>
                         normalizeSidebarPath(currentPath()) ===
                         normalizeSidebarPath(entry().item.path);
-                      const dragging = () =>
-                        props.drag.isDraggingItem("favorites", entry().item.path);
-                      const targeted = () =>
-                        props.drag.isDropSlot("favorites", entry().index) ||
-                        extDropFolder() === entry().item.path ||
-                        isDropTargetHovered(
-                          `sidebar-${sidebarShortcutRefKey("favorites", entry().item.path)}`,
-                        );
+                      const { drop, dragging, value } = createShortcutDrag(
+                        "favorites", () => entry().item, () => entry().index,
+                      );
+                      const targeted = () => drop.hovered() || extDropFolder() === entry().item.path;
                       return (
                         <View
-                          ref={(r) => props.drag.setItemRef("favorites", entry().item.path, r)}
-                          onMoveShouldSetResponder={(_e, g) => Math.hypot(g.dx, g.dy) > 8}
-                          onResponderGrant={(e) => {
-                            props.drag.startDrag(
-                              "favorites",
-                              entry().item,
-                              e.pageX,
-                              e.pageY,
-                              Boolean(e.modifiers?.control),
-                            );
-                            return true;
-                          }}
-                          onResponderMove={(e) =>
-                            props.drag.updateDrag(e.pageX, e.pageY, Boolean(e.modifiers?.control))
-                          }
-                          onResponderRelease={props.drag.finishDrag}
-                          onResponderTerminate={props.drag.cancelDrag}
+                          style={keepFavoriteSource() ? { height: 0 } : containerShape()}
+                          dragValue={value()}
+                          canDrop={drop.canDrop}
+                          onDragEnter={drop.enter}
+                          onDragLeave={drop.leave}
+                          onDrop={drop.drop}
                           onFileDragEnter={() => extDropFolder.set(entry().item.path)}
                           onFileDragLeave={() => {
                             if (extDropFolder() === entry().item.path) extDropFolder.set(null);
@@ -451,9 +396,9 @@ export function SidebarFavoritesSection(props: {
                               openNewTab(resolveShortcutNavigationPath(entry().item));
                             }
                           }}
-                          class={`rounded-(--radius) ${
+                          class={`${
                             dragging() ? "opacity-40" : ""
-                          } ${targeted() ? "border border-primary bg-accent/60" : ""}`}
+                          } ${targeted() ? `border ${dropFeedback()}` : ""}`}
                         >
                           <SidebarFolderContextMenu
                             path={() => entry().item.path}
@@ -479,15 +424,9 @@ export function SidebarFavoritesSection(props: {
                                       navigate(targetPath, undefined, { keepZone: true });
                                     });
                                   }}
-                                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
-                                    active()
-                                      ? props.isShortcutCursor("sidebar-favorites", entry().item.path)
-                                        ? "border-primary/70 bg-accent"
-                                        : "border-transparent bg-accent"
-                                      : props.isShortcutCursor("sidebar-favorites", entry().item.path)
-                                        ? "border-primary/70 bg-sidebar-accent"
-                                        : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                                  } ${MOTION_CLASSES.hoverWash}`}
+                                  style={navigationStyle()}
+                                  focusVisibleStyle={focusRing()}
+                                  class={`h-7 flex-row items-center gap-2 border px-2 ${rowState(active(), props.isShortcutCursor("sidebar-favorites", entry().item.path))}`}
                                 >
                                   <FolderShortcutIcon
                                     path={entry().item.path}
@@ -501,7 +440,7 @@ export function SidebarFavoritesSection(props: {
                                       entry().item.id,
                                       entry().item.label,
                                     )}
-                                    class="flex-1 truncate text-[13px] text-sidebar-foreground"
+                                    class="flex-1 truncate text-sidebar-foreground"
                                   />
                                   <Icon name="pin" size={11} tone="muted" />
                                 </BaseButton>
@@ -536,45 +475,45 @@ export function SidebarFavoritesSection(props: {
                   <If when={draggingFolders() || extDropFavorites()}>
                     <View
                       testID="sidebar-favorites-drop-hint"
-                      class={`mt-1 h-7 flex-row items-center justify-center gap-1 rounded-(--radius) border border-dashed px-2 ${
+                      style={containerShape()}
+                      class={`mt-1 h-7 flex-row items-center justify-center gap-1 border border-dashed px-2 ${
                         internalFavDropHovered() || extDropFavorites()
-                          ? "border-primary bg-primary/10"
-                          : "border-primary/45 bg-accent/20"
+                          ? dropFeedback()
+                          : dropFeedback(false)
                       }`}
                     >
                       <Icon name="pin" size={11} tone="primary" />
-                      <Text class="truncate text-xs text-primary">
+                      <Text variant="control" class="truncate text-primary">
                         {t("sidebar.dropForFavorites")}
                       </Text>
                     </View>
                   </If>
                 </View>
               </If>
-            }
-          >
-            <View testID="sidebar-tags" class="gap-0.5 pt-0.5">
+            </View>
+            <View
+              testID="sidebar-tags"
+              style={activeFavTab() === "tags" ? undefined : { display: "none" }}
+              class="gap-0.5 pt-0.5"
+            >
               <Each of={TAG_COLORS} key={(tag) => tag.id}>
                 {(tag) => {
                   const viewPath = () => tagViewPath(tag().id);
                   const active = () => currentPath() === viewPath();
                   const count = () => tagCounts()[tag().id];
                   const tagDropId = `sidebar:tag:${tag().id}`;
-                  cleanup(() => unregisterDropTarget(tagDropId));
+                  const tagDrop = createFileDropTarget(tagDropId, () => ({
+                    kind: "tag", destPath: tag().id, label: localizedTagLabel(tag().id),
+                  }));
                   const tagHovered = () =>
-                    isDropTargetHovered(tagDropId) || extDropTag() === tag().id;
+                    tagDrop.hovered() || extDropTag() === tag().id;
                   return (
                     <View
                       testID={`sidebar-tag-${tag().id}`}
-                      ref={(r) =>
-                        registerDropTarget({
-                          id: tagDropId,
-                          kind: "tag",
-                          priority: 22,
-                          ref: r,
-                          getDestPath: () => tag().id,
-                          getLabel: () => localizedTagLabel(tag().id),
-                        })
-                      }
+                      canDrop={tagDrop.canDrop}
+                      onDragEnter={tagDrop.enter}
+                      onDragLeave={tagDrop.leave}
+                      onDrop={tagDrop.drop}
                       onFileDragEnter={() => extDropTag.set(tag().id)}
                       onFileDragLeave={() => {
                         if (extDropTag() === tag().id) extDropTag.set(null);
@@ -586,9 +525,8 @@ export function SidebarFavoritesSection(props: {
                       onAuxClick={(e) => {
                         if (isMiddleAuxClick(e)) openNewTab(viewPath());
                       }}
-                      class={`rounded-(--radius) ${
-                        tagHovered() ? "border border-primary bg-primary/15" : ""
-                      }`}
+                      style={containerShape()}
+                      class={tagHovered() ? `border ${dropFeedback()}` : ""}
                     >
                       <BaseButton
                         selected={active()}
@@ -596,21 +534,19 @@ export function SidebarFavoritesSection(props: {
                           label: localizedTagLabel(tag().id),
                         })}
                         onPress={() => navigate(viewPath())}
-                        class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                          active()
-                            ? "bg-accent"
-                            : "hover:bg-sidebar-accent active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={navigationStyle()}
+                        focusVisibleStyle={focusRing()}
+                        class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback(active())}`}
                       >
                         <View
                           style={{ backgroundColor: tag().hex }}
                           class="size-2.5 shrink-0 rounded-full"
                         />
-                        <Text class="flex-1 truncate text-[13px] text-sidebar-foreground">
+                        <Text class="flex-1 truncate text-sidebar-foreground">
                           {localizedTagLabel(tag().id)}
                         </Text>
                         <If when={count() > 0}>
-                          <Text class="text-xs text-muted-foreground tabular-nums">{count()}</Text>
+                          <Text variant="detail" class="text-muted-foreground tabular-nums">{count()}</Text>
                         </If>
                       </BaseButton>
                     </View>
@@ -618,12 +554,10 @@ export function SidebarFavoritesSection(props: {
                 }}
               </Each>
             </View>
-          </If>
-          </If>
           </Scroll>
-        </If>
+        </View>
       </View>
       <Separator class="my-0" />
-    </If>
+    </View>
   );
 }

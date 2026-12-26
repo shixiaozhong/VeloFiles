@@ -1,10 +1,11 @@
+import { focusRing, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // Virtualized row items and scoped keyboard shortcut component for DiskTree analyzer.
 import { keymap, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { CrowdedFolderItem, DiskChildItem, LargestFileItem } from "disk-tree";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
-import { ContextMenu, Icon, MenuItem, MenuSeparator, MOTION_CLASSES, Text } from "../../ui";
+import { ContextMenu, Icon, MenuItem, MenuSeparator, Text } from "../../ui";
 import { itemIcon } from "./diskTreeHelpers";
 
 export function DiskTreeKeymap(props: {
@@ -51,11 +52,11 @@ export function DiskChildRow(props: {
               : props.item.name
           }
           onPress={props.onPress}
-          class={`gap-1 rounded-(--radius) border px-2 py-1.5 focus-visible:outline-none ${
-            props.highlighted
-              ? "border-primary/50 bg-accent"
-              : "border-transparent hover:bg-muted active:bg-accent"
-          } ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          focusVisibleStyle={focusRing()}
+          class={`gap-1 border px-2 py-1.5 ${
+            rowState(props.highlighted, props.highlighted)
+          }`}
         >
           <View class="flex-row items-center gap-2">
             <View
@@ -67,13 +68,13 @@ export function DiskChildRow(props: {
               size={14}
               tone={props.item.isDir ? "folder" : "muted"}
             />
-            <Text class="flex-1 truncate text-xs font-medium text-foreground">
+            <Text class="flex-1 truncate font-medium text-foreground">
               {props.item.name}
             </Text>
-            <Text class="shrink-0 text-xs text-foreground tabular-nums">
+            <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
               {props.primaryStat}
             </Text>
-            <Text class="w-12 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+            <Text variant="caption" class="w-12 shrink-0 text-right text-muted-foreground tabular-nums">
               {props.secondaryStat}
             </Text>
           </View>
@@ -130,19 +131,21 @@ export function DiskLargestRow(props: {
         <BaseButton
           accessibilityLabel={props.file.name}
           onPress={props.onReveal}
-          class={`gap-1 rounded-(--radius) px-2 py-1.5 hover:bg-muted active:bg-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          focusVisibleStyle={focusRing()}
+          class={`gap-1 px-2 py-1.5 ${rowFeedback()}`}
         >
           <View class="flex-row items-center gap-2">
             <Icon name={itemIcon(false, props.file.category)} size={14} tone="muted" />
             <View class="flex-1 min-w-0">
-              <Text class="truncate text-xs font-medium text-foreground">
+              <Text class="truncate font-medium text-foreground">
                 {props.file.name}
               </Text>
-              <Text class="truncate text-[11px] text-muted-foreground">
+              <Text variant="caption" class="truncate text-muted-foreground">
                 {props.file.parentPath}
               </Text>
             </View>
-            <Text class="shrink-0 text-xs text-foreground tabular-nums">
+            <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
               {formatBytes(props.file.size)}
             </Text>
           </View>
@@ -193,23 +196,25 @@ export function DiskCrowdedFolderRow(props: {
         <BaseButton
           accessibilityLabel={props.folder.name}
           onPress={props.onDrill}
-          class={`gap-1 rounded-(--radius) px-2 py-1.5 hover:bg-muted active:bg-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          focusVisibleStyle={focusRing()}
+          class={`gap-1 px-2 py-1.5 ${rowFeedback()}`}
         >
           <View class="flex-row items-center gap-2">
             <Icon name="folder" size={14} tone="folder" />
             <View class="flex-1 min-w-0">
-              <Text class="truncate text-xs font-medium text-foreground">
+              <Text class="truncate font-medium text-foreground">
                 {props.folder.name}
               </Text>
-              <Text class="truncate text-[11px] text-muted-foreground">
+              <Text variant="caption" class="truncate text-muted-foreground">
                 {props.folder.parentPath}
               </Text>
             </View>
             <View class="shrink-0 items-end">
-              <Text class="text-xs text-foreground tabular-nums">
+              <Text variant="detail" class="text-foreground tabular-nums">
                 {t("diskTree.filesCount", { count: props.folder.directFiles.toLocaleString() })}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {formatBytes(props.folder.size)}
               </Text>
             </View>

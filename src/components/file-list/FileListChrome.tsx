@@ -1,3 +1,4 @@
+import { addressStyle, focusRing, rowFeedback, rowShape } from "../../ui/chrome";
 import type { InputRef } from "nsh";
 import { cleanup, keymap, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -7,8 +8,6 @@ import { t } from "../../i18n";
 import {
   activePane,
   archiveViewPath,
-  cancelPaneDrag,
-  finishPaneDrag,
   goBack,
   goUp,
   HOME_VIEW_PATH,
@@ -33,11 +32,9 @@ import {
   setSort,
   setViewMode,
   splitPaneToNewTab,
-  startPaneDrag,
   swapDualPanes,
   syncPaneToOther,
   toggleDualPane,
-  updatePaneDrag,
   type DetailsColumnKey,
   type GridIconSize,
   type PaneId,
@@ -48,10 +45,10 @@ import {
   IconButton,
   Input,
   MenuItem,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
 } from "../../ui";
+import { paneDragValue, PaneDragPreview } from "../PaneDrag";
 
 function ColumnResizeHandle(props: {
   col: DetailsColumnKey;
@@ -143,11 +140,12 @@ export function ColumnHeader(props: {
       <BaseButton
         accessibilityLabel={t("fileList.sortByColumn", { label: props.label })}
         onPress={() => setSort(props.sortBy, props.pane)}
-        class={`h-7 w-full flex-row items-center gap-1 px-2 hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring ${
+        focusVisibleStyle={focusRing()}
+        class={`h-7 w-full flex-row items-center gap-1 px-2 ${rowFeedback()} ${
           props.alignEnd ? "justify-end" : "justify-start"
-        } ${MOTION_CLASSES.hoverWash}`}
+        }`}
       >
-        <Text class="truncate text-xs font-medium text-muted-foreground">{props.label}</Text>
+        <Text variant="detail" class="truncate font-medium text-muted-foreground">{props.label}</Text>
         <If when={active()}>
           <Icon
             name={paneSortDir(props.pane) === "asc" ? "chevron-up" : "chevron-down"}
@@ -230,15 +228,17 @@ export function GroupSectionHeader(props: {
             testID={`group-section-header-${props.groupId}`}
             accessibilityLabel={t("fileList.toggleGroupA11y", { label: props.label })}
             onPress={props.onToggle}
-            class={`w-full flex-row items-center gap-1.5 rounded-(--radius) px-1.5 py-1 hover:bg-muted/60 active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+            style={rowShape()}
+            focusVisibleStyle={focusRing()}
+            class={`w-full flex-row items-center gap-1.5 px-1.5 py-1 ${rowFeedback()}`}
           >
             <Icon
               name={props.collapsed ? "chevron-right" : "chevron-down"}
               size={13}
               tone="muted"
             />
-            <Text class="text-xs font-semibold text-primary">{props.label}</Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">({props.count})</Text>
+            <Text variant="control" class="font-semibold text-primary">{props.label}</Text>
+            <Text variant="detail" class="text-muted-foreground tabular-nums">({props.count})</Text>
             <View class="ms-1 h-px flex-1 bg-border" />
           </BaseButton>
         }
@@ -349,25 +349,18 @@ export function DualPaneHeader(props: { pane: PaneId }) {
   return (
     <View
       testID={`pane-${pane()}-header`}
-      onMoveShouldSetResponder={(_e, g) => !editing() && Math.hypot(g.dx, g.dy) > 8}
-      onResponderGrant={(e) => {
-        const title = isHomeView(path())
-          ? t("common.home")
-          : isLinuxView(path())
-            ? t("sidebar.wsl")
-            : folderTitleFromPath(path());
-        startPaneDrag(pane(), title, e.pageX, e.pageY);
-        return true;
-      }}
-      onResponderMove={(e) => updatePaneDrag(e.pageX, e.pageY)}
-      onResponderRelease={finishPaneDrag}
-      onResponderTerminate={cancelPaneDrag}
-      onResponderTerminationRequest={() => false}
+      dragValue={editing() ? undefined : paneDragValue(pane())}
+      dragPreview={
+        <PaneDragPreview
+          title={isHomeView(path()) ? t("common.home")
+            : isLinuxView(path()) ? t("sidebar.wsl") : folderTitleFromPath(path())}
+        />
+      }
       class={`h-9 flex-row items-center gap-1 border-t-2 border-b border-b-border px-1.5 ${
         isActive()
           ? "border-t-primary bg-accent/55"
           : "border-t-transparent bg-background/80"
-      } ${isPaneBeingDragged(pane()) ? "opacity-50" : ""} ${MOTION_CLASSES.hoverWash}`}
+      } ${isPaneBeingDragged(pane()) ? "opacity-50" : ""}`}
     >
       <View class="flex-row items-center gap-0.5 shrink-0">
         <IconButton
@@ -403,12 +396,12 @@ export function DualPaneHeader(props: { pane: PaneId }) {
         <If
           when={editing()}
           else={
-            <View class="h-6 flex-row items-center overflow-hidden rounded-md border border-border/70 bg-card/80 px-1.5">
+            <View style={addressStyle(false, true)} class="h-6 flex-row items-center overflow-hidden border bg-card/80 px-1.5">
               <If
                 when={allSegs().length > 0}
                 else={
                   <Text
-                    class={`truncate text-xs ${
+                    variant="control" class={`truncate ${
                       isActive() ? "font-semibold text-foreground" : "text-muted-foreground"
                     }`}
                   >
@@ -427,9 +420,11 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                         <BaseButton
                           accessibilityLabel={t("fileList.navigatePaneUp", { pane: pane() })}
                           onPress={() => navigate(parentPath(), pane())}
-                          class="h-6 items-center justify-center rounded px-1 hover:bg-muted"
+                          style={rowShape()}
+                          focusVisibleStyle={focusRing()}
+                          class={`h-6 items-center justify-center px-1 ${rowFeedback()}`}
                         >
-                          <Text class="text-xs text-muted-foreground">…</Text>
+                          <Text variant="detail" class="text-muted-foreground">…</Text>
                         </BaseButton>
                         <Icon name="chevron-right" size={11} tone="muted" />
                       </View>
@@ -447,10 +442,12 @@ export function DualPaneHeader(props: { pane: PaneId }) {
                             label: seg().label,
                           })}
                           onPress={() => navigate(seg().path, pane())}
-                          class="h-6 max-w-28 items-center justify-center rounded px-1 hover:bg-muted active:bg-accent"
+                          style={rowShape()}
+                          focusVisibleStyle={focusRing()}
+                          class={`h-6 max-w-28 items-center justify-center px-1 ${rowFeedback()}`}
                         >
                           <Text
-                            class={`truncate text-xs ${
+                            variant="control" class={`truncate ${
                               idx() === visibleSegs().length - 1 && isActive()
                                 ? "font-semibold text-foreground"
                                 : "text-muted-foreground"
@@ -498,7 +495,7 @@ export function DualPaneHeader(props: { pane: PaneId }) {
             accessibilityLabel={t("fileList.panePathInput", { pane: pane() })}
             returnKeyType="done"
             testID={`pane-${pane()}-path-input`}
-            class="h-6 rounded-md px-1.5 text-xs"
+            class="h-6 px-1.5"
           />
           <PanePathEscapeKey onEscape={cancelEdit} />
         </If>

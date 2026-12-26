@@ -1,3 +1,5 @@
+import { compactPress, focusRing, panelStyle, rowFeedback, rowShape } from "../ui/chrome";
+import { feedback } from "shadcn-nsh/theme";
 import { cleanup, lifecycle, Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { folderTitleFromPath, formatBytes, quickAccessIcon } from "../format";
@@ -24,7 +26,6 @@ import {
   type IconTone,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   ProgressBar,
   Text,
 } from "../ui";
@@ -68,13 +69,13 @@ export function HomeView(props: { pane: PaneId }) {
       class="flex-1 bg-transparent"
       contentClass="p-6 gap-6"
     >
-      <Text role="header" class="text-lg font-semibold text-foreground">
+      <Text role="header" variant="page" class="text-foreground">
         {t("common.home")}
       </Text>
 
       {/* Favorites cards row (Arke Home style) */}
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">{t("common.favorites")}</Text>
+        <Text variant="section" class="text-foreground">{t("common.favorites")}</Text>
         <View class="flex-row flex-wrap gap-2.5">
           <Each of={favorites()} key={(item) => item.path}>
             {(item) => {
@@ -93,7 +94,11 @@ export function HomeView(props: { pane: PaneId }) {
                       setActivePane(props.pane);
                       navigate(resolveShortcutNavigationPath(item()), props.pane);
                     }}
-                    class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                    style={{ ...panelStyle("card"), ...compactPress().transition }}
+                    hoverStyle={feedback.hoverStyle()}
+                    activeStyle={compactPress().activeStyle}
+                    focusVisibleStyle={focusRing()}
+                    class="w-28 items-center justify-center gap-2 border bg-background/70 px-3 py-4"
                   >
                     <FolderShortcutIcon
                       path={item().path}
@@ -102,7 +107,7 @@ export function HomeView(props: { pane: PaneId }) {
                       fallbackIcon={quickAccessIcon(item().id ?? "folder")}
                       fallbackTone={favoriteTone(item().id ?? "folder")}
                     />
-                    <Text class="truncate text-[13px] font-medium text-foreground">
+                    <Text class="truncate font-medium text-foreground">
                       {itemLabel()}
                     </Text>
                   </BaseButton>
@@ -130,7 +135,11 @@ export function HomeView(props: { pane: PaneId }) {
                           setActivePane(props.pane);
                           navigate(resolveShortcutNavigationPath(fav()), props.pane);
                         }}
-                        class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                        style={{ ...panelStyle("card"), ...compactPress().transition }}
+                        hoverStyle={feedback.hoverStyle()}
+                        activeStyle={compactPress().activeStyle}
+                        focusVisibleStyle={focusRing()}
+                        class="w-28 items-center justify-center gap-2 border bg-background/70 px-3 py-4"
                       >
                         <FolderShortcutIcon
                           path={fav().path}
@@ -139,7 +148,7 @@ export function HomeView(props: { pane: PaneId }) {
                           fallbackIcon={quickAccessIcon(fav().id ?? "folder")}
                           fallbackTone={favoriteTone(fav().id ?? "folder")}
                         />
-                        <Text class="truncate text-[13px] font-medium text-foreground">
+                        <Text class="truncate font-medium text-foreground">
                           {favLabel()}
                         </Text>
                       </BaseButton>
@@ -174,7 +183,7 @@ export function HomeView(props: { pane: PaneId }) {
 
       {/* Drives cards grid */}
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">{t("common.drives")}</Text>
+        <Text variant="section" class="text-foreground">{t("common.drives")}</Text>
         <View class="flex-row flex-wrap gap-2.5">
           <Each of={drives()} key={(d) => d.path}>
             {(drive) => {
@@ -202,11 +211,15 @@ export function HomeView(props: { pane: PaneId }) {
                           setActivePane(props.pane);
                           navigate(drive().path, props.pane);
                         }}
-                        class={`w-64 flex-row items-center gap-3 rounded-lg border border-border bg-background/70 px-3.5 py-3 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+                        style={{ ...panelStyle("card"), ...compactPress().transition }}
+                        hoverStyle={feedback.hoverStyle()}
+                        activeStyle={compactPress().activeStyle}
+                        focusVisibleStyle={focusRing()}
+                        class="w-64 flex-row items-center gap-3 border bg-background/70 px-3.5 py-3"
                       >
                         <Icon name="hard-drive" size={22} tone="primary" />
                         <View class="flex-1 min-w-0 gap-1.5">
-                          <Text class="truncate text-[13px] font-medium text-foreground">
+                          <Text class="truncate font-medium text-foreground">
                             {driveLabel()}
                           </Text>
                           <If when={drive().totalBytes > 0}>
@@ -214,7 +227,7 @@ export function HomeView(props: { pane: PaneId }) {
                               value={usedRatio()}
                               tone={isLowSpace() ? "destructive" : "primary"}
                             />
-                            <Text class="text-xs text-muted-foreground tabular-nums">
+                            <Text variant="detail" class="text-muted-foreground tabular-nums">
                               {t("home.freeOf", {
                                 free: formatBytes(drive().freeBytes),
                                 total: formatBytes(drive().totalBytes),
@@ -256,11 +269,11 @@ export function HomeView(props: { pane: PaneId }) {
 
       {/* Recent locations */}
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">{t("home.recentLocations")}</Text>
+        <Text variant="section" class="text-foreground">{t("home.recentLocations")}</Text>
         <If
           when={recentPaths().length > 0}
           else={
-            <Text class="text-xs text-muted-foreground">{t("home.noRecentFolders")}</Text>
+            <Text variant="detail" class="text-muted-foreground">{t("home.noRecentFolders")}</Text>
           }
         >
           <View class="gap-1">
@@ -281,13 +294,16 @@ export function HomeView(props: { pane: PaneId }) {
                       setActivePane(props.pane);
                       navigate(path(), props.pane);
                     }}
-                    class={`h-8 flex-row items-center gap-2.5 rounded-(--radius) px-2.5 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                    style={{ ...rowShape(), ...compactPress().transition }}
+                    activeStyle={compactPress().activeStyle}
+                    focusVisibleStyle={focusRing()}
+                    class={`h-8 flex-row items-center gap-2.5 px-2.5 ${rowFeedback()}`}
                   >
                     <Icon name="folder" size={15} tone="folder" />
-                    <Text class="text-[13px] font-medium text-foreground">
+                    <Text class="font-medium text-foreground">
                       {folderTitleFromPath(path())}
                     </Text>
-                    <Text class="flex-1 truncate text-xs text-muted-foreground">
+                    <Text variant="detail" class="flex-1 truncate text-muted-foreground">
                       {path()}
                     </Text>
                   </BaseButton>

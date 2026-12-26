@@ -4,13 +4,13 @@ import { PluginHost } from "plugin-host";
 import { logWarn } from "../../logger";
 import { BUILTIN_UPDATE_PROXIES, updateCustomProxyUrl, updateProxyPreset, updateRouteMode } from "../prefs";
 import { normalizeUpdateProxyBase } from "../updater";
-import { isCompatiblePlugin, isRegistryEntry, mergePluginCatalog, PLUGIN_INDEX_URL, pluginRepo } from "./updates";
+import { initialPluginCatalog, isRegistryEntry, mergePluginCatalog, PLUGIN_INDEX_URL, pluginRepo } from "./updates";
 import type { OfficialPluginCatalogItem, OfficialPluginPackageAsset } from "./types";
 
 const appRegistryUrl = `${pluginRepo}/releases/latest/download/plugins-registry.json`;
-export const seedCatalog = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[])
-  .filter((item) => isCompatiblePlugin(item));
-const remotePackages = new WeakSet<OfficialPluginCatalogItem>();
+const platform = PluginHost.platformArchKey();
+export const seedCatalog = initialPluginCatalog(JSON.parse(PluginHost.bundledCatalog()), platform);
+const remotePackages = new WeakSet(seedCatalog.filter((item) => item.packages[platform]?.sha256));
 const _catalogUnavailable = signal(false);
 export const catalogUnavailable = () => _catalogUnavailable();
 const _officialCatalog = signal<OfficialPluginCatalogItem[]>(seedCatalog);
@@ -100,9 +100,8 @@ function registryEntries(text: string, platform: string): OfficialPluginCatalogI
 }
 
 async function loadCatalog() {
-  const platform = PluginHost.platformArchKey();
   const current = _officialCatalog();
-  // The application release is a fallback for installations before the first standalone release.
+  // The latest app release mirrors the index as it stood when that build shipped.
   for (const url of [PLUGIN_INDEX_URL, appRegistryUrl]) {
     try {
       const entries = await readAcrossRoutes(url, 6000, async (res) => registryEntries(await res.text(), platform));

@@ -1,7 +1,11 @@
+import { CompactButton } from "../ui/Button";
+import { Checkbox } from "shadcn-nsh/checkbox";
+import { SelectField } from "../ui/SelectField";
+import { compactPress, focusRing, panelStyle, rowFeedback, rowShape, segmentTrack } from "../ui/chrome";
 // Visual editor dialog for creating and editing multi-directory Smart Collections (`smart://`).
 import type { InputRef } from "nsh";
 import { effect, Scroll, signal, untracked, View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import {
   type SmartConditionField,
@@ -46,15 +50,13 @@ import {
   type SmartCondition,
 } from "../store";
 import {
+  Switch,
   Button,
   Dialog,
   Field,
   Icon,
   IconButton,
   Input,
-  Menu,
-  MenuItem,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   TruncatedText,
@@ -317,7 +319,7 @@ export function SmartCollectionDialog() {
           : t("smartCollections.editor.createTitle")
       }
       description={t("smartCollections.editor.description")}
-      class="w-[640px]"
+      width={640}
       testID="smart-collection-dialog"
       footer={
         <>
@@ -357,7 +359,7 @@ export function SmartCollectionDialog() {
           />
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {t("smartCollections.editor.iconLabel")}
             </Text>
             <View class="flex-row flex-wrap gap-1">
@@ -365,18 +367,14 @@ export function SmartCollectionDialog() {
                 {(ic) => {
                   const selected = () => icon() === ic();
                   return (
-                    <BaseButton
+                    <CompactButton
                       selected={selected()}
                       accessibilityLabel={ic()}
                       onPress={() => icon.set(ic())}
-                      class={`size-7 items-center justify-center rounded-(--radius) border focus-visible:outline-2 focus-visible:outline-ring ${
-                        selected()
-                          ? "border-primary bg-accent"
-                          : "border-transparent bg-card hover:border-border hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      class="size-7 items-center justify-center border"
                     >
                       <Icon name={ic()} size={14} tone={selected() ? "primary" : "muted"} />
-                    </BaseButton>
+                    </CompactButton>
                   );
                 }}
               </Each>
@@ -385,9 +383,9 @@ export function SmartCollectionDialog() {
         </View>
 
         {/* 2. Search Scopes (Directories) */}
-        <View class="gap-2 rounded-lg border border-border bg-background/50 p-3">
+        <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-xs font-semibold text-foreground">
+            <Text variant="section" class="text-foreground">
               {t("smartCollections.editor.scopesTitle")}
             </Text>
             <Button
@@ -404,7 +402,7 @@ export function SmartCollectionDialog() {
           <If
             when={roots().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("smartCollections.editor.noScopes")}
               </Text>
             }
@@ -416,7 +414,7 @@ export function SmartCollectionDialog() {
                     <Icon name="folder" size={13} tone="folder" class="shrink-0" />
                     <TruncatedText
                       text={dir()}
-                      class="flex-1 min-w-0 truncate text-xs text-foreground"
+                      class="flex-1 min-w-0 truncate text-foreground"
                     />
                     <IconButton
                       icon="x"
@@ -436,24 +434,24 @@ export function SmartCollectionDialog() {
           {/* Quick-add built-in folders (row 1) & user-saved custom folders (row 2) */}
           <View class="gap-1.5 pt-0.5">
             <View class="flex-row flex-wrap items-center gap-1.5">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("smartCollections.editor.quickAdd")}:
               </Text>
               <Each of={quickFolders()} key={(q) => q.id}>
                 {(q) => (
-                  <BaseButton
+                  <CompactButton
                     accessibilityLabel={q().label}
                     onPress={() => addRootPath(q().path)}
-                    class={`h-6 flex-row items-center gap-1 rounded-full border border-border bg-card px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                    class="h-6 flex-row items-center gap-1 border px-2"
                   >
                     <Icon name="plus" size={10} tone="muted" />
-                    <Text class="text-[11px] text-foreground">{q().label}</Text>
-                  </BaseButton>
+                    <Text variant="control" class="text-foreground">{q().label}</Text>
+                  </CompactButton>
                 )}
               </Each>
             </View>
             <View class="flex-row flex-wrap items-center gap-1.5">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("smartCollections.editor.savedQuickAdd")}:
               </Text>
               <Each of={customQuickFolders()} key={(q) => q.path}>
@@ -463,10 +461,10 @@ export function SmartCollectionDialog() {
                       tooltip={<TooltipBubble label={q().path} />}
                       accessibilityLabel={q().label}
                       onPress={() => addRootPath(q().path)}
-                      class={`h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      class="h-full flex-row items-center gap-1 pr-1 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <Icon name="plus" size={10} tone="primary" />
-                      <Text class="max-w-[120px] truncate text-[11px] text-foreground">
+                      <Text variant="control" class="max-w-[120px] truncate text-foreground">
                         {q().label}
                       </Text>
                     </BaseButton>
@@ -480,71 +478,68 @@ export function SmartCollectionDialog() {
                         name: q().label,
                       })}
                       onPress={() => removeSmartQuickFolder(q().path)}
-                      class={`size-4 items-center justify-center rounded-full hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                      style={{ ...rowShape(), ...compactPress().transition }}
+                      activeStyle={compactPress().activeStyle}
+                      focusVisibleStyle={focusRing()}
+                      class={`size-4 items-center justify-center ${rowFeedback()}`}
                     >
                       <Icon name="x" size={9} tone="muted" />
                     </BaseButton>
                   </View>
                 )}
               </Each>
-              <BaseButton
+              <CompactButton
                 testID="smart-quick-add-custom-btn"
                 disabled={pickingFolder()}
                 accessibilityLabel={t("smartCollections.editor.pickQuickFolderTitle")}
                 onPress={() => void pickCustomQuickFolder()}
-                class={`h-6 flex-row items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 hover:border-primary/60 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                class="h-6 flex-row items-center gap-1 border border-dashed px-2"
               >
                 <Icon name="folder-plus" size={10} tone="muted" />
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("smartCollections.editor.addQuickFolder")}
                 </Text>
-              </BaseButton>
+              </CompactButton>
             </View>
           </View>
 
           {/* Subfolder recursion & depth */}
           <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
             <View class="flex-row items-center gap-2">
-              <Switch
+              <Switch size="sm"
                 testID="smart-dialog-recursive-switch"
                 checked={recursive()}
-                onChange={({ checked }) => recursive.set(checked)}
+                onCheckedChange={(checked) => recursive.set(checked)}
                 accessibilityLabel={t("smartCollections.editor.includeSubfolders")}
-                trackClass="w-9 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4"
               />
-              <Text class="text-xs text-foreground">
+              <Text class="text-foreground">
                 {t("smartCollections.editor.includeSubfolders")}
               </Text>
             </View>
 
             <If when={recursive()}>
               <View class="flex-row items-center gap-1">
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("smartCollections.editor.maxDepth")}:
                 </Text>
                 <Each of={DEPTH_CHOICES} key={(d) => d}>
                   {(d) => {
                     const selected = () => maxDepth() === d();
                     return (
-                      <BaseButton
+                      <CompactButton
                         selected={selected()}
                         accessibilityLabel={String(d())}
                         onPress={() => maxDepth.set(d())}
-                        class={`h-6 min-w-6 items-center justify-center rounded-(--radius) border px-1.5 focus-visible:outline-2 focus-visible:outline-ring ${
-                          selected()
-                            ? "border-primary bg-accent"
-                            : "border-border bg-card hover:bg-muted"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        class="h-6 min-w-6 items-center justify-center border px-1.5"
                       >
                         <Text
-                          class={`text-[11px] tabular-nums ${
+                          variant="control" class={`tabular-nums ${
                             selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                           }`}
                         >
                           {d()}
                         </Text>
-                      </BaseButton>
+                      </CompactButton>
                     );
                   }}
                 </Each>
@@ -554,24 +549,23 @@ export function SmartCollectionDialog() {
         </View>
 
         {/* 3. Match Mode & Dynamic Conditions */}
-        <View class="gap-2 rounded-lg border border-border bg-background/50 p-3">
+        <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-xs font-semibold text-foreground">
+              <Text variant="section" class="text-foreground">
                 {t("smartCollections.editor.rulesTitle")}
               </Text>
-              <View class="flex-row items-center rounded-(--radius) border border-border bg-card p-0.5">
-                <BaseButton
+              <View style={segmentTrack()} class="flex-row items-center border border-border p-0.5">
+                <CompactButton
                   testID="smart-match-all-btn"
                   selected={matchMode() === "all"}
                   accessibilityLabel={t("smartCollections.editor.matchAll")}
                   onPress={() => matchMode.set("all")}
-                  class={`h-6 rounded-sm px-2 items-center justify-center focus-visible:outline-none ${
-                    matchMode() === "all" ? "bg-accent" : "hover:bg-muted"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  kind="segment"
+                  class="h-6 px-2 items-center justify-center"
                 >
                   <Text
-                    class={`text-[11px] ${
+                    variant="control" class={`${
                       matchMode() === "all"
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground"
@@ -579,18 +573,17 @@ export function SmartCollectionDialog() {
                   >
                     {t("smartCollections.editor.matchAll")}
                   </Text>
-                </BaseButton>
-                <BaseButton
+                </CompactButton>
+                <CompactButton
                   testID="smart-match-any-btn"
                   selected={matchMode() === "any"}
                   accessibilityLabel={t("smartCollections.editor.matchAny")}
                   onPress={() => matchMode.set("any")}
-                  class={`h-6 rounded-sm px-2 items-center justify-center focus-visible:outline-none ${
-                    matchMode() === "any" ? "bg-accent" : "hover:bg-muted"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  kind="segment"
+                  class="h-6 px-2 items-center justify-center"
                 >
                   <Text
-                    class={`text-[11px] ${
+                    variant="control" class={`${
                       matchMode() === "any"
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground"
@@ -598,24 +591,20 @@ export function SmartCollectionDialog() {
                   >
                     {t("smartCollections.editor.matchAny")}
                   </Text>
-                </BaseButton>
+                </CompactButton>
               </View>
-              <BaseButton
+              <CompactButton
                 testID="smart-select-conditions-btn"
                 selected={selectConditions()}
                 accessibilityLabel={t("smartCollections.editor.selectConditionsA11y")}
                 onPress={toggleSelectConditions}
-                class={`h-7 flex-row items-center gap-1 rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                  selectConditions()
-                    ? "border-primary bg-accent"
-                    : "border-border bg-card hover:bg-muted"
-                } ${MOTION_CLASSES.hoverWash}`}
+                class="h-7 flex-row items-center gap-1 border px-2"
               >
                 <If when={selectConditions()}>
                   <Icon name="check" size={11} tone="primary" />
                 </If>
                 <Text
-                  class={`text-[11px] tabular-nums ${
+                  variant="control" class={`tabular-nums ${
                     selectConditions()
                       ? "font-semibold text-foreground"
                       : "text-muted-foreground"
@@ -625,7 +614,7 @@ export function SmartCollectionDialog() {
                     ? `${t("smartCollections.editor.selectConditions")} (${selectedConditionCount()}/${conditions().length})`
                     : t("smartCollections.editor.selectConditions")}
                 </Text>
-              </BaseButton>
+              </CompactButton>
             </View>
 
             <Button
@@ -641,7 +630,7 @@ export function SmartCollectionDialog() {
           <If
             when={conditions().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("smartCollections.editor.noConditionsHint")}
               </Text>
             }
@@ -663,69 +652,34 @@ export function SmartCollectionDialog() {
                       }`}
                     >
                       <If when={selectConditions()}>
-                        <BaseButton
+                        <Checkbox
+                          size="sm"
                           testID={`smart-cond-check-${cond().id}`}
-                          selected={isRowSelected()}
+                          checked={isRowSelected()}
                           accessibilityLabel={t("smartCollections.editor.toggleConditionA11y")}
-                          onPress={() => toggleConditionSelected(cond().id)}
-                          class={`size-4 shrink-0 items-center justify-center rounded-sm border focus-visible:outline-2 focus-visible:outline-ring ${
-                            isRowSelected()
-                              ? "border-primary bg-primary"
-                              : "border-input bg-background hover:border-primary/60"
-                          }`}
-                        >
-                          <If when={isRowSelected()}>
-                            <Icon name="check" size={11} tone="primary-foreground" />
-                          </If>
-                        </BaseButton>
+                          onCheckedChange={() => toggleConditionSelected(cond().id)}
+                          class="shrink-0"
+                        />
                       </If>
                       {/* Field Picker */}
-                      <Menu
-                        trigger={
-                          <BaseButton
-                            accessibilityLabel={t("smartCollections.editor.fieldA11y")}
-                            class={`h-7 w-24 shrink-0 flex-row items-center justify-between gap-1 rounded-(--radius) border border-input bg-background px-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                          >
-                            <Text class="truncate text-xs text-foreground">
-                              {t(`smartCollections.fields.${cond().field}`)}
-                            </Text>
-                            <Icon name="chevron-down" size={11} tone="muted" class="shrink-0" />
-                          </BaseButton>
-                        }
-                      >
-                        <Each of={FIELD_OPTIONS} key={(f) => f}>
-                          {(f) => (
-                            <MenuItem
-                              label={t(`smartCollections.fields.${f()}`)}
-                              onSelect={() => changeConditionField(cond().id, f())}
-                            />
-                          )}
-                        </Each>
-                      </Menu>
+                      <SelectField
+                        compact
+                        width={96}
+                        accessibilityLabel={t("smartCollections.editor.fieldA11y")}
+                        value={cond().field}
+                        options={FIELD_OPTIONS.map((id) => ({ id, label: () => t(`smartCollections.fields.${id}`) }))}
+                        onChange={(id) => changeConditionField(cond().id, id)}
+                      />
 
                       {/* Operator Picker */}
-                      <Menu
-                        trigger={
-                          <BaseButton
-                            accessibilityLabel={t("smartCollections.editor.operatorA11y")}
-                            class={`h-7 w-28 shrink-0 flex-row items-center justify-between gap-1 rounded-(--radius) border border-input bg-background px-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                          >
-                            <Text class="truncate text-xs text-foreground">
-                              {t(`smartCollections.ops.${cond().op}`)}
-                            </Text>
-                            <Icon name="chevron-down" size={11} tone="muted" class="shrink-0" />
-                          </BaseButton>
-                        }
-                      >
-                        <Each of={opsForRow()} key={(op) => op}>
-                          {(op) => (
-                            <MenuItem
-                              label={t(`smartCollections.ops.${op()}`)}
-                              onSelect={() => updateCondition(cond().id, { op: op() })}
-                            />
-                          )}
-                        </Each>
-                      </Menu>
+                      <SelectField
+                        compact
+                        width={112}
+                        accessibilityLabel={t("smartCollections.editor.operatorA11y")}
+                        value={cond().op}
+                        options={opsForRow().map((id) => ({ id, label: () => t(`smartCollections.ops.${id}`) }))}
+                        onChange={(id) => updateCondition(cond().id, { op: id })}
+                      />
 
                       {/* Value Editor adapted by field */}
                       <View class="flex-1 min-w-0 flex-row items-center gap-1">
@@ -741,9 +695,9 @@ export function SmartCollectionDialog() {
                                   : t("smartCollections.editor.nameValuePlaceholder")
                             }
                             accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                            class="h-7 flex-1 text-xs"
+                            class="h-7 flex-1"
                           />
-                          <BaseButton
+                          <CompactButton
                             selected={Boolean(cond().caseSensitive)}
                             accessibilityLabel={t("smartCollections.editor.caseSensitive")}
                             onPress={() =>
@@ -751,20 +705,16 @@ export function SmartCollectionDialog() {
                                 caseSensitive: !cond().caseSensitive,
                               })
                             }
-                            class={`h-7 px-1.5 shrink-0 items-center justify-center rounded-(--radius) border focus-visible:outline-2 focus-visible:outline-ring ${
-                              cond().caseSensitive
-                                ? "border-primary bg-accent"
-                                : "border-border bg-background hover:bg-muted"
-                            } ${MOTION_CLASSES.hoverWash}`}
+                            class="h-7 px-1.5 shrink-0 items-center justify-center border"
                           >
                             <Text
-                              class={`text-[11px] font-medium ${
+                              variant="control" class={`font-medium ${
                                 cond().caseSensitive ? "text-primary" : "text-muted-foreground"
                               }`}
                             >
                               Aa
                             </Text>
-                          </BaseButton>
+                          </CompactButton>
                         </If>
 
                         <If when={cond().field === "extension"}>
@@ -773,33 +723,19 @@ export function SmartCollectionDialog() {
                             onChange={(val) => updateCondition(cond().id, { value: val })}
                             placeholder="stl, obj, glb, 3mf"
                             accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                            class="h-7 flex-1 text-xs"
+                            class="h-7 flex-1"
                           />
                         </If>
 
                         <If when={cond().field === "category"}>
-                          <Menu
-                            trigger={
-                              <BaseButton
-                                accessibilityLabel={t("smartCollections.editor.valueA11y")}
-                                class={`h-7 flex-1 flex-row items-center justify-between gap-1 rounded-(--radius) border border-input bg-background px-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                              >
-                                <Text class="truncate text-xs text-foreground">
-                                  {t(`smartCollections.categories.${normalizeSmartCategory(cond().value)}`)}
-                                </Text>
-                                <Icon name="chevron-down" size={11} tone="muted" class="shrink-0" />
-                              </BaseButton>
-                            }
-                          >
-                            <Each of={CATEGORY_OPTIONS} key={(cat) => cat}>
-                              {(cat) => (
-                                <MenuItem
-                                  label={t(`smartCollections.categories.${cat()}`)}
-                                  onSelect={() => updateCondition(cond().id, { value: cat() })}
-                                />
-                              )}
-                            </Each>
-                          </Menu>
+                          <SelectField
+                            compact
+                            width="fill"
+                            accessibilityLabel={t("smartCollections.editor.valueA11y")}
+                            value={normalizeSmartCategory(cond().value)}
+                            options={CATEGORY_OPTIONS.map((id) => ({ id, label: () => t(`smartCollections.categories.${id}`) }))}
+                            onChange={(id) => updateCondition(cond().id, { value: id })}
+                          />
                         </If>
 
                         <If when={cond().field === "size"}>
@@ -808,25 +744,21 @@ export function SmartCollectionDialog() {
                             onChange={(val) => updateCondition(cond().id, sizePatch(val, sizeParts().unit))}
                             placeholder="100"
                             accessibilityLabel={t("smartCollections.editor.sizeAmountA11y")}
-                            class="h-7 flex-1 text-xs tabular-nums"
+                            class="h-7 flex-1 tabular-nums"
                           />
                           <View class="flex-row items-center gap-0.5 shrink-0">
                             <Each of={["KB", "MB", "GB"] as const} key={(u) => u}>
                               {(u) => {
                                 const selected = () => sizeParts().unit === u();
                                 return (
-                                  <BaseButton
+                                  <CompactButton
                                     selected={selected()}
                                     accessibilityLabel={u()}
                                     onPress={() => updateCondition(cond().id, sizePatch(sizeParts().amount, u()))}
-                                    class={`h-7 px-1.5 items-center justify-center rounded-(--radius) border focus-visible:outline-none ${
-                                      selected()
-                                        ? "border-primary bg-accent"
-                                        : "border-border bg-background hover:bg-muted"
-                                    } ${MOTION_CLASSES.hoverWash}`}
+                                    class="h-7 px-1.5 items-center justify-center border"
                                   >
                                     <Text
-                                      class={`text-[11px] ${
+                                      variant="control" class={`${
                                         selected()
                                           ? "font-semibold text-foreground"
                                           : "text-muted-foreground"
@@ -834,7 +766,7 @@ export function SmartCollectionDialog() {
                                     >
                                       {u()}
                                     </Text>
-                                  </BaseButton>
+                                  </CompactButton>
                                 );
                               }}
                             </Each>
@@ -852,9 +784,9 @@ export function SmartCollectionDialog() {
                             }}
                             placeholder="7"
                             accessibilityLabel={t("smartCollections.editor.daysA11y")}
-                            class="h-7 w-20 text-xs tabular-nums"
+                            class="h-7 w-20 tabular-nums"
                           />
-                          <Text class="text-xs text-muted-foreground">
+                          <Text variant="detail" class="text-muted-foreground">
                             {t("smartCollections.editor.daysUnit")}
                           </Text>
                         </If>
@@ -865,18 +797,14 @@ export function SmartCollectionDialog() {
                               {(et) => {
                                 const selected = () => (cond().value || "file") === et();
                                 return (
-                                  <BaseButton
+                                  <CompactButton
                                     selected={selected()}
                                     accessibilityLabel={t(`smartCollections.entryTypes.${et()}`)}
                                     onPress={() => updateCondition(cond().id, { value: et() })}
-                                    class={`h-7 flex-1 items-center justify-center rounded-(--radius) border focus-visible:outline-none ${
-                                      selected()
-                                        ? "border-primary bg-accent"
-                                        : "border-border bg-background hover:bg-muted"
-                                    } ${MOTION_CLASSES.hoverWash}`}
+                                    class="h-7 flex-1 items-center justify-center border"
                                   >
                                     <Text
-                                      class={`text-xs ${
+                                      variant="control" class={`${
                                         selected()
                                           ? "font-semibold text-foreground"
                                           : "text-muted-foreground"
@@ -884,7 +812,7 @@ export function SmartCollectionDialog() {
                                     >
                                       {t(`smartCollections.entryTypes.${et()}`)}
                                     </Text>
-                                  </BaseButton>
+                                  </CompactButton>
                                 );
                               }}
                             </Each>
@@ -895,7 +823,7 @@ export function SmartCollectionDialog() {
                           <If
                             when={cond().op === "hasColor"}
                             else={
-                              <Text class="px-1 text-xs text-muted-foreground">
+                              <Text variant="detail" class="px-1 text-muted-foreground">
                                 {t("smartCollections.editor.noValueNeeded")}
                               </Text>
                             }
@@ -905,21 +833,18 @@ export function SmartCollectionDialog() {
                                 {(tc) => {
                                   const selected = () => cond().value === tc().id;
                                   return (
-                                    <BaseButton
+                                    <CompactButton
                                       selected={selected()}
                                       accessibilityLabel={t(`tags.${tc().id}`)}
                                       onPress={() => updateCondition(cond().id, { value: tc().id })}
-                                      class={`size-6 items-center justify-center rounded-full border ${
-                                        selected()
-                                          ? "border-primary bg-accent"
-                                          : "border-transparent hover:bg-muted"
-                                      }`}
+                                      kind="swatch"
+                                      class="size-6 items-center justify-center rounded-full border"
                                     >
                                       <View
                                         style={{ backgroundColor: tc().hex }}
                                         class="size-3 rounded-full"
                                       />
-                                    </BaseButton>
+                                    </CompactButton>
                                   );
                                 }}
                               </Each>
@@ -950,7 +875,7 @@ export function SmartCollectionDialog() {
               class="flex-row items-center gap-2 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 py-2"
             >
               <Icon name="alert-circle" size={14} tone="destructive" class="shrink-0" />
-              <Text class="flex-1 text-xs text-destructive">{msg()}</Text>
+              <Text variant="detail" class="flex-1 text-destructive">{msg()}</Text>
             </View>
           )}
         </If>
@@ -970,7 +895,7 @@ export function SmartCollectionDialog() {
             })
           : ""
       }
-      class="w-[420px]"
+      width={420}
       testID="smart-delete-confirm-dialog"
       footer={
         <>

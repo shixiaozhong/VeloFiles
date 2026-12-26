@@ -1,3 +1,6 @@
+import { CompactButton } from "../ui/Button";
+import { colors } from "shadcn-nsh/theme";
+import { panelStyle, rowShape } from "../ui/chrome";
 // First-run welcome & quick setup onboarding modal (re-openable anytime from Settings -> About).
 import type { JSX } from "nsh";
 import {
@@ -10,7 +13,7 @@ import {
   signal,
   View,
 } from "nsh";
-import { Button as BaseButton, Dialog as BaseDialog, Switch } from "nsh/base";
+import { Dialog as BaseDialog } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
 import appIcon from "../../assets/icon.png";
@@ -28,6 +31,7 @@ import {
   iconStyle,
   indexStatus,
   installIndexService,
+  serviceUpdating,
   languagePref,
   launchAtLogin,
   launchAtLoginBusy,
@@ -56,12 +60,12 @@ import {
   type WindowBackdropPreference,
 } from "../store";
 import {
+  Switch,
   ACCENT_PRESETS,
   Badge,
   Button,
   deriveAccentPaletteFromHex,
   Icon,
-  MOTION_CLASSES,
   normalizeHexColor,
   Text,
   type IconName,
@@ -272,19 +276,15 @@ const SHORTCUT_CARDS: [ShortcutCardDef, ShortcutCardDef][] = [
   ],
 ];
 
-const ONBOARDING_SWITCH_TRACK =
-  "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
-const ONBOARDING_SWITCH_THUMB =
-  "size-4 rounded-full bg-foreground/80 shadow-xs transition-transform checked:translate-x-5 checked:bg-primary-foreground";
 
 function IntroHighlightCard(props: { item: IntroHighlightDef }) {
   return (
-    <View class="flex-1 min-w-0 gap-1.5 rounded-xl border border-border bg-background/50 p-3.5">
-      <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-accent">
+    <View style={panelStyle("card")} class="flex-1 min-w-0 gap-1.5 border bg-card p-3.5">
+      <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-accent">
         <Icon name={props.item.icon} size={16} tone="primary" />
       </View>
-      <Text class="text-[13px] font-semibold text-foreground">{props.item.title()}</Text>
-      <Text class="text-xs leading-4 text-muted-foreground">{props.item.desc()}</Text>
+      <Text class="font-semibold text-foreground">{props.item.title()}</Text>
+      <Text variant="detail" class="leading-4 text-muted-foreground">{props.item.desc()}</Text>
     </View>
   );
 }
@@ -292,10 +292,10 @@ function IntroHighlightCard(props: { item: IntroHighlightDef }) {
 function StepHeading(props: { title: string; subtitle: string }) {
   return (
     <View class="gap-0.5 pb-1">
-      <Text role="header" class="text-base font-semibold text-popover-foreground">
+      <Text role="header" variant="page" class="text-popover-foreground">
         {props.title}
       </Text>
-      <Text class="text-xs text-muted-foreground">{props.subtitle}</Text>
+      <Text variant="detail" class="text-muted-foreground">{props.subtitle}</Text>
     </View>
   );
 }
@@ -305,7 +305,7 @@ function OnboardingIntroStep() {
     <View testID="onboarding-step-welcome" class="gap-3.5">
       {/* Centered Hero */}
       <View class="items-center gap-2.5 px-4 pt-1">
-        <View class="size-16 items-center justify-center overflow-hidden rounded-2xl border border-border/70 bg-card p-2.5 shadow-sm">
+        <View style={panelStyle("card")} class="size-16 items-center justify-center overflow-hidden border bg-card p-2.5">
           <Image
             src={appIcon}
             accessibilityElementsHidden
@@ -314,12 +314,12 @@ function OnboardingIntroStep() {
         </View>
         <View class="items-center gap-1">
           <View class="flex-row items-center gap-2">
-            <Text role="header" class="text-xl font-semibold text-popover-foreground">
+            <Text role="header" variant="display" class="text-popover-foreground">
               {t("onboarding.intro.title")}
             </Text>
             <Badge label={`v${nshManifest.version}`} />
           </View>
-          <Text class="max-w-[540px] text-center text-xs leading-5 text-muted-foreground">
+          <Text variant="detail" class="max-w-[540px] text-center leading-5 text-muted-foreground">
             {t("onboarding.intro.tagline")}
           </Text>
         </View>
@@ -338,8 +338,8 @@ function OnboardingIntroStep() {
       </View>
 
       {/* Gentle Reassurance */}
-      <View class="rounded-lg border border-border/60 bg-card/50 px-4 py-2">
-        <Text class="text-center text-xs text-muted-foreground">
+      <View style={rowShape()} class="border border-border/60 bg-card/50 px-4 py-2">
+        <Text variant="detail" class="text-center text-muted-foreground">
           {t("onboarding.intro.footerHint")}
         </Text>
       </View>
@@ -349,11 +349,11 @@ function OnboardingIntroStep() {
 
 function OnboardingSection(props: { title: string; subtitle?: string; children?: JSX.Element }) {
   return (
-    <View class="gap-2 rounded-xl border border-border bg-background/50 p-3">
+    <View style={panelStyle("card")} class="gap-2 border bg-card p-3">
       <View class="gap-0.5">
-        <Text class="text-xs font-semibold text-foreground">{props.title}</Text>
+        <Text class="font-semibold text-foreground">{props.title}</Text>
         <If when={props.subtitle}>
-          {(sub) => <Text class="text-[11px] text-muted-foreground">{sub()}</Text>}
+          {(sub) => <Text variant="caption" class="text-muted-foreground">{sub()}</Text>}
         </If>
       </View>
       {props.children}
@@ -377,16 +377,16 @@ function OnboardingGroupRow(props: {
             <Icon name={props.icon} size={15} tone="muted" />
           </View>
           <View class="flex-1 min-w-0 gap-0.5">
-            <Text class="text-xs font-medium text-foreground">{props.title}</Text>
+            <Text class="font-medium text-foreground">{props.title}</Text>
             <If when={props.description}>
-              {(desc) => <Text class="text-[11px] text-muted-foreground">{desc()}</Text>}
+              {(desc) => <Text variant="caption" class="text-muted-foreground">{desc()}</Text>}
             </If>
           </View>
         </View>
         <View class="shrink-0">{props.right}</View>
       </View>
       <If when={props.note}>
-        {(note) => <Text class="pl-8 text-[11px] text-muted-foreground">{note()}</Text>}
+        {(note) => <Text variant="caption" class="pl-8 text-muted-foreground">{note()}</Text>}
       </If>
     </View>
   );
@@ -394,19 +394,19 @@ function OnboardingGroupRow(props: {
 
 function ShortcutTipCard(props: { item: ShortcutCardDef }) {
   return (
-    <View class="flex-1 min-w-0 gap-1.5 rounded-xl border border-border bg-background/50 p-3">
+    <View style={panelStyle("card")} class="flex-1 min-w-0 gap-1.5 border bg-card p-3">
       <View class="flex-row items-center justify-between gap-2">
-        <View class="size-7 shrink-0 items-center justify-center rounded-lg bg-accent">
+        <View style={rowShape()} class="size-7 shrink-0 items-center justify-center bg-accent">
           <Icon name={props.item.icon} size={14} tone="primary" />
         </View>
-        <View class="rounded-md border border-border bg-card px-2 py-0.5">
-          <Text class="text-[11px] font-medium text-foreground tabular-nums">
+        <View style={rowShape()} class="border border-border bg-card px-2 py-0.5">
+          <Text variant="caption" class="font-medium text-foreground tabular-nums">
             {props.item.keys()}
           </Text>
         </View>
       </View>
-      <Text class="text-xs font-semibold text-foreground">{props.item.title()}</Text>
-      <Text class="text-[11px] leading-4 text-muted-foreground">{props.item.desc()}</Text>
+      <Text class="font-semibold text-foreground">{props.item.title()}</Text>
+      <Text variant="caption" class="leading-4 text-muted-foreground">{props.item.desc()}</Text>
     </View>
   );
 }
@@ -490,20 +490,18 @@ function OnboardingBrowsingStep() {
           </View>
           <View class="flex-row items-center justify-between gap-4 border-t border-border/60 pt-2">
             <View class="flex-1 min-w-0 gap-0.5">
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="font-medium text-foreground">
                 {t("onboarding.browsing.showExtensionsTitle")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground">
+              <Text variant="caption" class="text-muted-foreground">
                 {t("onboarding.browsing.showExtensionsDesc")}
               </Text>
             </View>
             <Switch
               testID="onboarding-show-extensions-switch"
               checked={showFileExtensions()}
-              onChange={(e) => setShowFileExtensions(e.checked)}
+              onCheckedChange={(checked) => setShowFileExtensions(checked)}
               accessibilityLabel={t("onboarding.browsing.showExtensionsTitle")}
-              trackClass={ONBOARDING_SWITCH_TRACK}
-              thumbClass={ONBOARDING_SWITCH_THUMB}
             />
           </View>
         </View>
@@ -512,14 +510,14 @@ function OnboardingBrowsingStep() {
       <If when={platform.os === "windows" || desktopAvailable}>
         <View class="gap-1.5">
           <View class="flex-row items-center justify-between px-0.5">
-            <Text class="text-xs font-semibold text-foreground">
+            <Text class="font-semibold text-foreground">
               {t("onboarding.browsing.windowsIntegrationTitle")}
             </Text>
-            <Text class="text-[11px] text-muted-foreground">
+            <Text variant="caption" class="text-muted-foreground">
               {t("onboarding.browsing.windowsIntegrationHint")}
             </Text>
           </View>
-          <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+          <View style={panelStyle("card")} class="overflow-hidden border bg-card">
             <If when={platform.os === "windows"}>
               <OnboardingGroupRow
                 icon="folder-open"
@@ -530,10 +528,8 @@ function OnboardingBrowsingStep() {
                   <Switch
                     testID="onboarding-default-folder-switch"
                     checked={defaultFolderHandler()}
-                    onChange={(e) => toggleDefaultFolder(e.checked)}
+                    onCheckedChange={(checked) => toggleDefaultFolder(checked)}
                     accessibilityLabel={t("settings.launcher.defaultFolderA11y")}
-                    trackClass={ONBOARDING_SWITCH_TRACK}
-                    thumbClass={ONBOARDING_SWITCH_THUMB}
                   />
                 }
               />
@@ -547,10 +543,8 @@ function OnboardingBrowsingStep() {
                   <Switch
                     testID="onboarding-win-e-switch"
                     checked={winEHandler()}
-                    onChange={(e) => setWinEHandler(e.checked)}
+                    onCheckedChange={(checked) => setWinEHandler(checked)}
                     accessibilityLabel={t("settings.launcher.winEA11y")}
-                    trackClass={ONBOARDING_SWITCH_TRACK}
-                    thumbClass={ONBOARDING_SWITCH_THUMB}
                   />
                 }
               />
@@ -571,10 +565,8 @@ function OnboardingBrowsingStep() {
                       testID="onboarding-launch-login-switch"
                       checked={launchAtLogin() === true}
                       disabled={launchAtLoginBusy()}
-                      onChange={(e) => void toggleLaunchAtLogin(e.checked)}
+                      onCheckedChange={(checked) => void toggleLaunchAtLogin(checked)}
                       accessibilityLabel={t("settings.launcher.loginA11y")}
-                      trackClass={ONBOARDING_SWITCH_TRACK}
-                      thumbClass={ONBOARDING_SWITCH_THUMB}
                     />
                   </If>
                 }
@@ -589,10 +581,8 @@ function OnboardingBrowsingStep() {
                     <Switch
                       testID="onboarding-autostart-open-switch"
                       checked={autostartOpenWindow()}
-                      onChange={(e) => setAutostartOpenWindow(e.checked)}
+                      onCheckedChange={(checked) => setAutostartOpenWindow(checked)}
                       accessibilityLabel={t("settings.launcher.autostartOpenWindowA11y")}
-                      trackClass={ONBOARDING_SWITCH_TRACK}
-                      thumbClass={ONBOARDING_SWITCH_THUMB}
                     />
                   }
                 />
@@ -634,8 +624,9 @@ export function OnboardingModal() {
       accessibilityLabel={t("onboarding.dialogA11y")}
       testID="onboarding-modal"
       animation="fade"
-      backdropClass={platform.desktop ? "bg-black/35" : "bg-black/45"}
-      class="m-auto w-[700px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+      backdropStyle={{ backgroundColor: colors.scrim }}
+      style={panelStyle("modal")}
+      class="m-auto w-[700px] max-w-[92%] overflow-hidden border bg-popover"
     >
       <If when={isOpen()}>
         <View class="w-full">
@@ -647,7 +638,7 @@ export function OnboardingModal() {
                   const isActive = () => stepIndex() === idx();
                   const isDone = () => stepIndex() > idx();
                   return (
-                    <BaseButton
+                    <CompactButton
                       testID={`onboarding-step-tab-${step().id}`}
                       selected={isActive()}
                       accessibilityLabel={t("onboarding.stepNavA11y", {
@@ -655,13 +646,7 @@ export function OnboardingModal() {
                         label: step().label(),
                       })}
                       onPress={() => stepIndex.set(idx())}
-                      class={`h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                        isActive()
-                          ? "border-primary bg-accent"
-                          : isDone()
-                            ? "border-border bg-card/80 hover:bg-muted"
-                            : "border-border/60 bg-background/40 hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      class="h-8 flex-1 flex-row items-center justify-center gap-1.5 border px-2"
                     >
                       <View
                         class={`size-4 shrink-0 items-center justify-center rounded-full ${
@@ -672,7 +657,7 @@ export function OnboardingModal() {
                           when={isDone()}
                           else={
                             <Text
-                              class={`text-[10px] font-semibold tabular-nums ${
+                              variant="caption" class={`font-semibold tabular-nums ${
                                 isActive() ? "text-primary-foreground" : "text-muted-foreground"
                               }`}
                             >
@@ -684,7 +669,7 @@ export function OnboardingModal() {
                         </If>
                       </View>
                       <Text
-                        class={`truncate text-xs ${
+                        variant="control" class={`truncate ${
                           isActive()
                             ? "font-semibold text-foreground"
                             : "text-muted-foreground"
@@ -692,7 +677,7 @@ export function OnboardingModal() {
                       >
                         {step().label()}
                       </Text>
-                    </BaseButton>
+                    </CompactButton>
                   );
                 }}
               </Each>
@@ -751,25 +736,29 @@ export function OnboardingModal() {
 
                 <OnboardingSection title={t("onboarding.welcome.accentTitle")}>
                   <View class="gap-2">
-                    <BaseButton
+                    <View class="flex-row gap-2">
+                      <OptionChip
+                        testID="onboarding-accent-theme"
+                        label={localizedAccentLabel("theme")}
+                        selected={accentColor() === "theme"}
+                        onPress={() => setAccentColor("theme")}
+                      />
+                    </View>
+                    <CompactButton
                       testID="onboarding-accent-system"
                       selected={accentColor() === "system"}
                       accessibilityLabel={t("settings.accent.optionA11y", {
                         label: localizedAccentLabel("system"),
                       })}
                       onPress={() => setAccentColor("system")}
-                      class={`h-8 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                        accentColor() === "system"
-                          ? "border-primary bg-accent"
-                          : "border-border bg-card hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      class="h-8 flex-row items-center gap-2 border px-3"
                     >
                       <View
                         class="size-3.5 shrink-0 rounded-full border border-border/60"
                         style={{ backgroundColor: systemAccentSwatch() }}
                       />
                       <Text
-                        class={`flex-1 truncate text-xs ${
+                        variant="control" class={`flex-1 truncate ${
                           accentColor() === "system"
                             ? "font-semibold text-foreground"
                             : "text-muted-foreground"
@@ -780,23 +769,19 @@ export function OnboardingModal() {
                       <If when={accentColor() === "system"}>
                         <Icon name="check" size={12} tone="primary" />
                       </If>
-                    </BaseButton>
+                    </CompactButton>
                     <View class="flex-row flex-wrap gap-2">
                       <Each of={ACCENT_PRESETS} key={(p) => p.id}>
                         {(preset) => {
                           const selected = () => accentColor() === preset().id;
                           const label = () => localizedAccentLabel(preset().id);
                           return (
-                            <BaseButton
+                            <CompactButton
                               testID={`onboarding-accent-${preset().id}`}
                               selected={selected()}
                               accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
                               onPress={() => setAccentColor(preset().id)}
-                              class={`h-8 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-2.5 focus-visible:outline-2 focus-visible:outline-ring ${
-                                selected()
-                                  ? "border-primary bg-accent"
-                                  : "border-border bg-card hover:bg-muted"
-                              } ${MOTION_CLASSES.hoverWash}`}
+                              class="h-8 min-w-[30%] flex-1 flex-row items-center gap-2 border px-2.5"
                             >
                               <View
                                 class="size-3 shrink-0 rounded-full border border-border/60"
@@ -807,7 +792,7 @@ export function OnboardingModal() {
                                 }}
                               />
                               <Text
-                                class={`flex-1 truncate text-xs ${
+                                variant="control" class={`flex-1 truncate ${
                                   selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                                 }`}
                               >
@@ -816,7 +801,7 @@ export function OnboardingModal() {
                               <If when={selected()}>
                                 <Icon name="check" size={12} tone="primary" />
                               </If>
-                            </BaseButton>
+                            </CompactButton>
                           );
                         }}
                       </Each>
@@ -883,17 +868,17 @@ export function OnboardingModal() {
                   subtitle={currentStep().subtitle()}
                 />
                 {/* Quick Launcher & Index Service */}
-                <View class="gap-3 rounded-xl border border-border bg-background/50 p-4">
+                <View style={panelStyle("card")} class="gap-3 border bg-card p-4">
                   <View class="flex-row items-center justify-between gap-4">
                     <View class="flex-1 min-w-0 flex-row items-center gap-3">
-                      <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-accent">
+                      <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-accent">
                         <Icon name="search" size={15} tone="primary" />
                       </View>
                       <View class="flex-1 min-w-0 gap-0.5">
-                        <Text class="text-[13px] font-semibold text-foreground">
+                        <Text class="font-semibold text-foreground">
                           {t("settings.launcher.title")}
                         </Text>
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("settings.launcher.desc")}
                         </Text>
                       </View>
@@ -901,32 +886,32 @@ export function OnboardingModal() {
                     <Switch
                       testID="onboarding-quick-search-switch"
                       checked={quickSearchEnabled()}
-                      onChange={(e) => setQuickSearchEnabled(e.checked)}
+                      onCheckedChange={(checked) => setQuickSearchEnabled(checked)}
                       accessibilityLabel={t("settings.launcher.enableA11y")}
-                      trackClass={ONBOARDING_SWITCH_TRACK}
-                      thumbClass={ONBOARDING_SWITCH_THUMB}
                     />
                   </View>
 
                   <If when={quickSearchEnabled()}>
                     <View class="flex-row items-center justify-between gap-3 border-t border-border/60 pt-3">
-                      <Text class="flex-1 text-xs text-muted-foreground">
+                      <Text variant="detail" class="flex-1 text-muted-foreground">
                         {formatIndexSummary()}
                       </Text>
                       <If
                         when={indexStatus().serviceInstalled}
                         else={
-                          <BaseButton
+                          <CompactButton
                             testID="onboarding-install-service-btn"
+                            disabled={serviceUpdating()}
                             accessibilityLabel={t("launcher.installServiceA11y")}
                             onPress={installIndexService}
-                            class={`h-8 shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-primary/40 bg-accent px-3 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                            kind="action"
+                            class="h-8 shrink-0 flex-row items-center gap-1.5 border px-3"
                           >
                             <Icon name="shield" size={13} tone="primary" />
-                            <Text class="text-xs font-medium text-primary">
+                            <Text variant="control" class="font-medium text-primary">
                               {t("launcher.installService")}
                             </Text>
-                          </BaseButton>
+                          </CompactButton>
                         }
                       >
                         <Badge
@@ -942,16 +927,16 @@ export function OnboardingModal() {
                 </View>
 
                 {/* DiskTree */}
-                <View class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/50 p-4">
+                <View style={panelStyle("card")} class="flex-row items-center justify-between gap-4 border bg-card p-4">
                   <View class="flex-1 min-w-0 flex-row items-center gap-3">
-                    <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-accent">
+                    <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-accent">
                       <Icon name="chart-pie" size={15} tone="primary" />
                     </View>
                     <View class="flex-1 min-w-0 gap-0.5">
-                      <Text class="text-[13px] font-semibold text-foreground">
+                      <Text class="font-semibold text-foreground">
                         {t("settings.diskTree.title")}
                       </Text>
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("settings.diskTree.desc")}
                       </Text>
                     </View>
@@ -959,27 +944,25 @@ export function OnboardingModal() {
                   <Switch
                     testID="onboarding-disktree-switch"
                     checked={diskTreeEnabled()}
-                    onChange={({ checked }) => {
+                    onCheckedChange={(checked) => {
                       setDiskTreeEnabled(checked);
                       if (!checked) closeAllDiskTreeTabs();
                     }}
                     accessibilityLabel={t("settings.diskTree.enableA11y")}
-                    trackClass={ONBOARDING_SWITCH_TRACK}
-                    thumbClass={ONBOARDING_SWITCH_THUMB}
                   />
                 </View>
 
                 {/* Optional plugins */}
-                <View class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/50 p-4">
+                <View style={panelStyle("card")} class="flex-row items-center justify-between gap-4 border bg-card p-4">
                   <View class="flex-1 min-w-0 flex-row items-center gap-3">
-                    <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-accent">
+                    <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-accent">
                       <Icon name="puzzle" size={15} tone="primary" />
                     </View>
                     <View class="flex-1 min-w-0 gap-0.5">
-                      <Text class="text-[13px] font-semibold text-foreground">
+                      <Text class="font-semibold text-foreground">
                         {t("onboarding.tools.pluginsTitle")}
                       </Text>
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("onboarding.tools.pluginsDesc")}
                       </Text>
                     </View>
@@ -1004,8 +987,8 @@ export function OnboardingModal() {
                     </View>
                   )}
                 </Each>
-                <View class="rounded-lg border border-border/70 bg-card/60 px-3.5 py-2.5">
-                  <Text class="text-center text-xs text-muted-foreground">
+                <View style={rowShape()} class="border border-border/70 bg-card/60 px-3.5 py-2.5">
+                  <Text variant="detail" class="text-center text-muted-foreground">
                     {t("onboarding.shortcuts.footerHint")}
                   </Text>
                 </View>
@@ -1019,7 +1002,7 @@ export function OnboardingModal() {
               <If
                 when={!isLastStep()}
                 else={
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {t("onboarding.stepCount", {
                       current: stepIndex() + 1,
                       total: STEPS.length,

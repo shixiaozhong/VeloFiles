@@ -1,6 +1,8 @@
+import { Picker } from "shadcn-nsh/select";
 // General & Startup settings section (tray, tab restore, Windows shell integration, window mode, default location, terminal).
 import { Image, platform, signal, View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
+import { panelStyle } from "../../ui/chrome";
+import { Button as BaseButton } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
@@ -31,19 +33,20 @@ import {
   type DefaultOpenLocation,
 } from "../../store";
 import {
+  Switch,
   Button,
   Icon,
   Input,
   Menu,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   type IconName,
 } from "../../ui";
 import {
   SettingGroupRow,
+  SettingSelect,
   STARTUP_GROUP_KEYWORDS,
   TERMINAL_GROUP_KEYWORDS,
   type ShowCardFn,
@@ -66,6 +69,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
   const initialShellStatus = OsShell.shellIntegrationStatus();
   const defaultFolderHandler = signal(initialShellStatus.defaultFolderHandler);
   const defaultFolderNote = signal<string | null>(null);
+  const terminalMenuOpen = signal(false);
   const terminalBrowseError = signal<string | null>(null);
   const terminalBrowsing = signal(false);
   const terminalCustomEditing = signal(false);
@@ -88,14 +92,6 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
           : msg,
       );
     }
-  };
-
-  const defaultOpenLocationLabel = () => {
-    const cur = defaultOpenLocation();
-    return (
-      DEFAULT_OPEN_LOCATION_OPTIONS.find((opt) => opt.id === cur)?.label() ??
-      t("settings.launcher.openLocHome")
-    );
   };
 
   const toggleLaunchAtLogin = async (next: boolean) => {
@@ -201,12 +197,13 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
     <>
       <If when={props.showCard("general", STARTUP_GROUP_KEYWORDS)}>
       <View class="gap-2.5">
-        <Text class="text-sm font-semibold text-foreground">
+        <Text variant="section" class="text-foreground">
           {t("settings.launcher.startupSectionTitle")}
         </Text>
         <View
           testID="startup-settings-group"
-          class="overflow-hidden rounded-xl border border-border bg-background/50"
+          style={panelStyle("card")}
+          class="overflow-hidden border"
         >
           <SettingGroupRow
             icon="app-window"
@@ -215,10 +212,8 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
             right={
               <Switch
                 checked={minimizeToTray()}
-                onChange={(e) => setMinimizeToTray(e.checked)}
+                onCheckedChange={(checked) => setMinimizeToTray(checked)}
                 accessibilityLabel={t("settings.launcher.trayA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -230,13 +225,11 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
             right={
               <Switch
                 checked={restoreTabsOnStartup()}
-                onChange={({ checked }) => {
+                onCheckedChange={(checked) => {
                   setRestoreTabsOnStartup(checked);
                   flushTabSession();
                 }}
                 accessibilityLabel={t("settings.restoreTabs.title")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -250,10 +243,8 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={defaultFolderHandler()}
-                  onChange={(e) => toggleDefaultFolderHandler(e.checked)}
+                  onCheckedChange={(checked) => toggleDefaultFolderHandler(checked)}
                   accessibilityLabel={t("settings.launcher.defaultFolderA11y")}
-                  trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                  thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                 />
               }
             />
@@ -266,10 +257,8 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
               right={
                 <Switch
                   checked={winEHandler()}
-                  onChange={(e) => setWinEHandler(e.checked)}
+                  onCheckedChange={(checked) => setWinEHandler(checked)}
                   accessibilityLabel={t("settings.launcher.winEA11y")}
-                  trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                  thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                 />
               }
             />
@@ -282,10 +271,8 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
             right={
               <Switch
                 checked={singleWindowMode()}
-                onChange={(e) => setSingleWindowMode(e.checked)}
+                onCheckedChange={(checked) => setSingleWindowMode(checked)}
                 accessibilityLabel={t("settings.launcher.singleWindowA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -305,10 +292,8 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                     testID="launch-at-login-switch"
                     checked={launchAtLogin() === true}
                     disabled={launchAtLoginBusy()}
-                    onChange={(e) => void toggleLaunchAtLogin(e.checked)}
+                    onCheckedChange={(checked) => void toggleLaunchAtLogin(checked)}
                     accessibilityLabel={t("settings.launcher.loginA11y")}
-                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 </If>
               }
@@ -323,10 +308,8 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                   <Switch
                     testID="autostart-open-window-switch"
                     checked={autostartOpenWindow()}
-                    onChange={(e) => setAutostartOpenWindow(e.checked)}
+                    onCheckedChange={(checked) => setAutostartOpenWindow(checked)}
                     accessibilityLabel={t("settings.launcher.autostartOpenWindowA11y")}
-                    trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 }
               />
@@ -339,31 +322,13 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
             description={t("settings.launcher.defaultOpenLocationDesc")}
             last
             right={
-              <Menu
-                align="end"
-                trigger={
-                  <BaseButton
-                    testID="default-open-location-trigger"
-                    accessibilityLabel={t("settings.launcher.defaultOpenLocationA11y")}
-                    class={`h-8 min-w-[132px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                  >
-                    <Text class="truncate text-xs font-medium text-foreground">
-                      {defaultOpenLocationLabel()}
-                    </Text>
-                    <Icon name="chevron-down" size={13} tone="muted" />
-                  </BaseButton>
-                }
-              >
-                <Each of={DEFAULT_OPEN_LOCATION_OPTIONS} key={(opt) => opt.id}>
-                  {(opt) => (
-                    <MenuItem
-                      label={opt().label()}
-                      icon={defaultOpenLocation() === opt().id ? "check" : opt().icon}
-                      onSelect={() => setDefaultOpenLocation(opt().id)}
-                    />
-                  )}
-                </Each>
-              </Menu>
+              <SettingSelect
+                testID="default-open-location-trigger"
+                accessibilityLabel={t("settings.launcher.defaultOpenLocationA11y")}
+                value={defaultOpenLocation()}
+                options={DEFAULT_OPEN_LOCATION_OPTIONS}
+                onChange={setDefaultOpenLocation}
+              />
             }
           />
         </View>
@@ -372,12 +337,13 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
 
       <If when={props.showCard("general", TERMINAL_GROUP_KEYWORDS)}>
         <View class="gap-2.5">
-          <Text class="text-sm font-semibold text-foreground">
+          <Text variant="section" class="text-foreground">
             {t("settings.terminal.sectionTitle")}
           </Text>
           <View
             testID="terminal-settings-group"
-            class="overflow-hidden rounded-xl border border-border bg-background/50"
+            style={panelStyle("card")}
+            class="overflow-hidden border"
           >
             <View class="gap-2.5 px-4 py-3.5">
               <View class="flex-row items-center justify-between gap-4">
@@ -386,10 +352,10 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                     <Icon name="terminal" size={15} tone="muted" />
                   </View>
                   <View class="flex-1 min-w-0 gap-0.5">
-                    <Text class="text-[13px] font-medium text-foreground">
+                    <Text variant="setting" class="text-foreground">
                       {t("settings.terminal.title")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.terminal.desc")}
                     </Text>
                   </View>
@@ -398,6 +364,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                   <Menu
                     align="end"
                     onOpenChange={(open) => {
+                      terminalMenuOpen.set(open);
                       if (open) void loadDetectedTerminals(true);
                     }}
                     trigger={
@@ -409,34 +376,28 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                             <TooltipBubble label={selectedTerminalTooltip()!} />
                           ) : undefined
                         }
-                        class={`h-8 min-w-[164px] max-w-[260px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-card px-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                        class="shrink-0"
                       >
-                        <View class="flex-1 min-w-0 flex-row items-center gap-2">
-                          <If
-                            when={selectedTerminalIconUri()}
-                            else={
-                              <Icon
-                                name={selectedTerminalFallbackIcon()}
-                                size={14}
-                                tone="muted"
-                                class="shrink-0"
-                              />
-                            }
-                          >
-                            {(uri) => (
-                              <Image
-                                src={uri()}
-                                accessibilityElementsHidden
-                                class="shrink-0 object-contain"
-                                style={{ width: 14, height: 14 }}
-                              />
-                            )}
-                          </If>
-                          <Text class="truncate text-xs font-medium text-foreground">
-                            {selectedTerminalLabel()}
-                          </Text>
-                        </View>
-                        <Icon name="chevron-down" size={13} tone="muted" class="shrink-0" />
+                        <Picker
+                          title={selectedTerminalLabel()}
+                          open={terminalMenuOpen()}
+                          style={{ minWidth: 160, maxWidth: 260, height: 32, minHeight: 32 }}
+                          leading={
+                            <If
+                              when={selectedTerminalIconUri()}
+                              else={<Icon name={selectedTerminalFallbackIcon()} size={14} tone="muted" />}
+                            >
+                              {(uri) => (
+                                <Image
+                                  src={uri()}
+                                  accessibilityElementsHidden
+                                  class="shrink-0 object-contain"
+                                  style={{ width: 14, height: 14 }}
+                                />
+                              )}
+                            </If>
+                          }
+                        />
                       </BaseButton>
                     }
                   >
@@ -517,7 +478,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                   !selectedDetectedTerminal()
                 }
               >
-                <Text class="pl-8 text-xs text-destructive">
+                <Text variant="detail" class="pl-8 text-destructive">
                   {t("settings.terminal.notFoundHint", { id: terminalApp() })}
                 </Text>
               </If>
@@ -539,7 +500,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                       }}
                       placeholder={t("settings.terminal.customPlaceholder")}
                       accessibilityLabel={t("settings.terminal.customPathA11y")}
-                      class="h-8 flex-1 text-xs"
+                      class="h-8 flex-1"
                     />
                     <Button
                       testID="terminal-custom-browse-btn"
@@ -563,10 +524,10 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                     </If>
                   </View>
                   <If when={terminalBrowseError()}>
-                    {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
+                    {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
                   </If>
                   <If when={!terminalBrowseError() && !hasCustomTerminalPath()}>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("settings.terminal.customHint")}
                     </Text>
                   </If>

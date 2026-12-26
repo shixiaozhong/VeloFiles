@@ -1,5 +1,5 @@
+import { panelStyle } from "../ui/chrome";
 import { linkedSignal, View } from "nsh";
-import { Switch } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { fileIconForEntry, folderTitleFromPath, formatBytes, formatDate } from "../format";
 import { t } from "../i18n";
@@ -8,7 +8,7 @@ import {
   conflictPrompt,
   resolveConflictPrompt,
 } from "../store";
-import { Badge, Button, Dialog, Icon, Text } from "../ui";
+import { Switch, Badge, Button, Dialog, Icon, Text } from "../ui";
 
 function EntryComparisonCard(props: {
   roleLabel: string;
@@ -26,14 +26,14 @@ function EntryComparisonCard(props: {
         });
 
   return (
-    <View class="gap-1.5 rounded-lg border border-border bg-muted/40 p-3">
+    <View style={panelStyle("card")} class="gap-1.5 border bg-card p-3">
       <View class="flex-row items-center justify-between gap-2">
-        <Text class="text-xs font-semibold text-foreground">{props.roleLabel}</Text>
+        <Text class="font-semibold text-foreground">{props.roleLabel}</Text>
         <View class="flex-row items-center gap-1.5">
           <If when={props.badgeText}>
             {(badge) => <Badge label={badge()} />}
           </If>
-          <Text class="text-xs text-muted-foreground">
+          <Text variant="detail" class="text-muted-foreground">
             {t("conflict.inFolder", { folder: props.folderName })}
           </Text>
         </View>
@@ -41,8 +41,8 @@ function EntryComparisonCard(props: {
       <View class="flex-row items-center gap-2.5">
         <Icon name={icon().name} size={18} tone={icon().tone} />
         <View class="flex-1 min-w-0 gap-0.5">
-          <Text class="truncate text-sm font-medium text-foreground">{props.entry.name}</Text>
-          <Text class="truncate text-xs text-muted-foreground tabular-nums">{metaLine()}</Text>
+          <Text class="truncate font-medium text-foreground">{props.entry.name}</Text>
+          <Text variant="detail" class="truncate text-muted-foreground tabular-nums">{metaLine()}</Text>
         </View>
       </View>
     </View>
@@ -81,7 +81,7 @@ export function TransferConflictDialog() {
       }}
       title={dialogTitle()}
       description={dialogDescription()}
-      class="w-[460px]"
+      width={460}
       testID="transfer-conflict-dialog"
       footer={
         <>
@@ -160,15 +160,13 @@ export function TransferConflictDialog() {
 
               <If when={prompt().totalConflicts > 1}>
                 <View class="flex-row items-center justify-between gap-3 pt-1">
-                  <Text class="flex-1 text-xs text-foreground">
+                  <Text class="flex-1 text-foreground">
                     {t("conflict.applyAll", { count: remaining() })}
                   </Text>
                   <Switch
                     checked={applyAll()}
-                    onChange={({ checked }) => applyAll.set(checked)}
+                    onCheckedChange={(checked) => applyAll.set(checked)}
                     accessibilityLabel={t("conflict.applyAllA11y")}
-                    trackClass="w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                    thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
                   />
                 </View>
               </If>

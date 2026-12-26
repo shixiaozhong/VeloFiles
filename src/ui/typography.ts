@@ -1,6 +1,8 @@
 // Global UI typography helpers: bundled Noto Sans SC Variable font, font-family stack
 // resolution, and native NSH `setFontScale()` global text scaling across all components.
 import { fontScale, setFontScale, signal } from "nsh";
+import type { TextStyle } from "nsh";
+import { font } from "shadcn-nsh/theme";
 import bundledNotoSansSc from "../../assets/fonts/NotoSansSC-Variable.ttf";
 
 /** Family name registered before the first frame by NSH from the bundled Noto Sans SC Variable TTF. */
@@ -13,6 +15,38 @@ export const DEFAULT_FONT_SIZE = 14;
 export const MIN_FONT_SIZE = 12;
 export const MAX_FONT_SIZE = 18;
 export const FONT_SIZE_PRESETS = [12, 13, 14, 15, 16, 18] as const;
+
+// Desktop sizes before native font scaling. Each role borrows the active
+// preset's weight and tracking, including on a live design switch.
+const TYPE_SCALE = {
+  caption: { role: "caption", size: 11, line: 16 },
+  detail: { role: "detail", size: 12, line: 16 },
+  body: { role: "body", size: 13, line: 18 },
+  control: { role: "label", size: 13, line: 18 },
+  section: { role: "title", size: 14, line: 20 },
+  page: { role: "headline", size: 18, line: 26 },
+  display: { role: "display", size: 20, line: 28 },
+} as const;
+
+export type TextVariant = keyof typeof TYPE_SCALE | "setting";
+
+// shadcn-nsh reads these tokens for built-in controls, including Picker.
+export const desktopTypeTokens: Record<string, string> = {};
+for (const { role, size, line } of Object.values(TYPE_SCALE)) {
+  desktopTypeTokens[`text-${role}`] = `${size}px`;
+  desktopTypeTokens[`text-${role}--line-height`] = `${line}px`;
+}
+
+export function textMetrics(variant: TextVariant = "body", classes = "") {
+  const { role, size, line } = TYPE_SCALE[variant === "setting" ? "control" : variant];
+  const style: TextStyle & { fontSize: number } = { fontSize: size, letterSpacing: font.letterSpacing(role) };
+  // Keep deliberate emphasis, e.g. selected tabs and medium settings labels.
+  if (!/\bfont-(normal|medium|semibold|bold)\b/.test(classes)) {
+    style.fontWeight = variant === "setting" ? 500 : font.weight(role);
+  }
+  if (!classes.includes("leading-")) style.lineHeight = line;
+  return style;
+}
 
 const _uiFontSize = signal<FontSizePreference>(DEFAULT_FONT_SIZE);
 const _uiFontFamily = signal<FontFamilyPreference>("bundled");
@@ -88,21 +122,4 @@ export function resolveCustomFontFallback(pref: FontFamilyPreference): string | 
     return undefined;
   }
   return resolveThemeFontStack(trimmed);
-}
-
-/** Extracts base Tailwind fontSize/lineHeight from a class string. */
-export function parseBaseTextMetrics(className?: string): { fontSize: number; lineHeight: number } {
-  const cls = className ?? "";
-  const arbitrary = /\btext-\[(\d+(?:\.\d+)?)px\]/.exec(cls);
-  if (arbitrary) {
-    const fs = Number(arbitrary[1]);
-    return { fontSize: fs, lineHeight: Math.round(fs * 1.4) };
-  }
-  if (/\btext-2xl\b/.test(cls)) return { fontSize: 24, lineHeight: 32 };
-  if (/\btext-xl\b/.test(cls)) return { fontSize: 20, lineHeight: 28 };
-  if (/\btext-lg\b/.test(cls)) return { fontSize: 18, lineHeight: 26 };
-  if (/\btext-base\b/.test(cls)) return { fontSize: 16, lineHeight: 24 };
-  if (/\btext-xs\b/.test(cls)) return { fontSize: 12, lineHeight: 16 };
-  if (/\btext-sm\b/.test(cls)) return { fontSize: 14, lineHeight: 20 };
-  return { fontSize: 14, lineHeight: 20 };
 }

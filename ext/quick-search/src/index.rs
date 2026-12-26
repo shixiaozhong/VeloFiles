@@ -31,7 +31,7 @@ struct EngineState {
     service_indexed_files: u32,
     service_volumes: Vec<String>,
     service_version: Option<String>,
-    heartbeat_epoch: u64,
+    reconnecting: bool,
 }
 
 impl Default for EngineState {
@@ -48,7 +48,7 @@ impl Default for EngineState {
             service_indexed_files: 0,
             service_volumes: Vec::new(),
             service_version: None,
-            heartbeat_epoch: 0,
+            reconnecting: false,
         }
     }
 }
@@ -56,6 +56,7 @@ impl Default for EngineState {
 struct SearchEngine {
     inner: Arc<RwLock<EngineState>>,
     generation: Arc<AtomicU64>,
+    probe_lock: std::sync::Mutex<()>,
     boot: Instant,
     last_usn_poll_ms: Arc<AtomicU64>,
     usn_sync_lock: Arc<std::sync::Mutex<()>>,
@@ -68,6 +69,7 @@ fn engine() -> &'static SearchEngine {
     ENGINE.get_or_init(|| SearchEngine {
         inner: Arc::new(RwLock::new(EngineState::default())),
         generation: Arc::new(AtomicU64::new(0)),
+        probe_lock: std::sync::Mutex::new(()),
         boot: Instant::now(),
         last_usn_poll_ms: Arc::new(AtomicU64::new(0)),
         usn_sync_lock: Arc::new(std::sync::Mutex::new(())),
@@ -95,90 +97,73 @@ pub fn set_idle(idle: bool) {
     }
 }
 
-/// Probes the local `VeloFilesIndexService` Named Pipe and syncs cached status into `EngineState` if online.
-fn probe_and_sync_service(eng: &SearchEngine) -> bool {
-    let Ok(PipeResponse::Status {
-        state,
-        indexed_files,
-        indexed_volumes,
-        scan_ms,
-        usn_watching,
-        error,
-        service_version,
-    }) = service_ipc::send_request(&PipeRequest::Status)
-    else {
+// A disconnected service is still an active index. Only stop_index() disables probing.
+fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool {
+    if guard.state == "idle" {
+        return false;
+    }
+    let Some(PipeResponse::Status {
+        state, indexed_files, indexed_volumes, scan_ms, usn_watching, error, service_version,
+    }) = response else {
+        if guard.mode == "service" {
+            guard.mode = "idle".to_owned();
+            guard.state = "indexing".to_owned();
+            guard.reconnecting = true;
+            guard.service_indexed_files = 0;
+            guard.service_volumes.clear();
+            guard.service_version = None;
+            guard.usn_watching = false;
+            guard.scan_ms = 0.0;
+            guard.error = None;
+        }
         return false;
     };
-
-    let epoch = eng.generation.load(Ordering::Acquire);
-    let spawn_heartbeat = {
-        let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
-        if guard.mode != "service" {
-            guard.volumes.clear();
-        }
-        guard.mode = "service".to_owned();
-        guard.state = state;
-        guard.service_indexed_files = indexed_files;
-        guard.service_volumes = indexed_volumes;
-        guard.service_version = service_version;
-        guard.scan_ms = scan_ms;
-        guard.usn_watching = usn_watching;
-        guard.error = error;
-        if guard.heartbeat_epoch != epoch {
-            guard.heartbeat_epoch = epoch;
-            true
-        } else {
-            false
-        }
-    };
-    if spawn_heartbeat {
-        let gen_arc = Arc::clone(&eng.generation);
-        let _ = std::thread::Builder::new()
-            .name("velofiles-service-heartbeat".to_owned())
-            .spawn(move || run_service_heartbeat_loop(gen_arc, epoch));
-    }
+    guard.reconnecting = false;
+    guard.volumes.clear();
+    guard.mode = "service".to_owned();
+    guard.state = state;
+    guard.service_indexed_files = indexed_files;
+    guard.service_volumes = indexed_volumes;
+    guard.service_version = service_version;
+    guard.scan_ms = scan_ms;
+    guard.usn_watching = usn_watching;
+    guard.error = error;
     true
 }
 
-/// Returns current status of the indexer and launcher corpus.
+fn probe_and_sync_service(eng: &SearchEngine, epoch: u64) -> bool {
+    // Keep IPC outside the state lock. Serialize probes so a slow failure cannot undo a reconnect.
+    let _probe = eng.probe_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if eng.generation.load(Ordering::Acquire) != epoch
+        || eng.inner.read().unwrap_or_else(|e| e.into_inner()).state == "idle"
+    {
+        return false;
+    }
+    let response = service_ipc::send_request(&PipeRequest::Status).ok();
+    let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
+    eng.generation.load(Ordering::Acquire) == epoch && apply_probe(&mut guard, response)
+}
+
+/// Refresh on a worker. The synchronous start path only returns a memory snapshot.
 pub fn status() -> IndexStatus {
     let eng = engine();
+    let epoch = eng.generation.load(Ordering::Acquire);
+    probe_and_sync_service(eng, epoch);
+    let installed = service_ipc::is_service_installed();
+    let (connected, version) = {
+        let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
+        (guard.mode == "service", guard.service_version.clone())
+    };
+    let update = installed && service_ipc::is_service_update_available(connected, version.as_deref());
+    snapshot(eng, installed, update)
+}
+
+fn snapshot(eng: &SearchEngine, installed: bool, update: bool) -> IndexStatus {
     let elevated = elevation::is_elevated();
-
-    let should_probe = {
-        let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
-        guard.state != "idle"
-    };
-
-    let service_connected = if should_probe {
-        let ok = probe_and_sync_service(eng);
-        if !ok {
-            let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
-            if guard.mode == "service" {
-                guard.mode = "idle".to_owned();
-                guard.state = "idle".to_owned();
-                guard.service_indexed_files = 0;
-                guard.service_volumes.clear();
-                guard.service_version = None;
-                guard.usn_watching = false;
-            }
-        }
-        ok
-    } else {
-        false
-    };
-
-    let service_installed = service_connected || service_ipc::is_service_installed();
-    let running_service_version = {
-        let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
-        guard.service_version.clone()
-    };
-    let service_update_available = service_installed
-        && service_ipc::is_service_update_available(
-            service_connected,
-            running_service_version.as_deref(),
-        );
     let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
+    let service_connected = guard.mode == "service";
+    let service_installed = service_connected || installed;
+    let service_update_available = service_connected && update;
     let (indexed_files, indexed_volumes) = if guard.mode == "service" {
         (guard.service_indexed_files, guard.service_volumes.clone())
     } else {
@@ -209,16 +194,36 @@ pub fn status() -> IndexStatus {
 /// 3. Else uses graceful non-elevated user-folder fallback.
 pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
     let eng = engine();
-    let epoch = eng.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    start_generation(eng, include_drives, None);
+    snapshot(eng, false, false)
+}
 
-    let was_service = {
+fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, retry: Option<u64>) {
+    let (epoch, was_service) = {
         let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(expected) = retry {
+            if eng.generation.load(Ordering::Acquire) != expected || !guard.reconnecting {
+                return;
+            }
+        }
+        let epoch = eng.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let prev = guard.mode == "service";
+        guard.reconnecting = false;
         guard.state = "indexing".to_owned();
         guard.error = None;
         guard.usn_watching = false;
-        prev
+        (epoch, prev)
     };
+
+    // One monitor per active generation, including when the service is temporarily offline
+    // and a local fallback is serving searches.
+    #[cfg(windows)]
+    {
+        let drives = include_drives.clone();
+        let _ = std::thread::Builder::new()
+            .name("velofiles-service-heartbeat".to_owned())
+            .spawn(move || run_service_heartbeat_loop(eng, epoch, drives));
+    }
 
     let inner = Arc::clone(&eng.inner);
     let generation = Arc::clone(&eng.generation);
@@ -238,6 +243,9 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
             }
             {
                 let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
+                if generation.load(Ordering::Acquire) != epoch {
+                    return;
+                }
                 guard.apps = apps;
             }
 
@@ -247,41 +255,7 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                     include_drives: include_drives.clone(),
                 });
             }
-            if let Ok(PipeResponse::Status {
-                state,
-                indexed_files,
-                indexed_volumes,
-                scan_ms,
-                usn_watching,
-                error,
-                service_version,
-            }) = service_ipc::send_request(&PipeRequest::Status)
-            {
-                if generation.load(Ordering::Acquire) != epoch {
-                    return;
-                }
-                let run_heartbeat = {
-                    let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
-                    guard.volumes.clear();
-                    guard.mode = "service".to_owned();
-                    guard.state = state;
-                    guard.service_indexed_files = indexed_files;
-                    guard.service_volumes = indexed_volumes;
-                    guard.service_version = service_version;
-                    guard.scan_ms = scan_ms;
-                    guard.usn_watching = usn_watching;
-                    guard.error = error;
-                    if guard.heartbeat_epoch != epoch {
-                        guard.heartbeat_epoch = epoch;
-                        true
-                    } else {
-                        false
-                    }
-                };
-                // Keep the on-demand background service awake while this UI process is running.
-                if run_heartbeat {
-                    run_service_heartbeat_loop(generation, epoch);
-                }
+            if probe_and_sync_service(eng, epoch) || generation.load(Ordering::Acquire) != epoch {
                 return;
             }
 
@@ -352,6 +326,11 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
             {
                 let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
+                // A reconnect during a slow local scan wins over its stale result.
+                if generation.load(Ordering::Acquire) != epoch || guard.mode == "service" {
+                    return;
+                }
+                guard.reconnecting = false;
                 guard.volumes = volumes;
                 guard.mode = mode;
                 guard.state = "ready".to_owned();
@@ -366,15 +345,16 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
                 run_usn_watcher_loop(inner, generation, epoch, boot, last_usn_poll_ms, usn_sync_lock);
             }
         });
-
-    status()
 }
 
 /// Stops indexing / USN watcher and releases in-memory index buffers.
 pub fn stop_index() {
     let eng = engine();
-    eng.generation.fetch_add(1, Ordering::AcqRel);
     let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
+    eng.generation.fetch_add(1, Ordering::AcqRel);
+    guard.reconnecting = false;
+    guard.service_indexed_files = 0;
+    guard.service_volumes.clear();
     guard.state = "idle".to_owned();
     guard.mode = "idle".to_owned();
     guard.volumes.clear();
@@ -410,16 +390,37 @@ pub fn hydrate_mru(entries: Vec<MruEntry>) {
     }
 }
 
-fn run_service_heartbeat_loop(generation: Arc<AtomicU64>, my_gen: u64) {
+#[cfg(windows)]
+fn run_service_heartbeat_loop(eng: &'static SearchEngine, epoch: u64, drives: Vec<String>) {
+    let mut failures = 0;
     loop {
-        std::thread::sleep(Duration::from_secs(6));
-        if generation.load(Ordering::Acquire) != my_gen {
-            break;
+        std::thread::sleep(Duration::from_secs(if failures == 0 { 6 } else { 1 }));
+        if eng.generation.load(Ordering::Acquire) != epoch {
+            return;
         }
-        let idle = UI_IDLE.load(Ordering::Acquire);
-        if service_ipc::send_request(&PipeRequest::Heartbeat { idle }).is_err() {
-            // Service stopped or uninstalled; stop heartbeating until next start_index.
-            break;
+        let (connected, reconnecting) = {
+            let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
+            (guard.mode == "service", guard.reconnecting)
+        };
+        if connected {
+            let idle = UI_IDLE.load(Ordering::Acquire);
+            if matches!(service_ipc::send_request(&PipeRequest::Heartbeat { idle }), Ok(PipeResponse::Ack { .. })) {
+                failures = 0;
+                continue;
+            }
+        } else if !reconnecting && !service_ipc::is_service_installed() {
+            continue;
+        }
+        if probe_and_sync_service(eng, epoch) {
+            failures = 0;
+        } else if connected || reconnecting {
+            failures += 1;
+            if failures >= 3 {
+                // The replacement may be down for longer. Build the usual local fallback
+                // without sending a Rebuild to a service that just came back.
+                start_generation(eng, drives.clone(), Some(epoch));
+                failures = 0;
+            }
         }
     }
 }
@@ -442,7 +443,7 @@ fn run_usn_watcher_loop(
         }
         let _sync_guard = usn_sync_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut guard = inner.write().unwrap_or_else(|e| e.into_inner());
-        if generation.load(Ordering::Acquire) != my_gen {
+        if generation.load(Ordering::Acquire) != my_gen || guard.mode != "ntfs-mft" {
             break;
         }
         for vol in &mut guard.volumes {
@@ -991,6 +992,52 @@ fn scan_volume_slice(
 mod tests {
     use super::*;
     use crate::volume::NTFS_ROOT_FRN;
+
+    fn online(version: &str, count: u32) -> Option<PipeResponse> {
+        Some(PipeResponse::Status {
+            state: "ready".into(),
+            indexed_files: count,
+            indexed_volumes: vec!["C:".into()],
+            scan_ms: 12.0,
+            usn_watching: true,
+            error: None,
+            service_version: Some(version.into()),
+        })
+    }
+
+    #[test]
+    fn service_disconnect_is_retryable_and_replaces_stale_counts() {
+        let mut state = EngineState { state: "indexing".into(), ..Default::default() };
+        assert!(apply_probe(&mut state, online("0.6.1", 100)));
+        assert!(!apply_probe(&mut state, None));
+        assert!(state.reconnecting);
+        assert_eq!(state.state, "indexing");
+        assert_eq!(state.service_indexed_files, 0);
+        assert_eq!(state.service_version, None);
+        assert!(!state.usn_watching);
+        assert!(!apply_probe(&mut state, None));
+        assert!(apply_probe(&mut state, online("1.0.0", 125)));
+        assert_eq!(state.mode, "service");
+        assert!(!state.reconnecting);
+        assert_eq!(state.service_indexed_files, 125);
+        assert_eq!(state.service_version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn probes_respect_explicit_stop_and_keep_fallback_until_reconnected() {
+        let mut state = EngineState::default();
+        assert!(!apply_probe(&mut state, online("1.0.0", 10)));
+        assert_eq!(state.state, "idle");
+        state.mode = "fallback".into();
+        state.state = "ready".into();
+        state.volumes.push(VolumeIndex::new("C:".into()));
+        assert!(!apply_probe(&mut state, None));
+        assert_eq!(state.volumes.len(), 1);
+        assert!(!state.reconnecting);
+        assert!(apply_probe(&mut state, online("1.0.0", 10)));
+        assert!(state.volumes.is_empty());
+        assert_eq!(state.mode, "service");
+    }
 
     #[test]
     fn path_and_folder_filters_precede_candidate_truncation() {

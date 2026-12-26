@@ -1,4 +1,6 @@
-import { cleanup, computed, effect, Image, linkedSignal, platform, reduceMotion, Scroll, signal, View } from "nsh";
+import { activeTheme, colors } from "shadcn-nsh/theme";
+import { modalCorners, panelStyle, previewStyle } from "../ui/chrome";
+import { cleanup, colorScheme, computed, effect, Image, linkedSignal, reduceMotion, Scroll, signal, View } from "nsh";
 import { Dialog as BaseDialog, TextView } from "nsh/base";
 import type { FileEntry } from "explorer-fs";
 import { FilePreview, type FilePreviewResult } from "file-preview";
@@ -74,7 +76,8 @@ function isRecommendedPluginBusy(rec: RecommendedPluginMatch): boolean {
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
-  const svgCanvasTone = signal<"light" | "dark">("light");
+  const svgToneOverride = signal<"light" | "dark" | null>(null);
+  const svgCanvasTone = () => svgToneOverride() ?? colorScheme();
 
   // A Quick Look target is a snapshot. Follow its listing revision while it stays open.
   const liveTarget = computed((prev: FileEntry | null | undefined) => {
@@ -309,39 +312,40 @@ export function QuickLookModal() {
       }}
       accessibilityLabel={t("common.quickLook")}
       animation={reduceMotion() || transition.origin() ? "none" : "fade"}
-      backdropClass={platform.desktop ? "bg-black/35" : "bg-black/55"}
+      backdropStyle={{ backgroundColor: colors.scrim }}
       class="relative m-auto w-[860px] max-w-[92%] h-[620px] max-h-[88%]"
     >
       <If when={isOpen()}>
         <View
           testID="quick-look-modal"
           ref={transition.setPanel}
+          style={panelStyle("modal")}
           focusable
-          class={`flex-1 min-h-0 rounded-xl border border-border bg-popover shadow-2xl focus-visible:outline-none ${transition.origin() ? "" : "overflow-hidden"}`}
+          class={`flex-1 min-h-0 border bg-popover focus-visible:outline-none ${transition.origin() ? "" : "overflow-hidden"}`}
         >
             {/* Header Bar */}
-            <View class="h-12 flex-row items-center justify-between gap-3 rounded-t-xl border-b border-border bg-card px-4">
+            <View style={modalCorners("top")} class="h-12 flex-row items-center justify-between gap-3 border-b border-border bg-card px-4">
               <View class="flex-1 min-w-0 flex-row items-center gap-2 overflow-hidden">
                 <View class="shrink-0">
                   <FileEntryIcon entry={entry()} size={16} />
                 </View>
-                <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+                <Text variant="section" class="min-w-0 flex-1 truncate text-foreground">
                   {entry().name}
                 </Text>
                 <View class="shrink-0 flex-row items-center gap-2">
                   <Badge label={kindLabel(entry())} />
                   <If when={!entry().isDir}>
-                    <Text class="text-xs text-muted-foreground tabular-nums">
+                    <Text variant="detail" class="text-muted-foreground tabular-nums">
                       {formatBytes(entry().size)}
                     </Text>
                   </If>
                   <If when={activeData()?.mode === "directory"}>
-                    <Text class="text-xs text-muted-foreground tabular-nums">
+                    <Text variant="detail" class="text-muted-foreground tabular-nums">
                       {t("statusBar.countMany", { count: activeData()?.childCount ?? 0 })}
                     </Text>
                   </If>
                   <If when={activeData()?.mode === "pdf" && (activeData()?.pdfPageCount ?? 1) === 1}>
-                    <Text class="text-xs text-muted-foreground tabular-nums">
+                    <Text variant="detail" class="text-muted-foreground tabular-nums">
                       {t("quickLook.onePage")}
                     </Text>
                   </If>
@@ -352,7 +356,7 @@ export function QuickLookModal() {
                       !showSvgRendered()
                     }
                   >
-                    <Text class="text-xs text-muted-foreground tabular-nums">
+                    <Text variant="detail" class="text-muted-foreground tabular-nums">
                       {t("quickLook.lines", { count: activeData()?.lineCount ?? 0 })}
                     </Text>
                   </If>
@@ -365,14 +369,14 @@ export function QuickLookModal() {
                     else={
                       <If when={imageDims()[imageRevision(entry())]}>
                         {(dims) => (
-                          <Text class="text-xs text-muted-foreground tabular-nums">
+                          <Text variant="detail" class="text-muted-foreground tabular-nums">
                             {dims().width} × {dims().height} px
                           </Text>
                         )}
                       </If>
                     }
                   >
-                    <Text class="text-xs text-muted-foreground tabular-nums">
+                    <Text variant="detail" class="text-muted-foreground tabular-nums">
                       {activeData()?.svgWidth} × {activeData()?.svgHeight} px
                     </Text>
                   </If>
@@ -408,7 +412,7 @@ export function QuickLookModal() {
                           : t("quickLook.svgLightCanvas")
                       }
                       onPress={() =>
-                        svgCanvasTone.set(svgCanvasTone() === "light" ? "dark" : "light")
+                        svgToneOverride.set(svgCanvasTone() === "light" ? "dark" : "light")
                       }
                     />
                   </If>
@@ -520,7 +524,7 @@ export function QuickLookModal() {
             </View>
 
             {/* Preview Body */}
-            <View class="flex-1 min-h-0 rounded-b-xl bg-background">
+            <View style={modalCorners("bottom")} class="flex-1 min-h-0 bg-background">
               <If
                 when={isPasswordBlocked()}
                 else={
@@ -567,21 +571,21 @@ export function QuickLookModal() {
                                                     else={
                                                       /* Folder / Binary summary card (+ optional plugin install CTA) */
                                                       <View class="flex-1 items-center justify-center gap-4 p-8">
-                                                        <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
+                                                        <View style={previewStyle()} class="size-24 items-center justify-center bg-card border border-border">
                                                           <FileEntryIcon entry={entry()} size={48} />
                                                         </View>
                                                         <View class="items-center gap-1">
-                                                          <Text class="text-base font-semibold text-foreground">
+                                                          <Text variant="page" class="text-foreground">
                                                             {entry().name}
                                                           </Text>
-                                                          <Text class="text-xs text-muted-foreground">
+                                                          <Text variant="detail" class="text-muted-foreground">
                                                             {kindLabel(entry())}
                                                             {entry().isDir
                                                               ? ` • ${t("statusBar.countMany", { count: activeData()?.childCount ?? 0 })}`
                                                               : ` • ${formatBytes(entry().size)}`}
                                                             {` • ${t("quickLook.modified", { date: formatDate(entry().modifiedMs) })}`}
                                                           </Text>
-                                                          <Text class="select-text pt-1 font-mono text-xs text-muted-foreground">
+                                                          <Text variant="detail" class="select-text pt-1 font-mono text-muted-foreground">
                                                             {entry().path}
                                                           </Text>
                                                         </View>
@@ -596,13 +600,14 @@ export function QuickLookModal() {
                                                           {(rec) => (
                                                             <View
                                                               testID="quick-look-plugin-recommendation"
-                                                              class="mt-2 max-w-[440px] items-center gap-2.5 rounded-xl border border-border bg-card px-5 py-3.5"
+                                                              style={panelStyle("card")}
+                                                              class="mt-2 max-w-[440px] items-center gap-2.5 border bg-card px-5 py-3.5"
                                                             >
                                                               <If
                                                                 when={rec().kind === "official"}
                                                                 else={
                                                                   <>
-                                                                    <Text class="text-center text-xs text-muted-foreground">
+                                                                    <Text variant="detail" class="text-center text-muted-foreground">
                                                                       {t("settings.plugins.recommendEnableHint", {
                                                                         name: recommendedPluginDisplayName(
                                                                           rec(),
@@ -625,7 +630,7 @@ export function QuickLookModal() {
                                                                   </>
                                                                 }
                                                               >
-                                                                <Text class="text-center text-xs text-muted-foreground">
+                                                                <Text variant="detail" class="text-center text-muted-foreground">
                                                                   {t("settings.plugins.recommendInstallHint", {
                                                                     name: recommendedPluginDisplayName(
                                                                       rec(),
@@ -687,14 +692,15 @@ export function QuickLookModal() {
                                                     >
                                                       <If when={activeData()?.kvTitle}>
                                                         {(heading) => (
-                                                          <Text class="text-sm font-semibold text-foreground">
+                                                          <Text variant="section" class="text-foreground">
                                                             {heading()}
                                                           </Text>
                                                         )}
                                                       </If>
                                                       <View
                                                         testID="quick-look-kv-table"
-                                                        class="overflow-hidden rounded-xl border border-border bg-card"
+                                                        style={panelStyle("card")}
+                                                        class="overflow-hidden border bg-card"
                                                       >
                                                         <Each
                                                           of={activeData()?.kvItems ?? []}
@@ -702,10 +708,10 @@ export function QuickLookModal() {
                                                         >
                                                           {(row) => (
                                                             <View class="flex-row items-start justify-between gap-4 border-b border-border/60 px-4 py-2.5">
-                                                              <Text class="w-40 shrink-0 text-xs font-medium text-muted-foreground">
+                                                              <Text variant="detail" class="w-40 shrink-0 font-medium text-muted-foreground">
                                                                 {row().label}
                                                               </Text>
-                                                              <Text class="flex-1 select-text font-mono text-xs text-foreground">
+                                                              <Text class="flex-1 select-text font-mono text-foreground">
                                                                 {row().value}
                                                               </Text>
                                                             </View>
@@ -726,7 +732,7 @@ export function QuickLookModal() {
                                                     <View class="flex-1 min-h-0">
                                                       <If when={activeData()?.truncated}>
                                                         <View class="h-7 flex-row items-center border-b border-border bg-card px-4">
-                                                          <Text class="text-xs text-muted-foreground">
+                                                          <Text variant="detail" class="text-muted-foreground">
                                                             {t("quickLook.truncatedNotice", {
                                                               limit: formatBytes(previewTextMaxKb() * 1024),
                                                               size: formatBytes(entry().size),
@@ -809,11 +815,13 @@ export function QuickLookModal() {
                         <View class="flex-1 items-center justify-center p-4">
                           <View
                             testID={activeData()?.mode === "svg" ? "quick-look-svg-preview" : "quick-look-image-preview"}
+                            style={activeData()?.mode === "svg" ? {
+                              ...previewStyle(),
+                              backgroundColor: activeTheme().theme.cssVars[svgCanvasTone()].card,
+                            } : undefined}
                             class={
                               activeData()?.mode === "svg"
-                                ? `relative size-full items-center justify-center overflow-hidden rounded-lg border border-border p-4 ${
-                                    svgCanvasTone() === "light" ? "bg-white" : "bg-[#18181b]"
-                                  }`
+                                ? "relative size-full items-center justify-center overflow-hidden border border-border p-4"
                                 : "relative size-full items-center justify-center"
                             }
                           >
@@ -875,23 +883,23 @@ export function QuickLookModal() {
                   >
                     <View class="flex-1 items-center justify-center">
                       <If when={showSlowLoading() || (localRaster() && imageUrl() === undefined)}>
-                        <Text class="text-sm text-muted-foreground">{t("quickLook.loading")}</Text>
+                        <Text variant="detail" class="text-muted-foreground">{t("quickLook.loading")}</Text>
                       </If>
                     </View>
                   </If>
                 }
               >
                 <View class="flex-1 items-center justify-center gap-4 p-8">
-                  <View class="size-16 items-center justify-center rounded-2xl border border-border bg-card">
+                  <View style={previewStyle()} class="size-16 items-center justify-center border border-border bg-card">
                     <Icon name="lock" size={28} tone="muted" />
                   </View>
                   <View class="items-center gap-1">
-                    <Text class="text-base font-semibold text-foreground">
+                    <Text variant="page" class="text-foreground">
                       {classifyArchivePasswordError(previewRes.error()) === "invalid"
                         ? t("dialogs.wrongPasswordTitle")
                         : t("dialogs.encryptedArchiveTitle")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">{entry().name}</Text>
+                    <Text variant="detail" class="text-muted-foreground">{entry().name}</Text>
                   </View>
                   <Button
                     label={t("dialogs.enterPasswordAction")}

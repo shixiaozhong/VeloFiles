@@ -1,6 +1,5 @@
 // Opt-in dynamic Smart Collections (`smart://`) settings section with unified CRUD management.
 import { View } from "nsh";
-import { Switch } from "nsh/base";
 import { folderTitleFromPath } from "../../format";
 import { t } from "../../i18n";
 import {
@@ -18,7 +17,7 @@ import {
   smartCollectionsMaxDepth,
   type SmartCollection,
 } from "../../store";
-import { Badge, Button, Icon, IconButton, Text, TruncatedText } from "../../ui";
+import { Switch, Badge, Button, Icon, IconButton, Text, TruncatedText } from "../../ui";
 import {
   OptionChip,
   SettingCard,
@@ -51,16 +50,14 @@ export function SmartCollectionsPluginSettings() {
           <Switch
             testID="settings-smart-recursive-toggle"
             checked={smartCollectionsDefaultRecursive()}
-            onChange={({ checked }) => setSmartCollectionsDefaultRecursive(checked)}
+            onCheckedChange={(checked) => setSmartCollectionsDefaultRecursive(checked)}
             accessibilityLabel={t("settings.smart.defaultRecursiveA11y")}
-            trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-            thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
           />
         }
       >
         <If when={smartCollectionsDefaultRecursive()}>
           <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {t("settings.smart.defaultDepthLabel")}
             </Text>
             <View class="flex-row items-center gap-1.5">
@@ -97,7 +94,7 @@ export function SmartCollectionsPluginSettings() {
           <If
             when={smartCollections().length > 0}
             else={
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("smartCollections.sidebarEmpty")}
               </Text>
             }
@@ -118,7 +115,7 @@ export function SmartCollectionsPluginSettings() {
                         <View class="min-w-0 flex-row items-center gap-1.5">
                           <TruncatedText
                             text={smartCollectionDisplayName(col())}
-                            class="min-w-0 shrink truncate text-xs font-medium text-foreground"
+                            class="min-w-0 shrink truncate font-medium text-foreground"
                           />
                           <If when={scopeLabel().length > 0}>
                             <Badge label={scopeLabel()} class="shrink-0" />
@@ -126,7 +123,7 @@ export function SmartCollectionsPluginSettings() {
                         </View>
                         <TruncatedText
                           text={formatCollectionConditionsLine(col())}
-                          class="truncate text-[11px] text-muted-foreground"
+                          variant="caption" class="truncate text-muted-foreground"
                         />
                       </View>
                       <View class="shrink-0 flex-row items-center gap-1">

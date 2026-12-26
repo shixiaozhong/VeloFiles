@@ -1,3 +1,4 @@
+import { containerShape, panelStyle } from "./src/ui/chrome";
 import type { InputRef, MouseEvent } from "nsh";
 import { cleanup, effect, Image, mount, signal, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
@@ -23,9 +24,12 @@ import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { DiskTreeView } from "./src/components/DiskTreeView";
 import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
-import { FileDragGhost } from "./src/components/FileDragGhost";
+import { PaneDropSurface } from "./src/components/PaneDrag";
 import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
+import { createWindowTabDrop, workspaceTabDrop } from "./src/components/tabDrag";
+import { fileDragWindow } from "./src/components/fileDrag";
+import { createFileDragPointer, FileDragPreview } from "./src/components/FileDragGhost";
 import { resolveMouseNavigationAction } from "./src/components/explorerMouseInteractions";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { OnboardingModal } from "./src/components/OnboardingModal";
@@ -61,7 +65,7 @@ import {
   wallpaperSurfaceOpacity,
   cancelInlineRename,
   cancelUpdateDownload,
-  cleanupWindowDragRefs,
+  cleanupWindowDrags,
   cleanupWindowShelf,
   closeLauncher,
   closeOnboardingModal,
@@ -105,10 +109,11 @@ import {
   refreshKnownFolderShortcuts,
   registerTabsStore,
   registerWindowActionUi,
-  registerWorkspaceDropRef,
   removeExplorerWindow,
   scheduleStartupUpdateCheck,
   setDetailsWidth,
+  setFileDragCopyMode,
+  setTabDragShift,
   setFocusedWindowId,
   setSidebarWidth,
   shortcutRecording,
@@ -125,7 +130,6 @@ import {
   WindowActionUiProvider,
   WindowIdProvider,
   workspaceSplitDropSide,
-  workspaceSwapDropSide,
   type ExplorerWindowSpec,
   type PaneId,
 } from "./src/store";
@@ -157,12 +161,15 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
 
   const hasBackdrop = () => surfaceBackdropTranslucent();
   const isAcrylic = () => hasBackdrop() && windowBackdrop() === "popover";
-  cleanup(() => registerWorkspaceDropRef(null));
+  const windowTabDrop = createWindowTabDrop();
+  const filePointer = createFileDragPointer();
 
   // Use onMouseUp rather than onAuxClick for window-level Back/Forward side buttons:
   // pressing thumb side buttons (XButton1/XButton2) frequently nudges the pointer past
   // onAuxClick's press slop, and rapid consecutive presses send WM_XBUTTONDBLCLK on Windows.
   const handleWindowMouseUp = (e: MouseEvent) => {
+    fileDragWindow.mouseUp(e);
+    windowTabDrop.mouseUp(e);
     const allowed =
       shortcutRecording() === null &&
       activeDialog() === null &&
@@ -185,12 +192,37 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   return (
     <View
       testID={`explorer-window-${props.windowId}`}
-      onTouchStartCapture={() => {
+      onTouchStartCapture={(e) => {
         setFocusedWindowId(props.windowId);
+        filePointer.track(e);
+        fileDragWindow.start(e);
+        windowTabDrop.start(e);
         notePrimaryPointerPress();
       }}
+      onTouchMoveCapture={(e) => {
+        filePointer.track(e);
+        fileDragWindow.move(e);
+        setTabDragShift(e.modifiers.shift);
+      }}
+      onTouchEndCapture={(e) => {
+        fileDragWindow.end(e);
+        windowTabDrop.end(e);
+      }}
+      onTouchCancelCapture={fileDragWindow.cancel}
+      canDrop={fileDragWindow.canDrop}
+      onDragEnter={fileDragWindow.enter}
+      onDragLeave={fileDragWindow.leave}
+      onDrop={fileDragWindow.drop}
       onContextMenu={() => dismissOpenContextMenus()}
       onMouseUp={handleWindowMouseUp}
+      onKeyDown={(e) => {
+        if (e.key === "Control") setFileDragCopyMode(true);
+        if (e.key === "Shift") setTabDragShift(true);
+      }}
+      onKeyUp={(e) => {
+        if (e.key === "Control") setFileDragCopyMode(false);
+        if (e.key === "Shift") setTabDragShift(false);
+      }}
       class={
         !hasBackdrop()
           ? "relative flex-1 bg-background"
@@ -199,6 +231,15 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
             : "relative flex-1 bg-transparent"
       }
     >
+      <PaneDropSurface zone={null} />
+      <PaneDropSurface zone="tabbar" />
+      <View
+        style={windowTabDrop.style()}
+        canDrop={windowTabDrop.canDrop}
+        onDragOver={windowTabDrop.over}
+        onDragLeave={windowTabDrop.leave}
+        onDrop={windowTabDrop.drop}
+      />
       <If when={wallpaperPluginActive() ? wallpaperActiveImageUri() : null}>
         {(uri) => (
           <View
@@ -222,6 +263,20 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         )}
       </If>
 
+      {/* One continuous tint over the wallpaper or DWM material. A separate
+          workspace tint creates a seam at the sidebar and below the toolbar. */}
+      <If when={chromeTranslucent()}>
+        <View
+          testID="explorer-surface-tint"
+          class="pointer-events-none absolute inset-0 bg-background"
+          style={{
+            opacity: wallpaperPluginActive()
+              ? wallpaperSurfaceOpacity() / 100
+              : isAcrylic() ? 0.65 : 0.7,
+          }}
+        />
+      </If>
+
       <If when={canNavigateFileList()}>
         <FileListKeymap />
       </If>
@@ -241,7 +296,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1 min-h-0"
-        handleClass="bg-border group-hover:bg-primary/50 group-active:bg-primary transition-colors"
+        handleClass={`${isSettingsView(currentPath()) ? "my-3 rounded-full bg-border/60" : "bg-border"} group-hover:bg-primary/50 group-active:bg-primary transition-colors`}
         handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-50 transition"
         handleAccessibilityLabel={t("app.resizeSidebar")}
       >
@@ -261,29 +316,11 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         <ResizablePanel minSize={420}>
           <View
             class={
-              !chromeTranslucent() && !wallpaperPluginActive()
-                ? "relative flex-1 min-w-0 bg-card"
-                : chromeTranslucent()
-                  ? "relative flex-1 min-w-0 rounded-tl-lg border-t border-l border-border/60"
-                  : "relative flex-1 min-w-0"
+              chromeTranslucent()
+                ? "relative flex-1 min-w-0 bg-transparent"
+                : "relative flex-1 min-w-0 bg-card"
             }
           >
-            <If when={chromeTranslucent() || wallpaperPluginActive()}>
-              <View
-                class={
-                  chromeTranslucent()
-                    ? "pointer-events-none absolute inset-0 rounded-tl-lg bg-card"
-                    : "pointer-events-none absolute inset-0 bg-card"
-                }
-                style={{
-                  opacity: wallpaperPluginActive()
-                    ? wallpaperSurfaceOpacity() / 100
-                    : isAcrylic()
-                      ? 0.65
-                      : 0.55,
-                }}
-              />
-            </If>
             <AppErrorBoundary scope="workspace" onGoHome={() => navigate(HOME_VIEW_PATH)}>
               <If
                 when={isSettingsView(currentPath())}
@@ -300,7 +337,10 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                             </If>
 
                             <View
-                              ref={(r) => registerWorkspaceDropRef(r)}
+                              canDrop={workspaceTabDrop.canDrop}
+                              onDragOver={workspaceTabDrop.over}
+                              onDragLeave={workspaceTabDrop.leave}
+                              onDrop={workspaceTabDrop.drop}
                               class="relative flex-1 min-h-0 min-w-0"
                             >
                               <ResizablePanelGroup
@@ -346,36 +386,25 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                                 </ResizablePanel>
                               </ResizablePanelGroup>
 
-                              <If when={workspaceSplitDropSide() ?? workspaceSwapDropSide()}>
-                                {(side) => {
-                                  const isSwap = () => workspaceSwapDropSide() !== null;
-                                  return (
-                                    <View
-                                      testID="tab-split-drop-preview"
-                                      style={{ pointerEvents: "none" }}
-                                      class={`absolute inset-y-2 z-20 items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10 ${
-                                        side() === "left"
-                                          ? "left-2 right-1/2 mr-1"
-                                          : "left-1/2 right-2 ml-1"
-                                      }`}
-                                    >
-                                      <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
-                                        <Icon
-                                          name={isSwap() ? "arrow-left-right" : "columns-2"}
-                                          size={16}
-                                          tone="primary"
-                                        />
-                                        <Text class="text-xs font-semibold text-foreground">
-                                          {isSwap()
-                                            ? t("app.dropSwapPanes")
-                                            : side() === "left"
-                                              ? t("app.dropSplitLeft")
-                                              : t("app.dropSplitRight")}
-                                        </Text>
-                                      </View>
+                              <If when={workspaceSplitDropSide()}>
+                                {(side) => (
+                                  <View
+                                    testID="tab-split-drop-preview"
+                                    style={{ ...containerShape(), pointerEvents: "none" }}
+                                    class={`absolute inset-y-2 z-20 items-center justify-center border-2 border-dashed border-primary bg-primary/10 ${
+                                      side() === "left"
+                                        ? "left-2 right-1/2 mr-1"
+                                        : "left-1/2 right-2 ml-1"
+                                    }`}
+                                  >
+                                    <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
+                                      <Icon name="columns-2" size={16} tone="primary" />
+                                      <Text variant="control" class="font-semibold text-foreground">
+                                        {side() === "left" ? t("app.dropSplitLeft") : t("app.dropSplitRight")}
+                                      </Text>
                                     </View>
-                                  );
-                                }}
+                                  </View>
+                                )}
                               </If>
                             </View>
 
@@ -424,7 +453,6 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         <SmartCollectionDialog />
       </If>
       <TransferConflictDialog />
-      <FileDragGhost />
       <PropertiesDialog />
       <AppErrorBoundary scope="quick-look">
         <QuickLookModal />
@@ -436,6 +464,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
       <OnboardingModal />
       <PluginAccessDialog windowId={props.windowId} />
       <ToastStack transferHeight={transferHeight()} />
+      <FileDragPreview pointer={filePointer} />
     </View>
   );
 }
@@ -457,7 +486,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
   cleanup(() => {
     unregisterTabsStore(spec.id, tabsStore);
     unregisterWindowActionUi(spec.id, actionUi);
-    cleanupWindowDragRefs(spec.id);
+    cleanupWindowDrags(spec.id);
     cleanupWindowShelf(spec.id);
     closeReleaseNotesModal(spec.id);
     closeOnboardingModal(spec.id);

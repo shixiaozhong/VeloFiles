@@ -8,6 +8,7 @@ import {
   isAccentColor,
   isColorStyle,
   isThemePreference,
+  isDesignTheme,
   normalizeFontSizePreference,
   normalizeHexColor,
 } from "../../ui";
@@ -95,6 +96,9 @@ export const prefsHydrated: Promise<void> = Promise.all([
         saved.detailsWidth <= 420
       ) {
         state._detailsWidth.set(saved.detailsWidth);
+      }
+      if (isDesignTheme(saved.designTheme)) {
+        state._designTheme.set(saved.designTheme);
       }
       if (isThemePreference(saved.theme)) {
         state._themePref.set(saved.theme);

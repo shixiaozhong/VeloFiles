@@ -1,10 +1,12 @@
-import { accentColor as systemAccentColor, batch, setColorScheme, setTheme } from "nsh";
+import { accentColor as systemAccentColor, batch, setColorScheme } from "nsh";
+import { declareWindowBackdrop } from "shadcn-nsh/theme";
 import { OsShell } from "os-shell";
 import { applyLanguagePreference, type LanguagePreference } from "../../i18n";
 import {
   applyUiFontFamily,
   applyUiFontSize,
-  buildExplorerTheme,
+  applyDesignTheme,
+  type DesignTheme,
   DEFAULT_FONT_SIZE,
   normalizeFontSizePreference,
   normalizeHexColor,
@@ -20,6 +22,7 @@ import {
   _detailsOpen,
   _sidebarWidth,
   _detailsWidth,
+  _designTheme,
   _themePref,
   _accentColor,
   _customAccentColor,
@@ -79,6 +82,7 @@ function scheduleAfterTwoFrames(cb: () => void) {
 }
 
 export function applyWindowBackdropTransition(next: WindowBackdropPreference) {
+  declareWindowBackdrop(next);
   cancelBackdropStaging();
   const currentNative = _nativeWindowBackdrop();
   const currentTranslucent = _surfaceBackdropTranslucent();
@@ -139,10 +143,9 @@ export function applyAppearance(
   style: ColorStyle = _colorStyle(),
 ) {
   batch(() => {
+    declareWindowBackdrop(_windowBackdrop());
     applyUiFontFamily(fontFamily);
-    setTheme(
-      buildExplorerTheme(pref, accent, fontFamily, systemAccentColor(), customHex, style),
-    );
+    applyDesignTheme(_designTheme(), pref, accent, fontFamily, systemAccentColor(), customHex, style);
     setColorScheme(pref === "dark-gray" ? "dark" : pref);
   });
 }
@@ -163,6 +166,7 @@ export const sidebarOpen = () => _sidebarOpen();
 export const detailsOpen = () => _detailsOpen();
 export const sidebarWidth = () => _sidebarWidth();
 export const detailsWidth = () => _detailsWidth();
+export const designTheme = () => _designTheme();
 export const themePref = () => _themePref();
 export const accentColor = () => _accentColor();
 export const customAccentColor = () => _customAccentColor();
@@ -176,6 +180,15 @@ export const systemFontsLoaded = () => _systemFontsLoaded();
 export const windowBackdrop = () => _windowBackdrop();
 export const nativeWindowBackdrop = () => _nativeWindowBackdrop();
 export const surfaceBackdropTranslucent = () => _surfaceBackdropTranslucent();
+
+export function setDesignTheme(design: DesignTheme) {
+  if (_designTheme() === design) return;
+  batch(() => {
+    _designTheme.set(design);
+    applyCurrentAppearance();
+  });
+  persistPrefs();
+}
 
 export function setThemePreference(pref: ThemePreference) {
   if (_themePref() === pref) return;

@@ -54,3 +54,12 @@ export function mergePluginCatalog(base: OfficialPluginCatalogItem[], entries: O
   }
   return Array.from(merged.values());
 }
+
+// Release builds bundle the complete published history. Source builds contain
+// one local manifest per plugin without a digest until the package is signed.
+export function initialPluginCatalog(entries: OfficialPluginCatalogItem[], platform: string, current = app.version) {
+  if (entries.some((item) => item.packages?.[platform]?.sha256)) {
+    return mergePluginCatalog([], entries, platform, current);
+  }
+  return entries.filter((item) => isCompatiblePlugin(item, current));
+}

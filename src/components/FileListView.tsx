@@ -1,3 +1,4 @@
+import { containerShape, panelStyle } from "../ui/chrome";
 import type { ListRef, ViewRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
@@ -37,7 +38,6 @@ import {
   HOME_VIEW_PATH,
   inlineRename,
   isArchiveView,
-  isDropTargetHovered,
   isFavorite,
   isHomeView,
   isLinuxView,
@@ -72,7 +72,6 @@ import {
   propertiesEntry,
   quickLookEntry,
   refresh,
-  registerDropTarget,
   removeFavorite,
   requestGitStatusForDir,
   requestPaneFocus,
@@ -87,20 +86,19 @@ import {
   setSearchScope,
   setViewMode,
   shortcutRecording,
-  startFileDrag,
   supportsColumnsViewForPath,
   tagColorFromPath,
   unlockArchiveAndRefresh,
   tagDef,
   typeAheadChar,
   typeAheadState,
-  unregisterDropTarget,
   type PaneId,
 } from "../store";
 import {
   createViewZoomWheelStepper,
   stepViewZoomPreset,
 } from "./explorerMouseInteractions";
+import { PaneDropSurface } from "./PaneDrag";
 import { FileColumnsView } from "./FileColumnsView";
 import { HomeView } from "./HomeView";
 import { ShellContextMenuHost } from "./ShellContextMenu";
@@ -112,6 +110,7 @@ import {
   COMPACT_LIST_COL_WIDTH,
   FileCompactList,
 } from "./file-list/FileCompactList";
+import { createFolderDropTarget } from "./fileDrag";
 import { cancelPendingRename, createExternalDrop } from "./file-list/fileListInteractions";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
@@ -164,18 +163,32 @@ export function FileListView(props: {
   const isActive = () => activePane() === pane();
   const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
 
+  // Selection and focus live on the active tab, so every click replaces `activeTab()`.
+  // View settings that only depend on the pane path are read through computed primitives:
+  // they re-evaluate but keep their old value, so the row sources below stay identical and
+  // the virtualized <List> is not re-diffed (which shifts the scroll position) on a click.
+  const panePath = computed(() => state().path);
+  const paneQuery = computed(() => state().searchQuery);
+  const paneGroup = computed(() => paneGroupBy(pane()));
+  const paneSortKeySig = computed(() => paneSortKey(pane()));
+  const paneSortDirSig = computed(() => paneSortDir(pane()));
+  const paneGridSizeSig = computed(() => paneGridSize(pane()));
+  const paneIsGlobal = computed(() => paneIsGlobalSearch(pane()));
+  const paneGridColumns = computed(() => paneGridColumnCount(pane()));
+  const paneListRows = computed(() => paneListRowCount(pane()));
+  const dualPane = computed(() => dualPaneEnabled());
+
   const normalizeDirKey = (p: string) =>
     p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 
-  const groupCollapsePrefix = () =>
-    `${normalizeDirKey(state().path)}::${paneGroupBy(pane())}::`;
+  const groupCollapsePrefix = () => `${normalizeDirKey(panePath())}::${paneGroup()}::`;
 
   const entryGroups = computed<EntryGroup[]>(() => {
-    const group = paneGroupBy(pane());
+    const group = paneGroup();
     if (group === "none") return [];
     const list = entries();
-    const sKey = paneSortKey(pane());
-    const sDir = paneSortDir(pane());
+    const sKey = paneSortKeySig();
+    const sDir = paneSortDirSig();
     const gDir = group === sKey ? sDir : undefined;
     if (group === "size") {
       void folderSizesVersion();
@@ -191,7 +204,7 @@ export function FileListView(props: {
   });
 
   const collapsedGroupIds = computed<ReadonlySet<string> | null>(() => {
-    if (state().searchQuery.trim().length > 0) return null;
+    if (paneQuery().trim().length > 0) return null;
     const map = collapsedGroups();
     const prefix = groupCollapsePrefix();
     let set: Set<string> | null = null;
@@ -240,16 +253,14 @@ export function FileListView(props: {
   };
 
   const detailsRows = computed<IndexedDetailsListSource>(() => {
-    const groups =
-      paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
+    const groups = paneIsGlobal() || paneGroup() === "none" ? null : entryGroups();
     return createDetailsListSource(entries(), groups, collapsedGroupIds());
   });
 
-  const isListGrouped = () =>
-    !paneIsGlobalSearch(pane()) && paneGroupBy(pane()) !== "none" && entryGroups().length > 0;
+  const isListGrouped = () => !paneIsGlobal() && paneGroup() !== "none" && entryGroups().length > 0;
 
   const compactListColumns = computed<IndexedCompactListColumnSource>(() =>
-    createCompactListColumnSource(entries(), paneListRowCount(pane())),
+    createCompactListColumnSource(entries(), paneListRows()),
   );
 
   const compactListGroupedRows = computed<IndexedGridListSource>(() => {
@@ -257,20 +268,19 @@ export function FileListView(props: {
     return createGridListSource(
       entries(),
       groups,
-      paneGridColumnCount(pane()),
+      paneGridColumns(),
       "list",
       collapsedGroupIds(),
     );
   });
 
   const gridRows = computed<IndexedGridListSource>(() => {
-    const groups =
-      paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
+    const groups = paneIsGlobal() || paneGroup() === "none" ? null : entryGroups();
     return createGridListSource(
       entries(),
       groups,
-      paneGridColumnCount(pane()),
-      paneGridSize(pane()),
+      paneGridColumns(),
+      paneGridSizeSig(),
       collapsedGroupIds(),
     );
   });
@@ -279,8 +289,8 @@ export function FileListView(props: {
   const detailsViewportWidth = signal(0);
   const detailsCols = computed(() => {
     const raw = detailsColumnWidths();
-    const isGlobal = paneIsGlobalSearch(pane()) || isSmartView(state().path);
-    const showKind = !dualPaneEnabled() && !isGlobal;
+    const isGlobal = paneIsGlobal() || isSmartView(panePath());
+    const showKind = !dualPane() && !isGlobal;
     const actionsWidth = isGlobal ? 58 : 0;
     const fixedNonName =
       raw.modified + (showKind ? raw.kind : 0) + raw.size + actionsWidth + 18;
@@ -538,10 +548,10 @@ export function FileListView(props: {
   let folderSizeEffectSeq = 0;
   let gitEffectSeq = 0;
   let lastScanChannel = folderSizeChannel();
-  let lastScanPath = state().path;
+  let lastScanPath = panePath();
   effect(() => {
     const nextChannel = folderSizeChannel();
-    const nextPath = state().path;
+    const nextPath = panePath();
     if (nextChannel === lastScanChannel && nextPath === lastScanPath) return;
     const prevChannel = lastScanChannel;
     lastScanChannel = nextChannel;
@@ -559,7 +569,7 @@ export function FileListView(props: {
   // Optionally auto-calculate uncached folder sizes in the active folder.
   effect(() => {
     const enabled = autoCalculateFolderSizes();
-    const path = state().path;
+    const path = panePath();
     const list = entries();
     const channel = folderSizeChannel();
     const seq = ++folderSizeEffectSeq;
@@ -581,7 +591,7 @@ export function FileListView(props: {
     void gitMaxChildRepos();
     void gitMaxConcurrency();
     void gitRefreshSeq();
-    const path = state().path;
+    const path = panePath();
     const list = entries();
     const channel = gitStatusChannel();
     const seq = ++gitEffectSeq;
@@ -809,35 +819,18 @@ export function FileListView(props: {
     return set !== null && set.has(normalizeDirKey(path));
   };
 
-  const paneDropId = () => `pane:${pane()}`;
-  cleanup(() => unregisterDropTarget(paneDropId()));
-
   const canAcceptPaneDrop = () => !isNonDirectoryPath(state().path);
   const canDragEntries = () =>
     !isNonDirectoryPath(state().path) || isArchiveView(state().path);
   const entryDropDest = (entry: FileEntry): string =>
     entry.isDir && !isArchiveView(entry.path) ? entry.path : "";
 
-  const beginEntryDrag = (
-    entry: FileEntry,
-    pageX: number,
-    pageY: number,
-    copyMode: boolean,
-  ) => {
-    if (!canDragEntries()) return;
-    const selected = state().selectedPaths;
-    const dragPaths = selected.includes(entry.path) ? selected : [entry.path];
-    if (!selected.includes(entry.path)) {
-      selectOnly(entry.path, pane());
-    }
-    const visibleByPath = new Map(entries().map((item) => [item.path, item]));
-    const dirPaths = dragPaths.filter((p) => {
-      if (isArchiveView(p)) return false;
-      const found = visibleByPath.get(p);
-      return found ? found.isDir : p === entry.path && entry.isDir;
-    });
-    startFileDrag(dragPaths, entry.name, pane(), pageX, pageY, copyMode, dirPaths);
-  };
+  const paneDrop = createFolderDropTarget(
+    `pane:${pane()}`,
+    () => (canAcceptPaneDrop() ? state().path : ""),
+    () => folderTitleFromPath(state().path),
+    "pane",
+  );
 
   const entryMenuPaths = (entry: FileEntry) => {
     const selected = state().selectedPaths;
@@ -904,20 +897,11 @@ export function FileListView(props: {
           onMouseLeave={() => props.onHoverChange?.(false)}
           ref={(r) => {
             paneFocusRef = r;
-            registerDropTarget({
-              id: paneDropId(),
-              kind: "pane",
-              priority: 10,
-              ref: r,
-              getDestPath: () => (canAcceptPaneDrop() ? state().path : ""),
-              getLabel: () => {
-                const parsed = parseArchiveViewPath(state().path);
-                return parsed
-                  ? folderTitleFromPath(parsed.innerPath || parsed.archivePath)
-                  : folderTitleFromPath(state().path);
-              },
-            });
           }}
+          canDrop={paneDrop.canDrop}
+          onDragEnter={paneDrop.enter}
+          onDragLeave={paneDrop.leave}
+          onDrop={paneDrop.drop}
           focusable
           testID={`pane-${pane()}`}
           onFocus={() => setPaneTextFocus(pane(), false)}
@@ -965,7 +949,7 @@ export function FileListView(props: {
           onFileDragLeave={externalDrop.leave}
           onFileDrop={(e) => externalDrop.drop(e.uris)}
           class={`relative flex-1 min-w-0 bg-transparent focus-visible:outline-none ${
-            isDropTargetHovered(paneDropId()) ? "ring-2 ring-inset ring-primary/60" : ""
+            paneDrop.hovered() ? "ring-2 ring-inset ring-primary/60" : ""
           }`}
         >
       {/* Independent per-pane navigation bar & active focus highlight in Dual Pane mode */}
@@ -984,7 +968,7 @@ export function FileListView(props: {
             >
               <View class="flex-1 min-w-0 flex-row items-center gap-2">
                 <Icon name="hard-drive" size={14} tone="primary" />
-                <Text class="truncate text-xs text-foreground tabular-nums">
+                <Text variant="detail" class="truncate text-foreground tabular-nums">
                   {paneGlobalSearchMeta(pane()).loading
                     ? t("fileList.searchingAllDisks", { query: paneGlobalSearchMeta(pane()).query })
                     : t("fileList.globalSearchSummary", {
@@ -1061,7 +1045,6 @@ export function FileListView(props: {
                                 externalDrop={externalDrop}
                                 entryMenuPaths={entryMenuPaths}
                                 ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                                beginEntryDrag={beginEntryDrag}
                                 onListRef={(r) => setModeListRef("details", r)}
                                 onViewportWidth={(w) => {
                                   if (Math.abs(w - detailsViewportWidth()) >= 2) {
@@ -1092,7 +1075,6 @@ export function FileListView(props: {
                               externalDrop={externalDrop}
                               entryMenuPaths={entryMenuPaths}
                               ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                              beginEntryDrag={beginEntryDrag}
                               onListRef={(r) => setModeListRef("list", r)}
                               onViewportSize={(w, h) => {
                                 setPaneListViewportSize(pane(), w, h);
@@ -1121,7 +1103,6 @@ export function FileListView(props: {
                           externalDrop={externalDrop}
                           entryMenuPaths={entryMenuPaths}
                           ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                          beginEntryDrag={beginEntryDrag}
                           onListRef={(r) => setModeListRef("grid", r)}
                           onViewportWidth={(w) => setPaneGridViewportWidth(pane(), w)}
                           onScrollMetrics={(top, h) => {
@@ -1252,7 +1233,7 @@ export function FileListView(props: {
             }
           >
             <View class="flex-1 items-center justify-center">
-              <Text class="text-sm text-muted-foreground">{t("fileList.loadingFolder")}</Text>
+              <Text variant="detail" class="text-muted-foreground">{t("fileList.loadingFolder")}</Text>
             </View>
           </If>
         }
@@ -1354,8 +1335,8 @@ export function FileListView(props: {
         {(ta) => (
           <View
             testID={`pane-${pane()}-typeahead`}
-            style={{ pointerEvents: "none" }}
-            class={`absolute right-3 bottom-3 z-20 flex-row items-center gap-1.5 rounded-lg border px-2.5 py-1 shadow-md ${
+            style={{ ...panelStyle("popover", true), pointerEvents: "none" }}
+            class={`absolute right-3 bottom-3 z-20 flex-row items-center gap-1.5 border px-2.5 py-1 ${
               ta().matched
                 ? "border-primary/40 bg-popover"
                 : "border-destructive/40 bg-popover"
@@ -1363,7 +1344,7 @@ export function FileListView(props: {
           >
             <Icon name="search" size={12} tone={ta().matched ? "primary" : "muted"} />
             <Text
-              class={`text-xs font-medium font-mono ${
+              class={`font-medium font-mono ${
                 ta().matched ? "text-foreground" : "text-muted-foreground"
               }`}
             >
@@ -1373,19 +1354,23 @@ export function FileListView(props: {
         )}
       </If>
 
+      <If when={dualPaneEnabled()}>
+        <PaneDropSurface zone={pane()} />
+      </If>
+
       {/* External OS file drop target highlight */}
       <If when={Boolean(externalDrop.target())}>
         <View
-          style={{ pointerEvents: "none" }}
+          style={{ ...containerShape(), pointerEvents: "none" }}
           class={`absolute inset-2 z-20 items-center justify-center ${
             externalDrop.target() === state().path
-              ? "rounded-xl border-2 border-dashed border-primary bg-primary/10"
+              ? "border-2 border-dashed border-primary bg-primary/10"
               : ""
           }`}
         >
-          <View class="flex-row items-center gap-2 rounded-lg border border-primary/40 bg-popover px-4 py-2.5 shadow-lg">
+          <View style={panelStyle("popover", true)} class="flex-row items-center gap-2 border border-primary/40 bg-popover px-4 py-2.5">
             <Icon name="folder-plus" size={16} tone="primary" />
-            <Text class="text-xs font-semibold text-foreground">
+            <Text class="font-semibold text-foreground">
               {t("fileList.dropToCopyInto", { folder: folderTitleFromPath(externalDrop.target()) })}
             </Text>
           </View>

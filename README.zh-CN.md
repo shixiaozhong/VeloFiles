@@ -26,6 +26,7 @@
 
 ## 主要功能
 
+- **主题风格** — 在「设置 → 外观」中切换主题。默认使用 WinUI，另有 VeloFiles 经典、Apple、shadcn、Material 和 HeroUI。颜色模式和强调色单独保存。
 - **多标签与双栏**　在标签页之间切换文件夹，或把两个文件夹并排打开，直接在左右两栏之间拖放文件。
 - **文件暂存架**　从不同文件夹挑选文件，收集到暂存架后，一次复制、移动或打包。
 - **文件搜索**　输入拼音首字母查找文件，按扩展名或标签筛选结果。启用索引服务后，还能搜索整个磁盘。
@@ -140,6 +141,8 @@ Get-FileHash .\VeloFiles-v*-windows-*-setup.exe -Algorithm SHA256
 想参与开发？请参阅[开发指南](docs/DEVELOPMENT.zh-CN.md)、[插件开发协议](docs/PLUGINS.md)和[设计说明](DESIGN.md)。
 
 ## 致谢
+
+感谢 [shadcn-nsh](https://github.com/aningdev/shadcn-nsh) 提供主题系统和通用控件。
 
 感谢 [Native Shell (NSH)](https://nsh.dev/) 团队提供原生桌面框架，感谢 [Rust](https://www.rust-lang.org/) 社区维护 VeloFiles 所依赖的工具和库，也感谢 [Lucide](https://lucide.dev/) 贡献界面图标。
 

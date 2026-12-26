@@ -1,10 +1,12 @@
+import { compactPress, focusRing, navigationStyle, rowFeedback } from "../ui/chrome";
 // Navigation sidebar composing Quick Access, Favorites/Tags, Cloud Drives, This PC tree, WSL, Trash, and Settings footer.
-import { Scroll, signal, View } from "nsh";
+import { computed, linkedSignal, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../i18n";
 import {
   activeDialog,
   currentPath,
+  draggingShortcut,
   HOME_VIEW_PATH,
   isHomeView,
   isTrashView,
@@ -21,7 +23,7 @@ import {
   smartCollectionDialog,
   TRASH_VIEW_PATH,
 } from "../store";
-import { ContextMenu, Icon, MenuItem, MOTION_CLASSES, Separator, Text } from "../ui";
+import { ContextMenu, Icon, MenuItem, Separator, Text } from "../ui";
 import { SidebarCloudSection } from "./sidebar/SidebarCloudSection";
 import { SidebarFavoritesSection } from "./sidebar/SidebarFavoritesSection";
 import { SidebarFooter } from "./sidebar/SidebarFooter";
@@ -30,21 +32,19 @@ import {
   normalizeSidebarPath,
   SidebarShortcutsKeymap,
 } from "./sidebar/sidebarShared";
-import { createSidebarShortcutDragController } from "./sidebar/sidebarShortcutDrag";
 import { SidebarTreeSection } from "./sidebar/SidebarTreeSection";
 import { SidebarWslSection } from "./sidebar/SidebarWslSection";
 import { isMiddleAuxClick } from "./explorerMouseInteractions";
 
 export function Sidebar() {
-  const favoritesOpen = signal(true);
+  // Reopen the destination on shortcut drags without expanding it for normal files.
+  const movingShortcut = computed(() => !!draggingShortcut());
+  const favoritesOpen = linkedSignal(() => {
+    movingShortcut();
+    return true;
+  });
   const focusedShortcutPath = signal<string | null>(null);
   const extDragOverSidebar = signal(false);
-
-  const drag = createSidebarShortcutDragController({
-    ensureFavoritesOpen: () => {
-      if (!favoritesOpen()) favoritesOpen.set(true);
-    },
-  });
 
   const sidebarOverlaysIdle = () =>
     !activeDialog() &&
@@ -88,7 +88,10 @@ export function Sidebar() {
             selected={isHomeView(currentPath())}
             accessibilityLabel={t("common.home")}
             onPress={() => navigate(HOME_VIEW_PATH)}
-            class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 hover:bg-sidebar-accent active:bg-accent selected:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+            style={navigationStyle()}
+            activeStyle={compactPress().activeStyle}
+            focusVisibleStyle={focusRing()}
+            class={`h-8 flex-row items-center gap-2.5 px-3 ${rowFeedback(isHomeView(currentPath()))}`}
           >
             <Icon
               name="home"
@@ -96,7 +99,7 @@ export function Sidebar() {
               tone={isHomeView(currentPath()) ? "primary" : "folder"}
             />
             <Text
-              class={`text-[13px] ${
+              class={`${
                 isHomeView(currentPath())
                   ? "font-semibold text-foreground"
                   : "text-sidebar-foreground"
@@ -109,7 +112,6 @@ export function Sidebar() {
 
         {/* Draggable Quick Access Icon Grid (3 per row, interoperable with Favorites below) */}
         <SidebarQuickGrid
-          drag={drag}
           isShortcutCursor={isShortcutCursor}
           onFocusShortcut={(p) => focusedShortcutPath.set(p)}
         />
@@ -118,7 +120,6 @@ export function Sidebar() {
 
         {/* Draggable Favorites / Tags / Smart Collections Tabbed Section */}
         <SidebarFavoritesSection
-          drag={drag}
           favoritesOpen={() => favoritesOpen()}
           setFavoritesOpen={(open) => favoritesOpen.set(open)}
           toggleFavoritesOpen={() => favoritesOpen.update((v) => !v)}
@@ -148,11 +149,10 @@ export function Sidebar() {
                   selected={isTrashView(currentPath())}
                   accessibilityLabel={t("common.recycleBin")}
                   onPress={openTrash}
-                  class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 focus-visible:outline-none ${
-                    isTrashView(currentPath())
-                      ? "bg-accent"
-                      : "hover:bg-sidebar-accent active:bg-accent"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  style={navigationStyle()}
+                  activeStyle={compactPress().activeStyle}
+                  focusVisibleStyle={focusRing()}
+                  class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback(isTrashView(currentPath()))}`}
                 >
                   <Icon
                     name="trash-2"
@@ -160,7 +160,7 @@ export function Sidebar() {
                     tone={isTrashView(currentPath()) ? "primary" : "muted"}
                   />
                   <Text
-                    class={`flex-1 truncate text-[13px] ${
+                    class={`flex-1 truncate ${
                       isTrashView(currentPath())
                         ? "font-semibold text-foreground"
                         : "text-sidebar-foreground"
@@ -182,9 +182,7 @@ export function Sidebar() {
         </View>
       </Scroll>
 
-      {/* Drag preview is rendered by the unified FileDragGhost overlay */}
 
-      {/* Bottom Settings Footer aligned with StatusBar (h-8) and quiet update pill */}
       <SidebarFooter />
     </View>
   );

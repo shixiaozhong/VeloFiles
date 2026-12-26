@@ -1,3 +1,5 @@
+import { SearchField } from "../ui/SearchField";
+import { compactPress, focusRing, navigationStyle, panelStyle, rowFeedback } from "../ui/chrome";
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
 import type { ScrollRef } from "nsh";
 import { cleanup, effect, linkedSignal, Scroll, signal, View } from "nsh";
@@ -5,7 +7,7 @@ import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
 import { activeTabId, chromeTranslucent, currentWindowId, smoothScrolling } from "../store";
-import { Icon, IconButton, Input, MOTION_CLASSES, Text } from "../ui";
+import { Icon, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
   clearRequestedSettingsSection,
@@ -113,51 +115,28 @@ export function SettingsView() {
       class={
         chromeTranslucent()
           ? "flex-1 min-h-0 flex-row bg-transparent"
-          : "flex-1 min-h-0 flex-row bg-card"
+          : "flex-1 min-h-0 flex-row bg-background"
       }
     >
       {/* Left Settings Rail: Title + Live Search + Category Navigation */}
       <View
         testID="settings-nav-rail"
-        class={
-          chromeTranslucent()
-            ? "w-56 shrink-0 border-r border-border/60 bg-transparent"
-            : "w-56 shrink-0 border-r border-border bg-background/50"
-        }
+        class="w-56 shrink-0"
       >
         <View class="shrink-0 gap-3 px-3 pt-5 pb-3">
           <View class="flex-row items-center gap-2 px-1">
             <Icon name="settings" size={16} tone="primary" />
-            <Text class="text-sm font-semibold text-foreground">{t("common.settings")}</Text>
+            <Text variant="section" class="text-foreground">{t("common.settings")}</Text>
           </View>
 
-          <View
-            class={
-              chromeTranslucent()
-                ? "h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input/75 bg-card/55 px-2.5 focus-within:border-ring"
-                : "h-8 w-full flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring"
-            }
-          >
-            <Icon name="search" size={13} tone="muted" />
-            <Input
-              value={filterQuery()}
-              onChange={filterQuery.set}
-              placeholder={t("settings.findSetting")}
-              accessibilityLabel={t("settings.findSetting")}
-              returnKeyType="search"
-              testID="settings-search-input"
-              class="h-6 flex-1 min-w-0 border-0 bg-transparent px-0 text-xs"
-            />
-            <If when={filterQuery().length > 0}>
-              <IconButton
-                icon="x"
-                size="xs"
-                accessibilityLabel={t("settings.clearSearch")}
-                onPress={() => filterQuery.set("")}
-                class="size-4 rounded-full"
-              />
-            </If>
-          </View>
+          <SearchField
+            testID="settings-search-input"
+            value={filterQuery()}
+            onChange={filterQuery.set}
+            onClear={() => filterQuery.set("")}
+            placeholder={t("settings.findSetting")}
+            clearLabel={t("settings.clearSearch")}
+          />
         </View>
 
         <Scroll
@@ -184,11 +163,10 @@ export function SettingsView() {
                     scrollRef?.scrollTo({ y: 0, animated: false });
                     persistCurrentState();
                   }}
-                  class={`h-8 flex-row items-center gap-2.5 rounded-lg px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                    selected()
-                      ? "bg-accent"
-                      : "bg-transparent hover:bg-muted/70"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  style={navigationStyle()}
+                  activeStyle={compactPress().activeStyle}
+                  focusVisibleStyle={focusRing()}
+                  class={`h-8 flex-row items-center gap-2.5 px-3 ${rowFeedback(selected())}`}
                 >
                   <Icon
                     name={sec().icon}
@@ -196,7 +174,7 @@ export function SettingsView() {
                     tone={selected() ? "primary" : "muted"}
                   />
                   <Text
-                    class={`flex-1 truncate text-[13px] ${
+                    variant="control" class={`flex-1 truncate ${
                       selected()
                         ? "font-semibold text-foreground"
                         : "font-medium text-muted-foreground"
@@ -210,6 +188,8 @@ export function SettingsView() {
           </Each>
         </Scroll>
       </View>
+
+      <View class="my-3 shrink-0 border-r border-border/60" />
 
       {/* Right Scrollable Settings Canvas (centered comfortable reading column) */}
       <Scroll
@@ -244,10 +224,10 @@ export function SettingsView() {
         <View testID="settings-content-column" class="w-full max-w-[760px] gap-5">
           {/* Page Heading */}
           <View class="gap-1">
-            <Text role="header" class="text-lg font-semibold text-foreground">
+            <Text role="header" variant="page" class="text-foreground">
               {isSearching() ? t("settings.searchResults") : currentSectionMeta().label()}
             </Text>
-            <Text class="text-xs text-muted-foreground">
+            <Text variant="detail" class="text-muted-foreground">
               {isSearching()
                 ? t("settings.showingMatching", { query: filterQuery().trim() })
                 : currentSectionMeta().description()}
@@ -269,10 +249,10 @@ export function SettingsView() {
 
           {/* Empty Search State */}
           <If when={!anyVisibleCard()}>
-            <View class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 py-12 px-4">
+            <View style={panelStyle("card")} class="items-center justify-center gap-2 border py-12 px-4">
               <Icon name="search" size={20} tone="muted" />
-              <Text class="text-sm font-medium text-foreground">{t("settings.noMatchingTitle")}</Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="section" class="text-foreground">{t("settings.noMatchingTitle")}</Text>
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.noMatchingDesc")}
               </Text>
             </View>

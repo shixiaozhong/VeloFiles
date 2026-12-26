@@ -1,3 +1,4 @@
+import { rowFeedback, rowShape } from "../../ui/chrome";
 // Shared types, tone helpers, section header, and keyboard navigation keymaps for Sidebar.
 import { keymap, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -11,34 +12,9 @@ import {
   type FavoriteFolder,
   type ShortcutZone,
 } from "../../store";
-import { Icon, type IconTone, MOTION_CLASSES, Text } from "../../ui";
+import { Icon, type IconTone, Text } from "../../ui";
 
 export const LOADING_SUFFIX = "::__loading";
-
-export interface ActiveDrag {
-  zone: ShortcutZone;
-  item: FavoriteFolder;
-  x: number;
-  y: number;
-}
-
-export interface DropTarget {
-  zone: ShortcutZone;
-  index: number;
-}
-
-export interface MeasuredRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export interface MeasuredItemRect extends MeasuredRect {
-  zone: ShortcutZone;
-  index: number;
-  path: string;
-}
 
 export interface VisibleTreeRow {
   id: string;
@@ -99,10 +75,6 @@ export function cloudTone(provider: string): IconTone {
   }
 }
 
-export function pointInRect(x: number, y: number, r: MeasuredRect): boolean {
-  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-}
-
 export function SectionHeader(props: {
   title: string;
   expanded: boolean;
@@ -118,19 +90,21 @@ export function SectionHeader(props: {
         <BaseButton
           accessibilityLabel={t("sidebar.section", { title: props.title })}
           onPress={props.onToggle}
-          class={`h-7 flex-1 flex-row items-center gap-1.5 rounded-(--radius) px-2 hover:bg-sidebar-accent focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+          style={rowShape()}
+          class={`h-7 flex-1 flex-row items-center gap-1.5 px-2 ${rowFeedback()}`}
         >
           <Icon
             name={props.expanded ? "chevron-down" : "chevron-right"}
             size={12}
             tone="muted"
           />
-          <Text class="text-xs font-semibold text-muted-foreground">{props.title}</Text>
+          <Text variant="detail" class="font-semibold text-muted-foreground">{props.title}</Text>
         </BaseButton>
       }
     >
       <View
-        class={`h-7 flex-1 flex-row items-stretch rounded-(--radius) border border-transparent hover:bg-sidebar-accent active:bg-accent ${MOTION_CLASSES.hoverWash}`}
+        style={rowShape()}
+        class={`h-7 flex-1 flex-row items-stretch border border-transparent ${rowFeedback()}`}
       >
         <BaseButton
           testID={props.toggleTestID}
@@ -138,7 +112,7 @@ export function SectionHeader(props: {
           onPress={props.onToggle}
           class="w-6 shrink-0 items-center justify-center ps-1 focus-visible:outline-none"
         >
-          <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+          <View style={rowShape()} class={`size-4 items-center justify-center ${rowFeedback()}`}>
             <Icon
               name={props.expanded ? "chevron-down" : "chevron-right"}
               size={12}
@@ -152,7 +126,7 @@ export function SectionHeader(props: {
           onPress={() => props.onPressTitle?.()}
           class="flex-1 min-w-0 flex-row items-center ps-0.5 pe-2 focus-visible:outline-none"
         >
-          <Text class="text-xs font-semibold text-muted-foreground">{props.title}</Text>
+          <Text variant="detail" class="font-semibold text-muted-foreground">{props.title}</Text>
         </BaseButton>
       </View>
     </If>

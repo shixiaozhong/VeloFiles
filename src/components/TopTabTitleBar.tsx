@@ -1,3 +1,4 @@
+import { dropFeedback, focusRing, rowFeedback, tabStyle } from "../ui/chrome";
 import type { PressEvent, ScrollRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, reduceMotion, Scroll, signal, View } from "nsh";
 import { TitleBar } from "nsh/base";
@@ -6,7 +7,7 @@ import {
   activePaneDrag,
   activeTab,
   activeTabId,
-  cancelTabDrag,
+  activeTabDrag,
   canReopenClosedTab,
   canTabAcceptSplit,
   canTabMergeIntoDualPane,
@@ -15,13 +16,11 @@ import {
   closeTabsToLeft,
   closeTabsToRight,
   duplicateTab,
-  finishTabDrag,
   HOME_VIEW_PATH,
   isArchiveView,
   isCrossWindowTabDropHovered,
   isDiskTreeView,
   isDraggingFolders,
-  isDropTargetHovered,
   isHomeView,
   isLinuxView,
   isNonDirectoryPath,
@@ -36,26 +35,18 @@ import {
   openDroppedFoldersInTabs,
   openNewTab,
   openWindowCount,
-  registerDropTarget,
-  registerTabBarDropRef,
-  registerTabElement,
   reopenClosedTab,
   selectTab,
   shortcutLabel,
   sidebarOpen,
   smartCollectionForPath,
   splitPaneToNewTab,
-  startTabDrag,
   chromeTranslucent,
-  TAB_BAR_DROP_SENTINEL,
   tabReorderIndicator,
   tabs,
   tabTitle,
   togglePinTab,
   toggleSidebar,
-  unregisterDropTarget,
-  unregisterTabElement,
-  updateTabDrag,
 } from "../store";
 import {
   ContextMenu,
@@ -63,10 +54,12 @@ import {
   IconButton,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
 } from "../ui";
+import { TabDragPreview } from "./FileDragGhost";
+import { createTabSlot, tabDragValue } from "./tabDrag";
+import { createFileDropTarget, createFolderDropTarget } from "./fileDrag";
 import {
   adjacentTabId,
   createTabDoubleClickDetector,
@@ -134,9 +127,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
     }
   };
 
+  const barDrop = createFileDropTarget(TAB_BAR_DROP_ID, () => ({ kind: "tab-bar" }));
   const draggingFolders = () => isDraggingFolders();
   const tabBarFolderDropHovered = () =>
-    isDropTargetHovered(TAB_BAR_DROP_ID) || extDropTabBar();
+    barDrop.hovered() || extDropTabBar();
   const hasDropIndicator = () =>
     Boolean(
       activePaneDrag() ||
@@ -241,8 +235,6 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
 
   cleanup(() => {
     tabScrollRef = null;
-    registerTabBarDropRef(null);
-    unregisterDropTarget(TAB_BAR_DROP_ID);
   });
 
   return (
@@ -264,17 +256,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             const w = Math.floor(e.bounds.size.width);
             if (w > 0 && w !== tabBarWidth()) tabBarWidth.set(w);
           }}
-          ref={(r) => {
-            registerTabBarDropRef(r);
-            registerDropTarget({
-              id: TAB_BAR_DROP_ID,
-              kind: "tab-bar",
-              priority: 18,
-              ref: r,
-              getDestPath: () => TAB_BAR_DROP_SENTINEL,
-              getLabel: () => t("tabs.newTab"),
-            });
-          }}
+          canDrop={barDrop.canDrop}
+          onDragEnter={barDrop.enter}
+          onDragLeave={barDrop.leave}
+          onDrop={barDrop.drop}
           onFileDragEnter={() => extDropTabBar.set(true)}
           onFileDragLeave={() => extDropTabBar.set(false)}
           onFileDrop={(e) => {
@@ -282,9 +267,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             void openDroppedFoldersInTabs(e.uris);
           }}
           onWheel={handleTabBarWheel}
-          class={`flex-1 min-w-0 flex-row items-end gap-1 rounded-t-lg ${
+          style={tabStyle(false)}
+          class={`flex-1 min-w-0 flex-row items-end gap-1 ${
             isTabBarDetachHovered() || tabBarFolderDropHovered() || isCrossWindowTabDropHovered()
-              ? "bg-primary/10"
+              ? dropFeedback()
               : ""
           }`}
         >
@@ -321,7 +307,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             contentClass="flex-row items-end gap-1"
           >
             <Each of={tabs()} key={(t) => t.id}>
-              {(tab) => {
+              {(tab, index) => {
                 const isActive = () => tab().id === activeTabId();
                 const title = () => tabTitle(tab());
                 const activePath = () =>
@@ -347,12 +333,21 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                 const smartCol = () => smartCollectionForPath(activePath());
                 const onSmart = () => isSmartView(activePath());
                 const dropId = `tab:${tab().id}`;
-                cleanup(() => {
-                  unregisterDropTarget(dropId);
-                  unregisterTabElement(tab().id);
+                const drop = createFolderDropTarget(
+                  dropId,
+                  () => isNonDirectoryPath(activePath()) ? "" : activePath(),
+                  title,
+                  "tab",
+                );
+                const slot = createTabSlot(tab().id, TAB_GAP, () => {
+                  // NSH considers offscreen drop targets even when Scroll clips them.
+                  const layout = tabLayout();
+                  if (!layout.overflows) return true;
+                  const left = index() * (layout.tabWidth + TAB_GAP) - scrollX();
+                  return left < layout.stripWidth && left + layout.tabWidth > 0;
                 });
                 const dropHovered = () =>
-                  isDropTargetHovered(dropId) || isTabSplitDropHovered(tab().id);
+                  drop.hovered() || isTabSplitDropHovered(tab().id);
                 const reorderSide = () => tabReorderIndicator(tab().id);
                 const draggingTab = () => isTabBeingDragged(tab().id);
                 const canDragTab = () => tabs().length > 1 || openWindowCount() > 1;
@@ -376,21 +371,17 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                 return (
                   <View
                     onWheel={handleTabBarWheel}
-                    onMoveShouldSetResponder={(_e, g) =>
-                      canDragTab() && Math.hypot(g.dx, g.dy) > 8
-                    }
-                    onResponderGrant={(e) => {
-                      startTabDrag(tab().id, title(), e.pageX, e.pageY, Boolean(e.modifiers.shift));
-                      return true;
-                    }}
-                    onResponderMove={(e) =>
-                      updateTabDrag(e.pageX, e.pageY, Boolean(e.modifiers.shift))
-                    }
-                    onResponderRelease={finishTabDrag}
-                    onResponderTerminate={cancelTabDrag}
-                    onResponderTerminationRequest={() => false}
+                    dragValue={canDragTab() ? tabDragValue(tab().id) : undefined}
+                    dragPreview={<TabDragPreview tabId={tab().id} title={title()} />}
                     class={`relative shrink-0 ${draggingTab() ? "opacity-45" : ""}`}
                   >
+                    <View
+                      style={slot.style}
+                      canDrop={slot.canDrop}
+                      onDragOver={slot.over}
+                      onDragLeave={slot.leave}
+                      onDrop={slot.drop}
+                    />
                     <If when={reorderSide() === "left"}>
                       <View
                         testID="tab-reorder-indicator-left"
@@ -408,33 +399,26 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                     <ContextMenu
                       trigger={
                         <View
-                          ref={(r) => {
-                            registerTabElement(tab().id, r);
-                            registerDropTarget({
-                              id: dropId,
-                              kind: "tab",
-                              priority: 25,
-                              ref: r,
-                              getDestPath: () =>
-                                isNonDirectoryPath(activePath()) ? "" : activePath(),
-                              getLabel: () => title(),
-                            });
-                          }}
+                          canDrop={drop.canDrop}
+                          onDragEnter={drop.enter}
+                          onDragLeave={drop.leave}
+                          onDrop={drop.drop}
                           onAuxClick={(e) => {
                             if (shouldMiddleClickCloseTab(e.button, Boolean(tab().pinned))) {
                               handleCloseTab(tab().id);
                             }
                           }}
-                          style={{ width: tabLayout().tabWidth }}
-                          class={`h-8 flex-row items-center rounded-t-lg border-x border-t px-2 gap-1 ${
+                          style={{
+                            width: tabLayout().tabWidth,
+                            ...tabStyle(isActive() && !dropHovered()),
+                          }}
+                          class={`h-8 flex-row items-center border-x border-t px-2 gap-1 ${
                             dropHovered()
-                              ? "border-primary bg-primary/15"
+                              ? dropFeedback()
                               : isActive()
-                                ? chromeTranslucent()
-                                  ? "border-border/70 bg-card/60 shadow-xs"
-                                  : "border-border bg-card shadow-xs"
-                                : "border-transparent bg-transparent hover:bg-muted/60"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                                ? "border-border bg-card"
+                                : `border-transparent bg-transparent ${rowFeedback()}`
+                          }`}
                         >
                           <View
                             accessible
@@ -442,9 +426,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                             role="tab"
                             accessibilityLabel={title()}
                             accessibilityState={{ selected: isActive() }}
-                            tooltip={<TooltipBubble label={tabTooltip()} />}
+                            tooltip={activeTabDrag() ? undefined : <TooltipBubble label={tabTooltip()} />}
                             onPress={(e) => handleTabPress(tab().id, Boolean(tab().pinned), e)}
-                            class="flex-1 min-w-0 flex-row items-center gap-1.5 py-1 focus-visible:outline-2 focus-visible:outline-ring"
+                            focusVisibleStyle={focusRing()}
+                            class="flex-1 min-w-0 flex-row items-center gap-1.5 py-1"
                           >
                             <Icon
                               name={
@@ -478,7 +463,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                               }
                             />
                             <Text
-                              class={`flex-1 truncate text-xs ${
+                              variant="control" class={`flex-1 truncate ${
                                 isActive()
                                   ? "font-medium text-foreground"
                                   : "text-muted-foreground"
@@ -602,12 +587,13 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                     ? "tabbar-detach-indicator"
                     : "tabbar-drop-folder-indicator"
               }
-              class={`h-8 min-w-28 shrink-0 flex-row items-center justify-center gap-1.5 rounded-t-lg border-x border-t border-dashed px-2.5 ${
+              style={tabStyle(false)}
+              class={`h-8 min-w-28 shrink-0 flex-row items-center justify-center gap-1.5 border-x border-t border-dashed px-2.5 ${
                 isTabBarDetachHovered() ||
                 tabBarFolderDropHovered() ||
                 isCrossWindowTabDropHovered()
-                  ? "border-primary bg-primary/15"
-                  : "border-primary/45 bg-primary/5"
+                  ? dropFeedback()
+                  : dropFeedback(false)
               }`}
             >
               <Icon
@@ -615,7 +601,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                 size={12}
                 tone="primary"
               />
-              <Text class="text-xs font-medium text-primary">
+              <Text variant="control" class="font-medium text-primary">
                 {isCrossWindowTabDropHovered()
                   ? t("tabs.dropMoveToWindow")
                   : activePaneDrag()

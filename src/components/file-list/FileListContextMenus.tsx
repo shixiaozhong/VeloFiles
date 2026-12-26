@@ -1,5 +1,6 @@
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
+import { NewMenuItems } from "../NewMenuItems";
 import { archiveExtractFolderName } from "../../archivePath";
 import { localizedTagLabel, t } from "../../i18n";
 import {
@@ -42,9 +43,7 @@ import {
   openFileLocation,
   openFolderProperties,
   openInTerminal,
-  openNewFileDialog,
   shortcutLabel,
-  openNewFolderDialog,
   openNewTab,
   openProperties,
   openQuickLook,
@@ -595,23 +594,7 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
       </MenuSub>
       <MenuSeparator />
       <MenuSub label={t("commandBar.new")} icon="plus">
-        <MenuItem
-          label={t("fileList.newFolderEllipsis")}
-          icon="folder-plus"
-          shortcut={shortcutLabel("newFolder")}
-          onSelect={() => {
-            setActivePane(props.pane);
-            openNewFolderDialog();
-          }}
-        />
-        <MenuItem
-          label={t("fileList.newTextFileEllipsis")}
-          icon="file-plus"
-          onSelect={() => {
-            setActivePane(props.pane);
-            openNewFileDialog();
-          }}
-        />
+        <NewMenuItems pane={props.pane} />
       </MenuSub>
       <MenuItem
         label={t("common.copyFolderPath")}

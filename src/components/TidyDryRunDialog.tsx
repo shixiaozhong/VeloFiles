@@ -1,3 +1,5 @@
+import { RowCheckMark } from "../ui/RowCheckMark";
+import { badgeStyle, checkedRow, focusRing, rowShape } from "../ui/chrome";
 // Dry-Run preview dialog showing every planned Auto-Tidy action before applying with atomic Ctrl+Z undo.
 import { Scroll, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -18,7 +20,6 @@ import {
   Dialog,
   EmptyState,
   Icon,
-  MOTION_CLASSES,
   Text,
   TruncatedText,
 } from "../ui";
@@ -82,7 +83,7 @@ export function TidyDryRunDialog() {
         folder: dlg()?.folderPath ? folderTitleFromPath(dlg()!.folderPath) : "",
       })}
       description={t("tidyRules.dryRun.desc")}
-      class="w-[680px]"
+      width={680}
       testID="tidy-dryrun-dialog"
       footer={
         <>
@@ -113,7 +114,7 @@ export function TidyDryRunDialog() {
         <If when={dlg()?.loading}>
           <View class="items-center justify-center gap-2 py-10">
             <Icon name="loader-circle" size={18} tone="primary" class="animate-spin" />
-            <Text class="text-xs text-muted-foreground">{t("tidyRules.dryRun.scanning")}</Text>
+            <Text variant="detail" class="text-muted-foreground">{t("tidyRules.dryRun.scanning")}</Text>
           </View>
         </If>
 
@@ -121,7 +122,7 @@ export function TidyDryRunDialog() {
           {(err) => (
             <View class="flex-row items-center gap-2 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 py-2">
               <Icon name="alert-circle" size={14} tone="destructive" class="shrink-0" />
-              <Text class="flex-1 text-xs text-destructive">{err()}</Text>
+              <Text variant="detail" class="flex-1 text-destructive">{err()}</Text>
             </View>
           )}
         </If>
@@ -143,7 +144,7 @@ export function TidyDryRunDialog() {
               <>
                 {/* Top selection summary bar */}
                 <View class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background/60 px-3 py-1.5">
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {t("tidyRules.dryRun.summary", {
                       selected: selectedCount(),
                       total: p().items.length,
@@ -181,23 +182,11 @@ export function TidyDryRunDialog() {
                           selected={checked()}
                           accessibilityLabel={`${source()} ${targetText()}`}
                           onPress={() => toggleItem(item().id)}
-                          class={`flex-row items-center gap-2.5 rounded-(--radius) border px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                            checked()
-                              ? "border-border bg-card hover:bg-muted/60"
-                              : "border-transparent bg-background/40 opacity-65 hover:bg-muted/50"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          style={rowShape()}
+                          focusVisibleStyle={focusRing()}
+                          class={`flex-row items-center gap-2.5 border px-2.5 py-2 ${checkedRow(checked())}`}
                         >
-                          <View
-                            class={`size-4 shrink-0 items-center justify-center rounded-sm border ${
-                              checked()
-                                ? "border-primary bg-primary"
-                                : "border-input bg-background"
-                            }`}
-                          >
-                            <If when={checked()}>
-                              <Icon name="check" size={11} tone="primary-foreground" />
-                            </If>
-                          </View>
+                          <RowCheckMark checked={checked()} />
 
                           <Icon
                             name={item().entry.isDir ? "folder" : "file"}
@@ -211,7 +200,7 @@ export function TidyDryRunDialog() {
                               <TruncatedText
                                 text={source()}
                                 tooltipText={item().entry.path}
-                                class="min-w-0 shrink truncate text-xs font-medium text-foreground"
+                                class="min-w-0 shrink truncate font-medium text-foreground"
                               />
                               <Each of={item().actions} key={(a, i) => `${a.kind}-${i}`}>
                                 {(act) => (
@@ -232,7 +221,7 @@ export function TidyDryRunDialog() {
                                 </Each>
                               </If>
                               <If when={item().conflict}>
-                                <Text class="shrink-0 rounded-sm bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                                <Text style={badgeStyle("warning")} variant="caption" class="shrink-0 px-1.5 py-0.5 font-medium text-warning">
                                   {item().willSkip
                                     ? t("tidyRules.dryRun.conflictSkip")
                                     : t("tidyRules.dryRun.conflictExists")}
@@ -242,9 +231,9 @@ export function TidyDryRunDialog() {
                             <View class="min-w-0 flex-row items-center gap-2">
                               <TruncatedText
                                 text={targetText()}
-                                class="min-w-0 flex-1 truncate text-[11px] text-primary"
+                                variant="caption" class="min-w-0 flex-1 truncate text-primary"
                               />
-                              <Text class="shrink-0 text-[10px] text-muted-foreground">
+                              <Text variant="caption" class="shrink-0 text-muted-foreground">
                                 {item().ruleName}
                               </Text>
                             </View>
@@ -255,7 +244,7 @@ export function TidyDryRunDialog() {
                   </Each>
                 </Scroll>
 
-                <Text class="text-[11px] text-muted-foreground">
+                <Text variant="caption" class="text-muted-foreground">
                   {t("tidyRules.dryRun.undoHint")}
                 </Text>
               </>

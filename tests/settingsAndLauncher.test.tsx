@@ -23,13 +23,16 @@ import {
   windowBackdrop,
 } from "../src/store";
 import {
+  DESIGNS,
+  resolveDesignTheme,
+  isDesignTheme,
   ACCENT_PRESETS,
   buildExplorerTheme,
   deriveAccentPaletteFromHex,
   isAccentColor,
   normalizeHexColor,
 } from "../src/ui";
-import { APP_ENTRY, DESKTOP } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, DESKTOP } from "./testHelpers";
 
 test("opens Settings tab, searches settings, and switches file icon style, theme, and accent color", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
@@ -130,6 +133,60 @@ test("opens Settings tab, searches settings, and switches file icon style, theme
   // Close the Settings tab cleanly
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
+});
+
+test("location and color style selects share compact sizing and persist independent choices", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({ designTheme: "material", language: "en" }),
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.keyboard.press("mod+,");
+  const location = "id:default-open-location-trigger";
+  const style = "id:color-style-dropdown";
+  await app.waitFor(location);
+  const trigger = app.layout(location)!;
+  expect(trigger.height).toBe(32);
+  const section = app.spanStyle("text:Startup & Windows integration");
+  expect(app.spanStyle("id:settings-content-column >> text:General").fontSize).toBe(18);
+  expect(section.fontSize).toBe(14);
+  expect(section.fontWeight).toBe(500);
+  expect(Math.abs(section.letterSpacing - 0.15)).toBeLessThan(0.01);
+  const setting = app.spanStyle("text:Default open location");
+  expect(setting.fontSize).toBe(13);
+  expect(setting.fontWeight).toBe(500);
+  expect(app.layout("id:terminal-app-trigger")!.height).toBe(trigger.height);
+  expect(app.spanStyle("text:System default").fontSize).toBe(13);
+  await app.press(location);
+  await app.waitFor("User folder");
+  expect(app.spanStyle("text:User folder").fontSize).toBe(13);
+  const folder = app.layout("text:User folder")!;
+  await app.press("User folder");
+  const prefs = () => JSON.parse(String(app.storage()["explorer.prefs.v1"] ?? "{}"));
+  await app.waitUntil(() => prefs().defaultOpenLocation === "user");
+  expect(app.spanStyle("text:User folder").fontSize).toBe(13);
+
+  await app.press("id:settings-nav-appearance");
+  await app.waitFor(style);
+  expect(app.layout(style)!.height).toBe(trigger.height);
+  expect(app.layout(style)!.width).toBe(trigger.width);
+  await app.press(style);
+  await app.waitFor("Ambient");
+  expect(app.layout("text:Ambient")!.height).toBe(folder.height);
+  await app.press("Ambient");
+  await app.waitUntil(() => prefs().colorStyle === "ambient");
+  expect(app.spanStyle("text:Ambient").fontSize).toBe(13);
+  expect(prefs().defaultOpenLocation).toBe("user");
+
+  await app.press("id:settings-nav-about");
+  for (const id of ["about-update-route-trigger", "about-update-proxy-trigger"]) {
+    await app.waitFor("id:" + id);
+    expect(app.layout("id:" + id)!.height).toBe(trigger.height);
+  }
+  expect(app.spanStyle("text:Auto (GitHub, proxy)").fontSize).toBe(13);
+  expect(app.spanStyle("text:gh-proxy.com").fontSize).toBe(13);
 });
 
 test("moves the task limit to file settings and discards previous task records", async () => {
@@ -304,6 +361,10 @@ test("uses bundled Noto Sans SC by default, enumerates system fonts, and scales 
   // Switch font size via preset pill and fine + stepper and verify live native setFontScale() scaling
   await app.press("id:font-size-option-16");
   expect(Math.abs(app.spanStyle("text:Home").fontSize - (13 * 16) / 14)).toBeLessThan(0.05);
+  const page = app.spanStyle("id:settings-content-column >> text:Appearance");
+  expect(Math.abs(page.fontSize - (18 * 16) / 14)).toBeLessThan(0.05);
+  expect(Math.abs(app.spanStyle("text:Font size").fontSize - (12 * 16) / 14)).toBeLessThan(0.05);
+  expect(Math.abs(app.spanStyle("text:Font & size").fontSize - (13 * 16) / 14)).toBeLessThan(0.05);
 
   await app.press("id:font-size-inc");
   expect(Math.abs(app.spanStyle("text:Home").fontSize - (13 * 17) / 14)).toBeLessThan(0.05);
@@ -377,6 +438,8 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
   await devApp.waitFor("Automatic updates are only available in packaged release builds.");
 
   // 3) Packaged runtime with auto-download disabled -> check finds update -> Sidebar Update button -> downloads to ready
+  let finishDownload!: () => void;
+  let restartRequested = false;
   const updApp = await open(APP_ENTRY, {
     ...DESKTOP,
     storage: {
@@ -392,9 +455,9 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
           canInstall: true,
           shell: false,
         },
-        downloadUpdate: null,
+        downloadUpdate: () => new Promise<void>((resolve) => { finishDownload = resolve; }),
         installOnQuit: null,
-        installAndRestart: null,
+        installAndRestart: () => { restartRequested = true; },
       },
     },
   });
@@ -407,6 +470,12 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
   // Trigger check -> stays in `available` because autoDownloadUpdates is false, showing Sidebar button
   await updApp.press("id:about-check-updates-btn");
   await updApp.waitFor("id:sidebar-update-btn");
+  const settingsButton = updApp.layout("id:sidebar-settings")!;
+  const updateButton = updApp.layout("id:sidebar-update-btn")!;
+  expect(updateButton.width).toBe(24);
+  expect(updateButton.height).toBe(24);
+  expect(settingsButton.x + settingsButton.width).toBeLessThanOrEqual(updateButton.x);
+  expect(settingsButton.y + settingsButton.height / 2).toBe(updateButton.y + updateButton.height / 2);
   await updApp.waitFor("id:about-view-release-notes-btn");
 
   // Open incoming update's What's New modal
@@ -417,9 +486,18 @@ test("Settings About exposes auto-download toggle, manual update check, Sidebar 
   await updApp.press("id:release-notes-close-btn");
   await updApp.waitFor("id:release-notes-modal", { state: "gone" });
 
-  // Clicking Sidebar Update button downloads and transitions to ready (install-now button visible)
+  // Changing the icon must not resize the Settings row or move the update target.
   await updApp.press("id:sidebar-update-btn");
+  await updApp.waitFor("label:Downloading update v0.2.0");
+  expect(updApp.layout("id:sidebar-update-btn")).toEqual(updateButton);
+  expect(updApp.layout("id:sidebar-settings")).toEqual(settingsButton);
+  finishDownload();
   await updApp.waitFor("id:about-install-now-btn");
+  await updApp.waitFor("label:Update v0.2.0 ready, restart to install");
+  expect(updApp.layout("id:sidebar-update-btn")).toEqual(updateButton);
+  expect(updApp.layout("id:sidebar-settings")).toEqual(settingsButton);
+  await updApp.press("id:sidebar-update-btn");
+  await updApp.waitUntil(() => restartRequested);
 });
 
 test("automatically opens What's New release notes modal once after upgrading from a previous version", async () => {
@@ -684,8 +762,7 @@ test("File Preview Settings controls Space Quick Look, media defaults, Markdown 
     await app.waitFor("id:settings-plugins-section");
     await app.waitFor("id:plugins-catalog-view");
     await app.press("id:official-plugin-install-btn-official.file-preview-pack");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
+    await approvePluginReview(app);
     await app.waitFor("id:official-plugin-manage-btn-official.file-preview-pack");
     await app.press("id:official-plugin-manage-btn-official.file-preview-pack");
     await app.waitFor("id:plugin-settings-subpage");
@@ -1138,6 +1215,7 @@ test("opens welcome onboarding guide on fresh packaged launch, steps through all
   // Brand-new packaged install opens on the calm Welcome Intro page (Step 1)
   await app.waitFor("id:onboarding-modal");
   await app.waitFor("id:onboarding-step-welcome");
+  expect(app.spanStyle("text:Welcome to VeloFiles").fontSize).toBe(20);
   expect(app.shows("id:onboarding-back-btn")).toBe(false);
 
   // Step 2: Personalize Appearance (pick Dark theme & Green accent live)
@@ -1318,6 +1396,12 @@ test("centers Settings content column on wide windows and keeps search docked in
 
   // Narrow viewport: column shrinks cleanly inside the canvas without overflowing horizontally
   await app.setViewport(900, 620);
+  const footer = app.layout("id:sidebar-settings")!;
+  const category = app.layout("id:settings-nav-general")!;
+  const window = app.layout("id:explorer-window-main")!;
+  expect(footer.height).toBe(category.height);
+  expect(footer.y + footer.height).toBeLessThan(window.y + window.height);
+
   const narrowTree = app.layoutTree();
   const narrowCanvas = findNodeByTestId(narrowTree, "settings-scroll-canvas");
   const narrowColumn = findNodeByTestId(narrowTree, "settings-content-column");
@@ -1327,6 +1411,36 @@ test("centers Settings content column on wide windows and keeps search docked in
   expect(narrowColumn!.frame.x + narrowColumn!.frame.width).toBeLessThanOrEqual(
     narrowCanvas!.frame.x + narrowCanvas!.frame.width + 1,
   );
+});
+
+test("shares a window-sized tint across the sidebar, address bar and settings", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({
+        designTheme: "material", theme: "light", windowBackdrop: "window", language: "en",
+      }),
+    },
+  });
+  await app.waitFor("App.tsx");
+  const tint = "id:explorer-surface-tint";
+  const checkTint = async () => {
+    await app.waitFor(tint);
+    const window = app.layout("id:explorer-window-main")!;
+    const layer = app.layout(tint)!;
+    expect(layer.width).toBe(window.width);
+    expect(layer.height).toBe(window.height);
+  };
+  await checkTint();
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-nav-appearance");
+  await app.press("label:Solid window material");
+  await app.waitFor(tint, { state: "gone" });
+  for (const material of ["Acrylic", "Mica Alt", "Mica"]) {
+    await app.press("label:" + material + " window material");
+    await checkTint();
+  }
 });
 
 test("stages window backdrop transitions so surface turns opaque before DWM disables Mica", async () => {
@@ -1442,4 +1556,132 @@ test("scans installed terminals, switches default terminal in Settings, and pers
     const raw = app.storage()["explorer.prefs.v1"];
     return typeof raw === "string" && JSON.parse(raw).terminalApp === "system";
   });
+});
+
+test("switches design without losing appearance or file manager state", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-appearance");
+  await app.waitFor("id:design-theme-winui");
+  await app.waitFor("id:design-theme-native", { state: "gone" });
+  expect(DESIGNS).toEqual(["winui", "material", "heroui", "shadcn", "apple", "classic"]);
+  expect(app.accessibility("id:design-theme-winui")?.selected).toBe(true);
+  await app.press("label:Dark Gray theme");
+  await app.press("label:Purple accent");
+  for (const id of ["classic", "apple", "material", "shadcn", "heroui", "winui"]) {
+    await app.press("id:design-theme-" + id);
+    await app.waitUntil(() => {
+      const stored = app.storage()["explorer.prefs.v1"];
+      return typeof stored === "string" && JSON.parse(stored).designTheme === id;
+    });
+    expect(app.accessibility("id:design-theme-" + id)?.selected).toBe(true);
+    expect(app.accessibility("label:Dark Gray theme")?.selected).toBe(true);
+    expect(app.accessibility("label:Purple accent")?.selected).toBe(true);
+    // Switching a button recipe must not import a preset's default touch height.
+    expect(app.layout("label:Dark Gray theme")!.height).toBe(32);
+    expect(app.layout("id:accent-option-theme")!.height).toBe(32);
+    expect(app.layout("id:accent-option-system")!.height).toBe(36);
+    expect(app.layout("id:sidebar-settings")!.height).toBe(32);
+    const body = app.spanStyle("text:Home");
+    expect(body.fontSize).toBe(13);
+    expect(body.letterSpacing).toBe(id === "material" ? 0.25 : 0);
+    const page = app.spanStyle("id:settings-content-column >> text:Appearance");
+    expect(page.fontWeight).toBe(id === "material" ? 400 : 600);
+    const control = app.spanStyle("text:System default");
+    expect(control.fontSize).toBe(13);
+    expect(control.fontWeight).toBe(id === "winui" || id === "apple" ? 400 : 500);
+    expect(Math.abs(control.letterSpacing - (id === "material" ? 0.1 : 0))).toBeLessThan(0.01);
+  }
+  await app.press("id:accent-option-theme");
+  await app.waitUntil(() => {
+    const stored = app.storage()["explorer.prefs.v1"];
+    return typeof stored === "string" && JSON.parse(stored).accentColor === "theme";
+  });
+});
+
+test("rejects invalid design names", () => {
+  expect(isDesignTheme("toString")).toBe(false);
+  expect(isDesignTheme("native")).toBe(false);
+  expect(isDesignTheme(null)).toBe(false);
+});
+
+for (const id of DESIGNS) {
+  test(id + " keeps classic palettes and explorer roles across color styles", () => {
+    for (const style of ["vibrant", "soft", "ambient", "monochrome"] as const) {
+      const result = resolveDesignTheme(id, "dark-gray", "custom", "system", null, "#0d9488", style);
+      const original = buildExplorerTheme("dark-gray", "custom", "system", null, "#0d9488", style);
+      expect(result.id).toBe(id);
+      const typography = result.theme.cssVars.theme;
+      const sizes = { caption: 11, detail: 12, body: 13, label: 13, title: 14, headline: 18, display: 20 };
+      for (const [role, size] of Object.entries(sizes)) {
+        expect(typography[`text-${role}`]).toBe(`${size}px`);
+      }
+      for (const scheme of ["light", "dark"] as const) {
+        const tokens = result.theme.cssVars[scheme];
+        const previous = original.cssVars[scheme];
+        for (const role of ["folder", "archive", "code", "git-clean", "git-conflict", "official"]) {
+          expect(tokens[role]).toBe(previous[role]);
+        }
+        if (id === "classic") {
+          for (const [key, value] of Object.entries(previous)) expect(tokens[key]).toBe(value);
+        } else {
+          expect(tokens["sidebar-primary"]).toBe(tokens.primary);
+        }
+      }
+    }
+  });
+}
+
+test("restores VeloFiles Classic and falls back to WinUI for an unknown design", async () => {
+  for (const designTheme of ["classic", "native", "unknown"]) {
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        "explorer.prefs.v1": JSON.stringify({ designTheme, theme: "dark", accentColor: "blue" }),
+      },
+    });
+    await app.waitFor("App.tsx");
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-appearance");
+    const id = designTheme === "classic" ? "classic" : "winui";
+    await app.waitFor("id:design-theme-" + id);
+    expect(app.accessibility("id:design-theme-" + id)?.selected).toBe(true);
+    expect(app.accessibility("label:Dark theme")?.selected).toBe(true);
+    expect(app.accessibility("label:Blue accent")?.selected).toBe(true);
+  }
+});
+
+test("preserves compact file rows, toolbar targets and selection across design switches", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({ compactView: true, language: "en" }),
+    },
+  });
+  const file = "label:App.tsx";
+  await app.waitFor(file);
+  await app.press(file);
+  const height = (selector: string) => app.layout(selector)!.height;
+  const row = height(file);
+  const tabs = height("id:top-tab-bar");
+  const favorites = height("id:sidebar-favorites-tab-btn");
+  const shelf = height("id:statusbar-shelf-btn");
+  expect(row).toBe(24);
+  for (const id of DESIGNS) {
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-appearance");
+    await app.waitFor("id:design-theme-" + id);
+    await app.press("id:design-theme-" + id);
+    expect(app.accessibility("id:design-theme-" + id)?.selected).toBe(true);
+    await app.keyboard.press("mod+w");
+    await app.waitFor(file);
+    expect(height(file)).toBe(row);
+    expect(height("id:top-tab-bar")).toBe(tabs);
+    expect(height("id:sidebar-favorites-tab-btn")).toBe(favorites);
+    expect(height("id:statusbar-shelf-btn")).toBe(shelf);
+    expect(app.accessibility(file)?.selected).toBe(true);
+  }
 });

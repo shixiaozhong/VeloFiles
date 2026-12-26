@@ -1,9 +1,12 @@
+import { CompactButton } from "../ui/Button";
+import { addressStyle, focusRing, panelStyle, rowFeedback, rowShape } from "../ui/chrome";
 import type { InputRef, ViewRef } from "nsh";
 import { cleanup, computed, effect, keymap, linkedSignal, Overlay, signal, View } from "nsh";
 import { Button as BaseButton, Toolbar } from "nsh/base";
 import { FileSystem, type FileEntry, type PathSegment } from "explorer-fs";
 import { localizedTagLabel, t } from "../i18n";
 import { isMiddleAuxClick } from "./explorerMouseInteractions";
+import { createFolderDropTarget } from "./fileDrag";
 import {
   archiveViewPath,
   canGoBack,
@@ -70,15 +73,14 @@ import {
   type PathSuggestion,
 } from "../pathAutocomplete";
 import {
+  BreadcrumbButton,
   Icon,
   IconButton,
   Input,
   Menu,
   MenuItem,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
-  TruncatedText,
 } from "../ui";
 import { estimateRenderedTextWidth } from "../ui/Primitives";
 
@@ -118,7 +120,7 @@ export function computeBreadcrumbLayout(
   const currentMaxText = Math.min(220, Math.max(88, Math.floor(budget * 0.52)));
 
   const naturalWidths = segments.map((s) =>
-    Math.ceil(estimateRenderedTextWidth(s.label, "text-xs font-medium")),
+    Math.ceil(estimateRenderedTextWidth(s.label, "control")),
   );
   const cappedTextWidths = segments.map((_, idx) => {
     const cap = idx === segments.length - 1 ? currentMaxText : ancestorMaxText;
@@ -161,6 +163,35 @@ export function computeBreadcrumbLayout(
   });
 
   return { hidden, visible };
+}
+
+function AddressBreadcrumb(props: { item: VisibleBreadcrumbSegment }) {
+  // The enclosing Each keys the lifetime of this target by its full path.
+  const drop = createFolderDropTarget(
+    `breadcrumb:${props.item.segment.path}`,
+    () => props.item.segment.path,
+    () => props.item.segment.label,
+  );
+  return (
+    <View
+      canDrop={drop.canDrop}
+      onDragEnter={drop.enter}
+      onDragLeave={drop.leave}
+      onDrop={drop.drop}
+      onAuxClick={(e) => {
+        if (isMiddleAuxClick(e)) openNewTab(props.item.segment.path);
+      }}
+      class="min-w-0"
+    >
+      <BreadcrumbButton
+        label={props.item.segment.label}
+        accessibilityLabel={t("addressBar.navigateTo", { label: props.item.segment.label })}
+        onPress={() => navigate(props.item.segment.path)}
+        maxTextWidth={props.item.maxTextWidth}
+        dropHovered={drop.hovered()}
+      />
+    </View>
+  );
 }
 
 /** Active while editing the address bar path so Tab, arrows, and Escape drive autocomplete cleanly. */
@@ -443,8 +474,8 @@ export function AddressBar(props: {
     <View
       class={
         chromeTranslucent()
-          ? "h-11 flex-row items-center gap-2 bg-transparent px-2.5"
-          : "h-11 flex-row items-center gap-2 border-b border-border bg-card px-2.5"
+          ? "h-11 flex-row items-center gap-2 border-b border-border/60 bg-transparent px-2.5"
+          : "h-11 flex-row items-center gap-2 border-b border-border bg-background px-2.5"
       }
     >
       <Toolbar accessibilityLabel={t("addressBar.navigation")} class="flex-row items-center gap-0.5">
@@ -477,13 +508,14 @@ export function AddressBar(props: {
         />
       </Toolbar>
 
-      {/* Full-width Pill Omnibar: Home + Breadcrumb Path | Inline Filter/Search */}
+      {/* Full-width Omnibar: Home + Breadcrumb Path | Inline Filter/Search */}
       <View
         ref={(r) => (omnibarRef = r)}
+        style={addressStyle(editingPath() || searchFocused(), chromeTranslucent())}
         class={
           chromeTranslucent()
-            ? "flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input/70 bg-card/55 px-2.5 gap-1.5"
-            : "flex-1 min-w-0 h-8 flex-row items-center rounded-full border border-input bg-background px-2.5 gap-1.5"
+            ? "flex-1 min-w-0 h-8 flex-row items-center border border-input/70 bg-transparent focus-within:bg-card/55 px-2.5 gap-1.5"
+            : "flex-1 min-w-0 h-8 flex-row items-center border border-input bg-background px-2.5 gap-1.5"
         }
       >
         <IconButton
@@ -529,7 +561,8 @@ export function AddressBar(props: {
                                 testID="addressbar-overflow-btn"
                                 accessibilityLabel={t("addressBar.hiddenFolders")}
                                 tooltip={<TooltipBubble label={t("addressBar.hiddenFolders")} />}
-                                class={`h-6 w-6 items-center justify-center rounded-full hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+                                style={rowShape()} focusVisibleStyle={focusRing()}
+                                class={`h-6 w-6 items-center justify-center ${rowFeedback()}`}
                               >
                                 <Icon name="more-horizontal" size={13} tone="muted" />
                               </BaseButton>
@@ -553,32 +586,7 @@ export function AddressBar(props: {
                             <View class="px-0.5 shrink-0">
                               <Icon name="chevron-right" size={12} tone="muted" />
                             </View>
-                            <View
-                              onAuxClick={(e) => {
-                                if (isMiddleAuxClick(e)) {
-                                  openNewTab(item().segment.path);
-                                }
-                              }}
-                              class="min-w-0"
-                            >
-                              <BaseButton
-                                accessibilityLabel={t("addressBar.navigateTo", {
-                                  label: item().segment.label,
-                                })}
-                                onPress={() => navigate(item().segment.path)}
-                                style={{ maxWidth: item().maxTextWidth + 18 }}
-                                class={`h-6 min-w-0 flex-row items-center overflow-hidden rounded-full px-2 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                              >
-                                <TruncatedText
-                                  text={item().segment.label}
-                                  knownWidth={item().maxTextWidth}
-                                  style={{ maxWidth: item().maxTextWidth }}
-                                  class={`min-w-0 truncate text-xs font-medium ${
-                                    item().isCurrent ? "text-foreground" : "text-foreground"
-                                  }`}
-                                />
-                              </BaseButton>
-                            </View>
+                            <AddressBreadcrumb item={item()} />
                           </View>
                         )}
                       </Each>
@@ -600,7 +608,7 @@ export function AddressBar(props: {
                               <If
                                 when={isLinuxView(currentPath())}
                                 else={
-                                  <Text class="px-1 text-xs font-medium text-muted-foreground">
+                                  <Text variant="detail" class="px-1 font-medium text-muted-foreground">
                                     {isSettingsView(currentPath())
                                       ? t("common.settings")
                                       : t("common.home")}
@@ -609,7 +617,7 @@ export function AddressBar(props: {
                               >
                                 <View class="flex-row items-center gap-1.5 px-1.5">
                                   <Icon name="linux" size={13} tone="primary" />
-                                  <Text class="text-xs font-medium text-foreground">
+                                  <Text variant="control" class="text-foreground">
                                     {t("sidebar.wsl")}
                                   </Text>
                                 </View>
@@ -618,7 +626,7 @@ export function AddressBar(props: {
                           >
                             <View class="flex-row items-center gap-1.5 px-1.5">
                               <Icon name="trash-2" size={12} tone="primary" />
-                              <Text class="text-xs font-medium text-foreground">
+                              <Text variant="control" class="text-foreground">
                                 {t("common.recycleBin")}
                               </Text>
                             </View>
@@ -628,7 +636,7 @@ export function AddressBar(props: {
                         {(dtRoot) => (
                           <View class="flex-row items-center gap-1.5 px-1.5 min-w-0">
                             <Icon name="chart-pie" size={12} tone="primary" />
-                            <Text class="truncate text-xs font-medium text-foreground">
+                            <Text variant="control" class="truncate text-foreground">
                               {t("tabs.diskTreePrefix", { name: dtRoot() })}
                             </Text>
                           </View>
@@ -642,7 +650,7 @@ export function AddressBar(props: {
                           style={{ backgroundColor: tagDef(color()).hex }}
                           class="size-2.5 rounded-full"
                         />
-                        <Text class="text-xs font-medium text-foreground">
+                        <Text variant="control" class="text-foreground">
                           {t("tags.tagTitle", { label: localizedTagLabel(tagDef(color()).id) })}
                         </Text>
                       </View>
@@ -656,7 +664,7 @@ export function AddressBar(props: {
                         size={12}
                         tone="primary"
                       />
-                      <Text class="truncate text-xs font-medium text-foreground">
+                      <Text variant="control" class="truncate text-foreground">
                         {smartCollectionForPath(currentPath())
                           ? smartCollectionDisplayName(smartCollectionForPath(currentPath())!)
                           : t("smartCollections.title")}
@@ -673,6 +681,7 @@ export function AddressBar(props: {
             }
           >
             <Input
+              embedded
               ref={(r) => {
                 pathInput = r;
                 props.onPathInputRef?.(r);
@@ -699,7 +708,7 @@ export function AddressBar(props: {
               accessibilityLabel={t("addressBar.folderPath")}
               returnKeyType="done"
               testID="path-input"
-              class="h-6 border-0 bg-transparent px-1 text-xs"
+              class="h-6 border-0 bg-transparent px-1"
             />
             <PathAutocompleteKeys
               onStep={stepSuggestion}
@@ -738,6 +747,7 @@ export function AddressBar(props: {
               }
             />
             <Input
+              embedded
               ref={(r) => {
                 localSearchInputRef = r;
                 props.onSearchInputRef?.(r);
@@ -764,7 +774,7 @@ export function AddressBar(props: {
               }
               returnKeyType="search"
               testID="search-input"
-              class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
+              class="h-6 flex-1 border-0 bg-transparent px-0"
             />
             <If when={searchFocused()}>
               <SearchInputKeys
@@ -820,7 +830,7 @@ export function AddressBar(props: {
               />
             </If>
             <If when={quickSearchEnabled() && !isHomeView(currentPath())}>
-              <BaseButton
+              <CompactButton
                 testID="search-scope-toggle"
                 accessibilityLabel={
                   searchScope() === "global"
@@ -838,14 +848,11 @@ export function AddressBar(props: {
                   />
                 }
                 onPress={() => toggleSearchScope()}
-                class={`min-h-6 shrink-0 flex-row items-center rounded-full px-2 py-0.5 focus-visible:outline-none ${
-                  searchScope() === "global"
-                    ? "bg-primary/15"
-                    : "bg-muted/80 hover:bg-muted"
-                }`}
+                selected={searchScope() === "global"}
+                class="min-h-6 shrink-0 flex-row items-center px-2 py-0.5"
               >
                 <Text
-                  class={`text-[11px] font-medium ${
+                  variant="control" class={`font-medium ${
                     searchScope() === "global" ? "text-primary" : "text-muted-foreground"
                   }`}
                 >
@@ -853,7 +860,7 @@ export function AddressBar(props: {
                     ? t("addressBar.scopeGlobalShort")
                     : t("addressBar.scopeFolderShort")}
                 </Text>
-              </BaseButton>
+              </CompactButton>
             </If>
           </View>
         </If>
@@ -890,14 +897,14 @@ export function AddressBar(props: {
             >
               <View
                 testID="path-autocomplete-popup"
-                style={{ width: Math.max(320, Math.min(680, anchor().width)) }}
-                class="rounded-xl border border-border bg-popover p-1.5 shadow-xl gap-0.5"
+                style={{ ...panelStyle("popover"), width: Math.max(320, Math.min(680, anchor().width)) }}
+                class="border bg-popover p-1.5 gap-0.5"
               >
                 <View class="flex-row items-center justify-between px-2 py-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">
+                  <Text variant="caption" class="font-medium text-muted-foreground">
                     {t("addressBar.foldersAndDrives")}
                   </Text>
-                  <Text class="text-[11px] text-muted-foreground">
+                  <Text variant="caption" class="text-muted-foreground">
                     {t("addressBar.autocompleteHint")}
                   </Text>
                 </View>
@@ -915,11 +922,9 @@ export function AddressBar(props: {
                         selected={active()}
                         accessibilityLabel={t("addressBar.autocompleteLabel", { label: row().item.label })}
                         onPress={() => commitSuggestion(row().item.path)}
-                        class={`h-7 flex-row items-center gap-2 rounded-(--radius) px-2 ${
-                          active()
-                            ? "bg-accent"
-                            : "hover:bg-muted active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={rowShape()}
+                        focusVisibleStyle={focusRing()}
+                        class={`h-7 flex-row items-center gap-2 px-2 ${rowFeedback(active())}`}
                       >
                         <Icon
                           name={iconName()}
@@ -927,7 +932,7 @@ export function AddressBar(props: {
                           tone={row().item.kind === "folder" ? "folder" : "primary"}
                         />
                         <Text
-                          class={`flex-1 truncate text-xs ${
+                          variant="control" class={`flex-1 truncate ${
                             active() ? "font-semibold text-foreground" : "text-foreground"
                           }`}
                         >
@@ -935,7 +940,7 @@ export function AddressBar(props: {
                         </Text>
                         <If when={row().item.detail}>
                           {(detail) => (
-                            <Text class="max-w-[50%] truncate text-[11px] text-muted-foreground">
+                            <Text variant="caption" class="max-w-[50%] truncate text-muted-foreground">
                               {detail()}
                             </Text>
                           )}

@@ -1,6 +1,8 @@
+import { shape, font } from "shadcn-nsh/theme";
+import { CompactButton } from "../../ui/Button";
+import { containerShape, panelStyle } from "../../ui/chrome";
 // Interactive squarified Treemap canvas, context menu, and bottom category/age legend bar.
 import { View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { Plot, Treemap } from "nsh/base/plot";
 import type { DiskNodeView } from "disk-tree";
 import { FileSystem } from "explorer-fs";
@@ -20,7 +22,6 @@ import {
   Icon,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
   type DiskTreeVizPalette,
 } from "../../ui";
@@ -57,8 +58,8 @@ export function DiskTreeTreemapPanel(props: {
         <If
           when={(props.nodeView?.treemapNodes.length ?? 0) > 0}
           else={
-            <View class="flex-1 items-center justify-center rounded-lg border border-border bg-card/50">
-              <Text class="text-xs text-muted-foreground">
+            <View style={containerShape()} class="flex-1 items-center justify-center border border-border bg-card/50">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("diskTree.emptyFolderZero")}
               </Text>
             </View>
@@ -92,22 +93,22 @@ export function DiskTreeTreemapPanel(props: {
                     tooltipContent={
                       <If when={props.hoveredRow}>
                         {(row) => (
-                          <View class="max-w-72 gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-md">
-                            <Text class="truncate text-xs font-semibold text-popover-foreground">
+                          <View style={panelStyle("popover")} class="max-w-72 gap-0.5 border bg-popover px-2.5 py-1.5">
+                            <Text class="truncate font-semibold text-popover-foreground">
                               {row().name}
                             </Text>
                             <If when={row().parentName}>
-                              <Text class="truncate text-[11px] text-muted-foreground">
+                              <Text variant="caption" class="truncate text-muted-foreground">
                                 {t("diskTree.inParent", { parent: row().parentName })}
                               </Text>
                             </If>
-                            <Text class="text-xs text-muted-foreground tabular-nums">
+                            <Text variant="detail" class="text-muted-foreground tabular-nums">
                               {formatBytes(row().totalBytes)} ·{" "}
                               {t("diskTree.filesCount", { count: row().fileCount.toLocaleString() })} ·{" "}
                               {formatRelativeAge(row().modifiedSecs, Math.floor(Date.now() / 1000))}
                             </Text>
                             <If when={row().drillPath}>
-                              <Text class="text-[11px] text-primary">
+                              <Text variant="caption" class="text-primary">
                                 {t("diskTree.clickToOpen", {
                                   target: row().isDir ? row().name : row().parentName || row().name,
                                 })}
@@ -117,7 +118,8 @@ export function DiskTreeTreemapPanel(props: {
                         )}
                       </If>
                     }
-                    class="flex-1 min-h-0 rounded-lg border border-border bg-card/40"
+                    style={containerShape()}
+                    class="flex-1 min-h-0 border border-border bg-card/40"
                   >
                     <Treemap
                       id="id"
@@ -134,13 +136,13 @@ export function DiskTreeTreemapPanel(props: {
                       paddingInner={diskTreeDepth() >= 3 ? [5, 3, 1] : [5, 2]}
                       paddingOuter={diskTreeDepth() >= 3 ? [4, 3, 1] : [4, 2]}
                       paddingTop={diskTreeDepth() >= 3 ? [22, 22, 0] : [22, 0]}
-                      cornerRadii={4}
+                      cornerRadii={shape.control}
                       inactiveOpacity={0.38}
                       groupClass="fill-muted/85 stroke-border"
-                      labelClass="p-1.5 text-xs font-medium text-foreground data-dark:text-white"
-                      valueLabelClass="text-[11px] opacity-80"
-                      groupLabelClass="px-2 py-0.5 text-xs font-semibold text-foreground"
-                      hoverClass="rounded-sm outline-2 outline-foreground"
+                      labelClass={`p-1.5 text-[${font.size("body")}px] font-medium text-foreground data-dark:text-white`}
+                      valueLabelClass={`text-[${font.size("caption")}px] opacity-80`}
+                      groupLabelClass={`px-2 py-0.5 text-[${font.size("detail")}px] font-semibold text-foreground`}
+                      hoverClass="rounded-(--radius) outline-2 outline-ring"
                     />
                   </Plot>
                 }
@@ -280,15 +282,11 @@ export function DiskTreeTreemapPanel(props: {
                   const isSelected = () => props.selectedCategory === cat().category;
                   const catLabel = () => localizedDiskCategoryLabel(cat().category, cat().label);
                   return (
-                    <BaseButton
+                    <CompactButton
                       selected={isSelected()}
                       accessibilityLabel={t("diskTree.filterCategoryA11y", { label: catLabel() })}
                       onPress={() => props.onToggleCategoryFilter(cat().category)}
-                      class={`h-6 shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
-                        isSelected()
-                          ? "border-primary/40 bg-accent"
-                          : "border-transparent hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      class="h-6 shrink-0 flex-row items-center gap-1.5 border px-2"
                     >
                       <Icon
                         name={itemIcon(false, cat().category)}
@@ -296,7 +294,7 @@ export function DiskTreeTreemapPanel(props: {
                         tone={isSelected() ? "primary" : "muted"}
                       />
                       <Text
-                        class={`text-xs ${
+                        variant="control" class={`${
                           isSelected()
                             ? "font-semibold text-foreground"
                             : "text-foreground"
@@ -304,10 +302,10 @@ export function DiskTreeTreemapPanel(props: {
                       >
                         {catLabel()}
                       </Text>
-                      <Text class="text-xs text-muted-foreground tabular-nums">
+                      <Text variant="detail" class="text-muted-foreground tabular-nums">
                         {(cat().share * 100).toFixed(0)}%
                       </Text>
-                    </BaseButton>
+                    </CompactButton>
                   );
                 }}
               </Each>
@@ -322,7 +320,7 @@ export function DiskTreeTreemapPanel(props: {
                     style={{ backgroundColor: props.vizPalette.age[bucket().key] }}
                     class="size-2 rounded-full"
                   />
-                  <Text class="text-xs text-muted-foreground">{bucket().label()}</Text>
+                  <Text variant="detail" class="text-muted-foreground">{bucket().label()}</Text>
                 </View>
               )}
             </Each>
@@ -335,13 +333,13 @@ export function DiskTreeTreemapPanel(props: {
             else={
               <If when={props.statusMsg}>
                 {(msg) => (
-                  <Text class="truncate text-xs text-primary">{msg()}</Text>
+                  <Text variant="control" class="truncate text-primary">{msg()}</Text>
                 )}
               </If>
             }
           >
             {(row) => (
-              <Text class="max-w-80 truncate font-mono text-xs text-muted-foreground tabular-nums">
+              <Text variant="detail" class="max-w-80 truncate font-mono text-muted-foreground tabular-nums">
                 {row().path} · {formatBytes(row().totalBytes)}
               </Text>
             )}

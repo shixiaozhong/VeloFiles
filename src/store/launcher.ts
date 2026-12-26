@@ -1,4 +1,5 @@
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search store.
+import { captureActionOrigin, showNotice as showToast } from "./actionsCore";
 import { registerTask, type BackgroundTask } from "./backgroundTasks";
 import { batch, Clipboard, computed, signal, Storage } from "nsh";
 import { GlobalShortcut, isAvailable as desktopAvailable, Window } from "nsh/desktop";
@@ -63,7 +64,12 @@ function formatHotkeyLabel(combo: string): string {
     .map((part) => (part ? `${part[0].toUpperCase()}${part.slice(1)}` : part))
     .join("+");
 }
-const _indexStatus = signal<IndexStatus>(QuickSearch.status());
+const idleStatus: IndexStatus = {
+  state: "idle", mode: "idle", isElevated: false, serviceInstalled: false,
+  serviceConnected: false, serviceUpdateAvailable: false, indexedFiles: 0,
+  indexedApps: 0, indexedVolumes: [], scanMs: 0, usnWatching: false,
+};
+const _indexStatus = signal<IndexStatus>(idleStatus);
 const _serviceUpdateDismissed = signal(false);
 const _serviceUpdating = signal(false);
 const _indexVersion = signal(0);
@@ -80,7 +86,10 @@ let mruCounts: Record<string, number> = {};
 let mruOriginalPaths: Record<string, string> = {};
 let mruIsDir: Record<string, boolean> = {};
 const mruMissing = new Set<string>();
-let statusPollTimer: ReturnType<typeof setInterval> | null = null;
+let statusGeneration = 0;
+let refreshInFlight = false;
+let serviceOperation = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let activeGlobalShortcut: string | null = null;
 let hotkeySyncEpoch = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -166,11 +175,51 @@ function showNotice(msg: string) {
 let indexMonitor: BackgroundTask | null = null;
 
 function stopStatusPoller() {
+  statusGeneration++;
+  refreshInFlight = false;
   indexMonitor?.dispose();
-  if (statusPollTimer !== null) {
-    clearInterval(statusPollTimer);
-    statusPollTimer = null;
+  if (refreshTimer !== null) clearTimeout(refreshTimer);
+  refreshTimer = null;
+}
+
+// Keep a low-frequency watch while a service is installed. Use one outstanding
+// probe at a time, and discard results after a rebuild, setup or teardown.
+function scheduleServiceRefresh() {
+  if (!quickSearchEnabled() || !_indexStatus().serviceInstalled) return;
+  refreshTimer = setTimeout(refreshIndexStatus, 10_000);
+}
+
+async function refreshIndexStatus(afterSetup = false) {
+  if (refreshInFlight || indexMonitor || (!afterSetup && (_serviceUpdating() || !quickSearchEnabled()))) return;
+  stopStatusPoller();
+  const generation = statusGeneration;
+  refreshInFlight = true;
+  try {
+    const next = await QuickSearch.statusAsync();
+    if (generation !== statusGeneration) return;
+    if (!quickSearchEnabled()) {
+      _indexStatus.set({ ...idleStatus, serviceInstalled: next.serviceInstalled });
+      return;
+    }
+    if (next.state === "idle") {
+      QuickSearch.startIndex([]);
+      pollIndexUntilReady();
+      return;
+    }
+    const prev = _indexStatus();
+    _indexStatus.set(next);
+    if (prev.mode !== next.mode || prev.state !== next.state) _indexVersion.update((v) => v + 1);
+    if (next.state === "indexing") {
+      pollIndexUntilReady();
+      return;
+    }
+  } catch (err) {
+    if (generation !== statusGeneration) return;
+    logWarn("launcher", "Could not refresh search index status", err);
+  } finally {
+    if (generation === statusGeneration) refreshInFlight = false;
   }
+  scheduleServiceRefresh();
 }
 
 function pollIndexUntilReady() {
@@ -197,6 +246,7 @@ function pollIndexUntilReady() {
       if (snap.state !== "indexing") {
         _indexVersion.update((v) => v + 1);
         task.finish(snap.state === "error" ? "failed" : "completed");
+        scheduleServiceRefresh();
         return;
       }
     } catch (err) {
@@ -207,6 +257,7 @@ function pollIndexUntilReady() {
       }
       if (!receivedStatus) {
         task.finish("failed");
+        scheduleServiceRefresh();
         return;
       }
     }
@@ -342,29 +393,20 @@ export function syncQuickSearchLifecycle() {
     unregisterActiveGlobalShortcut();
     cancelFileSearch();
     QuickSearch.stopIndex();
-    const stoppedStatus = QuickSearch.status();
     queueMicrotask(() => {
       if (syncGen !== lifecycleSyncGen) return;
       _launcherOpen.set(false);
       _fileSearchPending.set(false);
       _asyncFileSearch.set(null);
       _globalHotkeyError.set(null);
-      _indexStatus.set(stoppedStatus);
+      _indexStatus.set({ ...idleStatus, serviceInstalled: _indexStatus().serviceInstalled });
     });
     return;
   }
 
-  // Start background indexing if currently idle.
-  const current = QuickSearch.status();
-  if (current.state === "idle") {
-    QuickSearch.startIndex([]);
-    pollIndexUntilReady();
-  } else {
-    queueMicrotask(() => {
-      if (syncGen !== lifecycleSyncGen) return;
-      _indexStatus.set(current);
-    });
-  }
+  queueMicrotask(() => {
+    if (syncGen === lifecycleSyncGen) void refreshIndexStatus();
+  });
 
   // Sync optional desktop global shortcut via native `nsh/desktop` GlobalShortcut.
   if (hkEnabled) {
@@ -417,7 +459,11 @@ export function syncQuickSearchLifecycle() {
 
 /** Stops background pollers & releases global shortcuts when the root component unmounts. */
 export function cleanupQuickSearchTimers() {
+  lifecycleSyncGen++;
+  serviceOperation++;
+  _serviceUpdating.set(false);
   stopStatusPoller();
+  QuickSearch.stopIndex();
   hotkeySyncEpoch += 1;
   unregisterActiveGlobalShortcut();
   cancelFileSearch();
@@ -977,18 +1023,7 @@ export function openLauncher() {
     }
   }
 
-  // Refresh index status asynchronously off the UI thread.
-  if (_indexStatus().state === "idle") {
-    QuickSearch.startIndex([]);
-    pollIndexUntilReady();
-  } else {
-    void QuickSearch.statusAsync()
-      .then((st) => {
-        _indexStatus.set(st);
-        if (st.state === "indexing") pollIndexUntilReady();
-      })
-      .catch(() => {});
-  }
+  void refreshIndexStatus();
 }
 
 export function closeLauncher() {
@@ -1054,7 +1089,7 @@ export function activateLauncherItem(reveal = false) {
 }
 
 export function rebuildSearchIndex() {
-  if (!quickSearchEnabled()) return;
+  if (!quickSearchEnabled() || _serviceUpdating()) return;
   QuickSearch.startIndex([]);
   pollIndexUntilReady();
 }
@@ -1069,62 +1104,64 @@ export function relaunchAsAdminForNtfs() {
 }
 
 export function installIndexService() {
-  if (_serviceUpdating()) return;
-  const isUpgrade = _indexStatus().serviceInstalled;
-  try {
-    QuickSearch.installService();
-    _serviceUpdating.set(true);
-    showNotice(t(isUpgrade ? "launcher.updatingService" : "launcher.installingService"));
-    stopStatusPoller();
-    let ticks = 0;
-    statusPollTimer = setInterval(() => {
-      ticks += 1;
-      const next = QuickSearch.status();
-      _indexStatus.set(next);
-      if (next.serviceConnected && next.state === "ready" && (!isUpgrade || !next.serviceUpdateAvailable)) {
-        _serviceUpdating.set(false);
-        _serviceUpdateDismissed.set(false);
-        _indexVersion.update((v) => v + 1);
-        showNotice(
-          isUpgrade
-            ? t("launcher.updatedService")
-            : t("launcher.connectedService", { count: next.indexedFiles.toLocaleString() }),
-        );
-        stopStatusPoller();
-      } else if (next.serviceConnected) {
-        _indexVersion.update((v) => v + 1);
-      } else if (ticks >= 40) {
-        _serviceUpdating.set(false);
-        stopStatusPoller();
-      }
-    }, 400);
-  } catch (err) {
-    _serviceUpdating.set(false);
-    showNotice(err instanceof Error ? err.message : String(err));
-  }
+  void changeIndexService(true);
 }
 
 export function uninstallIndexService() {
+  void changeIndexService(false);
+}
+
+function serviceError(message: string): string {
+  if (message.includes("Index service operation cancelled.")) return t("launcher.setupCancelled");
+  if (message.includes("VeloFilesIndexService.exe is missing")) return t("launcher.setupMissing");
+  if (message.includes("Setup is still running.")) return t("launcher.setupPending");
+  // Exit codes are part of the elevated helper's contract (SetupFailure in service_ipc.rs).
+  switch (/\(exit (\d+)\)/.exec(message)?.[1]) {
+    case "10": return t("launcher.setupStage");
+    case "11": return t("launcher.setupStop");
+    case "12": return t("launcher.setupReplace");
+    case "13": return t("launcher.setupRegister");
+    case "14": return t("launcher.setupStart");
+    case "15": return t("launcher.setupRollback");
+    case "16": return t("launcher.setupRemove");
+    case "17": return t("launcher.setupBusy");
+    case "18": return t("launcher.setupRestored");
+    default: return message;
+  }
+}
+
+async function changeIndexService(install: boolean) {
+  if (_serviceUpdating()) return;
+  const operation = ++serviceOperation;
+  const upgrade = install && _indexStatus().serviceInstalled;
+  const origin = captureActionOrigin();
+  const notify = (message: string, error = false) => {
+    if (_launcherOpen()) showNotice(message);
+    else showToast(message, error, origin.ui, { tone: error ? "error" : "info" });
+  };
+  _serviceUpdating.set(true);
+  stopStatusPoller();
   try {
-    QuickSearch.uninstallService();
-    showNotice(t("launcher.uninstallingService"));
-    stopStatusPoller();
-    let ticks = 0;
-    statusPollTimer = setInterval(() => {
-      ticks += 1;
-      const next = QuickSearch.status();
-      _indexStatus.set(next);
-      if (!next.serviceConnected && !next.serviceInstalled) {
-        QuickSearch.startIndex([]);
-        pollIndexUntilReady();
-        showNotice(t("launcher.removedService"));
-        return;
-      }
-      if (ticks >= 25) {
-        stopStatusPoller();
-      }
-    }, 400);
+    notify(t(!install ? "launcher.uninstallingService"
+      : upgrade ? "launcher.updatingService" : "launcher.installingService"));
+    // The elevated helper verifies SCM + pipe readiness (or removal) before exiting.
+    // Building the index itself may take minutes and is tracked separately.
+    if (install) await QuickSearch.installService();
+    else await QuickSearch.uninstallService();
+    if (operation !== serviceOperation) return;
+    _serviceUpdateDismissed.set(false);
+    if (!install && quickSearchEnabled()) QuickSearch.startIndex([]);
+    notify(t(!install ? "launcher.removedService"
+      : upgrade ? "launcher.updatedService" : "launcher.installedService"));
   } catch (err) {
-    showNotice(err instanceof Error ? err.message : String(err));
+    if (operation !== serviceOperation) return;
+    logWarn("launcher", "Index service setup did not complete", err);
+    notify(serviceError(err instanceof Error ? err.message : String(err)), true);
+  } finally {
+    if (operation === serviceOperation) {
+      // Also resynchronize after a cancelled UAC prompt or rollback.
+      await refreshIndexStatus(true);
+      if (operation === serviceOperation) _serviceUpdating.set(false);
+    }
   }
 }

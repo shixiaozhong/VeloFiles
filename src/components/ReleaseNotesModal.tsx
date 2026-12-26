@@ -1,7 +1,9 @@
+import { colors } from "shadcn-nsh/theme";
+import { badgeStyle, containerShape, panelStyle } from "../ui/chrome";
 // Argus-inspired "What's New / Release Notes" modal dialog.
 // Displays app icon, version heading, release date, categorized badge sections with 2-column
 // feature cards (or native TextView Markdown fallback), GitHub release link, and Close action.
-import { computed, effect, Image, platform, Scroll, View } from "nsh";
+import { computed, effect, Image, Scroll, View } from "nsh";
 import { Dialog as BaseDialog, TextView } from "nsh/base";
 import { OsShell } from "os-shell";
 import appIcon from "../../assets/icon.png";
@@ -106,8 +108,9 @@ export function ReleaseNotesModal() {
       }
       testID="release-notes-modal"
       animation="fade"
-      backdropClass={platform.desktop ? "bg-black/30" : "bg-black/45"}
-      class="m-auto w-[700px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+      backdropStyle={{ backgroundColor: colors.scrim }}
+      style={panelStyle("modal")}
+      class="m-auto w-[700px] max-w-[92%] overflow-hidden border bg-popover"
     >
       <If when={entry()}>
         {(info) => {
@@ -116,7 +119,7 @@ export function ReleaseNotesModal() {
             <View class="w-full">
               {/* Top Header */}
               <View class="flex-row items-center gap-3.5 px-6 pt-5 pb-4">
-                <View class="size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-card p-1.5">
+                <View style={containerShape()} class="size-10 shrink-0 items-center justify-center overflow-hidden border border-border/70 bg-card p-1.5">
                   <Image
                     src={appIcon}
                     accessibilityElementsHidden
@@ -126,12 +129,12 @@ export function ReleaseNotesModal() {
                 <View class="flex-1 min-w-0 gap-0.5">
                   <Text
                     role="header"
-                    class="truncate text-lg font-semibold text-popover-foreground"
+                    variant="page" class="truncate text-popover-foreground"
                   >
                     {t("releaseNotes.title", { version: info().version })}
                   </Text>
                   <If when={Boolean(info().date)}>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text variant="detail" class="text-muted-foreground">
                       {t("releaseNotes.releasedOn", { date: info().date ?? "" })}
                     </Text>
                   </If>
@@ -148,8 +151,6 @@ export function ReleaseNotesModal() {
                   mode: "always",
                   vertical: {
                     class: "w-3 p-0.5",
-                    thumbClass:
-                      "rounded-full bg-muted-foreground/35 hover:bg-muted-foreground/55",
                   },
                 }}
               >
@@ -159,7 +160,7 @@ export function ReleaseNotesModal() {
                     <If
                       when={resolvedNotes().trim().length > 0}
                       else={
-                        <Text class="text-sm text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("releaseNotes.empty")}
                         </Text>
                       }
@@ -177,7 +178,7 @@ export function ReleaseNotesModal() {
                       <View class="gap-2.5">
                         <Each of={parsed().introParagraphs} key={(p) => p}>
                           {(para) => (
-                            <Text class="text-sm leading-6 text-popover-foreground">
+                            <Text class="leading-6 text-popover-foreground">
                               {para()}
                             </Text>
                           )}
@@ -189,12 +190,13 @@ export function ReleaseNotesModal() {
                       {(sec) => (
                         <View class="gap-3">
                           <View
-                            class={`self-start flex-row items-center gap-1.5 rounded-full px-2.5 py-0.5 ${TONE_PILL_BG[sec().tone]}`}
+                            style={badgeStyle()}
+                            class={`self-start flex-row items-center gap-1.5 px-2.5 py-0.5 ${TONE_PILL_BG[sec().tone]}`}
                           >
                             <View
                               class={`size-1.5 rounded-full ${TONE_DOT_BG[sec().tone]}`}
                             />
-                            <Text class={`text-xs font-semibold ${TONE_TEXT[sec().tone]}`}>
+                            <Text variant="control" class={`font-semibold ${TONE_TEXT[sec().tone]}`}>
                               {sectionLabel(sec().heading, sec().tone)}
                             </Text>
                           </View>
@@ -211,12 +213,12 @@ export function ReleaseNotesModal() {
                                       />
                                       <View class="flex-1 min-w-0 gap-0.5">
                                         <If when={item().title.length > 0}>
-                                          <Text class="text-[13px] font-semibold leading-5 text-foreground">
+                                          <Text class="font-semibold leading-5 text-foreground">
                                             {item().title}
                                           </Text>
                                         </If>
                                         <If when={item().body.length > 0}>
-                                          <Text class="text-xs leading-5 text-muted-foreground">
+                                          <Text variant="detail" class="leading-5 text-muted-foreground">
                                             {item().body}
                                           </Text>
                                         </If>
@@ -234,14 +236,14 @@ export function ReleaseNotesModal() {
                               >
                                 {(pair) => (
                                   <View class="flex-row gap-2.5">
-                                    <View class="flex-1 min-w-0 gap-1 rounded-xl border border-success/20 bg-success/5 p-3.5">
+                                    <View style={containerShape()} class="flex-1 min-w-0 gap-1 border border-success/20 bg-success/5 p-3.5">
                                       <If when={pair()[0].title.length > 0}>
-                                        <Text class="text-[13px] font-semibold leading-5 text-foreground">
+                                        <Text class="font-semibold leading-5 text-foreground">
                                           {pair()[0].title}
                                         </Text>
                                       </If>
                                       <If when={pair()[0].body.length > 0}>
-                                        <Text class="text-xs leading-5 text-muted-foreground">
+                                        <Text variant="detail" class="leading-5 text-muted-foreground">
                                           {pair()[0].body}
                                         </Text>
                                       </If>
@@ -251,14 +253,14 @@ export function ReleaseNotesModal() {
                                       else={<View class="flex-1" />}
                                     >
                                       {(second) => (
-                                        <View class="flex-1 min-w-0 gap-1 rounded-xl border border-success/20 bg-success/5 p-3.5">
+                                        <View style={containerShape()} class="flex-1 min-w-0 gap-1 border border-success/20 bg-success/5 p-3.5">
                                           <If when={second().title.length > 0}>
-                                            <Text class="text-[13px] font-semibold leading-5 text-foreground">
+                                            <Text class="font-semibold leading-5 text-foreground">
                                               {second().title}
                                             </Text>
                                           </If>
                                           <If when={second().body.length > 0}>
-                                            <Text class="text-xs leading-5 text-muted-foreground">
+                                            <Text variant="detail" class="leading-5 text-muted-foreground">
                                               {second().body}
                                             </Text>
                                           </If>

@@ -14,10 +14,11 @@ export function PluginNameWithVersion(props: {
   return (
     <View class="flex-row flex-wrap items-center gap-x-2">
       <Text testID={`${prefix}-name`} role="header"
-        class={props.detail ? "text-base font-semibold text-popover-foreground" : "text-sm font-semibold text-foreground"}>
+        variant={props.detail ? "page" : "section"}
+        class={props.detail ? "text-popover-foreground" : "text-foreground"}>
         {localizedPluginText(props.plugin.name, props.plugin.nameZh)}
       </Text>
-      <Text testID={`${prefix}-version`} class="text-xs font-normal text-muted-foreground tabular-nums">
+      <Text testID={`${prefix}-version`} variant="detail" class="font-normal text-muted-foreground tabular-nums">
         {`v${props.plugin.version}`}
       </Text>
       <PluginBetaBadge beta={props.plugin.beta} />
@@ -57,7 +58,7 @@ export function PluginAccessDialog(props: { windowId: string }) {
   return (
     <Dialog testID="plugin-access-dialog" title={t("settings.plugins.reviewTitle")}
       open={!!current()} onOpenChange={(open) => { if (!open && current()) finishPluginReview(false); }}
-      class="w-[460px]"
+      width={460}
       footer={
         <View class="flex-row items-center gap-2">
           <Button testID="plugin-review-cancel" label={t("settings.plugins.cancelPlugin")} variant="outline"
@@ -72,14 +73,14 @@ export function PluginAccessDialog(props: { windowId: string }) {
             <PluginNameWithVersion plugin={m()} />
             <View class="flex-row items-center gap-2">
               <PluginTrustBadge testID="plugin-review-trust" manifest={m()} />
-              <Text class="flex-1 text-xs text-foreground">
+              <Text class="flex-1 text-foreground">
                 {m().verifiedPublisher ? t("settings.plugins.verifiedPublisher", {name: m().verifiedPublisher!}) : t("settings.plugins.officialRequired")}
               </Text>
             </View>
-            <Text class="text-xs text-foreground">
+            <Text class="text-foreground">
               {sandboxLabel(m().sandbox)}
             </Text>
-            <Text class="text-xs font-semibold text-foreground">
+            <Text class="font-semibold text-foreground">
               {m().permissions?.length ? t("settings.plugins.reviewPermissions") : t("settings.plugins.noPermissions")}
             </Text>
             <View class="flex-row flex-wrap gap-2">

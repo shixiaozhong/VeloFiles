@@ -12,12 +12,29 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  plugin-index:
+    name: Snapshot published plugin versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/plugin-registry
+          persist-credentials: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-plugin-index
+          path: plugins-registry.json
+          if-no-files-found: error
+
   build-windows:
     name: Build Windows (${{ matrix.arch }})
+    needs: plugin-index
     runs-on: ${{ matrix.runner }}
+    env:
+      VELOFILES_PLUGIN_REGISTRY: ${{ github.workspace }}/.nsh/release-input/plugins-registry.json
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +52,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Use the same published plugin index for both architectures
+        uses: actions/download-artifact@v4
+        with:
+          name: release-plugin-index
+          path: .nsh/release-input
 
       - name: Validate release version matches nsh.json
         id: version
@@ -70,11 +93,7 @@ jobs:
             ext/os-shell
             ext/plugin-host
             ext/quick-search
-            plugins/git-integration
-            plugins/smart-collections
-            plugins/smart-organize
             ext/smart-rules-core
-            plugins/model3d-preview
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
@@ -117,25 +136,20 @@ jobs:
       - name: Test Explorer recovery after reinstalling and uninstalling VeloFiles
         run: ./tests/windows-explorer-uninstall.ps1
 
-      - name: Package and sign plugin payloads
-        env:
-          VELOFILES_PLUGIN_SIGNING_SEED: ${{ secrets.VELOFILES_PLUGIN_SIGNING_SEED }}
-        run: |
-          & scripts/package-plugins.ps1 `
-            -OutDir ".nsh\out\release" `
-            -Arch "${{ matrix.arch }}" `
-            -ReleaseTag "${{ steps.version.outputs.tag }}"
-
       - name: Upload Windows (${{ matrix.arch }}) release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-windows-${{ matrix.arch }}
-          path: .nsh/out/release/*
+          path: |
+            .nsh/out/release/VeloFiles-*.zip
+            .nsh/out/release/VeloFiles-*-setup.exe
           if-no-files-found: error
 
   publish-release:
     name: Generate Manifest & Publish GitHub Release
     needs: build-windows
+    permissions:
+      contents: write
     runs-on: windows-latest
     defaults:
       run:
@@ -171,22 +185,12 @@ jobs:
         with:
           version: 0.11.0
 
-      - name: Download x64 & ARM64 build artifacts
+      - name: Download both Windows builds and their plugin index snapshot
         uses: actions/download-artifact@v4
         with:
-          pattern: release-windows-*
+          pattern: release-*
           path: .nsh/out/release
           merge-multiple: true
-
-      - name: Setup Rust for independent package verification
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Verify both architectures and generate the official plugins registry
-        run: |
-          & scripts/package-plugins.ps1 `
-            -OutDir ".nsh\out\release" `
-            -ReleaseTag "${{ steps.version.outputs.tag }}" `
-            -RegistryOnly
 
       - name: Fetch previous release archives for delta patches
         id: prev_releases
@@ -278,15 +282,10 @@ jobs:
             如果卸载旧版后无法打开文件夹或使用 Win+E，请用原 Windows 账户运行本版 **setup.exe 安装包**，安装到原目录后从 Windows 设置中卸载 VeloFiles。无需启动应用。
 
             ### Optional Plugins (Settings -> Plugins -> Browse Plugins)
-            - **Official Plugin Registry**: `plugins-registry.json`
-            - **Official native plugins** for Windows x64 and ARM64, including File Preview Extensions, Git Integration, Smart Collections and Smart Organizer.
+            Install and update plugins in VeloFiles. Plugins are released independently. `plugins-registry.json` lists published versions and their original download locations.
 
             ### Auto-Update & Verification
             - **Updater Manifest & Delta Patches**: `latest.json` + `latest.json.sig` + `*.patch` (covers both `windows-x86_64` and `windows-aarch64`)
             - **Checksums**: `SHA256SUMS.txt`
 
             See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) ([中文更新日志](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.zh-CN.md)) for detailed highlights.
-
-      - name: Append new plugin versions to the shared index
-        if: steps.version.outputs.prerelease == 'false'
-        run: ./scripts/publish-plugin-registry.ps1 -Registry .nsh/out/release/plugins-registry.json

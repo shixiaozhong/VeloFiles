@@ -187,6 +187,43 @@ test("constrains long unbroken filenames inside Grid view cards without overlapp
   }
 });
 
+test("keeps a clicked card in place in a scrolled Grid view", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "grid-click-stable-e2e-" + Date.now());
+  try {
+    // Mixed short and wrapping names give variable row heights, like a real photo folder.
+    const names: string[] = [];
+    for (let i = 0; i < 8; i++) names.push("-15c7b2706e32ed0" + i + ".txt");
+    for (let i = 0; i < 600; i++) names.push("DSC_" + String(i).padStart(4, "0") + ".txt");
+    for (let i = 0; i < 70; i++) names.push("qq_pic_merged_1526661082" + String(i).padStart(3, "0") + ".txt");
+    for (const name of names) FileSystem.createFile(root, name);
+    names.sort();
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor(`label:${names[0]}`);
+    await app.press("label:Grid view >> nth=0");
+    await app.waitFor("id:pane-left-grid");
+    await app.waitFor(`label:${names[0]}`);
+
+    await app.scroll("id:pane-left-grid", 900);
+    const target = names.find((name) => {
+      const box = app.layout(`label:${name}`);
+      return box && !box.clipped && box.y > 120 && box.y < 620;
+    });
+    expect(target).toBeTruthy();
+    const before = app.layout(`label:${target}`)!;
+    await app.press(`label:${target}`);
+    const after = app.layout(`label:${target}`)!;
+    expect(app.accessibility(`label:${target}`)?.selected).toBe(true);
+    expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(0.5);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("remembers view mode and sort per folder while un-customized folders default to Details", async () => {
   const curDir = FileSystem.currentDir();
   const stamp = Date.now();
@@ -400,6 +437,119 @@ test("supports independent Dual Pane navigation, inline path editing, per-pane v
   }
 });
 
+async function openFolderTab(app: Awaited<ReturnType<typeof open>>, name: string) {
+  await app.press("label:New tab");
+  await app.waitFor("Recent locations");
+  await enterFolder(app, FileSystem.currentDir() + "\\" + name);
+  await app.waitFor(`role:tab[${name}]`);
+}
+
+test("tab drag keeps edge reordering, cancels dwell, and splits immediately with Shift", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await openFolderTab(app, "src");
+  await openFolderTab(app, "tests");
+  const source = "role:tab[tests]";
+  const target = "role:tab[src]";
+  const a = app.layout(target)!;
+  const b = app.layout(source)!;
+  // Slight vertical drift above the title bar must not detach or arm a split.
+  await app.dragAndHold(source, { x: a.x - (b.x + b.width / 2), y: -32 });
+  await app.waitFor("id:tab-reorder-indicator-left");
+  await app.wait(470);
+  expect(app.shows("id:tab-drag-ghost")).toBe(false);
+  await app.drop();
+  await app.waitUntil(() => app.layout(source)!.x < app.layout(target)!.x);
+
+  await app.dragAndHold(source, target);
+  await app.waitFor("Split with src");
+  await app.keyboard.press("escape");
+  await app.drop();
+  await app.waitFor("id:tab-drag-ghost", { state: "gone" });
+  expect(app.shows("id:pane-right-header")).toBe(false);
+  expect(app.layout(source)!.x < app.layout(target)!.x).toBe(true);
+
+  await app.keyboard.down("shift");
+  await app.dragAndHold(source, target);
+  await app.waitFor("Split with src");
+  await app.keyboard.press("escape");
+  await app.drop();
+  expect(app.shows("id:pane-right-header")).toBe(false);
+  await app.drag(source, target);
+  await app.keyboard.up("shift");
+  await app.waitFor("role:tab[src | tests]");
+  await app.waitFor("id:pane-right-header");
+});
+
+test("tab drag splits the right workspace half without dropping on a file row", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await openFolderTab(app, "src");
+  await openFolderTab(app, "tests");
+  const source = "role:tab[src]";
+  const tab = app.layout(source)!;
+  const pane = app.layout("id:pane-left")!;
+  await app.dragAndHold(source, {
+    x: pane.x + pane.width * 0.75 - (tab.x + tab.width / 2),
+    y: pane.y + pane.height * 0.35 - (tab.y + tab.height / 2),
+  });
+  await app.waitFor("Split right");
+  await app.drop();
+  await app.waitFor("role:tab[tests | src]");
+  await app.waitFor("label:right pane: src");
+  expect(app.windowIds()).toEqual(["main"]);
+});
+
+test("tab drag cancels outside, detaches, then moves into the other window", async () => {
+  const app = await open(APP_ENTRY, DESKTOP);
+  await app.waitFor("App.tsx");
+  await openFolderTab(app, "src");
+  await openFolderTab(app, "tests");
+  const third = "role:tab[tests]";
+  const box = app.layout(third)!;
+  const outside = { x: -90 - (box.x + box.width / 2), y: 150 };
+  await app.dragAndHold(third, outside);
+  await app.waitFor("id:tab-drag-ghost");
+  await app.keyboard.press("escape");
+  await app.drop();
+  await app.waitFor("id:tab-drag-ghost", { state: "gone" });
+  expect(app.windowIds()).toEqual(["main"]);
+
+  // Detach to the right so part of the new window is outside the main one.
+  await app.drag(third, { x: 850 - (box.x + box.width / 2), y: 230 });
+  await app.waitUntil(() => app.windowIds().length === 2);
+  const other = app.windowIds().find((id) => id !== "main")!;
+  const destination = `id:explorer-window-${other}`;
+  await app.waitFor(`${destination} >> ${third}`);
+  const main = app.window("main").state()!.bounds;
+  const dest = app.window(other).state()!.bounds;
+  const source = "role:tab[src]";
+  const second = app.layout(source)!;
+  await app.dragAndHold(source, {
+    x: main.size.width + 70 - (second.x + second.width / 2),
+    y: dest.origin.y - main.origin.y + 75 - (second.y + second.height / 2),
+  });
+  await app.waitFor(`${destination} >> id:tabbar-cross-window-drop-indicator`);
+  await app.drop();
+  await app.waitFor(`${destination} >> ${source}`);
+  await app.waitFor("id:explorer-window-main >> App.tsx");
+  expect(app.shows(`id:explorer-window-main >> ${source}`)).toBe(false);
+  expect(app.windowIds().length).toBe(2);
+
+  // A single remaining tab can transfer, but must not spawn a spare window.
+  const last = "id:explorer-window-main >> role:tab";
+  const remaining = app.layout(last)!;
+  await app.drag(last, { x: -90 - (remaining.x + remaining.width / 2), y: 150 });
+  expect(app.windowIds().length).toBe(2);
+  await app.drag(last, {
+    x: main.size.width + 70 - (remaining.x + remaining.width / 2),
+    y: dest.origin.y - main.origin.y + 75 - (remaining.y + remaining.height / 2),
+  });
+  await app.waitUntil(() => app.windowIds().length === 1);
+  expect(app.windowIds()).toEqual([other]);
+  await app.waitFor(`${destination} >> App.tsx`);
+});
+
 test("drags a top tab onto another tab or workspace half to split into Dual Pane and detaches back", async () => {
   const curDir = FileSystem.currentDir();
   const stamp = Date.now();
@@ -499,6 +649,18 @@ test("drags a top tab onto another tab or workspace half to split into Dual Pane
     await app.waitFor("label:beta-item.txt");
     await app.waitFor("label:left pane: tab-beta");
     await app.waitFor("label:right pane: tab-alpha");
+
+    // Hover and cancel, then swap by dropping onto the opposite pane.
+    await app.dragAndHold("id:pane-left-header", "id:pane-right");
+    await app.waitFor("id:pane-swap-preview-right");
+    await app.keyboard.press("escape");
+    await app.drop();
+    await app.waitFor("id:pane-swap-preview-right", { state: "gone" });
+    await app.waitFor("label:left pane: tab-beta");
+    await app.drag("id:pane-left-header", "id:pane-right");
+    await app.waitFor("label:left pane: tab-alpha");
+    await app.drag("id:pane-right-header", "id:pane-left-header");
+    await app.waitFor("label:left pane: tab-beta");
 
     // 4. Drag right pane header STRAIGHT UP into empty space of the top tab bar -> detaches tab-alpha
     const rightHeader = app.layout("id:pane-right-header")!;
@@ -1247,6 +1409,64 @@ test("supports double-click close, middle-click close, and wheel tab switching i
     await app.press("role:tab[KeepTab]");
     await app.waitUntil(() => app.quit() === true);
     expect(app.quit()).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("column drag moves and copies across ancestors without changing the current folder", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "drag-columns-" + Date.now());
+  try {
+    const current = FileSystem.createDir(root, "leaf");
+    const sub = FileSystem.createDir(current, "child");
+    const sibling = FileSystem.createDir(root, "sibling");
+    FileSystem.createFile(current, "leaf.txt");
+    FileSystem.createFile(root, "ancestor.txt");
+    const app = await open(APP_ENTRY, { ...DESKTOP, width: 1000 });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, current);
+    await app.waitFor("label:leaf.txt");
+    await app.press("label:Columns view >> nth=0");
+    await app.waitFor("id:columns-view");
+    const row = (name: string) => "id:columns-view >> label:" + name;
+    await app.waitFor(row("ancestor.txt"));
+    await app.waitFor(row("child"));
+    await app.wait(100);
+    // After automatic horizontal scrolling, a clipped column extends behind
+    // the sidebar. Its rows must not receive a drag over blank sidebar space.
+    const viewport = app.layout("id:columns-view")!;
+    const file = app.layout(row("leaf.txt"))!;
+    await app.dragAndHold(row("leaf.txt"), {
+      x: viewport.x - 26 - (file.x + file.width / 2),
+      y: viewport.y + 139 - (file.y + file.height / 2),
+    });
+    await app.waitFor("id:file-drag-ghost");
+    expect(app.texts("id:file-drag-ghost")).toEqual(["leaf.txt"]);
+    await app.keyboard.press("escape");
+    await app.drop();
+    await app.press(row("leaf.txt"));
+    await app.dragAndHold(row("ancestor.txt"), row("child"));
+    await app.waitFor("Move to child");
+    await app.drop();
+    await app.waitFor(row("ancestor.txt"), { state: "gone" });
+    expect((await FileSystem.listDir(sub, true)).entries.map((e) => e.name)).toEqual(["ancestor.txt"]);
+    await app.keyboard.down("ctrl");
+    await app.dragAndHold(row("leaf.txt"), row("sibling"));
+    await app.waitFor("Copy to sibling");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:file-drag-ghost", { state: "gone" });
+    await app.drop();
+    expect((await FileSystem.listDir(sibling, true)).entries.length).toBe(0);
+    await app.dragAndHold(row("leaf.txt"), row("sibling"));
+    await app.waitFor("Copy to sibling");
+    await app.drop();
+    await app.keyboard.up("ctrl");
+    await app.waitFor("Copied 1 item to sibling");
+    expect((await FileSystem.listDir(sibling, true)).entries.map((e) => e.name)).toEqual(["leaf.txt"]);
+    await app.waitFor(row("leaf.txt"));
+    await app.drag(row("leaf.txt"), row("child"));
+    await app.waitFor(row("leaf.txt"), { state: "gone" });
+    expect((await FileSystem.listDir(sub, true)).entries.map((e) => e.name)).toContain("leaf.txt");
   } finally {
     FileSystem.deleteEntries([root]);
   }

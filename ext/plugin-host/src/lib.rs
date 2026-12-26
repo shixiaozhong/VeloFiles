@@ -662,7 +662,7 @@ impl PluginHost {
         Some(a.cmp_precedence(&b) as i32)
     }
 
-    /// Catalog built from the same manifests used for release packages.
+    /// Published plugin history for releases, or source manifests for development.
     pub fn bundled_catalog() -> String {
         BUNDLED_CATALOG.to_owned()
     }

@@ -2,27 +2,21 @@
 // Global font sizing is handled natively across all components via NSH `setFontScale()`.
 import type { StyleProp, TextProps, TextStyle } from "nsh";
 import { Text as NativeText } from "nsh";
-import { resolveCustomFontFallback, uiFontFamily } from "./typography";
+import { resolveCustomFontFallback, textMetrics, uiFontFamily, type TextVariant } from "./typography";
 
 const DEFAULT_TEXT_STYLE: TextStyle = { fontStyle: "normal", writingDirection: "ltr" };
 const DEFAULT_ITALIC_STYLE: TextStyle = { writingDirection: "ltr" };
 
-export function Text(props: TextProps) {
+export function Text(props: TextProps & { variant?: TextVariant }) {
   const mergedStyle = (): StyleProp<TextStyle> => {
     const customStack = resolveCustomFontFallback(uiFontFamily());
     const wantsItalic = /\bitalic\b/.test(props.class ?? "");
     const baseDefaults = wantsItalic ? DEFAULT_ITALIC_STYLE : DEFAULT_TEXT_STYLE;
 
-    if (!customStack) {
-      if (!props.style) return baseDefaults;
-      return Array.isArray(props.style)
-        ? [baseDefaults, ...props.style]
-        : [baseDefaults, props.style];
-    }
-
     const baseOverride: TextStyle = {
       ...baseDefaults,
-      fontFamily: customStack,
+      ...textMetrics(props.variant, props.class),
+      ...(customStack && { fontFamily: customStack }),
     };
     if (!props.style) return baseOverride;
     return Array.isArray(props.style) ? [baseOverride, ...props.style] : [baseOverride, props.style];

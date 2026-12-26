@@ -9,7 +9,7 @@ import { attachMediaSession } from "../src/components/preview/mediaSession";
 import { previewPosition, rememberScroll } from "../src/components/preview/previewPosition";
 import { formatBytes } from "../src/format";
 import { installPluginFromArchive, refreshInstalledPlugins } from "../src/store";
-import { APP_ENTRY, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
 
 test("preview transport handles duplicate commands, replacement and disposal", () => {
   const actions: Partial<Record<MediaSessionAction, (() => void) | null>> = {};
@@ -343,6 +343,7 @@ test("compresses and extracts archives asynchronously and supports progress bann
     expect((await FileSystem.listDir(bundle + "\\bundle", true)).entries.map((e) => e.name)).toContain(
       "App.tsx",
     );
+    await app.waitFor("id:dialog-submit", { state: "gone" });
     await app.press("label:corpus");
     await app.waitFor("id:commandbar-extract-all-btn", { state: "gone" });
 
@@ -901,8 +902,7 @@ test("renders STL 3D models via optional official plugin + native nsh-gpu viewpo
 
     // 2. One-click install the official 3D Model Preview plugin right from Quick Look; both Quick Look and Details Pane upgrade live to native GPU 3D!
     await app.press("id:quick-look-install-plugin-btn");
-    await app.waitFor("id:plugin-review-approve");
-    await app.press("id:plugin-review-approve");
+    await approvePluginReview(app);
     await app.waitFor("id:quick-look-modal >> id:model3d-gpu-canvas");
     await app.waitFor("id:details-3d-preview >> id:model3d-gpu-canvas");
     expect(app.texts().some((txt) => txt.includes("20.00 × 20.00 × 15.00 mm"))).toBe(true);

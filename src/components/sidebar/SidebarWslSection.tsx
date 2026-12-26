@@ -1,5 +1,6 @@
+import { navigationStyle, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // Windows 11 File Explorer-aligned Linux (WSL) top-level tree node with lazy distro & folder expansion.
-import { cleanup, computed, signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { WslDistroItem } from "os-shell";
@@ -8,7 +9,6 @@ import { t } from "../../i18n";
 import {
   currentPath,
   importDroppedFiles,
-  isDropTargetHovered,
   isFavorite,
   isLinuxView,
   LINUX_VIEW_PATH,
@@ -16,10 +16,8 @@ import {
   openExplorerWindow,
   openInTerminal,
   openNewTab,
-  registerDropTarget,
   showHidden,
   toggleFavorite,
-  unregisterDropTarget,
   wslDistros,
 } from "../../store";
 import {
@@ -27,11 +25,11 @@ import {
   Icon,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
   TooltipBubble,
   TruncatedText,
 } from "../../ui";
+import { createFolderDropTarget } from "../fileDrag";
 import { LOADING_SUFFIX, normalizeSidebarPath } from "./sidebarShared";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
 
@@ -125,11 +123,8 @@ export function SidebarWslSection() {
         <ContextMenu
           trigger={
             <View
-              class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                rootActive()
-                  ? "border-transparent bg-accent"
-                  : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-              } ${MOTION_CLASSES.hoverWash}`}
+              style={navigationStyle()}
+              class={`min-h-7 flex-row items-stretch border ${rowState(rootActive())}`}
             >
               <View class="w-6 shrink-0 flex-col items-stretch">
                 <BaseButton
@@ -142,7 +137,7 @@ export function SidebarWslSection() {
                   onPress={() => linuxOpen.update((v) => !v)}
                   class="h-7 w-6 items-center justify-center ps-1 focus-visible:outline-none"
                 >
-                  <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+                  <View style={rowShape()} class={`size-4 items-center justify-center ${rowFeedback()}`}>
                     <Icon
                       name={linuxOpen() ? "chevron-down" : "chevron-right"}
                       size={12}
@@ -171,7 +166,7 @@ export function SidebarWslSection() {
                   />
                   <TruncatedText
                     text={t("sidebar.wsl")}
-                    class={`flex-1 truncate text-[13px] ${
+                    class={`flex-1 truncate ${
                       rootActive()
                         ? "font-semibold text-foreground"
                         : "text-sidebar-foreground"
@@ -209,8 +204,9 @@ export function SidebarWslSection() {
                 const active = () =>
                   normalizeSidebarPath(currentPath()) === normalizeSidebarPath(row().id);
                 const dropId = `sidebar-wsl:${normalizeSidebarPath(row().id)}`;
-                cleanup(() => unregisterDropTarget(dropId));
-                const dropHovered = () => isDropTargetHovered(dropId);
+                const drop = createFolderDropTarget(
+                  dropId, () => row().id, () => row().label, "sidebar",
+                );
                 const distroTooltip = () => {
                   const d = row().distro;
                   if (!d) return undefined;
@@ -227,23 +223,17 @@ export function SidebarWslSection() {
                         style={{ paddingLeft: row().depth * 14 + 26 }}
                         class="h-6 flex-row items-center px-1.5"
                       >
-                        <Text class="truncate text-xs text-muted-foreground">{row().label}</Text>
+                        <Text variant="detail" class="truncate text-muted-foreground">{row().label}</Text>
                       </View>
                     }
                   >
                     <ContextMenu
                       trigger={
                         <View
-                          ref={(r) =>
-                            registerDropTarget({
-                              id: dropId,
-                              kind: "sidebar",
-                              priority: 20,
-                              ref: r,
-                              getDestPath: () => row().id,
-                              getLabel: () => row().label,
-                            })
-                          }
+                          canDrop={drop.canDrop}
+                          onDragEnter={drop.enter}
+                          onDragLeave={drop.leave}
+                          onDrop={drop.drop}
                           onFileDragEnter={() => extDropFolder.set(row().id)}
                           onFileDragLeave={() => {
                             if (extDropFolder() === row().id) extDropFolder.set(null);
@@ -252,13 +242,8 @@ export function SidebarWslSection() {
                             extDropFolder.set(null);
                             importDroppedFiles(e.uris, row().id);
                           }}
-                          class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                            extDropFolder() === row().id || dropHovered()
-                              ? "border-primary bg-accent/60"
-                              : active()
-                                ? "border-transparent bg-accent"
-                                : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                          } ${MOTION_CLASSES.hoverWash}`}
+                          style={navigationStyle()}
+                          class={`min-h-7 flex-row items-stretch border ${rowState(active(), false, extDropFolder() === row().id || drop.hovered())}`}
                         >
                           <View
                             onPress={() => navigate(row().id)}
@@ -284,7 +269,7 @@ export function SidebarWslSection() {
                                 onPress={() => toggleExpand(row().id)}
                                 class="h-7 w-6 items-center justify-center ps-1 focus-visible:outline-none"
                               >
-                                <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+                                <View style={rowShape()} class={`size-4 items-center justify-center ${rowFeedback()}`}>
                                   <Icon
                                     name={isExpanded() ? "chevron-down" : "chevron-right"}
                                     size={12}
@@ -326,7 +311,7 @@ export function SidebarWslSection() {
                               <TruncatedText
                                 text={row().label}
                                 disabled={Boolean(distroTooltip())}
-                                class={`flex-1 truncate text-[13px] ${
+                                class={`flex-1 truncate ${
                                   active()
                                     ? "font-semibold text-foreground"
                                     : "text-sidebar-foreground"

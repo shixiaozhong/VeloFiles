@@ -65,10 +65,8 @@ export function InlineRenameInput(props: {
   const isGrid = props.variant === "grid";
   const inputClass =
     props.variant === "grid"
-      ? "h-auto min-h-7 w-full min-w-0 rounded-sm border-primary bg-card px-1 py-0.5 text-center text-xs leading-4"
-      : props.variant === "columns"
-        ? "h-6 flex-1 min-w-0 rounded-sm border-primary bg-card px-1.5 text-xs"
-        : "h-6 flex-1 min-w-0 rounded-sm border-primary bg-card px-1.5 text-[13px]";
+      ? "h-auto min-h-7 w-full min-w-0 px-1 py-0.5 text-center leading-4"
+      : "h-6 flex-1 min-w-0 px-1.5";
 
   return (
     <>

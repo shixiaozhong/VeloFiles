@@ -30,6 +30,12 @@ nsh build
 nsh run
 ```
 
+### Index service releases
+
+The client and service share [`BUNDLED_SERVICE_VERSION`](../ext/quick-search/src/service_ipc.rs), starting at `1.0.0`. Bump it when a release needs to replace the installed service. Rebuild the service and app from the same source. Leave it unchanged for UI or app version changes. The client compares file contents only for a connected legacy service without a usable version.
+
+Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo test --manifest-path ext/quick-search/Cargo.toml` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
+
 ### Upgrading an existing checkout from NSH 0.10.1
 
 If the generated host reports incompatible Rust types from two copies of `nsh-core`, check `.nsh/rust/Cargo.lock`. Run the following only if it contains both 0.10.1 and 0.11.0. This updates the local host lockfile without removing the build cache.
@@ -44,7 +50,7 @@ nsh check
 - `src/store/prefs.ts` and `src/store/tabsFactory.ts` keep the public APIs. Preference storage and settings live in `preferences/`. Each window composes its own navigation, selection, listing, and search state from `tabs/`.
 - `ext/explorer-fs/src/transfer.rs` manages job handles and progress. Its `transfer/` modules plan destinations, copy data, and run the work.
 - Use `beginOperation` for operations that should prompt before quitting and `registerTask` for discardable work. Call `finish` when a result arrives and `dispose` when abandoning the task. A cancellation request can still produce partial results. Use `runFileJob` for file operations and `createJobChannels` for replaceable scan requests.
-- The bottom bar shows file operations, supports cancelling queued work and lets you pause or resume transfers. Expand the latest result to see other finished jobs. Results remain in memory until cleared or the app exits. Closing a window hands its jobs to the first remaining window. Git queries, automatic folder-size calculations, indexing and app updates stay out of the bar.
+- The bottom bar shows file operations, supports cancelling queued work and lets you pause or resume transfers. Successful and cancelled operations leave the bar immediately and report their results in a toast. Expand the latest failure to see earlier failures. Failures remain until cleared or the app exits. Closing a window hands its jobs to the first remaining window. Git queries, automatic folder-size calculations, indexing and app updates stay out of the bar.
 - All windows share a queue. Set the concurrency limit in **Settings → Files & folders** (1–6 jobs, default 3). Foreground work takes precedence over disk and duplicate scans, then maintenance. Jobs with the same priority start in queue order. Above one slot, one is reserved for foreground work. Paused jobs retain their slots. Lowering the limit lets running jobs finish.
 - All windows in the same instance share file operation reservations. Copies can read the same source. Writes that overlap another operation on a path, parent or child are blocked immediately, including while waiting, paused or cancelling. Retry manually after the other task ends. Extracting an entire archive directly into an existing directory reserves that directory. Cross-volume moves check file identities, sizes and modification times before removing only the entries copied.
 - Copies preserve symbolic links and Windows directory junctions, including broken links, without copying their targets. Relative links resolve from their new location. If a link cannot be created, choose Skip or Cancel. A new folder copy can skip just that link. Moves and overwrites skip the whole affected item to protect the source and the previous destination.

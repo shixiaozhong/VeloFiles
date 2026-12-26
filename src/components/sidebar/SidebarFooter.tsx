@@ -1,4 +1,4 @@
-// Bottom Settings footer aligned with StatusBar (h-8) and quiet update status pill.
+import { compactPress, focusRing, navigationStyle, rowFeedback, rowShape } from "../../ui/chrome";
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../../i18n";
@@ -14,29 +14,31 @@ import {
   updateStatus,
 } from "../../store";
 import { requestSettingsSection } from "../settings/settingsShared";
-import { Icon, MOTION_CLASSES, Text, TooltipBubble } from "../../ui";
+import { Icon, Text, TooltipBubble } from "../../ui";
 
 export function SidebarFooter() {
+  const selected = () => isSettingsView(currentPath());
   return (
-    <View class="h-8 flex-row items-center border-t border-border">
+    <View class="shrink-0 flex-row items-center pb-2 pt-1">
       <BaseButton
-        selected={isSettingsView(currentPath())}
+        testID="sidebar-settings"
+        selected={selected()}
         accessibilityLabel={t("common.settings")}
         onPress={openSettings}
-        class={`h-full flex-1 min-w-0 flex-row items-center gap-2 px-4 focus-visible:outline-2 focus-visible:outline-ring ${
-          isSettingsView(currentPath())
-            ? "bg-accent"
-            : "hover:bg-sidebar-accent active:bg-accent"
-        } ${MOTION_CLASSES.hoverWash}`}
+        hitSlop={{ left: 8, right: 8, top: 4, bottom: 4 }}
+        style={navigationStyle()}
+        activeStyle={compactPress().activeStyle}
+        focusVisibleStyle={focusRing()}
+        class={`mx-2 h-8 flex-1 min-w-0 flex-row items-center gap-2.5 px-3 ${rowFeedback(selected())}`}
       >
         <Icon
           name="settings"
           size={14}
-          tone={isSettingsView(currentPath()) ? "primary" : "muted"}
+          tone={selected() ? "primary" : "muted"}
         />
         <Text
-          class={`truncate text-[13px] ${
-            isSettingsView(currentPath())
+          class={`truncate ${
+            selected()
               ? "font-semibold text-foreground"
               : "text-muted-foreground"
           }`}
@@ -45,104 +47,83 @@ export function SidebarFooter() {
         </Text>
       </BaseButton>
 
-      <If when={updateStatus() === "available"}>
-        <View class="h-full shrink-0 flex-row items-center px-1.5">
+      <If when={updateIcon() !== null}>
+        <View class="h-8 shrink-0 flex-row items-center px-1.5">
           <BaseButton
             testID="sidebar-update-btn"
-            accessibilityLabel={t("sidebar.updateAvailableA11y", {
-              version: availableUpdate()?.version ?? "",
-            })}
-            tooltip={
-              <TooltipBubble
-                placement="top"
-                label={t("sidebar.updateAvailableTooltip", {
-                  version: availableUpdate()?.version ?? "",
-                })}
-              />
-            }
-            onPress={() => {
-              const upd = availableUpdate();
-              if (upd?.canInstall) {
-                void downloadAvailableUpdate({ autoQueueOnQuit: true });
-              } else {
-                openUpdateDownloadPage();
-              }
-            }}
-            class={`size-6 shrink-0 items-center justify-center rounded-(--radius) bg-transparent hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
-          >
-            <Icon name="circle-arrow-down" size={14} tone="primary" />
-          </BaseButton>
-        </View>
-      </If>
-
-      <If when={updateStatus() === "downloading"}>
-        <View class="h-full shrink-0 flex-row items-center px-1.5">
-          <BaseButton
-            testID="sidebar-update-btn"
-            accessibilityLabel={t("sidebar.updateDownloadingA11y", {
-              version: availableUpdate()?.version ?? "",
-            })}
-            tooltip={
-              <TooltipBubble
-                placement="top"
-                label={
-                  updateProgressPercent() !== null
-                    ? t("sidebar.updateDownloadingPctTooltip", {
-                        version: availableUpdate()?.version ?? "",
-                        pct: updateProgressPercent() ?? 0,
-                      })
-                    : t("sidebar.updateDownloadingTooltip", {
-                        version: availableUpdate()?.version ?? "",
-                      })
-                }
-              />
-            }
-            onPress={() => {
-              requestSettingsSection("about");
-              openSettings();
-            }}
-            class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full bg-transparent px-1.5 hover:bg-sidebar-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
+            accessibilityLabel={updateLabel()}
+            tooltip={<TooltipBubble placement="top" label={updateTooltip()} />}
+            onPress={handleUpdatePress}
+            style={{ ...rowShape(), ...compactPress().transition }}
+            activeStyle={compactPress().activeStyle}
+            focusVisibleStyle={focusRing()}
+            class={`size-6 shrink-0 items-center justify-center bg-transparent ${rowFeedback()}`}
           >
             <Icon
-              name="loader-circle"
-              size={12}
+              name={updateIcon()!}
+              size={14}
               tone="primary"
-              class="animate-spin motion-reduce:animate-none"
+              class={updateStatus() === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}
             />
-            <Text class="text-xs text-muted-foreground tabular-nums">
-              {updateProgressPercent() !== null
-                ? `${updateProgressPercent()}%`
-                : t("sidebar.updateDownloadingShort")}
-            </Text>
-          </BaseButton>
-        </View>
-      </If>
-
-      <If when={updateStatus() === "ready"}>
-        <View class="h-full shrink-0 flex-row items-center px-1.5">
-          <BaseButton
-            testID="sidebar-update-btn"
-            accessibilityLabel={t("sidebar.updateReadyA11y", {
-              version: availableUpdate()?.version ?? "",
-            })}
-            tooltip={
-              <TooltipBubble
-                placement="top"
-                label={t("sidebar.updateReadyTooltip", {
-                  version: availableUpdate()?.version ?? "",
-                })}
-              />
-            }
-            onPress={() => void applyUpdateNow()}
-            class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 hover:bg-primary/20 active:bg-primary/30 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
-          >
-            <Icon name="arrow-up" size={12} tone="primary" />
-            <Text class="text-xs font-medium text-primary">
-              {t("sidebar.updateRestartBtn")}
-            </Text>
           </BaseButton>
         </View>
       </If>
     </View>
   );
+}
+
+function updateIcon() {
+  switch (updateStatus()) {
+    case "available": return "circle-arrow-down";
+    case "downloading": return "loader-circle";
+    case "ready": return "refresh-cw";
+    default: return null;
+  }
+}
+
+function updateLabel() {
+  const version = availableUpdate()?.version ?? "";
+  switch (updateStatus()) {
+    case "ready":
+      return t("sidebar.updateReadyA11y", { version });
+    case "downloading":
+      return t("sidebar.updateDownloadingA11y", { version });
+    default:
+      return t("sidebar.updateAvailableA11y", { version });
+  }
+}
+
+function updateTooltip() {
+  const version = availableUpdate()?.version ?? "";
+  switch (updateStatus()) {
+    case "ready":
+      return t("sidebar.updateReadyTooltip", { version });
+    case "downloading": {
+      const pct = updateProgressPercent();
+      return pct === null
+        ? t("sidebar.updateDownloadingTooltip", { version })
+        : t("sidebar.updateDownloadingPctTooltip", { version, pct });
+    }
+    default:
+      return t("sidebar.updateAvailableTooltip", { version });
+  }
+}
+
+function handleUpdatePress() {
+  switch (updateStatus()) {
+    case "available":
+      if (availableUpdate()?.canInstall) {
+        void downloadAvailableUpdate({ autoQueueOnQuit: true });
+      } else {
+        openUpdateDownloadPage();
+      }
+      break;
+    case "downloading":
+      requestSettingsSection("about");
+      openSettings();
+      break;
+    case "ready":
+      void applyUpdateNow();
+      break;
+  }
 }

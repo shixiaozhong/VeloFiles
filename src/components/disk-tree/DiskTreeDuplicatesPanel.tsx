@@ -1,3 +1,6 @@
+import { CompactButton } from "../../ui/Button";
+import { Checkbox } from "shadcn-nsh/checkbox";
+import { checkedRow, focusRing, rowShape, rowState } from "../../ui/chrome";
 import { pathConflict, reservePaths } from "../../store/pathConflicts";
 // Master-detail duplicate file funnel scanner & safe NTFS hardlink deduplication workspace.
 import { cancelScanTask, reportScanStatus, queueScan } from "../../store/tabsDiskTree";
@@ -42,7 +45,6 @@ import {
   Menu,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   ProgressBar,
   Text,
   TooltipBubble,
@@ -709,18 +711,18 @@ export function DiskTreeDuplicatesPanel(props: {
           <Menu
             align="start"
             trigger={
-              <BaseButton
+              <CompactButton
                 testID="dedupe-min-size-btn"
                 disabled={isScanning() || busyAction() !== null}
                 accessibilityLabel={t("diskTree.dedupe.minSizeA11y")}
                 tooltip={<TooltipBubble label={t("diskTree.dedupe.minSizeTooltip")} />}
-                class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted disabled:opacity-40 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                class="h-6 flex-row items-center gap-1 border px-2"
               >
-                <Text class="text-xs text-foreground tabular-nums">
+                <Text variant="detail" class="text-foreground tabular-nums">
                   {t("diskTree.dedupe.minSizePrefix", { size: dedupeMinSizeLabel(minSizeBytes()) })}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
-              </BaseButton>
+              </CompactButton>
             }
           >
             <Each of={[...DEDUPE_MIN_SIZE_OPTIONS]} key={(o) => String(o.bytes)}>
@@ -739,7 +741,7 @@ export function DiskTreeDuplicatesPanel(props: {
           </Menu>
 
           <If when={progress()?.stage === "done"}>
-            <Text class="truncate text-xs text-muted-foreground tabular-nums">
+            <Text variant="detail" class="truncate text-muted-foreground tabular-nums">
               {t("diskTree.dedupe.summary", {
                 groups: (progress()?.groupCount ?? 0).toLocaleString(),
                 reclaimable: formatBytes(progress()?.totalReclaimableBytes ?? 0),
@@ -762,18 +764,18 @@ export function DiskTreeDuplicatesPanel(props: {
           <Menu
             align="end"
             trigger={
-              <BaseButton
+              <CompactButton
                 testID="dedupe-smart-select"
                 disabled={groups().length === 0 || busyAction() !== null}
                 accessibilityLabel={t("diskTree.dedupe.autoSelectA11y")}
-                class={`h-7 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card px-2.5 hover:bg-muted disabled:opacity-40 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                class="h-7 flex-row items-center gap-1.5 border px-2.5"
               >
                 <Icon name="check" size={13} tone="primary" />
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("diskTree.dedupe.autoSelect")}
                 </Text>
                 <Icon name="chevron-down" size={11} tone="muted" />
-              </BaseButton>
+              </CompactButton>
             }
           >
             <MenuItem
@@ -839,14 +841,14 @@ export function DiskTreeDuplicatesPanel(props: {
         {(hp) => (
           <View class="shrink-0 gap-1.5 border-b border-border bg-accent/50 px-3 py-2">
             <View class="flex-row items-center justify-between gap-2">
-              <Text class="truncate text-xs font-medium text-foreground tabular-nums">
+              <Text variant="detail" class="truncate font-medium text-foreground tabular-nums">
                 {t("diskTree.dedupe.hardlinkingProgress", {
                   done: hp().processedItems,
                   total: hp().totalItems,
                   name: hp().currentName,
                 })}
               </Text>
-              <Text class="text-xs text-primary tabular-nums">
+              <Text variant="detail" class="text-primary tabular-nums">
                 {formatBytes(hp().reclaimedBytes)}
               </Text>
             </View>
@@ -870,10 +872,10 @@ export function DiskTreeDuplicatesPanel(props: {
                   when={admission() === "error" || progress()?.stage === "error"}
                   else={
                     <View class="w-96 max-w-full items-center gap-2.5">
-                      <Text class="text-sm font-semibold text-foreground">
+                      <Text variant="section" class="text-foreground">
                         {t("diskTree.dedupe.scanningTitle", { path: props.focusedPath })}
                       </Text>
-                      <Text class="text-xs text-muted-foreground tabular-nums">
+                      <Text variant="detail" class="text-muted-foreground tabular-nums">
                         {admission() === "queued" ? t("tasks.queued") : stageDescription()}
                       </Text>
                       <ProgressBar
@@ -895,7 +897,7 @@ export function DiskTreeDuplicatesPanel(props: {
                     </View>
                   }
                 >
-                  <Text class="text-sm font-medium text-destructive">
+                  <Text class="font-medium text-destructive">
                     {progress()?.error ?? t("diskTree.scanFailed")}
                   </Text>
                   <Button
@@ -908,7 +910,7 @@ export function DiskTreeDuplicatesPanel(props: {
                 </If>
               }
             >
-              <Text class="text-sm font-medium text-foreground">
+              <Text class="font-medium text-foreground">
                 {t("diskTree.dedupe.cancelledTitle")}
               </Text>
               <Button
@@ -969,11 +971,9 @@ export function DiskTreeDuplicatesPanel(props: {
                         selected={isSelected()}
                         accessibilityLabel={repName()}
                         onPress={() => selectedGroupId.set(group().groupId)}
-                        class={`gap-1 rounded-(--radius) border px-2.5 py-2 focus-visible:outline-none ${
-                          isSelected()
-                            ? "border-primary/50 bg-accent"
-                            : "border-transparent hover:bg-muted active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={rowShape()}
+                        focusVisibleStyle={focusRing()}
+                        class={`gap-1 border px-2.5 py-2 ${rowState(isSelected(), isSelected())}`}
                       >
                         <View class="flex-row items-center gap-2">
                           <Icon
@@ -981,15 +981,15 @@ export function DiskTreeDuplicatesPanel(props: {
                             size={14}
                             tone={isResolved() ? "success" : "muted"}
                           />
-                          <Text class="flex-1 truncate text-xs font-medium text-foreground">
+                          <Text class="flex-1 truncate font-medium text-foreground">
                             {repName()}
                           </Text>
-                          <Text class="shrink-0 text-xs font-semibold text-foreground tabular-nums">
+                          <Text variant="detail" class="shrink-0 font-semibold text-foreground tabular-nums">
                             {formatBytes(group().fileSize)}
                           </Text>
                         </View>
                         <View class="flex-row items-center justify-between gap-2">
-                          <Text class="text-[11px] text-muted-foreground tabular-nums">
+                          <Text variant="caption" class="text-muted-foreground tabular-nums">
                             {t("diskTree.dedupe.groupCopies", { count: group().totalPaths })}
                             <If when={checkedInGroup() > 0}>
                               {` · ${checkedInGroup()}✓`}
@@ -998,7 +998,7 @@ export function DiskTreeDuplicatesPanel(props: {
                           <If
                             when={isResolved()}
                             else={
-                              <Text class="text-[11px] font-medium text-primary tabular-nums">
+                              <Text variant="caption" class="font-medium text-primary tabular-nums">
                                 {t("diskTree.dedupe.groupReclaimable", {
                                   size: formatBytes(group().reclaimableBytes),
                                 })}
@@ -1023,7 +1023,7 @@ export function DiskTreeDuplicatesPanel(props: {
                     <View class="flex-1 min-h-0">
                       <View class="shrink-0 gap-1 border-b border-border bg-card px-4 py-2.5">
                         <View class="flex-row items-center justify-between gap-2">
-                          <Text class="truncate text-sm font-semibold text-foreground">
+                          <Text variant="section" class="truncate text-foreground">
                             {grp().files[0]?.name ?? grp().groupId}
                           </Text>
                           <If
@@ -1040,7 +1040,7 @@ export function DiskTreeDuplicatesPanel(props: {
                             <Badge tone="success" label={t("diskTree.dedupe.groupResolved")} />
                           </If>
                         </View>
-                        <Text class="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        <Text variant="caption" class="font-mono text-muted-foreground tabular-nums">
                           {t("diskTree.dedupe.groupMeta", {
                             size: formatBytes(grp().fileSize),
                             physical: grp().physicalCopies,
@@ -1067,32 +1067,22 @@ export function DiskTreeDuplicatesPanel(props: {
                             <ContextMenu
                               trigger={
                                 <View
-                                  class={`flex-row items-center gap-2.5 rounded-(--radius) border px-3 py-2 bg-card ${
-                                    isChecked()
-                                      ? "border-primary/45 bg-accent/60"
-                                      : "border-border hover:bg-muted/60"
-                                  } ${MOTION_CLASSES.hoverWash}`}
+                                  style={rowShape()}
+                                  class={`flex-row items-center gap-2.5 border px-3 py-2 ${checkedRow(isChecked())}`}
                                 >
-                                  <BaseButton
+                                  <Checkbox
+                                    size="sm"
                                     testID={`dedupe-check-${file().name}`}
                                     disabled={isLocked()}
-                                    selected={isChecked()}
+                                    checked={isChecked()}
                                     accessibilityLabel={`Select ${file().path}`}
-                                    onPress={() => toggleFileCheck(grp(), file())}
-                                    class={`size-4 shrink-0 items-center justify-center rounded-sm border focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35 ${
-                                      isChecked()
-                                        ? "border-primary bg-primary"
-                                        : "border-input bg-card hover:border-primary/60"
-                                    }`}
-                                  >
-                                    <If when={isChecked()}>
-                                      <Icon name="check" size={11} tone="primary-foreground" />
-                                    </If>
-                                  </BaseButton>
+                                    onCheckedChange={() => toggleFileCheck(grp(), file())}
+                                    class="shrink-0"
+                                  />
 
                                   <View class="flex-1 min-w-0 gap-0.5">
                                     <View class="flex-row items-center gap-2">
-                                      <Text class="truncate text-xs font-medium text-foreground">
+                                      <Text class="truncate font-medium text-foreground">
                                         {file().name}
                                       </Text>
                                       <If when={status().kind === "master"}>
@@ -1128,13 +1118,13 @@ export function DiskTreeDuplicatesPanel(props: {
                                         </View>
                                       </If>
                                     </View>
-                                    <Text class="truncate font-mono text-[11px] text-muted-foreground">
+                                    <Text variant="caption" class="truncate font-mono text-muted-foreground">
                                       {file().parentPath}
                                     </Text>
                                   </View>
 
                                   <View class="shrink-0 flex-row items-center gap-2">
-                                    <Text class="text-[11px] text-muted-foreground tabular-nums">
+                                    <Text variant="caption" class="text-muted-foreground tabular-nums">
                                       {formatRelativeAge(file().modifiedSecs, nowSecs)}
                                     </Text>
                                     <If when={status().kind !== "master"}>
@@ -1178,12 +1168,12 @@ export function DiskTreeDuplicatesPanel(props: {
                       </List>
 
                       <View class="h-8 shrink-0 flex-row items-center justify-between gap-2 border-t border-border bg-card px-3">
-                        <Text class="text-[11px] text-muted-foreground">
+                        <Text variant="caption" class="text-muted-foreground">
                           {t("diskTree.dedupe.lastCopyHint")}
                         </Text>
                         <If when={props.statusMsg}>
                           {(msg) => (
-                            <Text class="truncate text-xs text-primary">{msg()}</Text>
+                            <Text variant="control" class="truncate text-primary">{msg()}</Text>
                           )}
                         </If>
                       </View>
@@ -1201,7 +1191,7 @@ export function DiskTreeDuplicatesPanel(props: {
         open={confirmHardlinkOpen()}
         onOpenChange={(open) => confirmHardlinkOpen.set(open)}
         testID="dedupe-hardlink-dialog"
-        class="w-[460px]"
+        width={460}
         title={t("diskTree.dedupe.confirmHardlinkTitle", {
           count: selectionSummary().eligibleCount,
         })}
@@ -1230,14 +1220,14 @@ export function DiskTreeDuplicatesPanel(props: {
         <View class="gap-2">
           <View class="flex-row items-start gap-2 rounded-(--radius) border border-warning/35 bg-warning/10 p-2.5">
             <Icon name="alert-circle" size={15} tone="warning" class="mt-0.5 shrink-0" />
-            <Text class="flex-1 text-xs text-foreground">
+            <Text class="flex-1 text-foreground">
               {t("diskTree.dedupe.confirmHardlinkWarning")}
             </Text>
           </View>
           <If when={selectionSummary().editableEligibleCount > 0}>
             <View class="flex-row items-start gap-2 rounded-(--radius) border border-border bg-muted/60 p-2.5">
               <Icon name="info" size={14} tone="primary" class="mt-0.5 shrink-0" />
-              <Text class="flex-1 text-xs text-muted-foreground">
+              <Text variant="detail" class="flex-1 text-muted-foreground">
                 {t("diskTree.dedupe.confirmHardlinkEditableWarn", {
                   count: selectionSummary().editableEligibleCount,
                 })}
@@ -1245,7 +1235,7 @@ export function DiskTreeDuplicatesPanel(props: {
             </View>
           </If>
           <If when={selectionSummary().ineligibleCount > 0}>
-            <Text class="text-xs text-muted-foreground">
+            <Text variant="detail" class="text-muted-foreground">
               {t("diskTree.dedupe.confirmHardlinkIneligible", {
                 count: selectionSummary().ineligibleCount,
               })}

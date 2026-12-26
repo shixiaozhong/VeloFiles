@@ -127,6 +127,10 @@
     },
     "plugin-host": {
       "path": "ext/plugin-host"
+    },
+    "shadcn-nsh": {
+      "github": "aningdev/shadcn-nsh",
+      "rev": "22650879e1f3fb4027c2511ac91425d42cdb0bee"
     }
   }
 }

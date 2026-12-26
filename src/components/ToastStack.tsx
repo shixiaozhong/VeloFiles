@@ -1,7 +1,8 @@
+import { CompactButton } from "../ui/Button";
+import { badgeStyle, panelStyle } from "../ui/chrome";
 // Floating bottom-right Toast notification stack for file operation & app feedback.
 // Supports up to 3 stacked toasts per window, semantic icons, pause-on-hover, and 1-click error copy.
 import { cleanup, Clipboard, signal, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { t } from "../i18n";
 import {
   dismissToast,
@@ -15,14 +16,14 @@ import {
   type ToastItem,
   type ToastTone,
 } from "../store";
-import { Icon, IconButton, MOTION_CLASSES, Text, type IconName, type IconTone } from "../ui";
+import { Icon, IconButton, Text, type IconName, type IconTone } from "../ui";
 
-const TONE_BADGE_BG: Record<ToastTone, string> = {
-  success: "bg-success/15",
-  info: "bg-primary/15",
-  warning: "bg-warning/15",
-  error: "bg-destructive/15",
-};
+const BADGE_TONE = {
+  success: "success",
+  info: "primary",
+  warning: "warning",
+  error: "destructive",
+} as const;
 
 const TONE_BORDER: Record<ToastTone, string> = {
   success: "border-success/35",
@@ -65,12 +66,14 @@ function ToastCard(props: { item: ToastItem }) {
   return (
     <View
       testID={`toast-item-${props.item.tone}`}
+      style={panelStyle("popover", true)}
       onMouseEnter={() => pauseToastTimer(props.item.id)}
       onMouseLeave={() => resumeToastTimer(props.item.id)}
-      class={`flex-row items-start gap-2.5 rounded-xl border bg-popover px-3 py-2.5 shadow-lg ${TONE_BORDER[props.item.tone]}`}
+      class={`flex-row items-start gap-2.5 border bg-popover px-3 py-2.5 ${TONE_BORDER[props.item.tone]}`}
     >
       <View
-        class={`mt-0.5 size-5 shrink-0 items-center justify-center rounded-full ${TONE_BADGE_BG[props.item.tone]}`}
+        style={badgeStyle(BADGE_TONE[props.item.tone])}
+        class="mt-0.5 size-5 shrink-0 items-center justify-center"
       >
         <Icon
           name={TONE_ICON_NAME[props.item.tone]}
@@ -80,7 +83,7 @@ function ToastCard(props: { item: ToastItem }) {
       </View>
 
       <Text
-        class={`flex-1 min-w-0 select-text line-clamp-4 text-xs leading-5 ${
+        class={`flex-1 min-w-0 select-text line-clamp-4 leading-5 ${
           props.item.tone === "error" ? "text-foreground" : "text-popover-foreground"
         }`}
       >
@@ -90,17 +93,18 @@ function ToastCard(props: { item: ToastItem }) {
       <View class="shrink-0 flex-row items-center gap-0.5">
         <If when={props.item.action}>
           {(act) => (
-            <BaseButton
+            <CompactButton
               testID={`toast-action-${props.item.id}`}
               accessibilityLabel={act().label}
               onPress={() => {
                 dismissToast(props.item.id);
                 act().onPress();
               }}
-              class={`h-6 items-center justify-center rounded-(--radius) border border-primary/40 bg-primary/12 px-2 hover:bg-primary/20 active:bg-primary/25 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+              kind="action"
+              class="h-6 items-center justify-center border px-2"
             >
-              <Text class="text-[11px] font-semibold text-primary">{act().label}</Text>
-            </BaseButton>
+              <Text variant="control" class="font-semibold text-primary">{act().label}</Text>
+            </CompactButton>
           )}
         </If>
         <If when={props.item.tone === "error"}>

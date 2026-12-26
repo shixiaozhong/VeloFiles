@@ -1,7 +1,7 @@
+import { containerShape, mediaOverlayStyle, panelStyle, previewStyle } from "../../ui/chrome";
 import type { VideoRef } from "nsh";
 import { bindPreviewMedia } from "./mediaSession";
 import { AudioPlayer, cleanup, effect, linkedSignal, signal, Video, View } from "nsh";
-import { Slider } from "nsh/base";
 import { formatBytes } from "../../format";
 import { t } from "../../i18n";
 import {
@@ -9,7 +9,7 @@ import {
   previewMediaLoop,
   previewMediaMuted,
 } from "../../store";
-import { Button, Icon, IconButton, Text } from "../../ui";
+import { Slider, Button, Icon, IconButton, Text } from "../../ui";
 
 const MEDIA_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -264,7 +264,8 @@ export function VideoPreviewBody(props: {
                 <If when={paused()}>
                   <View
                     testID="video-paused-overlay"
-                    class="size-12 items-center justify-center rounded-full bg-black/55 shadow-md"
+                    style={{ ...mediaOverlayStyle(), boxShadow: panelStyle("popover").boxShadow }}
+                    class="size-12 items-center justify-center rounded-full"
                   >
                     <Icon name="play-filled" size={22} tone="inverse" />
                   </View>
@@ -280,8 +281,8 @@ export function VideoPreviewBody(props: {
                 max={Math.max(1, duration())}
                 step={0}
                 disabled={duration() <= 0}
-                onChange={({ value }) => {
-                  const v = clampTime(typeof value === "number" ? value : value[0]);
+                onValueChange={(value) => {
+                  const v = clampTime(value);
                   scrubbing.set(true);
                   scrubTime.set(v);
                   const now = performance.now();
@@ -290,15 +291,11 @@ export function VideoPreviewBody(props: {
                     videoRef?.seek(v);
                   }
                 }}
-                onChangeEnd={({ value }) => {
-                  const v = clampTime(typeof value === "number" ? value : value[0]);
+                onValueCommit={(value) => {
+                  const v = clampTime(value);
                   scrubbing.set(false);
                   seekTo(v);
                 }}
-                trackClass="h-4 justify-center"
-                indicatorClass="h-1 rounded-full bg-muted"
-                rangeClass="rounded-full bg-primary"
-                thumbClass="size-3 rounded-full border-2 border-primary bg-background shadow-xs"
               />
               <View class="flex-row items-center justify-between gap-3">
                 <View class="flex-row items-center gap-1.5">
@@ -349,12 +346,12 @@ export function VideoPreviewBody(props: {
                 <View class="flex-row items-center gap-3">
                   <If when={videoSize()}>
                     {(sz) => (
-                      <Text class="text-xs text-muted-foreground tabular-nums">
+                      <Text variant="detail" class="text-muted-foreground tabular-nums">
                         {sz().width} × {sz().height}
                       </Text>
                     )}
                   </If>
-                  <Text class="text-xs font-medium text-foreground tabular-nums">
+                  <Text variant="detail" class="font-medium text-foreground tabular-nums">
                     {formatMediaTime(displayTime())} / {formatMediaTime(duration())}
                   </Text>
                 </View>
@@ -365,12 +362,12 @@ export function VideoPreviewBody(props: {
       >
         {(err) => (
           <View class="flex-1 items-center justify-center gap-4 p-8">
-            <View class="size-20 items-center justify-center rounded-2xl border border-border bg-card">
+            <View style={previewStyle()} class="size-20 items-center justify-center border border-border bg-card">
               <Icon name="film" size={40} tone="media" />
             </View>
             <View class="items-center gap-1">
-              <Text class="text-sm font-semibold text-foreground">{props.name}</Text>
-              <Text class="text-xs text-muted-foreground">{err()}</Text>
+              <Text variant="section" class="text-foreground">{props.name}</Text>
+              <Text variant="detail" class="text-muted-foreground">{err()}</Text>
             </View>
             <Button
               label={t("common.openWithDefaultApp")}
@@ -558,19 +555,20 @@ export function AudioPreviewBody(props: {
 
   return (
     <View testID="audio-preview" class="flex-1 items-center justify-center p-8">
-      <View class="w-[520px] max-w-[94%] gap-6 rounded-2xl border border-border bg-card p-6 shadow-lg">
+      <View style={panelStyle("card")} class="w-[520px] max-w-[94%] gap-6 border bg-card p-6">
         {/* Track artwork & metadata */}
         <View class="flex-row items-center gap-4">
           <View
-            class={`size-16 shrink-0 items-center justify-center rounded-2xl border ${
+            style={previewStyle()}
+            class={`size-16 shrink-0 items-center justify-center border ${
               playing() ? "border-primary/50 bg-primary/12" : "border-border bg-muted/60"
             }`}
           >
             <Icon name="music" size={30} tone={playing() ? "primary" : "media"} />
           </View>
           <View class="flex-1 min-w-0 gap-1">
-            <Text class="truncate text-base font-semibold text-foreground">{props.name}</Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
+            <Text variant="page" class="truncate text-foreground">{props.name}</Text>
+            <Text variant="detail" class="text-muted-foreground tabular-nums">
               {props.kind} • {formatBytes(props.size)}
               {duration() > 0 ? ` • ${formatMediaTime(duration())}` : ""}
             </Text>
@@ -590,20 +588,13 @@ export function AudioPreviewBody(props: {
                   max={Math.max(1, duration())}
                   step={0.1}
                   disabled={duration() <= 0}
-                  onChange={({ value }) => {
-                    const v = typeof value === "number" ? value : value[0];
-                    seekTo(v);
-                  }}
-                  trackClass="h-5 justify-center"
-                  indicatorClass="h-1.5 rounded-full bg-muted"
-                  rangeClass="rounded-full bg-primary"
-                  thumbClass="size-3.5 rounded-full border-2 border-primary bg-background shadow-sm"
+                  onValueChange={seekTo}
                 />
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {formatMediaTime(currentTime())}
                   </Text>
-                  <Text class="text-xs text-muted-foreground tabular-nums">
+                  <Text variant="detail" class="text-muted-foreground tabular-nums">
                     {formatMediaTime(duration())}
                   </Text>
                 </View>
@@ -667,15 +658,8 @@ export function AudioPreviewBody(props: {
                     min={0}
                     max={100}
                     step={1}
-                    onChange={({ value }) => {
-                      const v = typeof value === "number" ? value : value[0];
-                      applyVolume(v / 100);
-                    }}
+                    onValueChange={(value) => applyVolume(value / 100)}
                     class="flex-1"
-                    trackClass="h-5 justify-center"
-                    indicatorClass="h-1.5 rounded-full bg-muted"
-                    rangeClass="rounded-full bg-primary"
-                    thumbClass="size-3 rounded-full border-2 border-primary bg-background"
                   />
                 </View>
               </View>
@@ -683,8 +667,8 @@ export function AudioPreviewBody(props: {
           }
         >
           {(err) => (
-            <View class="items-center gap-3 rounded-xl border border-border bg-background/60 p-4">
-              <Text class="text-xs text-muted-foreground">{err()}</Text>
+            <View style={containerShape()} class="items-center gap-3 border border-border bg-background/60 p-4">
+              <Text variant="detail" class="text-muted-foreground">{err()}</Text>
               <Button
                 label="Open with default app"
                 icon="external-link"

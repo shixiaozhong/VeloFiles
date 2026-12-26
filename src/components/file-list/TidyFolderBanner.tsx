@@ -96,13 +96,13 @@ export function TidyFolderBanner(props: { path: string; entryKey: string }) {
               <Icon name="sparkles" size={13} tone="primary" />
             </View>
             <View class="flex-1 min-w-0 overflow-hidden flex-row items-center gap-2">
-              <Text class="shrink-0 text-xs font-semibold text-foreground">
+              <Text class="shrink-0 font-semibold text-foreground">
                 {t("tidyRules.bannerMatches", { count: plan().items.length })}
               </Text>
               <If when={ruleSummary().length > 0}>
                 <TruncatedText
                   text={ruleSummary()}
-                  class="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
+                  variant="caption" class="min-w-0 flex-1 truncate text-muted-foreground"
                 />
               </If>
               <If when={plan().skippedTempCount > 0}>

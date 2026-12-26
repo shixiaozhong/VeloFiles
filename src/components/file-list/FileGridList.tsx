@@ -1,3 +1,4 @@
+import { mediaOverlayStyle, previewStyle, rowShape, rowState } from "../../ui/chrome";
 // Virtualized Grid view for FileListView with responsive icon size presets, grouping, and drag/drop.
 import type { ListRef, ViewRef } from "nsh";
 import { cleanup, effect, Image, List, signal, View } from "nsh";
@@ -11,29 +12,24 @@ import {
   isSvgEntry,
 } from "../../format";
 import {
-  cancelFileDrag,
   clearSelection,
   clearTypeAhead,
   compactView,
   currentWindowId,
-  finishFileDrag,
   isArchiveView,
-  isDropTargetHovered,
   isInlineRenaming,
   isPathBeingDragged,
   paneGridColumnCount,
   paneGridSize,
   paneState,
-  registerDropTarget,
   requestPaneFocus,
   setActivePane,
   showFileExtensions,
   smoothScrolling,
-  unregisterDropTarget,
-  updateFileDrag,
   type PaneId,
 } from "../../store";
-import { Icon, MOTION_CLASSES, TruncatedText } from "../../ui";
+import { Icon, TruncatedText } from "../../ui";
+import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { GitStatusBadgeOverlay } from "../GitStatusBadge";
 import { InlineRenameInput } from "../InlineRenameInput";
@@ -144,7 +140,8 @@ function SvgGridThumbnail(props: {
       <View class={`relative ${props.thumbClass} items-center justify-center`}>
         <View
           testID="grid-svg-thumbnail"
-          class={`size-full items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1 ${
+          style={previewStyle()}
+          class={`size-full items-center justify-center overflow-hidden border border-border/60 bg-card p-1 ${
             props.entry.isHidden ? "opacity-50" : ""
           }`}
         >
@@ -205,7 +202,8 @@ function ShellGridThumbnail(props: {
     >
       <View class={`relative ${props.thumbClass} items-center justify-center`}>
         <View
-          class={`relative size-full items-center justify-center overflow-hidden rounded-md ${
+          style={previewStyle()}
+          class={`relative size-full items-center justify-center overflow-hidden ${
             isVideo() ? "border border-border/60 bg-muted/50" : ""
           } ${props.entry.isHidden ? "opacity-50" : ""}`}
         >
@@ -224,8 +222,8 @@ function ShellGridThumbnail(props: {
           />
           <If when={isVideo()}>
             <View
-              style={{ pointerEvents: "none" }}
-              class={`absolute right-1.5 bottom-1.5 ${badgeBoxClass()} items-center justify-center rounded-full bg-black/55`}
+              style={{ ...mediaOverlayStyle(), pointerEvents: "none" }}
+              class={`absolute right-1.5 bottom-1.5 ${badgeBoxClass()} items-center justify-center rounded-full`}
             >
               <Icon name="play-filled" size={badgeIconSize()} tone="inverse" />
             </View>
@@ -248,7 +246,6 @@ export function FileGridList(props: {
   externalDrop: ExternalDrop;
   entryMenuPaths: (entry: FileEntry) => string[];
   ensureEntrySelectedForMenu: (entry: FileEntry) => void;
-  beginEntryDrag: (entry: FileEntry, pageX: number, pageY: number, copyMode: boolean) => void;
   onListRef: (ref: ListRef | undefined) => void;
   onViewportWidth: (w: number) => void;
   onScrollMetrics: (scrollTop: number, viewportHeight: number) => void;
@@ -380,13 +377,11 @@ export function FileGridList(props: {
                 >
                   <Each of={items()} key={(e) => e.path}>
                     {(entry) => {
-                      const canAcceptDrop = () => entry().isDir && !isArchiveView(entry().path);
-                      let dropSlotId: string | null = null;
-                      cleanup(() => {
-                        if (dropSlotId) unregisterDropTarget(dropSlotId);
-                      });
-                      const dropHovered = () =>
-                        dropSlotId !== null && isDropTargetHovered(dropSlotId);
+                      const drop = createFolderDropTarget(
+                        allocateDropSlotId(pane(), "grid"),
+                        () => props.entryDropDest(entry()),
+                        () => entry().name,
+                      );
                       const dragged = () => isPathBeingDragged(entry().path);
                       const renaming = () => isInlineRenaming(pane(), entry().path);
                       return (
@@ -412,20 +407,11 @@ export function FileGridList(props: {
                                 onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                                 onContextMenu={onContextMenu}
                                 tooltip={!renaming() ? <FileEntryTooltip entry={entry()} /> : undefined}
-                                ref={(r) => {
-                                  if (!canAcceptDrop()) return;
-                                  if (!dropSlotId) {
-                                    dropSlotId = allocateDropSlotId(pane(), "grid");
-                                  }
-                                  registerDropTarget({
-                                    id: dropSlotId,
-                                    kind: "folder",
-                                    priority: 30,
-                                    ref: r,
-                                    getDestPath: () => props.entryDropDest(entry()),
-                                    getLabel: () => entry().name,
-                                  });
-                                }}
+                                dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
+                                canDrop={drop.canDrop}
+                                onDragEnter={drop.enter}
+                                onDragLeave={drop.leave}
+                                onDrop={drop.drop}
                                 accessible={!renaming()}
                                 focusable={!renaming()}
                                 role="option"
@@ -442,45 +428,15 @@ export function FileGridList(props: {
                                 onAuxClick={(e) => {
                                   if (!renaming()) handleItemAuxClick(entry(), e);
                                 }}
-                                onMoveShouldSetResponder={(_e, g) =>
-                                  !renaming() &&
-                                  props.canDragEntries() &&
-                                  Math.hypot(g.dx, g.dy) > 6
-                                }
-                                onResponderGrant={(e) => {
-                                  props.beginEntryDrag(
-                                    entry(),
-                                    e.pageX,
-                                    e.pageY,
-                                    Boolean(e.modifiers.control),
-                                  );
-                                  return true;
-                                }}
-                                onResponderMove={(e) =>
-                                  updateFileDrag(
-                                    e.pageX,
-                                    e.pageY,
-                                    Boolean(e.modifiers.control),
-                                  )
-                                }
-                                onResponderRelease={finishFileDrag}
-                                onResponderTerminate={cancelFileDrag}
-                                onResponderTerminationRequest={() => false}
-                                class={`w-full min-w-0 overflow-hidden items-center justify-start rounded-(--radius) border focus-visible:outline-none ${
+                                style={rowShape()}
+                                class={`w-full min-w-0 overflow-hidden items-center justify-start border focus-visible:outline-none ${
                                   compactView()
                                     ? "gap-1 px-1.5 py-1.5"
                                     : "gap-1.5 px-2 py-2"
                                 } ${
-                                  (dropHovered() || props.externalDrop.hovered(entry()))
-                                    ? "border-primary bg-primary/15"
-                                    : props.isSelected(entry().path)
-                                      ? props.isFocusCursor(entry().path)
-                                        ? "border-primary bg-accent"
-                                        : "border-primary/40 bg-accent"
-                                      : "border-transparent hover:bg-muted active:bg-accent"
-                                } ${
-                                  props.isCut(entry().path) || dragged() ? "opacity-45" : ""
-                                } ${MOTION_CLASSES.hoverWash}`}
+                                  rowState(props.isSelected(entry().path), props.isFocusCursor(entry().path),
+                                    drop.hovered() || props.externalDrop.hovered(entry()))
+                                } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
                               >
                                 <If
                                   when={isSvgEntry(entry()) && !isArchiveView(entry().path)}
@@ -511,7 +467,8 @@ export function FileGridList(props: {
                                             class={`relative ${gridMetrics().thumbClass} items-center justify-center`}
                                           >
                                             <View
-                                              class={`size-full items-center justify-center overflow-hidden rounded-md ${
+                                              style={previewStyle()}
+                                              class={`size-full items-center justify-center overflow-hidden ${
                                                 entry().isHidden ? "opacity-50" : ""
                                               }`}
                                             >
@@ -555,7 +512,7 @@ export function FileGridList(props: {
                                         text={displayEntryName(entry(), showFileExtensions())}
                                         tooltipText={entry().name}
                                         maxLines={4}
-                                        class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-xs leading-[18px] text-foreground"
+                                        class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-foreground"
                                       />
                                     </View>
                                   }

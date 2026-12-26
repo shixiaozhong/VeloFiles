@@ -1,5 +1,6 @@
+import { navigationStyle, rowFeedback, rowShape, rowState } from "../../ui/chrome";
 // This PC (user home + drives) expandable folder tree section in the Sidebar.
-import { batch, cleanup, computed, linkedSignal, signal, View } from "nsh";
+import { batch, computed, linkedSignal, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FileSystem } from "explorer-fs";
 import type { DriveInfo } from "os-shell";
@@ -10,26 +11,23 @@ import {
   drives,
   HOME_VIEW_PATH,
   importDroppedFiles,
-  isDropTargetHovered,
   isFavorite,
   keyboardZone,
   navigate,
   openNewTab,
-  registerDropTarget,
   setKeyboardZone,
   showHidden,
   toggleFavorite,
-  unregisterDropTarget,
 } from "../../store";
 import {
   Icon,
   MenuItem,
-  MOTION_CLASSES,
   ProgressBar,
   Text,
   TooltipBubble,
   TruncatedText,
 } from "../../ui";
+import { createFolderDropTarget } from "../fileDrag";
 import {
   LOADING_SUFFIX,
   normalizeSidebarPath,
@@ -166,8 +164,9 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                 return Math.max(0, Math.min(1, (d.totalBytes - d.freeBytes) / d.totalBytes));
               };
               const treeDropId = `sidebar-tree:${normalizeSidebarPath(row().id)}`;
-              cleanup(() => unregisterDropTarget(treeDropId));
-              const treeDropHovered = () => isDropTargetHovered(treeDropId);
+              const drop = createFolderDropTarget(
+                treeDropId, () => row().id, () => row().label, "sidebar",
+              );
               const selectRow = () => {
                 batch(() => {
                   treeSelectedId.set(row().id);
@@ -183,7 +182,7 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                       style={{ paddingLeft: row().depth * 14 + 26 }}
                       class="h-6 flex-row items-center px-1.5"
                     >
-                      <Text class="truncate text-xs text-muted-foreground">{row().label}</Text>
+                      <Text variant="detail" class="truncate text-muted-foreground">{row().label}</Text>
                     </View>
                   }
                 >
@@ -193,16 +192,10 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                     trigger={(onContextMenu) => (
                       <View
                         onContextMenu={onContextMenu}
-                        ref={(r) =>
-                          registerDropTarget({
-                            id: treeDropId,
-                            kind: "sidebar",
-                            priority: 20,
-                            ref: r,
-                            getDestPath: () => row().id,
-                            getLabel: () => row().label,
-                          })
-                        }
+                        canDrop={drop.canDrop}
+                        onDragEnter={drop.enter}
+                        onDragLeave={drop.leave}
+                        onDrop={drop.drop}
                         onFileDragEnter={() => extDropFolder.set(row().id)}
                         onFileDragLeave={() => {
                           if (extDropFolder() === row().id) extDropFolder.set(null);
@@ -211,17 +204,8 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                           extDropFolder.set(null);
                           importDroppedFiles(e.uris, row().id);
                         }}
-                        class={`min-h-7 flex-row items-stretch rounded-(--radius) border ${
-                          extDropFolder() === row().id || treeDropHovered()
-                            ? "border-primary bg-accent/60"
-                            : active()
-                              ? cursor()
-                                ? "border-primary/70 bg-accent"
-                                : "border-transparent bg-accent"
-                              : cursor()
-                                ? "border-primary/70 bg-sidebar-accent"
-                                : "border-transparent hover:bg-sidebar-accent active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={navigationStyle()}
+                        class={`min-h-7 flex-row items-stretch border ${rowState(active(), cursor(), extDropFolder() === row().id || drop.hovered())}`}
                       >
                         <If when={row().depth > 0}>
                           <View
@@ -244,7 +228,7 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                               onPress={() => toggleExpand(row().id)}
                               class="h-6 w-6 items-center justify-center ps-1 pt-0.5 focus-visible:outline-none"
                             >
-                              <View class="size-4 items-center justify-center rounded-sm hover:bg-muted">
+                              <View style={rowShape()} class={`size-4 items-center justify-center ${rowFeedback()}`}>
                                 <Icon
                                   name={isExpanded() ? "chevron-down" : "chevron-right"}
                                   size={12}
@@ -286,10 +270,10 @@ export function SidebarTreeSection(props: { overlaysIdle: () => boolean }) {
                               <TruncatedText
                                 text={row().label}
                                 disabled={Boolean(drive() && (drive()?.totalBytes ?? 0) > 0)}
-                                class="flex-1 truncate text-[13px] text-sidebar-foreground"
+                                class="flex-1 truncate text-sidebar-foreground"
                               />
                               <If when={drive() && (drive()?.totalBytes ?? 0) > 0}>
-                                <Text class="text-xs text-muted-foreground tabular-nums">
+                                <Text variant="detail" class="text-muted-foreground tabular-nums">
                                   {formatBytes(drive()!.freeBytes)}
                                 </Text>
                               </If>

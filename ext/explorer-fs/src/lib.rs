@@ -7,6 +7,7 @@ mod archive;
 mod copy_link;
 mod copy_snapshot;
 mod delete_job;
+mod document;
 mod folder_size;
 mod hardlink;
 mod ops;
@@ -210,6 +211,11 @@ impl FileSystem {
     /// Creates a new empty file named `name` inside `parent`, returning its full path.
     pub fn create_file(parent: String, name: String) -> Result<String, String> {
         ops::create_file(&parent, &name)
+    }
+
+    /// Creates a blank document or a Windows shortcut without replacing existing files.
+    pub fn create_document(parent: String, name: String, target: String) -> Result<String, String> {
+        document::create_document(&parent, &name, &target)
     }
 
     /// Writes UTF-8 text content to `path`, creating or overwriting the file.

@@ -1,7 +1,8 @@
+import { CompactButton } from "../../ui/Button";
+import { panelStyle, segmentTrack } from "../../ui/chrome";
 // Dedicated rich settings panel for the official `official.file-preview-pack` plugin,
 // rendered inside Settings -> Plugins -> Installed.
 import { View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import {
   previewDetailsPane3d,
@@ -28,13 +29,9 @@ import {
   type PreviewModel3dDetail,
   type PreviewModel3dProjection,
 } from "../../store";
-import { MOTION_CLASSES, Text, TooltipBubble } from "../../ui";
+import { Switch, Text, TooltipBubble } from "../../ui";
 import { SettingGroupRow } from "./settingsShared";
 
-const SWITCH_TRACK_CLASS =
-  "w-10 rounded-full border border-input bg-muted p-0.5 checked:border-primary checked:bg-primary";
-const SWITCH_THUMB_CLASS =
-  "size-4 rounded-full bg-foreground/80 shadow-xs transition-transform checked:translate-x-4.5 checked:bg-primary-foreground";
 
 const MODEL3D_CAMERAS: { id: PreviewModel3dCamera; label: () => string }[] = [
   { id: "iso", label: () => t("quickLook.modelIso") },
@@ -77,7 +74,8 @@ export function Model3dPluginSettings() {
   return (
     <View
       testID="preview-3d-group"
-      class="overflow-hidden rounded-xl border border-border bg-background/50"
+      style={panelStyle("card")}
+      class="overflow-hidden border"
     >
       <SettingGroupRow
         icon="panel-right"
@@ -86,10 +84,8 @@ export function Model3dPluginSettings() {
         right={
           <Switch
             checked={previewDetailsPane3d()}
-            onChange={({ checked }) => setPreviewDetailsPane3d(checked)}
+            onCheckedChange={(checked) => setPreviewDetailsPane3d(checked)}
             accessibilityLabel={t("settings.preview.details3dTitle")}
-            trackClass={SWITCH_TRACK_CLASS}
-            thumbClass={SWITCH_THUMB_CLASS}
           />
         }
       />
@@ -98,30 +94,23 @@ export function Model3dPluginSettings() {
         title={t("settings.preview.model3dCameraTitle")}
         description={t("settings.preview.model3dCameraDesc")}
         right={
-          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+          <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
             <Each of={MODEL3D_CAMERAS} key={(c) => c.id}>
               {(opt) => {
                 const active = () => previewModel3dCamera() === opt().id;
                 return (
-                  <BaseButton
+                  <CompactButton
                     selected={active()}
                     testID={`preview-3d-camera-${opt().id}`}
                     accessibilityLabel={opt().label()}
                     onPress={() => setPreviewModel3dCamera(opt().id)}
-                    class={`h-6 rounded-md px-2 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                      active()
-                        ? "bg-primary"
-                        : "bg-transparent hover:bg-muted/70"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    kind="segment"
+                    class="h-6 px-2 items-center justify-center"
                   >
-                    <Text
-                      class={`text-xs font-medium ${
-                        active() ? "text-primary-foreground" : "text-foreground"
-                      }`}
-                    >
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
-                  </BaseButton>
+                  </CompactButton>
                 );
               }}
             </Each>
@@ -133,30 +122,23 @@ export function Model3dPluginSettings() {
         title={t("settings.preview.model3dProjTitle")}
         description={t("settings.preview.model3dProjDesc")}
         right={
-          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+          <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
             <Each of={MODEL3D_PROJECTIONS} key={(p) => p.id}>
               {(opt) => {
                 const active = () => previewModel3dProjection() === opt().id;
                 return (
-                  <BaseButton
+                  <CompactButton
                     selected={active()}
                     testID={`preview-3d-proj-${opt().id}`}
                     accessibilityLabel={opt().label()}
                     onPress={() => setPreviewModel3dProjection(opt().id)}
-                    class={`h-6 rounded-md px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                      active()
-                        ? "bg-primary"
-                        : "bg-transparent hover:bg-muted/70"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    kind="segment"
+                    class="h-6 px-2.5 items-center justify-center"
                   >
-                    <Text
-                      class={`text-xs font-medium ${
-                        active() ? "text-primary-foreground" : "text-foreground"
-                      }`}
-                    >
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
-                  </BaseButton>
+                  </CompactButton>
                 );
               }}
             </Each>
@@ -168,30 +150,23 @@ export function Model3dPluginSettings() {
         title={t("settings.preview.model3dBgTitle")}
         description={t("settings.preview.model3dBgDesc")}
         right={
-          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+          <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
             <Each of={MODEL3D_BACKGROUNDS} key={(b) => b.id}>
               {(opt) => {
                 const active = () => previewModel3dBackground() === opt().id;
                 return (
-                  <BaseButton
+                  <CompactButton
                     selected={active()}
                     testID={`preview-3d-bg-${opt().id}`}
                     accessibilityLabel={opt().label()}
                     onPress={() => setPreviewModel3dBackground(opt().id)}
-                    class={`h-6 rounded-md px-2.5 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                      active()
-                        ? "bg-primary"
-                        : "bg-transparent hover:bg-muted/70"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    kind="segment"
+                    class="h-6 px-2.5 items-center justify-center"
                   >
-                    <Text
-                      class={`text-xs font-medium ${
-                        active() ? "text-primary-foreground" : "text-foreground"
-                      }`}
-                    >
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
-                  </BaseButton>
+                  </CompactButton>
                 );
               }}
             </Each>
@@ -204,31 +179,28 @@ export function Model3dPluginSettings() {
         description={t("settings.preview.model3dColorDesc")}
         right={
           <View class="flex-row items-center gap-2">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {model3dColorLabel(previewModel3dColor())}
             </Text>
-            <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-1">
+            <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-1">
               <Each of={MODEL3D_COLORS} key={(c) => c.id}>
                 {(opt) => {
                   const active = () => previewModel3dColor() === opt().id;
                   return (
-                    <BaseButton
+                    <CompactButton
                       selected={active()}
                       testID={`preview-3d-color-${opt().id}`}
                       accessibilityLabel={opt().label()}
                       tooltip={<TooltipBubble label={opt().label()} />}
                       onPress={() => setPreviewModel3dColor(opt().id)}
-                      class={`size-6 rounded-full items-center justify-center border-2 focus-visible:outline-2 focus-visible:outline-ring ${
-                        active()
-                          ? "border-primary bg-accent/50"
-                          : "border-transparent hover:bg-muted"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      kind="swatch"
+                      class="size-6 rounded-full items-center justify-center border-2"
                     >
                       <View
                         class="size-3.5 rounded-full border border-foreground/20"
                         style={{ backgroundColor: opt().swatch }}
                       />
-                    </BaseButton>
+                    </CompactButton>
                   );
                 }}
               </Each>
@@ -241,30 +213,23 @@ export function Model3dPluginSettings() {
         title={t("settings.preview.model3dDetailTitle")}
         description={t("settings.preview.model3dDetailDesc")}
         right={
-          <View class="flex-row items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+          <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
             <Each of={MODEL3D_DETAILS} key={(d) => d.id}>
               {(opt) => {
                 const active = () => previewModel3dDetail() === opt().id;
                 return (
-                  <BaseButton
+                  <CompactButton
                     selected={active()}
                     testID={`preview-3d-detail-${opt().id}`}
                     accessibilityLabel={opt().label()}
                     onPress={() => setPreviewModel3dDetail(opt().id)}
-                    class={`h-6 rounded-md px-2 items-center justify-center focus-visible:outline-2 focus-visible:outline-ring ${
-                      active()
-                        ? "bg-primary"
-                        : "bg-transparent hover:bg-muted/70"
-                    } ${MOTION_CLASSES.hoverWash}`}
+                    kind="segment"
+                    class="h-6 px-2 items-center justify-center"
                   >
-                    <Text
-                      class={`text-xs font-medium ${
-                        active() ? "text-primary-foreground" : "text-foreground"
-                      }`}
-                    >
+                    <Text variant="control" class={`${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                       {opt().label()}
                     </Text>
-                  </BaseButton>
+                  </CompactButton>
                 );
               }}
             </Each>
@@ -278,10 +243,8 @@ export function Model3dPluginSettings() {
         right={
           <Switch
             checked={previewModel3dGrid()}
-            onChange={({ checked }) => setPreviewModel3dGrid(checked)}
+            onCheckedChange={(checked) => setPreviewModel3dGrid(checked)}
             accessibilityLabel={t("settings.preview.model3dGridTitle")}
-            trackClass={SWITCH_TRACK_CLASS}
-            thumbClass={SWITCH_THUMB_CLASS}
           />
         }
       />
@@ -292,10 +255,8 @@ export function Model3dPluginSettings() {
         right={
           <Switch
             checked={previewModel3dWireframe()}
-            onChange={({ checked }) => setPreviewModel3dWireframe(checked)}
+            onCheckedChange={(checked) => setPreviewModel3dWireframe(checked)}
             accessibilityLabel={t("settings.preview.model3dWireframeTitle")}
-            trackClass={SWITCH_TRACK_CLASS}
-            thumbClass={SWITCH_THUMB_CLASS}
           />
         }
       />
@@ -307,10 +268,8 @@ export function Model3dPluginSettings() {
         right={
           <Switch
             checked={previewModel3dAutoRotate()}
-            onChange={({ checked }) => setPreviewModel3dAutoRotate(checked)}
+            onCheckedChange={(checked) => setPreviewModel3dAutoRotate(checked)}
             accessibilityLabel={t("settings.preview.model3dAutoRotateTitle")}
-            trackClass={SWITCH_TRACK_CLASS}
-            thumbClass={SWITCH_THUMB_CLASS}
           />
         }
       />

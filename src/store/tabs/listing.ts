@@ -98,20 +98,29 @@ export function createPaneListings(
   const _leftRawEntries = computed<FileEntry[]>(() => _leftListing()?.entries ?? []);
   const _rightRawEntries = computed<FileEntry[]>(() => _rightListing()?.entries ?? []);
 
+  // Selection and focus live on the active tab, so every click gives `activeTab()` a new
+  // object. Derive the pane path, query and search-mode through computed primitives: they
+  // re-evaluate to the same value and do not notify, so the visible-entry array keeps its
+  // identity across selection changes while still tracking listing, sort and view settings.
+  const _leftTabPath = computed(() => activeTab().left.path);
+  const _leftTabQuery = computed(() => activeTab().left.searchQuery);
+  const _leftIsGlobalSearch = computed(() => paneIsGlobalSearch("left"));
+  const _rightTabPath = computed(() => activeTab().right.path);
+  const _rightTabQuery = computed(() => activeTab().right.searchQuery);
+  const _rightIsGlobalSearch = computed(() => paneIsGlobalSearch("right"));
+
   const _leftVisibleEntries = computed<FileEntry[]>(() => {
-    if (paneIsGlobalSearch("left")) {
+    if (_leftIsGlobalSearch()) {
       return _leftGlobalSearch()?.entries ?? [];
     }
-    const left = activeTab().left;
-    return orderPaneEntries(left.path, _leftRawEntries(), left.searchQuery);
+    return orderPaneEntries(_leftTabPath(), _leftRawEntries(), _leftTabQuery());
   });
 
   const _rightVisibleEntries = computed<FileEntry[]>(() => {
-    if (paneIsGlobalSearch("right")) {
+    if (_rightIsGlobalSearch()) {
       return _rightGlobalSearch()?.entries ?? [];
     }
-    const right = activeTab().right;
-    return orderPaneEntries(right.path, _rightRawEntries(), right.searchQuery);
+    return orderPaneEntries(_rightTabPath(), _rightRawEntries(), _rightTabQuery());
   });
 
   function paneVisibleEntries(pane: PaneId): FileEntry[] {

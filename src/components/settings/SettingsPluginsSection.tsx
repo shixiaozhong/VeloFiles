@@ -1,6 +1,8 @@
+import { SearchField } from "../../ui/SearchField";
+import { choiceHover, choicePress, choiceStyle, compactPress, containerShape, focusRing, panelStyle, rowFeedback, rowShape, segmentStyle, segmentTrack } from "../../ui/chrome";
 // Official plugin catalog, installed plugin settings and runtime activity.
 import { cleanup, computed, effect, keymap, linkedSignal, signal, View } from "nsh";
-import { Button as BaseButton, Switch, Tab, Tabs } from "nsh/base";
+import { Button as BaseButton, Tab, Tabs } from "nsh/base";
 import { t } from "../../i18n";
 import {
   PluginReviewCancelled,
@@ -46,15 +48,13 @@ import {
   type PluginSettingSchema,
 } from "../../store";
 import {
+  Switch,
   Badge,
   Button,
   Dialog,
   Icon,
   IconButton,
   Input,
-  Menu,
-  MenuItem,
-  MOTION_CLASSES,
   Text,
   type IconName,
 } from "../../ui";
@@ -71,15 +71,13 @@ import {
   getSettingsTabState,
   patchSettingsTabState,
   PLUGINS_KEYWORDS,
+  SettingSelect,
   requestedSettingsEntry,
   type PluginCategoryFilter,
   type PluginsViewTab,
   type ShowCardFn,
 } from "./settingsShared";
 
-const SWITCH_TRACK_CLASS = "w-10 rounded-full bg-muted p-0.5 checked:bg-primary";
-const SWITCH_THUMB_CLASS =
-  "size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5";
 
 interface CategoryMeta {
   id: PluginCategoryFilter;
@@ -154,15 +152,15 @@ function InstalledPluginHeading(props: { manifest: PluginManifest; detail?: bool
   return (
     <View class="gap-1">
       <View class="flex-row flex-wrap items-center gap-1.5">
-        <Text class={`font-semibold text-foreground ${props.detail ? "text-sm" : "text-[13px]"}`}>
+        <Text variant={props.detail ? "section" : "body"} class="text-foreground">
           {localizedPluginText(m().name, m().nameZh)}
         </Text>
         <PluginBetaBadge beta={m().beta} />
         <PluginTrustBadge testID={`plugin-trust-${m().id}`} manifest={m()} />
       </View>
-      <Text class="text-[11px] text-muted-foreground tabular-nums">{metadata()}</Text>
+      <Text variant="caption" class="text-muted-foreground tabular-nums">{metadata()}</Text>
       <If when={localizedPluginText(m().description, m().descriptionZh)}>
-        {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+        {(desc) => <Text variant="detail" class="text-muted-foreground">{desc()}</Text>}
       </If>
     </View>
   );
@@ -207,49 +205,28 @@ function PluginSettingControl(props: {
       <Switch
         testID={`plugin-setting-${props.plugin.id}-${props.schema.key}`}
         checked={Boolean(currentVal())}
-        onChange={({ checked }) =>
+        onCheckedChange={(checked) =>
           setPluginSettingValue(props.plugin.id, props.schema.key, checked)
         }
         accessibilityLabel={localizedPluginText(props.schema.title, props.schema.titleZh)}
-        trackClass={SWITCH_TRACK_CLASS}
-        thumbClass={SWITCH_THUMB_CLASS}
       />
     );
   }
 
   if (props.schema.type === "select" && Array.isArray(props.schema.options)) {
-    const options = props.schema.options;
-    const selectedLabel = () => {
-      const val = String(currentVal() ?? "");
-      const opt = options.find((o) => o.value === val) ?? options[0];
-      return opt ? localizedPluginText(opt.label, opt.labelZh) : val;
-    };
+    const options = props.schema.options.map((option) => ({
+      id: option.value,
+      label: () => localizedPluginText(option.label, option.labelZh),
+    }));
+    const selected = () => String(currentVal() ?? "");
     return (
-      <Menu
-        align="end"
-        trigger={
-          <BaseButton
-            testID={`plugin-setting-${props.plugin.id}-${props.schema.key}`}
-            accessibilityLabel={localizedPluginText(props.schema.title, props.schema.titleZh)}
-            class={`h-7 min-w-[128px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-card px-2.5 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-          >
-            <Text class="truncate text-xs font-medium text-foreground">{selectedLabel()}</Text>
-            <Icon name="chevron-down" size={12} tone="muted" />
-          </BaseButton>
-        }
-      >
-        <Each of={options} key={(o) => o.value}>
-          {(opt) => (
-            <MenuItem
-              label={localizedPluginText(opt().label, opt().labelZh)}
-              checked={String(currentVal() ?? "") === opt().value}
-              onSelect={() =>
-                setPluginSettingValue(props.plugin.id, props.schema.key, opt().value)
-              }
-            />
-          )}
-        </Each>
-      </Menu>
+      <SettingSelect
+        testID={`plugin-setting-${props.plugin.id}-${props.schema.key}`}
+        accessibilityLabel={localizedPluginText(props.schema.title, props.schema.titleZh)}
+        value={options.some((option) => option.id === selected()) ? selected() : options[0]?.id ?? selected()}
+        options={options}
+        onChange={(value) => setPluginSettingValue(props.plugin.id, props.schema.key, value)}
+      />
     );
   }
 
@@ -268,7 +245,7 @@ function PluginSettingControl(props: {
         }
       }}
       accessibilityLabel={localizedPluginText(props.schema.title, props.schema.titleZh)}
-      class="h-7 w-44 text-xs"
+      class="h-7 w-44"
     />
   );
 }
@@ -301,17 +278,18 @@ function CatalogPluginCard(props: {
   return (
     <View
       testID={`official-plugin-${props.item.id}`}
-      class="flex-1 min-w-0 justify-between gap-3 rounded-xl border border-border bg-background/50 p-4"
+      style={panelStyle("card")}
+      class="flex-1 min-w-0 justify-between gap-3 border p-4"
     >
       <View class="gap-2.5">
         {/* Card Header */}
         <View class="flex-row items-start gap-3">
-          <View class="size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
+          <View style={containerShape()} class="size-10 shrink-0 items-center justify-center border border-border bg-card">
             <Icon name={resolvePluginIconName(props.item.icon)} size={18} tone="primary" />
           </View>
           <View class="flex-1 min-w-0 gap-0.5">
             <View class="flex-row items-center gap-1.5">
-              <Text class="min-w-0 shrink truncate text-[13px] font-semibold text-foreground">
+              <Text class="min-w-0 shrink truncate font-semibold text-foreground">
                 {localizedPluginText(props.item.name, props.item.nameZh)}
               </Text>
               <PluginBetaBadge beta={props.item.beta} />
@@ -319,14 +297,14 @@ function CatalogPluginCard(props: {
                 {(manifest) => <PluginTrustBadge testID={`catalog-trust-${props.item.id}`} manifest={manifest()} />}
               </If>
             </View>
-            <Text class="truncate text-[11px] text-muted-foreground tabular-nums">
+            <Text variant="caption" class="truncate text-muted-foreground tabular-nums">
               {metaLine()}
             </Text>
           </View>
         </View>
 
         {/* Description */}
-        <Text class="text-xs leading-relaxed text-muted-foreground">
+        <Text variant="detail" class="leading-relaxed text-muted-foreground">
           {localizedPluginText(props.item.description, props.item.descriptionZh)}
         </Text>
 
@@ -377,15 +355,18 @@ function CatalogPluginCard(props: {
                   const inst = installed();
                   if (inst) props.onUninstall(inst);
                 }}
-                class={`h-6 min-w-[56px] flex-row items-center justify-center gap-1 rounded-(--radius) px-2 focus-visible:outline-2 focus-visible:outline-ring ${
+                style={{ ...rowShape(), ...compactPress().transition }}
+                activeStyle={compactPress().activeStyle}
+                focusVisibleStyle={focusRing()}
+                class={`h-6 min-w-[56px] flex-row items-center justify-center gap-1 px-2 ${
                   showUninstall() ? "bg-destructive/15" : "bg-success/15"
-                } ${MOTION_CLASSES.buttonPress}`}
+                }`}
               >
                 <If when={showUninstall()}>
                   <Icon name="trash-2" size={11} tone="destructive" />
                 </If>
                 <Text
-                  class={`text-xs font-medium ${
+                  variant="detail" class={`font-medium ${
                     showUninstall() ? "text-destructive" : "text-success"
                   }`}
                 >
@@ -632,15 +613,19 @@ export function SettingsPluginsSection(props: {
             testID="plugins-view-tabs"
             orientation="horizontal"
             accessibilityLabel={t("settings.plugins.viewTabsA11y")}
-            indicatorClass="inset-y-0.5 rounded-md bg-card shadow-xs"
-            class="flex-row items-center rounded-lg border border-border bg-secondary p-0.5"
+            indicatorClass="inset-y-0.5"
+            indicatorStyle={segmentStyle(true)}
+            style={segmentTrack()}
+            class="flex-row items-center border border-border p-0.5"
           >
             <Tab
               testID="plugins-tab-catalog"
               selected={activeTab() === "catalog"}
               accessibilityLabel={t("settings.plugins.browsePlugins")}
               onPress={() => activeTab.set("catalog")}
-              class={`h-7 flex-row items-center gap-1.5 rounded-md px-3 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+              focusVisibleStyle={focusRing()}
+              style={segmentStyle(false)}
+              class={`h-7 flex-row items-center gap-1.5 px-3 ${activeTab() === "catalog" ? "" : rowFeedback()}`}
             >
               <Icon
                 name="layout-grid"
@@ -648,7 +633,7 @@ export function SettingsPluginsSection(props: {
                 tone={activeTab() === "catalog" ? "primary" : "muted"}
               />
               <Text
-                class={`text-xs ${
+                variant="control" class={`${
                   activeTab() === "catalog"
                     ? "font-semibold text-foreground"
                     : "font-medium text-muted-foreground"
@@ -656,7 +641,7 @@ export function SettingsPluginsSection(props: {
               >
                 {t("settings.plugins.browsePlugins")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {String(officialCatalog().length)}
               </Text>
             </Tab>
@@ -666,7 +651,9 @@ export function SettingsPluginsSection(props: {
               selected={activeTab() === "installed"}
               accessibilityLabel={t("settings.plugins.tabInstalled")}
               onPress={() => activeTab.set("installed")}
-              class={`h-7 flex-row items-center gap-1.5 rounded-md px-3 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+              focusVisibleStyle={focusRing()}
+              style={segmentStyle(false)}
+              class={`h-7 flex-row items-center gap-1.5 px-3 ${activeTab() === "installed" ? "" : rowFeedback()}`}
             >
               <Icon
                 name="puzzle"
@@ -674,7 +661,7 @@ export function SettingsPluginsSection(props: {
                 tone={activeTab() === "installed" ? "primary" : "muted"}
               />
               <Text
-                class={`text-xs ${
+                variant="control" class={`${
                   activeTab() === "installed"
                     ? "font-semibold text-foreground"
                     : "font-medium text-muted-foreground"
@@ -688,7 +675,7 @@ export function SettingsPluginsSection(props: {
                 }`}
               >
                 <Text
-                  class={`text-[10px] font-semibold tabular-nums ${
+                  variant="caption" class={`font-semibold tabular-nums ${
                     installedCount() > 0 ? "text-primary" : "text-muted-foreground"
                   }`}
                 >
@@ -701,9 +688,11 @@ export function SettingsPluginsSection(props: {
               selected={activeTab() === "runtime"}
               accessibilityLabel={t("settings.plugins.runtime")}
               onPress={() => activeTab.set("runtime")}
-              class={`h-7 flex-row items-center rounded-md px-3 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
+              focusVisibleStyle={focusRing()}
+              style={segmentStyle(false)}
+              class={`h-7 flex-row items-center px-3 ${activeTab() === "runtime" ? "" : rowFeedback()}`}
             >
-              <Text class={`text-xs ${activeTab() === "runtime" ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+              <Text variant="control" class={`${activeTab() === "runtime" ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                 {t("settings.plugins.runtime")}
               </Text>
             </Tab>
@@ -724,18 +713,18 @@ export function SettingsPluginsSection(props: {
         </View>
 
         <If when={catalogUnavailable() && !catalogRefreshing() && activeTab() !== "runtime"}>
-          <Text class="text-xs text-muted-foreground">{t("settings.plugins.catalogUnavailable")}</Text>
+          <Text variant="detail" class="text-muted-foreground">{t("settings.plugins.catalogUnavailable")}</Text>
         </If>
 
         <If when={migrations().length > 0 && activeTab() !== "runtime"}>
-          <View testID="plugin-migration-panel" class="gap-3 rounded-xl border border-border bg-background/50 p-3.5">
+          <View testID="plugin-migration-panel" style={panelStyle("card")} class="gap-3 border p-3.5">
             <View class="flex-row items-center gap-3">
               <Icon name="shield" size={18} tone="primary" />
               <View class="min-w-0 flex-1 gap-1">
-                <Text class="text-[13px] font-semibold text-foreground">
+                <Text class="font-semibold text-foreground">
                   {t("settings.plugins.migrationTitle", { count: migrations().length })}
                 </Text>
-                <Text class="text-xs text-muted-foreground">{t("settings.plugins.migrationHint")}</Text>
+                <Text variant="detail" class="text-muted-foreground">{t("settings.plugins.migrationHint")}</Text>
               </View>
               <If when={activeTab() !== "installed"}>
                 <Button testID="plugin-migration-view" label={t("settings.plugins.migrationView")}
@@ -752,9 +741,9 @@ export function SettingsPluginsSection(props: {
                     <View class="flex-row items-center gap-3 border-t border-border pt-3">
                       <Icon name={resolvePluginIconName(item().icon)} size={16} tone="muted" />
                       <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
-                        <Text class="text-[13px] font-medium text-foreground">{name()}</Text>
+                        <Text variant="setting" class="text-foreground">{name()}</Text>
                         <PluginBetaBadge beta={item().beta} />
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {migration().wasEnabled ? t("settings.plugins.migrationEnabled") : t("settings.plugins.migrationDisabled")}
                         </Text>
                       </View>
@@ -774,32 +763,21 @@ export function SettingsPluginsSection(props: {
         <If when={activeTab() === "catalog"}>
           <View testID="plugins-catalog-view" class="gap-4">
             {/* Search & Category Filter Surface */}
-            <View class="gap-3 rounded-xl border border-border bg-background/50 p-3.5">
+            <View style={panelStyle("card")} class="gap-3 border p-3.5">
               <View class="flex-row items-center gap-3">
-                <View class="h-8 flex-1 flex-row items-center gap-1.5 rounded-lg border border-input bg-card px-2.5 focus-within:border-ring">
-                  <Icon name="search" size={13} tone="muted" class="shrink-0" />
-                  <Input
+                <View class="flex-1 min-w-0">
+                  <SearchField
                     testID="plugins-catalog-search"
                     value={searchQuery()}
                     onChange={(val) => searchQuery.set(val)}
+                    onClear={() => searchQuery.set("")}
                     placeholder={t("settings.plugins.searchPlaceholder")}
-                    accessibilityLabel={t("settings.plugins.searchPlaceholder")}
-                    returnKeyType="search"
-                    class="h-6 flex-1 min-w-0 border-0 bg-transparent px-0 text-xs"
+                    clearLabel={t("settings.plugins.clearSearch")}
+                    clearTestID="plugins-catalog-search-clear"
                   />
-                  <If when={searchQuery().length > 0}>
-                    <IconButton
-                      testID="plugins-catalog-search-clear"
-                      icon="x"
-                      size="xs"
-                      accessibilityLabel={t("settings.plugins.clearSearch")}
-                      onPress={() => searchQuery.set("")}
-                      class="size-4 rounded-full"
-                    />
-                  </If>
                 </View>
 
-                <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+                <Text variant="detail" class="shrink-0 text-muted-foreground tabular-nums">
                   {t("settings.plugins.resultCount", { count: filteredCatalog().length })}
                 </Text>
               </View>
@@ -821,11 +799,11 @@ export function SettingsPluginsSection(props: {
                         selected={selected()}
                         accessibilityLabel={`${cat().label()} (${count()})`}
                         onPress={() => selectedCategory.set(cat().id)}
-                        class={`h-7 flex-row items-center gap-1.5 rounded-lg border px-2.5 focus-visible:outline-2 focus-visible:outline-ring ${
-                          selected()
-                            ? "border-primary bg-accent"
-                            : "border-border bg-card hover:bg-muted"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={choiceStyle(selected())}
+                        activeStyle={choicePress(!selected())}
+                        hoverStyle={choiceHover(!selected())}
+                        focusVisibleStyle={focusRing()}
+                        class="h-7 flex-row items-center gap-1.5 border px-2.5"
                       >
                         <Icon
                           name={cat().icon}
@@ -833,7 +811,7 @@ export function SettingsPluginsSection(props: {
                           tone={selected() ? "primary" : "muted"}
                         />
                         <Text
-                          class={`text-xs ${
+                          variant="control" class={`${
                             selected()
                               ? "font-semibold text-foreground"
                               : "font-medium text-muted-foreground"
@@ -841,7 +819,7 @@ export function SettingsPluginsSection(props: {
                         >
                           {cat().label()}
                         </Text>
-                        <Text class="text-[11px] text-muted-foreground tabular-nums">
+                        <Text variant="caption" class="text-muted-foreground tabular-nums">
                           {String(count())}
                         </Text>
                       </Tab>
@@ -857,7 +835,8 @@ export function SettingsPluginsSection(props: {
               else={
                 <View
                   testID="plugins-catalog-empty"
-                  class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 px-6 py-10"
+                  style={panelStyle("card")}
+                  class="items-center justify-center gap-2 border px-6 py-10"
                 >
                   <View class="size-10 items-center justify-center rounded-full bg-muted">
                     <Icon
@@ -866,12 +845,12 @@ export function SettingsPluginsSection(props: {
                       tone="muted"
                     />
                   </View>
-                  <Text class="text-xs font-semibold text-foreground">
+                  <Text variant="section" class="text-foreground">
                     {searchQuery().trim()
                       ? t("settings.plugins.emptySearchTitle")
                       : t("settings.plugins.emptyCategoryTitle")}
                   </Text>
-                  <Text class="text-center text-xs text-muted-foreground">
+                  <Text variant="detail" class="text-center text-muted-foreground">
                     {searchQuery().trim()
                       ? t("settings.plugins.emptySearchDesc")
                       : t("settings.plugins.emptyCategoryDesc")}
@@ -931,7 +910,7 @@ export function SettingsPluginsSection(props: {
           <View testID="plugins-installed-view" class="gap-3">
             <If when={installedCount() > 0}>
               <View class="flex-row items-center justify-between px-0.5">
-                <Text class="text-xs text-muted-foreground tabular-nums">
+                <Text variant="detail" class="text-muted-foreground tabular-nums">
                   {t("settings.plugins.installedSummary", {
                     total: installedCount(),
                     enabled: enabledInstalledCount(),
@@ -945,15 +924,16 @@ export function SettingsPluginsSection(props: {
               else={
                 <View
                   testID="plugins-empty-installed"
-                  class="items-center justify-center gap-2 rounded-xl border border-border bg-background/40 px-6 py-10"
+                  style={panelStyle("card")}
+                  class="items-center justify-center gap-2 border px-6 py-10"
                 >
                   <View class="size-10 items-center justify-center rounded-full bg-muted">
                     <Icon name="puzzle" size={18} tone="muted" />
                   </View>
-                  <Text class="text-xs font-semibold text-foreground">
+                  <Text variant="section" class="text-foreground">
                     {t("settings.plugins.emptyInstalledTitle")}
                   </Text>
-                  <Text class="text-center text-xs text-muted-foreground">
+                  <Text variant="detail" class="text-center text-muted-foreground">
                     {t("settings.plugins.emptyInstalledDesc")}
                   </Text>
                   <View class="flex-row items-center gap-2 pt-1">
@@ -982,11 +962,12 @@ export function SettingsPluginsSection(props: {
                     return (
                       <View
                         testID={`installed-plugin-${plugin().id}`}
-                        class="gap-3 rounded-xl border border-border bg-background/50 p-4"
+                        style={panelStyle("card")}
+                        class="gap-3 border p-4"
                       >
                         <View class="flex-row items-start justify-between gap-3">
                           <View class="flex-1 min-w-0 flex-row items-start gap-3">
-                            <View class="size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card">
+                            <View style={rowShape()} class="size-9 shrink-0 items-center justify-center border border-border bg-card">
                               <Icon
                                 name={resolvePluginIconName(m().icon)}
                                 size={16}
@@ -1046,12 +1027,10 @@ export function SettingsPluginsSection(props: {
                             <Switch
                               testID={`plugin-enable-switch-${plugin().id}`}
                               checked={plugin().enabled}
-                              onChange={({ checked }) => setPluginEnabled(plugin().id, checked)}
+                              onCheckedChange={(checked) => setPluginEnabled(plugin().id, checked)}
                               accessibilityLabel={t("settings.plugins.toggleA11y", {
                                 name: localizedPluginText(m().name, m().nameZh),
                               })}
-                              trackClass={SWITCH_TRACK_CLASS}
-                              thumbClass={SWITCH_THUMB_CLASS}
                             />
                             <IconButton
                               testID={`plugin-uninstall-btn-${plugin().id}`}
@@ -1098,12 +1077,10 @@ export function SettingsPluginsSection(props: {
                     <Switch
                       testID={`plugin-subpage-enable-switch-${plugin().id}`}
                       checked={plugin().enabled}
-                      onChange={({ checked }) => setPluginEnabled(plugin().id, checked)}
+                      onCheckedChange={(checked) => setPluginEnabled(plugin().id, checked)}
                       accessibilityLabel={t("settings.plugins.toggleA11y", {
                         name: localizedPluginText(m().name, m().nameZh),
                       })}
-                      trackClass={SWITCH_TRACK_CLASS}
-                      thumbClass={SWITCH_THUMB_CLASS}
                     />
                     <IconButton
                       icon="trash-2"
@@ -1117,8 +1094,8 @@ export function SettingsPluginsSection(props: {
                 </View>
 
                 {/* Plugin Identity Banner */}
-                <View class="flex-row items-start gap-3.5 rounded-xl border border-border bg-background/50 p-4">
-                  <View class="size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
+                <View style={panelStyle("card")} class="flex-row items-start gap-3.5 border p-4">
+                  <View style={containerShape()} class="size-11 shrink-0 items-center justify-center border border-border bg-card">
                     <Icon
                       name={resolvePluginIconName(m().icon)}
                       size={20}
@@ -1132,15 +1109,15 @@ export function SettingsPluginsSection(props: {
 
                 {/* Full-Width Plugin Settings Section */}
                 <View class="gap-2.5">
-                  <Text class="text-sm font-semibold text-foreground">
+                  <Text variant="section" class="text-foreground">
                     {t("settings.plugins.pluginSettingsTitle")}
                   </Text>
 
                   <If
                     when={plugin().enabled}
                     else={
-                      <View class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/40 px-4 py-4">
-                        <Text class="flex-1 text-xs text-muted-foreground">
+                      <View style={panelStyle("card")} class="flex-row items-center justify-between gap-4 border px-4 py-4">
+                        <Text variant="detail" class="flex-1 text-muted-foreground">
                           {t("settings.plugins.disabledSettingsHint")}
                         </Text>
                         <Button
@@ -1168,14 +1145,14 @@ export function SettingsPluginsSection(props: {
                                   <If
                                     when={settingsList().length > 0}
                                     else={
-                                      <View class="rounded-xl border border-border bg-background/40 px-4 py-4">
-                                        <Text class="text-xs text-muted-foreground">
+                                      <View style={panelStyle("card")} class="border px-4 py-4">
+                                        <Text variant="detail" class="text-muted-foreground">
                                           {t("settings.plugins.noPluginSettingsHint")}
                                         </Text>
                                       </View>
                                     }
                                   >
-                                    <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+                                    <View style={panelStyle("card")} class="overflow-hidden border">
                                       <Each of={settingsList()} key={(s) => s.key}>
                                         {(schema, idx) => (
                                           <View
@@ -1186,7 +1163,7 @@ export function SettingsPluginsSection(props: {
                                             }`}
                                           >
                                             <View class="flex-1 min-w-0 gap-0.5">
-                                              <Text class="text-[13px] font-medium text-foreground">
+                                              <Text variant="setting" class="text-foreground">
                                                 {localizedPluginText(schema().title, schema().titleZh)}
                                               </Text>
                                               <If
@@ -1196,7 +1173,7 @@ export function SettingsPluginsSection(props: {
                                                 )}
                                               >
                                                 {(d) => (
-                                                  <Text class="text-xs text-muted-foreground">{d()}</Text>
+                                                  <Text variant="detail" class="text-muted-foreground">{d()}</Text>
                                                 )}
                                               </If>
                                             </View>
@@ -1221,7 +1198,7 @@ export function SettingsPluginsSection(props: {
                         <View class="gap-3">
                           <Model3dPluginSettings />
                           <If when={settingsList().filter((s) => s.key !== "detail").length > 0}>
-                            <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+                            <View style={panelStyle("card")} class="overflow-hidden border">
                               <Each
                                 of={settingsList().filter((s) => s.key !== "detail")}
                                 key={(s) => s.key}
@@ -1236,7 +1213,7 @@ export function SettingsPluginsSection(props: {
                                     }`}
                                   >
                                     <View class="flex-1 min-w-0 gap-0.5">
-                                      <Text class="text-[13px] font-medium text-foreground">
+                                      <Text variant="setting" class="text-foreground">
                                         {localizedPluginText(schema().title, schema().titleZh)}
                                       </Text>
                                       <If
@@ -1246,7 +1223,7 @@ export function SettingsPluginsSection(props: {
                                         )}
                                       >
                                         {(d) => (
-                                          <Text class="text-xs text-muted-foreground">{d()}</Text>
+                                          <Text variant="detail" class="text-muted-foreground">{d()}</Text>
                                         )}
                                       </If>
                                     </View>
@@ -1281,7 +1258,7 @@ export function SettingsPluginsSection(props: {
               {(item) => <PluginNameWithVersion plugin={item()} detail />}
             </If>
           }
-          class="w-[460px]"
+          width={460}
           footer={
             <If when={inspectedItem()}>
               {(item) => {
@@ -1346,52 +1323,52 @@ export function SettingsPluginsSection(props: {
                 formatPackageSize(getCatalogPackageForCurrentPlatform(item())?.size);
               return (
                 <View class="gap-3.5">
-                  <Text class="text-xs leading-relaxed text-foreground">
+                  <Text class="leading-relaxed text-foreground">
                     {localizedPluginText(item().description, item().descriptionZh)}
                   </Text>
 
                   {/* Structured Metadata */}
-                  <View class="gap-2 rounded-lg border border-border bg-background/60 p-3">
+                  <View style={rowShape()} class="gap-2 border border-border bg-background/60 p-3">
                     <View class="flex-row items-center justify-between gap-2">
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("settings.plugins.detailAuthor")}
                       </Text>
-                      <Text class="text-xs font-medium text-foreground">{item().author}</Text>
+                      <Text variant="setting" class="text-foreground">{item().author}</Text>
                     </View>
                     <View class="flex-row flex-wrap items-center justify-between gap-2">
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {local() ? t("settings.plugins.installedSignature", { version: pluginVersionLabel(local()!) })
                           : t("settings.plugins.signatureLabel")}
                       </Text>
                       <If when={local()} else={
-                        <Text class="text-xs text-muted-foreground">{t("settings.plugins.signaturePending")}</Text>
+                        <Text variant="detail" class="text-muted-foreground">{t("settings.plugins.signaturePending")}</Text>
                       }>
                         {(manifest) => <PluginTrustBadge testID="plugin-detail-trust" manifest={manifest()} />}
                       </If>
                     </View>
                     <View class="flex-row items-center justify-between gap-2">
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("settings.plugins.detailCategory")}
                       </Text>
-                      <Text class="text-xs font-medium text-foreground">
+                      <Text variant="setting" class="text-foreground">
                         {categoryLabel(item().category)}
                       </Text>
                     </View>
                     <View class="flex-row items-center justify-between gap-2">
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("settings.plugins.detailRuntime")}
                       </Text>
-                      <Text class="text-xs font-medium text-foreground">
+                      <Text variant="setting" class="text-foreground">
                         {t("settings.plugins.runtimeSidecar")}
                       </Text>
                     </View>
                     <If when={pkgSize()}>
                       {(sz) => (
                         <View class="flex-row items-center justify-between gap-2">
-                          <Text class="text-xs text-muted-foreground">
+                          <Text variant="detail" class="text-muted-foreground">
                             {t("settings.plugins.detailPackageSize")}
                           </Text>
-                          <Text class="text-xs font-medium text-foreground tabular-nums">
+                          <Text variant="detail" class="font-medium text-foreground tabular-nums">
                             {sz()}
                           </Text>
                         </View>
@@ -1403,14 +1380,14 @@ export function SettingsPluginsSection(props: {
                   <View class="gap-1.5">
                     <View class="flex-row items-center gap-1.5">
                       <Icon name="shield" size={12} tone="muted" />
-                      <Text class="text-xs font-medium text-foreground">
+                      <Text variant="setting" class="text-foreground">
                         {t("settings.plugins.detailPermissions")}
                       </Text>
                     </View>
                     <If
                       when={(item().permissions ?? []).length > 0}
                       else={
-                        <Text class="text-xs text-muted-foreground">
+                        <Text variant="detail" class="text-muted-foreground">
                           {t("settings.plugins.detailNoPermissions")}
                         </Text>
                       }
@@ -1426,7 +1403,7 @@ export function SettingsPluginsSection(props: {
                   {/* Supported Extensions (if previewer) */}
                   <If when={(item().extensions ?? []).length > 0}>
                     <View class="gap-1.5">
-                      <Text class="text-xs font-medium text-foreground">
+                      <Text variant="setting" class="text-foreground">
                         {t("settings.plugins.detailExtensions")}
                       </Text>
                       <View class="flex-row flex-wrap items-center gap-1.5">

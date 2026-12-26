@@ -2,6 +2,7 @@
 import {
   cleanup,
   colorScheme,
+  computed,
   effect,
   gpuView,
   Image,
@@ -10,6 +11,7 @@ import {
   signal,
   View,
 } from "nsh";
+import { colors, parseCssColorToRgba } from "shadcn-nsh/theme";
 import type { Model3dPreview } from "file-preview";
 import { t } from "../i18n";
 import {
@@ -36,6 +38,7 @@ interface Model3dGpuProps {
   wireframe: boolean;
   grid: boolean;
   dark: boolean;
+  themeRgb: number;
   ortho: boolean;
   color: PreviewModel3dColor;
 }
@@ -52,6 +55,7 @@ const Model3dGpuCanvas = gpuView<Model3dGpuProps>("file-preview/model3d", {
     "wireframe",
     "grid",
     "dark",
+    "themeRgb",
     "ortho",
     "color",
   ],
@@ -104,7 +108,17 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
     if (bg === "dark") return true;
     return colorScheme() === "dark";
   };
-  const viewportTheme = () => getModel3dViewportTheme(isDark());
+  // The GPU surface is opaque. Match its clear color to the surrounding card,
+  // leaving explicit light/dark studio backgrounds independent of the UI.
+  const viewportTheme = computed(() => {
+    if (previewModel3dBackground() !== "theme") {
+      return { cssBg: getModel3dViewportTheme(isDark()).cssBg, themeRgb: -1 };
+    }
+    const cssBg = colors.card;
+    const [r, g, b] = parseCssColorToRgba(cssBg);
+    const byte = (c: number) => Math.max(0, Math.min(255, Math.round(c * 255)));
+    return { cssBg, themeRgb: (byte(r) << 16) | (byte(g) << 8) | byte(b) };
+  });
   const safeRadius = () => Math.max(props.model.radius || 50, 0.01);
 
   // Automatically re-frames to the configured default camera angle whenever the model or preset changes.
@@ -300,6 +314,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
             wireframe={wireframe()}
             grid={showGrid()}
             dark={isDark()}
+            themeRgb={viewportTheme().themeRgb}
             ortho={ortho()}
             color={previewModel3dColor()}
             onStartShouldSetResponder={() => true}
@@ -387,18 +402,18 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
           class="min-h-8 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-1.5"
         >
           <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <Text class="text-xs font-medium text-foreground tabular-nums">
+            <Text variant="detail" class="font-medium text-foreground tabular-nums">
               {fmtDim(props.model.sizeX)} × {fmtDim(props.model.sizeY)} ×{" "}
               {fmtDim(props.model.sizeZ)} {props.model.unit}
             </Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
+            <Text variant="detail" class="text-muted-foreground tabular-nums">
               • {t("quickLook.tris", { count: props.model.triangleCount.toLocaleString() })}
             </Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
+            <Text variant="detail" class="text-muted-foreground tabular-nums">
               • {t("quickLook.verts", { count: props.model.vertexCount.toLocaleString() })}
             </Text>
             <If when={props.model.objectCount > 1}>
-              <Text class="text-xs text-muted-foreground tabular-nums">
+              <Text variant="detail" class="text-muted-foreground tabular-nums">
                 • {t("quickLook.objects", { count: props.model.objectCount })}
               </Text>
             </If>
@@ -413,7 +428,7 @@ export function Model3dViewer(props: { model: Model3dPreview; compact?: boolean 
               />
             </If>
           </View>
-          <Text class="shrink-0 text-xs text-muted-foreground">
+          <Text variant="detail" class="shrink-0 text-muted-foreground">
             {t("quickLook.modelHints")}
           </Text>
         </View>

@@ -1,4 +1,6 @@
+import { focusRing, rowFeedback, rowShape } from "../ui/chrome";
 import {
+  allocateDropSlotId,
   cancelPendingRename,
   handleItemAuxClick,
   scheduleRenameOnSelectedClick,
@@ -30,11 +32,13 @@ import {
   isGitStatusActive,
   isInlineRenaming,
   isNonDirectoryPath,
+  isPathBeingDragged,
   navigate,
   openEntry,
   paneState,
   paneVisibleEntries,
   pathsEqual,
+  registerColumnListing,
   requestGitStatusForDir,
   requestPaneFocus,
   selectionScrollSeq,
@@ -48,8 +52,9 @@ import {
   sortKeyForPath,
   type PaneId,
 } from "../store";
-import { Icon, MOTION_CLASSES, Text, TruncatedText } from "../ui";
+import { Icon, Text, TruncatedText } from "../ui";
 import { createArrayListSource } from "./file-list/listSources";
+import { createFolderDropTarget, entryDragValue } from "./fileDrag";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { InlineRenameInput } from "./InlineRenameInput";
 
@@ -59,19 +64,135 @@ function normalize(p: string): string {
   return p.replace(/[\\/]+$/, "").toLowerCase();
 }
 
+type ColumnViewport = { x: number; width: number };
+type ColumnClip = { left: number; right: number } | null;
+
+// NSH hit-tests the full frame of a drop target even behind the edge of a
+// horizontal Scroll. Restrict the native targets to the visible strip so a
+// hidden folder cannot intercept a drop on the sidebar or Details.
+function createColumnClip(viewport: () => ColumnViewport) {
+  const frame = signal({ x: 0, width: 0 });
+  const clip = computed<ColumnClip>(() => {
+    const col = frame();
+    const view = viewport();
+    const left = Math.max(0, view.x - col.x);
+    const right = Math.max(0, col.x + col.width - view.x - view.width);
+    return left + right < col.width ? { left, right } : null;
+  });
+  return { clip, frame };
+}
+
+function ColumnDropSurface(props: {
+  clip: ColumnClip;
+  drop: ReturnType<typeof createFolderDropTarget>;
+}) {
+  return (
+    <If when={props.clip}>
+      {(clip) => (
+        <View
+          class="absolute inset-y-0 pointer-events-none"
+          style={{ left: clip().left, right: clip().right }}
+          canDrop={props.drop.canDrop}
+          onDragEnter={props.drop.enter}
+          onDragLeave={props.drop.leave}
+          onDrop={props.drop.drop}
+        />
+      )}
+    </If>
+  );
+}
+
+function ColumnRow(props: {
+  clip: ColumnClip;
+  pane: PaneId;
+  entry: FileEntry;
+  ancestor?: boolean;
+  selected: boolean;
+  cut?: boolean;
+  renaming?: boolean;
+  externalDrop: ExternalDrop;
+  onPress: () => void;
+}) {
+  const drop = createFolderDropTarget(
+    allocateDropSlotId(props.pane, "columns"),
+    () => props.entry.isDir ? props.entry.path : "",
+    () => props.entry.name,
+  );
+  return (
+    <View
+      onAuxClick={(e) => {
+        if (!props.renaming) handleItemAuxClick(props.entry, e);
+      }}
+      dragValue={props.renaming ? undefined : entryDragValue(props.pane, props.entry, props.ancestor)}
+      class="relative"
+    >
+      <If when={props.entry.isDir}>
+        <ColumnDropSurface clip={props.clip} drop={drop} />
+      </If>
+      <BaseButton
+        selected={props.selected}
+        style={rowShape()}
+        focusVisibleStyle={focusRing()}
+        onFileDragEnter={() => props.externalDrop.enter(props.entry)}
+        onFileDragLeave={props.externalDrop.leave}
+        onFileDrop={(e) => props.externalDrop.drop(e.uris, props.entry)}
+        accessibilityLabel={props.entry.name}
+        onPress={() => {
+          if (!props.renaming) props.onPress();
+        }}
+        class={`${
+          compactView() ? "h-6" : "h-7"
+        } flex-row items-center gap-2 px-2 ${rowFeedback(props.selected)} ${
+          drop.hovered() || props.externalDrop.hovered(props.entry) ? "ring-2 ring-inset ring-primary" : ""
+        } ${
+          props.cut || isPathBeingDragged(props.entry.path) ? "opacity-50" : ""
+        }`}
+      >
+        <FileEntryIcon entry={props.entry} size={16} />
+        <If
+          when={props.renaming}
+          else={
+            <TruncatedText
+              text={displayEntryName(props.entry, showFileExtensions())}
+              tooltipText={props.entry.name}
+              class={`min-w-0 flex-1 overflow-hidden truncate text-foreground ${
+                props.ancestor && props.selected ? "font-medium" : ""
+              }`}
+            />
+          }
+        >
+          <InlineRenameInput entry={props.entry} variant="columns" />
+        </If>
+        <If when={props.entry.isDir}>
+          <Icon name="chevron-right" size={12} tone="muted" />
+        </If>
+      </BaseButton>
+    </View>
+  );
+}
+
 function AncestorColumn(props: {
+  viewport: ColumnViewport;
   externalDrop: ExternalDrop;
   pane: PaneId;
   dirPath: string;
   label: string;
   activeChildPath: string;
 }) {
+  const { clip, frame } = createColumnClip(() => props.viewport);
   const listing = resource(
     () => `${props.dirPath}\0${showHidden() ? 1 : 0}`,
     async (key) => {
       const [dirPath, hiddenFlag] = key.split("\0");
       return FileSystem.listDir(dirPath, hiddenFlag === "1");
     },
+  );
+
+  cleanup(registerColumnListing(props.dirPath, () => listing.refetch()));
+  const columnDrop = createFolderDropTarget(
+    `column:${props.pane}:${props.dirPath}`,
+    () => props.dirPath,
+    () => props.label,
   );
 
   const sorted = computed<FileEntry[]>(() =>
@@ -119,9 +240,15 @@ function AncestorColumn(props: {
     normalize(entryPath) === normalize(props.activeChildPath);
 
   return (
-    <View class="flex-1 min-w-56 border-r border-border bg-card">
+    <View
+      onLayout={({ bounds }) => frame.set({ x: bounds.origin.x, width: bounds.size.width })}
+      class={`relative flex-1 min-w-56 border-r border-border bg-card ${
+        columnDrop.hovered() ? "ring-2 ring-inset ring-primary/60" : ""
+      }`}
+    >
+      <ColumnDropSurface clip={clip()} drop={columnDrop} />
       <View class="h-8 flex-row items-center border-b border-border px-3">
-        <Text class="flex-1 truncate text-xs font-medium text-muted-foreground">
+        <Text variant="detail" class="flex-1 truncate font-medium text-muted-foreground">
           {props.label}
         </Text>
       </View>
@@ -141,55 +268,43 @@ function AncestorColumn(props: {
             contentClass={compactView() ? "p-1 gap-0" : "p-1.5 gap-0.5"}
           >
             {(entry) => (
-              <View onAuxClick={(e) => handleItemAuxClick(entry(), e)}>
-                <BaseButton
-                  selected={isHighlighted(entry().path)}
-                  onFileDragEnter={() => props.externalDrop.enter(entry())}
-                  onFileDragLeave={props.externalDrop.leave}
-                  onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
-                  accessibilityLabel={entry().name}
-                  onPress={() => {
-                    cancelPendingRename();
-                    const item = entry();
-                    if (item.isDir) {
-                      navigate(item.path, props.pane);
-                    } else {
-                      navigate(props.dirPath, props.pane);
-                      selectOnly(item.path, props.pane);
-                    }
-                  }}
-                  class={`${
-                    compactView() ? "h-6" : "h-7"
-                  } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-                >
-                  <FileEntryIcon entry={entry()} size={16} />
-                  <TruncatedText
-                    text={displayEntryName(entry(), showFileExtensions())}
-                    tooltipText={entry().name}
-                    class={`min-w-0 flex-1 overflow-hidden truncate text-xs ${
-                      isHighlighted(entry().path)
-                        ? "font-medium text-foreground"
-                        : "text-foreground"
-                    }`}
-                  />
-                  <If when={entry().isDir}>
-                    <Icon name="chevron-right" size={12} tone="muted" />
-                  </If>
-                </BaseButton>
-              </View>
+              <ColumnRow
+                clip={clip()}
+                pane={props.pane}
+                entry={entry()}
+                ancestor
+                externalDrop={props.externalDrop}
+                selected={isHighlighted(entry().path)}
+                onPress={() => {
+                  cancelPendingRename();
+                  const item = entry();
+                  if (item.isDir) {
+                    navigate(item.path, props.pane);
+                  } else {
+                    navigate(props.dirPath, props.pane);
+                    selectOnly(item.path, props.pane);
+                  }
+                }}
+              />
             )}
           </List>
         }
       >
         <View class="flex-1 items-center justify-center p-4">
-          <Text class="text-xs text-muted-foreground">{t("common.loading")}</Text>
+          <Text variant="detail" class="text-muted-foreground">{t("common.loading")}</Text>
         </View>
       </If>
     </View>
   );
 }
 
-function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: ExternalDrop }) {
+function ActiveColumn(props: {
+  pane: PaneId;
+  label: string;
+  externalDrop: ExternalDrop;
+  viewport: ColumnViewport;
+}) {
+  const { clip, frame } = createColumnClip(() => props.viewport);
   const entries = () => paneVisibleEntries(props.pane);
   const entriesSource = computed(() => createArrayListSource(entries()));
   const selectedSet = computed(() => {
@@ -261,12 +376,15 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
   };
 
   return (
-    <View class="flex-1 min-w-56 bg-card">
+    <View
+      onLayout={({ bounds }) => frame.set({ x: bounds.origin.x, width: bounds.size.width })}
+      class="flex-1 min-w-56 bg-card"
+    >
       <View class="h-8 flex-row items-center justify-between border-b border-border px-3">
-        <Text class="flex-1 truncate text-xs font-semibold text-foreground">
+        <Text class="flex-1 truncate font-semibold text-foreground">
           {props.label}
         </Text>
-        <Text class="text-xs text-muted-foreground tabular-nums">
+        <Text variant="detail" class="text-muted-foreground tabular-nums">
           {entries().length}
         </Text>
       </View>
@@ -274,7 +392,7 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
         when={entries().length > 0}
         else={
           <View class="flex-1 items-center justify-center p-6">
-            <Text class="text-xs text-muted-foreground">{t("fileList.emptyFolderShort")}</Text>
+            <Text variant="detail" class="text-muted-foreground">{t("fileList.emptyFolderShort")}</Text>
           </View>
         }
       >
@@ -300,49 +418,18 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
           class="flex-1"
           contentClass={compactView() ? "p-1 gap-0" : "p-1.5 gap-0.5"}
         >
-          {(entry) => {
-            const renaming = () => isInlineRenaming(props.pane, entry().path);
-            return (
-              <View
-                onAuxClick={(e) => {
-                  if (!renaming()) handleItemAuxClick(entry(), e);
-                }}
-              >
-                <BaseButton
-                  selected={isSelected(entry().path)}
-                  onFileDragEnter={() => props.externalDrop.enter(entry())}
-                  onFileDragLeave={props.externalDrop.leave}
-                  onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
-                  accessibilityLabel={entry().name}
-                  onPress={() => {
-                    if (!renaming()) handlePress(entry());
-                  }}
-                  class={`${
-                    compactView() ? "h-6" : "h-7"
-                  } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent ${props.externalDrop.hovered(entry()) ? "ring-2 ring-inset ring-primary" : ""} focus-visible:outline-2 focus-visible:outline-ring ${
-                    isCut(entry().path) ? "opacity-50" : ""
-                  } ${MOTION_CLASSES.hoverWash}`}
-                >
-                  <FileEntryIcon entry={entry()} size={16} />
-                  <If
-                    when={renaming()}
-                    else={
-                      <TruncatedText
-                        text={displayEntryName(entry(), showFileExtensions())}
-                        tooltipText={entry().name}
-                        class="min-w-0 flex-1 overflow-hidden truncate text-xs text-foreground"
-                      />
-                    }
-                  >
-                    <InlineRenameInput entry={entry()} variant="columns" />
-                  </If>
-                  <If when={entry().isDir}>
-                    <Icon name="chevron-right" size={12} tone="muted" />
-                  </If>
-                </BaseButton>
-              </View>
-            );
-          }}
+          {(entry) => (
+            <ColumnRow
+              clip={clip()}
+              pane={props.pane}
+              entry={entry()}
+              externalDrop={props.externalDrop}
+              selected={isSelected(entry().path)}
+              renaming={isInlineRenaming(props.pane, entry().path)}
+              cut={isCut(entry().path)}
+              onPress={() => handlePress(entry())}
+            />
+          )}
         </List>
       </If>
     </View>
@@ -352,8 +439,10 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
 /** Miller Columns view showing equal-width columns with auto-scroll to the active leaf column. */
 export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDrop }) {
   let scrollRef: ScrollRef | undefined;
+  const viewport = signal({ x: 0, width: 0 });
 
-  const segments = computed(() => FileSystem.pathSegments(paneState(props.pane).path));
+  const panePath = computed(() => paneState(props.pane).path);
+  const segments = computed(() => FileSystem.pathSegments(panePath()));
 
   const visibleSegments = computed(() => {
     const all = segments();
@@ -373,11 +462,11 @@ export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDro
 
   const currentLabel = () => {
     const segs = visibleSegments();
-    return segs.length > 0 ? segs[segs.length - 1].label : paneState(props.pane).path;
+    return segs.length > 0 ? segs[segs.length - 1].label : panePath();
   };
 
   effect(() => {
-    paneState(props.pane).path;
+    panePath();
     detailsOpen();
     sidebarOpen();
     const scrollToEnd = () => {
@@ -397,12 +486,15 @@ export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDro
         ref={(r) => (scrollRef = r)}
         horizontal
         testID="columns-view"
+        onLayout={({ bounds }) => viewport.update((v) => ({ ...v, width: bounds.size.width }))}
+        onScroll={({ offset }) => viewport.update((v) => ({ ...v, x: offset.x }))}
         class="flex-1"
         contentClass="flex-row min-h-full min-w-full"
       >
         <Each of={ancestorColumns()} key={(col) => col.path}>
           {(col) => (
             <AncestorColumn
+              viewport={viewport()}
               externalDrop={props.externalDrop}
               pane={props.pane}
               dirPath={col().path}
@@ -412,7 +504,7 @@ export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDro
           )}
         </Each>
 
-        <ActiveColumn externalDrop={props.externalDrop} pane={props.pane} label={currentLabel()} />
+        <ActiveColumn viewport={viewport()} externalDrop={props.externalDrop} pane={props.pane} label={currentLabel()} />
       </Scroll>
     </View>
   );

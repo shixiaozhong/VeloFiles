@@ -118,11 +118,11 @@ function TransferProgressRow(props: { tx: ActiveTransferProgress; isPrimary: boo
       />
       <View class="flex-1 min-w-0 gap-1">
         <View class="flex-row items-center justify-between gap-3">
-          <Text class="truncate text-xs font-medium text-foreground">
+          <Text class="truncate font-medium text-foreground">
             {heading()}
             {props.tx.currentName ? ` · ${props.tx.currentName}` : ""}
           </Text>
-          <Text class="shrink-0 text-xs text-muted-foreground tabular-nums">
+          <Text variant="detail" class="shrink-0 text-muted-foreground tabular-nums">
             {telemetry()}
           </Text>
         </View>
@@ -180,14 +180,14 @@ function PendingRow(props: { task: BackgroundTask }) {
       class="shrink-0 flex-row items-center gap-3 border-t border-border bg-card px-3 py-1.5"
     >
       <Icon name="timer" size={14} tone={queued() ? "muted" : "primary"} />
-      <Text class="min-w-0 flex-1 truncate text-xs font-medium">
+      <Text class="min-w-0 flex-1 truncate font-medium text-foreground">
         {t(`tasks.kind.${props.task.kind}`)}
         {props.task.label ? ` · ${props.task.label}` : ""}
       </Text>
       <If when={props.task.progress !== undefined && !queued()}>
         <ProgressBar class="w-24" value={props.task.progress ?? 0} />
       </If>
-      <Text class="text-xs text-muted-foreground">{t(`tasks.${props.task.status}`)}</Text>
+      <Text variant="detail" class="text-muted-foreground">{t(`tasks.${props.task.status}`)}</Text>
       <If when={Boolean(props.task.cancel)}>
         <Button
           testID={queued() ? "transfer-queued-cancel" : "operation-cancel"}
@@ -202,20 +202,12 @@ function PendingRow(props: { task: BackgroundTask }) {
   );
 }
 
-function ResultLabel(props: { task: FinishedTask }) {
-  const failed = () => props.task.status === "failed";
-  const completed = () => props.task.status === "completed";
+function FailureLabel(props: { task: FinishedTask }) {
   return (
     <View class="min-w-0 flex-1 flex-row items-center gap-2">
-      <Icon
-        name={completed() ? "check" : failed() ? "alert-circle" : "x"}
-        tone={completed() ? "success" : failed() ? "destructive" : "muted"}
-        size={14}
-      />
-      <Text class={failed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-        {t(`tasks.${props.task.status}`)}
-      </Text>
-      <Text class="min-w-0 flex-1 truncate text-xs">
+      <Icon name="alert-circle" tone="destructive" size={14} />
+      <Text variant="detail" class="text-destructive">{t("tasks.failed")}</Text>
+      <Text class="min-w-0 flex-1 truncate text-foreground">
         {t(`tasks.kind.${props.task.kind}`)}
         {props.task.label ? ` · ${props.task.label}` : ""}
       </Text>
@@ -223,7 +215,7 @@ function ResultLabel(props: { task: FinishedTask }) {
   );
 }
 
-function FinishedRows() {
+function FailureRows() {
   const results = computed(finishedTasks);
   const expanded = signal(false);
   return (
@@ -231,13 +223,13 @@ function FinishedRows() {
       {(latest) => (
         <View testID="transfer-results" class="shrink-0 border-t border-border bg-card">
           <View class="flex-row items-center gap-2 px-3 py-1">
-            <ResultLabel task={latest()} />
+            <FailureLabel task={latest()} />
             <If when={results().length > 1}>
               <Button
                 size="xs"
                 testID="transfer-results-toggle"
                 icon={expanded() ? "chevron-up" : "chevron-down"}
-                label={t("tasks.finishedCount", { count: results().length })}
+                label={t("tasks.failedCount", { count: results().length })}
                 onPress={() => expanded.set(!expanded())}
               />
             </If>
@@ -245,7 +237,7 @@ function FinishedRows() {
               icon="x"
               size="xs"
               testID="tasks-clear-finished"
-              accessibilityLabel={t("tasks.clearFinished")}
+              accessibilityLabel={t("tasks.clearFailed")}
               onPress={() => {
                 expanded.set(false);
                 clearFinishedTasks();
@@ -257,7 +249,7 @@ function FinishedRows() {
               <Each of={results().slice(1)}>
                 {(task) => (
                   <View class="flex-row items-center px-3 py-1.5">
-                    <ResultLabel task={task()} />
+                    <FailureLabel task={task()} />
                   </View>
                 )}
               </Each>
@@ -269,7 +261,7 @@ function FinishedRows() {
   );
 }
 
-/** One bounded area for transfers, waiting operations and session results. */
+/** One bounded area for transfers, waiting operations and failures. */
 export function TransferProgressBanner(props: { onHeightChange: (height: number) => void }) {
   const pending = computed(() => inlineTasks().map((task) => ({ ...task })));
   return (
@@ -284,7 +276,7 @@ export function TransferProgressBanner(props: { onHeightChange: (height: number)
           </Each>
         </Scroll>
       </If>
-      <FinishedRows />
+      <FailureRows />
     </View>
   );
 }

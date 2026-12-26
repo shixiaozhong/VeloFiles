@@ -12,6 +12,7 @@ import {
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
+import { newFileTitle, suggestedFileName, type NewFileType } from "../newItems";
 import { logError } from "../logger";
 import { is3mfPath, isArchiveView, isBrowsableArchivePath } from "../archivePath";
 import { clearAllArchivePasswords } from "./archivePasswords";
@@ -31,6 +32,7 @@ import {
   currentTabsStore,
   isNonDirectoryPath,
   primarySelectedEntry,
+  rawEntries,
   selectedPaths,
   selectOnly,
   visibleEntries,
@@ -46,7 +48,7 @@ export interface ClipboardState {
 
 export type ExplorerDialog =
   | { kind: "newFolder" }
-  | { kind: "newFile" }
+  | { kind: "newFile"; ext: NewFileType; defaultName: string; target: string }
   | { kind: "batchRename"; entries: FileEntry[] }
   | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId }
   | { kind: "extract"; entry: FileEntry; defaultDestDir: string; pane: PaneId }
@@ -863,9 +865,12 @@ export function openNewFolderDialog() {
   setDialogState({ kind: "newFolder" });
 }
 
-export function openNewFileDialog() {
+export function openNewFileDialog(ext: NewFileType = "txt") {
   if (isNonDirectoryPath(currentPath())) return;
-  setDialogState({ kind: "newFile" });
+  const entry = ext === "lnk" && selectedPaths().length === 1 ? primarySelectedEntry() : null;
+  const stem = entry ? t("dialogs.shortcutName", { name: entry.name }) : newFileTitle(ext);
+  const defaultName = suggestedFileName(stem, ext, rawEntries());
+  setDialogState({ kind: "newFile", ext, defaultName, target: entry?.path ?? "" });
 }
 
 export function askArchivePassword(

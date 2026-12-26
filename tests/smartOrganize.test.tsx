@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { PluginHost } from "plugin-host";
 import { refreshInstalledPlugins } from "../src/store";
-import { APP_ENTRY, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
+import { APP_ENTRY, approvePluginReview, deletePluginFixture, DESKTOP, enterFolder } from "./testHelpers";
 
 function makeTempFixture(tag: string): string {
   const base = FileSystem.currentDir();
@@ -21,12 +21,40 @@ async function installOrganizer(app: Awaited<ReturnType<typeof open>>) {
   await app.waitFor("id:plugins-catalog-view");
   await app.press("id:plugins-category-automation");
   await app.press("id:official-plugin-install-btn-official.smart-organize");
-  await app.waitFor("id:plugin-review-approve");
-  await app.press("id:plugin-review-approve");
+  await approvePluginReview(app);
   await app.waitFor("id:official-plugin-manage-btn-official.smart-organize");
   await app.press("id:official-plugin-manage-btn-official.smart-organize");
   await app.waitFor("id:settings-tidy-new-btn");
 }
+
+test("organizer drags reorder rules and action steps on drop only", async () => {
+  const key = "explorer.tidyRules.v1";
+  const rules = ["first", "second"].map((id) => ({
+    id, name: id, targetFolder: FileSystem.currentDir(), conditions: [],
+    actions: [{ kind: "tag", color: "red" }, { kind: "move", destTemplate: "Sorted" }],
+  }));
+  const app = await open("./fixtures/organizer.tsx", {
+    ...DESKTOP, height: 1060, storage: { [key]: JSON.stringify(rules) },
+  });
+  const saved = () => JSON.parse(app.storage()[key]);
+  const from = "id:settings-tidy-drag-first";
+  const to = "id:settings-tidy-rule-second";
+  await app.waitFor(from);
+  await app.dragAndHold(from, to);
+  await app.keyboard.press("escape");
+  await app.drop();
+  expect(saved()[0].id).toBe("first");
+  await app.drag(from, to);
+  await app.waitUntil(() => saved()[0].id === "second");
+  await app.press("id:settings-tidy-edit-second");
+  await app.waitFor("id:tidy-drag-step-1");
+  await app.drag("id:tidy-drag-step-1", "id:tidy-action-step-0");
+  expect(saved()[0].actions[0].kind).toBe("tag");
+  await app.press("id:tidy-rule-save-btn");
+  await app.waitFor("id:tidy-rule-dialog", { state: "gone" });
+  await app.waitUntil(() => saved()[0].actions[0].kind === "move");
+  expect(saved()[0].actions[1].kind).toBe("tag");
+});
 
 test("partial recycling keeps surviving moves undoable and removes only recycled tags", async () => {
   const fixture = makeTempFixture("partial_trash");

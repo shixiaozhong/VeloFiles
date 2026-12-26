@@ -1,143 +1,153 @@
-import { Overlay, View } from "nsh";
+import { panelStyle } from "../ui/chrome";
+import { cleanup, createAnimatedValue, View, type GestureResponderEvent } from "nsh";
 import { t } from "../i18n";
 import {
   activeFileDrag,
-  activePaneDrag,
   activeTabDrag,
   hoveredDropTarget,
-  hoveredPaneDropTarget,
   hoveredTabDropTarget,
   isArchiveView,
+  type ActiveFileDrag,
 } from "../store";
 import { Badge, Icon, Text } from "../ui";
 
-/** Floating ghost pill that follows the pointer while dragging file(s), folder(s), or tabs. */
-export function FileDragGhost() {
+// Remember the press and first move even before NSH resolves the first destination.
+// Position changes must never invalidate the rows subscribed to activeFileDrag.
+export function createFileDragPointer() {
+  let x = 0, y = 0;
+  let move: ((x: number, y: number) => void) | undefined;
+  return {
+    track(e: GestureResponderEvent) {
+      x = e.pageX;
+      y = e.pageY;
+      move?.(x, y);
+    },
+    bind(update: (x: number, y: number) => void) {
+      move = update;
+      update(x, y);
+      cleanup(() => {
+        if (move === update) move = undefined;
+      });
+      return () => update(x, y);
+    },
+  };
+}
+
+type FilePointer = ReturnType<typeof createFileDragPointer>;
+
+function FileDragBadge(props: { drag: ActiveFileDrag; pointer: FilePointer }) {
+  const x = createAnimatedValue();
+  const y = createAnimatedValue();
+  let width = Infinity, height = Infinity;
+  let badgeWidth = 0, badgeHeight = 0;
+  // Only translation changes during a drag. Re-clamp when the window or action label resizes.
+  const place = props.pointer.bind((px, py) => {
+    x.set(Math.max(0, Math.min(px + 14, width - badgeWidth)));
+    y.set(Math.max(0, Math.min(py + 14, height - badgeHeight)));
+  });
+  const drag = () => props.drag;
+  const fromArchive = () => drag().paths.every((p) => isArchiveView(p));
+  const label = () =>
+    drag().paths.length === 1
+      ? drag().source.name
+      : t("statusBar.countMany", { count: drag().paths.length });
+  const actionBadge = () => {
+    const target = hoveredDropTarget();
+    if (!target || target.kind === "shortcut") return null;
+    if (target.kind === "shelf") return t("dragGhost.addToShelf");
+    if (target.kind === "favorites") return t("dragGhost.pinToFavorites");
+    if (target.kind === "tab-bar") return t("dragGhost.openInNewTab");
+    if (target.kind === "tag") return t("dragGhost.addTag", { label: target.label });
+    if (target.kind === "tags-tab") return t("dragGhost.dropOnTag");
+    if (!("label" in target)) return null;
+    if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
+    return drag().mode === "copy"
+      ? t("dragGhost.copyTo", { label: target.label })
+      : t("dragGhost.moveTo", { label: target.label });
+  };
+  const dragIcon = () => {
+    const kind = hoveredDropTarget()?.kind;
+    if (kind === "shelf") return "inbox";
+    if (kind === "favorites") return "pin";
+    if (kind === "tab-bar") return "plus";
+    if (kind === "tag" || kind === "tags-tab") return "tag";
+    if (fromArchive()) return "folder-plus";
+    if (drag().source.kind === "sidebar-shortcut" && (!kind || kind === "shortcut")) return "folder";
+    return drag().mode === "copy" ? "copy" : "file";
+  };
+
   return (
-    <>
-      <If when={activeFileDrag()}>
-        {(drag) => {
-          const fromArchive = () => drag().paths.every((p) => isArchiveView(p));
-          const label = () =>
-            drag().paths.length === 1
-              ? drag().primaryName
-              : t("statusBar.countMany", { count: drag().paths.length });
-          const actionBadge = () => {
-            const target = hoveredDropTarget();
-            if (!target) return null;
-            if (target.kind === "shelf") return t("dragGhost.addToShelf");
-            if (target.kind === "favorites") return t("dragGhost.pinToFavorites");
-            if (target.kind === "tab-bar") return t("dragGhost.openInNewTab");
-            if (target.kind === "tag") return t("dragGhost.addTag", { label: target.label });
-            if (target.kind === "tags-tab") return t("dragGhost.dropOnTag");
-            if (fromArchive()) return t("dragGhost.extractTo", { label: target.label });
-            return drag().mode === "copy"
-              ? t("dragGhost.copyTo", { label: target.label })
-              : t("dragGhost.moveTo", { label: target.label });
-          };
-          const dragIcon = () => {
-            const kind = hoveredDropTarget()?.kind;
-            if (kind === "shelf") return "inbox";
-            if (kind === "favorites") return "pin";
-            if (kind === "tab-bar") return "plus";
-            if (kind === "tag" || kind === "tags-tab") return "tag";
-            if (fromArchive()) return "folder-plus";
-            if (drag().fromSidebarShortcut && !kind) return "folder";
-            return drag().mode === "copy" ? "copy" : "file";
-          };
-
-          return (
-            <Overlay
-              anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-              placement="bottom"
-              align="start"
-            >
-              <View
-                testID="file-drag-ghost"
-                class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
-              >
-                <Icon
-                  name={dragIcon()}
-                  size={14}
-                  tone="primary"
-                />
-                <Text class="text-xs font-medium text-popover-foreground">{label()}</Text>
-                <If when={actionBadge()}>
-                  {(badge) => <Badge label={badge()} />}
-                </If>
-              </View>
-            </Overlay>
-          );
+    <View
+      class="pointer-events-none absolute inset-0 z-50 items-start"
+      onLayout={({ bounds }) => {
+        width = bounds.size.width;
+        height = bounds.size.height;
+        place();
+      }}
+    >
+      <View
+        testID="file-drag-ghost"
+        onLayout={({ bounds }) => {
+          badgeWidth = bounds.size.width;
+          badgeHeight = bounds.size.height;
+          place();
         }}
-      </If>
-
-      <If when={activeTabDrag()}>
-        {(drag) => {
-          const target = () => hoveredTabDropTarget();
-          const showGhost = () => {
-            const t = target();
-            if (!t) return drag().y > 58;
-            return t.kind !== "reorder";
-          };
-          const actionBadge = () => {
-            const t = target();
-            if (!t || t.kind === "reorder") return null;
-            return t.label || null;
-          };
-          const tabGhostIcon = () => {
-            const kind = target()?.kind;
-            if (kind === "other-window") return "app-window";
-            if (kind === "detach-window") return "external-link";
-            return "columns-2";
-          };
-
-          return (
-            <If when={showGhost()}>
-              <Overlay
-                anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-                placement="bottom"
-                align="start"
-              >
-                <View
-                  testID="tab-drag-ghost"
-                  class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
-                >
-                  <Icon name={tabGhostIcon()} size={14} tone="primary" />
-                  <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
-                  <If when={actionBadge()}>
-                    {(badge) => <Badge label={badge()} />}
-                  </If>
-                </View>
-              </Overlay>
-            </If>
-          );
+        style={{
+          ...panelStyle("popover", true),
+          transform: [
+            { translateX: x },
+            { translateY: y },
+            { translateY: hoveredDropTarget()?.kind === "shelf" ? -58 : 0 },
+          ],
         }}
-      </If>
+        class="pointer-events-none flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
+      >
+        <Icon name={dragIcon()} size={14} tone="primary" />
+        <Text class="min-w-0 shrink truncate font-medium text-popover-foreground">{label()}</Text>
+        <If when={actionBadge()}>
+          {(badge) => <Badge label={badge()} />}
+        </If>
+      </View>
+    </View>
+  );
+}
 
-      <If when={activePaneDrag()}>
-        {(drag) => {
-          const actionBadge = () => hoveredPaneDropTarget()?.label ?? null;
+/** Keep a single preview outside scrolling and recycled drag sources. */
+export function FileDragPreview(props: { pointer: FilePointer }) {
+  return (
+    <If when={activeFileDrag()}>
+      {(drag) => <FileDragBadge drag={drag()} pointer={props.pointer} />}
+    </If>
+  );
+}
 
-          return (
-            <Overlay
-              anchor={{ x: drag().x + 14, y: drag().y + 14 }}
-              placement="bottom"
-              align="start"
-            >
-              <View
-                testID="pane-drag-ghost"
-                class="pointer-events-none flex-row items-center gap-2 rounded-lg border border-primary/60 bg-popover px-2.5 py-1.5 shadow-lg"
-              >
-                <Icon name="columns-2" size={14} tone="primary" />
-                <Text class="text-xs font-medium text-popover-foreground">{drag().title}</Text>
-                <If when={actionBadge()}>
-                  {(badge) => <Badge label={badge()} />}
-                </If>
-              </View>
-            </Overlay>
-          );
-        }}
+/** NSH moves the preview. Reordering uses only the insertion line. */
+export function TabDragPreview(props: { tabId: string; title: string }) {
+  const action = () => {
+    if (activeTabDrag()?.sourceTabId !== props.tabId) return null;
+    const target = hoveredTabDropTarget();
+    return target?.kind === "reorder" ? null : target;
+  };
+  return (
+    <View class="pointer-events-none pl-3.5 pt-3.5">
+      <If when={action()}>
+        {(target) => (
+          <View
+            testID="tab-drag-ghost"
+            style={panelStyle("popover", true)}
+            class="flex-row items-center gap-2 border border-primary/60 bg-popover px-2.5 py-1.5"
+          >
+            <Icon
+              name={target().kind === "other-window" ? "app-window"
+                : target().kind === "detach-window" ? "external-link" : "columns-2"}
+              size={14}
+              tone="primary"
+            />
+            <Text class="font-medium text-popover-foreground">{props.title}</Text>
+            <If when={target().label}>{(label) => <Badge label={label()} />}</If>
+          </View>
+        )}
       </If>
-    </>
+    </View>
   );
 }

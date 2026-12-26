@@ -26,7 +26,7 @@ export function ServiceUpdateBanner() {
         class="flex-row items-center gap-3 border-t border-primary/25 bg-accent/60 px-3 py-1.5"
       >
         <Icon name="shield" size={14} tone="primary" />
-        <Text class="flex-1 truncate text-xs font-medium text-foreground">
+        <Text class="flex-1 truncate font-medium text-foreground">
           {t("launcher.updateServiceHint")}
         </Text>
         <View class="shrink-0 flex-row items-center gap-1.5">

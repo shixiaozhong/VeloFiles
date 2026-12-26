@@ -121,6 +121,7 @@ jobs:
         run: |
           $e2eSuites = @(
             "tests/settingsAndLauncher.test.tsx",
+            "tests/indexService.test.tsx",
             "tests/archivesAndPreview.test.tsx",
             "tests/viewsAndTabs.test.tsx",
             "tests/fileOps.test.tsx",

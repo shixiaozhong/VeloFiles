@@ -1,7 +1,7 @@
+import { panelStyle } from "../../ui/chrome";
 // Dedicated rich settings panel for the official `official.git-integration` plugin,
 // rendered inside Settings -> Plugins -> plugin settings sub-page.
 import { cleanup, linkedSignal, signal, View } from "nsh";
-import { Switch } from "nsh/base";
 import { t } from "../../i18n";
 import {
   applyGitExecutablePath,
@@ -29,7 +29,7 @@ import {
   setGitTimeoutSecs,
   type GitStatusKind,
 } from "../../store";
-import { Badge, Button, Input, Text } from "../../ui";
+import { Switch, Badge, Button, Input, Text } from "../../ui";
 import { GitStatusGlyph, gitStatusLabel } from "../GitStatusBadge";
 import { OptionChip, SettingCard, SettingGroupRow } from "./settingsShared";
 
@@ -109,19 +109,19 @@ export function GitPluginSettings() {
       >
         <View class="gap-3 border-t border-border pt-3">
           <If when={env().available && env().executablePath.length > 0}>
-            <Text class="truncate text-xs text-muted-foreground">
+            <Text variant="detail" class="truncate text-muted-foreground">
               {t("settings.git.resolvedPath", { path: env().executablePath })}
             </Text>
           </If>
 
           <If when={!env().available}>
-            <Text class="text-xs text-muted-foreground">
+            <Text variant="detail" class="text-muted-foreground">
               {t("settings.git.fallbackHint")}
             </Text>
           </If>
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-foreground">
+            <Text class="font-medium text-foreground">
               {t("settings.git.executablePathLabel")}
             </Text>
             <View class="flex-row items-center gap-2">
@@ -132,7 +132,7 @@ export function GitPluginSettings() {
                 onSubmit={applyDraftPath}
                 placeholder={t("settings.git.executablePathPlaceholder")}
                 accessibilityLabel={t("settings.git.executablePathA11y")}
-                class="h-8 flex-1 text-xs"
+                class="h-8 flex-1"
               />
               <Button
                 testID="settings-git-exe-apply-btn"
@@ -158,7 +158,7 @@ export function GitPluginSettings() {
       </SettingCard>
 
       {/* Card 2: Display options & TortoiseGit badge legend */}
-      <View class="overflow-hidden rounded-xl border border-border bg-background/50">
+      <View style={panelStyle("card")} class="overflow-hidden border">
           <SettingGroupRow
             icon="check"
             title={t("settings.git.showCleanTitle")}
@@ -167,10 +167,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-show-clean-switch"
                 checked={gitShowCleanBadge()}
-                onChange={({ checked }) => setGitShowCleanBadge(checked)}
+                onCheckedChange={(checked) => setGitShowCleanBadge(checked)}
                 accessibilityLabel={t("settings.git.showCleanA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -182,10 +180,8 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-show-ignored-switch"
                 checked={gitShowIgnoredBadge()}
-                onChange={({ checked }) => setGitShowIgnoredBadge(checked)}
+                onCheckedChange={(checked) => setGitShowIgnoredBadge(checked)}
                 accessibilityLabel={t("settings.git.showIgnoredA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
@@ -197,15 +193,13 @@ export function GitPluginSettings() {
               <Switch
                 testID="settings-git-statusbar-switch"
                 checked={gitShowStatusBarBranch()}
-                onChange={({ checked }) => setGitShowStatusBarBranch(checked)}
+                onCheckedChange={(checked) => setGitShowStatusBarBranch(checked)}
                 accessibilityLabel={t("settings.git.statusBarBranchA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             }
           />
           <View class="gap-2 px-4 py-3">
-            <Text class="text-xs font-medium text-muted-foreground">
+            <Text variant="detail" class="font-medium text-muted-foreground">
               {t("settings.git.legendTitle")}
             </Text>
             <View class="flex-row flex-wrap items-center gap-3">
@@ -213,7 +207,7 @@ export function GitPluginSettings() {
                 {(kind) => (
                   <View class="flex-row items-center gap-1.5">
                     <GitStatusGlyph status={kind()} badgeSize={16} />
-                    <Text class="text-xs text-foreground">{gitStatusLabel(kind())}</Text>
+                    <Text class="text-foreground">{gitStatusLabel(kind())}</Text>
                   </View>
                 )}
               </Each>
@@ -229,63 +223,57 @@ export function GitPluginSettings() {
           <View class="gap-4 border-t border-border pt-3">
             <View class="flex-row items-center justify-between gap-4">
               <View class="flex-1 min-w-0 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.liveWatchTitle")}
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text variant="detail" class="text-muted-foreground">
                   {t("settings.git.liveWatchDesc")}
                 </Text>
               </View>
               <Switch
                 testID="settings-git-live-watch-switch"
                 checked={gitLiveWatchEnabled()}
-                onChange={({ checked }) => setGitLiveWatchEnabled(checked)}
+                onCheckedChange={(checked) => setGitLiveWatchEnabled(checked)}
                 accessibilityLabel={t("settings.git.liveWatchA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             </View>
 
             <View class="flex-row items-center justify-between gap-4">
               <View class="flex-1 min-w-0 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.scanChildReposTitle")}
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text variant="detail" class="text-muted-foreground">
                   {t("settings.git.scanChildReposDesc")}
                 </Text>
               </View>
               <Switch
                 testID="settings-git-child-repos-switch"
                 checked={gitScanChildRepos()}
-                onChange={({ checked }) => setGitScanChildRepos(checked)}
+                onCheckedChange={(checked) => setGitScanChildRepos(checked)}
                 accessibilityLabel={t("settings.git.scanChildReposA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             </View>
 
             <View class="flex-row items-center justify-between gap-4">
               <View class="flex-1 min-w-0 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.localDrivesOnlyTitle")}
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text variant="detail" class="text-muted-foreground">
                   {t("settings.git.localDrivesOnlyDesc")}
                 </Text>
               </View>
               <Switch
                 testID="settings-git-local-drives-switch"
                 checked={gitLocalDrivesOnly()}
-                onChange={({ checked }) => setGitLocalDrivesOnly(checked)}
+                onCheckedChange={(checked) => setGitLocalDrivesOnly(checked)}
                 accessibilityLabel={t("settings.git.localDrivesOnlyA11y")}
-                trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-                thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
               />
             </View>
 
             <View class="gap-1.5">
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="font-medium text-foreground">
                 {t("settings.git.timeoutTitle")}
               </Text>
               <View class="flex-row gap-2">
@@ -304,7 +292,7 @@ export function GitPluginSettings() {
 
             <If when={gitScanChildRepos()}>
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.maxChildReposTitle")}
                 </Text>
                 <View class="flex-row gap-2">
@@ -322,7 +310,7 @@ export function GitPluginSettings() {
               </View>
 
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="font-medium text-foreground">
                   {t("settings.git.concurrencyTitle")}
                 </Text>
                 <View class="flex-row gap-2">

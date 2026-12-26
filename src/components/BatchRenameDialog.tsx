@@ -1,5 +1,6 @@
+import { CompactButton } from "../ui/Button";
+import { containerShape, rowShape } from "../ui/chrome";
 import { computed, linkedSignal, Scroll, View } from "nsh";
-import { Button as BaseButton, Switch } from "nsh/base";
 import {
   computeBatchRenamePlan,
   type BatchRenameMode,
@@ -12,7 +13,7 @@ import {
   closeDialog,
   rawEntries,
 } from "../store";
-import { Badge, Button, Dialog, Field, Icon, MOTION_CLASSES, Text } from "../ui";
+import { Switch, Badge, Button, Dialog, Field, Icon, Text } from "../ui";
 
 const MODE_TABS: { id: BatchRenameMode; label: () => string; testID: string }[] = [
   { id: "replace", label: () => t("batchRename.modeReplace"), testID: "batch-mode-replace" },
@@ -44,25 +45,21 @@ function MiniChip(props: {
   onPress: () => void;
 }) {
   return (
-    <BaseButton
+    <CompactButton
       selected={props.selected}
       testID={props.testID}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class={`h-7 flex-1 items-center justify-center rounded-(--radius) border px-2 focus-visible:outline-2 focus-visible:outline-ring ${
-        props.selected
-          ? "border-primary bg-accent"
-          : "border-border bg-card hover:bg-muted"
-      } ${MOTION_CLASSES.hoverWash}`}
+      class="h-7 flex-1 items-center justify-center border px-2"
     >
       <Text
-        class={`truncate text-xs ${
+        class={`truncate ${
           props.selected ? "font-semibold text-foreground" : "text-muted-foreground"
         }`}
       >
         {props.label}
       </Text>
-    </BaseButton>
+    </CompactButton>
   );
 }
 
@@ -186,7 +183,7 @@ export function BatchRenameDialog() {
       }}
       title={t("batchRename.title", { count: count() })}
       description={t("batchRename.description")}
-      class="w-[580px]"
+      width={580}
       testID="batch-rename-dialog"
       footer={
         <>
@@ -265,24 +262,20 @@ export function BatchRenameDialog() {
             </View>
             <View class="flex-row items-center gap-5">
               <View class="flex-row items-center gap-2">
-                <Switch
+                <Switch size="sm"
                   checked={caseSensitive()}
-                  onChange={({ checked }) => caseSensitive.set(checked)}
+                  onCheckedChange={(checked) => caseSensitive.set(checked)}
                   accessibilityLabel={t("batchRename.matchCaseA11y")}
-                  trackClass="w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4.5"
                 />
-                <Text class="text-xs text-muted-foreground">{t("batchRename.matchCase")}</Text>
+                <Text variant="detail" class="text-muted-foreground">{t("batchRename.matchCase")}</Text>
               </View>
               <View class="flex-row items-center gap-2">
-                <Switch
+                <Switch size="sm"
                   checked={includeExtension()}
-                  onChange={({ checked }) => includeExtension.set(checked)}
+                  onCheckedChange={(checked) => includeExtension.set(checked)}
                   accessibilityLabel={t("batchRename.includeExtA11y")}
-                  trackClass="w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="size-3.5 rounded-full bg-card shadow-xs transition-transform checked:translate-x-4.5"
                 />
-                <Text class="text-xs text-muted-foreground">{t("batchRename.includeExt")}</Text>
+                <Text variant="detail" class="text-muted-foreground">{t("batchRename.includeExt")}</Text>
               </View>
             </View>
           </View>
@@ -353,7 +346,7 @@ export function BatchRenameDialog() {
             </View>
             <View class="flex-row items-center gap-3">
               <View class="flex-1 gap-1">
-                <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.padding")}</Text>
+                <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.padding")}</Text>
                 <View class="flex-row gap-1">
                   <Each of={[1, 2, 3, 4]} key={(d) => String(d)}>
                     {(d) => (
@@ -367,7 +360,7 @@ export function BatchRenameDialog() {
                 </View>
               </View>
               <View class="w-40 gap-1">
-                <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.position")}</Text>
+                <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.position")}</Text>
                 <View class="flex-row gap-1">
                   <MiniChip
                     label={t("batchRename.suffix")}
@@ -383,7 +376,7 @@ export function BatchRenameDialog() {
               </View>
             </View>
             <View class="gap-1">
-              <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.separator")}</Text>
+              <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.separator")}</Text>
               <View class="flex-row gap-1">
                 <Each of={SEPARATOR_OPTIONS} key={(s) => s.id}>
                   {(sep) => (
@@ -403,7 +396,7 @@ export function BatchRenameDialog() {
         <If when={mode() === "case"}>
           <View class="gap-2.5">
             <View class="gap-1">
-              <Text class="text-xs font-medium text-muted-foreground">{t("batchRename.nameCasing")}</Text>
+              <Text variant="detail" class="font-medium text-muted-foreground">{t("batchRename.nameCasing")}</Text>
               <View class="flex-row flex-wrap gap-1.5">
                 <Each of={CASE_OPTIONS} key={(c) => c.id}>
                   {(opt) => (
@@ -433,7 +426,7 @@ export function BatchRenameDialog() {
         {/* Live Preview */}
         <View class="gap-1.5">
           <View class="flex-row items-center justify-between">
-            <Text class="text-xs font-medium text-muted-foreground">{t("common.preview")}</Text>
+            <Text variant="detail" class="font-medium text-muted-foreground">{t("common.preview")}</Text>
             <Badge
               label={
                 plan().errorCount > 0
@@ -444,7 +437,7 @@ export function BatchRenameDialog() {
               }
             />
           </View>
-          <Scroll class="max-h-52 rounded-lg border border-border bg-muted/30">
+          <Scroll style={containerShape()} class="max-h-52 border border-border bg-muted/30">
             <View class="p-1.5 gap-1">
               <Each of={plan().items} key={(item) => item.entry.path}>
                 {(item) => {
@@ -453,11 +446,12 @@ export function BatchRenameDialog() {
                   const isReady = () => status() === "ready";
                   return (
                     <View
-                      class={`flex-row items-center gap-2 rounded-md px-2 py-1 ${
+                      style={rowShape()}
+                      class={`flex-row items-center gap-2 px-2 py-1 ${
                         isError() ? "bg-destructive/10" : isReady() ? "bg-card" : ""
                       }`}
                     >
-                      <Text class="flex-1 truncate text-xs text-muted-foreground">
+                      <Text variant="detail" class="flex-1 truncate text-muted-foreground">
                         {item().originalName}
                       </Text>
                       <Icon
@@ -467,7 +461,7 @@ export function BatchRenameDialog() {
                       />
                       <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
                         <Text
-                          class={`truncate text-xs ${
+                          variant="detail" class={`truncate ${
                             isError()
                               ? "font-medium text-destructive"
                               : isReady()
@@ -479,7 +473,7 @@ export function BatchRenameDialog() {
                         </Text>
                         <If when={item().reason}>
                           {(reason) => (
-                            <Text class="shrink-0 text-[11px] text-destructive">
+                            <Text variant="caption" class="shrink-0 text-destructive">
                               ({reason()})
                             </Text>
                           )}
@@ -494,7 +488,7 @@ export function BatchRenameDialog() {
         </View>
 
         <If when={submitError()}>
-          {(err) => <Text class="text-xs text-destructive">{err()}</Text>}
+          {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
         </If>
       </View>
     </Dialog>

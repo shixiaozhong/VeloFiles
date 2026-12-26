@@ -883,8 +883,7 @@ test("only manual size calculations appear alongside user transfers during navig
     expect(inlineTasks().some((task) => task.label === "manual")).toBe(true);
     await Promise.resolve();
     expect(inlineTasks().length).toBe(before + 1);
-    expect(finishedTasks()[0].kind).toBe("folderSize");
-    expect(finishedTasks()[0].status).toBe("completed");
+    expect(finishedTasks().length).toBe(results);
   } finally {
     git.stopAll();
     sizes.stopAll();
@@ -1012,7 +1011,7 @@ test("a queued transfer leaves the waiting list when its live progress takes ove
     expect(await transfer.ready).toBe(true);
     expect(waiting()).toBe(false);
     transfer.finish("completed");
-    expect(finishedTasks().filter((item) => item.id === transfer.id).length).toBe(1);
+    expect(finishedTasks().some((item) => item.id === transfer.id)).toBe(false);
   } finally {
     transfer.dispose();
     for (const job of held) job.dispose();
@@ -1020,29 +1019,28 @@ test("a queued transfer leaves the waiting list when its live progress takes ove
   }
 });
 
-test("finished tasks retain their results without retaining active handles", () => {
+test("only failures stay in the task bar and clearing them leaves active jobs alone", () => {
+  clearFinishedTasks();
   const before = inlineTasks().length;
   const blocking = blockingTaskCount();
-  for (const result of ["completed", "cancelled", "failed"] as const) {
+  for (const result of ["failed", "completed", "cancelled"] as const) {
     const task = registerTask("copy", { label: "folder/example.txt", blocksQuit: true });
     task.finish(result);
     task.finish("failed");
     expect(getBackgroundTask(task.id)).toBe(undefined);
     expect(inlineTasks().length).toBe(before);
     expect(blockingTaskCount()).toBe(blocking);
-    expect(finishedTasks().filter((item) => item.id === task.id)).toEqual([
-      { id: task.id, windowId: task.windowId, kind: "copy", label: "example.txt", status: result },
-    ]);
+    expect(finishedTasks().length).toBe(1);
+    if (result === "failed") {
+      expect(finishedTasks()[0]).toEqual({
+        id: task.id, windowId: task.windowId, kind: "copy", label: "example.txt", status: result,
+      });
+    }
   }
-  const count = finishedTasks().length;
-  registerTask("gitStatus").finish("completed");
-  registerTask("extract").finish("completed", true);
-  expect(finishedTasks().length).toBe(count);
-  expect(
-    finishedTasks()
-      .slice(0, 3)
-      .map((item) => item.status),
-  ).toEqual(["failed", "cancelled", "completed"]);
+  registerTask("gitStatus").finish("failed");
+  registerTask("extract").finish("failed", true);
+  registerTask("move").finish("failed");
+  expect(finishedTasks().map((item) => item.kind)).toEqual(["move", "copy"]);
 
   const active = registerTask("move", { blocksQuit: true });
   try {

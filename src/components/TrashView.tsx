@@ -1,3 +1,6 @@
+import { CompactButton } from "../ui/Button";
+import { SearchField } from "../ui/SearchField";
+import { focusRing, rowFeedback, rowShape, rowState } from "../ui/chrome";
 import { pathConflict, withPaths } from "../store/pathConflicts";
 import type { PressEvent } from "nsh";
 import { Clipboard, computed, effect, List, resource, signal, View } from "nsh";
@@ -25,10 +28,8 @@ import {
   EmptyState,
   Icon,
   IconButton,
-  Input,
   MenuItem,
   MenuSeparator,
-  MOTION_CLASSES,
   Text,
 } from "../ui";
 
@@ -311,7 +312,7 @@ export function TrashView() {
       <View class="flex-row items-center justify-between gap-3 border-b border-border/70 bg-transparent px-4 py-2.5">
         <View class="flex-row items-center gap-2.5 min-w-0">
           <Icon name="trash-2" size={18} tone="primary" />
-          <Text class="text-sm font-semibold text-foreground">{t("common.recycleBin")}</Text>
+          <Text variant="section" class="text-foreground">{t("common.recycleBin")}</Text>
           <Badge
             label={`${
               rawItems().length === 1
@@ -322,26 +323,17 @@ export function TrashView() {
         </View>
 
         <View class="flex-row items-center gap-2">
-          <View class="h-7 w-56 flex-row items-center gap-1.5 rounded-full border border-input bg-background px-2.5">
-            <Icon name="search" size={13} tone="muted" />
-            <Input
+          <View class="w-56">
+            <SearchField
+              compact
+              testID="trash-filter-input"
               value={filterQuery()}
               onChange={filterQuery.set}
+              onClear={() => filterQuery.set("")}
               placeholder={t("trash.filterPlaceholder")}
               accessibilityLabel={t("trash.filterA11y")}
-              returnKeyType="search"
-              testID="trash-filter-input"
-              class="h-6 flex-1 border-0 bg-transparent px-0 text-xs"
+              clearLabel={t("trash.clearFilterA11y")}
             />
-            <If when={filterQuery().length > 0}>
-              <IconButton
-                icon="x"
-                size="xs"
-                accessibilityLabel={t("trash.clearFilterA11y")}
-                onPress={() => filterQuery.set("")}
-                class="size-4 rounded-full"
-              />
-            </If>
           </View>
 
           <Button
@@ -387,23 +379,20 @@ export function TrashView() {
       {/* Sort & Status Strip */}
       <View class="flex-row items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-1.5">
         <View class="flex-row items-center gap-1.5">
-          <Text class="text-xs text-muted-foreground pe-1">{t("trash.sortLabel")}</Text>
+          <Text variant="detail" class="text-muted-foreground pe-1">{t("trash.sortLabel")}</Text>
           <Each of={SORT_OPTIONS} key={(opt) => opt.id}>
             {(opt) => {
               const active = () => sortBy() === opt().id;
               return (
-                <BaseButton
+                <CompactButton
                   selected={active()}
                   accessibilityLabel={t("trash.sortByA11y", { label: opt().label() })}
                   onPress={() => toggleSort(opt().id)}
-                  class={`h-6 flex-row items-center gap-1 rounded-(--radius) px-2 text-xs ${
-                    active()
-                      ? "bg-accent font-medium text-foreground"
-                      : "hover:bg-muted text-muted-foreground"
-                  } ${MOTION_CLASSES.hoverWash}`}
+                  kind="segment"
+                  class="h-6 flex-row items-center gap-1 px-2"
                 >
                   <Text
-                    class={`text-xs ${
+                    variant="control" class={`${
                       active() ? "font-semibold text-foreground" : "text-muted-foreground"
                     }`}
                   >
@@ -416,7 +405,7 @@ export function TrashView() {
                       tone="primary"
                     />
                   </If>
-                </BaseButton>
+                </CompactButton>
               );
             }}
           </Each>
@@ -426,7 +415,7 @@ export function TrashView() {
           <If when={statusBanner()}>
             {(banner) => (
               <Text
-                class={`text-xs ${
+                variant="detail" class={`${
                   banner().isError ? "text-destructive" : "text-primary"
                 }`}
               >
@@ -443,9 +432,11 @@ export function TrashView() {
                   selectedIds().length === all.length ? [] : all,
                 );
               }}
-              class="px-1.5 py-0.5 rounded-sm hover:bg-muted"
+              style={rowShape()}
+              focusVisibleStyle={focusRing()}
+              class={`px-1.5 py-0.5 ${rowFeedback()}`}
             >
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {activeSelectedIds().length === visibleItems().length &&
                 visibleItems().length > 0
                   ? t("trash.deselectAll")
@@ -459,16 +450,16 @@ export function TrashView() {
       {/* Column Headers */}
       <If when={visibleItems().length > 0}>
         <View class="flex-row items-center border-b border-border/70 bg-transparent px-4 py-1.5">
-          <Text class="flex-1 min-w-44 text-xs font-medium text-muted-foreground">
+          <Text variant="detail" class="flex-1 min-w-44 font-medium text-muted-foreground">
             {t("common.name")}
           </Text>
-          <Text class="flex-1 min-w-48 px-2 text-xs font-medium text-muted-foreground">
+          <Text variant="detail" class="flex-1 min-w-48 px-2 font-medium text-muted-foreground">
             {t("trash.originalLocation")}
           </Text>
-          <Text class="w-36 px-2 text-xs font-medium text-muted-foreground">
+          <Text variant="detail" class="w-36 px-2 font-medium text-muted-foreground">
             {t("trash.dateDeleted")}
           </Text>
-          <Text class="w-20 text-right text-xs font-medium text-muted-foreground">
+          <Text variant="detail" class="w-20 text-right font-medium text-muted-foreground">
             {t("common.size")}
           </Text>
         </View>
@@ -523,25 +514,23 @@ export function TrashView() {
                         accessibilityLabel={item().name}
                         accessibilityState={{ selected: isSelected() }}
                         onPress={(e) => handleRowPress(item(), e)}
-                        class={`h-9 flex-row items-center rounded-(--radius) border px-2 focus-visible:outline-none ${
-                          isSelected()
-                            ? "border-primary/50 bg-accent"
-                            : "border-transparent hover:bg-muted active:bg-accent"
-                        } ${MOTION_CLASSES.hoverWash}`}
+                        style={rowShape()}
+                        focusVisibleStyle={focusRing()}
+                        class={`h-9 flex-row items-center border px-2 ${rowState(isSelected(), isSelected())}`}
                       >
                         <View class="flex-1 min-w-44 overflow-hidden flex-row items-center gap-2 pe-2">
                           <FileEntryIcon entry={iconEntry()} size={16} showGitBadge={false} />
-                          <Text class="min-w-0 flex-1 overflow-hidden truncate text-xs font-medium text-foreground">
+                          <Text class="min-w-0 flex-1 overflow-hidden truncate font-medium text-foreground">
                             {item().name}
                           </Text>
                         </View>
-                        <Text class="flex-1 min-w-48 overflow-hidden truncate px-2 text-xs text-muted-foreground">
+                        <Text variant="detail" class="flex-1 min-w-48 overflow-hidden truncate px-2 text-muted-foreground">
                           {item().originalDir || "—"}
                         </Text>
-                        <Text class="w-36 truncate px-2 text-xs text-muted-foreground tabular-nums">
+                        <Text variant="detail" class="w-36 truncate px-2 text-muted-foreground tabular-nums">
                           {item().deletedMs > 0 ? formatDate(item().deletedMs) : "—"}
                         </Text>
-                        <Text class="w-20 truncate text-right text-xs text-muted-foreground tabular-nums">
+                        <Text variant="detail" class="w-20 truncate text-right text-muted-foreground tabular-nums">
                           {formatBytes(item().size)}
                         </Text>
                       </View>
@@ -580,7 +569,7 @@ export function TrashView() {
         }
       >
         <View class="flex-1 items-center justify-center">
-          <Text class="text-xs text-muted-foreground">{t("trash.loading")}</Text>
+          <Text variant="detail" class="text-muted-foreground">{t("trash.loading")}</Text>
         </View>
       </If>
     </View>

@@ -1,7 +1,8 @@
 import type { JSX } from "nsh";
-import { platform, View } from "nsh";
-import { Dialog as BaseDialog } from "nsh/base";
-import { Text } from "./Text";
+import {
+  Dialog as ThemedDialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "shadcn-nsh/dialog";
+import { textMetrics } from "./typography";
 
 export function Dialog(props: {
   open: boolean;
@@ -9,38 +10,31 @@ export function Dialog(props: {
   title: string;
   heading?: JSX.Element;
   description?: string;
-  class?: string;
+  width?: number;
   testID?: string;
   children?: JSX.Element;
   footer?: JSX.Element;
 }) {
   return (
-    <BaseDialog
-      open={props.open}
-      onOpenChange={(e) => props.onOpenChange(e.open)}
-      accessibilityLabel={props.title}
-      accessibilityDescription={props.description}
-      testID={props.testID}
-      animation="fade"
-      backdropClass={platform.desktop ? "bg-black/25" : "bg-black/45"}
-      class={`m-auto ${props.class ?? "w-[400px]"} max-w-full gap-4 rounded-lg border border-border bg-popover p-5 shadow-xl`}
-    >
-      <View class="gap-1">
-        <If when={props.heading} else={
-          <Text role="header" class="text-base font-semibold text-popover-foreground">
-            {props.title}
-          </Text>
-        }>
-          {props.heading}
-        </If>
-        <If when={props.description}>
-          {(desc) => <Text class="text-sm text-muted-foreground">{desc()}</Text>}
-        </If>
-      </View>
-      {props.children}
-      <If when={props.footer}>
-        <View class="flex-row justify-end gap-2">{props.footer}</View>
-      </If>
-    </BaseDialog>
+    <ThemedDialog open={props.open} onOpenChange={(open) => props.onOpenChange(open)}>
+      <DialogContent
+        testID={props.testID}
+        accessibilityLabel={props.title}
+        accessibilityDescription={props.description}
+        width={props.width ?? 400}
+        scroll={false}
+      >
+        <DialogHeader>
+          <If when={props.heading} else={<DialogTitle style={textMetrics("page")}>{props.title}</DialogTitle>}>
+            {props.heading}
+          </If>
+          <If when={props.description}>
+            {(desc) => <DialogDescription style={textMetrics("detail")}>{desc()}</DialogDescription>}
+          </If>
+        </DialogHeader>
+        {props.children}
+        <If when={props.footer}><DialogFooter>{props.footer}</DialogFooter></If>
+      </DialogContent>
+    </ThemedDialog>
   );
 }

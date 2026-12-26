@@ -1,3 +1,7 @@
+import { CompactButton } from "../../ui/Button";
+import { textMetrics } from "../../ui/typography";
+import { InputGroup } from "shadcn-nsh/input-group";
+import { focusRing, panelStyle, rowFeedback, rowShape } from "../../ui/chrome";
 // Appearance settings section (language, theme, accent color, window backdrop, typography, file icons).
 import {
   accentColor as systemAccentColor,
@@ -8,14 +12,7 @@ import {
   signal,
   View,
 } from "nsh";
-import {
-  Button as BaseButton,
-  ColorArea,
-  ColorField,
-  ColorPicker,
-  ColorSlider,
-  Switch,
-} from "nsh/base";
+import { Button as BaseButton, ColorField } from "nsh/base";
 import { localizedAccentLabel, t, type LanguagePreference } from "../../i18n";
 import {
   accentColor,
@@ -52,18 +49,19 @@ import {
   type WindowBackdropPreference,
 } from "../../store";
 import {
+  Switch,
   ACCENT_PRESETS,
   Badge,
   Button,
   clampFontSize,
+  ColorArea,
+  ColorPicker,
+  ColorSlider,
   COLOR_STYLES,
   deriveAccentPaletteFromHex,
   Icon,
   IconButton,
   Input,
-  Menu,
-  MenuItem,
-  MOTION_CLASSES,
   normalizeHexColor,
   quoteFontFamily,
   Separator,
@@ -71,7 +69,8 @@ import {
   type ColorStyle,
   type IconName,
 } from "../../ui";
-import { OptionChip, SettingCard, SETTINGS_KEYWORDS, type ShowCardFn } from "./settingsShared";
+import { ThemePicker } from "./ThemePicker";
+import { OptionChip, SettingCard, SettingSelect, SETTINGS_KEYWORDS, type ShowCardFn } from "./settingsShared";
 
 const LANGUAGE_OPTIONS: {
   id: LanguagePreference;
@@ -130,6 +129,11 @@ function colorStyleLabel(style: ColorStyle): string {
       return t("settings.colorStyle.monochrome");
   }
 }
+
+const COLOR_STYLE_OPTIONS = COLOR_STYLES.map((id) => ({
+  id,
+  label: () => colorStyleLabel(id),
+}));
 
 function colorStyleDesc(style: ColorStyle): string {
   switch (style) {
@@ -224,6 +228,15 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
 
       <If when={props.showCard("appearance", SETTINGS_KEYWORDS.theme)}>
         <SettingCard
+          title={t("settings.theme.designTitle")}
+          description={t("settings.theme.designDesc")}
+        >
+          <ThemePicker />
+        </SettingCard>
+      </If>
+
+      <If when={props.showCard("appearance", SETTINGS_KEYWORDS.theme)}>
+        <SettingCard
           title={t("settings.theme.title")}
           description={t("settings.theme.desc")}
         >
@@ -249,7 +262,18 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
           description={t("settings.accent.desc")}
         >
           <View class="gap-2">
-            <BaseButton
+            <View class="flex-row">
+              <OptionChip
+                testID="accent-option-theme"
+                label={localizedAccentLabel("theme")}
+                selected={accentColor() === "theme"}
+                onPress={() => {
+                  customPickerOpen.set(false);
+                  setAccentColor("theme");
+                }}
+              />
+            </View>
+            <CompactButton
               testID="accent-option-system"
               selected={accentColor() === "system"}
               accessibilityLabel={t("settings.accent.optionA11y", {
@@ -259,18 +283,14 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                 customPickerOpen.set(false);
                 setAccentColor("system");
               }}
-              class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                accentColor() === "system"
-                  ? "border-primary bg-accent/85"
-                  : "border-border/80 bg-card/75 hover:bg-muted/80"
-              } ${MOTION_CLASSES.hoverWash}`}
+              class="h-9 flex-row items-center gap-2 border px-3"
             >
               <View
                 class="size-3.5 shrink-0 rounded-full border border-border/60"
                 style={{ backgroundColor: systemAccentSwatch() }}
               />
               <Text
-                class={`flex-1 truncate text-xs ${
+                variant="control" class={`flex-1 truncate ${
                   accentColor() === "system"
                     ? "font-semibold text-foreground"
                     : "text-muted-foreground"
@@ -278,7 +298,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               >
                 {localizedAccentLabel("system")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {systemAccentHex()
                   ? systemAccentHex()!.toUpperCase()
                   : t("settings.accent.systemFallback")}
@@ -286,25 +306,21 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               <If when={accentColor() === "system"}>
                 <Icon name="check" size={12} tone="primary" />
               </If>
-            </BaseButton>
+            </CompactButton>
             <View class="flex-row flex-wrap gap-2">
               <Each of={ACCENT_PRESETS} key={(p) => p.id}>
                 {(preset) => {
                   const selected = () => accentColor() === preset().id;
                   const label = () => localizedAccentLabel(preset().id);
                   return (
-                    <BaseButton
+                    <CompactButton
                       selected={selected()}
                       accessibilityLabel={t("settings.accent.optionA11y", { label: label() })}
                       onPress={() => {
                         customPickerOpen.set(false);
                         setAccentColor(preset().id);
                       }}
-                      class={`h-9 min-w-[30%] flex-1 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                        selected()
-                          ? "border-primary bg-accent/85"
-                          : "border-border/80 bg-card/75 hover:bg-muted/80"
-                      } ${MOTION_CLASSES.hoverWash}`}
+                      class="h-9 min-w-[30%] flex-1 flex-row items-center gap-2 border px-3"
                     >
                       <View
                         class="size-3.5 shrink-0 rounded-full border border-border/60"
@@ -315,7 +331,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                         }}
                       />
                       <Text
-                        class={`flex-1 truncate text-xs ${
+                        variant="control" class={`flex-1 truncate ${
                           selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                         }`}
                       >
@@ -324,13 +340,13 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                       <If when={selected()}>
                         <Icon name="check" size={12} tone="primary" />
                       </If>
-                    </BaseButton>
+                    </CompactButton>
                   );
                 }}
               </Each>
             </View>
 
-            <BaseButton
+            <CompactButton
               testID="accent-option-custom"
               selected={accentColor() === "custom"}
               accessibilityLabel={t("settings.accent.customPickA11y")}
@@ -342,18 +358,14 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                   customPickerOpen.update((v) => !v);
                 }
               }}
-              class={`h-9 flex-row items-center gap-2 rounded-(--radius) border px-3 focus-visible:outline-2 focus-visible:outline-ring ${
-                accentColor() === "custom"
-                  ? "border-primary bg-accent/85"
-                  : "border-border/80 bg-card/75 hover:bg-muted/80"
-              } ${MOTION_CLASSES.hoverWash}`}
+              class="h-9 flex-row items-center gap-2 border px-3"
             >
               <View
                 class="size-3.5 shrink-0 rounded-full border border-border/60"
                 style={{ backgroundColor: customAccentSwatch() }}
               />
               <Text
-                class={`flex-1 truncate text-xs ${
+                variant="control" class={`flex-1 truncate ${
                   accentColor() === "custom"
                     ? "font-semibold text-foreground"
                     : "text-muted-foreground"
@@ -361,7 +373,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               >
                 {localizedAccentLabel("custom")}
               </Text>
-              <Text class="text-[11px] text-muted-foreground tabular-nums">
+              <Text variant="caption" class="text-muted-foreground tabular-nums">
                 {customAccentColor().toUpperCase()}
               </Text>
               <If when={accentColor() === "custom"}>
@@ -372,21 +384,22 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                 size={12}
                 tone="muted"
               />
-            </BaseButton>
+            </CompactButton>
 
             <If when={customPickerOpen()}>
               <View
                 testID="accent-custom-popover"
-                class="rounded-xl border border-border bg-card p-3.5"
+                style={panelStyle("card")}
+                class="border p-3.5"
               >
                 <ColorPicker
                   value={customAccentColor()}
                   format="hex"
-                  onChange={(e) => {
+                  onValueChange={(e) => {
                     const hex = normalizeHexColor(e.formatted) ?? normalizeHexColor(e.value);
                     if (hex) setCustomAccentColor(hex, { select: true, persist: false });
                   }}
-                  onChangeEnd={(e) => {
+                  onValueCommit={(e) => {
                     const hex = normalizeHexColor(e.formatted) ?? normalizeHexColor(e.value);
                     if (hex) setCustomAccentColor(hex, { select: true, persist: true });
                   }}
@@ -397,9 +410,8 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                       <View class="px-2 pt-2 pb-1">
                         <ColorArea
                           accessibilityLabel={t("settings.accent.customAreaA11y")}
-                          class="h-28 w-full"
-                          panelClass="rounded-lg"
-                          thumbClass="size-4 rounded-full border-2 border-white shadow-md focus-visible:outline-2 focus-visible:outline-ring"
+                          class="w-full"
+                          style={{ height: 112 }}
                           fillThumb
                         />
                       </View>
@@ -408,8 +420,6 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                         channel="hue"
                         accessibilityLabel={t("settings.accent.customHueA11y")}
                         class="h-5 justify-center px-2"
-                        trackClass="h-2.5 rounded-full"
-                        thumbClass="size-4 rounded-full border-2 border-white shadow-md focus-visible:outline-2 focus-visible:outline-ring"
                         fillThumb
                       />
                     </View>
@@ -417,54 +427,66 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                     {/* Right: Live preview + Hex + RGB channels */}
                     <View class="w-48 shrink-0 justify-center gap-2.5 py-1">
                       <View
-                        class="h-8 w-full rounded-lg border border-border/70"
-                        style={{ backgroundColor: customAccentColor() }}
+                        class="h-8 w-full border border-border/70"
+                        style={{ ...rowShape(), backgroundColor: customAccentColor() }}
                       />
 
                       <View class="gap-0.5">
-                        <Text class="text-[10px] font-medium text-muted-foreground">HEX</Text>
-                        <ColorField
-                          testID="accent-custom-hex-field"
-                          format="hex"
-                          accessibilityLabel={t("settings.accent.customHexA11y")}
-                          placeholder="#0067C0"
-                          class="h-7 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground tabular-nums focus:border-primary"
-                        />
+                        <Text variant="caption" class="font-medium text-muted-foreground">HEX</Text>
+                        <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
+                          <ColorField
+                            style={textMetrics("control")}
+                            testID="accent-custom-hex-field"
+                            format="hex"
+                            accessibilityLabel={t("settings.accent.customHexA11y")}
+                            placeholder="#0067C0"
+                            class="h-6 flex-1 min-w-0 bg-transparent px-2.5 text-foreground tabular-nums focus:outline-none"
+                          />
+                        </InputGroup>
                       </View>
 
                       <View class="flex-row items-center gap-1.5">
                         <View class="flex-1 gap-0.5">
-                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                          <Text variant="caption" class="text-center font-medium text-muted-foreground">
                             R
                           </Text>
-                          <ColorField
-                            colorSpace="rgb"
-                            channel="red"
-                            accessibilityLabel="R"
-                            class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
-                          />
+                          <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
+                            <ColorField
+                              style={textMetrics("control")}
+                              colorSpace="rgb"
+                              channel="red"
+                              accessibilityLabel="R"
+                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-foreground tabular-nums focus:outline-none"
+                            />
+                          </InputGroup>
                         </View>
                         <View class="flex-1 gap-0.5">
-                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                          <Text variant="caption" class="text-center font-medium text-muted-foreground">
                             G
                           </Text>
-                          <ColorField
-                            colorSpace="rgb"
-                            channel="green"
-                            accessibilityLabel="G"
-                            class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
-                          />
+                          <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
+                            <ColorField
+                              style={textMetrics("control")}
+                              colorSpace="rgb"
+                              channel="green"
+                              accessibilityLabel="G"
+                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-foreground tabular-nums focus:outline-none"
+                            />
+                          </InputGroup>
                         </View>
                         <View class="flex-1 gap-0.5">
-                          <Text class="text-center text-[10px] font-medium text-muted-foreground">
+                          <Text variant="caption" class="text-center font-medium text-muted-foreground">
                             B
                           </Text>
-                          <ColorField
-                            colorSpace="rgb"
-                            channel="blue"
-                            accessibilityLabel="B"
-                            class="h-7 w-full rounded-md border border-input bg-background px-1.5 text-center text-xs text-foreground tabular-nums focus:border-primary"
-                          />
+                          <InputGroup size="sm" style={{ height: 28, minHeight: 28 }}>
+                            <ColorField
+                              style={textMetrics("control")}
+                              colorSpace="rgb"
+                              channel="blue"
+                              accessibilityLabel="B"
+                              class="h-6 flex-1 min-w-0 bg-transparent px-1.5 text-center text-foreground tabular-nums focus:outline-none"
+                            />
+                          </InputGroup>
                         </View>
                       </View>
                     </View>
@@ -474,7 +496,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
             </If>
 
             <If when={colorStyle() === "monochrome"}>
-              <Text class="pt-0.5 text-[11px] text-muted-foreground">
+              <Text variant="caption" class="pt-0.5 text-muted-foreground">
                 {t("settings.accent.monochromeNote")}
               </Text>
             </If>
@@ -483,51 +505,27 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
       </If>
 
       <If when={props.showCard("appearance", SETTINGS_KEYWORDS.colorStyle)}>
-        <View
+        <SettingCard
           testID="color-style-card"
-          class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-background/50 p-4"
-        >
-          <View class="flex-1 gap-0.5">
-            <Text class="text-sm font-semibold text-foreground">
-              {t("settings.colorStyle.title")}
-            </Text>
-            <Text class="text-xs text-muted-foreground">
-              {colorStyleDesc(colorStyle())}
-            </Text>
-          </View>
-          <Menu
-            align="end"
-            trigger={
-              <BaseButton
-                testID="color-style-dropdown"
-                accessibilityLabel={t("settings.colorStyle.triggerA11y")}
-                class={`h-9 min-w-[116px] flex-row items-center justify-between gap-2 rounded-(--radius) border border-border/80 bg-card/75 px-3 hover:bg-muted/80 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
-              >
-                <View class="flex-row items-center gap-2">
-                  <View class="flex-row items-center gap-0.5">
-                    <View class="size-2 rounded-full border border-border/60 bg-background" />
-                    <View class="size-2 rounded-full border border-border/60 bg-accent" />
-                    <View class="size-2 rounded-full bg-primary" />
-                  </View>
-                  <Text class="text-xs font-medium text-foreground">
-                    {colorStyleLabel(colorStyle())}
-                  </Text>
+          title={t("settings.colorStyle.title")}
+          description={colorStyleDesc(colorStyle())}
+          right={
+            <SettingSelect
+              testID="color-style-dropdown"
+              accessibilityLabel={t("settings.colorStyle.triggerA11y")}
+              value={colorStyle()}
+              options={COLOR_STYLE_OPTIONS}
+              onChange={setColorStyle}
+              leading={
+                <View class="flex-row items-center gap-0.5">
+                  <View class="size-2 rounded-full border border-border/60 bg-background" />
+                  <View class="size-2 rounded-full border border-border/60 bg-accent" />
+                  <View class="size-2 rounded-full bg-primary" />
                 </View>
-                <Icon name="chevron-down" size={12} tone="muted" />
-              </BaseButton>
-            }
-          >
-            <Each of={COLOR_STYLES} key={(s) => s}>
-              {(style) => (
-                <MenuItem
-                  label={colorStyleLabel(style())}
-                  checked={colorStyle() === style()}
-                  onSelect={() => setColorStyle(style())}
-                />
-              )}
-            </Each>
-          </Menu>
-        </View>
+              }
+            />
+          }
+        />
       </If>
 
       <If when={props.showCard("appearance", SETTINGS_KEYWORDS.backdrop)}>
@@ -570,7 +568,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
           <View class="gap-3">
             {/* Font Family selector */}
             <View class="gap-2">
-              <Text class="text-xs font-medium text-muted-foreground">
+              <Text variant="detail" class="font-medium text-muted-foreground">
                 {t("settings.typography.fontFamily")}
               </Text>
               <View testID="font-family-selector" class="flex-row gap-2">
@@ -606,7 +604,8 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
               <If when={fontPickerOpen()}>
                 <View
                   testID="system-fonts-panel"
-                  class="gap-2 rounded-lg border border-border bg-card p-2.5"
+                  style={panelStyle("card")}
+                  class="gap-2 border p-2.5"
                 >
                   <View class="flex-row items-center gap-2">
                     <View class="flex-1">
@@ -615,7 +614,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                         onChange={(v) => fontSearchQuery.set(v)}
                         placeholder={t("settings.typography.searchPlaceholder")}
                         testID="system-font-search"
-                        class="h-7 text-xs"
+                        class="h-7"
                       />
                     </View>
                     <If when={systemFonts().length > 0}>
@@ -641,7 +640,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                         when={filteredSystemFonts().length > 0}
                         else={
                           <View class="h-16 items-center justify-center">
-                            <Text class="text-xs text-muted-foreground">
+                            <Text variant="detail" class="text-muted-foreground">
                               {t("settings.typography.noMatchingFonts", {
                                 query: fontSearchQuery().trim(),
                               })}
@@ -666,15 +665,13 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                                 selected={selected()}
                                 accessibilityLabel={font()}
                                 onPress={() => setFontFamilyPreference(font())}
-                                class={`h-7 flex-row items-center justify-between gap-2 rounded-(--radius) px-2.5 focus-visible:outline-none ${
-                                  selected()
-                                    ? "bg-accent"
-                                    : "hover:bg-muted active:bg-accent"
-                                } ${MOTION_CLASSES.hoverWash}`}
+                                style={rowShape()}
+                                focusVisibleStyle={focusRing()}
+                                class={`h-7 flex-row items-center justify-between gap-2 px-2.5 ${rowFeedback(selected())}`}
                               >
                                 <Text
                                   style={{ fontFamily: previewFamily() }}
-                                  class={`flex-1 truncate text-xs ${
+                                  variant="control" class={`flex-1 truncate ${
                                     selected()
                                       ? "font-semibold text-foreground"
                                       : "text-foreground"
@@ -684,7 +681,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                                 </Text>
                                 <Text
                                   style={{ fontFamily: previewFamily() }}
-                                  class="shrink-0 text-xs text-muted-foreground"
+                                  variant="detail" class="shrink-0 text-muted-foreground"
                                 >
                                   Aa 中文
                                 </Text>
@@ -699,7 +696,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
                     }
                   >
                     <View class="h-16 items-center justify-center">
-                      <Text class="text-xs text-muted-foreground">
+                      <Text variant="detail" class="text-muted-foreground">
                         {t("settings.typography.loadingFonts")}
                       </Text>
                     </View>
@@ -713,7 +710,7 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
             {/* Font Size selector + fine stepper */}
             <View class="gap-2">
               <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-xs font-medium text-muted-foreground">
+                <Text variant="detail" class="font-medium text-muted-foreground">
                   {t("settings.typography.fontSize")}
                 </Text>
                 <View class="flex-row items-center gap-1.5">
@@ -763,12 +760,13 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
             {/* Live Typography Preview */}
             <View
               testID="typography-preview"
-              class="gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2"
+              style={rowShape()}
+              class="gap-0.5 border border-border/80 bg-card px-3 py-2"
             >
-              <Text class="text-sm font-semibold text-foreground">
+              <Text variant="section" class="text-foreground">
                 {liveTypographyPreviewHeading()}
               </Text>
-              <Text class="text-xs text-muted-foreground">
+              <Text variant="detail" class="text-muted-foreground">
                 {t("settings.typography.previewSample")}
               </Text>
             </View>
@@ -804,10 +802,8 @@ export function SettingsAppearanceSection(props: { showCard: ShowCardFn }) {
             <Switch
               testID="smooth-scrolling-switch"
               checked={smoothScrolling()}
-              onChange={({ checked }) => setSmoothScrolling(checked)}
+              onCheckedChange={(checked) => setSmoothScrolling(checked)}
               accessibilityLabel={t("settings.smoothScrolling.title")}
-              trackClass="w-10 rounded-full bg-muted p-0.5 checked:bg-primary"
-              thumbClass="size-4 rounded-full bg-card shadow-xs transition-transform checked:translate-x-5"
             />
           }
         />
