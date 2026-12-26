@@ -353,7 +353,8 @@ function ActiveColumn(props: { pane: PaneId; label: string; externalDrop: Extern
 export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDrop }) {
   let scrollRef: ScrollRef | undefined;
 
-  const segments = computed(() => FileSystem.pathSegments(paneState(props.pane).path));
+  const panePath = computed(() => paneState(props.pane).path);
+  const segments = computed(() => FileSystem.pathSegments(panePath()));
 
   const visibleSegments = computed(() => {
     const all = segments();
@@ -373,11 +374,11 @@ export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDro
 
   const currentLabel = () => {
     const segs = visibleSegments();
-    return segs.length > 0 ? segs[segs.length - 1].label : paneState(props.pane).path;
+    return segs.length > 0 ? segs[segs.length - 1].label : panePath();
   };
 
   effect(() => {
-    paneState(props.pane).path;
+    panePath();
     detailsOpen();
     sidebarOpen();
     const scrollToEnd = () => {

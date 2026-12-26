@@ -549,10 +549,10 @@ export function FileListView(props: {
   let folderSizeEffectSeq = 0;
   let gitEffectSeq = 0;
   let lastScanChannel = folderSizeChannel();
-  let lastScanPath = state().path;
+  let lastScanPath = panePath();
   effect(() => {
     const nextChannel = folderSizeChannel();
-    const nextPath = state().path;
+    const nextPath = panePath();
     if (nextChannel === lastScanChannel && nextPath === lastScanPath) return;
     const prevChannel = lastScanChannel;
     lastScanChannel = nextChannel;
@@ -570,7 +570,7 @@ export function FileListView(props: {
   // Optionally auto-calculate uncached folder sizes in the active folder.
   effect(() => {
     const enabled = autoCalculateFolderSizes();
-    const path = state().path;
+    const path = panePath();
     const list = entries();
     const channel = folderSizeChannel();
     const seq = ++folderSizeEffectSeq;
@@ -592,7 +592,7 @@ export function FileListView(props: {
     void gitMaxChildRepos();
     void gitMaxConcurrency();
     void gitRefreshSeq();
-    const path = state().path;
+    const path = panePath();
     const list = entries();
     const channel = gitStatusChannel();
     const seq = ++gitEffectSeq;
