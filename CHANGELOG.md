@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Stable click selection in file lists**: Clicking a file or folder no longer rebuilds the row source of virtualized Details, List, Columns and Grid views, so the clicked card stays under the pointer instead of shifting or re-rendering while thumbnails are still loading.
+
 ## [0.6.1] - 2026-12-24
 
 ### Fixed

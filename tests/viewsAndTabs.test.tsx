@@ -187,6 +187,43 @@ test("constrains long unbroken filenames inside Grid view cards without overlapp
   }
 });
 
+test("keeps a clicked card in place in a scrolled Grid view", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(curDir + "\\.nsh", "grid-click-stable-e2e-" + Date.now());
+  try {
+    // Mixed short and wrapping names give variable row heights, like a real photo folder.
+    const names: string[] = [];
+    for (let i = 0; i < 8; i++) names.push("-15c7b2706e32ed0" + i + ".txt");
+    for (let i = 0; i < 600; i++) names.push("DSC_" + String(i).padStart(4, "0") + ".txt");
+    for (let i = 0; i < 70; i++) names.push("qq_pic_merged_1526661082" + String(i).padStart(3, "0") + ".txt");
+    for (const name of names) FileSystem.createFile(root, name);
+    names.sort();
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor(`label:${names[0]}`);
+    await app.press("label:Grid view >> nth=0");
+    await app.waitFor("id:pane-left-grid");
+    await app.waitFor(`label:${names[0]}`);
+
+    await app.scroll("id:pane-left-grid", 900);
+    const target = names.find((name) => {
+      const box = app.layout(`label:${name}`);
+      return box && !box.clipped && box.y > 120 && box.y < 620;
+    });
+    expect(target).toBeTruthy();
+    const before = app.layout(`label:${target}`)!;
+    await app.press(`label:${target}`);
+    const after = app.layout(`label:${target}`)!;
+    expect(app.accessibility(`label:${target}`)?.selected).toBe(true);
+    expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(0.5);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("remembers view mode and sort per folder while un-customized folders default to Details", async () => {
   const curDir = FileSystem.currentDir();
   const stamp = Date.now();

@@ -163,18 +163,32 @@ export function FileListView(props: {
   const isActive = () => activePane() === pane();
   const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
 
+  // Selection and focus live on the active tab, so every click replaces `activeTab()`.
+  // View settings that only depend on the pane path are read through computed primitives:
+  // they re-evaluate but keep their old value, so the row sources below stay identical and
+  // the virtualized <List> is not re-diffed (which shifts the scroll position) on a click.
+  const panePath = computed(() => state().path);
+  const paneQuery = computed(() => state().searchQuery);
+  const paneGroup = computed(() => paneGroupBy(pane()));
+  const paneSortKeySig = computed(() => paneSortKey(pane()));
+  const paneSortDirSig = computed(() => paneSortDir(pane()));
+  const paneGridSizeSig = computed(() => paneGridSize(pane()));
+  const paneIsGlobal = computed(() => paneIsGlobalSearch(pane()));
+  const paneGridColumns = computed(() => paneGridColumnCount(pane()));
+  const paneListRows = computed(() => paneListRowCount(pane()));
+  const dualPane = computed(() => dualPaneEnabled());
+
   const normalizeDirKey = (p: string) =>
     p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 
-  const groupCollapsePrefix = () =>
-    `${normalizeDirKey(state().path)}::${paneGroupBy(pane())}::`;
+  const groupCollapsePrefix = () => `${normalizeDirKey(panePath())}::${paneGroup()}::`;
 
   const entryGroups = computed<EntryGroup[]>(() => {
-    const group = paneGroupBy(pane());
+    const group = paneGroup();
     if (group === "none") return [];
     const list = entries();
-    const sKey = paneSortKey(pane());
-    const sDir = paneSortDir(pane());
+    const sKey = paneSortKeySig();
+    const sDir = paneSortDirSig();
     const gDir = group === sKey ? sDir : undefined;
     if (group === "size") {
       void folderSizesVersion();
@@ -190,7 +204,7 @@ export function FileListView(props: {
   });
 
   const collapsedGroupIds = computed<ReadonlySet<string> | null>(() => {
-    if (state().searchQuery.trim().length > 0) return null;
+    if (paneQuery().trim().length > 0) return null;
     const map = collapsedGroups();
     const prefix = groupCollapsePrefix();
     let set: Set<string> | null = null;
@@ -239,16 +253,14 @@ export function FileListView(props: {
   };
 
   const detailsRows = computed<IndexedDetailsListSource>(() => {
-    const groups =
-      paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
+    const groups = paneIsGlobal() || paneGroup() === "none" ? null : entryGroups();
     return createDetailsListSource(entries(), groups, collapsedGroupIds());
   });
 
-  const isListGrouped = () =>
-    !paneIsGlobalSearch(pane()) && paneGroupBy(pane()) !== "none" && entryGroups().length > 0;
+  const isListGrouped = () => !paneIsGlobal() && paneGroup() !== "none" && entryGroups().length > 0;
 
   const compactListColumns = computed<IndexedCompactListColumnSource>(() =>
-    createCompactListColumnSource(entries(), paneListRowCount(pane())),
+    createCompactListColumnSource(entries(), paneListRows()),
   );
 
   const compactListGroupedRows = computed<IndexedGridListSource>(() => {
@@ -256,20 +268,19 @@ export function FileListView(props: {
     return createGridListSource(
       entries(),
       groups,
-      paneGridColumnCount(pane()),
+      paneGridColumns(),
       "list",
       collapsedGroupIds(),
     );
   });
 
   const gridRows = computed<IndexedGridListSource>(() => {
-    const groups =
-      paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
+    const groups = paneIsGlobal() || paneGroup() === "none" ? null : entryGroups();
     return createGridListSource(
       entries(),
       groups,
-      paneGridColumnCount(pane()),
-      paneGridSize(pane()),
+      paneGridColumns(),
+      paneGridSizeSig(),
       collapsedGroupIds(),
     );
   });
@@ -278,8 +289,8 @@ export function FileListView(props: {
   const detailsViewportWidth = signal(0);
   const detailsCols = computed(() => {
     const raw = detailsColumnWidths();
-    const isGlobal = paneIsGlobalSearch(pane()) || isSmartView(state().path);
-    const showKind = !dualPaneEnabled() && !isGlobal;
+    const isGlobal = paneIsGlobal() || isSmartView(panePath());
+    const showKind = !dualPane() && !isGlobal;
     const actionsWidth = isGlobal ? 58 : 0;
     const fixedNonName =
       raw.modified + (showKind ? raw.kind : 0) + raw.size + actionsWidth + 18;
@@ -537,10 +548,10 @@ export function FileListView(props: {
   let folderSizeEffectSeq = 0;
   let gitEffectSeq = 0;
   let lastScanChannel = folderSizeChannel();
-  let lastScanPath = state().path;
+  let lastScanPath = panePath();
   effect(() => {
     const nextChannel = folderSizeChannel();
-    const nextPath = state().path;
+    const nextPath = panePath();
     if (nextChannel === lastScanChannel && nextPath === lastScanPath) return;
     const prevChannel = lastScanChannel;
     lastScanChannel = nextChannel;
@@ -558,7 +569,7 @@ export function FileListView(props: {
   // Optionally auto-calculate uncached folder sizes in the active folder.
   effect(() => {
     const enabled = autoCalculateFolderSizes();
-    const path = state().path;
+    const path = panePath();
     const list = entries();
     const channel = folderSizeChannel();
     const seq = ++folderSizeEffectSeq;
@@ -580,7 +591,7 @@ export function FileListView(props: {
     void gitMaxChildRepos();
     void gitMaxConcurrency();
     void gitRefreshSeq();
-    const path = state().path;
+    const path = panePath();
     const list = entries();
     const channel = gitStatusChannel();
     const seq = ++gitEffectSeq;
