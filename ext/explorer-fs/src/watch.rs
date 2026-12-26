@@ -221,7 +221,7 @@ mod win {
                                 mark_dirty(&key);
                             }
                         }
-                        let delay = (250u32 << retry.min(5)).min(8_000);
+                        let delay = retry_delay_ms(retry);
                         retry = retry.saturating_add(1);
                         if unsafe { WaitForMultipleObjects(1, &stop_event, 0, delay) }
                             != WAIT_TIMEOUT
@@ -309,11 +309,17 @@ mod win {
         id == original
     }
 
+    fn retry_delay_ms(retry: u32) -> u32 {
+        250u32 << retry.min(5)
+    }
+
     /// What a failed `ReadDirectoryChangesW` completion means for the watch.
     #[derive(Debug, PartialEq)]
     pub(super) enum ReadFailure {
         /// Buffer overflow on a healthy watch: contents were dropped, but something changed.
         Changed,
+        /// Repeated overflow after a working subscription. Keep the handle, but pace retries.
+        Backoff(u32),
         /// A previously healthy watch failed; reconnect.
         Lost,
         /// Notifications appear unavailable on this location; stop watching quietly.
@@ -322,22 +328,39 @@ mod win {
         Retry,
     }
 
-    pub(super) fn classify_read_failure(
-        err: u32,
+    #[derive(Default)]
+    pub(super) struct ReadHealth {
         healthy: bool,
-        immediate_failures: u32,
-    ) -> ReadFailure {
-        let overflow = err == ERROR_MORE_DATA || err == ERROR_NOTIFY_ENUM_DIR;
-        if overflow && healthy {
-            return ReadFailure::Changed;
+        failures: u32,
+    }
+
+    impl ReadHealth {
+        // A real notification or a read that stayed pending proves the subscription
+        // is working again. Report any changes coalesced during backoff.
+        pub(super) fn recovered(&mut self) -> bool {
+            let missed_changes = self.healthy && self.failures >= 2;
+            self.healthy = true;
+            self.failures = 0;
+            missed_changes
         }
-        if healthy {
-            return ReadFailure::Lost;
-        }
-        if immediate_failures >= 2 {
-            ReadFailure::Unsupported
-        } else {
-            ReadFailure::Retry
+
+        pub(super) fn failure(&mut self, err: u32) -> ReadFailure {
+            self.failures = self.failures.saturating_add(1);
+            if !self.healthy {
+                return if self.failures == 1 {
+                    ReadFailure::Retry
+                } else {
+                    ReadFailure::Unsupported
+                };
+            }
+            if err != ERROR_MORE_DATA && err != ERROR_NOTIFY_ENUM_DIR {
+                return ReadFailure::Lost;
+            }
+            if self.failures == 1 {
+                ReadFailure::Changed
+            } else {
+                ReadFailure::Backoff(retry_delay_ms(self.failures - 2))
+            }
         }
     }
 
@@ -366,8 +389,7 @@ mod win {
     ) -> WatchExit {
         let identity = directory_id(dir_handle);
         let mut armed = false;
-        let mut healthy = false;
-        let mut immediate_failures = 0u32;
+        let mut health = ReadHealth::default();
         let mut checked = std::time::Instant::now();
         let mut buf = vec![0u8; WATCH_BUFFER_BYTES];
         let mut overlapped = Box::new(Overlapped {
@@ -408,7 +430,7 @@ mod win {
                 )
             };
             if ok == 0 {
-                return if healthy || armed {
+                return if armed || !still_bound(wide, identity) {
                     WatchExit::Lost
                 } else {
                     WatchExit::Unsupported
@@ -437,7 +459,11 @@ mod win {
                     if !still_bound(wide, identity) {
                         break WAIT_TIMEOUT;
                     }
-                    healthy = true;
+                    // A path identity check alone says nothing about the notification
+                    // stream. In particular, the retry delay also advances this clock.
+                    if result == WAIT_TIMEOUT && health.recovered() {
+                        mark_dirty(key);
+                    }
                     checked = std::time::Instant::now();
                 }
                 if result != WAIT_TIMEOUT {
@@ -456,24 +482,34 @@ mod win {
                 };
                 if got == 0 {
                     let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
-                    if !healthy {
-                        immediate_failures += 1;
-                    }
-                    match classify_read_failure(err, healthy, immediate_failures) {
+                    match health.failure(err) {
                         ReadFailure::Changed => {
                             // Change buffer overflowed: contents were dropped, but the directory
                             // did change. Refresh once and re-arm.
                             mark_dirty(key);
                             continue;
                         }
+                        ReadFailure::Backoff(delay) => {
+                            if unsafe { WaitForMultipleObjects(1, &stop_event, 0, delay) }
+                                != WAIT_TIMEOUT
+                            {
+                                return WatchExit::Stopped;
+                            }
+                            continue;
+                        }
                         ReadFailure::Lost => return WatchExit::Lost,
-                        ReadFailure::Unsupported => return WatchExit::Unsupported,
+                        ReadFailure::Unsupported => {
+                            return if still_bound(wide, identity) {
+                                WatchExit::Unsupported
+                            } else {
+                                WatchExit::Lost
+                            };
+                        }
                         ReadFailure::Retry => continue,
                     }
                 }
                 // Even if transferred == 0 (kernel buffer overflow), directory changed.
-                healthy = true;
-                immediate_failures = 0;
+                health.recovered();
                 mark_dirty(key);
             } else {
                 // Stop requested (WAIT_OBJECT_0), an unexpected wait error, or the health check
@@ -492,12 +528,9 @@ mod win {
                 if wait == WAIT_OBJECT_0 || stop_flag.load(Ordering::Acquire) {
                     return WatchExit::Stopped;
                 }
-                // A watch that never passed a health check should not be reconnected in a loop.
-                return if healthy {
-                    WatchExit::Lost
-                } else {
-                    WatchExit::Unsupported
-                };
+                // The root can be replaced before the first notification or health check.
+                // Reopen by path even when this handle never delivered a successful read.
+                return WatchExit::Lost;
             }
         }
     }
@@ -728,23 +761,32 @@ pub fn stop_all_watchers() {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::win::{ReadFailure, classify_read_failure};
+    use super::win::{ReadFailure, ReadHealth};
 
     #[test]
     fn classifies_change_notification_failures() {
-        // A healthy watch whose change buffer overflowed refreshes once and re-arms.
-        assert_eq!(classify_read_failure(234, true, 0), ReadFailure::Changed);
-        assert_eq!(classify_read_failure(1022, true, 0), ReadFailure::Changed);
-        // Any other failure on a healthy watch reconnects.
-        assert_eq!(classify_read_failure(5, true, 0), ReadFailure::Lost);
-        // Some SMB/NAS shares fail every change-notify request immediately: retry once,
-        // then stop watching instead of spinning and keeping the folder reloading.
-        assert_eq!(classify_read_failure(234, false, 1), ReadFailure::Retry);
-        assert_eq!(
-            classify_read_failure(234, false, 2),
-            ReadFailure::Unsupported
-        );
-        assert_eq!(classify_read_failure(5, false, 1), ReadFailure::Retry);
-        assert_eq!(classify_read_failure(5, false, 2), ReadFailure::Unsupported);
+        for err in [234, 1022, 5] {
+            let mut health = ReadHealth::default();
+            assert_eq!(health.failure(err), ReadFailure::Retry);
+            assert_eq!(health.failure(err), ReadFailure::Unsupported);
+        }
+        let mut health = ReadHealth::default();
+        health.recovered();
+        assert_eq!(health.failure(5), ReadFailure::Lost);
+    }
+
+    #[test]
+    fn repeated_overflow_after_success_backs_off_until_recovery() {
+        let mut health = ReadHealth::default();
+        assert!(!health.recovered());
+        assert_eq!(health.failure(234), ReadFailure::Changed);
+        for delay in [250, 500, 1000, 2000, 4000, 8000, 8000] {
+            assert_eq!(health.failure(234), ReadFailure::Backoff(delay));
+        }
+        assert!(health.recovered());
+        assert!(!health.recovered());
+        assert_eq!(health.failure(1022), ReadFailure::Changed);
+        assert_eq!(health.failure(1022), ReadFailure::Backoff(250));
+        assert_eq!(health.failure(5), ReadFailure::Lost);
     }
 }
