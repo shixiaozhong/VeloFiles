@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "official.raw-psd-preview",
+  "name": "PSD & Camera RAW Preview",
+  "nameZh": "PSD 与相机 RAW 预览",
+  "version": "0.1.0",
+  "beta": true,
+  "author": "VeloFiles Official",
+  "description": "Fast sandboxed Quick Look preview and thumbnail decoder for Adobe Photoshop documents (PSD/PSB) and Camera RAW photos (CR2/CR3/NEF/ARW/DNG/RAF/ORF/RW2/PEF/SRW).",
+  "descriptionZh": "原生沙箱化的 Adobe Photoshop 设计稿（PSD/PSB）与相机 RAW 照片（CR2/CR3/NEF/ARW/DNG/RAF/ORF/RW2/PEF/SRW）快速预览插件，支持内嵌预览极速提取、EXIF 自动旋转与透明图层还原。",
+  "icon": "image",
+  "category": "preview",
+  "tags": [
+    "preview",
+    "psd",
+    "psb",
+    "photoshop",
+    "raw",
+    "camera",
+    "photo",
+    "cr2",
+    "cr3",
+    "nef",
+    "nrw",
+    "arw",
+    "dng",
+    "raf",
+    "orf",
+    "rw2",
+    "pef",
+    "srw",
+    "预览",
+    "设计稿",
+    "相机"
+  ],
+  "official": true,
+  "minAppVersion": "0.5.0",
+  "runtime": "sidecar",
+  "sandbox": "preview-v1",
+  "workerProtocol": "framed-v1",
+  "entry": "velofiles-raw-psd-preview.exe",
+  "permissions": ["fs:read"],
+  "contributes": {
+    "previewers": [
+      {
+        "id": "photoshop",
+        "extensions": ["psd", "psb"],
+        "priority": 100
+      },
+      {
+        "id": "camera-raw",
+        "extensions": [
+          "cr2",
+          "cr3",
+          "crw",
+          "nef",
+          "nrw",
+          "arw",
+          "srf",
+          "sr2",
+          "dng",
+          "raf",
+          "orf",
+          "rw2",
+          "raw",
+          "pef",
+          "srw",
+          "3fr",
+          "fff",
+          "iiq",
+          "mef",
+          "mos",
+          "dcr",
+          "kdc",
+          "mrw",
+          "x3f",
+          "erf"
+        ],
+        "priority": 100
+      }
+    ],
+    "settings": [
+      {
+        "key": "maxEdge",
+        "type": "select",
+        "title": "Preview resolution (max edge)",
+        "titleZh": "快速预览分辨率（最大边长）",
+        "description": "Maximum long-edge resolution rendered when opening PSD/PSB or Camera RAW files in Quick Look.",
+        "descriptionZh": "按空格快速预览 PSD/PSB 或相机 RAW 时输出的最大长边像素尺寸。",
+        "default": "2048",
+        "options": [
+          { "value": "1280", "label": "Fast (1280 px)", "labelZh": "极速 (1280 px)" },
+          { "value": "2048", "label": "Balanced (2048 px)", "labelZh": "均衡 (2048 px)" },
+          { "value": "3200", "label": "High (3200 px)", "labelZh": "高清 (3200 px)" },
+          { "value": "4096", "label": "Ultra (4096 px)", "labelZh": "超清 (4096 px)" }
+        ]
+      },
+      {
+        "key": "psdTransparency",
+        "type": "select",
+        "title": "PSD transparent background",
+        "titleZh": "PSD 透明背景显示",
+        "description": "How transparent areas in Photoshop PSD/PSB files are rendered in Quick Look.",
+        "descriptionZh": "控制含透明通道的 PSD/PSB 设计稿在快速预览中的背景呈现方式。",
+        "default": "preserve",
+        "options": [
+          { "value": "preserve", "label": "Keep transparency (PNG)", "labelZh": "保留透明通道 (PNG)" },
+          { "value": "checkerboard", "label": "Checkerboard grid", "labelZh": "棋盘格透明底" },
+          { "value": "white", "label": "White matte", "labelZh": "纯白背景" }
+        ]
+      },
+      {
+        "key": "rawDecodeMode",
+        "type": "select",
+        "title": "RAW decoding strategy",
+        "titleZh": "RAW 解码策略",
+        "description": "Extract camera-embedded ISP JPEG preview first, optionally falling back to software sensor demosaicing when no preview is embedded.",
+        "descriptionZh": "优先极速提取相机内置 ISP 预览图；当文件无内嵌预览时可自动回退至软件解拜耳解码。",
+        "default": "auto",
+        "options": [
+          { "value": "auto", "label": "Embedded preview + software fallback", "labelZh": "内嵌预览优先 + 软件解码兜底" },
+          { "value": "embedded-only", "label": "Embedded preview only (fastest)", "labelZh": "仅提取内嵌预览（最快）" }
+        ]
+      }
+    ]
+  }
+}
