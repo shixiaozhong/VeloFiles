@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use encode::{TransparencyMode, encode_image_data_uri};
+use encode::{DecodedPreview, TransparencyMode, encode_preview_data_uri};
 use raw::RawDecodeMode;
 use serde::{Deserialize, Serialize};
 
@@ -168,7 +168,7 @@ fn run(input: &[u8]) -> Result<Vec<u8>, String> {
         );
         let img = psd::decode_psd(&mut file, file_len, max_edge, is_thumbnail)
             .map_err(|e| localize_error(e, is_zh))?;
-        (img, mode)
+        (DecodedPreview::Image(img), mode)
     } else if matches!(ext.as_str(), "psd" | "psb") {
         return Err(localize_error(
             "Invalid PSD/PSB header signature (expected 8BPS).".to_owned(),
@@ -177,12 +177,12 @@ fn run(input: &[u8]) -> Result<Vec<u8>, String> {
     } else {
         let raw_mode =
             RawDecodeMode::from_setting(setting_str(&req.settings, "rawDecodeMode"));
-        let img = raw::decode_raw_file(&mut file, max_edge, is_thumbnail, raw_mode)
+        let preview = raw::decode_raw_file(&mut file, max_edge, is_thumbnail, raw_mode)
             .map_err(|e| localize_error(e, is_zh))?;
-        (img, TransparencyMode::White)
+        (preview, TransparencyMode::White)
     };
 
-    let file_url = encode_image_data_uri(
+    let file_url = encode_preview_data_uri(
         decoded,
         max_edge,
         jpeg_quality,
@@ -698,7 +698,14 @@ mod tests {
             RawDecodeMode::Auto,
         )
         .unwrap();
-        assert_eq!(rw2_img.dimensions(), (80, 40));
+        match rw2_img {
+            DecodedPreview::RawJpeg(bytes) => {
+                assert_eq!(bytes, preview_jpeg);
+                let img = image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg).unwrap();
+                assert_eq!(img.dimensions(), (80, 40));
+            }
+            DecodedPreview::Image(_) => panic!("Expected zero-decode JPEG passthrough for RW2"),
+        }
 
         // 3) Fujifilm RAF (`FUJIFILMCCD-RAW ` + offset at 0x54, length at 0x58)
         let raf_path = dir.join("xt5.raf");
@@ -718,7 +725,14 @@ mod tests {
             RawDecodeMode::Auto,
         )
         .unwrap();
-        assert_eq!(raf_img.dimensions(), (80, 40));
+        match raf_img {
+            DecodedPreview::RawJpeg(bytes) => {
+                assert_eq!(bytes, preview_jpeg);
+                let img = image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg).unwrap();
+                assert_eq!(img.dimensions(), (80, 40));
+            }
+            DecodedPreview::Image(_) => panic!("Expected zero-decode JPEG passthrough for RAF"),
+        }
 
         // 4) Canon CR3 (ISO BMFF `ftypcrx ` + `moov/uuid/CMT1` Orientation 8 + `THMB` + `uuid/PRVW`)
         let cr3_path = dir.join("eos_r5.cr3");
@@ -775,7 +789,10 @@ mod tests {
         )
         .unwrap();
         // Selected 80x40 PRVW and rotated by CMT1 Orientation=8 -> 40x80!
-        assert_eq!(cr3_full.dimensions(), (40, 80));
+        match cr3_full {
+            DecodedPreview::Image(img) => assert_eq!(img.dimensions(), (40, 80)),
+            DecodedPreview::RawJpeg(_) => panic!("Rotated CR3 must decode & apply EXIF orientation"),
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -25,7 +25,7 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 use flate2::read::ZlibDecoder;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 
-use crate::encode::{apply_exif_orientation, linear_to_srgb_u8};
+use crate::encode::{DecodedPreview, apply_exif_orientation, linear_to_srgb_u8};
 use crate::jpeg_scan::{
     JpegProbe, parse_tiff_ifd0_orientation, probe_displayable_jpeg, probe_displayable_jpeg_at,
     read_jpeg_range,
@@ -83,19 +83,19 @@ pub fn decode_raw_file(
     max_edge: u32,
     prefer_thumbnail: bool,
     mode: RawDecodeMode,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     let file_len = file.metadata().map_err(|e| e.to_string())?.len();
     if file_len < 32 {
         return Err("RAW file is empty or truncated.".to_owned());
     }
 
     match decode_raw_stream(&mut *file, file_len, max_edge, prefer_thumbnail, mode) {
-        Ok(img) => Ok(img),
+        Ok(preview) => Ok(preview),
         Err(primary_err) => {
             #[cfg(windows)]
             if mode == RawDecodeMode::Auto {
                 if let Ok(wic_img) = decode_with_windows_wic(file) {
-                    return Ok(wic_img);
+                    return Ok(DecodedPreview::Image(wic_img));
                 }
             }
             Err(primary_err)
@@ -110,7 +110,7 @@ pub fn decode_raw_stream<R: Read + Seek>(
     max_edge: u32,
     prefer_thumbnail: bool,
     mode: RawDecodeMode,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     stream.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     let mut reader = BufReader::with_capacity(64 * 1024, stream);
 
@@ -168,8 +168,8 @@ pub fn decode_raw_stream<R: Read + Seek>(
     }
 
     // 7. Bounded displayable JPEG carver fallback for unusual RAW wrappers
-    if let Some(img) = carve_embedded_jpeg(&mut reader, file_len, max_edge, prefer_thumbnail) {
-        return Ok(img);
+    if let Some(preview) = carve_embedded_jpeg(&mut reader, file_len, None, max_edge, prefer_thumbnail) {
+        return Ok(preview);
     }
 
     Err("Unrecognized or unsupported Camera RAW container format.".to_owned())
@@ -190,6 +190,8 @@ fn is_tiff_like_header(h: &[u8]) -> bool {
     )
 }
 
+const MAX_PASSTHROUGH_JPEG_BYTES: usize = 6 * 1024 * 1024;
+
 fn select_best_candidate(
     candidates: &[JpegCandidate],
     max_edge: u32,
@@ -198,10 +200,10 @@ fn select_best_candidate(
     if candidates.is_empty() {
         return None;
     }
-    if prefer_thumbnail {
-        let target = max_edge.max(128);
-        // Pick the smallest preview that still meets `target` resolution so we don't decode a 24MP
-        // full-size JPEG just to shrink it to 256px.
+    // When a target `max_edge` is set, pick the smallest embedded preview that already meets the
+    // requested resolution so we don't decode a 24MP+ full-size JPEG when a 2048px preview exists.
+    if prefer_thumbnail || max_edge > 0 {
+        let target = if prefer_thumbnail { max_edge.max(128) } else { max_edge };
         let sufficient = candidates
             .iter()
             .copied()
@@ -235,17 +237,33 @@ fn resolve_preview_orientation(probe: JpegProbe, outer_orientation: Option<u16>)
     outer_orientation.unwrap_or(1)
 }
 
+fn can_passthrough_jpeg(cand: JpegCandidate, orientation: u16, max_edge: u32, byte_len: usize) -> bool {
+    if orientation != 1 || byte_len < 32 || byte_len > MAX_PASSTHROUGH_JPEG_BYTES {
+        return false;
+    }
+    if max_edge == 0 {
+        return true;
+    }
+    // Allow up to 1.25x `max_edge` without re-encoding: avoids 15-70MB RGB decode + resize + JPEG
+    // re-encode and keeps camera ISP rendering lossless.
+    cand.probe.max_edge() <= max_edge.saturating_add(max_edge / 4)
+}
+
 fn decode_candidate<R: Read + Seek>(
     reader: &mut R,
     file_len: u64,
     cand: JpegCandidate,
     outer_orientation: Option<u16>,
-) -> Result<DynamicImage, String> {
+    max_edge: u32,
+) -> Result<DecodedPreview, String> {
     let bytes = read_jpeg_range(reader, file_len, cand.offset, cand.len)?;
+    let orientation = resolve_preview_orientation(cand.probe, outer_orientation);
+    if can_passthrough_jpeg(cand, orientation, max_edge, bytes.len()) {
+        return Ok(DecodedPreview::RawJpeg(bytes));
+    }
     let img = image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg)
         .map_err(|e| format!("Embedded RAW JPEG decode failed: {e}"))?;
-    let orientation = resolve_preview_orientation(cand.probe, outer_orientation);
-    Ok(apply_exif_orientation(img, orientation))
+    Ok(DecodedPreview::Image(apply_exif_orientation(img, orientation)))
 }
 
 fn decode_candidates_with_fallback<R: Read + Seek>(
@@ -255,12 +273,12 @@ fn decode_candidates_with_fallback<R: Read + Seek>(
     outer_orientation: Option<u16>,
     max_edge: u32,
     prefer_thumbnail: bool,
-) -> Option<DynamicImage> {
+) -> Option<DecodedPreview> {
     let mut pool = candidates.to_vec();
     while !pool.is_empty() {
         let best = select_best_candidate(&pool, max_edge, prefer_thumbnail)?;
-        if let Ok(img) = decode_candidate(reader, file_len, best, outer_orientation) {
-            return Some(img);
+        if let Ok(preview) = decode_candidate(reader, file_len, best, outer_orientation, max_edge) {
+            return Some(preview);
         }
         pool.retain(|c| c.offset != best.offset);
     }
@@ -293,7 +311,7 @@ fn decode_fujifilm_raf<R: Read + Seek>(
     file_len: u64,
     max_edge: u32,
     prefer_thumbnail: bool,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     reader
         .seek(SeekFrom::Start(0x54))
         .map_err(|e| e.to_string())?;
@@ -553,7 +571,7 @@ fn decode_canon_cr3<R: Read + Seek>(
     file_len: u64,
     max_edge: u32,
     prefer_thumbnail: bool,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     let mut orientation = None;
     let mut candidates = Vec::new();
     scan_cr3_boxes(
@@ -585,7 +603,7 @@ fn decode_canon_ciff<R: Read + Seek>(
     le: bool,
     max_edge: u32,
     prefer_thumbnail: bool,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     let ru16 = |b: &[u8]| -> u16 {
         if le {
             u16::from_le_bytes([b[0], b[1]])
@@ -726,7 +744,7 @@ fn decode_minolta_mrw<R: Read + Seek>(
     max_edge: u32,
     prefer_thumbnail: bool,
     mode: RawDecodeMode,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     reader.seek(SeekFrom::Start(4)).map_err(|e| e.to_string())?;
     let mut b4 = [0u8; 4];
     reader.read_exact(&mut b4).map_err(|e| e.to_string())?;
@@ -764,7 +782,7 @@ fn decode_sigma_x3f<R: Read + Seek>(
     file_len: u64,
     max_edge: u32,
     prefer_thumbnail: bool,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     if file_len < 64 {
         return Err("Truncated X3F file.".to_owned());
     }
@@ -983,7 +1001,7 @@ fn decode_tiff_raw_container<R: Read + Seek>(
     max_edge: u32,
     prefer_thumbnail: bool,
     mode: RawDecodeMode,
-) -> Result<DynamicImage, String> {
+) -> Result<DecodedPreview, String> {
     if tiff_base + 8 > file_len {
         return Err("Truncated TIFF RAW header.".to_owned());
     }
@@ -1273,13 +1291,8 @@ fn decode_tiff_raw_container<R: Read + Seek>(
     }
 
     // Tier 1b: Quick bounded header carver in case an unfamiliar MakerNote held a JPEG preview
-    if let Some(mut img) = carve_embedded_jpeg(reader, file_len, max_edge, prefer_thumbnail) {
-        if let Some(o) = outer_orientation {
-            if o > 1 {
-                img = apply_exif_orientation(img, o);
-            }
-        }
-        return Ok(img);
+    if let Some(preview) = carve_embedded_jpeg(reader, file_len, outer_orientation, max_edge, prefer_thumbnail) {
+        return Ok(preview);
     }
 
     if mode == RawDecodeMode::EmbeddedOnly {
@@ -1292,7 +1305,10 @@ fn decode_tiff_raw_container<R: Read + Seek>(
     // Tier 2: Pure-Rust DNG / TIFF raster & Bayer CFA demosaic decoder
     for ifd in select_demosaic_ifds(&mut raw_ifds) {
         if let Ok(img) = decode_raw_ifd(reader, &tc, file_len, &ifd, max_edge) {
-            return Ok(apply_exif_orientation(img, outer_orientation.unwrap_or(1)));
+            return Ok(DecodedPreview::Image(apply_exif_orientation(
+                img,
+                outer_orientation.unwrap_or(1),
+            )));
         }
     }
 
@@ -1513,9 +1529,10 @@ fn scan_olympus_makernote_ifd<R: Read + Seek>(
 fn carve_embedded_jpeg<R: Read + Seek>(
     reader: &mut R,
     file_len: u64,
+    outer_orientation: Option<u16>,
     max_edge: u32,
     prefer_thumbnail: bool,
-) -> Option<DynamicImage> {
+) -> Option<DecodedPreview> {
     let scan_len = file_len.min(4 * 1024 * 1024) as usize;
     if scan_len < 64 {
         return None;
@@ -1552,7 +1569,7 @@ fn carve_embedded_jpeg<R: Read + Seek>(
         reader,
         file_len,
         &candidates,
-        None,
+        outer_orientation,
         max_edge,
         prefer_thumbnail,
     )
