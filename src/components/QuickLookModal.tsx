@@ -33,6 +33,7 @@ import {
   openEntry,
   openSettings,
   parseArchiveViewPath,
+  prewarmPluginPreviews,
   previewCodeWrap,
   previewMarkdownMode,
   previewModel3dDetail,
@@ -190,30 +191,73 @@ export function QuickLookModal() {
     }
   });
 
-  // Pre-warm adjacent entries' SVG raster cache and native OS icons so arrow-stepping feels instant.
+  let lastQuickLookIdx = -1;
+  let lastQuickLookDir: 1 | -1 = 1;
+  let pluginPrefetchTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearPluginPrefetchTimer = () => {
+    if (pluginPrefetchTimer !== undefined) {
+      clearTimeout(pluginPrefetchTimer);
+      pluginPrefetchTimer = undefined;
+    }
+  };
+  cleanup(clearPluginPrefetchTimer);
+
+  // Pre-warm adjacent entries' SVG raster cache, native OS icons, and directional plugin previews
+  // (e.g. PSD/RAW) so left/right arrow-stepping feels as instant as built-in PNGs.
   effect(() => {
+    clearPluginPrefetchTimer();
     const current = quickLookEntry();
-    if (!current) return;
+    if (!current) {
+      lastQuickLookIdx = -1;
+      prewarmPluginPreviews([], 0);
+      return;
+    }
     const list = visibleEntries();
     if (list.length <= 1) return;
     const idx = list.findIndex((e) => e.path === current.path);
     if (idx === -1) return;
-    const neighbors: FileEntry[] = [];
-    for (const delta of [1, -1]) {
+
+    if (lastQuickLookIdx !== -1 && lastQuickLookIdx !== idx) {
+      const forwardDist = (idx - lastQuickLookIdx + list.length) % list.length;
+      const backwardDist = (lastQuickLookIdx - idx + list.length) % list.length;
+      lastQuickLookDir = forwardDist <= backwardDist ? 1 : -1;
+    }
+    lastQuickLookIdx = idx;
+
+    const deltas = lastQuickLookDir === 1 ? [1, 2, -1] : [-1, -2, 1];
+    const seenPaths = new Set<string>([current.path]);
+    const directionalNeighbors: FileEntry[] = [];
+    for (const delta of deltas) {
       const candidate = list[((idx + delta) % list.length + list.length) % list.length];
-      if (candidate && candidate.path !== current.path) {
-        neighbors.push(candidate);
+      if (candidate && !seenPaths.has(candidate.path)) {
+        seenPaths.add(candidate.path);
+        directionalNeighbors.push(candidate);
       }
     }
-    if (neighbors.length === 0) return;
-    const localNeighbors = neighbors.filter((n) => !parseArchiveViewPath(n.path));
-    prewarmSystemIconPaths(localNeighbors, 16);
-    prewarmSystemIconPaths(localNeighbors, 48);
-    for (const n of neighbors) {
-      if (isSvgEntry(n) && !parseArchiveViewPath(n.path)) {
+    if (directionalNeighbors.length === 0) return;
+
+    const immediateNeighbors = directionalNeighbors.slice(0, 2);
+    const localImmediate = immediateNeighbors.filter((n) => !parseArchiveViewPath(n.path));
+    prewarmSystemIconPaths(localImmediate, 16);
+    prewarmSystemIconPaths(localImmediate, 48);
+    for (const n of localImmediate) {
+      if (isSvgEntry(n)) {
         void FilePreview.renderSvg(n.path, 1600).catch(() => {});
       }
     }
+
+    // Wait until the current entry is committed and briefly settled before background plugin
+    // prefetching so rapid arrow scrubbing never queues skipped files.
+    if (committed()?.entry.path !== current.path) return;
+    const localPluginTargets = directionalNeighbors.filter((n) => !parseArchiveViewPath(n.path));
+    if (localPluginTargets.length === 0) return;
+    const limitBytes = previewTextMaxKb() * 1024;
+    pluginPrefetchTimer = setTimeout(() => {
+      pluginPrefetchTimer = undefined;
+      if (quickLookEntry()?.path === current.path) {
+        prewarmPluginPreviews(localPluginTargets, limitBytes);
+      }
+    }, 50);
   });
 
   const isPasswordBlocked = () => {
