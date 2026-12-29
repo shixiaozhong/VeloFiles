@@ -14,6 +14,14 @@ const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
 const _disabledPluginIds = signal<string[]>([]);
 const _pluginSettings = signal<Record<string, Record<string, string | number | boolean>>>({});
 const _legacyPreviewReplaced = signal(false);
+const _pluginDisabledListeners = new Set<(pluginId: string) => void>();
+
+export function onPluginDisabled(listener: (pluginId: string) => void): () => void {
+  _pluginDisabledListeners.add(listener);
+  return () => {
+    _pluginDisabledListeners.delete(listener);
+  };
+}
 
 export const disabledPluginIds = () => _disabledPluginIds();
 export const legacyPreviewReplaced = () => _legacyPreviewReplaced();
@@ -75,6 +83,9 @@ export function setPluginEnabled(pluginId: string, enabled: boolean): void {
       PluginHost.stopService(pluginId);
     } catch {
       // Non-service plugins have no running daemon.
+    }
+    for (const listener of _pluginDisabledListeners) {
+      listener(pluginId);
     }
   }
   _disabledPluginIds.set(Array.from(cur));

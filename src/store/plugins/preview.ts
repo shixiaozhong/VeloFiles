@@ -4,7 +4,7 @@ import { locale } from "../../i18n";
 import { model3dMaxTrisForDetail, previewModel3dDetail, type PreviewModel3dDetail } from "../prefs";
 import { officialCatalog } from "./catalog";
 import { getInstalledPlugin, installedPlugins, isPluginActive } from "./registry";
-import { getResolvedPluginSettings } from "./settings";
+import { getResolvedPluginSettings, onPluginDisabled } from "./settings";
 import {
   isOfficialPreviewPackId, matchesExtList, normalizeExt,
   type InstalledPlugin, type OfficialPluginCatalogItem, type PluginPreviewerContribution,
@@ -85,6 +85,7 @@ const MAX_PLUGIN_PREVIEW_CACHE_ENTRIES = 24;
 const MAX_PLUGIN_PREVIEW_CACHE_BYTES = 64 * 1024 * 1024;
 
 interface CachedPluginPreview {
+  pluginId: string;
   data: FilePreviewResult;
   bytes: number;
 }
@@ -113,7 +114,7 @@ function getCachedPluginPreview(key: string): FilePreviewResult | null {
   return hit.data;
 }
 
-function putCachedPluginPreview(key: string, data: FilePreviewResult): void {
+function putCachedPluginPreview(key: string, pluginId: string, data: FilePreviewResult): void {
   // 3D meshes carry an ephemeral Rust-side `meshId` managed by its own LRU cache; skip JS caching.
   if (data.mode === "model3d") return;
   const bytes = estimatePreviewBytes(data);
@@ -124,7 +125,7 @@ function putCachedPluginPreview(key: string, data: FilePreviewResult): void {
     pluginPreviewCacheBytes -= existing.bytes;
     pluginPreviewCache.delete(key);
   }
-  pluginPreviewCache.set(key, { data, bytes });
+  pluginPreviewCache.set(key, { pluginId, data, bytes });
   pluginPreviewCacheBytes += bytes;
 
   while (
@@ -139,10 +140,21 @@ function putCachedPluginPreview(key: string, data: FilePreviewResult): void {
   }
 }
 
-export function clearPluginPreviewCache(): void {
-  pluginPreviewCache.clear();
-  pluginPreviewCacheBytes = 0;
+export function clearPluginPreviewCache(pluginId?: string): void {
+  if (!pluginId) {
+    pluginPreviewCache.clear();
+    pluginPreviewCacheBytes = 0;
+    return;
+  }
+  for (const [key, entry] of pluginPreviewCache) {
+    if (entry.pluginId === pluginId) {
+      pluginPreviewCacheBytes = Math.max(0, pluginPreviewCacheBytes - entry.bytes);
+      pluginPreviewCache.delete(key);
+    }
+  }
 }
+
+onPluginDisabled((pluginId) => clearPluginPreviewCache(pluginId));
 
 interface PreparedPluginRequest {
   plugin: InstalledPlugin;
@@ -203,7 +215,9 @@ function executePreparedPluginRequest(
     prepared.reqJson,
     20000,
   ).then((data) => {
-    putCachedPluginPreview(prepared.key, data);
+    if (isPluginActive(prepared.plugin.id)) {
+      putCachedPluginPreview(prepared.key, prepared.plugin.id, data);
+    }
     return data;
   });
   pendingPreviews.set(prepared.key, pending);
