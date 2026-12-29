@@ -175,7 +175,14 @@ fn write_zip(
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| ArchiveStop::Error(format!("Invalid path: {src_str}")))?;
-        add_path_to_zip(&mut writer, src, Path::new(root_name), options, &mut buf, ctx)?;
+        add_path_to_zip(
+            &mut writer,
+            src,
+            Path::new(root_name),
+            options,
+            &mut buf,
+            ctx,
+        )?;
     }
 
     ctx.check_cancelled()?;
@@ -250,17 +257,13 @@ fn write_7z(
         ))
     })?;
     let threads = archive_worker_threads(8);
-    let lzma2_cfg: sevenz_rust2::EncoderConfiguration =
-        if threads > 1 && total_bytes >= 512 * 1024 {
-            sevenz_rust2::encoder_options::Lzma2Options::from_level_mt(
-                6,
-                threads,
-                8 * 1024 * 1024,
-            )
+    let lzma2_cfg: sevenz_rust2::EncoderConfiguration = if threads > 1 && total_bytes >= 512 * 1024
+    {
+        sevenz_rust2::encoder_options::Lzma2Options::from_level_mt(6, threads, 8 * 1024 * 1024)
             .into()
-        } else {
-            sevenz_rust2::encoder_options::Lzma2Options::from_level(6).into()
-        };
+    } else {
+        sevenz_rust2::encoder_options::Lzma2Options::from_level(6).into()
+    };
     if let Some(pw) = password {
         let aes_cfg: sevenz_rust2::EncoderConfiguration =
             sevenz_rust2::encoder_options::AesEncoderOptions::new(sevenz_rust2::Password::from(pw))

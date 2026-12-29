@@ -134,16 +134,22 @@ pub(super) fn request(manifest: &MinimalManifest, raw: &str) -> Result<Vec<u8>, 
         if !path.is_absolute() || entry["isDir"] != true || !path.is_dir() {
             return Err("Expected a selected folder".into());
         }
-        let depth = settings["maxDepth"]
+        let option = |field: &str| {
+            spec["listing"][field]
+                .as_str()
+                .and_then(|key| settings.get(key))
+                .unwrap_or(&Value::Null)
+        };
+        let depth = option("depth")
             .as_u64()
-            .or_else(|| settings["maxDepth"].as_str()?.parse().ok())
+            .or_else(|| option("depth").as_str()?.parse().ok())
             .unwrap_or(4);
         let mut listing = Listing {
             max_depth: if tree { depth.clamp(1, 8) as usize } else { 1 },
             limit: if tree { 1200 } else { 50000 },
-            include_files: !tree || settings["includeFiles"] != false,
-            include_hidden: !tree || settings["includeHidden"] == true,
-            ignored: settings["ignorePatterns"]
+            include_files: !tree || option("files") != false,
+            include_hidden: !tree || option("hidden") == true,
+            ignored: option("ignore")
                 .as_str()
                 .unwrap_or("")
                 .split(',')
@@ -173,7 +179,11 @@ mod tests {
         fs::create_dir(dir.join("sub")).unwrap();
         fs::write(dir.join("sub/nested"), "").unwrap();
         let mut manifest: MinimalManifest =
-            serde_json::from_str(include_str!("../../../plugins/export-tree/plugin.json")).unwrap();
+            serde_json::from_value(json!({"id":"fixture.tree","name":"Tree","version":"1.0.0",
+                "runtime":"sidecar","entry":"tree.exe","permissions":["fs:read"],
+                "contributes":{"actions":[{"id":"copy-ascii-tree","input":"tree",
+                    "listing":{"depth":"maxDepth","ignore":"ignorePatterns"}}]}}))
+            .unwrap();
         let raw=json!({"entries":[{"path":dir,"name":"root","isDir":true}],"settings":{"ignorePatterns":"ignored","maxDepth":"1"},"actionId":"copy-ascii-tree"}).to_string();
         let out: Value = serde_json::from_slice(&request(&manifest, &raw).unwrap()).unwrap();
         assert!(out["entries"][0].get("path").is_none());

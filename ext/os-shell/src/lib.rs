@@ -514,9 +514,7 @@ impl OsShell {
     pub async fn system_fonts() -> Vec<String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(fonts::list_system_fonts)
-                .await
-                .unwrap_or_default()
+            blocking(fonts::list_system_fonts).await.unwrap_or_default()
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -705,8 +703,20 @@ mod tests {
                 },
             ]);
             assert_eq!(batch.len(), 3);
-            assert!(batch[0].uri.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
-            assert!(batch[1].uri.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+            assert!(
+                batch[0]
+                    .uri
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("data:image/png;base64,")
+            );
+            assert!(
+                batch[1]
+                    .uri
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("data:image/png;base64,")
+            );
             assert_eq!(batch[1].uri, batch[2].uri);
 
             // Custom-icon folders (`dir:*`) query the real directory path via SHGetFileInfoW.
@@ -773,7 +783,10 @@ mod tests {
     #[test]
     fn lists_system_installed_fonts() {
         let fonts = fonts::list_system_fonts();
-        assert!(!fonts.is_empty(), "expected Windows to report installed system fonts");
+        assert!(
+            !fonts.is_empty(),
+            "expected Windows to report installed system fonts"
+        );
         assert!(
             fonts.iter().all(|f| !f.starts_with('@') && !f.is_empty()),
             "vertical @-prefixed font aliases must be filtered out"
@@ -801,7 +814,10 @@ mod tests {
         let ranks = OsShell::name_sort_ranks(names.clone());
         assert_eq!(ranks.len(), names.len());
         // Natural numeric ordering: file2 < file10, Visual Studio 2022 < Visual Studio Code
-        assert!(ranks[1] < ranks[0], "file2 should sort before file10: {ranks:?}");
+        assert!(
+            ranks[1] < ranks[0],
+            "file2 should sort before file10: {ranks:?}"
+        );
         assert!(
             ranks[6] < ranks[5],
             "Visual Studio 2022 should sort before Visual Studio Code: {ranks:?}"
@@ -1005,7 +1021,10 @@ mod tests {
     fn formats_and_matches_windows_autostart_commands() {
         let exe = r"C:\Program Files\VeloFiles\VeloFiles.exe";
         let cmd = default_handler::format_autostart_command(exe);
-        assert_eq!(cmd, r#""C:\Program Files\VeloFiles\VeloFiles.exe" --autostart"#);
+        assert_eq!(
+            cmd,
+            r#""C:\Program Files\VeloFiles\VeloFiles.exe" --autostart"#
+        );
         assert!(default_handler::command_targets_exe(&cmd, exe));
         assert!(default_handler::command_targets_exe(
             r#""c:\program files\velofiles\velofiles.exe""#,
@@ -1036,9 +1055,17 @@ mod tests {
         ));
 
         assert!(!default_handler::is_startup_approved_disabled(&[]));
-        assert!(!default_handler::is_startup_approved_disabled(&[0x02, 0, 0, 0]));
-        assert!(!default_handler::is_startup_approved_disabled(&[0x06, 0, 0, 0]));
-        assert!(default_handler::is_startup_approved_disabled(&[0x03, 0, 0, 0]));
-        assert!(default_handler::is_startup_approved_disabled(&[0x05, 0, 0, 0]));
+        assert!(!default_handler::is_startup_approved_disabled(&[
+            0x02, 0, 0, 0
+        ]));
+        assert!(!default_handler::is_startup_approved_disabled(&[
+            0x06, 0, 0, 0
+        ]));
+        assert!(default_handler::is_startup_approved_disabled(&[
+            0x03, 0, 0, 0
+        ]));
+        assert!(default_handler::is_startup_approved_disabled(&[
+            0x05, 0, 0, 0
+        ]));
     }
 }

@@ -113,10 +113,10 @@ pub(crate) fn parse_notify_filenames(buf: &[u8], transferred: usize) -> Vec<Stri
                 let p = name_start + i * 2;
                 wide.push(u16::from_le_bytes([buf[p], buf[p + 1]]));
             }
-            if let Ok(name) = String::from_utf16(&wide) {
-                if !name.is_empty() {
-                    out.push(name);
-                }
+            if let Ok(name) = String::from_utf16(&wide)
+                && !name.is_empty()
+            {
+                out.push(name);
             }
         }
 
@@ -212,10 +212,13 @@ mod win {
                 std::fs::OpenOptions::new()
                     .access_mode(1)
                     .custom_flags(0x42000000)
-                    .open(watch_dir).ok()?.into_raw_handle() as isize
+                    .open(watch_dir)
+                    .ok()?
+                    .into_raw_handle() as isize
             };
             #[cfg(not(test))]
-            let dir_handle = plugin_io::call::<usize>(plugin_io::Op::Watch(watch_dir.into())).ok()? as isize;
+            let dir_handle =
+                plugin_io::call::<usize>(plugin_io::Op::Watch(watch_dir.into())).ok()? as isize;
             if dir_handle == INVALID_HANDLE_VALUE || dir_handle == 0 {
                 return None;
             }
@@ -421,12 +424,10 @@ mod win {
                 if !git_dir_key.is_empty()
                     && git_dir_key != repo_key
                     && !git_dir_key.starts_with(&inside_prefix)
-                {
-                    if let Some(meta_watcher) =
+                    && let Some(meta_watcher) =
                         SubtreeWatcher::spawn(&git_dir, repo_key, repo_root, true)
-                    {
-                        watchers.push(meta_watcher);
-                    }
+                {
+                    watchers.push(meta_watcher);
                 }
             }
 
@@ -591,9 +592,9 @@ mod win {
                 .keys()
                 .filter(|k| {
                     let k_pref = with_sep(k);
-                    targets.iter().any(|t| {
-                        *k == t || k.starts_with(&with_sep(t)) || t.starts_with(&k_pref)
-                    })
+                    targets
+                        .iter()
+                        .any(|t| *k == t || k.starts_with(&with_sep(t)) || t.starts_with(&k_pref))
                 })
                 .cloned()
                 .collect();

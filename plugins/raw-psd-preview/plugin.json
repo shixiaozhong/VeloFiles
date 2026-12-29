@@ -34,9 +34,10 @@
     "相机"
   ],
   "official": true,
-  "minAppVersion": "0.5.0",
+  "extensionApi": "1.0",
   "runtime": "sidecar",
-  "sandbox": "preview-v1",
+  "sandbox": "capabilities-v1",
+  "capabilities": ["preview-v1"],
   "workerProtocol": "framed-v1",
   "entry": "velofiles-raw-psd-preview.exe",
   "permissions": ["fs:read"],

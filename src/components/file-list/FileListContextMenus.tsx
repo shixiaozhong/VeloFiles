@@ -1,3 +1,4 @@
+import { ExtensionMenu } from "../ExtensionSlots";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { NewMenuItems } from "../NewMenuItems";
@@ -394,6 +395,7 @@ export function EntryContextMenuItems(props: {
         shortcut={shortcutLabel("properties")}
         onSelect={() => openProperties(props.entry())}
       />
+      <ExtensionMenu context={entryContextKind()} />
       <If when={pluginActions().length > 0 && pluginActions().length <= 2}>
         <MenuSeparator />
         <Each of={pluginActions()} key={(m) => `${m.plugin.id}:${m.action.id}`}>
@@ -622,6 +624,7 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
         shortcut={shortcutLabel("properties")}
         onSelect={() => void openFolderProperties(folderPath())}
       />
+      <ExtensionMenu context="background" />
       <If when={bgPluginActions().length > 0}>
         <MenuSeparator />
         <Each of={bgPluginActions()} key={(m) => `${m.plugin.id}:${m.action.id}`}>

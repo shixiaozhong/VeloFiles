@@ -116,6 +116,8 @@ fn clear_readonly_if_needed(fs_path: &Path) {
     if let Ok(meta) = fs::symlink_metadata(fs_path) {
         let mut perms = meta.permissions();
         if perms.readonly() {
+            // Windows only clears FILE_ATTRIBUTE_READONLY here; the Unix world-writable concern does not apply.
+            #[allow(clippy::permissions_set_readonly_false)]
             perms.set_readonly(false);
             let _ = fs::set_permissions(fs_path, perms);
         }
@@ -136,7 +138,12 @@ fn maybe_update_current_name(job: &DeleteJob, path: &Path) {
     }
     if job
         .last_name_update_ms
-        .compare_exchange(prev, elapsed_ms.max(1), Ordering::Relaxed, Ordering::Relaxed)
+        .compare_exchange(
+            prev,
+            elapsed_ms.max(1),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        )
         .is_ok()
         && let Ok(mut snap) = job.snapshot.try_lock()
     {
@@ -259,7 +266,11 @@ fn scan_top_level_plan(raw_path: String, job: &DeleteJob) -> Result<TopLevelPlan
     Ok(plan)
 }
 
-fn remove_leaf(leaf: &LeafEntry, job: &DeleteJob, abort: Option<&AtomicBool>) -> Result<(), DeleteStop> {
+fn remove_leaf(
+    leaf: &LeafEntry,
+    job: &DeleteJob,
+    abort: Option<&AtomicBool>,
+) -> Result<(), DeleteStop> {
     if job.cancel.load(Ordering::Relaxed) || abort.is_some_and(|a| a.load(Ordering::Relaxed)) {
         return Err(DeleteStop::Cancelled);
     }

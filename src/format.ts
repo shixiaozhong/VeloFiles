@@ -1,3 +1,5 @@
+import { formatBytes, folderTitleFromPath } from "../sdk/format";
+export { formatBytes, folderTitleFromPath };
 import { locale, localeSettings, type LocaleSettings } from "nsh";
 import { fileURLToPath, pathToFileURL } from "url";
 import type { FileEntry, FileKind } from "explorer-fs";
@@ -23,25 +25,7 @@ export function displayEntryName(entry: FileEntry, showExtensions: boolean): str
   return entry.name.slice(0, lastDot);
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${Math.floor(bytes)} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let val = bytes / 1024;
-  let idx = 0;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  // Match Windows File Explorer (`StrFormatByteSizeEx` with truncation) so 399.93 GB shows as 399 GB.
-  if (val >= 100) {
-    return `${Math.floor(val + 1e-9)} ${units[idx]}`;
-  }
-  if (val >= 10) {
-    return `${(Math.floor(val * 10 + 1e-9) / 10).toFixed(1)} ${units[idx]}`;
-  }
-  return `${(Math.floor(val * 100 + 1e-9) / 100).toFixed(2)} ${units[idx]}`;
-}
+
 
 let cachedCollatorLocale: string | null = null;
 let cachedCollator: Intl.Collator | null = null;
@@ -297,12 +281,7 @@ export function quickAccessIcon(id: string): IconName {
   }
 }
 
-export function folderTitleFromPath(path: string): string {
-  const clean = path.replace(/[\\/]+$/, "");
-  if (!clean) return path || "/";
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || clean;
-}
+
 
 const PREVIEWABLE_IMAGE_EXTS = new Set([
   "png",

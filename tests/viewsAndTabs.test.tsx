@@ -1118,7 +1118,9 @@ test("AddressBar collapses overflowing ancestor breadcrumbs into a dropdown and 
   expect(layout.visible.every((v) => v.maxTextWidth <= 360)).toBe(true);
 
   const curDir = FileSystem.currentDir();
-  const root = FileSystem.createDir(`${curDir}\\.nsh`, `crumb-ovf-${Date.now()}`);
+  const ancestor = FileSystem.createDir(`${curDir}\\.nsh`, `crumb-ovf-${Date.now()}`);
+  // The standalone host can have several .nsh ancestors. Select this test's own folder.
+  const root = FileSystem.createDir(ancestor, "target-" + Date.now());
   const mid = FileSystem.createDir(root, "parent_segment_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   const leaf = FileSystem.createDir(mid, "child_segment_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
   FileSystem.writeTextFile(`${leaf}\\hello.txt`, "ok");
@@ -1132,12 +1134,13 @@ test("AddressBar collapses overflowing ancestor breadcrumbs into a dropdown and 
     // Overflow button appears for the deeply nested long path and navigates back to a collapsed ancestor
     await app.waitFor("id:addressbar-overflow-btn");
     await app.press("id:addressbar-overflow-btn");
-    await app.waitFor("label:.nsh");
-    await app.press("label:.nsh");
+    const item = "label:" + folderTitleFromPath(ancestor);
+    await app.waitFor(item);
+    await app.press(item);
     const rootName = folderTitleFromPath(root);
     await app.waitFor(`label:${rootName}`);
   } finally {
-    FileSystem.deleteEntries([root]);
+    FileSystem.deleteEntries([ancestor]);
   }
 });
 

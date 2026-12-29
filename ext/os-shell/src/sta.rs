@@ -42,12 +42,7 @@ mod imp {
         > = const { RefCell::new(None) };
     }
 
-    unsafe extern "system" fn wndproc(
-        hwnd: HWND,
-        msg: u32,
-        wp: WPARAM,
-        lp: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if msg == WM_RUN {
             drain(hwnd);
             return LRESULT(0);

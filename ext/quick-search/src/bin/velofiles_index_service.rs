@@ -250,7 +250,9 @@ mod service_app {
                             .collect()
                     });
 
-                    if epoch.load(Ordering::Acquire) != my_epoch || STOP_FLAG.load(Ordering::Acquire) {
+                    if epoch.load(Ordering::Acquire) != my_epoch
+                        || STOP_FLAG.load(Ordering::Acquire)
+                    {
                         return;
                     }
 
@@ -264,7 +266,8 @@ mod service_app {
                     }
 
                     let has_usn = vols.iter().any(|v| v.journal_id != 0);
-                    let elapsed_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+                    let elapsed_ms =
+                        (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
                     {
                         let mut guard = corpus.write().unwrap_or_else(|e| e.into_inner());
                         guard.volumes = vols;
@@ -299,7 +302,8 @@ mod service_app {
                                             || ep.load(Ordering::Acquire) != my_epoch
                                     },
                                     |rel, is_delete, is_dir| {
-                                        let mut guard = c.write().unwrap_or_else(|e| e.into_inner());
+                                        let mut guard =
+                                            c.write().unwrap_or_else(|e| e.into_inner());
                                         if let Some(vol) = guard
                                             .volumes
                                             .iter_mut()
@@ -360,7 +364,8 @@ mod service_app {
                 PipeRequest::Heartbeat { idle } => {
                     let prev_idle = self.ui_idle.swap(idle, Ordering::AcqRel);
                     self.wake_if_standby();
-                    if idle && (!prev_idle || !self.trimmed_since_activity.load(Ordering::Acquire)) {
+                    if idle && (!prev_idle || !self.trimmed_since_activity.load(Ordering::Acquire))
+                    {
                         self.maybe_trim_for_light_sleep();
                     }
                     PipeResponse::Ack {
@@ -402,11 +407,7 @@ mod service_app {
                 PipeRequest::Status => {
                     self.wake_if_standby();
                     let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
-                    let indexed_files: u32 = guard
-                        .volumes
-                        .iter()
-                        .map(|v| v.live_count)
-                        .sum();
+                    let indexed_files: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
                     let indexed_volumes = guard.volumes.iter().map(|v| v.root.clone()).collect();
                     PipeResponse::Status {
                         state: guard.state.clone(),
@@ -468,11 +469,7 @@ mod service_app {
                     let started = Instant::now();
                     let parsed = parse_query(&query, &scope);
                     let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
-                    let total_indexed: u32 = guard
-                        .volumes
-                        .iter()
-                        .map(|v| v.live_count)
-                        .sum();
+                    let total_indexed: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
                     let empty_mru: HashMap<String, u32> = HashMap::new();
                     let (hits, queue_ms) = search_volumes_raw(
                         &guard.volumes,
@@ -759,11 +756,7 @@ mod service_app {
     unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
         let name_w = to_wide(SERVICE_NAME);
         let Ok(handle) = (unsafe {
-            RegisterServiceCtrlHandlerExW(
-                PCWSTR(name_w.as_ptr()),
-                Some(service_ctrl_handler),
-                None,
-            )
+            RegisterServiceCtrlHandlerExW(PCWSTR(name_w.as_ptr()), Some(service_ctrl_handler), None)
         }) else {
             return;
         };
@@ -800,14 +793,14 @@ fn main() {
     #[cfg(windows)]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        if let [arg] = args.as_slice() {
-            if matches!(arg.as_str(), "--install" | "--uninstall") {
-                if let Err(reason) = setup::run(arg == "--install") {
-                    eprintln!("Index service setup failed: {reason:?}");
-                    std::process::exit(reason as i32);
-                }
-                return;
+        if let [arg] = args.as_slice()
+            && matches!(arg.as_str(), "--install" | "--uninstall")
+        {
+            if let Err(reason) = setup::run(arg == "--install") {
+                eprintln!("Index service setup failed: {reason:?}");
+                std::process::exit(reason as i32);
             }
+            return;
         }
         if args.iter().any(|a| a == "--console") {
             eprintln!("Running VeloFiles Index Service in console mode…");

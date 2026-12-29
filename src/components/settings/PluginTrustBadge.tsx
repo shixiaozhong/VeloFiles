@@ -10,7 +10,7 @@ export function PluginTrustBadge(props: {
   manifest: PluginManifest;
   testID: string;
 }) {
-  const publisher = () => props.manifest.official && props.manifest.verifiedPublisher?.trim();
+  const publisher = () => props.manifest.verifiedPublisher?.trim();
   const hint = () => t("settings.plugins.officialHint", { name: publisher() || "" });
   return (
     <If when={publisher()}>

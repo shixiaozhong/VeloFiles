@@ -26,13 +26,15 @@ export function PluginNameWithVersion(props: {
   );
 }
 
-export function sandboxLabel(policy?: PluginSandbox): string {
+export function sandboxLabel(policy?: PluginSandbox, capabilities?: PluginManifest["capabilities"]): string {
+  if (policy === "capabilities-v1") return (capabilities ?? []).map((cap) => sandboxLabel(cap)).join(" · ");
   switch (policy) {
     case "selected-files-v1": return t("settings.plugins.sandboxFiles");
+    case "rpc-v1": return t("settings.plugins.sandboxRpc");
     case "metadata-v1": return t("settings.plugins.sandboxMetadata");
     case "preview-v1": return t("settings.plugins.sandboxPreview");
     case "transform-v1": return t("settings.plugins.sandboxTransform");
-    case "repository-status-v1": return t("settings.plugins.sandboxRepository");
+    case "workspace-tool-v1": return t("settings.plugins.sandboxWorkspaceTool");
     case "directory-plan-v1": return t("settings.plugins.sandboxPlan");
     case "directory-query-v1": return t("settings.plugins.sandboxQuery");
     default: return t("settings.plugins.officialRequired");
@@ -47,7 +49,7 @@ export function permissionLabel(perm: PluginPermission): string {
     case "fs:delete": return t("settings.plugins.trashPermission");
     case "clipboard:read": return t("settings.plugins.readClipboard");
     case "clipboard:write": return t("settings.plugins.writeClipboard");
-    case "git:status": return t("settings.plugins.permGitStatus");
+    case "tool:query": return t("settings.plugins.permToolQuery");
     default: return perm;
   }
 }
@@ -93,11 +95,14 @@ export function PluginAccessDialog(props: { windowId: string }) {
                 {m().verifiedPublisher ? t("settings.plugins.verifiedPublisher", {name: m().verifiedPublisher!}) : t("settings.plugins.officialRequired")}
               </Text>
             </View>
-            <Text class="text-foreground">
-              {sandboxLabel(m().sandbox)}
-            </Text>
+            <If when={m().ui}>
+              <Text class="text-foreground">{t("settings.plugins.uiTrust")}</Text>
+            </If>
+            <If when={m().sandbox}>
+              <Text class="text-foreground">{sandboxLabel(m().sandbox, m().capabilities)}</Text>
+            </If>
             <Text class="font-semibold text-foreground">
-              {m().permissions?.length ? t("settings.plugins.reviewPermissions") : t("settings.plugins.noPermissions")}
+              {m().runtime === "nsh-extension" ? t("settings.plugins.uiOnly") : m().permissions?.length ? t("settings.plugins.reviewPermissions") : t("settings.plugins.noPermissions")}
             </Text>
             <View class="flex-row flex-wrap gap-2">
               <Each of={m().permissions ?? []} key={(p) => p}>

@@ -61,12 +61,9 @@ export {
   deriveAccentPaletteFromHex,
   DISK_TREE_AGE_KEYS,
   getDiskTreeVizPalette,
-  getModel3dViewportTheme,
   isAccentColor,
   isColorStyle,
   isThemePreference,
-  MODEL3D_VIEWPORT_DARK,
-  MODEL3D_VIEWPORT_LIGHT,
   normalizeHexColor,
   resolveAccentSeedHex,
 } from "./themes";
@@ -77,6 +74,5 @@ export type {
   DerivedAccentPalette,
   DiskTreeAgeKey,
   DiskTreeVizPalette,
-  Model3dViewportTheme,
   ThemePreference,
 } from "./themes";

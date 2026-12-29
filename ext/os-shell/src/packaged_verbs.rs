@@ -191,10 +191,8 @@ mod win {
     };
     use windows::core::{GUID, HRESULT, Interface, PCWSTR, PWSTR, s};
 
-    const PACKAGES_KEY: &str =
-        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-    const BLOCKED_KEY: &str =
-        r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
+    const PACKAGES_KEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    const BLOCKED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
 
     const ECS_DISABLED: u32 = 0x1;
     const ECS_HIDDEN: u32 = 0x2;
@@ -389,11 +387,8 @@ mod win {
         None
     }
 
-    type DllGetClassObjectFn = unsafe extern "system" fn(
-        *const GUID,
-        *const GUID,
-        *mut *mut std::ffi::c_void,
-    ) -> HRESULT;
+    type DllGetClassObjectFn =
+        unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
 
     fn resolve_packaged_com_dll_path(
         clsid_str: &str,
@@ -460,10 +455,7 @@ mod win {
         resolved
     }
 
-    fn create_from_get_class_object(
-        clsid: &GUID,
-        proc_addr: usize,
-    ) -> Option<IExplorerCommand> {
+    fn create_from_get_class_object(clsid: &GUID, proc_addr: usize) -> Option<IExplorerCommand> {
         if proc_addr == 0 {
             return None;
         }
@@ -492,12 +484,8 @@ mod win {
         let dll_path = resolve_packaged_com_dll_path(clsid_str, package_full, package_root)?;
         let w = wide(&dll_path.to_string_lossy());
         unsafe {
-            let hmod = LoadLibraryExW(
-                PCWSTR(w.as_ptr()),
-                None,
-                LOAD_WITH_ALTERED_SEARCH_PATH,
-            )
-            .ok()?;
+            let hmod =
+                LoadLibraryExW(PCWSTR(w.as_ptr()), None, LOAD_WITH_ALTERED_SEARCH_PATH).ok()?;
             let mut pinned = windows::Win32::Foundation::HMODULE::default();
             let _ = GetModuleHandleExW(
                 GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
@@ -537,9 +525,8 @@ mod win {
             }
         }
 
-        let made: windows::core::Result<IExplorerCommand> = unsafe {
-            CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER)
-        };
+        let made: windows::core::Result<IExplorerCommand> =
+            unsafe { CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER) };
         if let Ok(cmd) = made {
             let mut guard = CLASS_LOADER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             guard
@@ -656,13 +643,11 @@ mod win {
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| {
-                        let lower = n.to_ascii_lowercase();
-                        lower.starts_with(&prefix.to_ascii_lowercase())
-                            && lower.ends_with(&suffix.to_ascii_lowercase())
-                    })
+                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                    let lower = n.to_ascii_lowercase();
+                    lower.starts_with(&prefix.to_ascii_lowercase())
+                        && lower.ends_with(&suffix.to_ascii_lowercase())
+                })
             })
             .collect();
         // Prefer scale-100 / scale-125 / scale-150 / targetsize-24 / targetsize-32 / unplated
@@ -742,10 +727,7 @@ mod win {
             },
             None => (s, None),
         };
-        let norm = path_str
-            .trim()
-            .trim_matches('"')
-            .replace('/', "\\");
+        let norm = path_str.trim().trim_matches('"').replace('/', "\\");
         if norm.is_empty() {
             return None;
         }
@@ -947,9 +929,7 @@ mod win {
             .into_iter()
             .filter(|d| {
                 applies(&d.types, items, background)
-                    && !blocked
-                        .iter()
-                        .any(|b| b.eq_ignore_ascii_case(&d.clsid_str))
+                    && !blocked.iter().any(|b| b.eq_ignore_ascii_case(&d.clsid_str))
             })
             .collect();
 
@@ -1045,8 +1025,8 @@ mod win {
 
     /// Invokes a stored `IExplorerCommand` on the STA thread.
     pub fn invoke_command(cmd: &IExplorerCommand, items: &[PathBuf]) -> Result<(), String> {
-        let array = make_item_array(items)
-            .map_err(|e| format!("Could not build ShellItemArray: {e}"))?;
+        let array =
+            make_item_array(items).map_err(|e| format!("Could not build ShellItemArray: {e}"))?;
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
             cmd.Invoke(&array, None)

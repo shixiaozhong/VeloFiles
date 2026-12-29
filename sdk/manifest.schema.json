@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/PluginManifest",
+  "$defs": {
+    "PluginPermission": {
+      "enum": [
+        "fs:read",
+        "fs:read-selected",
+        "fs:write",
+        "fs:delete",
+        "tool:query",
+        "clipboard:read",
+        "clipboard:write"
+      ]
+    },
+    "PluginCapability": {
+      "enum": [
+        "selected-files-v1",
+        "metadata-v1",
+        "rpc-v1",
+        "transform-v1",
+        "preview-v1",
+        "directory-query-v1",
+        "directory-plan-v1",
+        "workspace-tool-v1"
+      ]
+    },
+    "PluginSandbox": {
+      "enum": [
+        "capabilities-v1",
+        "selected-files-v1",
+        "metadata-v1",
+        "rpc-v1",
+        "transform-v1",
+        "preview-v1",
+        "directory-query-v1",
+        "directory-plan-v1",
+        "workspace-tool-v1"
+      ]
+    },
+    "PluginRuntime": {
+      "enum": [
+        "sidecar",
+        "nsh-extension"
+      ]
+    },
+    "PluginCategory": {
+      "enum": [
+        "preview",
+        "files",
+        "media",
+        "developer",
+        "automation"
+      ]
+    },
+    "PluginActionSelection": {
+      "enum": [
+        "single",
+        "multiple",
+        "any"
+      ]
+    },
+    "PluginActionContext": {
+      "enum": [
+        "file",
+        "dir",
+        "background"
+      ]
+    },
+    "ExtensionApi": {
+      "enum": ["1.0"]
+    },
+    "PluginUI": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "enum": [
+            "nsh-extension"
+          ]
+        },
+        "entry": {
+          "enum": [
+            "ui.nshpkg"
+          ]
+        },
+        "api": {
+          "$ref": "#/$defs/ExtensionApi"
+        },
+        "build": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "runtime",
+        "entry",
+        "api",
+        "build"
+      ],
+      "additionalProperties": false
+    },
+    "PluginPreviewerContribution": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "extensions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "priority": {
+          "type": "number"
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "id",
+        "extensions"
+      ],
+      "additionalProperties": false
+    },
+    "PluginActionContribution": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "titleZh": {
+          "type": "string"
+        },
+        "effect": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "contexts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginActionContext"
+          }
+        },
+        "selection": {
+          "$ref": "#/$defs/PluginActionSelection"
+        },
+        "extensions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "readClipboard": {
+          "type": "boolean"
+        },
+        "input": {
+          "enum": [
+            "names",
+            "paths",
+            "children",
+            "tree"
+          ]
+        },
+        "settingKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "listing": {
+          "type": "object",
+          "properties": {
+            "depth": {
+              "type": "string"
+            },
+            "files": {
+              "type": "string"
+            },
+            "hidden": {
+              "type": "string"
+            },
+            "ignore": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "outputExtensions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outputSuffixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outputFolder": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "value",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "transport": {
+          "enum": [
+            "metadata-v1",
+            "selected-files-v1",
+            "transform-v1"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSettingOption": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "labelZh": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSettingSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "boolean",
+            "select",
+            "string",
+            "number"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "titleZh": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "descriptionZh": {
+          "type": "string"
+        },
+        "default": {
+          "type": [
+            "string",
+            "boolean",
+            "number"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSettingOption"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "type",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "PluginMigration": {
+      "type": "object",
+      "properties": {
+        "replaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "legacyFlag": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "preferences": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "storage": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "WorkspaceTool": {
+      "type": "object",
+      "properties": {
+        "program": {
+          "type": "string"
+        },
+        "marker": {
+          "type": "string"
+        },
+        "probe": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "versionPrefix": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pointer": {
+          "type": "string"
+        },
+        "backlink": {
+          "type": "string"
+        },
+        "index": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "head": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "shared": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "program",
+        "marker",
+        "probe",
+        "versionPrefix",
+        "args",
+        "env",
+        "index",
+        "head"
+      ],
+      "additionalProperties": false
+    },
+    "PluginContributions": {
+      "type": "object",
+      "properties": {
+        "rpc": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "privateSettings": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        "virtualFolders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scheme": {
+                "type": "string"
+              },
+              "protocol": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scheme",
+              "protocol"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "previewers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginPreviewerContribution"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginActionContribution"
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSettingSchema"
+          }
+        },
+        "tool": {
+          "$ref": "#/$defs/WorkspaceTool"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "PluginManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number"
+        },
+        "id": {
+          "pattern": "^official\\.[a-z0-9]+(-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nameZh": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "beta": {
+          "type": "boolean"
+        },
+        "author": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "descriptionZh": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/PluginCategory"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "official": {
+          "const": true,
+          "type": "boolean"
+        },
+        "extensionApi": {
+          "$ref": "#/$defs/ExtensionApi"
+        },
+        "runtime": {
+          "$ref": "#/$defs/PluginRuntime"
+        },
+        "ui": {
+          "$ref": "#/$defs/PluginUI"
+        },
+        "workerProtocol": {
+          "enum": [
+            "framed-v1"
+          ]
+        },
+        "sandbox": {
+          "$ref": "#/$defs/PluginSandbox"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginCapability"
+          }
+        },
+        "entry": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginPermission"
+          }
+        },
+        "contributes": {
+          "$ref": "#/$defs/PluginContributions"
+        },
+        "migration": {
+          "$ref": "#/$defs/PluginMigration"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "runtime",
+        "entry"
+      ],
+      "anyOf": [
+        { "required": ["ui"] },
+        { "required": ["extensionApi"] }
+      ],
+      "additionalProperties": false
+    }
+  },
+  "x-access": {
+    "selected-files-v1": {
+      "required": [
+        "fs:read-selected"
+      ],
+      "optional": [
+        "clipboard:read",
+        "clipboard:write"
+      ]
+    },
+    "metadata-v1": {
+      "required": [],
+      "optional": [
+        "fs:read",
+        "fs:write",
+        "clipboard:write"
+      ]
+    },
+    "rpc-v1": {
+      "required": [],
+      "optional": []
+    },
+    "transform-v1": {
+      "required": [
+        "fs:read",
+        "fs:write"
+      ],
+      "optional": []
+    },
+    "preview-v1": {
+      "required": [
+        "fs:read"
+      ],
+      "optional": []
+    },
+    "directory-query-v1": {
+      "required": [
+        "fs:read"
+      ],
+      "optional": []
+    },
+    "directory-plan-v1": {
+      "required": [
+        "fs:read",
+        "fs:write"
+      ],
+      "optional": [
+        "clipboard:read",
+        "clipboard:write"
+      ]
+    },
+    "workspace-tool-v1": {
+      "required": [
+        "fs:read",
+        "tool:query"
+      ],
+      "optional": []
+    }
+  }
+}

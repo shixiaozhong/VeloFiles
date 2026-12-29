@@ -1,19 +1,20 @@
+import { legacyPreference } from "../preferences/persistence";
 import { batch, signal, Storage } from "nsh";
 import { PluginHost } from "plugin-host";
 import { logWarn } from "../../logger";
-import { previewModel3dDetail, setPreviewModel3dDetail, type PreviewModel3dDetail } from "../prefs";
-import { isOfficialPreviewPackId, type InstalledPlugin, type PluginManifest } from "./types";
+import { type InstalledPlugin, type PluginManifest } from "./types";
 
+const legacyFlags: Record<string, true> = {};
 interface PersistedPluginPrefs {
   disabledIds?: string[];
   settings?: Record<string, Record<string, string | number | boolean>>;
-  legacyPreviewReplaced?: boolean;
+  migratedIds?: string[];
 }
 
 const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
 const _disabledPluginIds = signal<string[]>([]);
 const _pluginSettings = signal<Record<string, Record<string, string | number | boolean>>>({});
-const _legacyPreviewReplaced = signal(false);
+const _migratedIds = signal<string[]>([]);
 const _pluginDisabledListeners = new Set<(pluginId: string) => void>();
 
 export function onPluginDisabled(listener: (pluginId: string) => void): () => void {
@@ -24,16 +25,20 @@ export function onPluginDisabled(listener: (pluginId: string) => void): () => vo
 }
 
 export const disabledPluginIds = () => _disabledPluginIds();
-export const legacyPreviewReplaced = () => _legacyPreviewReplaced();
+export const migratedIds = () => _migratedIds();
 
-export function markPreviewReplaced(replacement: string, previous?: { id: string; enabled: boolean }) {
-  _legacyPreviewReplaced.set(true);
+export function wasReplaced(id: string, flag?: string) {
+  return migratedIds().includes(id) || (!!flag && legacyFlags[flag] === true);
+}
+export function markReplaced(replacement: string, sources: string[], flags: string[], previous?: { id: string; enabled: boolean }) {
+  for (const flag of flags) if (/^legacy[A-Z][A-Za-z0-9]+$/.test(flag)) legacyFlags[flag] = true;
+  _migratedIds.update((old) => [...new Set([...old, ...sources])]);
   if (previous) {
     _pluginSettings.update((prev) => ({
       ...prev,
       [replacement]: { ...prev[previous.id], ...prev[replacement] },
     }));
-    setPluginEnabled(replacement, previous.enabled);
+    setPluginPreference(replacement, previous.enabled);
   } else {
     persistPluginPrefs();
   }
@@ -43,7 +48,8 @@ function persistPluginPrefs(): void {
   const payload: PersistedPluginPrefs = {
     disabledIds: _disabledPluginIds(),
     settings: _pluginSettings(),
-    legacyPreviewReplaced: _legacyPreviewReplaced(),
+    migratedIds: migratedIds(),
+    ...legacyFlags,
   };
   void Storage.setItem(PLUGINS_STORAGE_KEY, JSON.stringify(payload)).catch((err) => {
     logWarn("plugins", "Failed to persist plugin preferences", err);
@@ -56,7 +62,10 @@ export const settingsHydrated: Promise<void> = Storage.getItem(PLUGINS_STORAGE_K
       try {
         const saved = JSON.parse(raw) as PersistedPluginPrefs;
         batch(() => {
-          _legacyPreviewReplaced.set(saved.legacyPreviewReplaced === true);
+          for (const [flag, value] of Object.entries(saved)) {
+            if (/^legacy[A-Z][A-Za-z0-9]+$/.test(flag) && value === true) legacyFlags[flag] = true;
+          }
+          _migratedIds.set(Array.isArray(saved.migratedIds) ? saved.migratedIds.filter((id) => typeof id === "string") : []);
           if (Array.isArray(saved.disabledIds)) {
             _disabledPluginIds.set(
               saved.disabledIds.filter((id): id is string => typeof id === "string"),
@@ -73,22 +82,34 @@ export const settingsHydrated: Promise<void> = Storage.getItem(PLUGINS_STORAGE_K
   })
   .catch(() => {});
 
-export function setPluginEnabled(pluginId: string, enabled: boolean): void {
+// Installation and migration already hold the runtime lock.
+export function setPluginPreference(pluginId: string, enabled: boolean): void {
   const cur = new Set(_disabledPluginIds());
+  PluginHost.setPluginDisabled(pluginId, !enabled);
   if (enabled) {
     cur.delete(pluginId);
   } else {
     cur.add(pluginId);
-    try {
-      PluginHost.stopService(pluginId);
-    } catch {
-      // Non-service plugins have no running daemon.
-    }
     for (const listener of _pluginDisabledListeners) {
       listener(pluginId);
     }
   }
   _disabledPluginIds.set(Array.from(cur));
+  persistPluginPrefs();
+}
+
+export function importPluginPreferences(id: string, mapping?: Record<string, string>) {
+  if (!mapping) return;
+  const values: Record<string, string | number | boolean> = {};
+  for (const [source, key] of Object.entries(mapping)) {
+    if (!key || getSavedPluginSettingValue(id, key) !== undefined) continue;
+    const value = legacyPreference(source);
+    if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") {
+      values[key] = value;
+    }
+  }
+  if (!Object.keys(values).length) return;
+  _pluginSettings.update((prev) => ({ ...prev, [id]: { ...values, ...prev[id] } }));
   persistPluginPrefs();
 }
 
@@ -104,9 +125,6 @@ export function getPluginSettingValue(
   key: string,
 ): string | number | boolean | undefined {
   const manifest = "manifest" in plugin ? plugin.manifest : plugin;
-  if (isOfficialPreviewPackId(manifest.id) && key === "detail") {
-    return previewModel3dDetail();
-  }
   const saved = _pluginSettings()[manifest.id]?.[key];
   if (saved !== undefined) return saved;
   const schema = manifest.contributes?.settings?.find((s) => s.key === key);
@@ -133,16 +151,6 @@ export function setPluginSettingValue(
   value: string | number | boolean,
   options: { persist?: boolean } = {},
 ): void {
-  if (isOfficialPreviewPackId(pluginId) && key === "detail") {
-    if (
-      value === "fast" ||
-      value === "balanced" ||
-      value === "high" ||
-      value === "original"
-    ) {
-      setPreviewModel3dDetail(value as PreviewModel3dDetail);
-    }
-  }
   _pluginSettings.update((prev) => ({
     ...prev,
     [pluginId]: {

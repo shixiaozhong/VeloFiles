@@ -4,7 +4,7 @@ import { registerTask, type BackgroundTask, type TaskResult } from "./background
 type Subscribe = (jobId: number, notify: () => void) => () => void;
 
 /** A channel owns its native reader and either a timer or a progress subscription. */
-export function createJobChannels(kind: "gitStatus" | "folderSize", updates: number | Subscribe) {
+export function createJobChannels(kind: "extension" | "folderSize", updates: number | Subscribe) {
   const channels = new Map<string, BackgroundTask>();
 
   function stop(channel: string) {

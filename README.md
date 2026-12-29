@@ -94,7 +94,7 @@ Plugin support is currently in development. The screenshot below shows the devel
 <summary>How do I install and monitor plugins?</summary>
 
 - Check response times, CPU and memory under **Activity**. Disable plugins under **Installed**.
-- Install plugins from **Settings → Plugins → Browse Plugins**. VeloFiles only installs and runs plugins signed by VeloFiles. Plugins run in Windows AppContainer. Review the requested access before installing.
+- Install plugins from **Settings → Plugins → Browse Plugins**. VeloFiles only installs and runs plugins signed by VeloFiles. Native processes run in Windows AppContainer. Reviewed [NSH UI extensions](docs/EXTENSIONS.md) share VeloFiles’ access. Review the requested access before installing.
 
 </details>
 

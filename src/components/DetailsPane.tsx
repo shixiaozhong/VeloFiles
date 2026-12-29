@@ -1,3 +1,5 @@
+import { PluginViews } from "./ExtensionSlots";
+import { rendererFor } from "../store/plugins/extensions/kernel";
 import { panelStyle, rowShape } from "../ui/chrome";
 import { computed, Image, Scroll, signal, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
@@ -14,7 +16,6 @@ import {
 } from "../format";
 import { t } from "../i18n";
 import { FileEntryIcon } from "./FileEntryIcon";
-import { Model3dViewer } from "./Model3dViewer";
 import { createRasterSource, imageRevision } from "./preview/rasterSource";
 import { DETAILS_THUMBNAIL_EDGE } from "./file-list/shellThumbnailCache";
 import { requestSettingsSection } from "./settings/settingsShared";
@@ -27,15 +28,12 @@ import {
   installedPlugins,
   isArchiveView,
   isBrowsableArchivePath,
-  isModel3dPluginActive,
   openArchiveInExplorer,
   openEntry,
   openQuickLook,
   openSettings,
   parseArchiveViewPath,
-  previewDetailsPane3d,
   previewDetailsPaneText,
-  previewModel3dDetail,
   primarySelectedEntry,
   rawEntries,
   selectedEntries,
@@ -43,17 +41,6 @@ import {
 } from "../store";
 import { Badge, Button, Icon, Separator, Text } from "../ui";
 
-function is3dModelEntry(entry: FileEntry): boolean {
-  if (entry.isDir) return false;
-  const ext = entry.extension.toLowerCase();
-  return ext === "stl" || ext === "obj" || ext === "glb" || ext === "gltf" || ext === "3mf";
-}
-
-function fmtDim(v: number): string {
-  if (v >= 100) return v.toFixed(1);
-  if (v >= 10) return v.toFixed(2);
-  return v.toFixed(3);
-}
 
 function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
   return (
@@ -83,8 +70,7 @@ export function DetailsPane() {
       entry.kind === "video" ||
       entry.kind === "archive" ||
       entry.kind === "executable" ||
-      ext === "3mf" ||
-      is3dModelEntry(entry) ||
+      rendererFor(entry) ||
       ext === "pdf"
     ) {
       return null;
@@ -140,12 +126,16 @@ export function DetailsPane() {
     };
   });
 
-  const model3dRes = computed(async () => {
-    void installedPlugins();
-    void previewModel3dDetail();
-    if (!previewDetailsPane3d() || !isModel3dPluginActive()) return null;
+  const detailProvider = () => {
     const entry = primarySelectedEntry();
-    if (!entry || isArchiveView(entry.path) || !is3dModelEntry(entry)) return null;
+    const provider = rendererFor(entry);
+    return entry && !isArchiveView(entry.path) && provider?.detailsEnabled() ? provider : undefined;
+  };
+  const detailResult = computed(async () => {
+    const provider = detailProvider();
+    const entry = primarySelectedEntry();
+    if (!entry || !provider) return null;
+    provider.revision();
     return (await inspectFileWithPlugins(entry, 1024)).data;
   });
 
@@ -231,7 +221,7 @@ export function DetailsPane() {
               {/* Header icon / 3D viewport / image thumbnail & name */}
               <View class="items-center gap-2 pt-2">
                 <If
-                  when={previewDetailsPane3d() && isModel3dPluginActive() && is3dModelEntry(entry())}
+                  when={detailProvider()}
                   else={
                     <If
                       when={previewImageSrc(entry()).length > 0 && !imageFailed()[imageRevision(entry())]}
@@ -267,26 +257,10 @@ export function DetailsPane() {
                     </If>
                   }
                 >
-                  <View
-                    testID="details-3d-preview"
-                    style={panelStyle("card")}
-                    class="h-52 w-full overflow-hidden border bg-background"
-                  >
-                    <If
-                      when={model3dRes()?.model3d}
-                      else={
-                        <View class="flex-1 items-center justify-center p-4">
-                          <Text variant="detail" class="text-muted-foreground">
-                            {model3dRes.state() === "pending"
-                              ? t("detailsPane.preview3dLoading")
-                              : t("detailsPane.preview3dUnavailable")}
-                          </Text>
-                        </View>
-                      }
-                    >
-                      <Model3dViewer model={model3dRes()!.model3d!} compact />
-                    </If>
-                  </View>
+                  {(provider) => provider().compact({
+                    get data() { return detailResult(); },
+                    get pending() { return detailResult.state() === "pending"; },
+                  })}
                 </If>
                 <Text
                   variant="section" class="select-text text-center text-foreground"
@@ -302,7 +276,7 @@ export function DetailsPane() {
                 <If when={!entry().isDir && findRecommendedPluginForExt(entry().extension)}>
                   <Button
                     testID="details-open-plugins-btn"
-                    label={t("settings.plugins.install3dHintBtn")}
+                    label={t("settings.plugins.browsePlugins")}
                     icon="puzzle"
                     variant="outline"
                     size="xs"
@@ -362,23 +336,9 @@ export function DetailsPane() {
 
               {/* Metadata */}
               <View class="gap-3">
-                <If when={model3dRes()?.model3d}>
-                  {(m) => (
-                    <>
-                      <PropertyRow
-                        label={t("detailsPane.dimensions")}
-                        value={`${fmtDim(m().sizeX)} × ${fmtDim(m().sizeY)} × ${fmtDim(m().sizeZ)} ${m().unit}`}
-                      />
-                      <PropertyRow
-                        label={t("detailsPane.geometry")}
-                        value={t("detailsPane.geometryValue", {
-                          tris: m().triangleCount.toLocaleString(),
-                          verts: m().vertexCount.toLocaleString(),
-                        })}
-                      />
-                    </>
-                  )}
-                </If>
+                <Each of={detailProvider()?.metadata(detailResult()) ?? []} key={(item) => item.label}>
+                  {(item) => <PropertyRow label={item().label} value={item().value} />}
+                </Each>
                 <If when={previewDimensions(entry())}>
                   {(dims) => (
                     <PropertyRow
@@ -433,6 +393,7 @@ export function DetailsPane() {
           );
         }}
       </If>
+    <PluginViews slot="details.sections" />
     </Scroll>
   );
 }

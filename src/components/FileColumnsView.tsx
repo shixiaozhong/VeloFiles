@@ -1,3 +1,4 @@
+import { observeDirectory } from "../store/plugins/extensions/kernel";
 import { focusRing, rowFeedback, rowShape } from "../ui/chrome";
 import {
   allocateDropSlotId,
@@ -15,21 +16,12 @@ import { displayEntryName, sortEntries } from "../format";
 import { t } from "../i18n";
 import {
   activePane,
-  cancelGitStatusChannel,
   clearSelection,
   clearTypeAhead,
   clipboard,
   compactView,
   currentWindowId,
   detailsOpen,
-  gitLocalDrivesOnly,
-  gitMaxChildRepos,
-  gitMaxConcurrency,
-  gitRefreshSeq,
-  gitScanChildRepos,
-  gitShowIgnoredBadge,
-  gitTimeoutSecs,
-  isGitStatusActive,
   isInlineRenaming,
   isNonDirectoryPath,
   isPathBeingDragged,
@@ -39,7 +31,6 @@ import {
   paneVisibleEntries,
   pathsEqual,
   registerColumnListing,
-  requestGitStatusForDir,
   requestPaneFocus,
   selectionScrollSeq,
   selectOnly,
@@ -205,36 +196,11 @@ function AncestorColumn(props: {
   const sortedSource = computed(() => createArrayListSource(sorted()));
 
   const ownerWin = currentWindowId();
-  const colGitChannel = () => `git-col:${ownerWin}:${props.pane}:${props.dirPath}`;
-  let colDisposed = false;
-  let colGitSeq = 0;
-  effect(() => {
-    const enabled = isGitStatusActive();
-    void gitShowIgnoredBadge();
-    void gitScanChildRepos();
-    void gitLocalDrivesOnly();
-    void gitTimeoutSecs();
-    void gitMaxChildRepos();
-    void gitMaxConcurrency();
-    void gitRefreshSeq();
-    const dirPath = props.dirPath;
-    const list = sorted();
-    const channel = colGitChannel();
-    const seq = ++colGitSeq;
-    queueMicrotask(() => {
-      if (colDisposed || seq !== colGitSeq) return;
-      if (enabled && !isNonDirectoryPath(dirPath) && list.length > 0) {
-        requestGitStatusForDir(dirPath, list, { channel, force: false });
-      } else {
-        cancelGitStatusChannel(channel);
-      }
-    });
-  });
-  cleanup(() => {
-    colDisposed = true;
-    const channel = colGitChannel();
-    queueMicrotask(() => cancelGitStatusChannel(channel));
-  });
+  observeDirectory(
+    () => ["column", ownerWin, props.pane, props.dirPath].join(":"),
+    () => props.dirPath,
+    sorted,
+  );
 
   const isHighlighted = (entryPath: string) =>
     normalize(entryPath) === normalize(props.activeChildPath);

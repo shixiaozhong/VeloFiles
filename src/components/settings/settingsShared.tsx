@@ -1,3 +1,4 @@
+import { officialCatalog } from "../../store/plugins/catalog";
 import { CompactButton } from "../../ui/Button";
 // Shared primitives, section registry, and keyword-matching helpers for SettingsView.
 import type { JSX } from "nsh";
@@ -96,8 +97,15 @@ export const PREVIEW_KEYWORDS =
 export const DISK_TREE_KEYWORDS =
   "disk space analyzer disktree treemap storage size files age sort oldest newest hidden apparent depth workers miser balanced aggressive battery 磁盘 空间 分析 树图 大小 文件 线程 深度";
 
-export const PLUGINS_KEYWORDS =
-  "plugins browse manage management installed activity extensions addons marketplace store category categories download official install uninstall vfplugin sidecar 3d model preview stl obj glb gltf 3mf xlsx excel csv tsv jsonl docx word table hash checksum md5 sha1 sha256 sha512 verify tree export ascii image convert webp png jpg ico resize compress exif camera iso front top right projection perspective orthographic color material clay amber teal silver detail simplify decimate triangles high poly grid build plate wireframe auto rotate turntable background light dark gpu git status overlay badge tortoise branch repo repository clean ignored untracked conflict modified deleted added executable path live watch auto refresh timeout concurrency workers cache local drives batch number rename developer posix json organize actions context menu wallpaper cover opacity blur transparency 背景 壁纸 透明度 模糊 表格 哈希 校验 目录树 导出 图片 转换 压缩 插件 浏览插件 官方插件 插件管理 已安装 运行监控 插件市场 扩展 官方 市场 分类 下载 安装 卸载 原生 三维 模型 预览 相机 视角 等轴测 前视图 顶视图 右视图 投影 透视 正交 配色 颜色 材质 灰模 陶瓷灰 细节 简化 面数 高模 流畅 均衡 精细 原模 网格 底板 参考底板 线框 自动旋转 旋转 状态 角标 图标 分支 仓库 干净 忽略 冲突 修改 路径 实时 监听 自动刷新 超时 并发 缓存 本地磁盘 编号 归档 开发者 右键 动作";
+export function pluginKeywords() {
+  const terms = officialCatalog().flatMap((item) => [
+    item.name, item.nameZh, item.description, item.descriptionZh,
+    ...(item.tags ?? []), ...(item.extensions ?? []),
+  ]);
+  return ["plugins browse installed activity extensions addons marketplace category install uninstall vfplugin sidecar",
+    "插件 浏览插件 官方插件 插件管理 已安装 运行监控 插件市场 扩展 分类 下载 安装 卸载 原生",
+    ...terms].join(" ");
+}
 
 export const ABOUT_KEYWORDS =
   "about version build app id platform windows rust nsh velofiles github environment update updates upgrade check auto latest log logs diagnostics welcome onboarding guide setup proxy mirror route gh-proxy 关于 版本 软件 信息 环境 更新 检查 升级 自动更新 日志 诊断 欢迎 引导 向导 代理 线路 加速";

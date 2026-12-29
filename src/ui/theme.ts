@@ -62,7 +62,7 @@ function explorerRoles(p: Palette, original: Palette, isClassic: boolean): Palet
   if (isClassic) return { ...original, ...p };
   const roles: Palette = {};
   for (const key of Object.keys(original)) {
-    if (key.startsWith("git-") || ["folder", "code", "media", "archive", "official"].includes(key)) {
+    if (["folder", "code", "media", "archive", "official"].includes(key)) {
       roles[key] = original[key];
     }
   }

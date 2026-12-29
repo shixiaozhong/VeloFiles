@@ -1,13 +1,13 @@
 [package]
 name = "velofiles-image-tools"
-version = "1.0.0"
+version = "1.0.3"
 edition = "2024"
 publish = false
 
 [workspace]
 
 [dependencies]
-plugin-process = { path = "../../ext/plugin-process" }
+plugin-process = { path = "../../sdk/rust/plugin-process" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

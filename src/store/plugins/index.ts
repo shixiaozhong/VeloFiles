@@ -2,6 +2,7 @@ export * from "./types";
 export * from "./actions";
 export * from "./preview";
 export * from "./manager";
+export { setPluginEnabled } from "./extensions/runtime";
 export {
   buildPluginDownloadUrls, catalogRefreshing, catalogUnavailable, getCatalogPackageForCurrentPlatform,
   hasLocalOfficialPluginPackage, officialCatalog, refreshOfficialPluginCatalog,
@@ -9,12 +10,10 @@ export {
 export { hasNewerPlugin } from "./updates";
 export { pendingPluginMigrations, needsPluginMigration } from "./migration";
 export {
-  activeOrganizerPlugin, activeSmartCollectionsPlugin, activeVirtualFolderProvider,
-  getActiveAmbientWallpaperPlugin, getActiveGitPlugin, getInstalledPlugin, installedPlugins,
-  isAmbientWallpaperPluginEnabled, isGitPluginActive, isPluginActive, localizedPluginText,
-  pluginsHydrated, pluginsLoaded, refreshInstalledPlugins, smartCollectionsEnabled, tidyEnabled,
+  activeVirtualFolderProvider, getInstalledPlugin, installedPlugins, isPluginActive, localizedPluginText,
+  pluginsHydrated, pluginsLoaded, refreshInstalledPlugins,
 } from "./registry";
 export {
   getPluginSettingValue, getResolvedPluginSettings, getSavedPluginSettingValue,
-  setPluginEnabled, setPluginSettingValue,
+  setPluginSettingValue,
 } from "./settings";

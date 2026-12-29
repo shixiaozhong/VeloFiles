@@ -13,12 +13,6 @@ export {
   type DiskTreeWorkerPreset,
   type PreviewMarkdownMode,
   type PreviewTextLimitKb,
-  type PreviewModel3dCamera,
-  type PreviewModel3dBackground,
-  type PreviewModel3dColor,
-  type PreviewModel3dProjection,
-  type PreviewModel3dDetail,
-  model3dMaxTrisForDetail,
   type UpdateRouteMode,
   type UpdateProxyPreset,
   BUILTIN_UPDATE_PROXIES,
@@ -130,7 +124,6 @@ export * from "./preferences/terminal";
 export * from "./preferences/search";
 export * from "./preferences/updater";
 export * from "./preferences/diskTree";
-export * from "./preferences/git";
 export * from "./preferences/shellMenu";
 export * from "./preferences/preview";
 export * from "./preferences/onboarding";

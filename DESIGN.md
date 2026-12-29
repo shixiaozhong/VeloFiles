@@ -8,6 +8,7 @@ WinUI is the default. VeloFiles Classic uses the original neutral surfaces, 6pt 
 | --- | --- | --- |
 | Change design, appearance or accent | Update surfaces and the selected preview together, without remounting the shell | Immediate |
 | Choose a design preview | Focus ring, hover wash and pressed feedback | No scale |
+| Extension commands, settings and previews | Use host controls, hover, keyboard focus and dialog transitions. Remove registrations immediately on disable or upgrade | No extra motion |
 | Standard controls and dialogs | Active shadcn-nsh control and surface presets | Use the library's reduced motion settings |
 | Adjust a HeroUI slider | The capsule extends above and below the rail. Its neutral edge stays visible as the thumb follows the pointer and compresses slightly on press. | Keep direct tracking and use the theme's reduced motion settings. |
 | Adjust a Classic or shadcn slider | Classic uses a raised 18px thumb that grows to 20px while dragging with a pointer. The shadcn thumb has a neutral edge and keeps its accent ring for keyboard focus. | Keep direct tracking and use the theme's reduced motion settings. |
@@ -142,3 +143,7 @@ and use focusable, labelled tabs and buttons for pointer, keyboard and touch inp
 | Review unsigned legacy plugins | One startup notice, a static count in Plugins, and keyed rows in Installed. Reuse button press and access dialog transitions. Replace a row only after verification, with no looping motion. |
 | Missing data or error | Static localized feedback with no flashing or looping |
 | Reduced motion | Inherit the shared controls' reduced motion settings |
+
+## Extension surfaces
+
+Use the existing controls and theme for contributed badges, previews, folder banners and overlays. Preserve their hover, selection and keyboard behavior. Unmount immediately on disable or upgrade. Respect the host reduced-motion preference and avoid transitions on file-list refresh.

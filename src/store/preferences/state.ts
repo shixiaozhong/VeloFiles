@@ -28,11 +28,6 @@ import {
   type DiskTreeWorkerPreset,
   type PreviewMarkdownMode,
   type PreviewTextLimitKb,
-  type PreviewModel3dCamera,
-  type PreviewModel3dBackground,
-  type PreviewModel3dColor,
-  type PreviewModel3dProjection,
-  type PreviewModel3dDetail,
   type UpdateRouteMode,
   type UpdateProxyPreset,
   type FavoriteFolder,
@@ -121,16 +116,7 @@ export const _previewMediaLoop = signal(true);
 export const _previewCodeWrap = signal(false);
 export const _previewMarkdownMode = signal<PreviewMarkdownMode>("rendered");
 export const _previewTextMaxKb = signal<PreviewTextLimitKb>(512);
-export const _previewDetailsPane3d = signal(false);
 export const _previewDetailsPaneText = signal(false);
-export const _previewModel3dCamera = signal<PreviewModel3dCamera>("iso");
-export const _previewModel3dBackground = signal<PreviewModel3dBackground>("theme");
-export const _previewModel3dColor = signal<PreviewModel3dColor>("blue");
-export const _previewModel3dProjection = signal<PreviewModel3dProjection>("perspective");
-export const _previewModel3dDetail = signal<PreviewModel3dDetail>("balanced");
-export const _previewModel3dGrid = signal(true);
-export const _previewModel3dWireframe = signal(false);
-export const _previewModel3dAutoRotate = signal(false);
 export const _diskTreeEnabled = signal(false);
 export const _diskTreeMetric = signal<DiskTreeMetric>("size");
 export const _diskTreeSort = signal<DiskTreeSort>("metric");
@@ -138,17 +124,6 @@ export const _diskTreeShowHidden = signal(true);
 export const _diskTreeApparentSize = signal(false);
 export const _diskTreeDepth = signal(2);
 export const _diskTreeWorkerPreset = signal<DiskTreeWorkerPreset>("balanced");
-export const _gitStatusEnabled = signal(true);
-export const _gitLiveWatchEnabled = signal(true);
-export const _gitExecutablePath = signal("");
-export const _gitShowCleanBadge = signal(true);
-export const _gitShowIgnoredBadge = signal(false);
-export const _gitShowStatusBarBranch = signal(true);
-export const _gitScanChildRepos = signal(true);
-export const _gitLocalDrivesOnly = signal(true);
-export const _gitTimeoutSecs = signal(5);
-export const _gitMaxChildRepos = signal(64);
-export const _gitMaxConcurrency = signal(2);
 export const _pinnedShellVerbs = signal<PinnedShellVerb[]>([]);
 export const _autoFitNameColumn = signal(true);
 export const _detailsColumnWidths = signal<DetailsColumnWidths>({

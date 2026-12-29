@@ -1,0 +1,15 @@
+{
+  "sidebar.smartTab": "Smart Collections tab",
+  "sidebar.smartTabLabel": "Smart",
+  "settings.smart.defaultRecursiveTitle": "Include subfolders by default",
+  "settings.smart.defaultRecursiveDesc": "Default subfolder scan scope and depth when creating a new smart collection.",
+  "settings.smart.defaultRecursiveA11y": "Include subfolders by default for new smart collections",
+  "settings.smart.defaultDepthLabel": "Default depth",
+  "settings.smart.depthOption": "Depth %{depth}",
+  "settings.smart.manageTitle": "Manage collections",
+  "settings.smart.manageDesc": "Create, edit, duplicate, or delete custom multi-folder collections.",
+  "settings.smart.countBadge": "Collections (%{count})",
+  "settings.smart.title": "Enable Smart Collections",
+  "settings.smart.desc": "Show Smart Collections in the sidebar to group files across folders by live rules without modifying files.",
+  "settings.smart.enableA11y": "Enable Smart Collections"
+}

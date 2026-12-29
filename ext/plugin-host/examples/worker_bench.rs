@@ -61,12 +61,13 @@ fn compare(
 fn main() {
     let host = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = host.parent().unwrap().parent().unwrap();
-    let target = format!("{}-pc-windows-msvc", std::env::consts::ARCH);
-    let binary = |name: &str| {
-        root.join(format!(
-            "plugins/{name}/target/{target}/release/velofiles-{name}.exe"
-        ))
-    };
+    let mut workers = std::env::args_os().skip(1).map(std::path::PathBuf::from);
+    let preview = workers.next().expect("pass a JSONL preview worker path");
+    let image = workers.next().expect("pass a WebP conversion worker path");
+    assert!(
+        preview.is_file() && image.is_file(),
+        "missing worker binary"
+    );
     let dir = host.join(format!("target/bench-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let sample = dir.join("tiny.jsonl");
@@ -80,7 +81,7 @@ fn main() {
     println!("plugin,reuse,first_ms,median_ms,p95_ms,mean_ms,total_100_ms");
     compare(
         "preview",
-        &binary("file-preview-pack"),
+        &preview,
         WorkerKind::Preview,
         &sample,
         "Alice",
@@ -88,7 +89,7 @@ fn main() {
     );
     compare(
         "image",
-        &binary("image-tools"),
+        &image,
         WorkerKind::Action,
         &icon,
         "Processed 1 image",

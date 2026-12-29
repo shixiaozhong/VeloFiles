@@ -1,0 +1,34 @@
+name: Plugins
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: 0.11.1
+      - name: Check Rust formatting and clippy
+        run: ./scripts/rust-lint.ps1 -Path plugins/*/Cargo.toml, sdk/rust/*/Cargo.toml, sdk/signer/Cargo.toml, shared/rules/native/Cargo.toml
+      - name: Check SDK, contracts, translations and native workers
+        run: ./tests/check.ps1
+      - name: Sign all packages using a disposable identity
+        run: ./tests/test-release.ps1 -Destination .nsh/signed
+      - name: Test real Windows NSH extension loading
+        run: ./tests/windows-extensions.ps1
+      - name: Exercise signed plugins against the current host
+        run: ./tests/integration.ps1 -SignedStage .nsh/signed

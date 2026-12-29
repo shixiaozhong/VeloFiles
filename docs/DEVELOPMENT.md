@@ -63,17 +63,7 @@ nsh check
 cargo test --manifest-path ext/disk-tree/Cargo.toml
 cargo test --manifest-path ext/explorer-fs/Cargo.toml
 cargo test --manifest-path ext/file-preview/Cargo.toml
-cargo test --manifest-path ext/plugin-host/Cargo.toml
-cargo test --manifest-path ext/plugin-process/Cargo.toml
-cargo test --manifest-path ext/plugin-io/Cargo.toml --features host
-cargo test --manifest-path plugins/git-integration/Cargo.toml
-cargo test --manifest-path plugins/file-preview-pack/Cargo.toml
-cargo test --manifest-path plugins/file-hasher/Cargo.toml
-cargo test --manifest-path plugins/image-tools/Cargo.toml
-cargo test --manifest-path plugins/batch-number/Cargo.toml
-cargo test --manifest-path plugins/ambient-wallpaper/Cargo.toml
-cargo test --manifest-path plugins/dev-snippets/Cargo.toml
-cargo test --manifest-path plugins/export-tree/Cargo.toml
+cargo test --locked --manifest-path ext/plugin-host/Cargo.toml -- --test-threads=1
 cargo test --manifest-path ext/os-shell/Cargo.toml
 cargo test --manifest-path ext/quick-search/Cargo.toml
 
@@ -90,10 +80,8 @@ nsh test tests/fileOps.test.tsx
 nsh test tests/archivesAndPreview.test.tsx
 nsh test tests/viewsAndTabs.test.tsx
 nsh test tests/settingsAndLauncher.test.tsx
-# Place signed release packages in .nsh/plugins/ or build with a pinned key (docs/PLUGINS.md).
-# ./scripts/package-plugins.ps1 -KeyFile <external-key-file>
-nsh test tests/gitStatus.test.tsx
-nsh test tests/plugins.test.tsx
+./tests/check.ps1
+./tests/core-only.ps1
 nsh test tests/p1Productivity.test.tsx
 nsh test tests/diskDedupeHealth.test.tsx
 ```

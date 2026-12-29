@@ -73,11 +73,33 @@ pub fn resize_to_max_edge(img: DynamicImage, max_edge: u32, _fast: bool) -> Dyna
 
 fn has_non_opaque_alpha(img: &DynamicImage) -> bool {
     match img {
-        DynamicImage::ImageRgba8(rgba) => rgba.as_raw().chunks_exact(4).any(|px| px[3] < 255),
-        DynamicImage::ImageLumaA8(la) => la.as_raw().chunks_exact(2).any(|px| px[1] < 255),
-        DynamicImage::ImageRgba16(rgba) => rgba.as_raw().chunks_exact(4).any(|px| px[3] < u16::MAX),
-        DynamicImage::ImageLumaA16(la) => la.as_raw().chunks_exact(2).any(|px| px[1] < u16::MAX),
-        DynamicImage::ImageRgba32F(rgba) => rgba.as_raw().chunks_exact(4).any(|px| px[3] < 0.999),
+        DynamicImage::ImageRgba8(rgba) => rgba
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] < 255),
+        DynamicImage::ImageLumaA8(la) => {
+            la.as_raw().as_chunks::<2>().0.iter().any(|px| px[1] < 255)
+        }
+        DynamicImage::ImageRgba16(rgba) => rgba
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] < u16::MAX),
+        DynamicImage::ImageLumaA16(la) => la
+            .as_raw()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|px| px[1] < u16::MAX),
+        DynamicImage::ImageRgba32F(rgba) => rgba
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] < 0.999),
         _ => false,
     }
 }
@@ -100,10 +122,10 @@ fn composite_on_white(img: &DynamicImage) -> RgbImage {
 fn composite_on_checkerboard(img: &DynamicImage) -> RgbImage {
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
-    let cell = ((w.max(h) / 48).clamp(8, 24)) as u32;
+    let cell = (w.max(h) / 48).clamp(8, 24);
     let mut out = RgbImage::new(w, h);
     for (x, y, px) in rgba.enumerate_pixels() {
-        let even = ((x / cell) + (y / cell)) % 2 == 0;
+        let even = ((x / cell) + (y / cell)).is_multiple_of(2);
         let bg: u32 = if even { 244 } else { 212 };
         let a = px[3] as u32;
         let inv = 255 - a;
@@ -154,8 +176,7 @@ pub fn encode_image_data_uri(
     }
 
     let resized = resize_to_max_edge(img, max_edge, fast_resize);
-    let keep_alpha =
-        transparency == TransparencyMode::Preserve && has_non_opaque_alpha(&resized);
+    let keep_alpha = transparency == TransparencyMode::Preserve && has_non_opaque_alpha(&resized);
 
     if keep_alpha {
         let rgba = resized.to_rgba8();
@@ -178,7 +199,9 @@ pub fn encode_image_data_uri(
         } else {
             match transparency {
                 TransparencyMode::Checkerboard => composite_on_checkerboard(&resized),
-                TransparencyMode::White | TransparencyMode::Preserve => composite_on_white(&resized),
+                TransparencyMode::White | TransparencyMode::Preserve => {
+                    composite_on_white(&resized)
+                }
             }
         };
         let mut cursor = Cursor::new(Vec::with_capacity(128 * 1024));
@@ -204,17 +227,15 @@ pub fn linear_to_srgb_u8(v: f32) -> u8 {
 
 /// Appends RFC 4648 standard Base64 of `input` into `out`.
 pub fn base64_append(input: &[u8], out: &mut String) {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut chunks = input.chunks_exact(3);
-    for c in &mut chunks {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (chunks, rem) = input.as_chunks::<3>();
+    for c in chunks {
         let n = ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32);
         out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
         out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
         out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
         out.push(TABLE[(n & 0x3F) as usize] as char);
     }
-    let rem = chunks.remainder();
     match rem.len() {
         1 => {
             let n = (rem[0] as u32) << 16;

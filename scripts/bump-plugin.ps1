@@ -27,6 +27,13 @@ foreach ($leaf in $source.Files.Keys) {
   })
 }
 $json = $updated['plugin.json']
+if ($source.Manifest.ui) {
+  $build = [long]$source.Manifest.ui.build + 1
+  if ($build -gt [uint32]::MaxValue) { throw "UI build overflow." }
+  $json = [regex]::Replace($json, '("build"\s*:\s*)\d+', { param($match) $match.Groups[1].Value + $build })
+  if (($json | ConvertFrom-Json).ui.build -ne $build) { throw "Missing UI build." }
+  $updated['plugin.json'] = $json
+}
 if ($Beta -or $Stable) {
   $betaPattern = '(?m)^[ \t]*"beta"\s*:\s*(true|false),[ \t]*\r?\n'
   $json = $json -creplace $betaPattern, ''

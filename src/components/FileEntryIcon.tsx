@@ -1,3 +1,4 @@
+import { PluginViews } from "./ExtensionSlots";
 import type { Signal } from "nsh";
 import { batch, Image, signal, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
@@ -6,7 +7,6 @@ import { isArchiveView } from "../archivePath";
 import { fileIconForEntry } from "../format";
 import { iconStyle } from "../store";
 import { Icon, type IconName, type IconTone } from "../ui";
-import { GitStatusBadgeOverlay } from "./GitStatusBadge";
 
 // Client-side cache so repeated rows of the same extension never cross FFI twice.
 const jsIconCache = new Map<string, string | null>();
@@ -267,7 +267,7 @@ function resolveSystemIconAsync(entry: FileEntry, size: number): string | null {
 export function FileEntryIcon(props: {
   entry: FileEntry;
   size?: number;
-  showGitBadge?: boolean;
+  showOverlays?: boolean;
 }) {
   const size = () => props.size ?? 16;
   const lucide = () => fileIconForEntry(props.entry);
@@ -302,8 +302,8 @@ export function FileEntryIcon(props: {
           )}
         </If>
       </View>
-      <If when={props.showGitBadge !== false}>
-        <GitStatusBadgeOverlay path={props.entry.path} iconSize={size()} />
+      <If when={props.showOverlays !== false}>
+        <PluginViews slot="explorer.overlay" path={props.entry.path} iconSize={size()} />
       </If>
     </View>
   );

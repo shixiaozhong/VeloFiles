@@ -811,7 +811,7 @@ test("tracks task handles independently and releases each native job once", () =
     cancel: () => events.push("cancel"),
     release: () => events.push("release"),
   });
-  const scan = registerTask("gitStatus");
+  const scan = registerTask("extension");
   try {
     expect(blockingTaskCount()).toBe(before + 1);
     transfer.pause?.();
@@ -835,7 +835,7 @@ test("tracks task handles independently and releases each native job once", () =
 
 test("replacing a scan channel invalidates an already queued poll", async () => {
   await taskSettingsReady;
-  const channels = createJobChannels("gitStatus", 1000);
+  const channels = createJobChannels("extension", 1000);
   const events: string[] = [];
   try {
     for (const id of ["old", "new"]) {
@@ -923,7 +923,7 @@ test("folder scan notifications during a read coalesce without losing completion
 
 test("a cancelled Git channel releases a late job without polling it", async () => {
   await taskSettingsReady;
-  const channels = createJobChannels("gitStatus", 10);
+  const channels = createJobChannels("extension", 10);
   let resolveOpen!: (id: number) => void;
   const released: number[] = [];
   let polls = 0;
@@ -945,7 +945,7 @@ test("only manual size calculations appear alongside user transfers during navig
   await taskSettingsReady;
   const before = inlineTasks().length;
   const results = finishedTasks().length;
-  const git = createJobChannels("gitStatus", 1000);
+  const git = createJobChannels("extension", 1000);
   const sizes = createJobChannels("folderSize", 1000);
   const job = { open: () => 1, poll: () => null, release: () => {} };
   const copy = registerTask("copy");
@@ -1063,7 +1063,7 @@ test("cancelling a queued task never calls the native cancellation handler", asy
   const events: string[] = [];
   try {
     for (let i = 0; i < MAX_TASKS; i++) {
-      held.push(registerTask("gitStatus", { priority: "foreground" }));
+      held.push(registerTask("extension", { priority: "foreground" }));
     }
     const pending = registerTask("folderSize", {
       priority: "maintenance",
@@ -1084,7 +1084,7 @@ test("cancelling a queued task never calls the native cancellation handler", asy
 test("a queued transfer leaves the waiting list when its live progress takes over", async () => {
   await taskSettingsReady;
   const held = Array.from({ length: MAX_TASKS }, () =>
-    registerTask("gitStatus", { priority: "foreground" }),
+    registerTask("extension", { priority: "foreground" }),
   );
   const transfer = registerTask("copy", {
     priority: "foreground",
@@ -1126,7 +1126,7 @@ test("only failures stay in the task bar and clearing them leaves active jobs al
       });
     }
   }
-  registerTask("gitStatus").finish("failed");
+  registerTask("extension").finish("failed");
   registerTask("extract").finish("failed", true);
   registerTask("move").finish("failed");
   expect(finishedTasks().map((item) => item.kind)).toEqual(["move", "copy"]);

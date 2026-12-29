@@ -135,7 +135,9 @@ fn previews_psd_and_raw_across_reused_appcontainer_worker_frames() {
         WorkerKind::Preview,
         timeout,
         |target| {
-            let handle = target.transfer(&raf_file_thumb).map_err(|e| e.to_string())?;
+            let handle = target
+                .transfer(&raf_file_thumb)
+                .map_err(|e| e.to_string())?;
             let req = json!({
                 "op": "thumbnail",
                 "previewerId": "camera-raw",

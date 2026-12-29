@@ -1,3 +1,5 @@
+import { PluginViews } from "./ExtensionSlots";
+import { ExtensionButtons, ExtensionCommands } from "./ExtensionSlots";
 import { View } from "nsh";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "nsh/base";
 import { FileSystem } from "explorer-fs";
@@ -28,7 +30,7 @@ import {
   isArchiveView,
   isFavorite,
   isLinuxView,
-  isSmartView,
+  isProviderPath,
   isTagView,
   navigate,
   openDiskTree,
@@ -85,10 +87,10 @@ export function CommandBar() {
     hasPasteableFiles() &&
     !isTagView(currentPath()) &&
     !isLinuxView(currentPath()) &&
-    !isSmartView(currentPath()) &&
+    !isProviderPath(currentPath()) &&
     !inArchive();
   const inTagView = () =>
-    isTagView(currentPath()) || isLinuxView(currentPath()) || isSmartView(currentPath());
+    isTagView(currentPath()) || isLinuxView(currentPath()) || isProviderPath(currentPath());
   const selectedExtractableArchive = () => {
     if (inArchive()) return null;
     const entries = selectedEntries();
@@ -107,6 +109,7 @@ export function CommandBar() {
       }
     >
       <View class="flex-row items-center gap-1">
+      <PluginViews slot="toolbar.leading" />
         <If
           when={inArchive()}
           else={
@@ -468,6 +471,9 @@ export function CommandBar() {
       </View>
 
       <View class="flex-row items-center gap-1.5">
+        <ExtensionButtons slot="toolbar" />
+        <PluginViews slot="toolbar.trailing" />
+        <ExtensionCommands />
         <If when={!inArchive()}>
           <>
             <If when={diskTreeEnabled()}>

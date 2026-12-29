@@ -197,10 +197,7 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .filter_map(|h| h.join().ok())
-            .collect()
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });
 
     fn walk_subtree(dir: &Path, dir_frn: u64, out: &mut Vec<(u64, u64, String, bool)>) {
@@ -249,11 +246,8 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
 
 /// Watches a non-NTFS volume (such as a ReFS Dev Drive) using `ReadDirectoryChangesW`
 /// and invokes `on_change(rel_path, is_delete, is_dir)` on live file system mutations.
-pub fn watch_non_ntfs_volume<F>(
-    drive_root: &str,
-    should_stop: impl Fn() -> bool,
-    mut on_change: F,
-) where
+pub fn watch_non_ntfs_volume<F>(drive_root: &str, should_stop: impl Fn() -> bool, mut on_change: F)
+where
     F: FnMut(String, bool, bool),
 {
     #[cfg(windows)]

@@ -60,10 +60,10 @@ fn setting_u32(settings: &HashMap<String, serde_json::Value>, key: &str, default
         if let Some(n) = v.as_u64() {
             return n as u32;
         }
-        if let Some(s) = v.as_str() {
-            if let Ok(n) = s.trim().parse::<u32>() {
-                return n;
-            }
+        if let Some(s) = v.as_str()
+            && let Ok(n) = s.trim().parse::<u32>()
+        {
+            return n;
         }
     }
     default
@@ -151,10 +151,7 @@ fn run(input: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|e| localize_error(e.to_string(), is_zh))?
         .len();
     if file_len == 0 {
-        return Err(localize_error(
-            "File is empty (0 bytes).".to_owned(),
-            is_zh,
-        ));
+        return Err(localize_error("File is empty (0 bytes).".to_owned(), is_zh));
     }
 
     let treat_as_psd = is_psd_signature(&mut file)
@@ -175,21 +172,15 @@ fn run(input: &[u8]) -> Result<Vec<u8>, String> {
             is_zh,
         ));
     } else {
-        let raw_mode =
-            RawDecodeMode::from_setting(setting_str(&req.settings, "rawDecodeMode"));
+        let raw_mode = RawDecodeMode::from_setting(setting_str(&req.settings, "rawDecodeMode"));
         let preview = raw::decode_raw_file(&mut file, max_edge, is_thumbnail, raw_mode)
             .map_err(|e| localize_error(e, is_zh))?;
         (preview, TransparencyMode::White)
     };
 
-    let file_url = encode_preview_data_uri(
-        decoded,
-        max_edge,
-        jpeg_quality,
-        transparency,
-        is_thumbnail,
-    )
-    .map_err(|e| localize_error(e, is_zh))?;
+    let file_url =
+        encode_preview_data_uri(decoded, max_edge, jpeg_quality, transparency, is_thumbnail)
+            .map_err(|e| localize_error(e, is_zh))?;
 
     let resp = ImageResponse {
         ok: true,
@@ -463,7 +454,10 @@ mod tests {
             serde_json::from_slice(&run(&serde_json::to_vec(&req).unwrap()).unwrap()).unwrap();
         let (_, img) = decode_data_uri(resp["fileUrl"].as_str().unwrap());
         let px = img.to_rgb8().get_pixel(0, 0).0;
-        assert!(px[0] < 15 && px[1] > 240 && px[2] > 240, "Expected cyan, got {px:?}");
+        assert!(
+            px[0] < 15 && px[1] > 240 && px[2] > 240,
+            "Expected cyan, got {px:?}"
+        );
 
         // 2) PSD with ZIP-with-prediction (compression = 3)
         let zip_psd_path = dir.join("zipped.psd");
@@ -791,7 +785,9 @@ mod tests {
         // Selected 80x40 PRVW and rotated by CMT1 Orientation=8 -> 40x80!
         match cr3_full {
             DecodedPreview::Image(img) => assert_eq!(img.dimensions(), (40, 80)),
-            DecodedPreview::RawJpeg(_) => panic!("Rotated CR3 must decode & apply EXIF orientation"),
+            DecodedPreview::RawJpeg(_) => {
+                panic!("Rotated CR3 must decode & apply EXIF orientation")
+            }
         }
 
         let _ = fs::remove_dir_all(&dir);
@@ -815,7 +811,7 @@ mod tests {
         }
 
         let num_tags = 10u16;
-        let data_off = (8 + 2 + (num_tags as u32) * 12 + 4) as u32;
+        let data_off = 8 + 2 + (num_tags as u32) * 12 + 4;
         let mut dng = Vec::new();
         dng.extend_from_slice(b"II\x2A\x00");
         dng.extend_from_slice(&8u32.to_le_bytes());

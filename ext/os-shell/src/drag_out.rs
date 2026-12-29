@@ -137,15 +137,17 @@ mod win {
     use std::ffi::OsStr;
     use std::mem::ManuallyDrop;
     use std::os::windows::ffi::OsStrExt;
-    use std::sync::{Arc, Mutex, OnceLock};
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
 
     use windows::Win32::Foundation::{
         BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_DVASPECT,
         DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED, E_NOTIMPL, E_OUTOFMEMORY, GlobalFree, HWND,
         LPARAM, LRESULT, OLE_E_ADVISENOTSUPPORTED, POINT, S_OK, WPARAM,
     };
-    use windows::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, LOGPIXELSX, ReleaseDC, ScreenToClient};
+    use windows::Win32::Graphics::Gdi::{
+        GetDC, GetDeviceCaps, LOGPIXELSX, ReleaseDC, ScreenToClient,
+    };
     use windows::Win32::System::Com::{
         CoTaskMemFree, DATADIR_GET, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IDataObject,
         IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
@@ -175,9 +177,9 @@ mod win {
         GetWindowThreadProcessId, HTCLIENT, HWND_TOP, IsWindow, IsWindowVisible, MA_NOACTIVATE,
         PostMessageW, PostThreadMessageW, SMTO_ABORTIFHUNG, SMTO_NORMAL, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow,
-        SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WM_CANCELMODE, WM_CAPTURECHANGED,
-        WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NULL, WM_WINDOWPOSCHANGING, WNDPROC, WindowFromPoint,
+        SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WM_CANCELMODE, WM_CAPTURECHANGED, WM_KEYDOWN,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NULL,
+        WM_WINDOWPOSCHANGING, WNDPROC, WindowFromPoint,
     };
     use windows_core::{Error, HRESULT, PCWSTR, Result, implement};
 
@@ -386,7 +388,9 @@ mod win {
                 crate::logging::write_log(
                     "INFO",
                     "drag_out",
-                    &format!("Installed inactive drag-through hook on HWND {root_key:#x} ({title})"),
+                    &format!(
+                        "Installed inactive drag-through hook on HWND {root_key:#x} ({title})"
+                    ),
                 );
             }
             let _ = unsafe { EnumChildWindows(hwnd, Some(enum_child), LPARAM(root_key)) };
@@ -653,11 +657,7 @@ mod win {
                     let _ = GlobalFree(hglobal);
                     return Err(Error::from(E_OUTOFMEMORY));
                 }
-                std::ptr::copy_nonoverlapping(
-                    self.dropfiles_bytes.as_ptr(),
-                    ptr as *mut u8,
-                    len,
-                );
+                std::ptr::copy_nonoverlapping(self.dropfiles_bytes.as_ptr(), ptr as *mut u8, len);
                 let _ = GlobalUnlock(hglobal);
                 Ok(STGMEDIUM {
                     tymed: TYMED_HGLOBAL.0 as u32,
@@ -893,9 +893,12 @@ mod win {
                                     released_ticks = released_ticks.saturating_add(1);
                                     if released_ticks == 3 {
                                         // Our recovery WM_LBUTTONUP carries no real modifiers.
-                                        synthetic_release |= !escape_down && observed_release.get().is_none();
+                                        synthetic_release |=
+                                            !escape_down && observed_release.get().is_none();
                                         wake_ole_drag_thread(sta_tid, escape_down);
-                                    } else if released_ticks >= 8 && released_ticks % 4 == 0 {
+                                    } else if released_ticks >= 8
+                                        && released_ticks.is_multiple_of(4)
+                                    {
                                         wake_ole_drag_thread(sta_tid, true);
                                     }
                                 } else {
@@ -906,37 +909,33 @@ mod win {
                         })
                         .ok();
 
-                    let allowed = DROPEFFECT(
-                        DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0,
-                    );
+                    let allowed =
+                        DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0);
                     OLE_TARGET_HWND.store(0, Ordering::Release);
-                    let (dropped, performed) = match SHDoDragDrop(
-                        None,
-                        &data_obj,
-                        Some(&drop_source),
-                        allowed,
-                    ) {
-                        Ok(effect) => {
-                            let did_drop =
-                                control_at_drop.get().is_some() || effect != DROPEFFECT_NONE;
-                            (did_drop, effect)
-                        }
-                        Err(_) => {
-                            OLE_TARGET_HWND.store(0, Ordering::Release);
-                            let mut fallback_effect = DROPEFFECT_NONE;
-                            let hr2 = DoDragDrop(
-                                &data_obj,
-                                &drop_source,
-                                allowed,
-                                &mut fallback_effect,
-                            );
-                            (hr2 == DRAGDROP_S_DROP, fallback_effect)
-                        }
-                    };
+                    let (dropped, performed) =
+                        match SHDoDragDrop(None, &data_obj, Some(&drop_source), allowed) {
+                            Ok(effect) => {
+                                let did_drop =
+                                    control_at_drop.get().is_some() || effect != DROPEFFECT_NONE;
+                                (did_drop, effect)
+                            }
+                            Err(_) => {
+                                OLE_TARGET_HWND.store(0, Ordering::Release);
+                                let mut fallback_effect = DROPEFFECT_NONE;
+                                let hr2 = DoDragDrop(
+                                    &data_obj,
+                                    &drop_source,
+                                    allowed,
+                                    &mut fallback_effect,
+                                );
+                                (hr2 == DRAGDROP_S_DROP, fallback_effect)
+                            }
+                        };
 
                     OLE_TARGET_HWND.store(0, Ordering::Release);
                     drag_done.store(true, Ordering::Release);
-                    let synthetic_release = watchdog.is_some_and(|handle| handle.join().unwrap_or(true));
+                    let synthetic_release =
+                        watchdog.is_some_and(|handle| handle.join().unwrap_or(true));
 
                     ExternalDragResult {
                         effect: if dropped {
@@ -945,7 +944,10 @@ mod win {
                             "none".to_owned()
                         },
                         cancelled: !dropped,
-                        control_at_drop: control_at_drop.get().copied().filter(|_| dropped && !synthetic_release),
+                        control_at_drop: control_at_drop
+                            .get()
+                            .copied()
+                            .filter(|_| dropped && !synthetic_release),
                     }
                 };
 
@@ -991,7 +993,9 @@ mod win {
         #[test]
         fn drag_preview_uses_ole_target_client_even_when_hit_testing_misses() {
             use windows::Win32::Graphics::Gdi::ClientToScreen;
-            use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, WS_POPUP,
+            };
             use windows_core::{Interface, w};
 
             let source: IDropSource = ExplorerDropSource {
@@ -1033,8 +1037,8 @@ mod win {
         #[test]
         fn deferred_click_raises_window_but_drag_release_preserves_z_order() {
             use windows::Win32::UI::WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GetTopWindow, SendMessageW, WA_ACTIVE,
-                WM_ACTIVATE, WS_CHILD, WS_POPUP,
+                CreateWindowExW, DestroyWindow, GetTopWindow, SendMessageW, WA_ACTIVE, WM_ACTIVATE,
+                WS_CHILD, WS_POPUP,
             };
             use windows_core::w;
 
@@ -1045,7 +1049,11 @@ mod win {
                         Default::default(),
                         w!("STATIC"),
                         w!(""),
-                        if parent.is_invalid() { WS_POPUP } else { WS_CHILD },
+                        if parent.is_invalid() {
+                            WS_POPUP
+                        } else {
+                            WS_CHILD
+                        },
                         0,
                         0,
                         100,
@@ -1255,7 +1263,9 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 20);
         assert_eq!(i32::from_le_bytes(bytes[16..20].try_into().unwrap()), 1);
         let payload_u16: Vec<u16> = bytes[20..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         let expected: Vec<u16> = r"C:\a.txt".encode_utf16().chain([0, 0]).collect();

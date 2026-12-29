@@ -1,4 +1,4 @@
-//! Native `wgpu 30` 3D model renderer registered via `nsh-gpu` (`"file-preview/model3d"`).
+//! Native `wgpu 30` 3D model renderer registered via `nsh-gpu` (`"velofiles/mesh-v1"`).
 //!
 //! Draws compact 12-byte quantized meshes directly from the in-process [`CachedMesh3d`] cache
 //! on NSH's dedicated GPU render thread with 4x MSAA, depth buffering, 3-point + hemisphere

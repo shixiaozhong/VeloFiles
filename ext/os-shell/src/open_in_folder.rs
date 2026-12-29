@@ -110,7 +110,10 @@ mod imp {
             unsafe { CoTaskMemFree(Some(raw_name.0.cast_const().cast())) };
             if let Some(path) = path {
                 let mut list = self.state.items.lock().unwrap_or_else(|e| e.into_inner());
-                if !list.iter().any(|existing| existing.eq_ignore_ascii_case(&path)) {
+                if !list
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&path))
+                {
                     list.push(path);
                 }
                 *self
@@ -459,7 +462,10 @@ mod imp {
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     /// Resolves both `SHParseDisplayName` and `IShellFolder::ParseDisplayName` PIDLs for `folder`.
@@ -584,8 +590,7 @@ mod imp {
         let empty = VARIANT::default();
         let tid = unsafe { GetCurrentThreadId() } as i32;
 
-        let pending =
-            unsafe { shell_windows.RegisterPending(tid, &loc_var, &empty, SWC_BROWSER) }?;
+        let pending = unsafe { shell_windows.RegisterPending(tid, &loc_var, &empty, SWC_BROWSER) }?;
         guard.pending_cookie = Some(pending);
 
         let cookie = unsafe { shell_windows.Register(&dispatch, hwnd.0 as i32, SWC_BROWSER) }?;
@@ -772,14 +777,15 @@ mod imp {
             let com_hr =
                 unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
 
-            let pidls = resolve_folder_pidls(&dir_str).expect("resolve_folder_pidls should succeed");
+            let pidls =
+                resolve_folder_pidls(&dir_str).expect("resolve_folder_pidls should succeed");
             assert!(!pidls.is_empty());
 
             // Verify COM proxy implements IWebBrowserApp, IServiceProvider, IShellView, IFolderView
             // and translates child PIDLs from both SelectItem and SelectAndPositionItems.
             let state = Arc::new(CaptureState::default());
             let proxy: IWebBrowserApp = ShellSelectionProxy {
-                hwnd: HWND(1 as *mut c_void),
+                hwnd: HWND(std::ptr::dangling_mut::<c_void>()),
                 folder_pidl: pidls[0].clone_pidl(),
                 state: Arc::clone(&state),
             }
@@ -818,7 +824,11 @@ mod imp {
             }
 
             let recorded = state.items.lock().unwrap().clone();
-            assert_eq!(recorded.len(), 2, "expected 2 unique items, got {recorded:?}");
+            assert_eq!(
+                recorded.len(),
+                2,
+                "expected 2 unique items, got {recorded:?}"
+            );
             assert!(recorded[0].eq_ignore_ascii_case(&file_a_str));
             assert!(recorded[1].eq_ignore_ascii_case(&file_b_str));
 
@@ -879,7 +889,10 @@ mod imp {
                 .unwrap();
 
                 let captured = handle.join().unwrap().unwrap();
-                assert!(call_res.is_ok(), "SHOpenFolderAndSelectItems failed: {call_res:?}");
+                assert!(
+                    call_res.is_ok(),
+                    "SHOpenFolderAndSelectItems failed: {call_res:?}"
+                );
                 assert!(
                     captured.iter().any(|p| p.eq_ignore_ascii_case(&file_a_str)),
                     "Expected captured selection to contain {file_a_str}, got {captured:?}"

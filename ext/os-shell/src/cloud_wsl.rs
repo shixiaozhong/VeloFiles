@@ -79,13 +79,15 @@ pub fn classify_cloud_provider(label: &str, path: &str) -> String {
         "nextcloud".to_owned()
     } else if hay.contains("owncloud") {
         "owncloud".to_owned()
-    } else if hay.contains("nutstore") || label.contains("坚果云") || path.contains("坚果云") {
+    } else if hay.contains("nutstore") || label.contains("坚果云") || path.contains("坚果云")
+    {
         "nutstore".to_owned()
     } else if hay.contains("synology") {
         "synology".to_owned()
     } else if hay.contains("pcloud") {
         "pcloud".to_owned()
-    } else if hay.contains("baidu") || label.contains("百度网盘") || path.contains("百度网盘") {
+    } else if hay.contains("baidu") || label.contains("百度网盘") || path.contains("百度网盘")
+    {
         "baidu".to_owned()
     } else if hay.contains("aliyun")
         || hay.contains("alidrive")
@@ -203,8 +205,7 @@ fn push_cloud_if_valid(
     } else {
         label.trim().to_owned()
     };
-    let final_provider =
-        provider.unwrap_or_else(|| classify_cloud_provider(&final_label, &clean));
+    let final_provider = provider.unwrap_or_else(|| classify_cloud_provider(&final_label, &clean));
     out.push(CloudDriveItem {
         provider: final_provider,
         label: final_label,
@@ -226,17 +227,21 @@ fn sort_cloud_drives(items: &mut [CloudDriveItem]) {
             "synology" => 8,
             _ => 9,
         };
-        rank(&a.provider)
-            .cmp(&rank(&b.provider))
-            .then_with(|| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()))
+        rank(&a.provider).cmp(&rank(&b.provider)).then_with(|| {
+            a.label
+                .to_ascii_lowercase()
+                .cmp(&b.label.to_ascii_lowercase())
+        })
     });
 }
 
 fn sort_wsl_distros(items: &mut [WslDistroItem]) {
     items.sort_by(|a, b| {
-        b.is_default
-            .cmp(&a.is_default)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        b.is_default.cmp(&a.is_default).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
     });
 }
 
@@ -247,9 +252,8 @@ mod win_impl {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, REG_DWORD,
-        REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
-        RegQueryValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, REG_DWORD, REG_EXPAND_SZ,
+        REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
     };
     use windows::core::{PCWSTR, PWSTR};
 
@@ -263,10 +267,16 @@ mod win_impl {
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
-    fn open_hkcu(subkey: &str, access: windows::Win32::System::Registry::REG_SAM_FLAGS) -> Option<RegKeyGuard> {
+    fn open_hkcu(
+        subkey: &str,
+        access: windows::Win32::System::Registry::REG_SAM_FLAGS,
+    ) -> Option<RegKeyGuard> {
         let wide = to_wide(subkey);
         let mut hkey = HKEY::default();
         let rc = unsafe {
@@ -670,19 +680,55 @@ mod tests {
 
     #[test]
     fn classifies_known_cloud_providers() {
-        assert_eq!(classify_cloud_provider("OneDrive - Personal", r"C:\Users\a\OneDrive"), "onedrive");
-        assert_eq!(classify_cloud_provider("iCloud Drive", r"C:\Users\a\iCloudDrive"), "icloud");
-        assert_eq!(classify_cloud_provider("Dropbox", r"C:\Users\a\Dropbox"), "dropbox");
-        assert_eq!(classify_cloud_provider("Google Drive", r"G:\My Drive"), "google-drive");
-        assert_eq!(classify_cloud_provider("Proton Drive", r"C:\Users\a\Proton Drive"), "proton");
-        assert_eq!(classify_cloud_provider("我的坚果云", r"D:\坚果云"), "nutstore");
-        assert_eq!(classify_cloud_provider("Synology Drive", r"D:\SynologyDrive"), "synology");
-        assert_eq!(classify_cloud_provider("Nextcloud", r"D:\Nextcloud"), "nextcloud");
-        assert_eq!(classify_cloud_provider("百度网盘", r"D:\BaiduNetdisk"), "baidu");
-        assert_eq!(classify_cloud_provider("阿里云盘", r"D:\AliyunDrive"), "aliyun");
+        assert_eq!(
+            classify_cloud_provider("OneDrive - Personal", r"C:\Users\a\OneDrive"),
+            "onedrive"
+        );
+        assert_eq!(
+            classify_cloud_provider("iCloud Drive", r"C:\Users\a\iCloudDrive"),
+            "icloud"
+        );
+        assert_eq!(
+            classify_cloud_provider("Dropbox", r"C:\Users\a\Dropbox"),
+            "dropbox"
+        );
+        assert_eq!(
+            classify_cloud_provider("Google Drive", r"G:\My Drive"),
+            "google-drive"
+        );
+        assert_eq!(
+            classify_cloud_provider("Proton Drive", r"C:\Users\a\Proton Drive"),
+            "proton"
+        );
+        assert_eq!(
+            classify_cloud_provider("我的坚果云", r"D:\坚果云"),
+            "nutstore"
+        );
+        assert_eq!(
+            classify_cloud_provider("Synology Drive", r"D:\SynologyDrive"),
+            "synology"
+        );
+        assert_eq!(
+            classify_cloud_provider("Nextcloud", r"D:\Nextcloud"),
+            "nextcloud"
+        );
+        assert_eq!(
+            classify_cloud_provider("百度网盘", r"D:\BaiduNetdisk"),
+            "baidu"
+        );
+        assert_eq!(
+            classify_cloud_provider("阿里云盘", r"D:\AliyunDrive"),
+            "aliyun"
+        );
         assert_eq!(classify_cloud_provider("Custom Sync", r"D:\Sync"), "cloud");
-        assert_eq!(classify_cloud_provider("Sandbox", r"D:\VirtualBox\Inbox"), "cloud");
-        assert_eq!(classify_cloud_provider("Box Drive", r"C:\Users\a\Box"), "box");
+        assert_eq!(
+            classify_cloud_provider("Sandbox", r"D:\VirtualBox\Inbox"),
+            "cloud"
+        );
+        assert_eq!(
+            classify_cloud_provider("Box Drive", r"C:\Users\a\Box"),
+            "box"
+        );
         assert_eq!(classify_cloud_provider("MEGA", r"C:\Users\a\MEGA"), "mega");
     }
 
@@ -690,8 +736,14 @@ mod tests {
     fn preserves_drive_roots_and_unifies_slashes() {
         assert_eq!(clean_cloud_path(r"G:\"), r"G:\");
         assert_eq!(clean_cloud_path("P:/"), r"P:\");
-        assert_eq!(clean_cloud_path(r"C:\Users\demo\OneDrive\"), r"C:\Users\demo\OneDrive");
-        assert_eq!(normalize_path_key("C:/Users/Demo/Dropbox/"), r"c:\users\demo\dropbox");
+        assert_eq!(
+            clean_cloud_path(r"C:\Users\demo\OneDrive\"),
+            r"C:\Users\demo\OneDrive"
+        );
+        assert_eq!(
+            normalize_path_key("C:/Users/Demo/Dropbox/"),
+            r"c:\users\demo\dropbox"
+        );
         assert_eq!(normalize_path_key(r"G:\"), r"g:\");
     }
 
@@ -706,7 +758,10 @@ mod tests {
             parsed,
             vec![
                 ("Dropbox".to_owned(), r"C:\Users\demo\Dropbox".to_owned()),
-                ("Dropbox Business".to_owned(), r"D:\Work\Dropbox (Acme)".to_owned()),
+                (
+                    "Dropbox Business".to_owned(),
+                    r"D:\Work\Dropbox (Acme)".to_owned()
+                ),
             ]
         );
         assert!(parse_dropbox_info_json("not-json").is_empty());
@@ -721,7 +776,10 @@ mod tests {
         assert!(should_skip_wsl_distro("bad/name"));
         assert!(!should_skip_wsl_distro("Ubuntu-24.04"));
         assert!(!should_skip_wsl_distro("Debian"));
-        assert_eq!(format_wsl_unc_path("Ubuntu-24.04"), r"\\wsl.localhost\Ubuntu-24.04");
+        assert_eq!(
+            format_wsl_unc_path("Ubuntu-24.04"),
+            r"\\wsl.localhost\Ubuntu-24.04"
+        );
 
         let mut list = vec![
             WslDistroItem {

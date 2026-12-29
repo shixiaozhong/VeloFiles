@@ -46,7 +46,10 @@ const WINDOWS_TERMINAL_PRESETS: &[WindowsTerminalPreset] = &[
         id: "powershell",
         name: "Windows PowerShell",
         exe_names: &["powershell.exe"],
-        extra_rel_paths: &[("SystemRoot", r"System32\WindowsPowerShell\v1.0\powershell.exe")],
+        extra_rel_paths: &[(
+            "SystemRoot",
+            r"System32\WindowsPowerShell\v1.0\powershell.exe",
+        )],
     },
     WindowsTerminalPreset {
         id: "cmd",
@@ -228,7 +231,10 @@ fn env_base_dir(key: &str) -> Option<PathBuf> {
     if trimmed.is_empty() {
         return None;
     }
-    if key.eq_ignore_ascii_case("SystemDrive") && !trimmed.ends_with('\\') && !trimmed.ends_with('/') {
+    if key.eq_ignore_ascii_case("SystemDrive")
+        && !trimmed.ends_with('\\')
+        && !trimmed.ends_with('/')
+    {
         return Some(PathBuf::from(format!("{trimmed}\\")));
     }
     Some(PathBuf::from(trimmed))
@@ -237,12 +243,19 @@ fn env_base_dir(key: &str) -> Option<PathBuf> {
 #[cfg(target_os = "windows")]
 fn split_path_dirs() -> Vec<PathBuf> {
     std::env::var_os("PATH")
-        .map(|raw| std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()).collect())
+        .map(|raw| {
+            std::env::split_paths(&raw)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 #[cfg(target_os = "windows")]
-fn find_windows_preset_exe(preset: &WindowsTerminalPreset, path_dirs: &[PathBuf]) -> Option<PathBuf> {
+fn find_windows_preset_exe(
+    preset: &WindowsTerminalPreset,
+    path_dirs: &[PathBuf],
+) -> Option<PathBuf> {
     for exe in preset.exe_names {
         for dir in path_dirs {
             let candidate = dir.join(exe);
@@ -274,12 +287,19 @@ fn find_msix_package_roots(prefixes: &[&str]) -> Vec<PathBuf> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    let base_subkey =
-        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let base_subkey = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
     let w_base = wide(base_subkey);
     let mut h_base = HKEY::default();
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(w_base.as_ptr()), 0, KEY_READ, &mut h_base) }
-        .is_err()
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(w_base.as_ptr()),
+            0,
+            KEY_READ,
+            &mut h_base,
+        )
+    }
+    .is_err()
     {
         return Vec::new();
     }
@@ -346,7 +366,10 @@ fn find_msix_package_roots(prefixes: &[&str]) -> Vec<PathBuf> {
             }
             .is_ok()
             {
-                let end = val_buf.iter().position(|&c| c == 0).unwrap_or(val_buf.len());
+                let end = val_buf
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(val_buf.len());
                 let root = String::from_utf16_lossy(&val_buf[..end]).trim().to_owned();
                 if !root.is_empty() {
                     let p = PathBuf::from(&root);
@@ -380,7 +403,10 @@ fn read_png_data_uri(path: &Path) -> Option<String> {
 fn extract_msix_terminal_icon(preset_id: &str) -> Option<String> {
     let (prefixes, exe_candidates, png_candidates): (&[&str], &[&str], &[&str]) = match preset_id {
         "wt" => (
-            &["Microsoft.WindowsTerminal_", "Microsoft.WindowsTerminalPreview_"],
+            &[
+                "Microsoft.WindowsTerminal_",
+                "Microsoft.WindowsTerminalPreview_",
+            ],
             &["WindowsTerminal.exe"],
             &[
                 r"Images\Square44x44Logo.targetsize-48.png",
@@ -406,20 +432,19 @@ fn extract_msix_terminal_icon(preset_id: &str) -> Option<String> {
     for root in find_msix_package_roots(prefixes) {
         for rel_png in png_candidates {
             let p = root.join(rel_png);
-            if p.is_file() {
-                if let Some(uri) = read_png_data_uri(&p) {
-                    return Some(uri);
-                }
+            if p.is_file()
+                && let Some(uri) = read_png_data_uri(&p)
+            {
+                return Some(uri);
             }
         }
         for rel_exe in exe_candidates {
             let p = root.join(rel_exe);
-            if p.is_file() {
-                if let Some(uri) =
+            if p.is_file()
+                && let Some(uri) =
                     crate::icons::extract_system_icon(&p.to_string_lossy(), false, "exe")
-                {
-                    return Some(uri);
-                }
+            {
+                return Some(uri);
             }
         }
     }
@@ -430,10 +455,10 @@ fn extract_msix_terminal_icon(preset_id: &str) -> Option<String> {
 fn extract_windows_terminal_icon(preset_id: &str, exe: &Path) -> Option<String> {
     let exe_str = exe.to_string_lossy();
     let lower = exe_str.to_ascii_lowercase();
-    if lower.contains(r"\windowsapps\") {
-        if let Some(uri) = extract_msix_terminal_icon(preset_id) {
-            return Some(uri);
-        }
+    if lower.contains(r"\windowsapps\")
+        && let Some(uri) = extract_msix_terminal_icon(preset_id)
+    {
+        return Some(uri);
     }
     crate::icons::extract_system_icon(&exe_str, false, "exe")
 }
@@ -460,7 +485,11 @@ pub fn list_terminals() -> Vec<TerminalAppInfo> {
     #[cfg(target_os = "macos")]
     {
         let candidates = [
-            ("terminal", "Terminal", "/System/Applications/Utilities/Terminal.app"),
+            (
+                "terminal",
+                "Terminal",
+                "/System/Applications/Utilities/Terminal.app",
+            ),
             ("iterm2", "iTerm2", "/Applications/iTerm.app"),
             ("nex", "Nex", "/Applications/Nex.app"),
             ("warp", "Warp", "/Applications/Warp.app"),
@@ -486,7 +515,11 @@ pub fn list_terminals() -> Vec<TerminalAppInfo> {
             .map(|raw| std::env::split_paths(&raw).collect())
             .unwrap_or_default();
         let candidates = [
-            ("x-terminal-emulator", "System Terminal", "x-terminal-emulator"),
+            (
+                "x-terminal-emulator",
+                "System Terminal",
+                "x-terminal-emulator",
+            ),
             ("nex", "Nex", "nex"),
             ("kitty", "kitty", "kitty"),
             ("wezterm", "WezTerm", "wezterm"),
@@ -586,11 +619,7 @@ pub(crate) fn build_windows_launch_spec(
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_windows_terminal(
-    exe: &Path,
-    preset_id: Option<&str>,
-    dir: &Path,
-) -> Result<(), String> {
+fn spawn_windows_terminal(exe: &Path, preset_id: Option<&str>, dir: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
@@ -736,12 +765,21 @@ fn open_system_default_terminal(dir: &Path) -> Result<(), String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        for term in ["x-terminal-emulator", "kitty", "wezterm", "gnome-terminal", "konsole"] {
+        for term in [
+            "x-terminal-emulator",
+            "kitty",
+            "wezterm",
+            "gnome-terminal",
+            "konsole",
+        ] {
             if Command::new(term).current_dir(dir).spawn().is_ok() {
                 return Ok(());
             }
         }
-        Err(format!("No terminal emulator found for “{}”.", dir.display()))
+        Err(format!(
+            "No terminal emulator found for “{}”.",
+            dir.display()
+        ))
     }
 }
 
@@ -751,8 +789,14 @@ mod tests {
 
     #[test]
     fn infers_known_terminals_from_custom_exe_paths() {
-        assert_eq!(infer_known_terminal_id(Path::new(r"C:\Apps\wt.exe")), Some("wt"));
-        assert_eq!(infer_known_terminal_id(Path::new(r"D:\Git\git-bash.exe")), Some("git-bash"));
+        assert_eq!(
+            infer_known_terminal_id(Path::new(r"C:\Apps\wt.exe")),
+            Some("wt")
+        );
+        assert_eq!(
+            infer_known_terminal_id(Path::new(r"D:\Git\git-bash.exe")),
+            Some("git-bash")
+        );
         assert_eq!(
             infer_known_terminal_id(Path::new(r"C:\Users\me\AppData\Local\Programs\Nex\Nex.exe")),
             Some("nex")
@@ -761,15 +805,17 @@ mod tests {
             infer_known_terminal_id(Path::new(r"C:\Tools\WezTerm\WEZTERM-GUI.EXE")),
             Some("wezterm")
         );
-        assert_eq!(infer_known_terminal_id(Path::new(r"C:\Tools\MyTerm.exe")), None);
+        assert_eq!(
+            infer_known_terminal_id(Path::new(r"C:\Tools\MyTerm.exe")),
+            None
+        );
     }
 
     #[test]
     fn builds_launch_specs_for_known_and_custom_executables() {
         let dir = Path::new(r"C:\Work\demo");
 
-        let (args, new_console) =
-            build_windows_launch_spec(Some("wt"), Path::new("wt.exe"), dir);
+        let (args, new_console) = build_windows_launch_spec(Some("wt"), Path::new("wt.exe"), dir);
         assert_eq!(args, vec!["-d", r"C:\Work\demo"]);
         assert!(!new_console);
 
@@ -797,7 +843,10 @@ mod tests {
         assert!(new_console);
 
         assert_eq!(normalize_windows_dir_arg(Path::new(r"C:\")), r"C:\");
-        assert_eq!(normalize_windows_dir_arg(Path::new(r"C:\Work\demo\")), r"C:\Work\demo");
+        assert_eq!(
+            normalize_windows_dir_arg(Path::new(r"C:\Work\demo\")),
+            r"C:\Work\demo"
+        );
 
         let (args, new_console) =
             build_windows_launch_spec(None, Path::new(r"C:\Custom\my-terminal.exe"), dir);

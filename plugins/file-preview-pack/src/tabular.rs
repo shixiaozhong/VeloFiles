@@ -30,28 +30,30 @@ pub fn unescape_xml(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'&' {
-            if let Some(semi) = raw[i..].find(';') {
-                let entity = &raw[i + 1..i + semi];
-                let decoded = match entity {
-                    "amp" => Some('&'),
-                    "lt" => Some('<'),
-                    "gt" => Some('>'),
-                    "quot" => Some('"'),
-                    "apos" => Some('\''),
-                    _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                        u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32)
-                    }
-                    _ if entity.starts_with('#') => {
-                        entity[1..].parse::<u32>().ok().and_then(char::from_u32)
-                    }
-                    _ => None,
-                };
-                if let Some(ch) = decoded {
-                    out.push(ch);
-                    i += semi + 1;
-                    continue;
+        if bytes[i] == b'&'
+            && let Some(semi) = raw[i..].find(';')
+        {
+            let entity = &raw[i + 1..i + semi];
+            let decoded = match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                    u32::from_str_radix(&entity[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
                 }
+                _ if entity.starts_with('#') => {
+                    entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                }
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                i += semi + 1;
+                continue;
             }
         }
         let ch = raw[i..].chars().next().unwrap();
@@ -80,7 +82,12 @@ pub fn parse_delimited_file(
     }
     let text = String::from_utf8_lossy(&buf);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    Ok(parse_delimited_str(text, delimiter, max_rows, file_truncated))
+    Ok(parse_delimited_str(
+        text,
+        delimiter,
+        max_rows,
+        file_truncated,
+    ))
 }
 
 fn parse_delimited_str(
@@ -352,8 +359,7 @@ fn resolve_first_sheet_path(archive: &mut ZipArchive<File>) -> Option<String> {
 pub fn parse_xlsx_file(path: &Path, max_rows: usize) -> Result<TablePreviewResponse, String> {
     let file =
         crate::open_input(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
-    let mut archive =
-        ZipArchive::new(file).map_err(|e| format!("Invalid XLSX archive: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid XLSX archive: {e}"))?;
 
     let shared = read_zip_entry_capped(&mut archive, "xl/sharedStrings.xml")
         .map(|xml| parse_shared_strings(&xml))

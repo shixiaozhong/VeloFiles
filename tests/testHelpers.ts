@@ -2,7 +2,7 @@
 import { open } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 
-export const APP_ENTRY = "../App.tsx";
+export const APP_ENTRY = "./fixtures/Explorer.tsx";
 export const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
 // NSH on Windows emits both events, even for launches without arguments.

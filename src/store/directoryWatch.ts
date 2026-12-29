@@ -1,17 +1,11 @@
+import { logWarn } from "../logger";
+import { emit } from "./plugins/extensions/registry";
+import { features, folderInfo, isProviderPath } from "./plugins/extensions/kernel";
 import { batch } from "nsh";
 import { FileSystem } from "explorer-fs";
-import { tidyAutoWatchEnabled } from "./tidySettings";
-import { tidyEnabled, smartCollectionsEnabled } from "./plugins";
-import {
-  isSmartView,
-  smartCollectionForPath,
-  smartCollectionsVersion,
-} from "./smartCollections";
 import { getAllTabsStores, getTabsStore, isNonDirectoryPath, type PaneId, type TabsStore } from "./tabs";
-import { autoWatchTargets, tidyRulesVersion } from "./tidyRules";
-import { resetTidyWatchBaselines, notifyTidyWatchedDirChanges, stopTidyAutoWatch, syncTidyAutoWatch } from "./tidyWatch";
 
-const SMART_LIVE_REFRESH_DEBOUNCE_MS = 450;
+const PROVIDER_LIVE_REFRESH_DEBOUNCE_MS = 450;
 
 function normalizeWatchKey(path: string): string {
   const trimmed = path.trim().replace(/\//g, "\\").toLowerCase();
@@ -22,14 +16,14 @@ function normalizeWatchKey(path: string): string {
 let dirWatchTimer: ReturnType<typeof setInterval> | null = null;
 let lastWatchedKeySignature = "";
 let registered = { immediate: [] as string[], recursive: [] as string[] };
-const smartRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const providerRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let pendingRefreshes = new Map<TabsStore, Partial<Record<PaneId, string>>>();
 
 function clearPaneRefreshes() {
-  for (const timer of smartRefreshTimers.values()) {
+  for (const timer of providerRefreshTimers.values()) {
     clearTimeout(timer);
   }
-  smartRefreshTimers.clear();
+  providerRefreshTimers.clear();
   pendingRefreshes.clear();
 }
 
@@ -43,10 +37,10 @@ export function refreshWatchedPanes(dirty: ReadonlySet<string>) {
       const tab = store.activeTab();
       const refresh = (pane: PaneId) => {
         const path = tab[pane].path;
-        if (isSmartView(path)) {
-          const col = smartCollectionForPath(path);
+        if (isProviderPath(path)) {
+          const col = folderInfo(path);
           if (col?.roots.some((root) => dirty.has(normalizeWatchKey(root)))) {
-            scheduleSmartPaneRefresh(store, pane, path);
+            scheduleProviderPaneRefresh(store, pane, path);
           }
           return;
         }
@@ -67,18 +61,18 @@ export function refreshWatchedPanes(dirty: ReadonlySet<string>) {
   });
 }
 
-function scheduleSmartPaneRefresh(
+function scheduleProviderPaneRefresh(
   store: TabsStore,
   pane: PaneId,
   expectedPath: string,
 ) {
   const timerKey = `${store.windowId}:${pane}`;
-  const existing = smartRefreshTimers.get(timerKey);
+  const existing = providerRefreshTimers.get(timerKey);
   if (existing !== undefined) {
     clearTimeout(existing);
   }
   const timer = setTimeout(() => {
-    smartRefreshTimers.delete(timerKey);
+    providerRefreshTimers.delete(timerKey);
     if (getTabsStore(store.windowId) !== store) return;
     const cur = store.activeTab();
     if (pane === "right" && !cur.dualPane) return;
@@ -86,8 +80,8 @@ function scheduleSmartPaneRefresh(
     if (curPath === expectedPath) {
       store.bumpRefreshTick(pane);
     }
-  }, SMART_LIVE_REFRESH_DEBOUNCE_MS);
-  smartRefreshTimers.set(timerKey, timer);
+  }, PROVIDER_LIVE_REFRESH_DEBOUNCE_MS);
+  providerRefreshTimers.set(timerKey, timer);
 }
 
 /** Stops all active OS directory watchers and clears the poll interval. */
@@ -99,22 +93,24 @@ export function stopDirWatchers() {
   lastWatchedKeySignature = "";
   registered = { immediate: [], recursive: [] };
   clearPaneRefreshes();
-  stopTidyAutoWatch();
   FileSystem.stopAllWatchers();
 }
 
 /**
  * Syncs OS directory watchers (`ReadDirectoryChangesW`) with active panes, foreground
- * `smart://` collection roots (with subtree watch when recursive), and opt-in Auto-Tidy folders.
+ * virtual folder roots and opt-in extension watches.
  */
 export function syncDirWatchers(paused = false) {
-  const autoWatchActive = tidyEnabled() && tidyAutoWatchEnabled();
-  void tidyRulesVersion();
-  void smartCollectionsVersion();
-  const tidyTargets = autoWatchActive ? autoWatchTargets() : [];
-  syncTidyAutoWatch();
+  const targets = features().flatMap((f) => {
+    try {
+      return f.watches?.() ?? [];
+    } catch (err) {
+      logWarn("extensions", "Extension watches hook failed", err);
+      return [];
+    }
+  });
 
-  if (paused && tidyTargets.length === 0) {
+  if (paused && targets.length === 0) {
     if (lastWatchedKeySignature !== "" || dirWatchTimer !== null) {
       stopDirWatchers();
     }
@@ -141,9 +137,8 @@ export function syncDirWatchers(paused = false) {
   };
 
   const registerPaneWatch = (panePath: string) => {
-    if (isSmartView(panePath)) {
-      if (!smartCollectionsEnabled()) return;
-      const col = smartCollectionForPath(panePath);
+    if (isProviderPath(panePath)) {
+      const col = folderInfo(panePath);
       if (!col) return;
       for (const root of col.roots) {
         if (col.recursive) addRecursive(root);
@@ -169,7 +164,7 @@ export function syncDirWatchers(paused = false) {
     clearPaneRefreshes();
   }
 
-  for (const target of tidyTargets) {
+  for (const target of targets) {
     if (target.recursive) addRecursive(target.path);
     else addImmediate(target.path);
   }
@@ -203,14 +198,21 @@ export function syncDirWatchers(paused = false) {
         // Explicit deletion releases handles synchronously. Re-register any
         // missing subscriptions even if the list of desired paths is unchanged.
         FileSystem.setWatchedDirsEx(registered.immediate, registered.recursive);
-        resetTidyWatchBaselines(rebound);
+        for (const f of features()) {
+          try { f.rebound?.(rebound); }
+          catch (err) { logWarn("extensions", "Extension rebound hook failed", err); }
+        }
       }
       if (!changed.length && !rebound.length && !pendingRefreshes.size) return;
       const dirty = new Set([...changed, ...rebound]);
+      if (dirty.size) emit("workspace.directoriesDirty", [...dirty]);
       refreshWatchedPanes(dirty);
       if (!dirty.size) return;
       for (const key of rebound) dirty.delete(key);
-      notifyTidyWatchedDirChanges(dirty);
+      for (const f of features()) {
+        try { f.changed?.(dirty); }
+        catch (err) { logWarn("extensions", "Extension changed hook failed", err); }
+      }
     }, 250);
   }
 }

@@ -1,3 +1,5 @@
+import { PluginViews } from "./ExtensionSlots";
+import { observeDirectory, folderFor } from "../store/plugins/extensions/kernel";
 import { containerShape, panelStyle } from "../ui/chrome";
 import type { ListRef, ViewRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
@@ -11,7 +13,6 @@ import {
   autoCalculateFolderSizes,
   calculateFolderSizes,
   cancelFolderSizeChannel,
-  cancelGitStatusChannel,
   classifyArchivePasswordError,
   clearSearch,
   clearSelection,
@@ -26,14 +27,6 @@ import {
   focusPaneSeq,
   folderSizeFor,
   folderSizesVersion,
-  gitLocalDrivesOnly,
-  gitMaxChildRepos,
-  gitMaxConcurrency,
-  gitRefreshSeq,
-  gitScanChildRepos,
-  gitShowIgnoredBadge,
-  gitTimeoutSecs,
-  isGitStatusActive,
   HOME_VIEW_PATH,
   inlineRename,
   isArchiveView,
@@ -42,17 +35,13 @@ import {
   isHomeView,
   isLinuxView,
   isNonDirectoryPath,
-  tidyEnabled,
-  isSmartView,
+  isProviderPath,
   isTagView,
   isVirtualView,
   keyboardZone,
   launcherOpen,
   navigate,
-  openEditSmartCollectionDialog,
   openNewFolderDialog,
-  smartCollectionForPath,
-  smartIdFromPath,
   paneGlobalSearchMeta,
   paneGridColumnCount,
   paneGridSize,
@@ -73,7 +62,6 @@ import {
   quickLookEntry,
   refresh,
   removeFavorite,
-  requestGitStatusForDir,
   requestPaneFocus,
   setPaneTextFocus,
   selectionScrollSeq,
@@ -103,8 +91,6 @@ import { FileColumnsView } from "./FileColumnsView";
 import { HomeView } from "./HomeView";
 import { ShellContextMenuHost } from "./ShellContextMenu";
 import { ArchiveHeaderBanner } from "./file-list/ArchiveHeaderBanner";
-import { TidyFolderBanner } from "./file-list/TidyFolderBanner";
-import { SmartCollectionBanner } from "./file-list/SmartCollectionBanner";
 import { FileCompactList } from "./file-list/FileCompactList";
 import { createFolderDropTarget } from "./fileDrag";
 import { cancelPendingRename, createExternalDrop } from "./file-list/fileListInteractions";
@@ -282,7 +268,7 @@ export function FileListView(props: {
   const detailsViewportWidth = signal(0);
   const detailsCols = computed(() => {
     const raw = detailsColumnWidths();
-    const isGlobal = paneIsGlobal() || isSmartView(panePath());
+    const isGlobal = paneIsGlobal() || isProviderPath(panePath());
     const showKind = !dualPane() && !isGlobal;
     const actionsWidth = isGlobal ? 58 : 0;
     const fixedNonName =
@@ -444,7 +430,6 @@ export function FileListView(props: {
 
   const ownerWindowId = currentWindowId();
   const folderSizeChannel = () => `${ownerWindowId}:${pane()}`;
-  const gitStatusChannel = () => `git:${ownerWindowId}:${pane()}`;
 
   const activeScrollKey = (): string => {
     const path = state().path;
@@ -520,7 +505,6 @@ export function FileListView(props: {
   // (never on selection/sort/menu updates within the same folder).
   let paneScanDisposed = false;
   let folderSizeEffectSeq = 0;
-  let gitEffectSeq = 0;
   let lastScanChannel = folderSizeChannel();
   let lastScanPath = panePath();
   effect(() => {
@@ -532,10 +516,8 @@ export function FileListView(props: {
     lastScanPath = nextPath;
     queueMicrotask(() => {
       cancelFolderSizeChannel(prevChannel);
-      cancelGitStatusChannel(prevChannel);
       if (nextChannel !== prevChannel) {
         cancelFolderSizeChannel(nextChannel);
-        cancelGitStatusChannel(nextChannel);
       }
     });
   });
@@ -555,37 +537,13 @@ export function FileListView(props: {
     }
   });
 
-  // Scan TortoiseGit-style folder/file Git statuses for the visible filesystem directory.
-  effect(() => {
-    const enabled = isGitStatusActive();
-    void gitShowIgnoredBadge();
-    void gitScanChildRepos();
-    void gitLocalDrivesOnly();
-    void gitTimeoutSecs();
-    void gitMaxChildRepos();
-    void gitMaxConcurrency();
-    void gitRefreshSeq();
-    const path = panePath();
-    const list = entries();
-    const channel = gitStatusChannel();
-    const seq = ++gitEffectSeq;
-    queueMicrotask(() => {
-      if (paneScanDisposed || seq !== gitEffectSeq) return;
-      if (enabled && !isNonDirectoryPath(path)) {
-        requestGitStatusForDir(path, list, { channel, force: false });
-      } else {
-        cancelGitStatusChannel(channel);
-      }
-    });
-  });
+  observeDirectory(() => ["pane", ownerWindowId, pane()].join(":"), panePath, entries);
 
   cleanup(() => {
     paneScanDisposed = true;
     const fsChan = folderSizeChannel();
-    const gitChan = gitStatusChannel();
     queueMicrotask(() => {
       cancelFolderSizeChannel(fsChan);
-      cancelGitStatusChannel(gitChan);
     });
   });
 
@@ -882,14 +840,9 @@ export function FileListView(props: {
           <If when={isArchiveView(state().path) && !paneIsGlobalSearch(pane())}>
             <ArchiveHeaderBanner path={state().path} pane={pane()} />
           </If>
-          <If when={isSmartView(state().path) && !paneIsGlobalSearch(pane())}>
-            <SmartCollectionBanner path={state().path} pane={pane()} />
-          </If>
-          <If when={tidyEnabled() && !isNonDirectoryPath(state().path) && !paneIsGlobalSearch(pane())}>
-            <TidyFolderBanner
-              path={state().path}
-              entryKey={entries().map((e) => [e.name, e.modifiedMs, e.size].join("|")).join("\0")}
-            />
+          <PluginViews slot="explorer.header" />
+          <If when={!paneIsGlobalSearch(pane())}>
+            <PluginViews slot="explorer.banner" path={state().path} pane={pane()} entries={entries()} />
           </If>
           <If
             when={paneListingError(pane())}
@@ -1001,7 +954,7 @@ export function FileListView(props: {
                               when={isArchiveView(state().path)}
                               else={
                                 <If
-                                  when={isSmartView(state().path)}
+                                  when={isProviderPath(state().path)}
                                   else={
                                     <If
                                       when={isLinuxView(state().path)}
@@ -1033,35 +986,9 @@ export function FileListView(props: {
                                     </If>
                                   }
                                 >
-                                  <EmptyState
-                                    icon={smartCollectionForPath(state().path)?.icon ?? "sparkles"}
-                                    title={
-                                      smartCollectionForPath(state().path)
-                                        ? t("smartCollections.emptyTitle")
-                                        : t("smartCollections.missingTitle")
-                                    }
-                                    description={
-                                      smartCollectionForPath(state().path)
-                                        ? t("smartCollections.emptyDesc")
-                                        : t("smartCollections.missingDesc")
-                                    }
-                                    action={
-                                      smartIdFromPath(state().path) &&
-                                      smartCollectionForPath(state().path) ? (
-                                        <Button
-                                          label={t("smartCollections.editRules")}
-                                          icon="sliders-horizontal"
-                                          variant="outline"
-                                          size="sm"
-                                          onPress={() =>
-                                            openEditSmartCollectionDialog(
-                                              smartIdFromPath(state().path)!,
-                                            )
-                                          }
-                                        />
-                                      ) : undefined
-                                    }
-                                  />
+                                  <If when={folderFor(state().path)}>
+                                    {(folder) => folder().empty({ get path() { return state().path; } })}
+                                  </If>
                                 </If>
                               }
                             >
@@ -1258,6 +1185,7 @@ export function FileListView(props: {
           </If>
         </View>
       </If>
+        <PluginViews slot="explorer.footer" />
         </View>
       )}
     >

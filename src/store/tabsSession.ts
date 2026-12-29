@@ -1,10 +1,11 @@
+import { reconcileFeatures } from "./plugins/extensions/kernel";
 // Tab session serialization, debounced persistence, and disk-validated startup hydration.
 import { Storage } from "nsh";
 import { FileSystem } from "explorer-fs";
 import { logWarn } from "../logger";
 import { prefsHydrated, restoreTabsOnStartup } from "./prefs";
-import { pluginsHydrated, smartCollectionsEnabled } from "./plugins";
-import { isSmartView, loadSmartCollections } from "./smartCollections";
+import { startExtensions } from "./plugins/extensions/runtime";
+const isUri = (path: string) => /^[a-z][\w+-]+:\/\//i.test(path);
 import {
   HOME_VIEW_PATH,
   isNonDirectoryPath,
@@ -52,11 +53,11 @@ export async function loadValidatedSavedTabs(
 
     // Normal sessions need not wait for the plugin inventory.
     if (parsed.tabs.some((tab) =>
-      (typeof tab?.leftPath === "string" && isSmartView(tab.leftPath)) ||
-      (typeof tab?.rightPath === "string" && isSmartView(tab.rightPath))
+      (typeof tab?.leftPath === "string" && isUri(tab.leftPath)) ||
+      (typeof tab?.rightPath === "string" && isUri(tab.rightPath))
     )) {
-      await pluginsHydrated;
-      if (smartCollectionsEnabled()) await loadSmartCollections();
+      await startExtensions();
+      await reconcileFeatures();
     }
 
     const realPathSet = new Set<string>();
@@ -91,7 +92,7 @@ export async function loadValidatedSavedTabs(
     const resolveValidPath = (rawPath: unknown): string => {
       if (typeof rawPath !== "string" || !rawPath.trim()) return HOME_VIEW_PATH;
       if (isTransientPath(rawPath)) return HOME_VIEW_PATH;
-      if (isSmartView(rawPath) && !smartCollectionsEnabled()) return HOME_VIEW_PATH;
+      if (isUri(rawPath) && !isNonDirectoryPath(rawPath)) return HOME_VIEW_PATH;
       if (isNonDirectoryPath(rawPath)) return rawPath;
       return validDirs.has(rawPath.toLowerCase()) ? rawPath : HOME_VIEW_PATH;
     };

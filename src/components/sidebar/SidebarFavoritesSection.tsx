@@ -1,3 +1,4 @@
+import { folderProviders, folderFor } from "../../store/plugins/extensions/kernel";
 import { containerShape, dropFeedback, focusRing, navigationStyle, rowFeedback, rowShape, rowState, segmentStyle, segmentTrack } from "../../ui/chrome";
 // Draggable Favorites and File Tags tabbed section in the Sidebar.
 import { batch, cleanup, effect, Scroll, signal, View } from "nsh";
@@ -11,17 +12,14 @@ import {
   customFavorites,
   fileTagsEnabled,
   isDraggingFolders,
-  isSmartView,
   moveSidebarShortcut,
   navigate,
-  openCreateSmartCollectionDialog,
   openNewTab,
   pinDroppedFolders,
   quickGridItems,
   removeFavorite,
   resolveShortcutNavigationPath,
   setKeyboardZone,
-  smartCollectionsEnabled,
   TAG_COLORS,
   tagCounts,
   tagDroppedUrisWithColor,
@@ -41,7 +39,6 @@ import {
 import { FolderShortcutIcon } from "../FileEntryIcon";
 import { isMiddleAuxClick } from "../explorerMouseInteractions";
 import { SidebarFolderContextMenu } from "./SidebarFolderContextMenu";
-import { SidebarSmartList } from "./SidebarSmartSection";
 import {
   normalizeSidebarPath,
   quickTone,
@@ -63,18 +60,19 @@ export function SidebarFavoritesSection(props: {
   isShortcutCursor: (zone: "sidebar-favorites" | "sidebar-grid", path: string) => boolean;
   onFocusShortcut: (path: string) => void;
 }) {
-  const favTab = signal<"favorites" | "tags" | "smart">("favorites");
+  const favTab = signal<string>("favorites");
+  const owner = () => folderProviders().find((f) => f.prefix === favTab());
   const { enter: enterFavorites, leave: leaveFavorites, hovered: extDropFavorites } = createFolderOnlyHover();
   const extDropTag = signal<TagColor | null>(null);
 
   const draggingFolders = () => !draggingShortcut() && isDraggingFolders();
   const internalFavDropHovered = () =>
     favoritesDrop.hovered() || favTabDrop.hovered();
-  const hasTabs = () => fileTagsEnabled() || smartCollectionsEnabled();
-  const activeFavTab = (): "favorites" | "tags" | "smart" => {
+  const hasTabs = () => fileTagsEnabled() || folderProviders().length > 0;
+  const activeFavTab = (): string => {
     const cur = favTab();
     if (cur === "tags" && !fileTagsEnabled()) return "favorites";
-    if (cur === "smart" && !smartCollectionsEnabled()) return "favorites";
+    if (cur !== "tags" && cur !== "favorites" && !owner()) return "favorites";
     return cur;
   };
   // display:none hides NSH's preview. Collapse the dragged row's own bounds so
@@ -88,20 +86,20 @@ export function SidebarFavoritesSection(props: {
   const showFavZone = () =>
     customFavorites().length > 0 ||
     fileTagsEnabled() ||
-    smartCollectionsEnabled() ||
+    folderProviders().length > 0 ||
     draggingShortcut()?.zone === "grid" ||
     extDropFavorites() ||
     props.isExternalDragOver() ||
     draggingFolders();
 
-  let prevWasSmartPath = false;
+  let previous = "";
   effect(() => {
-    const isSmart = isSmartView(currentPath());
-    if (isSmart && !prevWasSmartPath && smartCollectionsEnabled()) {
-      favTab.set("smart");
+    const prefix = folderFor(currentPath())?.prefix ?? "";
+    if (prefix && prefix !== previous) {
+      favTab.set(prefix);
       props.setFavoritesOpen(true);
     }
-    prevWasSmartPath = isSmart;
+    previous = prefix;
   });
 
   const favoritesAction = (source: FileDragSource): FileDropAction =>
@@ -211,7 +209,7 @@ export function SidebarFavoritesSection(props: {
                   enterFavorites(e);
                 }}
                 onFileDragLeave={leaveFavorites}
-                class={smartCollectionsEnabled() && fileTagsEnabled() ? "flex-1 min-w-14" : "flex-1"}
+                class={folderProviders().length > 0 && fileTagsEnabled() ? "flex-1 min-w-14" : "flex-1"}
               >
                 <BaseButton
                   testID="sidebar-favorites-tab-btn"
@@ -281,54 +279,55 @@ export function SidebarFavoritesSection(props: {
                   </BaseButton>
                 </View>
               </If>
-              <If when={smartCollectionsEnabled()}>
+              <Each of={folderProviders()} key={(f) => f.prefix}>
+                {(folder) => (
                 <View class="flex-1">
                   <BaseButton
-                    testID="sidebar-smart-tab-btn"
-                    selected={activeFavTab() === "smart"}
-                    accessibilityLabel={t("sidebar.smartTab")}
+                    testID={"sidebar-" + folder().prefix.split(":")[0] + "-tab-btn"}
+                    selected={activeFavTab() === folder().prefix}
+                    accessibilityLabel={folder().title()}
                     onPress={() => {
-                      favTab.set("smart");
+                      favTab.set(folder().prefix);
                       props.setFavoritesOpen(true);
                     }}
-                    style={segmentStyle(activeFavTab() === "smart")}
+                    style={segmentStyle(activeFavTab() === folder().prefix)}
                     focusVisibleStyle={focusRing()}
                     class={`min-h-6 w-full flex-row items-center justify-center gap-1 px-0.5 py-0.5 ${
-                      activeFavTab() === "smart" ? "" : rowFeedback()
+                      activeFavTab() === folder().prefix ? "" : rowFeedback()
                     }`}
                   >
                     <Text
                       variant="control" class={`truncate ${
-                        activeFavTab() === "smart"
+                        activeFavTab() === folder().prefix
                           ? "font-semibold text-foreground"
                           : "font-medium text-muted-foreground"
                       }`}
                     >
-                      {t("sidebar.smartTabLabel")}
+                      {folder().label()}
                     </Text>
                   </BaseButton>
                 </View>
-              </If>
+                )}
+              </Each>
             </View>
-            <If when={activeFavTab() === "smart"}>
-              <IconButton
-                testID="sidebar-smart-add-btn"
-                icon="plus"
-                size="xs"
-                tooltip={t("smartCollections.newCollection")}
-                accessibilityLabel={t("smartCollections.newCollection")}
-                onPress={() => openCreateSmartCollectionDialog()}
-                class="size-6 shrink-0"
-              />
+            <If when={owner()}>
+              {(folder) => (
+                <IconButton
+                  testID={"sidebar-" + folder().prefix.split(":")[0] + "-add-btn"}
+                  icon="plus" size="xs" class="size-6 shrink-0"
+                  tooltip={folder().addLabel()} accessibilityLabel={folder().addLabel()}
+                  onPress={() => folder().add()}
+                />
+              )}
             </If>
           </View>
         </If>
         {/* Keep the source and color targets mounted when a hover switches tabs. */}
         <View style={props.favoritesOpen() ? undefined : { display: "none" }}>
           <Scroll class="max-h-[240px]">
-            <If when={activeFavTab() === "smart"}>
-              <SidebarSmartList />
-            </If>
+            <Each of={owner() ? [owner()!] : []} key={(folder) => folder}>
+              {(folder) => folder().sidebar()}
+            </Each>
             <View
               style={activeFavTab() === "favorites" || keepFavoriteSource() ? undefined : { display: "none" }}
               class={keepFavoriteSource() ? "h-0 overflow-hidden" : ""}

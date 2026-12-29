@@ -3,7 +3,7 @@
   "id": "official.git-integration",
   "name": "Git Integration",
   "nameZh": "Git 仓库集成",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "author": "VeloFiles Official",
   "description": "TortoiseGit-style file & folder status badges with ancestor bubbling, StatusBar branch pill, parent-folder multi-repo scanning, and live recursive watchers.",
   "descriptionZh": "提供类似 TortoiseGit 的文件/文件夹状态角标与目录冒泡、状态栏分支胶囊、多仓库父目录扫描及实时递归监听。",
@@ -11,10 +11,79 @@
   "category": "developer",
   "tags": ["git", "vcs", "status", "badge", "branch", "repo", "tortoise", "仓库", "分支", "角标"],
   "official": true,
-  "minAppVersion": "0.5.0",
   "runtime": "sidecar",
-  "sandbox": "repository-status-v1",
+  "ui": { "runtime": "nsh-extension", "entry": "ui.nshpkg", "api": "1.0", "build": 1000004 },
+  "sandbox": "capabilities-v1",
+  "capabilities": ["workspace-tool-v1"],
   "entry": "velofiles-git-integration.exe",
-  "permissions": ["fs:read", "git:status"],
-  "contributes": {}
+  "permissions": ["fs:read", "tool:query"],
+  "migration": {
+    "preferences": {
+      "gitStatusEnabled": "gitStatusEnabled",
+      "gitLiveWatchEnabled": "gitLiveWatchEnabled",
+      "gitExecutablePath": "gitExecutablePath",
+      "gitShowCleanBadge": "gitShowCleanBadge",
+      "gitShowIgnoredBadge": "gitShowIgnoredBadge",
+      "gitShowStatusBarBranch": "gitShowStatusBarBranch",
+      "gitScanChildRepos": "gitScanChildRepos",
+      "gitLocalDrivesOnly": "gitLocalDrivesOnly",
+      "gitTimeoutSecs": "gitTimeoutSecs",
+      "gitMaxChildRepos": "gitMaxChildRepos",
+      "gitMaxConcurrency": "gitMaxConcurrency"
+    }
+  },
+  "contributes": {
+    "tool": {
+      "program": "git",
+      "marker": ".git",
+      "probe": [
+        "--version"
+      ],
+      "versionPrefix": "git version ",
+      "args": [
+        "--no-optional-locks",
+        "-c",
+        "core.quotepath=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=NUL",
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "--untracked-files=normal",
+        "--ignored=matching"
+      ],
+      "env": {
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_TERMINAL_PROMPT": "0",
+        "LC_ALL": "C"
+      },
+      "pointer": "gitdir:",
+      "backlink": "gitdir",
+      "index": [
+        "index",
+        "packed-refs",
+        "MERGE_HEAD",
+        "REBASE_HEAD"
+      ],
+      "head": "HEAD",
+      "reference": "ref:",
+      "shared": "commondir"
+    },
+    "privateSettings": {
+      "gitStatusEnabled": "boolean",
+      "gitLiveWatchEnabled": "boolean",
+      "gitExecutablePath": "string",
+      "gitShowCleanBadge": "boolean",
+      "gitShowIgnoredBadge": "boolean",
+      "gitShowStatusBarBranch": "boolean",
+      "gitScanChildRepos": "boolean",
+      "gitLocalDrivesOnly": "boolean",
+      "gitTimeoutSecs": "number",
+      "gitMaxChildRepos": "number",
+      "gitMaxConcurrency": "number"
+    }
+  }
 }

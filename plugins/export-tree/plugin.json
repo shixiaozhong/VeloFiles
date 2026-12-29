@@ -3,7 +3,7 @@
   "id": "official.export-tree",
   "name": "Directory Tree Exporter",
   "nameZh": "目录树导出",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "author": "VeloFiles Official",
   "description": "Right-click any folder to copy a clean ASCII or Markdown directory tree to the clipboard, with depth limit and ignore filters.",
   "descriptionZh": "右键文件夹一键生成清晰的 ASCII 或 Markdown 目录树并复制到剪贴板，支持自定义遍历深度与忽略规则。",
@@ -11,9 +11,10 @@
   "category": "files",
   "tags": ["tree", "directory", "ascii", "markdown", "export", "documentation"],
   "official": true,
-  "minAppVersion": "0.5.0",
+  "extensionApi": "1.0",
   "runtime": "sidecar",
-  "sandbox": "metadata-v1",
+  "sandbox": "capabilities-v1",
+  "capabilities": ["metadata-v1"],
   "entry": "velofiles-export-tree.exe",
   "permissions": ["fs:read", "clipboard:write"],
   "contributes": {
@@ -21,6 +22,7 @@
       {
         "id": "copy-ascii-tree",
         "input": "tree",
+        "listing": { "depth":"maxDepth", "files":"includeFiles", "hidden":"includeHidden", "ignore":"ignorePatterns" },
         "title": "Copy ASCII Directory Tree",
         "titleZh": "复制 ASCII 目录树",
         "icon": "list",
@@ -30,6 +32,7 @@
       {
         "id": "copy-markdown-tree",
         "input": "tree",
+        "listing": { "depth":"maxDepth", "files":"includeFiles", "hidden":"includeHidden", "ignore":"ignorePatterns" },
         "title": "Copy Markdown Directory Tree",
         "titleZh": "复制 Markdown 目录树",
         "icon": "file-text",

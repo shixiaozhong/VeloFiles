@@ -1,14 +1,17 @@
-import { computed, Storage } from "nsh";
+import { computed } from "nsh";
 import type { PluginHost } from "plugin-host";
-import { logWarn } from "../../logger";
-import { PREFS_KEY } from "../preferences/persistence";
+import type { InstalledPlugin, PluginManifest } from "./types";
 import { seedCatalog, officialCatalog } from "./catalog";
 import { getInstalledPlugin, legacyOfficialIds, refreshInstalledPlugins } from "./registry";
 import {
-  disabledPluginIds, legacyPreviewReplaced, markPreviewReplaced,
-  getSavedPluginSettingValue, setPluginEnabled, setPluginSettingValue,
+  disabledPluginIds, wasReplaced, markReplaced,
+  setPluginPreference,
 } from "./settings";
-import { LEGACY_MODEL3D_ID, OFFICIAL_PREVIEW_PACK_PLUGIN_ID, type InstalledPlugin } from "./types";
+
+function replacementsFor(item: Pick<PluginManifest, "migration">, ids = new Set(legacyOfficialIds())) {
+  return (item.migration?.replaces ?? []).filter((m) =>
+    m.from.startsWith("official.") && ids.has(m.from) && !wasReplaced(m.from, m.legacyFlag));
+}
 
 // Only IDs shipped in the built-in catalog can offer a replacement. Never use
 // a name, URL, permission list or any executable contribution from an old manifest.
@@ -18,10 +21,8 @@ export const pendingPluginMigrations = computed(() => {
   const pending = [];
   for (const seed of seedCatalog) {
     if (getInstalledPlugin(seed.id)) continue;
-    const replaces3d = seed.id === OFFICIAL_PREVIEW_PACK_PLUGIN_ID &&
-      ids.has(LEGACY_MODEL3D_ID) && !legacyPreviewReplaced();
-    if (!ids.has(seed.id) && !replaces3d) continue;
-    const sourceId = ids.has(seed.id) ? seed.id : LEGACY_MODEL3D_ID;
+    const sourceId = ids.has(seed.id) ? seed.id : replacementsFor(seed)[0]?.from;
+    if (!sourceId) continue;
     const item = officialCatalog().find((entry) => entry.id === seed.id) ?? seed;
     pending.push({ item, sourceId, wasEnabled: !disabled.has(sourceId) });
   }
@@ -32,39 +33,28 @@ export function needsPluginMigration(id: string): boolean {
   return pendingPluginMigrations().some(({ item }) => item.id === id);
 }
 
-async function restoreLegacyPreviewDetail() {
-  // Newer builds store detail globally. Only fill the gap in older profiles.
-  const detail = getSavedPluginSettingValue(OFFICIAL_PREVIEW_PACK_PLUGIN_ID, "detail");
-  if (detail === undefined) return;
-  try {
-    const raw = await Storage.getItem(PREFS_KEY);
-    if (!raw || JSON.parse(raw)?.previewModel3dDetail === undefined) {
-      setPluginSettingValue(OFFICIAL_PREVIEW_PACK_PLUGIN_ID, "detail", detail, { persist: false });
-    }
-  } catch (err) {
-    logWarn("plugins", "Failed to read the existing 3D preview preference", err);
-  }
-}
-
 export async function commitPluginInstall(
-  id: string,
-  commit: () => ReturnType<typeof PluginHost.installPluginArchive>,
+  manifest: PluginManifest,
+  commit: (enableUI: boolean) => ReturnType<typeof PluginHost.installPluginArchive>,
 ): Promise<InstalledPlugin> {
   // Capture the source before the host swaps directories. A concurrent refresh
   // may already see the signed replacement by the time commit returns.
-  const migration = pendingPluginMigrations().find(({ item }) => item.id === id);
-  const replaces3d = id === OFFICIAL_PREVIEW_PACK_PLUGIN_ID && legacyOfficialIds().includes(LEGACY_MODEL3D_ID);
+  const oldIds = new Set(legacyOfficialIds());
+  const disabled = new Set(disabledPluginIds());
+  const id = manifest.id;
   const existing = getInstalledPlugin(id);
-  const rec = await commit();
-  if (rec.verifiedOfficial && replaces3d) {
-    if (migration?.sourceId === LEGACY_MODEL3D_ID) {
-      markPreviewReplaced(id, { id: migration.sourceId, enabled: migration.wasEnabled });
-      await restoreLegacyPreviewDetail();
-    } else {
-      markPreviewReplaced(id);
-    }
-  } else if (!migration && !existing) {
-    setPluginEnabled(id, true);
+  const from = existing || oldIds.has(id) ? id : replacementsFor(manifest, oldIds)[0]?.from;
+  const rec = await commit(!from || !disabled.has(from));
+  const signed: PluginManifest = JSON.parse(rec.manifestJson);
+  const entries = rec.verifiedOfficial ? replacementsFor(signed, oldIds) : [];
+  const aliases = entries.map((m) => m.from);
+  if (aliases.length) {
+    // A local signed package can replace a retired ID even in a host with no bundled index.
+    const source = aliases[0];
+    markReplaced(id, aliases, entries.flatMap((m) => m.legacyFlag ? [m.legacyFlag] : []),
+      existing || oldIds.has(id) ? undefined : { id: source, enabled: !disabled.has(source) });
+  } else if (!oldIds.has(id) && !existing) {
+    setPluginPreference(id, true);
   }
   await refreshInstalledPlugins();
   const installed = getInstalledPlugin(id);

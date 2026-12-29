@@ -159,9 +159,7 @@ fn format_utc_timestamp_ms(epoch_ms: u128) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(month <= 2);
 
-    format!(
-        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z"
-    )
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
 fn current_utc_timestamp() -> String {
@@ -206,11 +204,7 @@ fn append_log_to_dir(dir: &Path, max_bytes: u64, level: &str, scope: &str, messa
     }
     let clean_scope = {
         let s = sanitize_inline(scope, MAX_SCOPE_CHARS);
-        if s.is_empty() {
-            "app".to_owned()
-        } else {
-            s
-        }
+        if s.is_empty() { "app".to_owned() } else { s }
     };
     let lvl = normalize_level(level);
     let ts = current_utc_timestamp();

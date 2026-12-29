@@ -152,7 +152,9 @@ pub fn launch_app(target: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        Err(format!("App launching is not configured on this OS for “{target}”"))
+        Err(format!(
+            "App launching is not configured on this OS for “{target}”"
+        ))
     }
 }
 
@@ -183,22 +185,87 @@ fn make_app_record(
 
 fn builtin_system_tools() -> &'static [(&'static str, &'static str, &'static str, &'static str)] {
     &[
-        ("Windows Terminal", "wt.exe", "wt terminal shell console 终端", "System Tool"),
-        ("Command Prompt", "cmd.exe", "cmd dos console 命令行", "System Tool"),
-        ("PowerShell", "powershell.exe", "ps pwsh shell 终端", "System Tool"),
+        (
+            "Windows Terminal",
+            "wt.exe",
+            "wt terminal shell console 终端",
+            "System Tool",
+        ),
+        (
+            "Command Prompt",
+            "cmd.exe",
+            "cmd dos console 命令行",
+            "System Tool",
+        ),
+        (
+            "PowerShell",
+            "powershell.exe",
+            "ps pwsh shell 终端",
+            "System Tool",
+        ),
         ("Notepad", "notepad.exe", "txt editor 记事本", "System Tool"),
         ("Calculator", "calc.exe", "calc math 计算器", "System Tool"),
-        ("Task Manager", "taskmgr.exe", "taskmgr process cpu 任务管理器", "System Tool"),
-        ("Control Panel", "control.exe", "control settings 控制面板", "System Tool"),
-        ("Windows Settings", "ms-settings:", "settings system 系统设置", "System Tool"),
-        ("Registry Editor", "regedit.exe", "regedit registry 注册表", "System Tool"),
+        (
+            "Task Manager",
+            "taskmgr.exe",
+            "taskmgr process cpu 任务管理器",
+            "System Tool",
+        ),
+        (
+            "Control Panel",
+            "control.exe",
+            "control settings 控制面板",
+            "System Tool",
+        ),
+        (
+            "Windows Settings",
+            "ms-settings:",
+            "settings system 系统设置",
+            "System Tool",
+        ),
+        (
+            "Registry Editor",
+            "regedit.exe",
+            "regedit registry 注册表",
+            "System Tool",
+        ),
         ("Paint", "mspaint.exe", "mspaint draw 画图", "System Tool"),
-        ("Snipping Tool", "snippingtool.exe", "screenshot snip 截图", "System Tool"),
-        ("Device Manager", "devmgmt.msc", "devmgmt hardware 设备管理器", "System Tool"),
-        ("Services", "services.msc", "services daemon 服务", "System Tool"),
-        ("Resource Monitor", "resmon.exe", "resmon perf 资源监视器", "System Tool"),
-        ("Disk Management", "diskmgmt.msc", "diskmgmt partition 磁盘管理", "System Tool"),
-        ("File Explorer (Windows)", "explorer.exe", "explorer 资源管理器", "System Tool"),
+        (
+            "Snipping Tool",
+            "snippingtool.exe",
+            "screenshot snip 截图",
+            "System Tool",
+        ),
+        (
+            "Device Manager",
+            "devmgmt.msc",
+            "devmgmt hardware 设备管理器",
+            "System Tool",
+        ),
+        (
+            "Services",
+            "services.msc",
+            "services daemon 服务",
+            "System Tool",
+        ),
+        (
+            "Resource Monitor",
+            "resmon.exe",
+            "resmon perf 资源监视器",
+            "System Tool",
+        ),
+        (
+            "Disk Management",
+            "diskmgmt.msc",
+            "diskmgmt partition 磁盘管理",
+            "System Tool",
+        ),
+        (
+            "File Explorer (Windows)",
+            "explorer.exe",
+            "explorer 资源管理器",
+            "System Tool",
+        ),
     ]
 }
 

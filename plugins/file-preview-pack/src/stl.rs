@@ -22,10 +22,10 @@ pub fn parse_stl(path: &Path) -> Result<ParsedModel, String> {
     }
 
     let prefix = std::str::from_utf8(&data[..data.len().min(256)]).unwrap_or("");
-    if prefix.trim_start().starts_with("solid") {
-        if let Ok(model) = parse_ascii_stl(&data) {
-            return Ok(model);
-        }
+    if prefix.trim_start().starts_with("solid")
+        && let Ok(model) = parse_ascii_stl(&data)
+    {
+        return Ok(model);
     }
 
     if data.len() >= 84 {

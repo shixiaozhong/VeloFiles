@@ -200,7 +200,7 @@ pub(super) fn copy_recursive_chunked(
         }
 
         // Longest-Processing-Time-first ordering keeps all cores busy until completion.
-        files.sort_unstable_by(|a, b| b.size.cmp(&a.size));
+        files.sort_unstable_by_key(|f| std::cmp::Reverse(f.size));
 
         let next_idx = AtomicUsize::new(0);
         let local_abort = AtomicBool::new(false);

@@ -93,7 +93,9 @@ fn render_pdf_page_windows(
         target_w
     };
     let render_h = if size.Width > 0.0 && size.Height > 0.0 {
-        ((render_w as f32) * (size.Height / size.Width)).round().max(1.0) as u32
+        ((render_w as f32) * (size.Height / size.Width))
+            .round()
+            .max(1.0) as u32
     } else {
         render_w
     };
@@ -130,7 +132,8 @@ fn render_pdf_page_windows(
 
         let byte_len = stream
             .Size()
-            .map_err(|e| format!("Cannot read PDF stream size: {e}"))? as u32;
+            .map_err(|e| format!("Cannot read PDF stream size: {e}"))?
+            as u32;
         let input = stream
             .GetInputStreamAt(0)
             .map_err(|e| format!("Cannot seek PDF stream: {e}"))?;
@@ -147,8 +150,7 @@ fn render_pdf_page_windows(
             .ReadBytes(&mut buf)
             .map_err(|e| format!("Cannot copy PDF bytes: {e}"))?;
 
-        fs::write(&out_file, &buf)
-            .map_err(|e| format!("Cannot write cached PDF preview: {e}"))?;
+        fs::write(&out_file, &buf).map_err(|e| format!("Cannot write cached PDF preview: {e}"))?;
     }
 
     Ok(PdfPageResult {

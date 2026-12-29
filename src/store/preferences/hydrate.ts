@@ -1,3 +1,4 @@
+import { retainLegacyPreferences } from "./persistence";
 import * as state from "./state";
 import { batch, Storage } from "nsh";
 import { FileSystem } from "explorer-fs";
@@ -56,6 +57,7 @@ export const prefsHydrated: Promise<void> = Promise.all([
       return;
     }
     const saved = JSON.parse(raw) as SavedPrefs;
+    retainLegacyPreferences(saved);
     batch(() => {
       if (typeof saved.onboardingCompleted === "boolean") {
         state._onboardingCompleted.set(saved.onboardingCompleted);
@@ -294,58 +296,8 @@ export const prefsHydrated: Promise<void> = Promise.all([
       ) {
         state._previewTextMaxKb.set(saved.previewTextMaxKb);
       }
-      if (typeof saved.previewDetailsPane3d === "boolean") {
-        state._previewDetailsPane3d.set(saved.previewDetailsPane3d);
-      }
       if (typeof saved.previewDetailsPaneText === "boolean") {
         state._previewDetailsPaneText.set(saved.previewDetailsPaneText);
-      }
-      if (
-        saved.previewModel3dCamera === "iso" ||
-        saved.previewModel3dCamera === "front" ||
-        saved.previewModel3dCamera === "top" ||
-        saved.previewModel3dCamera === "right"
-      ) {
-        state._previewModel3dCamera.set(saved.previewModel3dCamera);
-      }
-      if (
-        saved.previewModel3dBackground === "theme" ||
-        saved.previewModel3dBackground === "light" ||
-        saved.previewModel3dBackground === "dark"
-      ) {
-        state._previewModel3dBackground.set(saved.previewModel3dBackground);
-      }
-      if (
-        saved.previewModel3dColor === "blue" ||
-        saved.previewModel3dColor === "clay" ||
-        saved.previewModel3dColor === "amber" ||
-        saved.previewModel3dColor === "teal" ||
-        saved.previewModel3dColor === "silver"
-      ) {
-        state._previewModel3dColor.set(saved.previewModel3dColor);
-      }
-      if (
-        saved.previewModel3dProjection === "perspective" ||
-        saved.previewModel3dProjection === "orthographic"
-      ) {
-        state._previewModel3dProjection.set(saved.previewModel3dProjection);
-      }
-      if (
-        saved.previewModel3dDetail === "fast" ||
-        saved.previewModel3dDetail === "balanced" ||
-        saved.previewModel3dDetail === "high" ||
-        saved.previewModel3dDetail === "original"
-      ) {
-        state._previewModel3dDetail.set(saved.previewModel3dDetail);
-      }
-      if (typeof saved.previewModel3dGrid === "boolean") {
-        state._previewModel3dGrid.set(saved.previewModel3dGrid);
-      }
-      if (typeof saved.previewModel3dWireframe === "boolean") {
-        state._previewModel3dWireframe.set(saved.previewModel3dWireframe);
-      }
-      if (typeof saved.previewModel3dAutoRotate === "boolean") {
-        state._previewModel3dAutoRotate.set(saved.previewModel3dAutoRotate);
       }
       if (typeof saved.diskTreeEnabled === "boolean") {
         state._diskTreeEnabled.set(saved.diskTreeEnabled);
@@ -383,39 +335,6 @@ export const prefsHydrated: Promise<void> = Promise.all([
         saved.diskTreeWorkerPreset === "max"
       ) {
         state._diskTreeWorkerPreset.set(saved.diskTreeWorkerPreset);
-      }
-      if (typeof saved.gitStatusEnabled === "boolean") {
-        state._gitStatusEnabled.set(saved.gitStatusEnabled);
-      }
-      if (typeof saved.gitLiveWatchEnabled === "boolean") {
-        state._gitLiveWatchEnabled.set(saved.gitLiveWatchEnabled);
-      }
-      if (typeof saved.gitExecutablePath === "string") {
-        state._gitExecutablePath.set(saved.gitExecutablePath.trim());
-      }
-      if (typeof saved.gitShowCleanBadge === "boolean") {
-        state._gitShowCleanBadge.set(saved.gitShowCleanBadge);
-      }
-      if (typeof saved.gitShowIgnoredBadge === "boolean") {
-        state._gitShowIgnoredBadge.set(saved.gitShowIgnoredBadge);
-      }
-      if (typeof saved.gitShowStatusBarBranch === "boolean") {
-        state._gitShowStatusBarBranch.set(saved.gitShowStatusBarBranch);
-      }
-      if (typeof saved.gitScanChildRepos === "boolean") {
-        state._gitScanChildRepos.set(saved.gitScanChildRepos);
-      }
-      if (typeof saved.gitLocalDrivesOnly === "boolean") {
-        state._gitLocalDrivesOnly.set(saved.gitLocalDrivesOnly);
-      }
-      if (typeof saved.gitTimeoutSecs === "number" && Number.isFinite(saved.gitTimeoutSecs)) {
-        state._gitTimeoutSecs.set(Math.max(1, Math.min(60, Math.round(saved.gitTimeoutSecs))));
-      }
-      if (typeof saved.gitMaxChildRepos === "number" && Number.isFinite(saved.gitMaxChildRepos)) {
-        state._gitMaxChildRepos.set(Math.max(8, Math.min(256, Math.round(saved.gitMaxChildRepos))));
-      }
-      if (typeof saved.gitMaxConcurrency === "number" && Number.isFinite(saved.gitMaxConcurrency)) {
-        state._gitMaxConcurrency.set(Math.max(1, Math.min(4, Math.round(saved.gitMaxConcurrency))));
       }
       if (Array.isArray(saved.pinnedShellVerbs)) {
         const cleanVerbs = saved.pinnedShellVerbs

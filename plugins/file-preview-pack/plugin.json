@@ -3,7 +3,7 @@
   "id": "official.file-preview-pack",
   "name": "File Preview Extensions",
   "nameZh": "文件预览扩展",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "author": "VeloFiles Official",
   "description": "Expandable native Quick Look pack: interactive 4x-MSAA GPU 3D models (STL/OBJ/GLB/glTF/3MF), spreadsheets & tables (XLSX/CSV/TSV/JSONL), and Word documents (DOCX).",
   "descriptionZh": "可扩展的原生快速预览合集：支持 3D 三维模型（STL/OBJ/GLB/glTF/3MF）、电子表格与数据表（XLSX/CSV/TSV/JSONL）及 Word 文档（DOCX），持续扩展新格式。",
@@ -11,16 +11,47 @@
   "category": "preview",
   "tags": ["preview", "3d", "stl", "obj", "glb", "gltf", "3mf", "xlsx", "excel", "csv", "tsv", "jsonl", "docx", "word", "table"],
   "official": true,
-  "minAppVersion": "0.5.0",
   "runtime": "sidecar",
-  "sandbox": "preview-v1",
+  "ui": { "runtime": "nsh-extension", "entry": "ui.nshpkg", "api": "1.0", "build": 1000004 },
+  "sandbox": "capabilities-v1",
+  "capabilities": ["preview-v1"],
   "workerProtocol": "framed-v1",
   "entry": "velofiles-file-preview-pack.exe",
   "permissions": ["fs:read"],
+  "migration": {
+    "preferences": {
+      "previewDetailsPane3d": "previewDetailsPane3d",
+      "previewModel3dCamera": "previewModel3dCamera",
+      "previewModel3dBackground": "previewModel3dBackground",
+      "previewModel3dColor": "previewModel3dColor",
+      "previewModel3dProjection": "previewModel3dProjection",
+      "previewModel3dDetail": "detail",
+      "previewModel3dGrid": "previewModel3dGrid",
+      "previewModel3dWireframe": "previewModel3dWireframe",
+      "previewModel3dAutoRotate": "previewModel3dAutoRotate"
+    },
+    "replaces": [
+      {
+        "from": "official.model3d-preview",
+        "legacyFlag": "legacyPreviewReplaced"
+      }
+    ]
+  },
   "contributes": {
+    "privateSettings": {
+      "previewDetailsPane3d": "boolean",
+      "previewModel3dCamera": "string",
+      "previewModel3dBackground": "string",
+      "previewModel3dColor": "string",
+      "previewModel3dProjection": "string",
+      "previewModel3dGrid": "boolean",
+      "previewModel3dWireframe": "boolean",
+      "previewModel3dAutoRotate": "boolean"
+    },
     "previewers": [
       {
         "id": "model3d",
+        "resources": { "obj":["mtl"], "gltf":["bin"], "glb":["bin"] },
         "extensions": ["stl", "obj", "glb", "gltf", "3mf"],
         "priority": 100
       },

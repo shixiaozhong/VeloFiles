@@ -65,8 +65,7 @@ fn transform_point(m: &Affine3mf, p: [f32; 3]) -> [f32; 3] {
 }
 
 fn affine_det3(m: &Affine3mf) -> f32 {
-    m[0] * (m[4] * m[8] - m[5] * m[7])
-        - m[1] * (m[3] * m[8] - m[5] * m[6])
+    m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
         + m[2] * (m[3] * m[7] - m[4] * m[6])
 }
 
@@ -156,7 +155,9 @@ struct ParsedModelFile {
 /// Strips XML namespace prefix (e.g. `m:colorgroup` -> `colorgroup`).
 #[inline]
 fn local_name(name: &str) -> &str {
-    name.rsplit_once(':').map(|(_, local)| local).unwrap_or(name)
+    name.rsplit_once(':')
+        .map(|(_, local)| local)
+        .unwrap_or(name)
 }
 
 /// Scans an XML tag body (`name attr="val" ...`) invoking `on_attr(raw_key, value)` for each attribute.
@@ -250,10 +251,11 @@ fn find_root_model_key_from_rels(rels_xml: &str) -> Option<String> {
                 target = Some(v);
             }
         });
-        if local_name(tag).eq_ignore_ascii_case("relationship") && is_3dmodel {
-            if let Some(t) = target {
-                return Some(normalize_zip_key(t));
-            }
+        if local_name(tag).eq_ignore_ascii_case("relationship")
+            && is_3dmodel
+            && let Some(t) = target
+        {
+            return Some(normalize_zip_key(t));
         }
     }
     None
@@ -329,12 +331,13 @@ fn parse_model_xml(xml: &str) -> ParsedModelFile {
                     in_build = false;
                 }
                 "metadata" => {
-                    if let Some(text_start) = capture_generator_start.take() {
-                        if text_start <= tag_lt && model.generator.is_empty() {
-                            let val = xml[text_start..tag_lt].trim();
-                            if !val.is_empty() {
-                                model.generator = val.to_owned();
-                            }
+                    if let Some(text_start) = capture_generator_start.take()
+                        && text_start <= tag_lt
+                        && model.generator.is_empty()
+                    {
+                        let val = xml[text_start..tag_lt].trim();
+                        if !val.is_empty() {
+                            model.generator = val.to_owned();
                         }
                     }
                 }
@@ -425,7 +428,13 @@ fn parse_model_xml(xml: &str) -> ParsedModelFile {
                     _ => {}
                 });
                 if ok == 7 {
-                    obj.triangles.push(TriRef { v1, v2, v3, pid, p1 });
+                    obj.triangles.push(TriRef {
+                        v1,
+                        v2,
+                        v3,
+                        pid,
+                        p1,
+                    });
                 }
                 continue;
             }

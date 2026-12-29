@@ -25,6 +25,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
@@ -35,10 +37,6 @@ jobs:
             ext/explorer-fs
             ext/file-preview
             ext/plugin-host
-            plugins/git-integration
-            plugins/smart-collections
-            plugins/smart-organize
-            ext/smart-rules-core
             ext/os-shell
             ext/quick-search
 
@@ -48,7 +46,7 @@ jobs:
           path: |
             target/debug
             target/describe
-          key: ${{ runner.os }}-nsh-target-0.11.1-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml') }}
+          key: ${{ runner.os }}-nsh-target-0.11.1-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-nsh-target-0.11.1-
 
@@ -57,60 +55,39 @@ jobs:
         with:
           version: 0.11.1
 
-      - name: Provision a disposable signing identity for this CI checkout only
-        run: |
-          $key = Join-Path $env:RUNNER_TEMP "ci-plugins.dpapi"
-          $publicKey = & scripts/setup-plugin-signing.ps1 -KeyPath $key
-          ConvertTo-Json -InputObject @($publicKey) | Set-Content -Encoding utf8NoBOM ext/plugin-host/official-keys.json
-          Add-Content -Path $env:GITHUB_ENV -Value "VELOFILES_PLUGIN_KEY_FILE=$key"
-
-      - name: Verify NSH CLI & Type-check
-        run: |
-          nsh --version
-          nsh check
+      - name: Type-check the explorer
+        run: nsh check
 
       - name: Build bundle
         run: nsh build
 
-      - name: Test plugin versions and registry publication against a local Git repository
-        run: ./tests/plugin-release.ps1
+      - name: Check application boundaries
+        run: ./tests/plugin-boundaries.ps1
 
-      - name: Build signed official plugin packages
-        run: |
-          & scripts/package-plugins.ps1
+      - name: Verify startup, navigation and file operations without plugins
+        run: ./tests/core-only.ps1
+
+      - name: Check Rust formatting and clippy
+        run: ./scripts/rust-lint.ps1 -Path ext/*/Cargo.toml
 
       - name: Run Rust crate unit tests
         run: |
-          $crates = @("disk-tree", "explorer-fs", "file-preview", "plugin-host", "plugin-process", "quick-search", "smart-rules-core")
+          $crates = @("disk-tree", "explorer-fs", "file-preview", "quick-search")
           foreach ($crate in $crates) {
             Write-Host "=== cargo test ext/$crate ==="
             cargo test --manifest-path "ext/$crate/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          cargo test --manifest-path ext/plugin-io/Cargo.toml --features host
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($manifest in Get-ChildItem -Path "plugins/*/plugin.json") {
-            $plugin = $manifest.Directory.Name
-            cargo test --manifest-path "plugins/$plugin/Cargo.toml"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          # Worker tests share a process budget and global monitor.
+          cargo test --locked --manifest-path ext/plugin-host/Cargo.toml -- --test-threads=1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Write-Host "=== cargo test ext/os-shell (excluding COM shell DLL teardown test) ==="
           cargo test --manifest-path "ext/os-shell/Cargo.toml" -- --skip queries_real_windows_shell_menu_on_sta_thread
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run TSX unit tests
         run: |
-          $unitSuites = @(
-            "src/format.test.tsx",
-            "src/batchRename.test.tsx",
-            "src/pathAutocomplete.test.tsx",
-            "src/archivePath.test.tsx",
-            "src/components/file-list/listSources.test.tsx",
-            "src/store/actions.test.tsx",
-            "src/store/smartCollections.test.tsx",
-            "src/store/tidyRules.test.tsx",
-            "src/store/updater.test.tsx"
-          )
+          $unitSuites = Get-ChildItem src -Filter '*.test.tsx' -Recurse -File | Resolve-Path -Relative
           foreach ($suite in $unitSuites) {
             Write-Host "=== nsh test $suite ==="
             nsh test $suite
@@ -119,22 +96,7 @@ jobs:
 
       - name: Run headless desktop E2E tests
         run: |
-          $e2eSuites = @(
-            "tests/settingsAndLauncher.test.tsx",
-            "tests/indexService.test.tsx",
-            "tests/archivesAndPreview.test.tsx",
-            "tests/viewsAndTabs.test.tsx",
-            "tests/listVisibility.test.tsx",
-            "tests/fileOps.test.tsx",
-            "tests/gitStatus.test.tsx",
-            "tests/plugins.test.tsx",
-            "tests/pluginUpdates.test.tsx",
-            "tests/smartCollections.test.tsx",
-            "tests/smartOrganize.test.tsx",
-            "tests/p1Productivity.test.tsx",
-            "tests/diskDedupeHealth.test.tsx",
-            "App.test.tsx"
-          )
+          $e2eSuites = @('App.test.tsx') + @(Get-ChildItem tests -Filter '*.test.tsx' -File | Resolve-Path -Relative)
           foreach ($suite in $e2eSuites) {
             Write-Host "=== nsh test $suite ==="
             nsh test $suite
@@ -165,10 +127,6 @@ jobs:
             ext/explorer-fs
             ext/file-preview
             ext/plugin-host
-            plugins/git-integration
-            plugins/smart-collections
-            plugins/smart-organize
-            ext/smart-rules-core
             ext/os-shell
             ext/quick-search
 

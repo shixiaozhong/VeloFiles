@@ -10,9 +10,7 @@ use std::time::Instant;
 
 use crate::scanner;
 use crate::tree::{DiskArena, NODE_FLAG_CLOUD_PLACEHOLDER, NODE_FLAG_COMPRESSED_OR_SPARSE};
-use crate::types::{
-    DedupeFileItem, DedupeProgress, DedupeResult, DuplicateGroup, LinkedPathPair,
-};
+use crate::types::{DedupeFileItem, DedupeProgress, DedupeResult, DuplicateGroup, LinkedPathPair};
 
 const PARTIAL_HASH_CHUNK: usize = 4 * 1024;
 const PARTIAL_FULL_THRESHOLD: u64 = 16 * 1024;
@@ -167,16 +165,14 @@ fn is_under_cloud_root(norm_lower: &str, cloud_roots: &[String]) -> bool {
         }
         #[cfg(windows)]
         {
-            if norm_lower.starts_with(root)
-                && norm_lower.as_bytes().get(root.len()) == Some(&b'\\')
+            if norm_lower.starts_with(root) && norm_lower.as_bytes().get(root.len()) == Some(&b'\\')
             {
                 return true;
             }
         }
         #[cfg(not(windows))]
         {
-            if norm_lower.starts_with(root)
-                && norm_lower.as_bytes().get(root.len()) == Some(&b'/')
+            if norm_lower.starts_with(root) && norm_lower.as_bytes().get(root.len()) == Some(&b'/')
             {
                 return true;
             }
@@ -257,7 +253,10 @@ fn inspect_file_identity(
     }
 
     let vol_serial = info.dwVolumeSerialNumber;
-    let cached_cap = vol_caps.lock().ok().and_then(|m| m.get(&vol_serial).copied());
+    let cached_cap = vol_caps
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&vol_serial).copied());
     let supports_hardlinks = if let Some(cap) = cached_cap {
         cap
     } else {
@@ -413,11 +412,7 @@ fn collect_arena_candidates(
         let Some(id) = arena.find_node(node_path) else {
             return Err(format!("Path “{node_path}” is not in this scan."));
         };
-        if arena.node(id).removed {
-            0
-        } else {
-            id
-        }
+        if arena.node(id).removed { 0 } else { id }
     };
 
     // Pass 1: count file sizes in subtree without allocating path strings.
@@ -1200,7 +1195,12 @@ pub fn apply_dedupe_mutations(
         .collect();
     let linked_map: HashMap<String, String> = linked_pairs
         .iter()
-        .map(|p| (normalize_path_key(&p.target_path), normalize_path_key(&p.master_path)))
+        .map(|p| {
+            (
+                normalize_path_key(&p.target_path),
+                normalize_path_key(&p.master_path),
+            )
+        })
         .collect();
 
     if let Ok(mut groups) = job.groups.lock() {

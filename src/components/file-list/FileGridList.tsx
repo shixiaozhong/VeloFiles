@@ -1,3 +1,4 @@
+import { PluginViews } from "../ExtensionSlots";
 import { mediaOverlayStyle, previewStyle, rowShape, rowState } from "../../ui/chrome";
 // Virtualized Grid view for FileListView with responsive icon size presets, grouping, and drag/drop.
 import type { ListRef, ViewRef } from "nsh";
@@ -31,7 +32,6 @@ import {
 import { Icon, TruncatedText } from "../../ui";
 import { createFolderDropTarget, entryDragValue } from "../fileDrag";
 import { FileEntryIcon } from "../FileEntryIcon";
-import { GitStatusBadgeOverlay } from "../GitStatusBadge";
 import { InlineRenameInput } from "../InlineRenameInput";
 import { ShellContextMenuHost } from "../ShellContextMenu";
 import { GRID_SIZE_METRICS, GroupSectionHeader, type GridListRow } from "./FileListChrome";
@@ -154,7 +154,7 @@ function SvgGridThumbnail(props: {
             class="size-full object-contain"
           />
         </View>
-        <GitStatusBadgeOverlay path={props.entry.path} iconSize={props.iconSize} />
+        <PluginViews slot="explorer.overlay" path={props.entry.path} iconSize={props.iconSize} />
       </View>
     </If>
   );
@@ -230,7 +230,7 @@ function ShellGridThumbnail(props: {
             </View>
           </If>
         </View>
-        <GitStatusBadgeOverlay path={props.entry.path} iconSize={props.iconSize} />
+        <PluginViews slot="explorer.overlay" path={props.entry.path} iconSize={props.iconSize} />
       </View>
     </If>
   );
@@ -468,7 +468,7 @@ export function FileGridList(props: {
                                                 iconSize={gridMetrics().iconSize}
                                               />
                                             </View>
-                                            <GitStatusBadgeOverlay
+                                            <PluginViews slot="explorer.overlay"
                                               path={entry().path}
                                               iconSize={gridMetrics().iconSize}
                                             />

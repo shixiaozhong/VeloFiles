@@ -195,6 +195,29 @@ fn idle_reaper_reclaims_preview_before_action() {
 }
 
 #[test]
+fn disable_interrupts_one_shot_and_blocks_new_workers_until_enabled() {
+    let id = "test.disabled";
+    let path = fixture();
+    let (ready, started) = std::sync::mpsc::channel();
+    let job = thread::spawn(move || {
+        plugin_process::run_selected(id, path, vec![], Duration::from_secs(10), |_| {
+            ready.send(()).unwrap();
+            b"hang".to_vec()
+        })
+    });
+    started.recv_timeout(Duration::from_secs(4)).unwrap();
+    let start = Instant::now();
+    plugin_process::monitor::set_disabled(id, true);
+    stop_service(id);
+    assert!(job.join().unwrap().is_err());
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(invoke(id, "ping", 2500).is_err());
+    plugin_process::monitor::set_disabled(id, false);
+    invoke(id, "ping", 2500).unwrap();
+    stop_service(id);
+}
+
+#[test]
 fn monitor_tracks_active_and_retired_workers() {
     let id = "test.monitor";
     let snapshot = || {
@@ -281,4 +304,41 @@ fn service_and_reused_worker_cannot_open_ungranted_files() {
     }
     stop_service("test.isolated-service");
     stop_service("test.isolated-worker");
+}
+
+#[test]
+fn disabled_pooled_calls_do_not_trip_circuit_breaker() {
+    let id = "test.disabled-no-trip";
+    crate::PluginHost::set_plugin_disabled(id.into(), true);
+    for _ in 0..4 {
+        let err = invoke(id, "ping", 2000).unwrap_err();
+        assert!(err.contains("disabled"), "{err}");
+    }
+    crate::PluginHost::set_plugin_disabled(id.into(), false);
+    let reply = invoke(id, "ping", 5000).unwrap();
+    assert!(!reply.is_empty());
+    stop_service(id);
+}
+
+#[test]
+fn run_prepared_once_retires_worker_before_returning() {
+    let id = "test.oneshot-retire";
+    let reply = plugin_process::run_prepared_once(
+        id,
+        fixture(),
+        plugin_process::WorkerKind::Action,
+        Duration::from_secs(5),
+        |_| Ok((b"ping".to_vec(), None)),
+    )
+    .unwrap();
+    assert!(!reply.is_empty());
+    let snap = serde_json::to_value(plugin_process::monitor::snapshot()).unwrap();
+    let row = snap
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .unwrap();
+    assert_eq!(row["workers"], serde_json::json!([]));
+    stop_service(id);
 }

@@ -1,0 +1,5 @@
+{
+  "name": "File Preview Extensions",
+  "id": "io.github.shixiaozhong.velofiles.official.file-preview-pack",
+  "entry": "Extension.tsx"
+}

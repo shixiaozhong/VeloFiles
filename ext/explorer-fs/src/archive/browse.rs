@@ -39,7 +39,10 @@ fn collect_tar_entries<R: Read>(reader: R) -> Result<Vec<(String, bool, f64)>, S
     Ok(raw_entries)
 }
 
-pub(super) fn list_tar_entries_raw(src: &Path, lower: &str) -> Result<Vec<(String, bool, f64)>, String> {
+pub(super) fn list_tar_entries_raw(
+    src: &Path,
+    lower: &str,
+) -> Result<Vec<(String, bool, f64)>, String> {
     if lower.ends_with(".tar") {
         let file = File::open(src).map_err(|e| format!("Could not open TAR archive: {e}"))?;
         collect_tar_entries(BufReader::new(file))
@@ -115,7 +118,11 @@ pub fn list_archive_dir(
                 raw_entries.push((
                     normalize_rel_entry(&decoded_name),
                     entry.is_dir(),
-                    if entry.is_dir() { 0.0 } else { entry.size() as f64 },
+                    if entry.is_dir() {
+                        0.0
+                    } else {
+                        entry.size() as f64
+                    },
                 ));
             }
         }

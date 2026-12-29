@@ -1,3 +1,4 @@
+import { PluginViews } from "./ExtensionSlots";
 import { SearchField } from "../ui/SearchField";
 import { compactPress, focusRing, navigationStyle, panelStyle, rowFeedback } from "../ui/chrome";
 // Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
@@ -15,7 +16,7 @@ import {
   getSettingsTabState,
   matchesFilter,
   patchSettingsTabState,
-  PLUGINS_KEYWORDS,
+  pluginKeywords,
   PREVIEW_KEYWORDS,
   requestedSettingsEntry,
   SECTIONS,
@@ -119,7 +120,7 @@ export function SettingsView() {
     showCard("shortcuts", SETTINGS_KEYWORDS.shortcuts) ||
     showCard("launcher", SETTINGS_KEYWORDS.launcher) ||
     showCard("disktree", DISK_TREE_KEYWORDS) ||
-    showCard("plugins", PLUGINS_KEYWORDS) ||
+    showCard("plugins", pluginKeywords()) ||
     showCard("about", ABOUT_KEYWORDS);
 
   return (
@@ -248,6 +249,7 @@ export function SettingsView() {
           <SettingsPreviewSection showCard={showCard} />
           <SettingsShortcutsSection showCard={showCard} />
           <SettingsToolsSection showCard={showCard} cpuCount={cpuCount} />
+          <If when={showCard("plugins", pluginKeywords())}><PluginViews slot="settings.sections" /></If>
           <SettingsPluginsSection
             showCard={showCard}
             tabKey={initialKey}

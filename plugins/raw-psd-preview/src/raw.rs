@@ -93,10 +93,10 @@ pub fn decode_raw_file(
         Ok(preview) => Ok(preview),
         Err(primary_err) => {
             #[cfg(windows)]
-            if mode == RawDecodeMode::Auto {
-                if let Ok(wic_img) = decode_with_windows_wic(file) {
-                    return Ok(DecodedPreview::Image(wic_img));
-                }
+            if mode == RawDecodeMode::Auto
+                && let Ok(wic_img) = decode_with_windows_wic(file)
+            {
+                return Ok(DecodedPreview::Image(wic_img));
             }
             Err(primary_err)
         }
@@ -141,18 +141,17 @@ pub fn decode_raw_stream<R: Read + Seek>(
     }
 
     // 4. Konica Minolta MRW (`\0MRM`)
-    if &magic[0..4] == b"\0MRM" {
-        if let Ok(img) = decode_minolta_mrw(&mut reader, file_len, max_edge, prefer_thumbnail, mode)
-        {
-            return Ok(img);
-        }
+    if &magic[0..4] == b"\0MRM"
+        && let Ok(img) = decode_minolta_mrw(&mut reader, file_len, max_edge, prefer_thumbnail, mode)
+    {
+        return Ok(img);
     }
 
     // 5. Sigma X3F (`FOVb`)
-    if &magic[0..4] == b"FOVb" {
-        if let Ok(img) = decode_sigma_x3f(&mut reader, file_len, max_edge, prefer_thumbnail) {
-            return Ok(img);
-        }
+    if &magic[0..4] == b"FOVb"
+        && let Ok(img) = decode_sigma_x3f(&mut reader, file_len, max_edge, prefer_thumbnail)
+    {
+        return Ok(img);
     }
 
     // 6. TIFF / DNG / CR2 / NEF / ARW / ORF / RW2 / PEF / SRW family
@@ -168,7 +167,9 @@ pub fn decode_raw_stream<R: Read + Seek>(
     }
 
     // 7. Bounded displayable JPEG carver fallback for unusual RAW wrappers
-    if let Some(preview) = carve_embedded_jpeg(&mut reader, file_len, None, max_edge, prefer_thumbnail) {
+    if let Some(preview) =
+        carve_embedded_jpeg(&mut reader, file_len, None, max_edge, prefer_thumbnail)
+    {
         return Ok(preview);
     }
 
@@ -203,7 +204,11 @@ fn select_best_candidate(
     // When a target `max_edge` is set, pick the smallest embedded preview that already meets the
     // requested resolution so we don't decode a 24MP+ full-size JPEG when a 2048px preview exists.
     if prefer_thumbnail || max_edge > 0 {
-        let target = if prefer_thumbnail { max_edge.max(128) } else { max_edge };
+        let target = if prefer_thumbnail {
+            max_edge.max(128)
+        } else {
+            max_edge
+        };
         let sufficient = candidates
             .iter()
             .copied()
@@ -227,18 +232,20 @@ fn resolve_preview_orientation(probe: JpegProbe, outer_orientation: Option<u16>)
         // If the embedded JPEG explicitly says `Orientation = 1` AND is already portrait-oriented
         // while the raw sensor IFD0 says 90°/270° (`5..=8`), the camera firmware pre-rotated the
         // embedded preview pixels already — avoid rotating a second time.
-        if inner == 1
-            && probe.height > probe.width
-            && matches!(outer_orientation, Some(5..=8))
-        {
+        if inner == 1 && probe.height > probe.width && matches!(outer_orientation, Some(5..=8)) {
             return 1;
         }
     }
     outer_orientation.unwrap_or(1)
 }
 
-fn can_passthrough_jpeg(cand: JpegCandidate, orientation: u16, max_edge: u32, byte_len: usize) -> bool {
-    if orientation != 1 || byte_len < 32 || byte_len > MAX_PASSTHROUGH_JPEG_BYTES {
+fn can_passthrough_jpeg(
+    cand: JpegCandidate,
+    orientation: u16,
+    max_edge: u32,
+    byte_len: usize,
+) -> bool {
+    if orientation != 1 || !(32..=MAX_PASSTHROUGH_JPEG_BYTES).contains(&byte_len) {
         return false;
     }
     if max_edge == 0 {
@@ -263,7 +270,10 @@ fn decode_candidate<R: Read + Seek>(
     }
     let img = image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg)
         .map_err(|e| format!("Embedded RAW JPEG decode failed: {e}"))?;
-    Ok(DecodedPreview::Image(apply_exif_orientation(img, orientation)))
+    Ok(DecodedPreview::Image(apply_exif_orientation(
+        img,
+        orientation,
+    )))
 }
 
 fn decode_candidates_with_fallback<R: Read + Seek>(
@@ -327,16 +337,17 @@ fn decode_fujifilm_raf<R: Read + Seek>(
     if prefer_thumbnail && jpeg_off < file_len && jpeg_len > 64 {
         let head_len = jpeg_len.min(64 * 1024).min(file_len - jpeg_off) as usize;
         let mut head = vec![0u8; head_len];
-        if reader.seek(SeekFrom::Start(jpeg_off)).is_ok() && reader.read_exact(&mut head).is_ok() {
-            if let Some((sub_off, sub_len)) = find_exif_app1_thumb_in_jpeg(&head) {
-                add_jpeg_candidate(
-                    reader,
-                    file_len,
-                    jpeg_off + sub_off as u64,
-                    sub_len as u64,
-                    &mut candidates,
-                );
-            }
+        if reader.seek(SeekFrom::Start(jpeg_off)).is_ok()
+            && reader.read_exact(&mut head).is_ok()
+            && let Some((sub_off, sub_len)) = find_exif_app1_thumb_in_jpeg(&head)
+        {
+            add_jpeg_candidate(
+                reader,
+                file_len,
+                jpeg_off + sub_off as u64,
+                sub_len as u64,
+                &mut candidates,
+            );
         }
     }
 
@@ -546,15 +557,13 @@ fn scan_cr3_boxes<R: Read + Seek>(
                 let mut head = vec![0u8; head_len];
                 if reader.seek(SeekFrom::Start(payload_start)).is_ok()
                     && reader.read_exact(&mut head).is_ok()
-                {
-                    if let Some(rel) = head
+                    && let Some(rel) = head
                         .windows(3)
                         .position(|w| w[0] == 0xFF && w[1] == 0xD8 && w[2] == 0xFF)
-                    {
-                        let j_off = payload_start + rel as u64;
-                        let j_len = box_end.saturating_sub(j_off);
-                        add_jpeg_candidate(reader, file_len, j_off, j_len, candidates);
-                    }
+                {
+                    let j_off = payload_start + rel as u64;
+                    let j_len = box_end.saturating_sub(j_off);
+                    add_jpeg_candidate(reader, file_len, j_off, j_len, candidates);
                 }
             }
             _ => {}
@@ -926,11 +935,15 @@ fn entry_u64_vec<R: Read + Seek>(
     match e.typ {
         1 | 7 => bytes.into_iter().map(|b| b as u64).collect(),
         3 => bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| tc.u16(c) as u64)
             .collect(),
         4 | 13 => bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| tc.u32(c) as u64)
             .collect(),
         _ => Vec::new(),
@@ -963,7 +976,9 @@ fn entry_f32_vec<R: Read + Seek>(
             .map(|v| v as f32)
             .collect(),
         5 => bytes
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|c| {
                 let num = tc.u32(&c[0..4]) as f64;
                 let den = tc.u32(&c[4..8]) as f64;
@@ -975,7 +990,9 @@ fn entry_f32_vec<R: Read + Seek>(
             })
             .collect(),
         10 => bytes
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|c| {
                 let num = (tc.u32(&c[0..4]) as i32) as f64;
                 let den = (tc.u32(&c[4..8]) as i32) as f64;
@@ -987,7 +1004,9 @@ fn entry_f32_vec<R: Read + Seek>(
             })
             .collect(),
         11 => bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_bits(tc.u32(c)))
             .collect(),
         _ => Vec::new(),
@@ -1071,7 +1090,7 @@ fn decode_tiff_raw_container<R: Read + Seek>(
         }
 
         let mut entries = Vec::with_capacity(entry_count);
-        for chunk in raw_table.chunks_exact(12) {
+        for chunk in raw_table.as_chunks::<12>().0 {
             entries.push(IfdEntry {
                 tag: tc.u16(&chunk[0..2]),
                 typ: tc.u16(&chunk[2..4]),
@@ -1220,22 +1239,23 @@ fn decode_tiff_raw_container<R: Read + Seek>(
             }
         }
 
-        if info.cfa_repeat_dim != [0, 0] && !info.cfa_pattern.is_empty() && root_cfa_pat.is_empty() {
+        if info.cfa_repeat_dim != [0, 0] && !info.cfa_pattern.is_empty() && root_cfa_pat.is_empty()
+        {
             root_cfa_dim = info.cfa_repeat_dim;
             root_cfa_pat = info.cfa_pattern.clone();
         }
 
         // Candidate A: `0x0201` + `0x0202` JPEGInterchangeFormat
-        if let (Some(joff), Some(jlen)) = (jpeg_off, jpeg_len) {
-            if jlen > 32 {
-                add_jpeg_candidate(
-                    reader,
-                    file_len,
-                    tc.base.saturating_add(joff),
-                    jlen,
-                    &mut candidates,
-                );
-            }
+        if let (Some(joff), Some(jlen)) = (jpeg_off, jpeg_len)
+            && jlen > 32
+        {
+            add_jpeg_candidate(
+                reader,
+                file_len,
+                tc.base.saturating_add(joff),
+                jlen,
+                &mut candidates,
+            );
         }
 
         // Candidate B: `StripOffsets` + `StripByteCounts` storing an embedded JPEG preview
@@ -1291,7 +1311,13 @@ fn decode_tiff_raw_container<R: Read + Seek>(
     }
 
     // Tier 1b: Quick bounded header carver in case an unfamiliar MakerNote held a JPEG preview
-    if let Some(preview) = carve_embedded_jpeg(reader, file_len, outer_orientation, max_edge, prefer_thumbnail) {
+    if let Some(preview) = carve_embedded_jpeg(
+        reader,
+        file_len,
+        outer_orientation,
+        max_edge,
+        prefer_thumbnail,
+    ) {
         return Ok(preview);
     }
 
@@ -1354,7 +1380,14 @@ fn inspect_makernote<R: Read + Seek>(
             base: mn_abs,
             le: sub_le,
         };
-        scan_olympus_makernote_ifd(reader, &sub_tc, file_len, mn_abs + mn_len, ifd_rel, candidates);
+        scan_olympus_makernote_ifd(
+            reader,
+            &sub_tc,
+            file_len,
+            mn_abs + mn_len,
+            ifd_rel,
+            candidates,
+        );
         return;
     }
 
@@ -1404,7 +1437,7 @@ fn scan_simple_preview_ifd<R: Read + Seek>(
     let mut j_off = None;
     let mut j_len = None;
     let mut sub_ifds = Vec::new();
-    for chunk in tbl.chunks_exact(12) {
+    for chunk in tbl.as_chunks::<12>().0 {
         let e = IfdEntry {
             tag: tc.u16(&chunk[0..2]),
             typ: tc.u16(&chunk[2..4]),
@@ -1457,7 +1490,7 @@ fn scan_olympus_makernote_ifd<R: Read + Seek>(
         return;
     }
     let mut cam_settings_rel = None;
-    for chunk in tbl.chunks_exact(12) {
+    for chunk in tbl.as_chunks::<12>().0 {
         let e = IfdEntry {
             tag: tc.u16(&chunk[0..2]),
             typ: tc.u16(&chunk[2..4]),
@@ -1481,42 +1514,41 @@ fn scan_olympus_makernote_ifd<R: Read + Seek>(
         let Some(cs_abs) = tc.base.checked_add(cs_rel) else {
             return;
         };
-        if cs_abs + 2 <= file_len && reader.seek(SeekFrom::Start(cs_abs)).is_ok() {
-            if reader.read_exact(&mut b2).is_ok() {
-                let n = (tc.u16(&b2) as usize).min(256);
-                if cs_abs + 2 + (n * 12) as u64 <= file_len {
-                    let mut ctbl = vec![0u8; n * 12];
-                    if reader.read_exact(&mut ctbl).is_ok() {
-                        let mut p_start = None;
-                        let mut p_len = None;
-                        for chunk in ctbl.chunks_exact(12) {
-                            let e = IfdEntry {
-                                tag: tc.u16(&chunk[0..2]),
-                                typ: tc.u16(&chunk[2..4]),
-                                count: tc.u32(&chunk[4..8]),
-                                raw_val: [chunk[8], chunk[9], chunk[10], chunk[11]],
-                            };
-                            if e.tag == 0x0101 {
-                                p_start =
-                                    entry_first_u32(reader, tc, file_len, &e).map(|v| v as u64);
-                            } else if e.tag == 0x0102 {
-                                p_len =
-                                    entry_first_u32(reader, tc, file_len, &e).map(|v| v as u64);
-                            }
+        if cs_abs + 2 <= file_len
+            && reader.seek(SeekFrom::Start(cs_abs)).is_ok()
+            && reader.read_exact(&mut b2).is_ok()
+        {
+            let n = (tc.u16(&b2) as usize).min(256);
+            if cs_abs + 2 + (n * 12) as u64 <= file_len {
+                let mut ctbl = vec![0u8; n * 12];
+                if reader.read_exact(&mut ctbl).is_ok() {
+                    let mut p_start = None;
+                    let mut p_len = None;
+                    for chunk in ctbl.as_chunks::<12>().0 {
+                        let e = IfdEntry {
+                            tag: tc.u16(&chunk[0..2]),
+                            typ: tc.u16(&chunk[2..4]),
+                            count: tc.u32(&chunk[4..8]),
+                            raw_val: [chunk[8], chunk[9], chunk[10], chunk[11]],
+                        };
+                        if e.tag == 0x0101 {
+                            p_start = entry_first_u32(reader, tc, file_len, &e).map(|v| v as u64);
+                        } else if e.tag == 0x0102 {
+                            p_len = entry_first_u32(reader, tc, file_len, &e).map(|v| v as u64);
                         }
-                        if let (Some(ps), Some(pl)) = (p_start, p_len) {
-                            // Some Olympus models store PreviewImageStart relative to MakerNote base,
-                            // others relative to outer TIFF header (0). Try both safely!
-                            add_jpeg_candidate(
-                                reader,
-                                file_len,
-                                tc.base.saturating_add(ps),
-                                pl,
-                                candidates,
-                            );
-                            if tc.base > 0 {
-                                add_jpeg_candidate(reader, file_len, ps, pl, candidates);
-                            }
+                    }
+                    if let (Some(ps), Some(pl)) = (p_start, p_len) {
+                        // Some Olympus models store PreviewImageStart relative to MakerNote base,
+                        // others relative to outer TIFF header (0). Try both safely!
+                        add_jpeg_candidate(
+                            reader,
+                            file_len,
+                            tc.base.saturating_add(ps),
+                            pl,
+                            candidates,
+                        );
+                        if tc.base > 0 {
+                            add_jpeg_candidate(reader, file_len, ps, pl, candidates);
                         }
                     }
                 }
@@ -1548,18 +1580,17 @@ fn carve_embedded_jpeg<R: Read + Seek>(
             && buf[i + 1] == 0xD8
             && buf[i + 2] == 0xFF
             && matches!(buf[i + 3], 0xDB | 0xE0 | 0xE1 | 0xE2 | 0xEE | 0xFE)
+            && let Some(probe) = probe_displayable_jpeg(&buf[i..])
         {
-            if let Some(probe) = probe_displayable_jpeg(&buf[i..]) {
-                let rem = file_len - (i as u64);
-                let max_j = rem.min(24 * 1024 * 1024);
-                candidates.push(JpegCandidate {
-                    offset: i as u64,
-                    len: max_j,
-                    probe,
-                });
-                if candidates.len() >= 8 {
-                    break;
-                }
+            let rem = file_len - (i as u64);
+            let max_j = rem.min(24 * 1024 * 1024);
+            candidates.push(JpegCandidate {
+                offset: i as u64,
+                len: max_j,
+                probe,
+            });
+            if candidates.len() >= 8 {
+                break;
             }
         }
         i += 1;
@@ -1681,7 +1712,10 @@ fn decode_raw_ifd<R: Read + Seek>(
         return Err(format!("Unsupported RAW SamplesPerPixel ({spp})."));
     }
 
-    let total_samples = w.checked_mul(h).and_then(|p| p.checked_mul(spp)).ok_or("Overflow")?;
+    let total_samples = w
+        .checked_mul(h)
+        .and_then(|p| p.checked_mul(spp))
+        .ok_or("Overflow")?;
     let mut samples = vec![0u16; total_samples];
 
     if !ifd.strip_offsets.is_empty() && ifd.strip_offsets.len() == ifd.strip_byte_counts.len() {
@@ -1716,7 +1750,8 @@ fn decode_raw_ifd<R: Read + Seek>(
                     break;
                 }
                 let slice_end = (slice_start + row_bytes).min(raw.len());
-                let unpacked = unpack_samples_u16(&raw[slice_start..slice_end], row_samples, bps, tc.le);
+                let unpacked =
+                    unpack_samples_u16(&raw[slice_start..slice_end], row_samples, bps, tc.le);
                 let dst_start = (y0 + r) * row_samples;
                 samples[dst_start..dst_start + row_samples].copy_from_slice(&unpacked);
             }
@@ -1764,8 +1799,7 @@ fn decode_raw_ifd<R: Read + Seek>(
                 let s1 = (s0 + tile_row_bytes).min(raw.len());
                 let unpacked = unpack_samples_u16(&raw[s0..s1], tile_row_samples, bps, tc.le);
                 let dst_off = ((ty + r) * w + tx) * spp;
-                samples[dst_off..dst_off + copy_w * spp]
-                    .copy_from_slice(&unpacked[..copy_w * spp]);
+                samples[dst_off..dst_off + copy_w * spp].copy_from_slice(&unpacked[..copy_w * spp]);
             }
         }
     } else {
@@ -1788,11 +1822,7 @@ fn decode_raw_ifd<R: Read + Seek>(
         let nr = ifd.as_shot_neutral[0].max(1e-4);
         let ng = ifd.as_shot_neutral[1].max(1e-4);
         let nb = ifd.as_shot_neutral[2].max(1e-4);
-        wb = [
-            (ng / nr).clamp(0.25, 4.0),
-            1.0,
-            (ng / nb).clamp(0.25, 4.0),
-        ];
+        wb = [(ng / nr).clamp(0.25, 4.0), 1.0, (ng / nb).clamp(0.25, 4.0)];
     }
 
     let work_cap = (max_edge.max(256).saturating_mul(2)).clamp(512, 4096) as usize;
@@ -1804,7 +1834,10 @@ fn decode_raw_ifd<R: Read + Seek>(
     if ifd.photometric == 32803 && spp == 1 {
         // Bayer CFA demosaicing (0 = Red, 1 = Green, 2 = Blue in TIFF-EP / DNG CFAPattern)
         let (pw, ph) = if ifd.cfa_repeat_dim[0] > 0 && ifd.cfa_repeat_dim[1] > 0 {
-            (ifd.cfa_repeat_dim[1] as usize, ifd.cfa_repeat_dim[0] as usize)
+            (
+                ifd.cfa_repeat_dim[1] as usize,
+                ifd.cfa_repeat_dim[0] as usize,
+            )
         } else {
             (2usize, 2usize)
         };
@@ -1842,13 +1875,29 @@ fn decode_raw_ifd<R: Read + Seek>(
                         cnt[c] += weight;
                     }
                 }
-                let r = if cnt[0] > 0 { (sum[0] / cnt[0] as f32) * wb[0] } else { 0.0 };
-                let g = if cnt[1] > 0 { (sum[1] / cnt[1] as f32) * wb[1] } else { 0.0 };
-                let b = if cnt[2] > 0 { (sum[2] / cnt[2] as f32) * wb[2] } else { 0.0 };
+                let r = if cnt[0] > 0 {
+                    (sum[0] / cnt[0] as f32) * wb[0]
+                } else {
+                    0.0
+                };
+                let g = if cnt[1] > 0 {
+                    (sum[1] / cnt[1] as f32) * wb[1]
+                } else {
+                    0.0
+                };
+                let b = if cnt[2] > 0 {
+                    (sum[2] / cnt[2] as f32) * wb[2]
+                } else {
+                    0.0
+                };
                 rgb_out.put_pixel(
                     ox as u32,
                     oy as u32,
-                    Rgb([linear_to_srgb_u8(r), linear_to_srgb_u8(g), linear_to_srgb_u8(b)]),
+                    Rgb([
+                        linear_to_srgb_u8(r),
+                        linear_to_srgb_u8(g),
+                        linear_to_srgb_u8(b),
+                    ]),
                 );
             }
         }
@@ -1892,8 +1941,8 @@ fn decode_raw_ifd<R: Read + Seek>(
 
 #[cfg(windows)]
 fn decode_with_windows_wic(file: &mut File) -> Result<DynamicImage, String> {
-    use std::os::windows::io::AsRawHandle;
     use image::RgbaImage;
+    use std::os::windows::io::AsRawHandle;
     use windows::Win32::Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
         WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,

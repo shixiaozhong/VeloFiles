@@ -24,11 +24,6 @@ import type {
   DiskTreeWorkerPreset,
   PreviewMarkdownMode,
   PreviewTextLimitKb,
-  PreviewModel3dCamera,
-  PreviewModel3dBackground,
-  PreviewModel3dColor,
-  PreviewModel3dProjection,
-  PreviewModel3dDetail,
   UpdateRouteMode,
   UpdateProxyPreset,
   FavoriteFolder,
@@ -95,16 +90,7 @@ export interface SavedPrefs {
   previewCodeWrap?: boolean;
   previewMarkdownMode?: PreviewMarkdownMode;
   previewTextMaxKb?: PreviewTextLimitKb;
-  previewDetailsPane3d?: boolean;
   previewDetailsPaneText?: boolean;
-  previewModel3dCamera?: PreviewModel3dCamera;
-  previewModel3dBackground?: PreviewModel3dBackground;
-  previewModel3dColor?: PreviewModel3dColor;
-  previewModel3dProjection?: PreviewModel3dProjection;
-  previewModel3dDetail?: PreviewModel3dDetail;
-  previewModel3dGrid?: boolean;
-  previewModel3dWireframe?: boolean;
-  previewModel3dAutoRotate?: boolean;
   diskTreeEnabled?: boolean;
   diskTreeMetric?: DiskTreeMetric | "age";
   diskTreeSort?: DiskTreeSort;
@@ -112,17 +98,6 @@ export interface SavedPrefs {
   diskTreeApparentSize?: boolean;
   diskTreeDepth?: number;
   diskTreeWorkerPreset?: DiskTreeWorkerPreset;
-  gitStatusEnabled?: boolean;
-  gitLiveWatchEnabled?: boolean;
-  gitExecutablePath?: string;
-  gitShowCleanBadge?: boolean;
-  gitShowIgnoredBadge?: boolean;
-  gitShowStatusBarBranch?: boolean;
-  gitScanChildRepos?: boolean;
-  gitLocalDrivesOnly?: boolean;
-  gitTimeoutSecs?: number;
-  gitMaxChildRepos?: number;
-  gitMaxConcurrency?: number;
   pinnedShellVerbs?: PinnedShellVerb[];
   detailsColumns?: Partial<DetailsColumnWidths>;
   autoFitNameColumn?: boolean;
@@ -133,8 +108,18 @@ export function persistFolderLayouts() {
   void Storage.setItem(FOLDER_LAYOUTS_KEY, JSON.stringify(state._folderLayouts())).catch(() => {});
 }
 
+// Preserve keys owned by extensions until each one has migrated its data.
+let previous: Record<string, unknown> = {};
+export function retainLegacyPreferences(value: SavedPrefs) {
+  previous = { ...value };
+}
+export function legacyPreference(key: string) {
+  return previous[key];
+}
+
 export function persistPrefs() {
   const payload: SavedPrefs = {
+    ...previous,
     globalViewMode: state._globalViewMode(),
     globalGridSize: state._globalGridSize(),
     rememberFolderView: state._rememberFolderView(),
@@ -186,16 +171,7 @@ export function persistPrefs() {
     previewCodeWrap: state._previewCodeWrap(),
     previewMarkdownMode: state._previewMarkdownMode(),
     previewTextMaxKb: state._previewTextMaxKb(),
-    previewDetailsPane3d: state._previewDetailsPane3d(),
     previewDetailsPaneText: state._previewDetailsPaneText(),
-    previewModel3dCamera: state._previewModel3dCamera(),
-    previewModel3dBackground: state._previewModel3dBackground(),
-    previewModel3dColor: state._previewModel3dColor(),
-    previewModel3dProjection: state._previewModel3dProjection(),
-    previewModel3dDetail: state._previewModel3dDetail(),
-    previewModel3dGrid: state._previewModel3dGrid(),
-    previewModel3dWireframe: state._previewModel3dWireframe(),
-    previewModel3dAutoRotate: state._previewModel3dAutoRotate(),
     diskTreeEnabled: state._diskTreeEnabled(),
     diskTreeMetric: state._diskTreeMetric(),
     diskTreeSort: state._diskTreeSort(),
@@ -203,17 +179,6 @@ export function persistPrefs() {
     diskTreeApparentSize: state._diskTreeApparentSize(),
     diskTreeDepth: state._diskTreeDepth(),
     diskTreeWorkerPreset: state._diskTreeWorkerPreset(),
-    gitStatusEnabled: state._gitStatusEnabled(),
-    gitLiveWatchEnabled: state._gitLiveWatchEnabled(),
-    gitExecutablePath: state._gitExecutablePath(),
-    gitShowCleanBadge: state._gitShowCleanBadge(),
-    gitShowIgnoredBadge: state._gitShowIgnoredBadge(),
-    gitShowStatusBarBranch: state._gitShowStatusBarBranch(),
-    gitScanChildRepos: state._gitScanChildRepos(),
-    gitLocalDrivesOnly: state._gitLocalDrivesOnly(),
-    gitTimeoutSecs: state._gitTimeoutSecs(),
-    gitMaxChildRepos: state._gitMaxChildRepos(),
-    gitMaxConcurrency: state._gitMaxConcurrency(),
     pinnedShellVerbs: state._pinnedShellVerbs(),
     detailsColumns: state._detailsColumnWidths(),
     autoFitNameColumn: state._autoFitNameColumn(),

@@ -1,3 +1,4 @@
+import { isProviderPath, folderFor, folderInfo } from "./plugins/extensions/kernel";
 // Stateless helpers, types, and global shared signals for Explorer tabs.
 import { signal } from "nsh";
 import type { ReleaseNotesEntry } from "../releaseNotes";
@@ -42,13 +43,6 @@ import {
   tagDef,
   taggedPathsForColor,
 } from "./tags";
-import {
-  executeSmartCollectionQuery,
-  isSmartView,
-  smartCollectionDisplayName,
-  smartCollectionForPath,
-  smartIdFromPath,
-} from "./smartCollections";
 
 export type PaneId = "left" | "right";
 export type KeyboardZone = "files" | "sidebar-grid" | "sidebar-favorites" | "sidebar-tree";
@@ -82,7 +76,7 @@ export const isNonDirectoryPath = (path: string) =>
   isTagView(path) ||
   isArchiveView(path) ||
   isLinuxView(path) ||
-  isSmartView(path);
+  isProviderPath(path);
 
 /** Normalizes a filesystem path for case-insensitive, slash-tolerant comparison on Windows. */
 export function normalizePathKey(path: string): string {
@@ -330,10 +324,8 @@ export async function loadPaneListing(path: string, hidden: boolean, current = (
       getArchivePassword(archive.archivePath),
     );
   }
-  const smartId = smartIdFromPath(path);
-  if (smartId) {
-    return executeSmartCollectionQuery(smartId, hidden, current);
-  }
+  const provider = folderFor(path);
+  if (provider) return provider.list(path.slice(provider.prefix.length), hidden, current);
   const tagColor = tagColorFromPath(path);
   if (tagColor) {
     const requested = taggedPathsForColor(tagColor);
@@ -424,9 +416,8 @@ function paneTitle(path: string): string {
       ? folderTitleFromPath(archive.innerPath)
       : folderTitleFromPath(archive.archivePath);
   }
-  const smartCol = smartCollectionForPath(path);
-  if (smartCol) return smartCollectionDisplayName(smartCol);
-  if (isSmartView(path)) return t("smartCollections.title");
+  const info = folderInfo(path);
+  if (info) return info.title;
   const tagColor = tagColorFromPath(path);
   if (tagColor) return t("tags.tagTitle", { label: localizedTagLabel(tagDef(tagColor).id) });
   return isHomeView(path) ? t("common.home") : folderTitleFromPath(path);

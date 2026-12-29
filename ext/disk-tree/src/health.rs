@@ -272,11 +272,7 @@ pub fn analyze_health(
         let Some(id) = arena.find_node(node_path) else {
             return Err(format!("Path “{node_path}” is not in this scan."));
         };
-        if arena.node(id).removed {
-            0
-        } else {
-            id
-        }
+        if arena.node(id).removed { 0 } else { id }
     };
 
     let now_secs = now_unix_secs();
@@ -475,11 +471,7 @@ pub fn analyze_health(
         }
     }
 
-    findings.sort_by(|a, b| {
-        b.size
-            .total_cmp(&a.size)
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    findings.sort_by(|a, b| b.size.total_cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
 
     // Aggregate full category summaries before capping display rows.
     const CAT_ORDER: [&str; 4] = [

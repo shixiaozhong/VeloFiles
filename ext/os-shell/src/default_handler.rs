@@ -121,8 +121,7 @@ mod imp {
     const FOLDER_CMD_KEY: &str = r"Software\Classes\Folder\shell\open\command";
     const FOLDER_EXPLORE_CMD_KEY: &str = r"Software\Classes\Folder\shell\explore\command";
     const DIRECTORY_CMD_KEY: &str = r"Software\Classes\Directory\shell\open\command";
-    const WIN_E_CMD_KEY: &str =
-        r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
+    const WIN_E_CMD_KEY: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
     // The pinned File Explorer shortcut's default verb is "open", distinct from Win+E.
     const EXPLORER_OPEN_CMD_KEY: &str =
         r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\open\command";
@@ -131,7 +130,10 @@ mod imp {
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
     fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     fn current_exe_info() -> (bool, String) {
@@ -410,7 +412,7 @@ mod imp {
             let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
             let u16_count = (data_len as usize) / 2;
             let mut wide_val = Vec::with_capacity(u16_count);
-            for chunk in data_buf[..u16_count * 2].chunks_exact(2) {
+            for chunk in data_buf[..u16_count * 2].as_chunks::<2>().0 {
                 wide_val.push(u16::from_le_bytes([chunk[0], chunk[1]]));
             }
             while wide_val.last() == Some(&0) {
@@ -490,15 +492,8 @@ mod imp {
         let val_bytes = unsafe {
             std::slice::from_raw_parts(wide_val.as_ptr() as *const u8, wide_val.len() * 2)
         };
-        let rc_set = unsafe {
-            RegSetValueExW(
-                hkey,
-                PCWSTR(wide_name.as_ptr()),
-                0,
-                REG_SZ,
-                Some(val_bytes),
-            )
-        };
+        let rc_set =
+            unsafe { RegSetValueExW(hkey, PCWSTR(wide_name.as_ptr()), 0, REG_SZ, Some(val_bytes)) };
         unsafe {
             let _ = RegCloseKey(hkey);
         }
@@ -697,14 +692,29 @@ mod imp {
             let mut handle = HKEY::default();
             let (mut children, mut values) = (0, 0);
             unsafe {
-                if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(wide.as_ptr()), 0, KEY_READ, &mut handle)
-                    != ERROR_SUCCESS
+                if RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(wide.as_ptr()),
+                    0,
+                    KEY_READ,
+                    &mut handle,
+                ) != ERROR_SUCCESS
                 {
                     break;
                 }
                 let rc = RegQueryInfoKeyW(
-                    handle, PWSTR::null(), None, None, Some(&mut children), None, None,
-                    Some(&mut values), None, None, None, None,
+                    handle,
+                    PWSTR::null(),
+                    None,
+                    None,
+                    Some(&mut children),
+                    None,
+                    None,
+                    Some(&mut values),
+                    None,
+                    None,
+                    None,
+                    None,
                 );
                 let _ = RegCloseKey(handle);
                 if rc != ERROR_SUCCESS || children != 0 || values != 0 {
@@ -712,7 +722,9 @@ mod imp {
                 }
             }
             delete_key_if_exists(key);
-            let Some((parent, _)) = key.rsplit_once('\\') else { break };
+            let Some((parent, _)) = key.rsplit_once('\\') else {
+                break;
+            };
             key = parent;
         }
     }

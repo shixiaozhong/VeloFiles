@@ -1,0 +1,28 @@
+[package]
+name = "plugin-verifier"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "sign_plugin"
+path = "src/main.rs"
+
+[workspace]
+
+[dependencies]
+flate2 = "1"
+tempfile = "3"
+plugin-io = { path = "../rust/plugin-io", features = ["host"] }
+nsh-package = "0.11.1"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+sha2 = "0.10"
+
+ed25519-dalek = "2.2"
+base64 = "0.22"
+
+[build-dependencies]
+serde_json = "1"

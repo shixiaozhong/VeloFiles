@@ -4,12 +4,14 @@ function Get-PluginSource([string]$Name) {
   $dir = Join-Path $PSScriptRoot "../plugins/$Name"
   $utf8 = [Text.UTF8Encoding]::new($false, $true)
   $files = [ordered]@{}
-  foreach ($leaf in 'plugin.json','Cargo.toml','Cargo.lock') {
+  $files['plugin.json'] = [IO.File]::ReadAllText((Join-Path $dir 'plugin.json'), $utf8)
+  $manifest = $files['plugin.json'] | ConvertFrom-Json
+  foreach ($leaf in 'Cargo.toml','Cargo.lock') {
+    if ($manifest.runtime -ceq 'nsh-extension') { break }
     $path = Join-Path $dir $leaf
     $files[$leaf] = [IO.File]::ReadAllText($path, $utf8)
   }
-  $manifest = $files['plugin.json'] | ConvertFrom-Json
-  if ($manifest.id -cne "official.$Name" -or $manifest.official -ne $true -or $manifest.runtime -cne 'sidecar') {
+  if ($manifest.id -cne "official.$Name" -or $manifest.official -ne $true -or $manifest.runtime -cnotin 'sidecar','nsh-extension') {
     throw "Invalid official plugin '$Name'."
   }
   $version = [string]$manifest.version

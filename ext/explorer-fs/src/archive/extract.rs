@@ -194,7 +194,9 @@ fn build_archive_file_entry(
 }
 
 fn build_disk_file_entry(path: &Path) -> Option<FileEntry> {
-    let meta = fs::metadata(path).or_else(|_| fs::symlink_metadata(path)).ok()?;
+    let meta = fs::metadata(path)
+        .or_else(|_| fs::symlink_metadata(path))
+        .ok()?;
     let name = path.file_name()?.to_string_lossy().into_owned();
     let is_dir = meta.is_dir();
     let size = if is_dir { 0.0 } else { meta.len() as f64 };
@@ -250,8 +252,7 @@ pub fn inspect_extract_conflicts(
 
     if lower.ends_with(".zip") || lower.ends_with(".3mf") {
         let file = File::open(&src).map_err(|e| format!("Could not open ZIP: {e}"))?;
-        let mut archive =
-            ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+        let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
         for i in 0..archive.len() {
             let Ok(entry) = archive.by_index_raw(i) else {
                 continue;
@@ -509,8 +510,8 @@ fn choose_zip_worker_count(task_count: usize, active_bytes: u64) -> usize {
     if task_count < ZIP_PARALLEL_MIN_TASKS {
         return 1;
     }
-    let worth_parallel = task_count >= ZIP_PARALLEL_MIN_FILES_ANY_SIZE
-        || active_bytes >= ZIP_PARALLEL_MIN_BYTES;
+    let worth_parallel =
+        task_count >= ZIP_PARALLEL_MIN_FILES_ANY_SIZE || active_bytes >= ZIP_PARALLEL_MIN_BYTES;
     if !worth_parallel {
         return 1;
     }
@@ -560,9 +561,11 @@ fn run_zip_worker_loop<R: Read + io::Seek>(
             Some(abort),
         ) {
             let final_stop = match stop {
-                ArchiveStop::Error(msg) if task.encrypted => ArchiveStop::Error(
-                    invalid_password_err(&format!("Incorrect password or corrupted ZIP entry: {msg}")),
-                ),
+                ArchiveStop::Error(msg) if task.encrypted => {
+                    ArchiveStop::Error(invalid_password_err(&format!(
+                        "Incorrect password or corrupted ZIP entry: {msg}"
+                    )))
+                }
                 other => other,
             };
             abort.store(true, Ordering::Relaxed);
@@ -670,9 +673,9 @@ fn extract_zip(
         };
 
         if let Some(parent) = final_path.parent() {
-            dir_cache.ensure_dir(parent).map_err(|e| {
-                ctx.wrap_err(format!("Could not create parent directory: {e}"))
-            })?;
+            dir_cache
+                .ensure_dir(parent)
+                .map_err(|e| ctx.wrap_err(format!("Could not create parent directory: {e}")))?;
         }
 
         let final_key = final_path.to_string_lossy().to_ascii_lowercase();
@@ -728,11 +731,11 @@ fn extract_zip(
             ctx.set_current_name(&task.display_name);
             copy_reader_to_file_chunked(&mut entry, &task.final_path, &mut buf, ctx, true)
                 .map_err(|stop| match stop {
-                    ArchiveStop::Error(msg) if task.encrypted => ArchiveStop::Error(
-                        invalid_password_err(&format!(
+                    ArchiveStop::Error(msg) if task.encrypted => {
+                        ArchiveStop::Error(invalid_password_err(&format!(
                             "Incorrect password or corrupted ZIP entry: {msg}"
-                        )),
-                    ),
+                        )))
+                    }
                     other => other,
                 })?;
             ctx.inc_processed_items();
@@ -740,7 +743,7 @@ fn extract_zip(
         return Ok(());
     }
 
-    tasks.sort_unstable_by(|a, b| b.uncompressed_size.cmp(&a.uncompressed_size));
+    tasks.sort_unstable_by_key(|t| std::cmp::Reverse(t.uncompressed_size));
 
     let next_idx = AtomicUsize::new(0);
     let abort = AtomicBool::new(false);
@@ -764,20 +767,21 @@ fn extract_zip(
                         return;
                     }
                 };
-                let mut worker_archive = match ZipArchive::new(BufReader::with_capacity(64 * 1024, f)) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        abort.store(true, Ordering::Relaxed);
-                        if let Ok(mut guard) = first_err.lock()
-                            && guard.is_none()
-                        {
-                            *guard = Some(ArchiveStop::Error(format!(
-                                "Invalid ZIP archive in worker: {e}"
-                            )));
+                let mut worker_archive =
+                    match ZipArchive::new(BufReader::with_capacity(64 * 1024, f)) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            abort.store(true, Ordering::Relaxed);
+                            if let Ok(mut guard) = first_err.lock()
+                                && guard.is_none()
+                            {
+                                *guard = Some(ArchiveStop::Error(format!(
+                                    "Invalid ZIP archive in worker: {e}"
+                                )));
+                            }
+                            return;
                         }
-                        return;
-                    }
-                };
+                    };
                 run_zip_worker_loop(
                     &mut worker_archive,
                     tasks_slice,
@@ -959,7 +963,10 @@ fn extract_7z_with_native_cli(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let stage = dest.join(format!(".velofiles-7z-stage-{}-{stamp}", std::process::id()));
+    let stage = dest.join(format!(
+        ".velofiles-7z-stage-{}-{stamp}",
+        std::process::id()
+    ));
     fs::create_dir_all(&stage)
         .map_err(|e| ArchiveStop::Error(format!("Could not create 7z staging folder: {e}")))?;
 
@@ -1023,29 +1030,31 @@ fn extract_7z(
             }
         };
         if entry.is_directory() {
-            if let Err(stop) = resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, &mut dir_cache) {
+            if let Err(stop) = resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, &mut dir_cache)
+            {
                 stop_err = Some(stop);
                 return Ok(false);
             }
             return Ok(true);
         }
 
-        let final_path = match resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache) {
-            Ok(Some(p)) => p,
-            Ok(None) => {
-                ctx.set_current_name(entry.name());
-                if let Err(stop) = drain_reader_chunked(entry_reader, &mut buf, ctx, true) {
+        let final_path =
+            match resolver.resolve_file_output(&rel_norm, &out_path, ctx, &mut dir_cache) {
+                Ok(Some(p)) => p,
+                Ok(None) => {
+                    ctx.set_current_name(entry.name());
+                    if let Err(stop) = drain_reader_chunked(entry_reader, &mut buf, ctx, true) {
+                        stop_err = Some(stop);
+                        return Ok(false);
+                    }
+                    ctx.inc_processed_items();
+                    return Ok(true);
+                }
+                Err(stop) => {
                     stop_err = Some(stop);
                     return Ok(false);
                 }
-                ctx.inc_processed_items();
-                return Ok(true);
-            }
-            Err(stop) => {
-                stop_err = Some(stop);
-                return Ok(false);
-            }
-        };
+            };
 
         if let Some(parent) = final_path.parent()
             && let Err(e) = dir_cache.ensure_dir(parent)
@@ -1060,11 +1069,9 @@ fn extract_7z(
             copy_reader_to_file_chunked(entry_reader, &final_path, &mut buf, ctx, true)
         {
             stop_err = Some(match stop {
-                ArchiveStop::Error(msg) if has_pw => {
-                    ArchiveStop::Error(invalid_password_err(&format!(
-                        "Incorrect password for 7z archive: {msg}"
-                    )))
-                }
+                ArchiveStop::Error(msg) if has_pw => ArchiveStop::Error(invalid_password_err(
+                    &format!("Incorrect password for 7z archive: {msg}"),
+                )),
                 other => other,
             });
             return Ok(false);
@@ -1100,8 +1107,7 @@ fn extract_tar_reader<R: Read>(
 
     for entry_res in entries {
         ctx.check_cancelled()?;
-        let mut entry =
-            entry_res.map_err(|e| ctx.wrap_err(format!("Invalid TAR entry: {e}")))?;
+        let mut entry = entry_res.map_err(|e| ctx.wrap_err(format!("Invalid TAR entry: {e}")))?;
         let rel = entry
             .path()
             .map_err(|e| ctx.wrap_err(format!("Invalid TAR path: {e}")))?
@@ -1123,9 +1129,9 @@ fn extract_tar_reader<R: Read>(
                 continue;
             };
             if let Some(parent) = final_path.parent() {
-                dir_cache.ensure_dir(parent).map_err(|e| {
-                    ctx.wrap_err(format!("Could not create parent directory: {e}"))
-                })?;
+                dir_cache
+                    .ensure_dir(parent)
+                    .map_err(|e| ctx.wrap_err(format!("Could not create parent directory: {e}")))?;
             }
             ctx.set_current_name(&rel.to_string_lossy());
             copy_reader_to_file_chunked(&mut entry, &final_path, &mut buf, ctx, count_bytes)?;
@@ -1175,8 +1181,8 @@ fn merge_staged_dir(
         .map_err(|e| ctx.wrap_err(format!("Could not read staged RAR entries: {e}")))?;
     for entry_res in entries {
         ctx.check_cancelled()?;
-        let entry = entry_res
-            .map_err(|e| ctx.wrap_err(format!("Could not read staged RAR entry: {e}")))?;
+        let entry =
+            entry_res.map_err(|e| ctx.wrap_err(format!("Could not read staged RAR entry: {e}")))?;
         let staged_path = entry.path();
         let rel = staged_path
             .strip_prefix(stage_root)
@@ -1188,7 +1194,14 @@ fn merge_staged_dir(
             .map_err(|e| ctx.wrap_err(format!("Could not inspect staged file: {e}")))?;
         if meta.is_dir() {
             resolver.ensure_dir_entry(&rel_norm, &out_path, ctx, dir_cache)?;
-            merge_staged_dir(stage_root, &staged_path, dest_root, ctx, resolver, dir_cache)?;
+            merge_staged_dir(
+                stage_root,
+                &staged_path,
+                dest_root,
+                ctx,
+                resolver,
+                dir_cache,
+            )?;
         } else {
             let Some(final_path) =
                 resolver.resolve_file_output(&rel_norm, &out_path, ctx, dir_cache)?
@@ -1197,14 +1210,15 @@ fn merge_staged_dir(
                 continue;
             };
             if let Some(parent) = final_path.parent() {
-                dir_cache.ensure_dir(parent).map_err(|e| {
-                    ctx.wrap_err(format!("Could not create parent directory: {e}"))
-                })?;
+                dir_cache
+                    .ensure_dir(parent)
+                    .map_err(|e| ctx.wrap_err(format!("Could not create parent directory: {e}")))?;
             }
             ctx.set_current_name(&rel_norm);
             if fs::rename(&staged_path, &final_path).is_err() {
-                fs::copy(&staged_path, &final_path)
-                    .map_err(|e| ctx.wrap_err(format!("Could not write extracted RAR file: {e}")))?;
+                fs::copy(&staged_path, &final_path).map_err(|e| {
+                    ctx.wrap_err(format!("Could not write extracted RAR file: {e}"))
+                })?;
                 let _ = fs::remove_file(&staged_path);
             }
             ctx.inc_processed_items();
@@ -1262,7 +1276,11 @@ fn extract_rar(
         })
         .collect();
 
-    if !has_pw && members.iter().any(|(_, _, is_dir, _, enc)| !*is_dir && *enc) {
+    if !has_pw
+        && members
+            .iter()
+            .any(|(_, _, is_dir, _, enc)| !*is_dir && *enc)
+    {
         return Err(ArchiveStop::Error(password_required_err(
             "This RAR archive is encrypted.",
         )));
@@ -1340,7 +1358,9 @@ fn run_extract_job(
     password: Option<String>,
 ) {
     let created_target_dir = !target_dir.exists();
-    if (into_subfolder || created_target_dir) && let Err(e) = fs::create_dir_all(&target_dir) {
+    if (into_subfolder || created_target_dir)
+        && let Err(e) = fs::create_dir_all(&target_dir)
+    {
         if let Ok(mut guard) = job.state.lock() {
             guard.error = Some(format!("Could not create extraction folder: {e}"));
             guard.state = TransferJobState::Error;

@@ -48,7 +48,7 @@ impl GitStatusKind {
     }
 }
 
-pub use plugin_io::GitEnvironment;
+pub use plugin_io::ToolEnvironment as GitEnvironment;
 
 /// Resolved Git status for a single file or directory entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]

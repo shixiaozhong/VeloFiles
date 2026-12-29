@@ -1,3 +1,4 @@
+import { PluginViews } from "./ExtensionSlots";
 import { compactPress, focusRing, panelStyle, rowFeedback, rowShape } from "../ui/chrome";
 import { feedback } from "shadcn-nsh/theme";
 import { cleanup, lifecycle, Scroll, View } from "nsh";
@@ -73,6 +74,7 @@ export function HomeView(props: { pane: PaneId }) {
         {t("common.home")}
       </Text>
 
+      <PluginViews slot="home.sections" />
       {/* Favorites cards row (Arke Home style) */}
       <View class="gap-2.5">
         <Text variant="section" class="text-foreground">{t("common.favorites")}</Text>

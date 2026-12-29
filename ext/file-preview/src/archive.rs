@@ -225,11 +225,11 @@ pub fn extract_3mf_thumbnail(path: &Path) -> Option<String> {
     let mut found_entry: Option<String> = None;
     for wanted in candidates {
         for i in 0..archive.len() {
-            if let Ok(entry) = archive.by_index(i) {
-                if normalize_zip_path(entry.name()).to_ascii_lowercase() == wanted {
-                    found_entry = Some(entry.name().to_owned());
-                    break;
-                }
+            if let Ok(entry) = archive.by_index(i)
+                && normalize_zip_path(entry.name()).to_ascii_lowercase() == wanted
+            {
+                found_entry = Some(entry.name().to_owned());
+                break;
             }
         }
         if found_entry.is_some() {
@@ -300,10 +300,11 @@ pub fn inspect_archive_entry(
         .unwrap_or_default();
 
     // Smart streaming structural summary for large `.model` XML files inside `.3mf` / `.zip`
-    if ext == "model" && (lower.ends_with(".3mf") || lower.ends_with(".zip")) {
-        if let Ok(Some(summary)) = try_summarize_zip_model(archive_path, entry_name, limit) {
-            return Ok(summary);
-        }
+    if ext == "model"
+        && (lower.ends_with(".3mf") || lower.ends_with(".zip"))
+        && let Ok(Some(summary)) = try_summarize_zip_model(archive_path, entry_name, limit)
+    {
+        return Ok(summary);
     }
 
     let (raw_bytes, total_bytes, is_dir) =
@@ -679,8 +680,8 @@ pub fn extract_entry_to_temp(
             return Err("Cannot open a directory entry externally.".to_owned());
         }
         let mut entry = open_zip_entry(&mut archive, idx, encrypted, password)?;
-        let mut dst = File::create(&out_file)
-            .map_err(|e| format!("Could not write temp file: {e}"))?;
+        let mut dst =
+            File::create(&out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
         if let Err(e) = io::copy(&mut entry, &mut dst) {
             let _ = fs::remove_file(&out_file);
             if encrypted {
@@ -717,7 +718,9 @@ pub fn extract_entry_to_temp(
     } else if lower.ends_with(".rar") {
         extract_rar_entry_to_file(archive_path, entry_name, &out_file, password)?;
     } else {
-        return Err("Opening entries directly is not supported for this archive format yet.".to_owned());
+        return Err(
+            "Opening entries directly is not supported for this archive format yet.".to_owned(),
+        );
     }
 
     Ok(out_file.to_string_lossy().into_owned())
@@ -745,8 +748,8 @@ fn extract_tar_entry_to_file<R: Read>(
             if entry.header().entry_type().is_dir() {
                 return Err("Cannot open a directory entry externally.".to_owned());
             }
-            let mut dst = File::create(out_file)
-                .map_err(|e| format!("Could not write temp file: {e}"))?;
+            let mut dst =
+                File::create(out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
             io::copy(&mut entry, &mut dst)
                 .map_err(|e| format!("Could not extract TAR entry: {e}"))?;
             return Ok(());
@@ -839,8 +842,7 @@ fn extract_rar_entry_to_file(
     if is_encrypted && !has_pw {
         return Err(password_required_err("This RAR archive is encrypted."));
     }
-    let mut dst =
-        File::create(out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
+    let mut dst = File::create(out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
     if let Err(e) = archive
         .by_index(idx)
         .and_then(|entry| entry.copy_to(&mut dst))
@@ -1022,7 +1024,9 @@ fn parse_3mf_xml_metadata(xml: &str) -> (String, String, String) {
         let lower_xml = xml.to_ascii_lowercase();
         let needle_dq = format!("name=\"{}\"", wanted_name.to_ascii_lowercase());
         let needle_sq = format!("name='{}'", wanted_name.to_ascii_lowercase());
-        let pos = lower_xml.find(&needle_dq).or_else(|| lower_xml.find(&needle_sq));
+        let pos = lower_xml
+            .find(&needle_dq)
+            .or_else(|| lower_xml.find(&needle_sq));
         let Some(idx) = pos else {
             return String::new();
         };
@@ -1033,7 +1037,9 @@ fn parse_3mf_xml_metadata(xml: &str) -> (String, String, String) {
         let Some(end_rel) = lower_xml[content_start..].find("</metadata>") else {
             return String::new();
         };
-        xml[content_start..content_start + end_rel].trim().to_owned()
+        xml[content_start..content_start + end_rel]
+            .trim()
+            .to_owned()
     };
 
     (

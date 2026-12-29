@@ -8,6 +8,8 @@ param(
   [string]$Plugin = "",
   [string]$Arch = "",
   [string]$KeyFile = $env:VELOFILES_PLUGIN_KEY_FILE,
+  [string]$UiKey = $env:VELOFILES_UI_KEY_FILE,
+  [string]$UiCert = $env:VELOFILES_UI_CERT_FILE,
   [switch]$RegistryOnly
 )
 
@@ -17,6 +19,9 @@ $ErrorActionPreference = "Stop"
 $signingSeed = $env:VELOFILES_PLUGIN_SIGNING_SEED
 $env:VELOFILES_PLUGIN_SIGNING_SEED = $null
 $env:VELOFILES_PLUGIN_KEY_FILE = $null
+$env:VELOFILES_UI_KEY_FILE = $null
+$env:VELOFILES_UI_CERT_FILE = $null
+. "$PSScriptRoot/plugin-ui.ps1"
 . "$PSScriptRoot/plugin-version.ps1"
 $pluginsRoot = Join-Path $PSScriptRoot "../plugins"
 if ($Plugin) {
@@ -91,7 +96,11 @@ $pluginDirs = Get-ChildItem -LiteralPath $pluginsRoot -Directory |
   Where-Object { !$Plugin -or $_.Name -ceq $Plugin } | Sort-Object Name
 
 # Source manifests supply the metadata and independent release URLs.
-$catalog = & $signer --catalog | ConvertFrom-Json -AsHashtable
+$repository = (Get-Content -LiteralPath "$repoRoot/plugin-registry.json" -Raw | ConvertFrom-Json).repository
+$selection = @()
+if ($Plugin) { $selection += $Plugin }
+$catalog = @(& $signer --catalog $pluginsRoot $repository @selection | ConvertFrom-Json -AsHashtable)
+$devCatalog = ConvertTo-Json -InputObject $catalog -Depth 20
 if ($LASTEXITCODE -ne 0 -or !$catalog) { throw "Could not read the built-in plugin catalog." }
 if ($Plugin) {
   $catalog = @($catalog | Where-Object { $_.id -ceq "official.$Plugin" })
@@ -108,36 +117,51 @@ foreach ($dir in $pluginDirs) {
   $pluginId = [string]$manifest.id
   $runtime = [string]$manifest.runtime
   $entryFile = [string]$manifest.entry
-  if ($pluginId -cne "official.$($dir.Name)" -or $runtime -cne "sidecar" -or
+  if ($pluginId -cne "official.$($dir.Name)" -or $runtime -cnotin "sidecar","nsh-extension" -or
       !$entryFile -or [IO.Path]::GetFileName($entryFile) -cne $entryFile) {
     throw "Invalid official plugin manifest in $($dir.Name)."
   }
 
   if (-not $RegistryOnly) {
-    $cargoToml = Join-Path $dir.FullName "Cargo.toml"
-    if (-not (Test-Path -LiteralPath $cargoToml -PathType Leaf)) {
-      throw "Sidecar plugin '$pluginId' is missing Cargo.toml in $($dir.FullName)"
-    }
-    Write-Host "Building $pluginId ($rustTarget)..."
-    & cargo build --locked --release --manifest-path $cargoToml --target $rustTarget
-    if ($LASTEXITCODE -ne 0) {
-      throw "cargo build failed for $pluginId ($rustTarget)."
-    }
+    if ($runtime -ceq "sidecar") {
+      $cargoToml = Join-Path $dir.FullName "Cargo.toml"
+      if (-not (Test-Path -LiteralPath $cargoToml -PathType Leaf)) {
+        throw "Sidecar plugin '$pluginId' is missing Cargo.toml in $($dir.FullName)"
+      }
+      Write-Host "Building $pluginId ($rustTarget)..."
+      & cargo build --locked --release --manifest-path $cargoToml --target $rustTarget --target-dir "$repoRoot/.nsh/native"
+      if ($LASTEXITCODE -ne 0) {
+        throw "cargo build failed for $pluginId ($rustTarget)."
+      }
 
-    $exePath = Join-Path $dir.FullName "target\$rustTarget\release\$entryFile"
-    if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-      throw "Expected sidecar binary not found at $exePath"
+      $exePath = Join-Path $repoRoot ".nsh\native\$rustTarget\release\$entryFile"
+      if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+        throw "Expected sidecar binary not found at $exePath"
+      }
     }
 
     $stageDir = Join-Path $resolvedOutDir "_stage_$($dir.Name)_$shortArch"
-    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    if (Test-Path -LiteralPath $stageDir) { throw "Staging path already exists: $stageDir" }
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-    Copy-Item -LiteralPath $pluginManifestPath -Destination (Join-Path $stageDir "plugin.json") -Force
-    Copy-Item -LiteralPath $exePath -Destination (Join-Path $stageDir $entryFile) -Force
+    try {
+      Copy-Item -LiteralPath $pluginManifestPath -Destination (Join-Path $stageDir "plugin.json") -Force
+      if ($runtime -ceq "sidecar") {
+        Copy-Item -LiteralPath $exePath -Destination (Join-Path $stageDir $entryFile) -Force
+      }
+      if ($manifest.ui) {
+        New-PluginUiPackage -Directory $dir.FullName -Destination (Join-Path $stageDir 'ui.nshpkg') -Key $UiKey -Certificate $UiCert
+      }
 
-    $assetName = "$pluginId-windows-$shortArch.vfplugin"
-    New-VfPluginZip $stageDir (Join-Path $resolvedOutDir $assetName)
-    Remove-Item -LiteralPath $stageDir -Recurse -Force
+      $assetName = "$pluginId-windows-$shortArch.vfplugin"
+      New-VfPluginZip $stageDir (Join-Path $resolvedOutDir $assetName)
+    } finally {
+      if (Test-Path -LiteralPath $stageDir) {
+        $resolvedStage = (Resolve-Path -LiteralPath $stageDir).Path
+        if ((Split-Path $resolvedStage -Parent) -eq (Resolve-Path -LiteralPath $resolvedOutDir).Path) {
+          Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+        }
+      }
+    }
   }
 
   $item = $catalog | Where-Object { $_.id -ceq $pluginId }
@@ -175,7 +199,7 @@ $listedAssets = foreach ($item in $registryEntries) {
 $localCache = !$RegistryOnly -and !$Plugin -and
   ([IO.Path]::GetFullPath($resolvedOutDir) -eq [IO.Path]::GetFullPath((Join-Path $repoRoot ".nsh/plugins")))
 foreach ($archive in Get-ChildItem -LiteralPath $resolvedOutDir -File -Filter "*.vfplugin") {
-  if ($localCache -and $archive.Name -cmatch '^official\.(ambient-wallpaper|batch-number|dev-snippets|export-tree|smart-organize)-any\.vfplugin$') {
+  if ($localCache -and $archive.Name -cmatch '^official\.[a-z0-9-]+-any\.vfplugin$') {
     Write-Warning "Ignoring retired local script package $($archive.Name)"
     continue
   }
@@ -195,4 +219,5 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
   $utf8NoBom
 )
 
+if ($localCache) { [IO.File]::WriteAllText("$resolvedOutDir/catalog.dev.json", $devCatalog, $utf8NoBom) }
 Write-Host "Updated $registryPath ($($registryEntries.Count) plugin(s))"

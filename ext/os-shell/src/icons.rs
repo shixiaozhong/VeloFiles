@@ -1,7 +1,7 @@
+use nsh_core::prelude::JsObject;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use nsh_core::prelude::JsObject;
 
 #[derive(Debug, Clone, JsObject)]
 pub struct SystemIconRequest {
@@ -156,13 +156,29 @@ pub fn base64_encode(input: &[u8]) -> String {
     let mut i = 0;
     while i < input.len() {
         let b0 = input[i] as u32;
-        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
-        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let b1 = if i + 1 < input.len() {
+            input[i + 1] as u32
+        } else {
+            0
+        };
+        let b2 = if i + 2 < input.len() {
+            input[i + 2] as u32
+        } else {
+            0
+        };
         let triple = (b0 << 16) | (b1 << 8) | b2;
         out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
         out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        out.push(if i + 1 < input.len() { TABLE[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
-        out.push(if i + 2 < input.len() { TABLE[(triple & 0x3F) as usize] as char } else { '=' });
+        out.push(if i + 1 < input.len() {
+            TABLE[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if i + 2 < input.len() {
+            TABLE[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
         i += 3;
     }
     out
@@ -201,10 +217,10 @@ fn extract_system_icon_inner(
     };
     let cache_key = format!("{}:{base_key}", tier.prefix());
 
-    if let Ok(cache) = icon_cache().lock() {
-        if let Some(hit) = cache.get(&cache_key) {
-            return hit.clone();
-        }
+    if let Ok(cache) = icon_cache().lock()
+        && let Some(hit) = cache.get(&cache_key)
+    {
+        return hit.clone();
     }
 
     let result = query_win32_icon(path, is_dir, &ext, per_file || per_dir, tier);
@@ -233,9 +249,9 @@ pub fn extract_system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<Syste
             continue;
         }
         let (tier, base) = parse_tier_and_base(&req.key);
-        let custom_dir =
-            req.is_dir && (base.starts_with("dir:") || base.starts_with("dir-sm:"));
-        let uri = extract_system_icon_inner(&req.path, req.is_dir, &req.extension, custom_dir, tier);
+        let custom_dir = req.is_dir && (base.starts_with("dir:") || base.starts_with("dir-sm:"));
+        let uri =
+            extract_system_icon_inner(&req.path, req.is_dir, &req.extension, custom_dir, tier);
         seen.insert(req.key.clone(), uri.clone());
         results.push(SystemIconResult { key: req.key, uri });
     }
@@ -398,7 +414,10 @@ fn query_win32_icon(
         )
     };
 
-    let wide: Vec<u16> = query_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = query_path
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let mut sfi: ShFileInfoW = unsafe { std::mem::zeroed() };
     let ok = unsafe {
         SHGetFileInfoW(
@@ -583,7 +602,7 @@ fn extract_hicon_rgba(h_icon: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8
         )
     };
 
-    let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
+    let has_alpha = bgra.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
     if lines > 0 && !has_alpha && !info.hbm_mask.is_null() {
         let mut mask = vec![0u8; pixel_bytes];
         let mut mask_hdr = BitmapInfoHeader {
@@ -611,7 +630,12 @@ fn extract_hicon_rgba(h_icon: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8
             )
         };
         if mask_lines > 0 {
-            for (px, m) in bgra.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+            for (px, m) in bgra
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(mask.as_chunks::<4>().0)
+            {
                 px[3] = if m[0] == 0 { 255 } else { 0 };
             }
         }
@@ -629,7 +653,7 @@ fn extract_hicon_rgba(h_icon: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8
         return None;
     }
 
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
 

@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::cli;
-use crate::discovery::{
-    git_meta_fingerprint, normalize_rel_key, repo_relative_key,
-};
+use crate::discovery::{git_meta_fingerprint, normalize_rel_key, repo_relative_key};
 use crate::types::{GitEntryStatus, GitRepoSummary, GitStatusKind};
 
 /// Cached status snapshot for a single Git repository.
@@ -155,13 +153,17 @@ impl RepoStatusData {
 /// for `repo_root` and returns the aggregated status snapshot.
 pub fn scan_repo(repo_root: &Path, timeout: Duration) -> Result<RepoStatusData, String> {
     let fp_before = git_meta_fingerprint(repo_root);
-    let raw = cli::status(repo_root,timeout)?;
+    let raw = cli::status(repo_root, timeout)?;
     let fp_after = git_meta_fingerprint(repo_root);
     let fingerprint = if fp_after != 0 { fp_after } else { fp_before };
     Ok(parse_porcelain_v2(repo_root, &raw, fingerprint))
 }
 
-fn bubble_ancestors(dir_statuses: &mut HashMap<String, GitStatusKind>, rel_path: &str, status: GitStatusKind) {
+fn bubble_ancestors(
+    dir_statuses: &mut HashMap<String, GitStatusKind>,
+    rel_path: &str,
+    status: GitStatusKind,
+) {
     if status.dirty_rank() == 0 {
         return;
     }
@@ -199,14 +201,13 @@ fn classify_xy(xy: &str, sub: &str) -> (GitStatusKind, bool, bool) {
     let y = bytes.get(1).copied().unwrap_or(b'.');
 
     let staged = x != b'.';
-    let modified_or_deleted = matches!(x, b'M' | b'T' | b'R' | b'C' | b'D')
-        || matches!(y, b'M' | b'T' | b'D');
+    let modified_or_deleted =
+        matches!(x, b'M' | b'T' | b'R' | b'C' | b'D') || matches!(y, b'M' | b'T' | b'D');
 
     // Submodule worktree-only untracked changes (`S..U`) show as untracked unless modified/committed.
     if sub.starts_with('S') && x == b'.' && y == b'M' {
         let sb = sub.as_bytes();
-        let has_commit_or_tracked_dirty =
-            sb.get(1) == Some(&b'C') || sb.get(2) == Some(&b'M');
+        let has_commit_or_tracked_dirty = sb.get(1) == Some(&b'C') || sb.get(2) == Some(&b'M');
         if !has_commit_or_tracked_dirty && sb.get(3) == Some(&b'U') {
             return (GitStatusKind::Untracked, false, false);
         }

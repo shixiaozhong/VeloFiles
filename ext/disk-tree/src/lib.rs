@@ -127,11 +127,7 @@ impl DiskTree {
     }
 
     /// Returns a paginated slice of duplicate groups from a completed deduplication job.
-    pub fn get_dedupe_result(
-        job_id: u32,
-        offset: u32,
-        limit: u32,
-    ) -> Result<DedupeResult, String> {
+    pub fn get_dedupe_result(job_id: u32, offset: u32, limit: u32) -> Result<DedupeResult, String> {
         dedupe::get_dedupe_result(job_id, offset, limit)
     }
 
@@ -314,7 +310,11 @@ mod tests {
         assert_eq!(src_view.total_bytes, 900.0);
 
         // Remove `media/clip.mp4` incrementally and re-check totals
-        let clip_path = root.join("media").join("clip.mp4").to_string_lossy().into_owned();
+        let clip_path = root
+            .join("media")
+            .join("clip.mp4")
+            .to_string_lossy()
+            .into_owned();
         assert!(DiskTree::remove_path(scan_id, clip_path));
         let updated = DiskTree::inspect_node(
             scan_id,
@@ -347,14 +347,7 @@ mod tests {
             } else if d == 20 {
                 other_dir = dir_id;
             }
-            let sub_id = arena.add_node(
-                dir_id,
-                "nested",
-                true,
-                0,
-                "folder",
-                1_700_000_000,
-            );
+            let sub_id = arena.add_node(dir_id, "nested", true, 0, "folder", 1_700_000_000);
             for f in 0..50u64 {
                 let file_name = format!("f_{f:02}.ts");
                 let size = 100 + f;
@@ -363,7 +356,14 @@ mod tests {
         }
         // Add prominent large files inside two separate subtrees and reorder test.
         let huge_path = "Z:\\large_root\\dir_010\\huge.mp4".to_owned();
-        arena.add_node(top_dir, "huge.mp4", false, 1_000_000, "media", 1_700_001_000);
+        arena.add_node(
+            top_dir,
+            "huge.mp4",
+            false,
+            1_000_000,
+            "media",
+            1_700_001_000,
+        );
         arena.add_node(
             other_dir,
             "second.zip",
@@ -395,7 +395,12 @@ mod tests {
         assert_eq!(root_view.largest_files[0].name, "huge.mp4");
         assert_eq!(root_view.largest_files[1].name, "second.zip");
         assert_eq!(drill_view.largest_files[0].name, "huge.mp4");
-        assert!(root_view.categories.iter().any(|c| c.category == "media" && c.bytes == 1_000_000.0));
+        assert!(
+            root_view
+                .categories
+                .iter()
+                .any(|c| c.category == "media" && c.bytes == 1_000_000.0)
+        );
 
         // Only significant folders (>= 6%) expand as parent groups; tiny siblings stay flat leaves.
         assert_valid_treemap_hierarchy(&root_view.treemap_nodes);
@@ -406,12 +411,10 @@ mod tests {
             .filter(|t| !t.parent.is_empty())
             .map(|t| t.parent.as_str())
             .collect();
-        let expected_groups: std::collections::HashSet<&str> = [
-            "Z:\\large_root\\dir_010",
-            "Z:\\large_root\\dir_020",
-        ]
-        .into_iter()
-        .collect();
+        let expected_groups: std::collections::HashSet<&str> =
+            ["Z:\\large_root\\dir_010", "Z:\\large_root\\dir_020"]
+                .into_iter()
+                .collect();
         assert_eq!(group_ids, expected_groups);
         let treemap_leaf_sum: f64 = root_view
             .treemap_nodes
@@ -427,7 +430,12 @@ mod tests {
             .unwrap();
         assert_eq!(after_delete.children[0].name, "dir_020");
         assert_eq!(after_delete.largest_files[0].name, "second.zip");
-        assert!(!after_delete.categories.iter().any(|c| c.category == "media"));
+        assert!(
+            !after_delete
+                .categories
+                .iter()
+                .any(|c| c.category == "media")
+        );
 
         // Verify age sorting ("oldest" puts non-zero oldest first & 0 timestamps last; "newest" reverses).
         let mut sort_arena = DiskArena::new("Z:\\sort_root");
@@ -442,14 +450,28 @@ mod tests {
         let oldest_view = sort_arena
             .inspect_node(2, "Z:\\sort_root", 50, 2, 120, "size", "oldest")
             .unwrap();
-        let oldest_names: Vec<&str> = oldest_view.children.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(oldest_names, vec!["dir_oldest", "dir_newest", "dir_unknown"]);
+        let oldest_names: Vec<&str> = oldest_view
+            .children
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(
+            oldest_names,
+            vec!["dir_oldest", "dir_newest", "dir_unknown"]
+        );
 
         let newest_view = sort_arena
             .inspect_node(2, "Z:\\sort_root", 50, 2, 120, "size", "newest")
             .unwrap();
-        let newest_names: Vec<&str> = newest_view.children.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(newest_names, vec!["dir_newest", "dir_oldest", "dir_unknown"]);
+        let newest_names: Vec<&str> = newest_view
+            .children
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(
+            newest_names,
+            vec!["dir_newest", "dir_oldest", "dir_unknown"]
+        );
     }
 
     #[test]
@@ -593,11 +615,25 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(DiskTree::inspect_node(id, root_str.clone(), 50, 2, 120, "size".into(), "metric".into()).is_ok());
+        assert!(
+            DiskTree::inspect_node(
+                id,
+                root_str.clone(),
+                50,
+                2,
+                120,
+                "size".into(),
+                "metric".into()
+            )
+            .is_ok()
+        );
 
         DiskTree::release_scan(id);
         let _ = scanner::active_scan_count();
-        assert!(DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into()).is_err());
+        assert!(
+            DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into())
+                .is_err()
+        );
 
         let _ = fs::remove_dir_all(root);
     }
@@ -665,12 +701,26 @@ mod tests {
         assert_eq!(DiskTree::poll_status(id).state, "done");
         // High TTL keeps freshly finished scan intact.
         assert_eq!(DiskTree::prune_idle_scans(3600), 0);
-        assert!(DiskTree::inspect_node(id, root_str.clone(), 50, 2, 120, "size".into(), "metric".into()).is_ok());
+        assert!(
+            DiskTree::inspect_node(
+                id,
+                root_str.clone(),
+                50,
+                2,
+                120,
+                "size".into(),
+                "metric".into()
+            )
+            .is_ok()
+        );
 
         // Backdate ONLY this test's scan so concurrent Rust unit tests' fresh scans stay untouched.
         scanner::backdate_scan_access_for_test(id, 4_000_000);
         assert!(DiskTree::prune_idle_scans(3600) >= 1);
-        assert!(DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into()).is_err());
+        assert!(
+            DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into())
+                .is_err()
+        );
 
         let _ = fs::remove_dir_all(root);
     }
@@ -734,14 +784,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(15));
         }
 
-        let job_id = DiskTree::start_dedupe_scan(
-            scan_id,
-            root_str.clone(),
-            1024.0,
-            2,
-            vec![cloud_str],
-        )
-        .unwrap();
+        let job_id =
+            DiskTree::start_dedupe_scan(scan_id, root_str.clone(), 1024.0, 2, vec![cloud_str])
+                .unwrap();
 
         let mut done = false;
         for _ in 0..150 {
@@ -756,7 +801,10 @@ mod tests {
         assert!(done, "expected dedupe job to finish");
 
         let res = DiskTree::get_dedupe_result(job_id, 0, 50).unwrap();
-        assert_eq!(res.total_groups, 2, "expected exactly 2 true duplicate groups");
+        assert_eq!(
+            res.total_groups, 2,
+            "expected exactly 2 true duplicate groups"
+        );
         assert_eq!(res.total_reclaimable_bytes, (32 * 1024 + 20 * 1024) as f64);
 
         // Largest reclaimable group first: 32 KB (2 physical copies across 3 paths)
@@ -809,7 +857,8 @@ mod tests {
     }
 
     #[test]
-    fn smart_health_detects_dev_caches_old_installers_and_extracted_archives_without_false_positives() {
+    fn smart_health_detects_dev_caches_old_installers_and_extracted_archives_without_false_positives()
+     {
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -847,11 +896,25 @@ mod tests {
         arena.add_node(pf, "RealAppSetup.exe", false, 25_000_000, "app", old_ts);
 
         // 3) Extracted archive with non-empty matching folder vs archive with empty matching folder
-        arena.add_node(dl, "release-v2.tar.gz", false, 10_000_000, "archive", old_ts);
+        arena.add_node(
+            dl,
+            "release-v2.tar.gz",
+            false,
+            10_000_000,
+            "archive",
+            old_ts,
+        );
         let extracted = arena.add_node(dl, "release-v2", true, 0, "folder", old_ts);
         arena.add_node(extracted, "bin.dat", false, 14_000_000, "other", old_ts);
 
-        arena.add_node(dl, "empty-extract.zip", false, 10_000_000, "archive", old_ts);
+        arena.add_node(
+            dl,
+            "empty-extract.zip",
+            false,
+            10_000_000,
+            "archive",
+            old_ts,
+        );
         let _empty_dir = arena.add_node(dl, "empty-extract", true, 0, "folder", old_ts);
 
         // 4) Large crash dump
@@ -859,12 +922,21 @@ mod tests {
 
         arena.finalize();
 
-        let report = health::analyze_health(&arena, 1, "Z:\\workspace", 30, 5 * 1024 * 1024).unwrap();
+        let report =
+            health::analyze_health(&arena, 1, "Z:\\workspace", 30, 5 * 1024 * 1024).unwrap();
         let names: Vec<&str> = report.items.iter().map(|i| i.name.as_str()).collect();
 
-        assert!(names.contains(&"target"), "expected Rust target to be flagged");
         assert!(
-            report.items.iter().filter(|i| i.name == "node_modules").count() == 1,
+            names.contains(&"target"),
+            "expected Rust target to be flagged"
+        );
+        assert!(
+            report
+                .items
+                .iter()
+                .filter(|i| i.name == "node_modules")
+                .count()
+                == 1,
             "nested node_modules must not be double-counted"
         );
         assert!(

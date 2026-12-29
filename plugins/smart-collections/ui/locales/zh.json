@@ -1,0 +1,15 @@
+{
+  "sidebar.smartTab": "智能合集选项卡",
+  "sidebar.smartTabLabel": "合集",
+  "settings.smart.defaultRecursiveTitle": "新建时默认包含子文件夹",
+  "settings.smart.defaultRecursiveDesc": "新建智能合集时的默认子目录扫描范围与层数。",
+  "settings.smart.defaultRecursiveA11y": "新建智能合集默认包含子文件夹",
+  "settings.smart.defaultDepthLabel": "默认深度",
+  "settings.smart.depthOption": "%{depth} 层",
+  "settings.smart.manageTitle": "管理智能合集",
+  "settings.smart.manageDesc": "集中管理你的自定义多目录筛选合集。",
+  "settings.smart.countBadge": "共 %{count} 个合集",
+  "settings.smart.title": "启用智能合集",
+  "settings.smart.desc": "在侧边栏显示“智能合集”，按规则跨目录聚合查看文件，不改动原文件。",
+  "settings.smart.enableA11y": "启用智能合集"
+}

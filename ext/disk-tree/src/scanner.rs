@@ -96,7 +96,8 @@ pub(crate) struct ScanJob {
 
 impl ScanJob {
     pub(crate) fn touch(&self) {
-        self.last_accessed_ms.store(monotonic_ms(), Ordering::Relaxed);
+        self.last_accessed_ms
+            .store(monotonic_ms(), Ordering::Relaxed);
     }
 }
 
@@ -188,7 +189,11 @@ fn measure_file_size(path: &Path, meta: &fs::Metadata, apparent_size: bool) -> u
             return 0;
         }
         if (attrs & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED)) != 0 {
-            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+            let wide: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
             let mut high: u32 = 0;
             let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
             if low != u32::MAX || unsafe { GetLastError() } == 0 {
@@ -554,7 +559,10 @@ pub fn prune_idle_scans(max_idle_secs: u64) -> u32 {
                     (now_ms.saturating_sub(last) >= ttl_ms).then_some(id)
                 })
                 .collect();
-            stale_ids.into_iter().filter_map(|id| map.remove(&id)).collect()
+            stale_ids
+                .into_iter()
+                .filter_map(|id| map.remove(&id))
+                .collect()
         }
         Err(_) => Vec::new(),
     };
@@ -644,7 +652,10 @@ pub fn cancel_scan(scan_id: u32) {
 pub fn release_scan(scan_id: u32) {
     crate::watch::stop_watch(scan_id);
     crate::dedupe::release_jobs_for_scan(scan_id);
-    let removed = registry().lock().ok().and_then(|mut map| map.remove(&scan_id));
+    let removed = registry()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&scan_id));
     if let Some(job) = removed {
         job.cancel.store(true, Ordering::Release);
         if let Ok(mut guard) = job.arena.lock() {
@@ -718,7 +729,10 @@ pub fn poll_status(scan_id: u32) -> ScanProgress {
         Ok(ScanLifecycle::Done) => ("done".to_owned(), None),
         Ok(ScanLifecycle::Cancelled) => ("cancelled".to_owned(), None),
         Ok(ScanLifecycle::Error(msg)) => ("error".to_owned(), Some(msg)),
-        Err(_) => ("error".to_owned(), Some("Scan state lock poisoned".to_owned())),
+        Err(_) => (
+            "error".to_owned(),
+            Some("Scan state lock poisoned".to_owned()),
+        ),
     };
 
     let elapsed_ms = job

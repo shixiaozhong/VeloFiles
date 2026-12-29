@@ -54,29 +54,32 @@ fn rewrite_md_images(input: &str, base_dir: &Path) -> String {
     let mut i = 0;
 
     while i < bytes.len() {
-        if bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-            if let Some(close_bracket) = input[i + 2..].find(']') {
-                let after_bracket = i + 2 + close_bracket + 1;
-                if after_bracket < bytes.len() && bytes[after_bracket] == b'(' {
-                    if let Some(close_paren) = input[after_bracket + 1..].find(')') {
-                        let inner = &input[after_bracket + 1..after_bracket + 1 + close_paren];
-                        // Split optional title: `path "title"`
-                        let (url_part, rest_part) = match inner.trim_start().find(char::is_whitespace) {
-                            Some(ws) => {
-                                let trimmed = inner.trim_start();
-                                (&trimmed[..ws], &trimmed[ws..])
-                            }
-                            None => (inner.trim(), ""),
-                        };
-                        if let Some(resolved) = resolve_url(url_part, base_dir) {
-                            out.push_str(&input[i..after_bracket + 1]);
-                            out.push_str(&resolved);
-                            out.push_str(rest_part);
-                            out.push(')');
-                            i = after_bracket + 1 + close_paren + 1;
-                            continue;
-                        }
+        if bytes[i] == b'!'
+            && i + 1 < bytes.len()
+            && bytes[i + 1] == b'['
+            && let Some(close_bracket) = input[i + 2..].find(']')
+        {
+            let after_bracket = i + 2 + close_bracket + 1;
+            if after_bracket < bytes.len()
+                && bytes[after_bracket] == b'('
+                && let Some(close_paren) = input[after_bracket + 1..].find(')')
+            {
+                let inner = &input[after_bracket + 1..after_bracket + 1 + close_paren];
+                // Split optional title: `path "title"`
+                let (url_part, rest_part) = match inner.trim_start().find(char::is_whitespace) {
+                    Some(ws) => {
+                        let trimmed = inner.trim_start();
+                        (&trimmed[..ws], &trimmed[ws..])
                     }
+                    None => (inner.trim(), ""),
+                };
+                if let Some(resolved) = resolve_url(url_part, base_dir) {
+                    out.push_str(&input[i..after_bracket + 1]);
+                    out.push_str(&resolved);
+                    out.push_str(rest_part);
+                    out.push(')');
+                    i = after_bracket + 1 + close_paren + 1;
+                    continue;
                 }
             }
         }

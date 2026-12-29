@@ -1,54 +1,21 @@
+import { findPreviewPluginForExt, featureFor } from "./extensions/kernel";
+export { findPreviewPluginForExt };
 import { FilePreview, type FilePreviewResult } from "file-preview";
 import type { FileEntry } from "explorer-fs";
 import { locale } from "../../i18n";
-import { model3dMaxTrisForDetail, previewModel3dDetail, type PreviewModel3dDetail } from "../prefs";
 import { officialCatalog } from "./catalog";
 import { getInstalledPlugin, installedPlugins, isPluginActive } from "./registry";
 import { getResolvedPluginSettings, onPluginDisabled } from "./settings";
 import {
-  isOfficialPreviewPackId, matchesExtList, normalizeExt,
+  matchesExtList, normalizeExt,
   type InstalledPlugin, type OfficialPluginCatalogItem, type PluginPreviewerContribution,
 } from "./types";
-
-/** True when an enabled plugin provides 3D model preview (e.g. `official.model3d-preview`). */
-export function isModel3dPluginActive(): boolean {
-  return findPreviewPluginForExt("stl") !== null;
-}
-
-export function findPreviewPluginForExt(
-  ext: string,
-): { plugin: InstalledPlugin; previewer: PluginPreviewerContribution } | null {
-  const clean = normalizeExt(ext);
-  if (!clean) return null;
-  let best: {
-    plugin: InstalledPlugin;
-    previewer: PluginPreviewerContribution;
-    priority: number;
-  } | null = null;
-
-  for (const plugin of installedPlugins()) {
-    if (!plugin.enabled) continue;
-    for (const previewer of plugin.manifest.contributes?.previewers ?? []) {
-      if (matchesExtList(previewer.extensions, clean, { emptyMatchesAll: false })) {
-        const prio = previewer.priority ?? 10;
-        if (!best || prio > best.priority) {
-          best = { plugin, previewer, priority: prio };
-        }
-      }
-    }
-  }
-  return best ? { plugin: best.plugin, previewer: best.previewer } : null;
-}
 
 export type RecommendedPluginMatch =
   | { kind: "disabled"; plugin: InstalledPlugin }
   | { kind: "official"; item: OfficialPluginCatalogItem };
 
-/**
- * When no active plugin handles `ext`, checks whether an installed-but-disabled plugin or an
- * official catalog plugin (such as `official.model3d-preview` for `.stl`/`.obj`/`.glb`/`.gltf`)
- * supports `ext` so Quick Look & Details Pane can offer a one-click Enable / Install button.
- */
+/** Offer a disabled or catalog provider when the file type has no active previewer. */
 export function findRecommendedPluginForExt(ext: string): RecommendedPluginMatch | null {
   const clean = normalizeExt(ext);
   if (!clean || findPreviewPluginForExt(clean)) return null;
@@ -169,11 +136,7 @@ function preparePluginRequest(entry: FileEntry, maxBytes: number): PreparedPlugi
   if (!match) return null;
   const { plugin, previewer } = match;
   const settings = getResolvedPluginSettings(plugin);
-  const detail = (settings.detail as PreviewModel3dDetail | undefined) ?? previewModel3dDetail();
-  const maxTris =
-    isOfficialPreviewPackId(plugin.id)
-      ? model3dMaxTrisForDetail(detail)
-      : undefined;
+  const provider = featureFor(plugin.id)?.preview;
   const reqJson = JSON.stringify({
     op: "preview",
     previewerId: previewer.id,
@@ -181,10 +144,8 @@ function preparePluginRequest(entry: FileEntry, maxBytes: number): PreparedPlugi
     name: entry.name,
     extension: normalizeExt(entry.extension),
     size: entry.size,
-    // The official 3D decoder uses maxTris. Text limits vary between
-    // panels and must not split an otherwise identical mesh request.
-    maxBytes: isOfficialPreviewPackId(plugin.id) && previewer.id === "model3d" ? undefined : maxBytes,
-    maxTris,
+    maxBytes,
+    ...(provider?.matches(entry) ? provider.options() : {}),
     settings,
     locale: locale(),
   });

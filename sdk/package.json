@@ -1,0 +1,17 @@
+{
+  "name": "@velofiles/plugin-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./render": "./render.ts",
+    "./manifest.schema.json": "./manifest.schema.json"
+  },
+  "types": "./index.ts",
+  "files": [
+    "*.ts",
+    "manifest.schema.json",
+    "MANIFEST.md"
+  ]
+}

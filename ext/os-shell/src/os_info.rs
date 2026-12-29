@@ -46,7 +46,10 @@ pub fn os_version_label() -> Option<String> {
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     fn read_reg_sz(hkey: HKEY, name: &str) -> Option<String> {
@@ -63,7 +66,7 @@ pub fn os_version_label() -> Option<String> {
                 Some(&mut bytes),
             )
         };
-        if rc != ERROR_SUCCESS || kind != REG_SZ || bytes < 2 || bytes > 4096 {
+        if rc != ERROR_SUCCESS || kind != REG_SZ || !(2..=4096).contains(&bytes) {
             return None;
         }
         let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
@@ -101,11 +104,11 @@ pub fn os_version_label() -> Option<String> {
     }
     let _guard = RegKeyGuard(hkey);
 
-    let build_str = read_reg_sz(hkey, "CurrentBuildNumber")
-        .or_else(|| read_reg_sz(hkey, "CurrentBuild"))?;
+    let build_str =
+        read_reg_sz(hkey, "CurrentBuildNumber").or_else(|| read_reg_sz(hkey, "CurrentBuild"))?;
     let build_number: u32 = build_str.parse().ok()?;
-    let display_version = read_reg_sz(hkey, "DisplayVersion")
-        .or_else(|| read_reg_sz(hkey, "ReleaseId"));
+    let display_version =
+        read_reg_sz(hkey, "DisplayVersion").or_else(|| read_reg_sz(hkey, "ReleaseId"));
 
     format_windows_version_label(build_number, display_version.as_deref())
 }

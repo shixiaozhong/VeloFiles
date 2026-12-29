@@ -97,8 +97,7 @@ pub fn probe_displayable_jpeg(bytes: &[u8]) -> Option<JpegProbe> {
                 let height = u16::from_be_bytes([payload[1], payload[2]]) as u32;
                 let width = u16::from_be_bytes([payload[3], payload[4]]) as u32;
                 let components = payload[5];
-                if precision != 8 || width == 0 || height == 0 || !matches!(components, 1 | 3 | 4)
-                {
+                if precision != 8 || width == 0 || height == 0 || !matches!(components, 1 | 3 | 4) {
                     return None;
                 }
                 dims = Some((width, height));

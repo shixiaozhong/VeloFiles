@@ -103,8 +103,15 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
         return false;
     }
     let Some(PipeResponse::Status {
-        state, indexed_files, indexed_volumes, scan_ms, usn_watching, error, service_version,
-    }) = response else {
+        state,
+        indexed_files,
+        indexed_volumes,
+        scan_ms,
+        usn_watching,
+        error,
+        service_version,
+    }) = response
+    else {
         if guard.mode == "service" {
             guard.mode = "idle".to_owned();
             guard.state = "indexing".to_owned();
@@ -154,7 +161,8 @@ pub fn status() -> IndexStatus {
         let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
         (guard.mode == "service", guard.service_version.clone())
     };
-    let update = installed && service_ipc::is_service_update_available(connected, version.as_deref());
+    let update =
+        installed && service_ipc::is_service_update_available(connected, version.as_deref());
     snapshot(eng, installed, update)
 }
 
@@ -201,10 +209,10 @@ pub fn start_index(include_drives: Vec<String>) -> IndexStatus {
 fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, retry: Option<u64>) {
     let (epoch, was_service) = {
         let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(expected) = retry {
-            if eng.generation.load(Ordering::Acquire) != expected || !guard.reconnecting {
-                return;
-            }
+        if let Some(expected) = retry
+            && (eng.generation.load(Ordering::Acquire) != expected || !guard.reconnecting)
+        {
+            return;
         }
         let epoch = eng.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let prev = guard.mode == "service";
@@ -298,12 +306,7 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
 
                     if vols.is_empty() {
                         let fb = fallback::scan_user_folders();
-                        (
-                            "fallback".to_owned(),
-                            fb,
-                            Some(errs.join("; ")),
-                            false,
-                        )
+                        ("fallback".to_owned(), fb, Some(errs.join("; ")), false)
                     } else {
                         let has_usn = vols.iter().any(|v| v.journal_id != 0);
                         let err = if errs.is_empty() {
@@ -342,7 +345,14 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
             // 3. Start lightweight USN Journal incremental sync loop if NTFS MFT is active.
             if watch_usn {
                 last_usn_poll_ms.store(boot.elapsed().as_millis() as u64, Ordering::Release);
-                run_usn_watcher_loop(inner, generation, epoch, boot, last_usn_poll_ms, usn_sync_lock);
+                run_usn_watcher_loop(
+                    inner,
+                    generation,
+                    epoch,
+                    boot,
+                    last_usn_poll_ms,
+                    usn_sync_lock,
+                );
             }
         });
 }
@@ -404,7 +414,10 @@ fn run_service_heartbeat_loop(eng: &'static SearchEngine, epoch: u64, drives: Ve
         };
         if connected {
             let idle = UI_IDLE.load(Ordering::Acquire);
-            if matches!(service_ipc::send_request(&PipeRequest::Heartbeat { idle }), Ok(PipeResponse::Ack { .. })) {
+            if matches!(
+                service_ipc::send_request(&PipeRequest::Heartbeat { idle }),
+                Ok(PipeResponse::Ack { .. })
+            ) {
                 failures = 0;
                 continue;
             }
@@ -543,8 +556,8 @@ pub fn search_cancellable(
     let mut hits: Vec<SearchHit> = Vec::with_capacity(limit * 2);
 
     // 1. Search Applications locally when scope allows Apps and no file-extension filter is active.
-    let include_apps = matches!(parsed.scope, QueryScope::All | QueryScope::Apps)
-        && parsed.ext_filters.is_empty();
+    let include_apps =
+        matches!(parsed.scope, QueryScope::All | QueryScope::Apps) && parsed.ext_filters.is_empty();
     if include_apps {
         let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
         search_apps(
@@ -646,7 +659,11 @@ pub fn search_cancellable(
         return SearchResponse::default();
     }
     let execution_ms = (submitted.elapsed().as_secs_f64() * 1000.0 - queue_ms).max(0.0);
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.len().cmp(&b.name.len())));
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.name.len().cmp(&b.name.len()))
+    });
     hits.truncate(limit);
     let elapsed_ms = submitted.elapsed().as_secs_f64() * 1000.0;
     SearchResponse {
@@ -779,12 +796,11 @@ pub fn search_volumes_raw(
 
     let mut tasks: Vec<(&VolumeIndex, usize, usize)> = Vec::new();
     for vol in volumes {
-        if let Some(dir_pref) = dir_filter_lower {
-            if !dir_pref.starts_with(&vol.root_lower_prefix)
-                && !vol.root_lower_prefix.starts_with(dir_pref)
-            {
-                continue;
-            }
+        if let Some(dir_pref) = dir_filter_lower
+            && !dir_pref.starts_with(&vol.root_lower_prefix)
+            && !vol.root_lower_prefix.starts_with(dir_pref)
+        {
+            continue;
         }
         let len = vol.entries.len();
         if len == 0 {
@@ -835,7 +851,11 @@ pub fn search_volumes_raw(
         return (Vec::new(), queue_ms);
     }
     let mut hits: Vec<_> = batches.into_iter().flatten().collect();
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.len().cmp(&b.name.len())));
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.name.len().cmp(&b.name.len()))
+    });
     hits.truncate(limit);
     (hits, queue_ms)
 }
@@ -949,10 +969,10 @@ fn scan_volume_slice(
         let key = (score, Reverse(name.len()), Reverse(idx));
         if heap.len() < candidate_cap {
             heap.push(Reverse(key));
-        } else if let Some(mut worst) = heap.peek_mut() {
-            if key > worst.0 {
-                *worst = Reverse(key);
-            }
+        } else if let Some(mut worst) = heap.peek_mut()
+            && key > worst.0
+        {
+            *worst = Reverse(key);
         }
     }
 
@@ -1007,7 +1027,10 @@ mod tests {
 
     #[test]
     fn service_disconnect_is_retryable_and_replaces_stale_counts() {
-        let mut state = EngineState { state: "indexing".into(), ..Default::default() };
+        let mut state = EngineState {
+            state: "indexing".into(),
+            ..Default::default()
+        };
         assert!(apply_probe(&mut state, online("0.6.1", 100)));
         assert!(!apply_probe(&mut state, None));
         assert!(state.reconnecting);

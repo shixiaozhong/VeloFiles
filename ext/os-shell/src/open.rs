@@ -257,10 +257,7 @@ pub fn resolve_shortcut_target(path: &str) -> Option<String> {
     // 2. Windows `.lnk` Shell Link
     #[cfg(windows)]
     {
-        if !p
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-        {
+        if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
             return None;
         }
         let path_owned = path.replace('/', "\\");
@@ -315,9 +312,7 @@ pub fn run_as_administrator(path: &str) -> Result<(), String> {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             lpVerb: PCWSTR(verb.as_ptr()),
             lpFile: PCWSTR(file.as_ptr()),
-            lpDirectory: dir
-                .as_ref()
-                .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
@@ -417,7 +412,9 @@ pub fn reveal_in_file_explorer(path: &str) -> Result<(), String> {
             return Ok(());
         }
         let sta_ok = crate::sta::call(std::time::Duration::from_secs(3), move |_owner| {
-            use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+            use windows::Win32::UI::Shell::{
+                ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems,
+            };
             use windows::core::PCWSTR;
 
             let w = wide(&norm);
@@ -569,9 +566,7 @@ mod tests {
         let loaded_file = sub.join("loaded.txt");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
-            if loaded_file
-                .metadata()
-                .is_ok_and(|m| m.len() > 0)
+            if loaded_file.metadata().is_ok_and(|m| m.len() > 0)
                 && cwd_file.metadata().is_ok_and(|m| m.len() > 0)
             {
                 break;

@@ -5,7 +5,7 @@ use plugin_process::{Related, WorkerKind, run_prepared};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{self, Read, Seek},
+    io::{self, Read},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -38,7 +38,7 @@ fn resource(root: &Path, name: &Path, ext: &str) -> Option<File> {
 }
 
 pub(super) fn preview(
-    id: &str,
+    manifest: &MinimalManifest,
     exe: &Path,
     path: &Path,
     input: &[u8],
@@ -54,19 +54,32 @@ pub(super) fn preview(
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let allowed = match ext.as_str() {
-        "obj" => Some("mtl"),
-        "gltf" | "glb" => Some("bin"),
-        _ => None,
-    };
-    let root = allowed.and_then(|_| path.parent()?.canonicalize().ok());
-    run_prepared(id, exe, WorkerKind::Preview, timeout, |target| {
+    let allowed = manifest.contributes["previewers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| {
+            req.get("previewerId").is_none_or(|id| p["id"] == *id)
+                && p["extensions"]
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|v| v == &ext))
+        })
+        .max_by_key(|p| p["priority"].as_i64().unwrap_or(10))
+        .and_then(|p| p["resources"][&ext].as_array())
+        .cloned();
+    let root = allowed
+        .as_ref()
+        .and_then(|_| path.parent()?.canonicalize().ok());
+    run_prepared(&manifest.id, exe, WorkerKind::Preview, timeout, |target| {
         let handle = target.transfer(&file).map_err(|e| e.to_string())?;
         req["path"] = json!(format!("handle-{handle}.{ext}"));
         let target = target.clone();
-        let related: Option<Related> = root.zip(allowed).map(|(root, ext)| {
-            Box::new(move |name: &Path| target.transfer(&resource(&root, name, ext)?).ok())
-                as Related
+        let related: Option<Related> = root.zip(allowed).map(|(root, extensions)| {
+            Box::new(move |name: &Path| {
+                extensions
+                    .iter()
+                    .find_map(|ext| target.transfer(&resource(&root, name, ext.as_str()?)?).ok())
+            }) as Related
         });
         Ok((req.to_string().into_bytes(), related))
     })
@@ -74,7 +87,20 @@ pub(super) fn preview(
 
 struct Output {
     src: PathBuf,
-    file: tempfile::NamedTempFile,
+    temp: tempfile::TempPath,
+}
+
+fn open_exclusive(path: &Path) -> io::Result<File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // share_mode(0) guarantees no warm worker or other process retains an
+        // open handle to the temp file while its length is checked and copied.
+        opts.share_mode(0);
+    }
+    opts.open(path)
 }
 
 fn reparse(m: &fs::Metadata) -> bool {
@@ -89,7 +115,31 @@ fn reparse(m: &fs::Metadata) -> bool {
     }
 }
 
-fn publish(output: &mut Output, ext: &str, suffix: &str, sub: bool) -> io::Result<()> {
+fn safe_part(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+}
+
+fn allowed_output(action: &Value, ext: &str, suffix: &str) -> bool {
+    let declared = |key: &str, value: &str| {
+        action[key]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|v| v == value))
+    };
+    safe_part(ext)
+        && declared("outputExtensions", ext)
+        && (suffix.is_empty() || (safe_part(suffix) && declared("outputSuffixes", suffix)))
+}
+
+fn publish(
+    output: &Output,
+    file: &mut File,
+    ext: &str,
+    suffix: &str,
+    sub: Option<&str>,
+) -> io::Result<()> {
     let parent = output
         .src
         .parent()
@@ -100,8 +150,11 @@ fn publish(output: &mut Output, ext: &str, suffix: &str, sub: bool) -> io::Resul
         .and_then(|s| s.to_str())
         .ok_or_else(|| io::Error::other("Missing filename"))?;
     let mut dir = parent.to_path_buf();
-    if sub {
-        dir.push("converted");
+    if let Some(folder) = sub {
+        if !safe_part(folder) {
+            return Err(io::Error::other("Unsafe folder name"));
+        }
+        dir.push(folder);
         if let Err(e) = fs::create_dir(&dir)
             && e.kind() != io::ErrorKind::AlreadyExists
         {
@@ -112,7 +165,7 @@ fn publish(output: &mut Output, ext: &str, suffix: &str, sub: bool) -> io::Resul
             return Err(io::Error::other("Unsafe output folder"));
         }
     }
-    let file = output.file.as_file_mut();
+    use std::io::Seek;
     let len = file.metadata()?.len();
     if len == 0 || len > 512 * 1024 * 1024 {
         return Err(io::Error::other("Invalid transform output size"));
@@ -151,26 +204,38 @@ pub(super) fn transform(
     if entries.len() > 1024 {
         return Err("Too many selected files".into());
     }
-    let sub = req["settings"]["outputMode"] == "subfolder";
+    let folder = &action["outputFolder"];
+    let sub = folder["key"]
+        .as_str()
+        .filter(|key| folder["value"].is_string() && req["settings"][*key] == folder["value"])
+        .and_then(|_| folder["name"].as_str());
     let mut files = Vec::new();
     let mut outputs = Vec::new();
     for entry in entries.iter().filter(|e| e["isDir"] != true) {
         let src = PathBuf::from(entry["path"].as_str().ok_or("Missing selection")?);
         let input = selected(&src)?;
-        let file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        let temp = tempfile::NamedTempFile::new()
+            .map_err(|e| e.to_string())?
+            .into_temp_path();
         let out = fs::OpenOptions::new()
             .write(true)
-            .open(file.path())
+            .open(&temp)
             .map_err(|e| e.to_string())?;
         files.push((input, out));
-        outputs.push(Output { src, file });
+        outputs.push(Output { src, temp });
     }
     let bytes = run_prepared(&manifest.id, exe, WorkerKind::Action, timeout, |target| {
         let mut items = Vec::new();
         for ((input, out), dest) in files.iter().zip(&outputs) {
+            let name = dest
+                .src
+                .file_name()
+                .ok_or("Missing filename")?
+                .to_string_lossy()
+                .into_owned();
             let input = target.transfer(input).map_err(|e| e.to_string())?;
             let output = target.transfer(out).map_err(|e| e.to_string())?;
-            items.push(json!({"name":dest.src.file_name().unwrap().to_string_lossy(),"input":input,"output":output}));
+            items.push(json!({"name":name,"input":input,"output":output}));
         }
         Ok((
             json!({"actionId":req["actionId"],"entries":items,"locale":req["locale"],
@@ -181,6 +246,19 @@ pub(super) fn transform(
         ))
     })?;
     drop(files);
+    // Verify the warm worker released every output handle before reading or publishing.
+    let mut exclusive = Vec::with_capacity(outputs.len());
+    for output in &outputs {
+        match open_exclusive(&output.temp) {
+            Ok(file) => exclusive.push(file),
+            Err(err) => {
+                plugin_process::stop(&manifest.id);
+                return Err(format!(
+                    "Plugin worker retained an output file handle: {err}"
+                ));
+            }
+        }
+    }
     let reply: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if reply["ok"] == true {
         let results: Vec<(usize, String, String)> =
@@ -189,17 +267,14 @@ pub(super) fn transform(
         for (index, ext, suffix) in &results {
             if *index >= outputs.len()
                 || !seen.insert(*index)
-                || !matches!(ext.as_str(), "webp" | "jpg" | "ico" | "png" | "bmp" | "gif")
-                || !action["outputExtensions"]
-                    .as_array()
-                    .is_some_and(|v| v.iter().any(|x| x == ext))
-                || !matches!(suffix.as_str(), "" | "_clean")
+                || !allowed_output(action, ext, suffix)
             {
                 return Err("Invalid transform result".into());
             }
         }
         for (index, ext, suffix) in results {
-            publish(&mut outputs[index], &ext, &suffix, sub).map_err(|e| e.to_string())?;
+            publish(&outputs[index], &mut exclusive[index], &ext, &suffix, sub)
+                .map_err(|e| e.to_string())?;
         }
     }
     Ok(bytes)
@@ -217,6 +292,16 @@ impl MinimalManifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn declared_outputs_are_not_tied_to_specific_codecs() {
+        let spec =
+            json!({"outputExtensions":["avif","../out"],"outputSuffixes":["-small","/evil"]});
+        assert!(allowed_output(&spec, "avif", "-small"));
+        assert!(!allowed_output(&spec, "bmp", ""));
+        assert!(!allowed_output(&spec, "../out", ""));
+        assert!(!allowed_output(&spec, "avif", "/evil"));
+    }
+
     #[test]
     fn model_references_stay_under_selected_parent() {
         let dir = tempfile::tempdir().unwrap();
@@ -239,19 +324,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("sample.png");
         fs::write(&src, b"source").unwrap();
-        let mut out = Output {
+        let temp = tempfile::NamedTempFile::new().unwrap().into_temp_path();
+        let out = Output {
             src: src.clone(),
-            file: tempfile::NamedTempFile::new().unwrap(),
+            temp,
         };
-        assert!(publish(&mut out, "png", "", false).is_err());
-        out.file.write_all(b"processed").unwrap();
-        publish(&mut out, "png", "", false).unwrap();
+        {
+            let mut empty = open_exclusive(&out.temp).unwrap();
+            assert!(publish(&out, &mut empty, "png", "", None).is_err());
+        }
+        {
+            let mut writer = fs::OpenOptions::new().write(true).open(&out.temp).unwrap();
+            writer.write_all(b"processed").unwrap();
+            #[cfg(windows)]
+            assert!(open_exclusive(&out.temp).is_err());
+        }
+        let mut reader = open_exclusive(&out.temp).unwrap();
+        publish(&out, &mut reader, "png", "", None).unwrap();
         assert_eq!(fs::read(&src).unwrap(), b"source");
         assert_eq!(
             fs::read(dir.path().join("sample (1).png")).unwrap(),
             b"processed"
         );
-        publish(&mut out, "webp", "_clean", true).unwrap();
+        publish(&out, &mut reader, "webp", "_clean", Some("converted")).unwrap();
         assert_eq!(
             fs::read(dir.path().join("converted/sample_clean.webp")).unwrap(),
             b"processed"

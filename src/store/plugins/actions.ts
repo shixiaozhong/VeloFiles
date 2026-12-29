@@ -1,13 +1,12 @@
-import { batch, Clipboard } from "nsh";
+import { Clipboard } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { PluginHost } from "plugin-host";
 import { locale } from "../../i18n";
 import { showNotice } from "../actionsCore";
-import { batchRenameEntries } from "../actionsHistory";
 import { refresh } from "../tabs";
-import { organizeSelectedFiles } from "../tidyRules";
-import { activeOrganizerPlugin, installedPlugins, isPluginActive } from "./registry";
-import { getResolvedPluginSettings, setPluginSettingValue } from "./settings";
+import { featureFor } from "./extensions/kernel";
+import { installedPlugins, isPluginActive } from "./registry";
+import { getResolvedPluginSettings } from "./settings";
 import {
   matchesExtList,
   type InstalledPlugin, type PluginActionContext, type PluginActionContribution,
@@ -24,7 +23,7 @@ export function getMatchingPluginActions(
 ): MatchedPluginAction[] {
   const out: MatchedPluginAction[] = [];
   for (const plugin of installedPlugins()) {
-    if (!plugin.enabled) continue;
+    if (!plugin.enabled || (plugin.manifest.ui && !featureFor(plugin.id))) continue;
     for (const action of plugin.manifest.contributes?.actions ?? []) {
       const contexts = action.contexts ?? ["file", "dir"];
       if (!contexts.includes(contextKind)) continue;
@@ -53,19 +52,6 @@ export function getMatchingPluginActions(
   return out;
 }
 
-// Only prefixes can cross this boundary. The selection and destination folder
-// stay with the host, as do conflict handling, tag migration, undo and redo.
-function applyNumbering(entries: FileEntry[], prefixes: unknown) {
-  if (!Array.isArray(prefixes) || prefixes.length !== entries.length ||
-      !prefixes.every((prefix) => typeof prefix === "string" && /^\d{2,20}(?: - |_|\. )$/.test(prefix))) {
-    throw new Error("Invalid numbering response");
-  }
-  const error = batchRenameEntries(entries.map((entry, i) => ({
-    entry, newName: entry.name.startsWith(prefixes[i]) ? entry.name : prefixes[i] + entry.name,
-  })));
-  if (error) throw new Error(error);
-}
-
 export async function invokePluginAction(
   match: MatchedPluginAction,
   contextKind: PluginActionContext,
@@ -74,8 +60,9 @@ export async function invokePluginAction(
 ): Promise<void> {
   const { plugin, action } = match;
   const settings = getResolvedPluginSettings(plugin);
-  const numbering = action.effect === "prefix-names";
-  if (numbering) entries = [...entries].sort((a, b) => a.name.localeCompare(b.name));
+  const handler = featureFor(plugin.id);
+  if (plugin.manifest.ui && !handler) return;
+  if (handler?.compareEntries) entries = [...entries].sort(handler.compareEntries);
   const ctx = {
     actionId: action.id,
     paths: entries.map((e) => e.path),
@@ -93,12 +80,11 @@ export async function invokePluginAction(
   };
 
   try {
-    if (action.effect === "organize") {
-      if (activeOrganizerPlugin()?.id === plugin.id) await organizeSelectedFiles(entries, currentDir, String(settings.mode));
-      return;
-    }
+    const request = { action, entries, currentDir, settings };
+    if (await handler?.onAction?.(request)) return;
+    if (!isPluginActive(plugin.id) || handler !== featureFor(plugin.id)) return;
     let clipboardText = "";
-    if (plugin.manifest.permissions?.includes("clipboard:read") && action.id.includes("clipboard")) {
+    if (plugin.manifest.permissions?.includes("clipboard:read") && action.readClipboard === true) {
       try {
         clipboardText =
           (await Promise.race([
@@ -109,6 +95,7 @@ export async function invokePluginAction(
         clipboardText = "";
       }
     }
+    if (!isPluginActive(plugin.id) || handler !== featureFor(plugin.id)) return;
     const raw = await PluginHost.runSidecarAction(
       plugin.id,
       plugin.manifest.entry,
@@ -123,25 +110,13 @@ export async function invokePluginAction(
         isError?: boolean;
         clipboardText?: string | null;
         refresh?: boolean;
-        prefixes?: unknown;
-        wallpaperMode?: "folder" | "image";
+      [key: string]: unknown;
       };
       if (parsed.ok === false) {
         throw new Error(parsed.error || "Plugin action failed.");
       }
-      if (!isPluginActive(plugin.id)) return;
-      if (numbering && plugin.manifest.permissions?.includes("fs:write")) {
-        applyNumbering(entries, parsed.prefixes);
-      }
-      const mode = parsed.wallpaperMode;
-      if (action.effect === "wallpaper" && entries.length === 1 &&
-          ((mode === "folder" && entries[0].isDir) || (mode === "image" && !entries[0].isDir))) {
-        batch(() => {
-          setPluginSettingValue(plugin.id, mode === "folder" ? "folderPath" : "imagePath",
-            entries[0].path, { persist: false });
-          setPluginSettingValue(plugin.id, "sourceMode", mode);
-        });
-      }
+      if (!isPluginActive(plugin.id) || handler !== featureFor(plugin.id)) return;
+      handler?.onResult?.(request, parsed);
       if (typeof parsed.clipboardText === "string" && plugin.manifest.permissions?.includes("clipboard:write")) {
         await Clipboard.writeText(parsed.clipboardText);
       }

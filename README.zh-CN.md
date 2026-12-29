@@ -66,7 +66,7 @@
 
 ## 插件
 
-插件功能尚未正式发布。下图展示的是开发版界面。搜索 `.stl` 可以找到「文件预览扩展」，安装后按空格即可预览 3D 模型。
+插件功能尚未正式发布。开发版支持 [NSH 界面扩展和混合插件](docs/EXTENSIONS.md)。下图展示的是开发版界面。搜索 `.stl` 可以找到「文件预览扩展」，安装后按空格即可预览 3D 模型。
 
 <p align="center">
   <a href="docs/shots/readme/plugins-zh-CN.png"><img src="docs/shots/readme/plugins-zh-CN.png" alt="设置中的插件列表、搜索框和分类筛选" width="560"></a>
@@ -94,7 +94,7 @@
 <summary>如何安装插件和查看运行状态？</summary>
 
 - 在「运行监控」中查看耗时、CPU 和内存占用，在「已安装」中停用插件。
-- 在「设置 → 插件 → 浏览插件」安装插件。VeloFiles 只安装和运行通过官方签名验证的插件。插件在 Windows AppContainer 中运行。安装前可查看 VeloFiles 提供的文件访问范围和操作权限。
+- 在「设置 → 插件 → 浏览插件」安装插件。VeloFiles 只安装和运行通过官方签名验证的插件。原生进程在 Windows AppContainer 中运行。经过审核的 NSH 界面扩展与主程序共享权限。安装前可查看 VeloFiles 提供的文件访问范围和操作权限。
 
 </details>
 

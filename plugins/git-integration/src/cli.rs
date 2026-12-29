@@ -22,7 +22,7 @@ pub fn probe_environment(force: bool) -> GitEnvironment {
     #[cfg(test)]
     {
         let _ = force;
-        plugin_io::git::detect_git(&custom().lock().unwrap())
+        plugin_io::tool::detect(&profile(), &custom().lock().unwrap())
     }
     #[cfg(not(test))]
     {
@@ -38,12 +38,23 @@ pub fn is_available() -> bool {
 pub fn status(root: &Path, timeout: Duration) -> Result<Vec<u8>, String> {
     #[cfg(test)]
     {
-        plugin_io::git::status(&probe_environment(false).executable_path, root, timeout)
+        plugin_io::tool::query(
+            &profile(),
+            &probe_environment(false).executable_path,
+            root,
+            timeout,
+        )
     }
     #[cfg(not(test))]
     {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        let data: String = call(Op::Status(root.into(), timeout.as_secs()))?;
+        let data: String = call(Op::Query(root.into(), timeout.as_secs()))?;
         STANDARD.decode(data).map_err(|e| e.to_string())
     }
+}
+
+#[cfg(test)]
+pub fn profile() -> plugin_io::tool::Profile {
+    let m: serde_json::Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+    plugin_io::tool::Profile::parse(&m["contributes"]["tool"]).unwrap()
 }

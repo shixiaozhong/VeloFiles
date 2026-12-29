@@ -1,12 +1,14 @@
+import { trustedRecord } from "./official";
+import { installWithUI, uninstallWithUI, withPluginLock } from "./extensions/runtime";
 import { signal } from "nsh";
 import { PluginHost } from "plugin-host";
 import { t } from "../../i18n";
 import { currentWindowId, openWindows } from "../windows";
 import { downloadPlugin, getCatalogPackageForCurrentPlatform, localPluginPackage } from "./catalog";
-import { isCompatiblePlugin } from "./updates";
+import { isCompatiblePlugin, hasOfficialAsset } from "./updates";
 import { commitPluginInstall } from "./migration";
 import { clearPluginPreviewCache } from "./preview";
-import { getInstalledPlugin, parseManifestJson, pluginsHydrated, refreshInstalledPlugins } from "./registry";
+import { getInstalledPlugin, parseManifestJson, pluginsHydrated } from "./registry";
 import type { InstalledPlugin, OfficialPluginCatalogItem, PluginManifest } from "./types";
 
 const _installingPluginIds = signal<Record<string, boolean>>({});
@@ -50,28 +52,30 @@ export async function installPluginFromArchive(
   const preview = await install(null);
   const expectedId = typeof expected === "string" ? expected : expected?.id;
   if (expectedId && preview.id !== expectedId) throw new Error(t("settings.plugins.reviewMismatch"));
-  if (!preview.verifiedOfficial) {
+  if (!trustedRecord(preview)) {
     throw new Error(t("settings.plugins.officialRequired"));
   }
   const manifest = parseManifestJson(preview.manifestJson);
   if (!manifest || manifest.id !== preview.id || (typeof expected === "object" && (
-    manifest.version !== expected.version || (manifest.beta === true) !== (expected.beta === true)
+    manifest.version !== expected.version || manifest.runtime !== expected.runtime ||
+    manifest.ui?.api !== expected.ui?.api || manifest.extensionApi !== expected.extensionApi ||
+    manifest.ui?.build !== expected.ui?.build || (manifest.beta === true) !== (expected.beta === true)
   ))) throw new Error(t("settings.plugins.releaseMismatch"));
   if (!isCompatiblePlugin(manifest)) throw new Error(t("settings.plugins.incompatible"));
   const installed = getInstalledPlugin(manifest.id);
   if (installed && PluginHost.compareVersions(manifest.version, installed.manifest.version) === -1) {
     throw new Error(t("settings.plugins.newerInstalled"));
   }
-  manifest.official = true;
+  manifest.official = preview.verifiedOfficial;
   manifest.verifiedPublisher = preview.publisher;
   if (reviewWindow) await reviewInstall(manifest, reviewWindow);
-  return commitPluginInstall(preview.id, () => install(preview.approval));
+  return withPluginLock(() => commitPluginInstall(manifest, (enableUI) =>
+    installWithUI(manifest, enableUI, () => install(preview.approval))));
 }
 
 export async function uninstallPluginById(pluginId: string): Promise<void> {
   clearPluginPreviewCache(pluginId);
-  await PluginHost.uninstallPlugin(pluginId);
-  await refreshInstalledPlugins();
+  await withPluginLock(() => uninstallWithUI(pluginId));
 }
 
 export async function installOfficialPlugin(
@@ -91,7 +95,9 @@ export async function installOfficialPlugin(
     }
 
     // Check locally built `.nsh/plugins/<assetName>` first for offline dev & CI E2E testing.
-    const archive = localPluginPackage(item) ?? new Uint8Array(await downloadPlugin(pkg.url));
+    const local = localPluginPackage(item);
+    if (!local && !hasOfficialAsset(item, archKey)) throw new Error(t("settings.plugins.officialRequired"));
+    const archive = local ?? new Uint8Array(await downloadPlugin(pkg.url));
     return await installPluginFromArchive(archive, pkg.sha256 ?? null, reviewWindow, item);
   } finally {
     _installingPluginIds.update((m) => {

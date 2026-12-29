@@ -2,7 +2,6 @@
 //! and lightweight `.git` metadata fingerprinting.
 
 use std::path::Path;
-#[cfg(not(test))]
 use std::path::PathBuf;
 
 /// Normalizes a filesystem path into a canonical lookup key.
@@ -67,7 +66,21 @@ pub fn repo_relative_key(repo_root: &Path, entry_path: &Path) -> Option<String> 
 }
 
 #[cfg(test)]
-pub use plugin_io::git::{find_repo_root, git_meta_fingerprint, has_git_marker, resolve_git_dir};
+pub fn find_repo_root(p: &Path) -> Option<PathBuf> {
+    plugin_io::tool::find_root(&crate::cli::profile(), p)
+}
+#[cfg(test)]
+pub fn git_meta_fingerprint(p: &Path) -> u64 {
+    plugin_io::tool::fingerprint(&crate::cli::profile(), p)
+}
+#[cfg(test)]
+pub fn has_git_marker(p: &Path) -> bool {
+    plugin_io::tool::has_marker(&crate::cli::profile(), p)
+}
+#[cfg(test)]
+pub fn resolve_git_dir(p: &Path) -> Option<PathBuf> {
+    plugin_io::tool::metadata_dir(&crate::cli::profile(), p)
+}
 #[cfg(not(test))]
 use plugin_io::{Op, call};
 #[cfg(not(test))]
@@ -80,7 +93,7 @@ pub fn find_repo_root(dir: &Path) -> Option<PathBuf> {
 }
 #[cfg(not(test))]
 pub fn resolve_git_dir(dir: &Path) -> Option<PathBuf> {
-    call(Op::GitDir(dir.into())).ok().flatten()
+    call(Op::MetadataDir(dir.into())).ok().flatten()
 }
 #[cfg(not(test))]
 pub fn git_meta_fingerprint(dir: &Path) -> u64 {

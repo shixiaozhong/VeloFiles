@@ -11,11 +11,13 @@ param(
   [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
-$ref = 'refs/heads/plugin-registry'
+$config = Get-Content -LiteralPath "$PSScriptRoot/../plugin-registry.json" -Raw | ConvertFrom-Json
+$ref = "refs/heads/$($config.branch)"
 $leaf = 'plugins-registry.json'
 $incoming = Get-Content -LiteralPath $Registry -Raw | ConvertFrom-Json -AsHashtable
 if ($incoming.schemaVersion -ne 1 -or !$incoming.plugins.Count) { throw 'Empty or unsupported plugin registry.' }
-if ($incoming.plugins.Count -ne 1 -or $incoming.plugins[0].id -cne "official.$Plugin") {
+if ($incoming.plugins.Count -ne 1 -or $incoming.plugins[0].official -isnot [bool] -or
+    !$incoming.plugins[0].official -or $incoming.plugins[0].id -cne "official.$Plugin") {
   throw "Expected only official.$Plugin."
 }
 $item = $incoming.plugins[0]
@@ -24,12 +26,16 @@ foreach ($arch in 'windows-x64','windows-arm64') {
   $asset = $item.packages[$arch]
   $name = "$($item.id)-$arch.vfplugin"
   if ($asset.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $asset.assetName -cne $name -or
-      $asset.url -cne "https://github.com/shixiaozhong/VeloFiles/releases/download/$tag/$name") {
+      $asset.url -cne "https://github.com/$($config.repository)/releases/download/$tag/$name") {
     throw "Missing or invalid $arch package for $tag."
   }
 }
 
 # Never check out the index or force-push. Re-read on concurrent plugin publishes.
+$utf8NoBom = [Text.UTF8Encoding]::new($false)
+$previousEncoding = [Console]::OutputEncoding
+[Console]::OutputEncoding = $utf8NoBom
+try {
 for ($attempt = 1; $attempt -le 5; $attempt++) {
   $head = git ls-remote --heads origin $ref
   if ($LASTEXITCODE) { throw 'Could not query the plugin registry branch.' }
@@ -73,8 +79,14 @@ for ($attempt = 1; $attempt -le 5; $attempt++) {
     generatedAt = [DateTime]::UtcNow.ToString('o')
     plugins = $entries
   }
-  $blob = $index | ConvertTo-Json -Depth 20 -Compress | git hash-object -w --stdin
-  if ($LASTEXITCODE) { throw 'Could not store the registry.' }
+  $blobFile = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+  try {
+    [IO.File]::WriteAllText($blobFile, ($index | ConvertTo-Json -Depth 20 -Compress), $utf8NoBom)
+    $blob = git hash-object -w -- $blobFile
+    if ($LASTEXITCODE) { throw 'Could not store the registry.' }
+  } finally {
+    if (Test-Path -LiteralPath $blobFile) { Remove-Item -LiteralPath $blobFile }
+  }
   # Pass the filename as an argument; Windows pipelines append a CR to mktree records.
   $savedIndex = $env:GIT_INDEX_FILE
   $scratch = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
@@ -95,3 +107,6 @@ for ($attempt = 1; $attempt -le 5; $attempt++) {
   Start-Sleep -Seconds $attempt
 }
 throw 'Could not publish the plugin index after 5 attempts.'
+} finally {
+  [Console]::OutputEncoding = $previousEncoding
+}

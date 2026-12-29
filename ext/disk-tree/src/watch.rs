@@ -451,7 +451,10 @@ pub fn suppress_watch(scan_id: u32, duration_ms: u32) {
 
 /// Immediately stops and frees the directory watcher associated with `scan_id`.
 pub fn stop_watch(scan_id: u32) {
-    let removed = watchers().lock().ok().and_then(|mut map| map.remove(&scan_id));
+    let removed = watchers()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&scan_id));
     if let Some(w) = removed {
         w.stop();
     }

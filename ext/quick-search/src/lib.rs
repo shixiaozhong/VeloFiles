@@ -33,8 +33,8 @@ pub mod svc_runtime {
     };
     pub use crate::service_ipc::{
         BUNDLED_SERVICE_VERSION, LEGACY_SERVICE_NAME, PIPE_NAME, PipeHit, PipeRequest,
-        PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, installed_service_exe_path,
-        legacy_service_exe_path, send_request, SetupFailure,
+        PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SetupFailure, installed_service_exe_path,
+        legacy_service_exe_path, send_request,
     };
     pub use crate::volume::VolumeIndex;
 }
@@ -92,12 +92,7 @@ impl QuickSearch {
     ///
     /// Supports inline prefixes `a:` (apps), `f:` (files), `d:` (folders), `in:` (current folder),
     /// `ext:stl,obj` (extension filter), and `= 1+2*3` (inline calculator).
-    pub fn search(
-        query: String,
-        scope: String,
-        current_dir: String,
-        limit: u32,
-    ) -> SearchResponse {
+    pub fn search(query: String, scope: String, current_dir: String, limit: u32) -> SearchResponse {
         index::search(&query, &scope, &current_dir, limit)
     }
 
@@ -171,7 +166,9 @@ impl QuickSearch {
     /// service so normal non-elevated runs get instant full-disk NTFS MFT search with zero UAC.
     pub async fn install_service() -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
-        return blocking(service_ipc::install_service).await.map_err(|e| e.to_string())?;
+        return blocking(service_ipc::install_service)
+            .await
+            .map_err(|e| e.to_string())?;
         #[cfg(target_arch = "wasm32")]
         service_ipc::install_service()
     }
@@ -179,7 +176,9 @@ impl QuickSearch {
     /// Prompts via Windows UAC to stop and remove the `VeloFilesIndexService` background Windows service.
     pub async fn uninstall_service() -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
-        return blocking(service_ipc::uninstall_service).await.map_err(|e| e.to_string())?;
+        return blocking(service_ipc::uninstall_service)
+            .await
+            .map_err(|e| e.to_string())?;
         #[cfg(target_arch = "wasm32")]
         service_ipc::uninstall_service()
     }
@@ -194,7 +193,10 @@ mod tests {
 
     #[test]
     fn evaluates_inline_math_expressions() {
-        assert_eq!(calc::try_eval_query("= (128 + 32) * 2").as_deref(), Some("320"));
+        assert_eq!(
+            calc::try_eval_query("= (128 + 32) * 2").as_deref(),
+            Some("320")
+        );
         assert_eq!(calc::try_eval_query("2^10").as_deref(), Some("1024"));
         assert_eq!(calc::try_eval_query("10 / 4").as_deref(), Some("2.5"));
         assert_eq!(calc::try_eval_query("2026"), None);
@@ -219,13 +221,7 @@ mod tests {
 
     #[test]
     fn matches_acronyms_and_chinese_pinyin() {
-        let qlm = score_candidate(
-            "QuickLookModal.tsx",
-            "",
-            None,
-            None,
-            &["qlm".to_owned()],
-        );
+        let qlm = score_candidate("QuickLookModal.tsx", "", None, None, &["qlm".to_owned()]);
         assert!(qlm.is_some());
 
         // Filename with dot should not loosely subsequence-match unrelated files.
@@ -250,14 +246,11 @@ mod tests {
 
         // Common launcher shorthands for Visual Studio Code must match cleanly.
         for alias in ["vcode", "vscode", "vsc", "code"] {
-            let hit = score_candidate(
-                "Visual Studio Code",
-                "",
-                None,
-                None,
-                &[alias.to_owned()],
+            let hit = score_candidate("Visual Studio Code", "", None, None, &[alias.to_owned()]);
+            assert!(
+                hit.is_some(),
+                "expected Visual Studio Code to match {alias}"
             );
-            assert!(hit.is_some(), "expected Visual Studio Code to match {alias}");
         }
 
         // Leading acronym ("vs" -> "Visual Studio") should outrank late trailing substring
@@ -339,31 +332,21 @@ mod tests {
         let start_menu_uninstall = VolumeIndex::path_rank_adjustment(
             r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\SomeApp\Uninstall SomeApp.lnk",
         );
-        let desktop_shortcut = VolumeIndex::path_rank_adjustment(
-            r"C:\Users\admin\Desktop\WeChat.lnk",
-        );
-        let portable_exe = VolumeIndex::path_rank_adjustment(
-            r"D:\Tools\GeekUninstaller\geek.exe",
-        );
-        let program_files_exe = VolumeIndex::path_rank_adjustment(
-            r"C:\Program Files\OrcaSlicer\orca-slicer.exe",
-        );
-        let program_files_dll = VolumeIndex::path_rank_adjustment(
-            r"C:\Program Files\OrcaSlicer\orca-core.dll",
-        );
-        let user_programs_exe = VolumeIndex::path_rank_adjustment(
-            r"C:\Users\admin\AppData\Local\Programs\Nex\Nex.exe",
-        );
-        let appdata_folder = VolumeIndex::path_rank_adjustment(
-            r"C:\Users\admin\AppData\Local\nex",
-        );
-        let prefetch_pf = VolumeIndex::path_rank_adjustment(
-            r"C:\Windows\Prefetch\NEX.EXE-4140F596.pf",
-        );
+        let desktop_shortcut =
+            VolumeIndex::path_rank_adjustment(r"C:\Users\admin\Desktop\WeChat.lnk");
+        let portable_exe = VolumeIndex::path_rank_adjustment(r"D:\Tools\GeekUninstaller\geek.exe");
+        let program_files_exe =
+            VolumeIndex::path_rank_adjustment(r"C:\Program Files\OrcaSlicer\orca-slicer.exe");
+        let program_files_dll =
+            VolumeIndex::path_rank_adjustment(r"C:\Program Files\OrcaSlicer\orca-core.dll");
+        let user_programs_exe =
+            VolumeIndex::path_rank_adjustment(r"C:\Users\admin\AppData\Local\Programs\Nex\Nex.exe");
+        let appdata_folder = VolumeIndex::path_rank_adjustment(r"C:\Users\admin\AppData\Local\nex");
+        let prefetch_pf =
+            VolumeIndex::path_rank_adjustment(r"C:\Windows\Prefetch\NEX.EXE-4140F596.pf");
         let plain_folder = VolumeIndex::path_rank_adjustment(r"D:\Tools\GeekUninstaller");
-        let temp_exe = VolumeIndex::path_rank_adjustment(
-            r"C:\Users\admin\AppData\Local\Temp\installer.exe",
-        );
+        let temp_exe =
+            VolumeIndex::path_rank_adjustment(r"C:\Users\admin\AppData\Local\Temp\installer.exe");
 
         assert!(start_menu_app > desktop_shortcut);
         assert!(desktop_shortcut > portable_exe);

@@ -1,7 +1,7 @@
-//! Host-side `nsh-gpu` 3D mesh cache & renderer (`"file-preview/model3d"`).
+//! Host-side `nsh-gpu` 3D mesh cache & renderer (`"velofiles/mesh-v1"`).
 //!
-//! 3D format parsers (`.stl`, `.obj`, `.glb`, `.gltf`) live in the optional
-//! `official.model3d-preview` sidecar plugin so the core binary stays lean;
+//! 3D format parsers (`.stl`, `.obj`, `.glb`, `.gltf`) live in optional
+//! preview workers so the core binary stays lean;
 //! sidecar plugins stream 12-byte quantized vertices into [`store_cached_mesh`].
 
 mod gpu;
@@ -65,6 +65,13 @@ pub fn store_cached_mesh(
 pub fn get_cached_mesh(id: u64) -> Option<Arc<CachedMesh3d>> {
     let guard = mesh_cache().lock().ok()?;
     guard.iter().rev().find(|m| m.id == id).cloned()
+}
+
+/// Drops all cached in-process 3D mesh buffers (e.g. when preview plugins are disabled).
+pub fn clear_cached_meshes() {
+    if let Ok(mut guard) = mesh_cache().lock() {
+        guard.clear();
+    }
 }
 
 /// Metadata + in-process mesh handle returned to the native `nsh-gpu` 3D previewer.
@@ -164,7 +171,10 @@ mod gpu_tests {
         let p = perspective_rh_zo(42.0_f32.to_radians(), 1.0, 0.1, 100.0);
         let mvp = mul_mat4(p, v);
         let ndc_z = mvp[14] / mvp[15];
-        assert!(ndc_z > 0.0 && ndc_z < 1.0, "expected 0 < ndc_z < 1, got {ndc_z}");
+        assert!(
+            ndc_z > 0.0 && ndc_z < 1.0,
+            "expected 0 < ndc_z < 1, got {ndc_z}"
+        );
     }
 
     #[test]

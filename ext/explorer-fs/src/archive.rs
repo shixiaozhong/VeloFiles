@@ -453,8 +453,8 @@ pub(super) fn copy_reader_to_file_chunked_abortable<R: Read + ?Sized>(
         return Err(ArchiveStop::Cancelled);
     }
     let copy_res = (|| -> Result<(), ArchiveStop> {
-        let mut out_file =
-            File::create(out_path).map_err(|e| ctx.wrap_err(format!("Could not write file: {e}")))?;
+        let mut out_file = File::create(out_path)
+            .map_err(|e| ctx.wrap_err(format!("Could not write file: {e}")))?;
         loop {
             if is_aborted() {
                 return Err(ArchiveStop::Cancelled);
@@ -670,7 +670,12 @@ pub fn cancel_all_archive_jobs() {
 pub(crate) fn extract_fresh(source: &str, dest: &str) -> Result<(), String> {
     std::fs::create_dir(dest).map_err(|e| format!("Cannot reserve {dest}: {e}"))?;
     let result = extract_archive_with_conflicts(
-        source, dest, false, vec![], crate::types::ConflictPolicy::KeepBoth, None,
+        source,
+        dest,
+        false,
+        vec![],
+        crate::types::ConflictPolicy::KeepBoth,
+        None,
     );
     if result.is_err() {
         // Never recursively remove output that may already contain user data.

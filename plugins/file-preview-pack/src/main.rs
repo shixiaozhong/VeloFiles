@@ -128,7 +128,10 @@ pub fn inspect_and_pack_3d(
     max_tris: Option<u32>,
 ) -> Result<(Model3dMetadata, Vec<u8>), String> {
     let ext = if !ext_override.trim().is_empty() {
-        ext_override.trim().trim_start_matches('.').to_ascii_lowercase()
+        ext_override
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
     } else {
         path.extension()
             .and_then(|e| e.to_str())
@@ -172,13 +175,7 @@ fn finalize_model(
     let size_y = ((raw_max[1] - raw_min[1]).max(0.0)) as f64;
     let size_z = ((raw_max[2] - raw_min[2]).max(0.0)) as f64;
 
-    let to_yup = |p: [f32; 3]| -> [f32; 3] {
-        if parsed.z_up {
-            [p[0], p[2], -p[1]]
-        } else {
-            p
-        }
-    };
+    let to_yup = |p: [f32; 3]| -> [f32; 3] { if parsed.z_up { [p[0], p[2], -p[1]] } else { p } };
 
     let mut min_y = [f32::INFINITY; 3];
     let mut max_y = [f32::NEG_INFINITY; 3];
@@ -284,10 +281,10 @@ fn max_table_rows_from_settings(settings: &HashMap<String, serde_json::Value>) -
         if let Some(n) = v.as_u64() {
             return (n as usize).clamp(20, 2000);
         }
-        if let Some(s) = v.as_str() {
-            if let Ok(n) = s.trim().parse::<usize>() {
-                return n.clamp(20, 2000);
-            }
+        if let Some(s) = v.as_str()
+            && let Ok(n) = s.trim().parse::<usize>()
+        {
+            return n.clamp(20, 2000);
         }
     }
     250
@@ -295,7 +292,10 @@ fn max_table_rows_from_settings(settings: &HashMap<String, serde_json::Value>) -
 
 fn normalized_extension(path: &Path, ext_override: &str) -> String {
     if !ext_override.trim().is_empty() {
-        ext_override.trim().trim_start_matches('.').to_ascii_lowercase()
+        ext_override
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
     } else {
         path.extension()
             .and_then(|e| e.to_str())
@@ -460,7 +460,11 @@ mod tests {
         for y in 0..n {
             for x in 0..n {
                 let p00 = [x as f32, y as f32, ((x as f32) * 0.1).sin() * 5.0];
-                let p10 = [(x + 1) as f32, y as f32, (((x + 1) as f32) * 0.1).sin() * 5.0];
+                let p10 = [
+                    (x + 1) as f32,
+                    y as f32,
+                    (((x + 1) as f32) * 0.1).sin() * 5.0,
+                ];
                 let p01 = [x as f32, (y + 1) as f32, ((x as f32) * 0.1).sin() * 5.0];
                 let p11 = [
                     (x + 1) as f32,
@@ -609,7 +613,11 @@ mod tests {
 
         // 2. JSONL
         let jsonl_path = root.join("events.jsonl");
-        fs::write(&jsonl_path, "{\"id\":1,\"name\":\"Alpha\"}\n{\"id\":2,\"name\":\"Beta\",\"ok\":true}\n").unwrap();
+        fs::write(
+            &jsonl_path,
+            "{\"id\":1,\"name\":\"Alpha\"}\n{\"id\":2,\"name\":\"Beta\",\"ok\":true}\n",
+        )
+        .unwrap();
         let jsonl = tabular::parse_jsonl_file(&jsonl_path, 100).unwrap();
         assert_eq!(jsonl.headers, vec!["id", "name", "ok"]);
         assert_eq!(jsonl.rows.len(), 2);

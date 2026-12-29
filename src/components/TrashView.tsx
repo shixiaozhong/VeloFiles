@@ -519,7 +519,7 @@ export function TrashView() {
                         class={`h-9 flex-row items-center border px-2 ${rowState(isSelected(), isSelected())}`}
                       >
                         <View class="flex-1 min-w-44 overflow-hidden flex-row items-center gap-2 pe-2">
-                          <FileEntryIcon entry={iconEntry()} size={16} showGitBadge={false} />
+                          <FileEntryIcon entry={iconEntry()} size={16} showOverlays={false} />
                           <Text class="min-w-0 flex-1 overflow-hidden truncate font-medium text-foreground">
                             {item().name}
                           </Text>

@@ -38,16 +38,39 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify official release destination
+        run: |
+          if ((Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository -ne $env:GITHUB_REPOSITORY) { throw 'Unexpected release repository' }
       - uses: dtolnay/rust-toolchain@stable
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: 0.11.1
       - name: Validate version and test the selected plugin
         run: |
           . ./scripts/plugin-version.ps1
           $source = Get-PluginSource $env:PLUGIN
-          cargo test --locked --manifest-path (Join-Path $source.Directory 'Cargo.toml')
+          if ($source.Manifest.runtime -eq 'sidecar') {
+            cargo test --locked --manifest-path (Join-Path $source.Directory 'Cargo.toml')
+          }
       - name: Package and sign one plugin
         env:
           VELOFILES_PLUGIN_SIGNING_SEED: ${{ secrets.VELOFILES_PLUGIN_SIGNING_SEED }}
-        run: ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -Arch ${{ matrix.arch }} -OutDir .nsh/standalone
+          UI_KEY_B64: ${{ secrets.VELOFILES_UI_KEY_B64 }}
+          UI_CERT_B64: ${{ secrets.VELOFILES_UI_CERT_B64 }}
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'plugin-ui'
+          try {
+            if ($env:UI_KEY_B64 -and $env:UI_CERT_B64) {
+              [IO.File]::WriteAllBytes("$file.secret", [Convert]::FromBase64String($env:UI_KEY_B64))
+              [IO.File]::WriteAllBytes("$file.cert", [Convert]::FromBase64String($env:UI_CERT_B64))
+              $env:VELOFILES_UI_KEY_FILE = "$file.secret"
+              $env:VELOFILES_UI_CERT_FILE = "$file.cert"
+            }
+            $env:UI_KEY_B64 = $env:UI_CERT_B64 = $null
+            ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN -Arch ${{ matrix.arch }} -OutDir .nsh/standalone
+          } finally {
+            Remove-Item -LiteralPath "$file.secret","$file.cert" -Force -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-${{ matrix.arch }}
@@ -56,11 +79,15 @@ jobs:
 
   publish:
     needs: build
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify official release destination
+        run: |
+          if ((Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository -ne $env:GITHUB_REPOSITORY) { throw 'Unexpected release repository' }
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
@@ -92,7 +119,7 @@ jobs:
             $assets = @(Get-ChildItem -Path "$dir/*.vfplugin" | ForEach-Object FullName)
             $options = @('--latest=false', '--target', $env:GITHUB_SHA)
             if ($source.Manifest.beta) { $options += '--prerelease' }
-            gh release create $tag @options --title "$($source.Manifest.name) v$($source.Version)" --notes "VeloFiles plugin. Requires VeloFiles $($source.Manifest.minAppVersion) or later." @assets $registry
+            gh release create $tag @options --title "$($source.Manifest.name) v$($source.Version)" --notes "VeloFiles plugin. Requires VeloFiles extension API $($source.Manifest.ui.api ?? $source.Manifest.extensionApi)." @assets $registry
             if ($LASTEXITCODE) { throw "Failed to publish $tag" }
           }
           ./scripts/publish-plugin-registry.ps1 -Registry $registry -Plugin $env:PLUGIN

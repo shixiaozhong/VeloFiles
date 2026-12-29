@@ -4,10 +4,9 @@ import { PluginHost } from "plugin-host";
 import { logWarn } from "../../logger";
 import { BUILTIN_UPDATE_PROXIES, updateCustomProxyUrl, updateProxyPreset, updateRouteMode } from "../prefs";
 import { normalizeUpdateProxyBase } from "../updater";
-import { initialPluginCatalog, isRegistryEntry, mergePluginCatalog, PLUGIN_INDEX_URL, pluginRepo } from "./updates";
+import { initialPluginCatalog, isRegistryEntry, mergePluginCatalog, pluginRepo, PLUGIN_INDEX_URL } from "./updates";
 import type { OfficialPluginCatalogItem, OfficialPluginPackageAsset } from "./types";
 
-const appRegistryUrl = `${pluginRepo}/releases/latest/download/plugins-registry.json`;
 const platform = PluginHost.platformArchKey();
 export const seedCatalog = initialPluginCatalog(JSON.parse(PluginHost.bundledCatalog()), platform);
 const remotePackages = new WeakSet(seedCatalog.filter((item) => item.packages[platform]?.sha256));
@@ -101,14 +100,12 @@ function registryEntries(text: string, platform: string): OfficialPluginCatalogI
 
 async function loadCatalog() {
   const current = _officialCatalog();
-  // The latest app release mirrors the index as it stood when that build shipped.
-  for (const url of [PLUGIN_INDEX_URL, appRegistryUrl]) {
+  for (const url of [PLUGIN_INDEX_URL, pluginRepo + "/releases/latest/download/plugins-registry.json"]) {
     try {
-      const entries = await readAcrossRoutes(url, 6000, async (res) => registryEntries(await res.text(), platform));
+      const entries = await readAcrossRoutes(url, 6000, async (res) =>
+        registryEntries(await res.text(), platform));
       const merged = mergePluginCatalog(current, entries, platform);
-      for (const item of merged) {
-        if (!current.includes(item)) remotePackages.add(item);
-      }
+      for (const item of merged) if (!current.includes(item)) remotePackages.add(item);
       _officialCatalog.set(merged);
       _catalogUnavailable.set(false);
       return;

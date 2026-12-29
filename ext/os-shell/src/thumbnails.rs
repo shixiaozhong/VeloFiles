@@ -89,14 +89,14 @@ struct WorkerReplyTx<T> {
 
 impl<T> WorkerReplyTx<T> {
     fn complete(self, value: T) {
-        if let Ok(mut guard) = self.state.lock() {
-            if !guard.done {
-                guard.value = Some(value);
-                guard.done = true;
-                if let Some(waker) = guard.waker.take() {
-                    drop(guard);
-                    waker.wake();
-                }
+        if let Ok(mut guard) = self.state.lock()
+            && !guard.done
+        {
+            guard.value = Some(value);
+            guard.done = true;
+            if let Some(waker) = guard.waker.take() {
+                drop(guard);
+                waker.wake();
             }
         }
     }
@@ -104,13 +104,13 @@ impl<T> WorkerReplyTx<T> {
 
 impl<T> Drop for WorkerReplyTx<T> {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.state.lock() {
-            if !guard.done {
-                guard.done = true;
-                if let Some(waker) = guard.waker.take() {
-                    drop(guard);
-                    waker.wake();
-                }
+        if let Ok(mut guard) = self.state.lock()
+            && !guard.done
+        {
+            guard.done = true;
+            if let Some(waker) = guard.waker.take() {
+                drop(guard);
+                waker.wake();
             }
         }
     }
@@ -176,67 +176,71 @@ impl DedicatedShellPool {
         for idx in 0..worker_count {
             let shared = Arc::clone(&pool);
             let thread_name = format!("{name_prefix}-{idx}");
-            let _ = std::thread::Builder::new().name(thread_name).spawn(move || {
-                #[cfg(windows)]
-                let _com_thread_guard = {
-                    struct ThreadComGuard(bool);
-                    impl Drop for ThreadComGuard {
-                        fn drop(&mut self) {
-                            if self.0 {
-                                unsafe { windows::Win32::System::Com::CoUninitialize() };
+            let _ = std::thread::Builder::new()
+                .name(thread_name)
+                .spawn(move || {
+                    #[cfg(windows)]
+                    let _com_thread_guard = {
+                        struct ThreadComGuard(bool);
+                        impl Drop for ThreadComGuard {
+                            fn drop(&mut self) {
+                                if self.0 {
+                                    unsafe { windows::Win32::System::Com::CoUninitialize() };
+                                }
+                            }
+                        }
+                        let hr = unsafe {
+                            windows::Win32::System::Com::CoInitializeEx(
+                                None,
+                                windows::Win32::System::Com::COINIT_APARTMENTTHREADED
+                                    | windows::Win32::System::Com::COINIT_DISABLE_OLE1DDE,
+                            )
+                        };
+                        ThreadComGuard(hr.is_ok())
+                    };
+
+                    loop {
+                        let job = {
+                            let Ok(mut q) = shared.queue.lock() else {
+                                return;
+                            };
+                            while q.is_empty() {
+                                let Ok(next_q) = shared.cv.wait(q) else {
+                                    return;
+                                };
+                                q = next_q;
+                            }
+                            q.pop_front()
+                        };
+                        let Some(job) = job else {
+                            continue;
+                        };
+                        match job {
+                            ThumbJob::Thumbnail {
+                                path,
+                                max_edge,
+                                reply,
+                            } => {
+                                let res =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        thumbnail_info(&path, max_edge)
+                                    }))
+                                    .ok()
+                                    .flatten();
+                                reply.complete(res);
+                            }
+                            ThumbJob::InfoTip { path, reply } => {
+                                let res =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        file_info_tip(&path)
+                                    }))
+                                    .ok()
+                                    .flatten();
+                                reply.complete(res);
                             }
                         }
                     }
-                    let hr = unsafe {
-                        windows::Win32::System::Com::CoInitializeEx(
-                            None,
-                            windows::Win32::System::Com::COINIT_APARTMENTTHREADED
-                                | windows::Win32::System::Com::COINIT_DISABLE_OLE1DDE,
-                        )
-                    };
-                    ThreadComGuard(hr.is_ok())
-                };
-
-                loop {
-                    let job = {
-                        let Ok(mut q) = shared.queue.lock() else {
-                            return;
-                        };
-                        while q.is_empty() {
-                            let Ok(next_q) = shared.cv.wait(q) else {
-                                return;
-                            };
-                            q = next_q;
-                        }
-                        q.pop_front()
-                    };
-                    let Some(job) = job else {
-                        continue;
-                    };
-                    match job {
-                        ThumbJob::Thumbnail {
-                            path,
-                            max_edge,
-                            reply,
-                        } => {
-                            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                                || thumbnail_info(&path, max_edge),
-                            ))
-                            .ok()
-                            .flatten();
-                            reply.complete(res);
-                        }
-                        ThumbJob::InfoTip { path, reply } => {
-                            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                                || file_info_tip(&path),
-                            ))
-                            .ok()
-                            .flatten();
-                            reply.complete(res);
-                        }
-                    }
-                }
-            });
+                });
         }
         pool
     }
@@ -255,7 +259,9 @@ impl DedicatedShellPool {
 
 fn thumbnail_worker_pool() -> &'static Arc<DedicatedShellPool> {
     static POOL: OnceLock<Arc<DedicatedShellPool>> = OnceLock::new();
-    POOL.get_or_init(|| DedicatedShellPool::spawn("velofiles-shell-thumb", THUMBNAIL_WORKER_THREADS))
+    POOL.get_or_init(|| {
+        DedicatedShellPool::spawn("velofiles-shell-thumb", THUMBNAIL_WORKER_THREADS)
+    })
 }
 
 fn infotip_worker_pool() -> &'static Arc<DedicatedShellPool> {
@@ -418,7 +424,7 @@ fn encode_rgba_jpeg_data_uri(width: u32, height: u32, rgba: &[u8]) -> Option<Str
         return None;
     }
     let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let alpha = px[3] as u32;
         for channel in &px[..3] {
             // JPEG has no alpha; composite any transparent pixels over white.
@@ -641,23 +647,23 @@ unsafe fn hbitmap_to_rgba(
     }
 
     // Shell bitmaps occasionally arrive as opaque DDBs with a fully-zero alpha channel.
-    if bgra.chunks_exact(4).all(|px| px[3] == 0) {
-        for px in bgra.chunks_exact_mut(4) {
+    if bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 0) {
+        for px in bgra.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
     } else {
         // HBITMAP pixels are premultiplied; JPEG expects straight alpha.
-        for px in bgra.chunks_exact_mut(4) {
+        for px in bgra.as_chunks_mut::<4>().0 {
             let alpha = px[3] as u32;
             if alpha > 0 && alpha < 255 {
-                for channel in 0..3 {
-                    px[channel] = ((px[channel] as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+                for channel in px.iter_mut().take(3) {
+                    *channel = ((*channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
                 }
             }
         }
     }
 
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
 

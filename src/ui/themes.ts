@@ -76,13 +76,6 @@ const BASE_LIGHT: Record<string, string> = {
   official: "#005cae",
   success: "#0f7b0f",
   warning: "#9d5d00",
-  "git-clean": "#10893e",
-  "git-modified": "#d9383a",
-  "git-added": "#0f766e",
-  "git-untracked": "#0078d4",
-  "git-conflict": "#d97706",
-  "git-ignored": "#8a8a8a",
-  "git-badge-fg": "#ffffff",
 };
 
 const BASE_DARK: Record<string, string> = {
@@ -119,13 +112,6 @@ const BASE_DARK: Record<string, string> = {
   official: "#74c7ff",
   success: "#6ccb5f",
   warning: "#fce100",
-  "git-clean": "#2da44e",
-  "git-modified": "#ef5350",
-  "git-added": "#14b8a6",
-  "git-untracked": "#3898ff",
-  "git-conflict": "#f59e0b",
-  "git-ignored": "#6e6e6e",
-  "git-badge-fg": "#ffffff",
 };
 
 // Arke-inspired softer slate-gray dark surfaces
@@ -597,24 +583,6 @@ export function getDiskTreeVizPalette(scheme: "light" | "dark"): DiskTreeVizPale
   return scheme === "dark" ? DISK_TREE_VIZ_DARK : DISK_TREE_VIZ_LIGHT;
 }
 
-export interface Model3dViewportTheme {
-  cssBg: string;
-  clearRgb: readonly [number, number, number];
-}
-
-export const MODEL3D_VIEWPORT_LIGHT: Model3dViewportTheme = {
-  cssBg: "#f4f5f8",
-  clearRgb: [0.955, 0.962, 0.975],
-};
-
-export const MODEL3D_VIEWPORT_DARK: Model3dViewportTheme = {
-  cssBg: "#25272d",
-  clearRgb: [0.145, 0.155, 0.175],
-};
-
-export function getModel3dViewportTheme(dark: boolean): Model3dViewportTheme {
-  return dark ? MODEL3D_VIEWPORT_DARK : MODEL3D_VIEWPORT_LIGHT;
-}
 
 const MONOCHROME_ACCENT: DerivedAccentPalette = {
   swatchLight: "#18181b",

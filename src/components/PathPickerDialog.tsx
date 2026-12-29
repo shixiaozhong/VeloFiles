@@ -8,7 +8,9 @@ import {
   resolveShortcutNavigationPath, showHidden, smoothScrolling, type PathPickerRequest,
 } from "../store";
 import { childPath } from "../store/pathConflicts";
-import { isAbsoluteWindowsPath } from "../store/tidyTemplates";
+function isAbsoluteWindowsPath(p: string): boolean {
+  return /^[a-z]:[\\/]/i.test(p) || /^\\\\(?![.?]\\)[^\\/:?*]+\\[^\\/:?*]+(?:\\|$)/.test(p.replace(/\//g, "\\"));
+}
 import { Button, Dialog, Icon, IconButton, Input, Text } from "../ui";
 import { SelectField } from "../ui/SelectField";
 import { focusRing, rowFeedback, rowShape } from "../ui/chrome";

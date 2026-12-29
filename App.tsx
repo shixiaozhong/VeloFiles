@@ -1,3 +1,7 @@
+import { PluginViews } from "./src/components/ExtensionSlots";
+import { features, extensionTint } from "./src/store/plugins/extensions/kernel";
+import { ExtensionDialog } from "./src/components/ExtensionSlots";
+import { startExtensions } from "./src/store/plugins/extensions/runtime";
 import { containerShape, panelStyle } from "./src/ui/chrome";
 import type { InputRef, MouseEvent } from "nsh";
 import { cleanup, effect, Image, mount, signal, View } from "nsh";
@@ -41,10 +45,6 @@ import { ServiceUpdateBanner } from "./src/components/ServiceUpdateBanner";
 import { SettingsView } from "./src/components/SettingsView";
 import { ShelfPanel } from "./src/components/ShelfPanel";
 import { Sidebar } from "./src/components/Sidebar";
-import { TidyRuleDialog } from "./src/components/TidyRuleDialog";
-import { TidyDryRunDialog } from "./src/components/TidyDryRunDialog";
-import { SmartRulesTransferDialog } from "./src/components/SmartRulesTransferDialog";
-import { SmartCollectionDialog } from "./src/components/SmartCollectionDialog";
 import { StatusBar } from "./src/components/StatusBar";
 import { ToastStack } from "./src/components/ToastStack";
 import { TopTabTitleBar } from "./src/components/TopTabTitleBar";
@@ -56,14 +56,7 @@ import {
   activeTabId,
   activeTaskCount,
   applyCurrentAppearance,
-  bumpGitRefreshSeq,
   chromeTranslucent,
-  wallpaperActiveImageUri,
-  wallpaperImageBlur,
-  wallpaperImageFit,
-  wallpaperImageOpacity,
-  wallpaperPluginActive,
-  wallpaperSurfaceOpacity,
   cancelInlineRename,
   cancelUpdateDownload,
   cleanupWindowDrags,
@@ -121,8 +114,6 @@ import {
   shortcutRecording,
   sidebarOpen,
   sidebarWidth,
-  smartCollectionsEnabled,
-  tidyEnabled,
   surfaceBackdropTranslucent,
   windowBackdrop,
   TabsStoreProvider,
@@ -257,28 +248,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         onDragLeave={windowTabDrop.leave}
         onDrop={windowTabDrop.drop}
       />
-      <If when={wallpaperPluginActive() ? wallpaperActiveImageUri() : null}>
-        {(uri) => (
-          <View
-            testID="ambient-wallpaper-layer"
-            class="pointer-events-none absolute inset-0 overflow-hidden"
-          >
-            <Image
-              src={uri()}
-              blurRadius={wallpaperImageBlur()}
-              accessibilityElementsHidden
-              class={
-                wallpaperImageFit() === "contain"
-                  ? "size-full object-contain"
-                  : wallpaperImageFit() === "fill"
-                    ? "size-full object-fill"
-                    : "size-full object-cover"
-              }
-              style={{ opacity: wallpaperImageOpacity() / 100 }}
-            />
-          </View>
-        )}
-      </If>
+      <PluginViews slot="window.background" />
 
       {/* One continuous tint over the wallpaper or DWM material. A separate
           workspace tint creates a seam at the sidebar and below the toolbar. */}
@@ -287,9 +257,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
           testID="explorer-surface-tint"
           class="pointer-events-none absolute inset-0 bg-background"
           style={{
-            opacity: wallpaperPluginActive()
-              ? wallpaperSurfaceOpacity() / 100
-              : isAcrylic() ? 0.65 : 0.7,
+            opacity: extensionTint() ?? (isAcrylic() ? 0.65 : 0.7),
           }}
         />
       </If>
@@ -463,14 +431,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
 
       <ExplorerDialogs />
       <BatchRenameDialog />
-      <If when={tidyEnabled()}>
-        <TidyRuleDialog />
-        <TidyDryRunDialog />
-        <SmartRulesTransferDialog />
-      </If>
-      <If when={smartCollectionsEnabled()}>
-        <SmartCollectionDialog />
-      </If>
+      <PluginViews slot="window.dialogs" />
       <TransferConflictDialog />
       <PropertiesDialog />
       <AppErrorBoundary scope="quick-look">
@@ -480,6 +441,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         <QuickLauncherModal />
       </AppErrorBoundary>
       <OnboardingModal />
+      <ExtensionDialog windowId={props.windowId} />
       <PluginAccessDialog windowId={props.windowId} />
       <PathPickerDialog />
       <ToastStack transferHeight={transferHeight()} />
@@ -548,7 +510,10 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
           setFocusedWindowId(spec.id);
           OsShell.enableInactiveDragThrough?.();
           refreshKnownFolderShortcuts();
-          bumpGitRefreshSeq();
+          for (const f of features()) {
+            try { f.focus?.(); }
+            catch (err) { logWarn("extensions", "Extension focus hook failed", err); }
+          }
         } else {
           dismissOpenContextMenus();
           handleFileDragWindowBlur(spec.id);
@@ -731,3 +696,4 @@ function Root() {
 
 applyCurrentAppearance();
 mount(() => <Root />);
+void startExtensions().catch((err) => console.warn("Extension startup failed", err));

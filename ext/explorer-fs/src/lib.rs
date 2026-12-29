@@ -93,11 +93,17 @@ impl FileSystem {
 
     /// Capture the identity immediately after creation. A directory without an
     /// identity can still receive files but is never removed automatically.
-    pub async fn create_tidy_dir(path: String) -> Result<Option<String>, String> {
+    pub async fn create_tracked_dir(path: String) -> Result<Option<String>, String> {
         let create = move || {
             let target = std::path::Path::new(&path);
-            let parent = target.parent().and_then(|p| p.to_str()).ok_or("Invalid parent")?;
-            let name = target.file_name().and_then(|s| s.to_str()).ok_or("Invalid name")?;
+            let parent = target
+                .parent()
+                .and_then(|p| p.to_str())
+                .ok_or("Invalid parent")?;
+            let name = target
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("Invalid name")?;
             let created = ops::create_dir(parent, name)?;
             if std::path::Path::new(&created) != target {
                 return Err("Unexpected directory name".to_owned());
@@ -105,9 +111,13 @@ impl FileSystem {
             Ok(copy_snapshot::directory_identity(target))
         };
         #[cfg(not(target_arch = "wasm32"))]
-        { blocking(create).await.map_err(|e| e.to_string())? }
+        {
+            blocking(create).await.map_err(|e| e.to_string())?
+        }
         #[cfg(target_arch = "wasm32")]
-        { create() }
+        {
+            create()
+        }
     }
 
     /// Optional undo cleanup. If identity or emptiness cannot be verified, keep it.
@@ -117,7 +127,9 @@ impl FileSystem {
             blocking(move || {
                 copy_snapshot::remove_created_dir(std::path::Path::new(&path), &expected)
                     .unwrap_or(false)
-            }).await.unwrap_or(false)
+            })
+            .await
+            .unwrap_or(false)
         }
         #[cfg(not(windows))]
         {
@@ -128,31 +140,45 @@ impl FileSystem {
 
     /// Move a previewed regular file without replacing a late arrival. Return
     /// the destination stamp for undo, or None if the source is stale.
-    pub async fn move_tidy_file(
-        from: String, to: String, expected: String,
+    pub async fn move_verified_file(
+        from: String,
+        to: String,
+        expected: String,
     ) -> Result<Option<String>, String> {
-        let run = move || ops::move_tidy_file(&from, &to, &expected);
+        let run = move || ops::move_verified_file(&from, &to, &expected);
         #[cfg(not(target_arch = "wasm32"))]
-        { blocking(run).await.map_err(|e| e.to_string())? }
+        {
+            blocking(run).await.map_err(|e| e.to_string())?
+        }
         #[cfg(target_arch = "wasm32")]
-        { run() }
+        {
+            run()
+        }
     }
 
     /// Revalidate the physical source before an organizer rule can move or recycle
     /// it. A subdirectory may have become a junction since the preview.
     pub async fn stat_scoped_file(root: String, path: String) -> Vec<FileEntry> {
         let check = move || {
-            let Ok(base) = std::fs::canonicalize(root) else { return vec![] };
-            let Ok(actual) = std::fs::canonicalize(&path) else { return vec![] };
+            let Ok(base) = std::fs::canonicalize(root) else {
+                return vec![];
+            };
+            let Ok(actual) = std::fs::canonicalize(&path) else {
+                return vec![];
+            };
             if actual == base || !actual.starts_with(base) {
                 return vec![];
             }
             ops::stat_entries(&[path])
         };
         #[cfg(not(target_arch = "wasm32"))]
-        { blocking(check).await.unwrap_or_default() }
+        {
+            blocking(check).await.unwrap_or_default()
+        }
         #[cfg(target_arch = "wasm32")]
-        { check() }
+        {
+            check()
+        }
     }
 
     /// Compare a completed scan with the previous root even when a notification
@@ -160,20 +186,33 @@ impl FileSystem {
     pub async fn directory_identity(path: String) -> Option<String> {
         let read = move || copy_snapshot::directory_identity(std::path::Path::new(&path));
         #[cfg(not(target_arch = "wasm32"))]
-        { blocking(read).await.ok().flatten() }
+        {
+            blocking(read).await.ok().flatten()
+        }
         #[cfg(target_arch = "wasm32")]
-        { read() }
+        {
+            read()
+        }
     }
 
     /// Stable file identity plus metadata, without reading file contents.
     pub async fn file_stamps(paths: Vec<String>) -> Vec<String> {
-        let read = move || paths.iter().map(|path| {
-            copy_snapshot::file_stamp(std::path::Path::new(path)).unwrap_or_default()
-        }).collect::<Vec<_>>();
+        let read = move || {
+            paths
+                .iter()
+                .map(|path| {
+                    copy_snapshot::file_stamp(std::path::Path::new(path)).unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        { blocking(read).await.unwrap_or_default() }
+        {
+            blocking(read).await.unwrap_or_default()
+        }
         #[cfg(target_arch = "wasm32")]
-        { read() }
+        {
+            read()
+        }
     }
 
     /// Only paths confirmed absent after a partial move. An access error must not discard tags.
@@ -458,12 +497,19 @@ impl FileSystem {
 
     /// Organizer extractions never merge into an existing directory. Claim the
     /// leaf atomically even if it appeared between preview and execution.
-    pub async fn extract_archive_fresh(archive_path: String, dest_dir: String) -> Result<(), String> {
+    pub async fn extract_archive_fresh(
+        archive_path: String,
+        dest_dir: String,
+    ) -> Result<(), String> {
         let extract = move || archive::extract_fresh(&archive_path, &dest_dir);
         #[cfg(not(target_arch = "wasm32"))]
-        { blocking(extract).await.map_err(|e| e.to_string())? }
+        {
+            blocking(extract).await.map_err(|e| e.to_string())?
+        }
         #[cfg(target_arch = "wasm32")]
-        { extract() }
+        {
+            extract()
+        }
     }
 
     /// Extracts an archive (`.zip`, `.7z`, `.tar.*`, `.gz`, `.rar`) into `dest_dir`
@@ -823,9 +869,16 @@ mod tests {
         let stamp = copy_snapshot::file_stamp(&src).unwrap();
         fs::rename(&src, root.join("original.txt")).unwrap();
         fs::write(&src, "BBB").unwrap();
-        fs::File::options().write(true).open(&src).unwrap().set_modified(time).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&src)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
         assert_eq!(fs::metadata(&src).unwrap().modified().unwrap(), time);
-        let run = |stamp: &str| ops::move_tidy_file(src.to_str().unwrap(), dst.to_str().unwrap(), stamp);
+        let run = |stamp: &str| {
+            ops::move_verified_file(src.to_str().unwrap(), dst.to_str().unwrap(), stamp)
+        };
         assert_eq!(run(&stamp).unwrap(), None);
         assert!(!dst.exists());
         let replacement = copy_snapshot::file_stamp(&src).unwrap();
@@ -841,15 +894,20 @@ mod tests {
         let root = make_temp_dir("tidy_move");
         // Set a scratch folder on a different volume to exercise copy + verified cleanup.
         let other = std::env::var_os("VELOFILES_TEST_SECOND_VOLUME").map(PathBuf::from);
-        let dir = other.as_deref().unwrap_or(&root).join(root.file_name().unwrap());
+        let dir = other
+            .as_deref()
+            .unwrap_or(&root)
+            .join(root.file_name().unwrap());
         fs::create_dir(&dir).unwrap();
         let src = root.join("src.txt");
         let dst = dir.join("dest.txt");
         fs::write(&src, "content").unwrap();
         let mut stamp = copy_snapshot::file_stamp(&src).unwrap();
         for (from, to) in [(&src, &dst), (&dst, &src), (&src, &dst)] {
-            let actual = ops::move_tidy_file(from.to_str().unwrap(), to.to_str().unwrap(), &stamp)
-                .unwrap().unwrap();
+            let actual =
+                ops::move_verified_file(from.to_str().unwrap(), to.to_str().unwrap(), &stamp)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(actual, copy_snapshot::file_stamp(to).unwrap());
             assert_eq!(stamp != actual, other.is_some());
             assert!(!from.exists());
@@ -917,18 +975,24 @@ mod tests {
         fs::write(&dst, b"original").unwrap();
         let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, |_| {
             Err("copy failed".to_owned())
-        }).unwrap_err();
+        })
+        .unwrap_err();
         assert_eq!(err, "copy failed");
         assert_eq!(fs::read(&dst).unwrap(), b"original");
 
         let err = ops::transfer_target(&src, &dst, TransferKind::Copy, true, |_| {
             fs::write(&dst, b"unrelated").unwrap();
             Err("copy failed".to_owned())
-        }).unwrap_err();
+        })
+        .unwrap_err();
         assert!(err.contains("Could not restore"));
         assert_eq!(fs::read(&dst).unwrap(), b"unrelated");
-        let backup = fs::read_dir(&root).unwrap().flatten()
-            .find(|e| e.path() != dst).unwrap().path();
+        let backup = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .find(|e| e.path() != dst)
+            .unwrap()
+            .path();
         assert_eq!(fs::read(backup).unwrap(), b"original");
         fs::remove_dir_all(root).unwrap();
     }
@@ -1128,7 +1192,10 @@ mod tests {
             if snap.state != TransferJobState::Running {
                 break snap;
             }
-            assert!(start.elapsed().as_secs() < 10, "link traversal did not terminate");
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "link traversal did not terminate"
+            );
             std::thread::sleep(std::time::Duration::from_millis(10));
         };
         FileSystem::release_transfer_job(job);
@@ -1230,13 +1297,19 @@ mod tests {
         assert_eq!(moved, 1);
 
         // Detailed copy/move + exact undo/redo move
-        let sub_readme = Path::new(&sub).join("readme.md").to_string_lossy().into_owned();
+        let sub_readme = Path::new(&sub)
+            .join("readme.md")
+            .to_string_lossy()
+            .into_owned();
         let copy_pairs =
             FileSystem::copy_entries_detailed(vec![sub_readme.clone()], root_str.clone()).unwrap();
         assert_eq!(copy_pairs.len(), 1);
         assert!(Path::new(&copy_pairs[0].to).is_file());
 
-        let exact_target = Path::new(&root).join("exact_renamed.md").to_string_lossy().into_owned();
+        let exact_target = Path::new(&root)
+            .join("exact_renamed.md")
+            .to_string_lossy()
+            .into_owned();
         FileSystem::move_exact(copy_pairs[0].to.clone(), exact_target.clone()).unwrap();
         assert!(Path::new(&exact_target).is_file());
         assert!(!Path::new(&copy_pairs[0].to).exists());
@@ -1388,7 +1461,10 @@ mod tests {
             assert!(!folder_dst.join("stale.txt").exists());
             for entry in fs::read_dir(&dst_dir).unwrap().flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                assert!(!name.starts_with(".velofiles_replace_tmp_"), "temp backup leaked: {name}");
+                assert!(
+                    !name.starts_with(".velofiles_replace_tmp_"),
+                    "temp backup leaked: {name}"
+                );
             }
 
             fs::remove_dir_all(root).unwrap();
@@ -1521,7 +1597,10 @@ mod tests {
         let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = make_temp_dir("watch");
         let dir_str = dir.to_string_lossy().into_owned();
-        let expected_key = dir_str.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        let expected_key = dir_str
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase();
 
         FileSystem::stop_all_watchers();
         let _ = FileSystem::take_dir_changes();
@@ -1542,7 +1621,10 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        assert!(detected, "expected ReadDirectoryChangesW to detect file creation");
+        assert!(
+            detected,
+            "expected ReadDirectoryChangesW to detect file creation"
+        );
 
         // Stopping watchers must release the directory handle immediately so removal succeeds.
         FileSystem::stop_all_watchers();
@@ -1561,7 +1643,9 @@ mod tests {
         let wait = |take: fn() -> Vec<String>| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
             while std::time::Instant::now() < deadline {
-                if take().contains(&key) { return; }
+                if take().contains(&key) {
+                    return;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             panic!("missing watcher notification for {key}");
@@ -1604,7 +1688,10 @@ mod tests {
         let sub = dir.join("nested");
         fs::create_dir_all(&sub).unwrap();
         let dir_str = dir.to_string_lossy().into_owned();
-        let expected_key = dir_str.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        let expected_key = dir_str
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase();
 
         FileSystem::stop_all_watchers();
         let _ = FileSystem::take_dir_changes();
@@ -1624,10 +1711,14 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        assert!(detected, "expected recursive ReadDirectoryChangesW to detect nested file creation");
+        assert!(
+            detected,
+            "expected recursive ReadDirectoryChangesW to detect nested file creation"
+        );
 
         FileSystem::stop_all_watchers();
-        fs::remove_dir_all(&dir).expect("recursive watched directory handle should be released on stop");
+        fs::remove_dir_all(&dir)
+            .expect("recursive watched directory handle should be released on stop");
     }
 
     #[test]
@@ -1715,10 +1806,16 @@ mod tests {
         assert_eq!(final_snap.overwritten_destinations.len(), 1);
         assert!(final_snap.transferred_bytes >= big_data.len() as f64);
 
-        assert_eq!(fs::read(dst_dir.join("large.bin")).unwrap().len(), big_data.len());
+        assert_eq!(
+            fs::read(dst_dir.join("large.bin")).unwrap().len(),
+            big_data.len()
+        );
         assert_eq!(fs::read_to_string(&skip_dst).unwrap(), "old");
         assert_eq!(fs::read_to_string(&ow_dst).unwrap(), "updated-content");
-        assert_eq!(fs::read_to_string(dst_dir.join("dup - Copy.txt")).unwrap(), "dup-new");
+        assert_eq!(
+            fs::read_to_string(dst_dir.join("dup - Copy.txt")).unwrap(),
+            "dup-new"
+        );
 
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1769,14 +1866,14 @@ mod tests {
             final_snap.error
         );
         if final_snap.state == TransferJobState::Cancelled {
-            assert_eq!(
-                fs::read_to_string(&existing_dst).unwrap(),
-                "keep-me-intact"
-            );
+            assert_eq!(fs::read_to_string(&existing_dst).unwrap(), "keep-me-intact");
         }
         for entry in fs::read_dir(&dst_dir).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            assert!(!name.starts_with(".velofiles_replace_tmp_"), "leaked tmp: {name}");
+            assert!(
+                !name.starts_with(".velofiles_replace_tmp_"),
+                "leaked tmp: {name}"
+            );
         }
 
         fs::remove_dir_all(&root).unwrap();
@@ -1838,7 +1935,10 @@ mod tests {
         };
         FileSystem::release_transfer_job(job_id);
         assert_eq!(done_snap.state, TransferJobState::Done);
-        assert_eq!(fs::metadata(dst_dir.join("payload.bin")).unwrap().len(), payload.len() as u64);
+        assert_eq!(
+            fs::metadata(dst_dir.join("payload.bin")).unwrap().len(),
+            payload.len() as u64
+        );
 
         // 2. Cancel while paused must wake worker immediately without deadlocking.
         let dst_dir2 = root.join("dst2");
@@ -1882,7 +1982,7 @@ mod tests {
     fn make_pseudo_random_bytes(len: usize, seed: u32) -> Vec<u8> {
         let mut out = vec![0u8; len];
         let mut state = seed;
-        for chunk in out.chunks_exact_mut(4) {
+        for chunk in out.as_chunks_mut::<4>().0 {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             chunk.copy_from_slice(&state.to_le_bytes());
         }
@@ -1901,7 +2001,11 @@ mod tests {
 
         let big_payload = vec![0x42u8; 512 * 1024];
         fs::write(src_dir.join("alpha.bin"), &big_payload).unwrap();
-        fs::write(src_dir.join("nested").join("beta.txt"), "hello archive progress").unwrap();
+        fs::write(
+            src_dir.join("nested").join("beta.txt"),
+            "hello archive progress",
+        )
+        .unwrap();
 
         for (idx, fmt) in [
             ArchiveFormat::Zip,
@@ -1961,7 +2065,9 @@ mod tests {
             assert!(ext_snap.processed_bytes > 0.0);
             let final_dir = PathBuf::from(ext_snap.output_path.expect("extract output missing"));
             assert_eq!(
-                fs::read(final_dir.join("payload").join("alpha.bin")).unwrap().len(),
+                fs::read(final_dir.join("payload").join("alpha.bin"))
+                    .unwrap()
+                    .len(),
                 big_payload.len()
             );
             assert_eq!(
@@ -1986,7 +2092,11 @@ mod tests {
 
         // 1. Compress ~4 MB pseudo-random payload as .7z and cancel immediately
         let rand_file = src_dir.join("noise.bin");
-        fs::write(&rand_file, make_pseudo_random_bytes(4 * 1024 * 1024, 0xCAFE_BABE)).unwrap();
+        fs::write(
+            &rand_file,
+            make_pseudo_random_bytes(4 * 1024 * 1024, 0xCAFE_BABE),
+        )
+        .unwrap();
 
         let comp_id = FileSystem::start_compress_job(
             vec![rand_file.to_string_lossy().into_owned()],
@@ -2150,7 +2260,11 @@ mod tests {
         fs::create_dir_all(&dir_3d).unwrap();
         fs::create_dir_all(&dir_meta).unwrap();
 
-        fs::write(dir_3d.join("3dmodel.model"), "<model><metadata name=\"Title\">Bench</metadata></model>").unwrap();
+        fs::write(
+            dir_3d.join("3dmodel.model"),
+            "<model><metadata name=\"Title\">Bench</metadata></model>",
+        )
+        .unwrap();
         fs::write(dir_meta.join("plate_1.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         fs::write(dir_meta.join("slice_info.config"), "printer=Bambu").unwrap();
         fs::write(src_dir.join("readme.txt"), "root note").unwrap();
@@ -2169,14 +2283,9 @@ mod tests {
             (ArchiveFormat::TarXz, "packtxz", false),
             (ArchiveFormat::Zip, "model", true),
         ] {
-            let mut archive_path = archive::compress_entries(
-                &sources,
-                &root.to_string_lossy(),
-                fmt,
-                Some(name),
-                None,
-            )
-            .unwrap();
+            let mut archive_path =
+                archive::compress_entries(&sources, &root.to_string_lossy(), fmt, Some(name), None)
+                    .unwrap();
             if is_3mf {
                 let renamed = root.join("model.3mf");
                 fs::rename(&archive_path, &renamed).unwrap();
@@ -2228,7 +2337,13 @@ mod tests {
                 fs::create_dir_all(&full_out).unwrap();
                 archive::extract_archive(&archive_path, &full_out.to_string_lossy(), true, None)
                     .unwrap();
-                assert!(full_out.join("model").join("3D").join("3dmodel.model").is_file());
+                assert!(
+                    full_out
+                        .join("model")
+                        .join("3D")
+                        .join("3dmodel.model")
+                        .is_file()
+                );
             }
         }
 
@@ -2272,7 +2387,11 @@ mod tests {
         let root_str = root.to_string_lossy().into_owned();
 
         let without_hidden = ops::list_dir(&root_str, false).unwrap();
-        let names_off: Vec<&str> = without_hidden.entries.iter().map(|e| e.name.as_str()).collect();
+        let names_off: Vec<&str> = without_hidden
+            .entries
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert!(names_off.contains(&"photo.jpg"));
         assert!(names_off.contains(&".cargo"));
         assert!(names_off.contains(&"Pictures"));
@@ -2280,7 +2399,11 @@ mod tests {
         assert!(!names_off.contains(&"desktop.ini"));
 
         let with_hidden = ops::list_dir(&root_str, true).unwrap();
-        let names_on: Vec<&str> = with_hidden.entries.iter().map(|e| e.name.as_str()).collect();
+        let names_on: Vec<&str> = with_hidden
+            .entries
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert!(names_on.contains(&"photo.jpg"));
         assert!(names_on.contains(&".cargo"));
         assert!(names_on.contains(&"Pictures"));
@@ -2370,29 +2493,25 @@ mod tests {
             (ArchiveFormat::SevenZ, "pack_7z"),
             (ArchiveFormat::TarGz, "pack_tgz"),
         ] {
-            let archive_path = archive::compress_entries(
-                &sources,
-                &root.to_string_lossy(),
-                fmt,
-                Some(name),
-                None,
-            )
-            .unwrap();
+            let archive_path =
+                archive::compress_entries(&sources, &root.to_string_lossy(), fmt, Some(name), None)
+                    .unwrap();
 
             let dest = root.join(format!("dest_{name}"));
             fs::create_dir_all(dest.join("docs")).unwrap();
             fs::write(dest.join("alpha.txt"), "OLD-ALPHA").unwrap();
             fs::write(dest.join("docs").join("beta.txt"), "OLD-BETA").unwrap();
 
-            let conflicts = archive::inspect_extract_conflicts(
-                &archive_path,
-                &dest.to_string_lossy(),
-                None,
-            )
-            .unwrap();
+            let conflicts =
+                archive::inspect_extract_conflicts(&archive_path, &dest.to_string_lossy(), None)
+                    .unwrap();
             let rels: Vec<&str> = conflicts.iter().map(|c| c.relative_path.as_str()).collect();
             // Existing directory "docs" is NOT flagged as a conflict; only the 2 colliding files are.
-            assert_eq!(rels.len(), 2, "expected 2 conflicts for {name}, got {rels:?}");
+            assert_eq!(
+                rels.len(),
+                2,
+                "expected 2 conflicts for {name}, got {rels:?}"
+            );
             assert!(rels.contains(&"alpha.txt"));
             assert!(rels.contains(&"docs/beta.txt"));
 
@@ -2416,7 +2535,10 @@ mod tests {
             )
             .unwrap();
 
-            assert_eq!(fs::read_to_string(dest.join("alpha.txt")).unwrap(), "OLD-ALPHA");
+            assert_eq!(
+                fs::read_to_string(dest.join("alpha.txt")).unwrap(),
+                "OLD-ALPHA"
+            );
             assert_eq!(
                 fs::read_to_string(dest.join("docs").join("beta.txt")).unwrap(),
                 "OLD-BETA"
@@ -2425,7 +2547,10 @@ mod tests {
                 fs::read_to_string(dest.join("docs").join("beta - Copy.txt")).unwrap(),
                 "NEW-BETA"
             );
-            assert_eq!(fs::read_to_string(dest.join("fresh.txt")).unwrap(), "NEW-FRESH");
+            assert_eq!(
+                fs::read_to_string(dest.join("fresh.txt")).unwrap(),
+                "NEW-FRESH"
+            );
 
             // Now extract with Overwrite on alpha.txt -> replaces existing content.
             archive::extract_archive_with_conflicts(
@@ -2440,7 +2565,10 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert_eq!(fs::read_to_string(dest.join("alpha.txt")).unwrap(), "NEW-ALPHA");
+            assert_eq!(
+                fs::read_to_string(dest.join("alpha.txt")).unwrap(),
+                "NEW-ALPHA"
+            );
         }
 
         fs::remove_dir_all(&root).unwrap();
@@ -2477,7 +2605,12 @@ mod tests {
         ];
         for i in 0..48usize {
             if i % 3 == 2 {
-                sources.push(stage.join(format!("root_{i:02}.dat")).to_string_lossy().into_owned());
+                sources.push(
+                    stage
+                        .join(format!("root_{i:02}.dat"))
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
         }
 
@@ -2555,10 +2688,19 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(fs::read(dest2.join("dir_a").join("file_00.dat")).unwrap(), b"KEEP-EXISTING");
-        assert_eq!(fs::read(dest2.join("root_02.dat")).unwrap(), b"KEEP-BOTH-OLD");
+        assert_eq!(
+            fs::read(dest2.join("dir_a").join("file_00.dat")).unwrap(),
+            b"KEEP-EXISTING"
+        );
+        assert_eq!(
+            fs::read(dest2.join("root_02.dat")).unwrap(),
+            b"KEEP-BOTH-OLD"
+        );
         let expected_02 = &expected.iter().find(|(r, _)| r == "root_02.dat").unwrap().1;
-        assert_eq!(fs::read(dest2.join("root_02 - Copy.dat")).unwrap(), *expected_02);
+        assert_eq!(
+            fs::read(dest2.join("root_02 - Copy.dat")).unwrap(),
+            *expected_02
+        );
         let expected_05 = &expected.iter().find(|(r, _)| r == "root_05.dat").unwrap().1;
         assert_eq!(fs::read(dest2.join("root_05.dat")).unwrap(), *expected_05);
 
@@ -2649,7 +2791,12 @@ mod tests {
         FileSystem::release_delete_job(job_id);
 
         let snap = final_snap.expect("long-path delete job should finish");
-        assert_eq!(snap.state, TransferJobState::Done, "error: {:?}", snap.error);
+        assert_eq!(
+            snap.state,
+            TransferJobState::Done,
+            "error: {:?}",
+            snap.error
+        );
         assert_eq!(snap.total_items, 10); // deep_root + 8 segments + leaf_file.txt
         assert_eq!(snap.processed_items, 10);
         assert_eq!(snap.deleted_bytes, 9.0);
@@ -2792,7 +2939,10 @@ mod tests {
         fs::write(src_dir.join("note.txt"), "top secret payload").unwrap();
 
         let pw = "VeloFiles#2026";
-        for (fmt, name) in [(ArchiveFormat::Zip, "enc_zip"), (ArchiveFormat::SevenZ, "enc_7z")] {
+        for (fmt, name) in [
+            (ArchiveFormat::Zip, "enc_zip"),
+            (ArchiveFormat::SevenZ, "enc_7z"),
+        ] {
             let archive_path = archive::compress_entries(
                 &[src_dir.to_string_lossy().into_owned()],
                 &root.to_string_lossy(),
@@ -2846,13 +2996,9 @@ mod tests {
                 "top secret payload"
             );
 
-            let extracted = archive::extract_archive(
-                &archive_path,
-                &out_dir.to_string_lossy(),
-                true,
-                Some(pw),
-            )
-            .unwrap();
+            let extracted =
+                archive::extract_archive(&archive_path, &out_dir.to_string_lossy(), true, Some(pw))
+                    .unwrap();
             assert_eq!(
                 fs::read_to_string(Path::new(&extracted).join("secret").join("note.txt")).unwrap(),
                 "top secret payload"
@@ -2875,7 +3021,9 @@ mod tests {
         let mut expected_payloads: Vec<(String, Vec<u8>)> = Vec::with_capacity(40);
         for i in 0..40usize {
             let name = format!("item_{i:02}.dat");
-            let data: Vec<u8> = (0..(1024 + i * 97)).map(|b| ((b + i * 7) % 251) as u8).collect();
+            let data: Vec<u8> = (0..(1024 + i * 97))
+                .map(|b| ((b + i * 7) % 251) as u8)
+                .collect();
             let p = src_dir.join(&name);
             fs::write(&p, &data).unwrap();
             let policy = match i {
@@ -2916,7 +3064,12 @@ mod tests {
         FileSystem::release_transfer_job(job_id);
 
         let snap = final_snap.expect("parallel batch transfer should finish");
-        assert_eq!(snap.state, TransferJobState::Done, "error: {:?}", snap.error);
+        assert_eq!(
+            snap.state,
+            TransferJobState::Done,
+            "error: {:?}",
+            snap.error
+        );
         assert_eq!(snap.total_items, 40);
         assert_eq!(snap.processed_items, 40);
         assert_eq!(snap.skipped_count, 1);
@@ -2930,8 +3083,14 @@ mod tests {
         }
 
         // Verify exact file contents
-        assert_eq!(fs::read(dst_dir.join("item_00.dat")).unwrap(), b"KEEP-EXISTING-00");
-        assert_eq!(fs::read(dst_dir.join("item_01.dat")).unwrap(), b"KEEP-BOTH-OLD-01");
+        assert_eq!(
+            fs::read(dst_dir.join("item_00.dat")).unwrap(),
+            b"KEEP-EXISTING-00"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("item_01.dat")).unwrap(),
+            b"KEEP-BOTH-OLD-01"
+        );
         assert_eq!(
             fs::read(dst_dir.join("item_01 - Copy.dat")).unwrap(),
             expected_payloads[1].1
@@ -2983,7 +3142,12 @@ mod tests {
         FileSystem::release_transfer_job(tree_job);
 
         let tree_snap = tree_snap.expect("parallel tree copy should finish");
-        assert_eq!(tree_snap.state, TransferJobState::Done, "error: {:?}", tree_snap.error);
+        assert_eq!(
+            tree_snap.state,
+            TransferJobState::Done,
+            "error: {:?}",
+            tree_snap.error
+        );
         assert_eq!(tree_snap.completed.len(), 1);
         for (rel, data) in &tree_expected {
             assert_eq!(
@@ -3116,7 +3280,10 @@ mod tests {
         // Verify zero leftover temp files in dup_dir
         for entry in fs::read_dir(&dir_b).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            assert!(!name.starts_with(".velofiles_hl_"), "leaked temp file: {name}");
+            assert!(
+                !name.starts_with(".velofiles_hl_"),
+                "leaked temp file: {name}"
+            );
         }
 
         // Re-running on an already-linked pair must be an idempotent no-op

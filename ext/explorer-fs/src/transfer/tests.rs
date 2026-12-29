@@ -369,7 +369,10 @@ fn move_cleanup_and_overwrite_backup_remove_readonly_files() {
     .unwrap();
     manifest.remove_sources(&source, &dest).unwrap();
     assert!(!source.exists());
-    assert_eq!(fs::read(dest.join("nested/packed.idx")).unwrap(), b"readonly-source");
+    assert_eq!(
+        fs::read(dest.join("nested/packed.idx")).unwrap(),
+        b"readonly-source"
+    );
 
     // Overwriting an existing folder containing a read-only file removes its temp backup cleanly.
     fs::create_dir(&existing).unwrap();
@@ -378,12 +381,19 @@ fn move_cleanup_and_overwrite_backup_remove_readonly_files() {
     let mut old_perms = fs::metadata(&ro_old).unwrap().permissions();
     old_perms.set_readonly(true);
     fs::set_permissions(&ro_old, old_perms).unwrap();
-    let (cleanup, _) = crate::ops::transfer_target(&dest, &existing, TransferKind::Copy, true, |log| {
-        copy_recursive_chunked(&dest, &existing, &mut buf, &job, 0, None, true, log)
-    })
-    .unwrap();
-    assert!(cleanup.is_none(), "unexpected backup cleanup warning: {cleanup:?}");
-    assert_eq!(fs::read(existing.join("nested/packed.idx")).unwrap(), b"readonly-source");
+    let (cleanup, _) =
+        crate::ops::transfer_target(&dest, &existing, TransferKind::Copy, true, |log| {
+            copy_recursive_chunked(&dest, &existing, &mut buf, &job, 0, None, true, log)
+        })
+        .unwrap();
+    assert!(
+        cleanup.is_none(),
+        "unexpected backup cleanup warning: {cleanup:?}"
+    );
+    assert_eq!(
+        fs::read(existing.join("nested/packed.idx")).unwrap(),
+        b"readonly-source"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

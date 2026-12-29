@@ -208,8 +208,8 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
         }
 
         let name = &data.cFileName;
-        let is_dot = name[0] == b'.' as u16
-            && (name[1] == 0 || (name[1] == b'.' as u16 && name[2] == 0));
+        let is_dot =
+            name[0] == b'.' as u16 && (name[1] == 0 || (name[1] == b'.' as u16 && name[2] == 0));
 
         if !is_dot {
             let attrs = data.dwFileAttributes;
@@ -355,7 +355,8 @@ fn worker_loop(job: Arc<FolderSizeJob>, accums: Arc<Vec<FolderAccum>>) {
                 acc.bytes.fetch_add(outcome.bytes, Ordering::Relaxed);
             }
             if outcome.file_count > 0 {
-                acc.file_count.fetch_add(outcome.file_count, Ordering::Relaxed);
+                acc.file_count
+                    .fetch_add(outcome.file_count, Ordering::Relaxed);
             }
 
             if let Some(next_dir) = outcome.subdirs.pop() {

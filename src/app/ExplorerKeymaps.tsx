@@ -1,3 +1,4 @@
+import { activeModal } from "../store/plugins/extensions/kernel";
 // Window-scoped keyboard shortcut bindings for the Explorer shell and file list.
 import type { InputRef, KeyBindingOptions } from "nsh";
 import { cleanup, effect, keymap } from "nsh";
@@ -22,17 +23,6 @@ import {
   closeLauncher,
   closeProperties,
   closeQuickLook,
-  cancelDeleteTidyRule,
-  closeTidyRuleDialog,
-  closeTidyDryRunDialog,
-  closeSmartRulesTransferDialog,
-  pendingDeleteTidyRule,
-  tidyRuleDialog,
-  tidyDryRunDialog,
-  smartRulesTransferDialog,
-  closeSmartCollectionDialog,
-  cancelDeleteSmartCollection,
-  pendingDeleteSmartCollection,
   closeTab,
   completeOnboarding,
   confirmDelete,
@@ -90,7 +80,6 @@ import {
   settingsOpen,
   shortcutKey,
   shortcutRecording,
-  smartCollectionDialog,
   stepQuickLook,
   switchActivePane,
   tabs,
@@ -347,12 +336,7 @@ export function canNavigateFileList(): boolean {
   return (
     shortcutRecording() === null &&
     !activeDialog() &&
-    !pendingDeleteTidyRule() &&
-    !tidyRuleDialog() &&
-    !tidyDryRunDialog() &&
-    !smartRulesTransferDialog() &&
-    !smartCollectionDialog() &&
-    !pendingDeleteSmartCollection() &&
+    !activeModal() &&
     !inlineRename() &&
     !conflictPrompt() &&
     !editingPath() &&
@@ -370,12 +354,7 @@ export function canToggleQuickLook(): boolean {
   if (
     shortcutRecording() !== null ||
     activeDialog() ||
-    pendingDeleteTidyRule() ||
-    tidyRuleDialog() ||
-    tidyDryRunDialog() ||
-    smartRulesTransferDialog() ||
-    smartCollectionDialog() ||
-    pendingDeleteSmartCollection() ||
+    activeModal() ||
     inlineRename() ||
     conflictPrompt() ||
     settingsOpen() ||
@@ -541,12 +520,7 @@ export function bindExplorerWindowKeymaps(options: {
       () => {
         if (
           activeDialog() ||
-          pendingDeleteTidyRule() ||
-          tidyRuleDialog() ||
-          tidyDryRunDialog() ||
-          smartRulesTransferDialog() ||
-          smartCollectionDialog() ||
-          pendingDeleteSmartCollection() ||
+      activeModal() ||
           conflictPrompt() ||
           settingsOpen() ||
           quickLookEntry() ||
@@ -588,18 +562,8 @@ export function bindExplorerWindowKeymaps(options: {
           cancelConflictPrompt();
         } else if (activeDialog()) {
           closeDialog();
-        } else if (pendingDeleteTidyRule()) {
-          cancelDeleteTidyRule();
-        } else if (tidyRuleDialog()) {
-          closeTidyRuleDialog();
-        } else if (tidyDryRunDialog()) {
-          closeTidyDryRunDialog();
-        } else if (smartRulesTransferDialog()) {
-          closeSmartRulesTransferDialog();
-        } else if (pendingDeleteSmartCollection()) {
-          cancelDeleteSmartCollection();
-        } else if (smartCollectionDialog()) {
-          closeSmartCollectionDialog();
+    } else if (activeModal()) {
+      activeModal()![1]();
         } else if (editingPath()) {
           setEditingPath(false);
         } else if (searchQuery()) {

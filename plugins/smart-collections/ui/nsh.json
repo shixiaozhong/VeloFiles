@@ -1,0 +1,5 @@
+{
+  "name": "Smart Collections",
+  "id": "io.github.shixiaozhong.velofiles.official.smart-collections",
+  "entry": "Extension.tsx"
+}

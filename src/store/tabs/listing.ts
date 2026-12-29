@@ -1,7 +1,7 @@
+import { folderInfo } from "../plugins/extensions/kernel";
 import { computed, resource } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { archivePasswordsVersion } from "../archivePasswords";
-import { isSmartView, smartCollectionForPath, smartCollectionsVersion, smartCollectionUsesTags } from "../smartCollections";
 import { showHidden } from "../prefs";
 import { isTagView, tagsVersion } from "../tags";
 import {
@@ -30,13 +30,13 @@ export function createPaneListings(
     const hidden = showHidden() ? 1 : 0;
     const tick = _leftRefreshTick();
     const tagVer =
-      isTagView(path) || (isSmartView(path) && smartCollectionUsesTags(smartCollectionForPath(path)))
+      isTagView(path) || (folderInfo(path)?.usesTags)
         ? tagsVersion()
         : 0;
-    const smartVer = isSmartView(path) ? smartCollectionsVersion() : 0;
+    const providerVersion = folderInfo(path)?.version ?? 0;
     const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
     const wslVer = isLinuxView(path) ? wslVersion() : 0;
-    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${smartVer}`;
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${providerVersion}`;
   });
 
   const _leftListing = resource(
@@ -55,13 +55,13 @@ export function createPaneListings(
     const hidden = showHidden() ? 1 : 0;
     const tick = _rightRefreshTick();
     const tagVer =
-      isTagView(path) || (isSmartView(path) && smartCollectionUsesTags(smartCollectionForPath(path)))
+      isTagView(path) || (folderInfo(path)?.usesTags)
         ? tagsVersion()
         : 0;
-    const smartVer = isSmartView(path) ? smartCollectionsVersion() : 0;
+    const providerVersion = folderInfo(path)?.version ?? 0;
     const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
     const wslVer = isLinuxView(path) ? wslVersion() : 0;
-    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${smartVer}`;
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${providerVersion}`;
   });
 
   const _rightListing = resource(

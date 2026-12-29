@@ -53,12 +53,7 @@ pub fn list_drives() -> Vec<DriveInfo> {
         let mut total = 0u64;
         let mut total_free = 0u64;
         let ok = unsafe {
-            GetDiskFreeSpaceExW(
-                wide.as_ptr(),
-                &mut free_avail,
-                &mut total,
-                &mut total_free,
-            )
+            GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_avail, &mut total, &mut total_free)
         };
 
         let mut vol_buf = [0u16; 260];

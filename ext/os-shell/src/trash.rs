@@ -110,7 +110,7 @@ pub(crate) fn parse_windows_recycle_i_file(bytes: &[u8]) -> Option<(String, u64,
     };
 
     let mut units = Vec::with_capacity(utf16_slice.len() / 2);
-    for chunk in utf16_slice.chunks_exact(2) {
+    for chunk in utf16_slice.as_chunks::<2>().0 {
         let code = u16::from_le_bytes([chunk[0], chunk[1]]);
         if code == 0 {
             break;
@@ -321,9 +321,7 @@ pub fn list_trash() -> Result<Vec<TrashItem>, String> {
     };
     let mut items = Vec::new();
     for drive in crate::drives::list_drives() {
-        let bin_dir = PathBuf::from(&drive.path)
-            .join("$Recycle.Bin")
-            .join(&sid);
+        let bin_dir = PathBuf::from(&drive.path).join("$Recycle.Bin").join(&sid);
         let Ok(read_dir) = fs::read_dir(&bin_dir) else {
             continue;
         };
@@ -344,7 +342,9 @@ pub fn list_trash() -> Result<Vec<TrashItem>, String> {
             let Ok(bytes) = fs::read(&i_path) else {
                 continue;
             };
-            let Some((original_path, parsed_size, deleted_ms)) = parse_windows_recycle_i_file(&bytes) else {
+            let Some((original_path, parsed_size, deleted_ms)) =
+                parse_windows_recycle_i_file(&bytes)
+            else {
                 continue;
             };
             let orig = Path::new(&original_path);
@@ -517,7 +517,11 @@ pub fn list_trash() -> Result<Vec<TrashItem>, String> {
             original_path: p.to_string_lossy().into_owned(),
             original_dir: dir.to_string_lossy().into_owned(),
             is_dir: meta.is_dir(),
-            size: if meta.is_dir() { 0.0 } else { meta.len() as f64 },
+            size: if meta.is_dir() {
+                0.0
+            } else {
+                meta.len() as f64
+            },
             deleted_ms,
         });
     }
@@ -533,7 +537,9 @@ pub fn restore_trash_item(id: &str) -> Result<Option<String>, String> {
     let home = std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    let name = src.file_name().ok_or_else(|| format!("Invalid path: {id}"))?;
+    let name = src
+        .file_name()
+        .ok_or_else(|| format!("Invalid path: {id}"))?;
     let target = unique_restore_target(&home.join(name));
     move_across_volumes(&src, &target)?;
     Ok(Some(target.to_string_lossy().into_owned()))
@@ -601,11 +607,11 @@ pub(crate) fn exceeds_size_limit(paths: &[PathBuf], limit_bytes: u64) -> bool {
             if acc > limit_bytes {
                 return true;
             }
-        } else if meta.is_dir() {
-            if let Ok(entries) = fs::read_dir(&cur) {
-                for entry in entries.flatten() {
-                    stack.push(entry.path());
-                }
+        } else if meta.is_dir()
+            && let Ok(entries) = fs::read_dir(&cur)
+        {
+            for entry in entries.flatten() {
+                stack.push(entry.path());
             }
         }
     }
@@ -751,9 +757,8 @@ mod win_recycle {
         let vol_len = vol_buf.iter().position(|&c| c == 0).unwrap_or(0);
         let vol_str = String::from_utf16_lossy(&vol_buf[..vol_len]);
         let guid = super::extract_volume_guid(&vol_str)?;
-        let reg_key = format!(
-            r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{guid}"
-        );
+        let reg_key =
+            format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{guid}");
         let nuke_on_delete = read_hkcu_dword(&reg_key, "NukeOnDelete").unwrap_or(0) != 0;
         let max_capacity_mb = read_hkcu_dword(&reg_key, "MaxCapacity").unwrap_or(0);
         let max_capacity_bytes = if max_capacity_mb > 0 {
@@ -943,8 +948,10 @@ mod win_recycle {
                 }
             }
         }
-        ctx.total_bytes
-            .store(if all_measured { grand_total } else { 0 }, Ordering::Relaxed);
+        ctx.total_bytes.store(
+            if all_measured { grand_total } else { 0 },
+            Ordering::Relaxed,
+        );
         Ok(known_limit)
     }
 
@@ -1082,11 +1089,7 @@ mod win_recycle {
         ) -> windows::core::Result<()> {
             Ok(())
         }
-        fn UpdateProgress(
-            &self,
-            iworktotal: u32,
-            iworksofar: u32,
-        ) -> windows::core::Result<()> {
+        fn UpdateProgress(&self, iworktotal: u32, iworksofar: u32) -> windows::core::Result<()> {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(E_ABORT.into());
             }
@@ -1156,10 +1159,12 @@ mod win_recycle {
                     .name("velofiles-trash-sta".to_owned())
                     .spawn(move || move_to_trash_with_progress(&paths_owned, &ctx_owned))
                 {
-                    Ok(handle) => handle
-                        .join()
-                        .unwrap_or_else(|_| TrashOutcome::Error("Recycle Bin STA worker panicked.".to_owned())),
-                    Err(e) => TrashOutcome::Error(format!("Could not spawn Recycle Bin STA thread: {e}")),
+                    Ok(handle) => handle.join().unwrap_or_else(|_| {
+                        TrashOutcome::Error("Recycle Bin STA worker panicked.".to_owned())
+                    }),
+                    Err(e) => {
+                        TrashOutcome::Error(format!("Could not spawn Recycle Bin STA thread: {e}"))
+                    }
                 };
             }
             let _com_guard = ComGuard(hr_init.is_ok());
@@ -1172,7 +1177,9 @@ mod win_recycle {
 
             let op: IFileOperation = match CoCreateInstance(&FileOperation, None, CLSCTX_ALL) {
                 Ok(v) => v,
-                Err(e) => return TrashOutcome::Error(format!("Could not create IFileOperation: {e}")),
+                Err(e) => {
+                    return TrashOutcome::Error(format!("Could not create IFileOperation: {e}"));
+                }
             };
 
             let flags = FOF_ALLOWUNDO
@@ -1234,7 +1241,10 @@ mod win_recycle {
             } else {
                 op.PerformOperations()
             };
-            let aborted = op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false);
+            let aborted = op
+                .GetAnyOperationsAborted()
+                .map(|b| b.as_bool())
+                .unwrap_or(false);
             let _ = op.Unadvise(cookie);
 
             if ctx.cancel.load(Ordering::Relaxed) {
@@ -1302,8 +1312,7 @@ fn move_to_trash(paths: &[String]) -> Result<(), String> {
 #[cfg(not(windows))]
 fn move_to_trash(paths: &[String]) -> Result<(), String> {
     let trash_dir = posix_trash_files_dir();
-    fs::create_dir_all(&trash_dir)
-        .map_err(|e| format!("Could not access Trash directory: {e}"))?;
+    fs::create_dir_all(&trash_dir).map_err(|e| format!("Could not access Trash directory: {e}"))?;
     for p in paths {
         let src = Path::new(p);
         let name = src
@@ -1446,7 +1455,12 @@ pub fn start_trash_job(paths: Vec<String>) -> u32 {
 pub fn poll_trash_job(job_id: u32) -> Option<TrashJobProgress> {
     let job = trash_jobs_map().lock().ok()?.get(&job_id).cloned()?;
     let (state, error) = job.state.lock().ok()?.clone();
-    let current_name = job.current_name.lock().ok().map(|s| s.clone()).unwrap_or_default();
+    let current_name = job
+        .current_name
+        .lock()
+        .ok()
+        .map(|s| s.clone())
+        .unwrap_or_default();
     Some(TrashJobProgress {
         job_id: job.id,
         state,

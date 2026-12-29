@@ -1,0 +1,5 @@
+{
+  "name": "Ambient Wallpaper & Opacity",
+  "id": "io.github.shixiaozhong.velofiles.official.ambient-wallpaper",
+  "entry": "Extension.tsx"
+}

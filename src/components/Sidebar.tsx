@@ -1,3 +1,6 @@
+import { PluginViews } from "./ExtensionSlots";
+import { activeModal } from "../store/plugins/extensions/kernel";
+import { ExtensionButtons } from "./ExtensionSlots";
 import { compactPress, focusRing, navigationStyle, rowFeedback } from "../ui/chrome";
 // Navigation sidebar composing Quick Access, Favorites/Tags, Cloud Drives, This PC tree, WSL, Trash, and Settings footer.
 import { computed, linkedSignal, Scroll, signal, View } from "nsh";
@@ -20,7 +23,6 @@ import {
   settingsOpen,
   smoothScrolling,
   chromeTranslucent,
-  smartCollectionDialog,
   TRASH_VIEW_PATH,
 } from "../store";
 import { ContextMenu, Icon, MenuItem, Separator, Text } from "../ui";
@@ -49,7 +51,7 @@ export function Sidebar() {
 
   const sidebarOverlaysIdle = () =>
     !activeDialog() &&
-    !smartCollectionDialog() &&
+    !activeModal() &&
     !settingsOpen() &&
     !quickLookEntry() &&
     !propertiesEntry() &&
@@ -120,6 +122,8 @@ export function Sidebar() {
         <Separator class="my-0" />
 
         {/* Draggable Favorites / Tags / Smart Collections Tabbed Section */}
+        <ExtensionButtons slot="sidebar" />
+        <PluginViews slot="sidebar.sections" />
         <SidebarFavoritesSection
           favoritesOpen={() => favoritesOpen()}
           setFavoritesOpen={(open) => favoritesOpen.set(open)}
@@ -182,6 +186,7 @@ export function Sidebar() {
           </View>
         </View>
       </Scroll>
+      <PluginViews slot="sidebar.footer" />
 
 
       <SidebarFooter />

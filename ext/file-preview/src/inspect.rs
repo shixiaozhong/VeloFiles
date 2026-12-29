@@ -77,13 +77,58 @@ pub fn language_for_ext(ext: &str) -> &'static str {
 fn is_known_binary_ext(ext: &str) -> bool {
     matches!(
         ext,
-        "zip" | "7z" | "3mf" | "tar" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "tzst"
-            | "rar" | "gz" | "stl" | "glb" | "obj" | "gltf"
-            | "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" | "wma"
-            | "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
-            | "exe" | "msi" | "dll" | "so" | "dylib" | "app" | "bin" | "deb" | "rpm"
-            | "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx"
-            | "ttf" | "otf" | "woff" | "woff2"
+        "zip"
+            | "7z"
+            | "3mf"
+            | "tar"
+            | "tgz"
+            | "bz2"
+            | "tbz2"
+            | "xz"
+            | "txz"
+            | "zst"
+            | "tzst"
+            | "rar"
+            | "gz"
+            | "stl"
+            | "glb"
+            | "obj"
+            | "gltf"
+            | "mp3"
+            | "wav"
+            | "flac"
+            | "aac"
+            | "m4a"
+            | "ogg"
+            | "opus"
+            | "wma"
+            | "mp4"
+            | "mkv"
+            | "mov"
+            | "avi"
+            | "webm"
+            | "wmv"
+            | "m4v"
+            | "exe"
+            | "msi"
+            | "dll"
+            | "so"
+            | "dylib"
+            | "app"
+            | "bin"
+            | "deb"
+            | "rpm"
+            | "pdf"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "ttf"
+            | "otf"
+            | "woff"
+            | "woff2"
     )
 }
 
@@ -126,7 +171,9 @@ pub fn read_text(path: &str, max_bytes: u32) -> Result<TextPreview, String> {
 
     let mut file = fs::File::open(target).map_err(|e| format!("Cannot open file: {e}"))?;
     let mut buf = vec![0u8; limit + 1];
-    let n = file.read(&mut buf).map_err(|e| format!("Read failed: {e}"))?;
+    let n = file
+        .read(&mut buf)
+        .map_err(|e| format!("Read failed: {e}"))?;
     let truncated = n > limit;
     let slice = &buf[..n.min(limit)];
 
@@ -189,23 +236,23 @@ pub fn inspect(
     }
 
     // 1.5. SVG vector images (rasterize via resvg while keeping XML source for toggle/fallback)
-    if ext == "svg" {
-        if let Ok(rendered) = svg::render_svg_file(target, 1600) {
-            let text = read_text(path, max_bytes).ok();
-            let mut res = empty_result(PreviewMode::Svg, total_bytes);
-            res.file_url = rendered.image_url;
-            res.svg_width = rendered.width;
-            res.svg_height = rendered.height;
-            res.language = "xml".to_owned();
-            if let Some(t) = text {
-                if !t.is_binary {
-                    res.content = t.content;
-                    res.truncated = t.truncated;
-                    res.line_count = t.line_count;
-                }
-            }
-            return Ok(res);
+    if ext == "svg"
+        && let Ok(rendered) = svg::render_svg_file(target, 1600)
+    {
+        let text = read_text(path, max_bytes).ok();
+        let mut res = empty_result(PreviewMode::Svg, total_bytes);
+        res.file_url = rendered.image_url;
+        res.svg_width = rendered.width;
+        res.svg_height = rendered.height;
+        res.language = "xml".to_owned();
+        if let Some(t) = text
+            && !t.is_binary
+        {
+            res.content = t.content;
+            res.truncated = t.truncated;
+            res.line_count = t.line_count;
         }
+        return Ok(res);
     }
 
     // 1a. Native video & audio media
@@ -233,7 +280,7 @@ pub fn inspect(
 
     let _ = model3d_max_tris;
 
-    // 2. Known binary / 3D model files (3D geometry is handled by the optional `official.model3d-preview` plugin) -> clean summary card
+    // 2. Known binary / 3D model files (3D geometry is handled by optional preview workers) -> clean summary card
     if is_known_binary_ext(&ext) {
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }

@@ -83,21 +83,20 @@ fn name_contains_ci(haystack: &str, needle_lower: &str) -> bool {
 
 pub fn classify_category(ext: &str) -> &'static str {
     match ext {
-        "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" | "flv" | "mp3" | "wav"
-        | "flac" | "aac" | "m4a" | "ogg" | "opus" | "wma" | "png" | "jpg" | "jpeg" | "gif"
-        | "webp" | "bmp" | "svg" | "ico" | "heic" | "avif" | "tif" | "tiff" | "raw" | "psd" => {
-            "media"
-        }
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" | "flv" | "mp3" | "wav" | "flac"
+        | "aac" | "m4a" | "ogg" | "opus" | "wma" | "png" | "jpg" | "jpeg" | "gif" | "webp"
+        | "bmp" | "svg" | "ico" | "heic" | "avif" | "tif" | "tiff" | "raw" | "psd" => "media",
         "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "cc" | "cpp"
         | "h" | "hpp" | "java" | "cs" | "swift" | "kt" | "rb" | "php" | "json" | "toml"
         | "yaml" | "yml" | "xml" | "html" | "css" | "scss" | "sql" | "sh" | "ps1" | "bat"
         | "cmd" | "lock" | "wasm" => "code",
         "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "iso" | "cab"
         | "vhd" | "vhdx" | "vmdk" | "3mf" => "archive",
-        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "md" | "txt" | "rtf"
-        | "csv" | "tsv" | "epub" | "log" | "odt" => "document",
-        "exe" | "msi" | "dll" | "sys" | "so" | "dylib" | "app" | "pdb" | "lib" | "rlib"
-        | "bin" => "app",
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "md" | "txt" | "rtf" | "csv"
+        | "tsv" | "epub" | "log" | "odt" => "document",
+        "exe" | "msi" | "dll" | "sys" | "so" | "dylib" | "app" | "pdb" | "lib" | "rlib" | "bin" => {
+            "app"
+        }
         _ => "other",
     }
 }
@@ -438,7 +437,15 @@ impl DiskArena {
         category: &'static str,
         modified_secs: u64,
     ) -> usize {
-        self.add_node_with_flags(parent_id, name, is_dir, own_size, category, modified_secs, 0)
+        self.add_node_with_flags(
+            parent_id,
+            name,
+            is_dir,
+            own_size,
+            category,
+            modified_secs,
+            0,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -479,8 +486,9 @@ impl DiskArena {
 
         let parent_dir = self.nodes[parent_id].dir_idx;
         if parent_dir != u32::MAX {
-            self.dirs[parent_dir as usize].children_len =
-                self.dirs[parent_dir as usize].children_len.saturating_add(1);
+            self.dirs[parent_dir as usize].children_len = self.dirs[parent_dir as usize]
+                .children_len
+                .saturating_add(1);
         }
         id
     }
@@ -603,8 +611,10 @@ impl DiskArena {
             self.children[start..end].sort_by(|&a, &b| {
                 let na = &nodes[a as usize];
                 let nb = &nodes[b as usize];
-                let name_a = &names[na.name_off as usize..na.name_off as usize + na.name_len as usize];
-                let name_b = &names[nb.name_off as usize..nb.name_off as usize + nb.name_len as usize];
+                let name_a =
+                    &names[na.name_off as usize..na.name_off as usize + na.name_len as usize];
+                let name_b =
+                    &names[nb.name_off as usize..nb.name_off as usize + nb.name_len as usize];
                 nb.size.cmp(&na.size).then_with(|| name_a.cmp(name_b))
             });
         }
@@ -631,7 +641,12 @@ impl DiskArena {
         let (delta_cat_bytes, delta_cat_counts, mut removed_max, removed_dir_max_direct) =
             if removed_is_dir {
                 let cd = &self.dirs[self.nodes[idx].dir_idx as usize];
-                (cd.cat_bytes, cd.cat_counts, cd.max_file_size, cd.max_direct_files)
+                (
+                    cd.cat_bytes,
+                    cd.cat_counts,
+                    cd.max_file_size,
+                    cd.max_direct_files,
+                )
             } else {
                 let mut cb = [0u64; CATEGORY_COUNT];
                 let mut cc = [0u64; CATEGORY_COUNT];
@@ -681,7 +696,8 @@ impl DiskArena {
                 .iter()
                 .position(|&c| c == target_u32)
             {
-                self.children.copy_within(start + pos + 1..start + len, start + pos);
+                self.children
+                    .copy_within(start + pos + 1..start + len, start + pos);
                 self.dirs[p_dir].children_len = (len - 1) as u32;
             }
             if !removed_is_dir {
@@ -1282,7 +1298,11 @@ impl DiskArena {
 
         let mut heap: BinaryHeap<(u64, bool, usize)> = BinaryHeap::with_capacity(64);
         let mut top_ids: Vec<usize> = Vec::with_capacity(limit);
-        heap.push((self.node_max_file_size(root_id), !self.node_is_dir(root_id), root_id));
+        heap.push((
+            self.node_max_file_size(root_id),
+            !self.node_is_dir(root_id),
+            root_id,
+        ));
 
         while top_ids.len() < limit
             && let Some((_, is_file, id)) = heap.pop()
@@ -1451,7 +1471,8 @@ impl DiskArena {
 
         let mut total_matches = 0u64;
         let mut total_bytes = 0u64;
-        let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::with_capacity(cap.min(64) + 1);
+        let mut heap: BinaryHeap<Reverse<(u64, usize)>> =
+            BinaryHeap::with_capacity(cap.min(64) + 1);
         let mut stack: Vec<(usize, bool)> = Vec::with_capacity(64);
         stack.push((root_id, false));
 

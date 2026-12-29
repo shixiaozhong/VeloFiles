@@ -190,13 +190,12 @@ fn main() {
                 json!({ "ok": false, "error": format!("Invalid Git service request: {err}") }),
             ),
         };
-        if let Ok(encoded) = serde_json::to_string(&resp) {
-            if out.write_all(encoded.as_bytes()).is_err()
+        if let Ok(encoded) = serde_json::to_string(&resp)
+            && (out.write_all(encoded.as_bytes()).is_err()
                 || out.write_all(b"\n").is_err()
-                || out.flush().is_err()
-            {
-                break;
-            }
+                || out.flush().is_err())
+        {
+            break;
         }
         if should_exit {
             break;
@@ -357,8 +356,16 @@ mod tests {
 
         run_git_ok(&repo_dirty, &["init", "-b", "develop"]);
         fs::write(repo_dirty.join(".gitignore"), "build_out/\n*.tmp\n").unwrap();
-        fs::write(repo_dirty.join("src").join("nested").join("app.rs"), "fn main() {}\n").unwrap();
-        fs::write(repo_dirty.join("clean_pkg").join("lib.rs"), "pub fn x() {}\n").unwrap();
+        fs::write(
+            repo_dirty.join("src").join("nested").join("app.rs"),
+            "fn main() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            repo_dirty.join("clean_pkg").join("lib.rs"),
+            "pub fn x() {}\n",
+        )
+        .unwrap();
         run_git_ok(&repo_dirty, &["add", "."]);
         run_git_ok(&repo_dirty, &["commit", "-m", "initial"]);
 
@@ -443,10 +450,26 @@ mod tests {
         let parsed = watcher::parse_notify_filenames(&combined, combined.len());
         assert_eq!(parsed, vec!["src\\nested\\app.rs", ".git\\index"]);
 
-        assert!(watcher::should_ignore_event("fake_key", ".git\\objects\\ab\\1234", false));
-        assert!(watcher::should_ignore_event("fake_key", ".git\\index.lock", false));
-        assert!(!watcher::should_ignore_event("fake_key", ".git\\index", false));
-        assert!(!watcher::should_ignore_event("fake_key", "src\\deep\\file.ts", false));
+        assert!(watcher::should_ignore_event(
+            "fake_key",
+            ".git\\objects\\ab\\1234",
+            false
+        ));
+        assert!(watcher::should_ignore_event(
+            "fake_key",
+            ".git\\index.lock",
+            false
+        ));
+        assert!(!watcher::should_ignore_event(
+            "fake_key",
+            ".git\\index",
+            false
+        ));
+        assert!(!watcher::should_ignore_event(
+            "fake_key",
+            "src\\deep\\file.ts",
+            false
+        ));
     }
 
     #[cfg(windows)]
@@ -463,7 +486,11 @@ mod tests {
         fs::create_dir_all(repo.join("target").join("debug")).unwrap();
         run_git_ok(&repo, &["init", "-b", "main"]);
         fs::write(repo.join(".gitignore"), "target/\n").unwrap();
-        fs::write(repo.join("src").join("deep").join("mod.rs"), "pub fn v() -> u32 { 1 }\n").unwrap();
+        fs::write(
+            repo.join("src").join("deep").join("mod.rs"),
+            "pub fn v() -> u32 { 1 }\n",
+        )
+        .unwrap();
         run_git_ok(&repo, &["add", "."]);
         run_git_ok(&repo, &["commit", "-m", "init"]);
 
@@ -487,11 +514,19 @@ mod tests {
         assert_eq!(watcher::watched_repo_count(), 1);
         std::thread::sleep(Duration::from_millis(80));
 
-        fs::write(repo.join("target").join("debug").join("artifact.bin"), "build output").unwrap();
+        fs::write(
+            repo.join("target").join("debug").join("artifact.bin"),
+            "build output",
+        )
+        .unwrap();
         std::thread::sleep(Duration::from_millis(450));
         assert!(watcher::take_dirty_repos().is_empty());
 
-        fs::write(repo.join("src").join("deep").join("mod.rs"), "pub fn v() -> u32 { 2 }\n").unwrap();
+        fs::write(
+            repo.join("src").join("deep").join("mod.rs"),
+            "pub fn v() -> u32 { 2 }\n",
+        )
+        .unwrap();
         let mut saw_dirty = false;
         for _ in 0..40 {
             let dirty = watcher::take_dirty_repos();

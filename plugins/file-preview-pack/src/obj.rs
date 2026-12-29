@@ -10,15 +10,12 @@ pub fn parse_obj(path: &Path) -> Result<ParsedModel, String> {
         ..Default::default()
     };
     let input = crate::open_input(path).map_err(|e| e.to_string())?;
-    let (models, materials_res) = tobj::load_obj_buf(
-        &mut std::io::BufReader::new(input),
-        &load_opts,
-        |name| {
+    let (models, materials_res) =
+        tobj::load_obj_buf(&mut std::io::BufReader::new(input), &load_opts, |name| {
             let file = crate::related(path, name).map_err(|_| tobj::LoadError::OpenFileFailed)?;
             tobj::load_mtl_buf(&mut std::io::BufReader::new(file))
-        },
-    )
-    .map_err(|e| format!("Cannot parse OBJ file: {e}"))?;
+        })
+        .map_err(|e| format!("Cannot parse OBJ file: {e}"))?;
     let materials = materials_res.unwrap_or_default();
 
     let mut triangles = Vec::new();
@@ -35,7 +32,7 @@ pub fn parse_obj(path: &Path) -> Result<ParsedModel, String> {
         let has_explicit_color = explicit_color.is_some();
         let color = explicit_color.unwrap_or_else(|| palette_color(obj_idx));
 
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let i0 = tri[0] as usize * 3;
             let i1 = tri[1] as usize * 3;
             let i2 = tri[2] as usize * 3;

@@ -43,10 +43,14 @@ fn setup_result(code: u32) -> Result<(), String> {
         c if c == Replace as u32 => "Could not replace the index service executable.",
         c if c == Register as u32 => "Could not register the Windows index service.",
         c if c == Start as u32 => "The index service did not start or respond.",
-        c if c == Rollback as u32 => "Index service update and rollback failed. Check the Windows service and backup.",
+        c if c == Rollback as u32 => {
+            "Index service update and rollback failed. Check the Windows service and backup."
+        }
         c if c == Uninstall as u32 => "Could not remove the index service or its files.",
         c if c == Busy as u32 => "Another index service operation is in progress.",
-        c if c == Restored as u32 => "Index service update failed. The previous version was restored.",
+        c if c == Restored as u32 => {
+            "Index service update failed. The previous version was restored."
+        }
         _ => "Index service operation failed.",
     };
     Err(format!("{reason} (exit {code})"))
@@ -144,7 +148,7 @@ pub fn send_cancellable(
             INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
         };
         use windows::Win32::Storage::FileSystem::{
-            CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ,
+            CreateFileW, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ,
             FILE_GENERIC_WRITE, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, WriteFile,
         };
         use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -338,14 +342,8 @@ pub fn send_cancellable(
                 ..Default::default()
             };
             let mut n: u32 = 0;
-            let read_res = unsafe {
-                ReadFile(
-                    pipe.0,
-                    Some(&mut chunk),
-                    Some(&mut n),
-                    Some(&mut ov),
-                )
-            };
+            let read_res =
+                unsafe { ReadFile(pipe.0, Some(&mut chunk), Some(&mut n), Some(&mut ov)) };
             let got = match read_res {
                 Ok(()) => n as usize,
                 Err(_) if unsafe { GetLastError() } == ERROR_IO_PENDING => {
@@ -415,10 +413,10 @@ fn service_asset(app_dir: &std::path::Path) -> std::path::PathBuf {
 pub fn locate_bundled_service_binary() -> Option<std::path::PathBuf> {
     let mut candidates = Vec::new();
 
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(service_asset(dir));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(service_asset(dir));
     }
 
     // Packaged releases must never elevate a binary found via the working directory.
@@ -537,10 +535,7 @@ pub fn is_bundled_service_newer(
 }
 
 /// Only compare a live service. A stopped service's different bytes cannot establish upgrade order.
-pub fn is_service_update_available(
-    service_connected: bool,
-    running_version: Option<&str>,
-) -> bool {
+pub fn is_service_update_available(service_connected: bool, running_version: Option<&str>) -> bool {
     #[cfg(windows)]
     {
         if !service_connected {
@@ -571,8 +566,7 @@ pub fn is_service_update_available(
             return b > r;
         }
 
-        let (Ok(meta_b), Ok(meta_i)) =
-            (std::fs::metadata(&bundled), std::fs::metadata(&installed))
+        let (Ok(meta_b), Ok(meta_i)) = (std::fs::metadata(&bundled), std::fs::metadata(&installed))
         else {
             return false;
         };
@@ -585,27 +579,18 @@ pub fn is_service_update_available(
         };
 
         let cache = SERVICE_DIFF_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-        if let Ok(guard) = cache.lock() {
-            if let Some((cached_key, cached_val)) = guard.as_ref() {
-                if *cached_key == key {
-                    return is_bundled_service_newer(
-                        BUNDLED_SERVICE_VERSION,
-                        running_version,
-                        *cached_val,
-                    );
-                }
-            }
+        if let Ok(guard) = cache.lock()
+            && let Some((cached_key, cached_val)) = guard.as_ref()
+            && *cached_key == key
+        {
+            return is_bundled_service_newer(BUNDLED_SERVICE_VERSION, running_version, *cached_val);
         }
 
         let differs = files_differ(&bundled, &installed);
         if let Ok(mut guard) = cache.lock() {
             *guard = Some((key, differs));
         }
-        is_bundled_service_newer(
-            BUNDLED_SERVICE_VERSION,
-            running_version,
-            differs,
-        )
+        is_bundled_service_newer(BUNDLED_SERVICE_VERSION, running_version, differs)
     }
     #[cfg(not(windows))]
     {
@@ -632,10 +617,10 @@ fn run_setup(arg: &str) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
-        SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     use windows::core::{PCWSTR, w};
@@ -678,7 +663,9 @@ fn run_setup(arg: &str) -> Result<(), String> {
                 GetExitCodeProcess(handle, &mut code).map_err(|err| err.to_string())?;
                 setup_result(code)
             }
-            WAIT_TIMEOUT => Err("Setup is still running. Check the service status later.".to_owned()),
+            WAIT_TIMEOUT => {
+                Err("Setup is still running. Check the service status later.".to_owned())
+            }
             _ => Err(windows::core::Error::from_win32().to_string()),
         }
     }
@@ -708,24 +695,46 @@ mod tests {
             serde_json::from_str(include_str!("../../../nsh.json")).unwrap();
         let app_dir = std::path::Path::new("VeloFiles");
         let expected = super::service_asset(app_dir);
-        assert!(manifest["windows"]["assets"].as_array().unwrap().iter().any(|asset| {
-            app_dir.join("nsh/assets").join(asset.as_str().unwrap()) == expected
-        }));
+        assert!(
+            manifest["windows"]["assets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|asset| {
+                    app_dir.join("nsh/assets").join(asset.as_str().unwrap()) == expected
+                })
+        );
     }
 
     #[test]
     fn helper_exit_codes_distinguish_recovery_from_failure() {
         use super::{SetupFailure, setup_result};
         assert!(setup_result(0).is_ok());
-        assert!(setup_result(SetupFailure::Restored as u32).unwrap_err().contains("restored"));
-        assert!(setup_result(SetupFailure::Rollback as u32).unwrap_err().contains("rollback failed"));
+        assert!(
+            setup_result(SetupFailure::Restored as u32)
+                .unwrap_err()
+                .contains("restored")
+        );
+        assert!(
+            setup_result(SetupFailure::Rollback as u32)
+                .unwrap_err()
+                .contains("rollback failed")
+        );
         assert!(setup_result(109).unwrap_err().contains("109"));
     }
 
     #[test]
     fn versioned_service_ignores_rebuilds_and_migrates_from_app_versions() {
-        assert!(is_bundled_service_newer(BUNDLED_SERVICE_VERSION, Some("0.6.1"), false));
-        assert!(!is_bundled_service_newer(BUNDLED_SERVICE_VERSION, Some(BUNDLED_SERVICE_VERSION), true));
+        assert!(is_bundled_service_newer(
+            BUNDLED_SERVICE_VERSION,
+            Some("0.6.1"),
+            false
+        ));
+        assert!(!is_bundled_service_newer(
+            BUNDLED_SERVICE_VERSION,
+            Some(BUNDLED_SERVICE_VERSION),
+            true
+        ));
         assert!(!super::is_service_update_available(false, None));
     }
 

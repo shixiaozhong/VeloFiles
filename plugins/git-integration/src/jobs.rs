@@ -59,9 +59,7 @@ pub fn start_dir_query(
     }
 
     let trimmed_dir = dir_path.trim().to_owned();
-    if trimmed_dir.is_empty()
-        || (local_drives_only && !is_local_fixed_drive(&trimmed_dir))
-    {
+    if trimmed_dir.is_empty() || (local_drives_only && !is_local_fixed_drive(&trimmed_dir)) {
         inner.done.store(true, Ordering::Release);
         return job_id;
     }
@@ -185,7 +183,8 @@ fn run_query_job(
                 let Some(repo_path) = next_path else {
                     break;
                 };
-                if let Ok(repo_data) = cache::get_or_scan_repo(Path::new(&repo_path), timeout, force)
+                if let Ok(repo_data) =
+                    cache::get_or_scan_repo(Path::new(&repo_path), timeout, force)
                 {
                     if j.cancelled.load(Ordering::Acquire) {
                         break;

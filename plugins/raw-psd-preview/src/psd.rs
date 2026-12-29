@@ -99,7 +99,9 @@ pub fn decode_psd<R: Read + Seek>(
 
     let version = read_u16_be(&mut reader)?;
     if version != 1 && version != 2 {
-        return Err(format!("Unsupported PSD version {version} (expected 1 or 2)."));
+        return Err(format!(
+            "Unsupported PSD version {version} (expected 1 or 2)."
+        ));
     }
 
     let mut reserved = [0u8; 6];
@@ -166,18 +168,16 @@ pub fn decode_psd<R: Read + Seek>(
     // Fast path for `op == "thumbnail"`: if an embedded JPEG thumbnail exists and is large enough
     // (or the canvas itself is smaller/comparable), decode it immediately without touching layers
     // or multi-hundred-MB composite scanlines.
-    if prefer_thumbnail {
-        if let Some(tref) = thumb_ref {
-            if let Ok(thumb_img) = decode_embedded_thumbnail(&mut reader, tref) {
-                let (tw, th) = thumb_img.dimensions();
-                if tw.max(th) >= max_edge.min(160) || width.max(height) > 2048 {
-                    return Ok(thumb_img);
-                }
+    if prefer_thumbnail && let Some(tref) = thumb_ref {
+        if let Ok(thumb_img) = decode_embedded_thumbnail(&mut reader, tref) {
+            let (tw, th) = thumb_img.dimensions();
+            if tw.max(th) >= max_edge.min(160) || width.max(height) > 2048 {
+                return Ok(thumb_img);
             }
-            reader
-                .seek(SeekFrom::Start(resources_end))
-                .map_err(|e| e.to_string())?;
         }
+        reader
+            .seek(SeekFrom::Start(resources_end))
+            .map_err(|e| e.to_string())?;
     }
 
     // 4. Layer and Mask Information Section
@@ -207,7 +207,9 @@ pub fn decode_psd<R: Read + Seek>(
             layer_info_len += 1;
         }
         let info_start = reader.stream_position().map_err(|e| e.to_string())?;
-        let info_end = info_start.saturating_add(layer_info_len).min(layer_section_end);
+        let info_end = info_start
+            .saturating_add(layer_info_len)
+            .min(layer_section_end);
         if layer_info_len >= 2 && info_start + 2 <= info_end {
             let raw_count = read_i16_be(&mut reader)?;
             if raw_count < 0 {
@@ -216,14 +218,14 @@ pub fn decode_psd<R: Read + Seek>(
             let abs_count = raw_count.unsigned_abs() as usize;
             if abs_count > 0 {
                 has_any_layers = true;
-                if abs_count <= MAX_LAYER_COUNT {
-                    if let Ok(rec_off) = reader.stream_position() {
-                        layer_ref = Some(LayerSectionRef {
-                            records_offset: rec_off,
-                            section_end: info_end,
-                            layer_count: abs_count,
-                        });
-                    }
+                if abs_count <= MAX_LAYER_COUNT
+                    && let Ok(rec_off) = reader.stream_position()
+                {
+                    layer_ref = Some(LayerSectionRef {
+                        records_offset: rec_off,
+                        section_end: info_end,
+                        layer_count: abs_count,
+                    });
                 }
             }
         }
@@ -251,19 +253,19 @@ pub fn decode_psd<R: Read + Seek>(
     };
 
     // 6. Fallback A: Composite visible 8-bit/16-bit RGB layers when Merged Image Data is absent
-    if let Some(lref) = layer_ref {
-        if header.color_mode == 3 && matches!(header.depth, 8 | 16) {
-            if let Ok(img) = composite_visible_layers(&mut reader, header, lref, max_edge) {
-                return Ok(img);
-            }
-        }
+    if let Some(lref) = layer_ref
+        && header.color_mode == 3
+        && matches!(header.depth, 8 | 16)
+        && let Ok(img) = composite_visible_layers(&mut reader, header, lref, max_edge)
+    {
+        return Ok(img);
     }
 
     // 7. Fallback B: Embedded Image Resource 1036 / 1033 JPEG thumbnail
-    if let Some(tref) = thumb_ref {
-        if let Ok(img) = decode_embedded_thumbnail(&mut reader, tref) {
-            return Ok(img);
-        }
+    if let Some(tref) = thumb_ref
+        && let Ok(img) = decode_embedded_thumbnail(&mut reader, tref)
+    {
+        return Ok(img);
     }
 
     Err(merged_err.unwrap_or_else(|| {
@@ -277,10 +279,7 @@ fn scan_image_resources<R: Read + Seek>(
     resources_end: u64,
 ) -> Option<EmbeddedThumbRef> {
     let mut best: Option<EmbeddedThumbRef> = None;
-    loop {
-        let Ok(pos) = reader.stream_position() else {
-            break;
-        };
+    while let Ok(pos) = reader.stream_position() {
         if pos + 12 > resources_end {
             break;
         }
@@ -359,7 +358,7 @@ fn decode_embedded_thumbnail<R: Read + Seek>(
             .or_else(|_| image::load_from_memory(&payload))
             .map_err(|e| format!("Embedded PSD JPEG thumbnail decode failed: {e}"))?
     } else if format == 0 && width > 0 && height > 0 {
-        let row_bytes = ((width * 24 + 31) / 32 * 4) as usize;
+        let row_bytes = ((width * 24).div_ceil(32) * 4) as usize;
         if payload.len() < row_bytes.saturating_mul(height as usize) {
             return Err("Truncated raw PSD thumbnail resource.".to_owned());
         }
@@ -373,7 +372,9 @@ fn decode_embedded_thumbnail<R: Read + Seek>(
         }
         DynamicImage::ImageRgba8(rgba)
     } else {
-        return Err(format!("Unsupported PSD thumbnail resource format ({format})."));
+        return Err(format!(
+            "Unsupported PSD thumbnail resource format ({format})."
+        ));
     };
 
     // Resource 1033 stores channels in BGR order instead of RGB.
@@ -656,7 +657,7 @@ fn undo_zip_prediction(row: &mut [u8], width: usize, depth: u16) {
         }
         16 => {
             let mut prev = 0u16;
-            for chunk in row.chunks_exact_mut(2) {
+            for chunk in row.as_chunks_mut::<2>().0 {
                 let cur = u16::from_be_bytes([chunk[0], chunk[1]]).wrapping_add(prev);
                 let b = cur.to_be_bytes();
                 chunk[0] = b[0];
@@ -997,64 +998,65 @@ fn composite_visible_layers<R: Read + Seek>(
         let mut section_divider = None;
         if let Ok(mask_len) = read_u32_be(reader) {
             let after_mask = (extra_start + 4).saturating_add(mask_len as u64);
-            if after_mask + 4 <= extra_end && reader.seek(SeekFrom::Start(after_mask)).is_ok() {
-                if let Ok(ranges_len) = read_u32_be(reader) {
-                    let after_ranges = (after_mask + 4).saturating_add(ranges_len as u64);
-                    if after_ranges < extra_end
-                        && reader.seek(SeekFrom::Start(after_ranges)).is_ok()
-                    {
-                        if let Ok(nlen) = read_u8(reader) {
-                            let padded_name = ((1 + nlen as u64 + 3) & !3).saturating_sub(1);
-                            if reader.seek(SeekFrom::Current(padded_name as i64)).is_ok() {
-                                while let Ok(pos) = reader.stream_position() {
-                                    if pos + 12 > extra_end {
-                                        break;
-                                    }
-                                    let mut asig = [0u8; 4];
-                                    let mut akey = [0u8; 4];
-                                    if reader.read_exact(&mut asig).is_err()
-                                        || reader.read_exact(&mut akey).is_err()
-                                    {
-                                        break;
-                                    }
-                                    if !matches!(&asig, b"8BIM" | b"8B64") {
-                                        break;
-                                    }
-                                    let use_u64 = header.version == 2
-                                        && matches!(
-                                            &akey,
-                                            b"LMsk"
-                                                | b"Lr16"
-                                                | b"Lr32"
-                                                | b"Layr"
-                                                | b"Mt16"
-                                                | b"Mt32"
-                                                | b"Mtrn"
-                                                | b"Alph"
-                                                | b"FMsk"
-                                                | b"lnk2"
-                                                | b"FEid"
-                                                | b"FXid"
-                                                | b"PxSD"
-                                        );
-                                    let alen = if use_u64 {
-                                        read_u64_be(reader).unwrap_or(0)
-                                    } else {
-                                        read_u32_be(reader).unwrap_or(0) as u64
-                                    };
-                                    let dstart = reader.stream_position().unwrap_or(extra_end);
-                                    if (&akey == b"lsct" || &akey == b"lsdk") && alen >= 4 {
-                                        if let Ok(div_type) = read_u32_be(reader) {
-                                            section_divider = Some(div_type);
-                                        }
-                                    }
-                                    let next_pos = dstart.saturating_add((alen + 1) & !1);
-                                    if next_pos > extra_end
-                                        || reader.seek(SeekFrom::Start(next_pos)).is_err()
-                                    {
-                                        break;
-                                    }
-                                }
+            if after_mask + 4 <= extra_end
+                && reader.seek(SeekFrom::Start(after_mask)).is_ok()
+                && let Ok(ranges_len) = read_u32_be(reader)
+            {
+                let after_ranges = (after_mask + 4).saturating_add(ranges_len as u64);
+                if after_ranges < extra_end
+                    && reader.seek(SeekFrom::Start(after_ranges)).is_ok()
+                    && let Ok(nlen) = read_u8(reader)
+                {
+                    let padded_name = ((1 + nlen as u64 + 3) & !3).saturating_sub(1);
+                    if reader.seek(SeekFrom::Current(padded_name as i64)).is_ok() {
+                        while let Ok(pos) = reader.stream_position() {
+                            if pos + 12 > extra_end {
+                                break;
+                            }
+                            let mut asig = [0u8; 4];
+                            let mut akey = [0u8; 4];
+                            if reader.read_exact(&mut asig).is_err()
+                                || reader.read_exact(&mut akey).is_err()
+                            {
+                                break;
+                            }
+                            if !matches!(&asig, b"8BIM" | b"8B64") {
+                                break;
+                            }
+                            let use_u64 = header.version == 2
+                                && matches!(
+                                    &akey,
+                                    b"LMsk"
+                                        | b"Lr16"
+                                        | b"Lr32"
+                                        | b"Layr"
+                                        | b"Mt16"
+                                        | b"Mt32"
+                                        | b"Mtrn"
+                                        | b"Alph"
+                                        | b"FMsk"
+                                        | b"lnk2"
+                                        | b"FEid"
+                                        | b"FXid"
+                                        | b"PxSD"
+                                );
+                            let alen = if use_u64 {
+                                read_u64_be(reader).unwrap_or(0)
+                            } else {
+                                read_u32_be(reader).unwrap_or(0) as u64
+                            };
+                            let dstart = reader.stream_position().unwrap_or(extra_end);
+                            if (&akey == b"lsct" || &akey == b"lsdk")
+                                && alen >= 4
+                                && let Ok(div_type) = read_u32_be(reader)
+                            {
+                                section_divider = Some(div_type);
+                            }
+                            let next_pos = dstart.saturating_add((alen + 1) & !1);
+                            if next_pos > extra_end
+                                || reader.seek(SeekFrom::Start(next_pos)).is_err()
+                            {
+                                break;
                             }
                         }
                     }
@@ -1111,7 +1113,12 @@ fn composite_visible_layers<R: Read + Seek>(
         let lw = (layer.right - layer.left).max(0) as usize;
         let lh = (layer.bottom - layer.top).max(0) as usize;
 
-        if !effective_visible[idx] || lw == 0 || lh == 0 || lw > MAX_PSD_DIMENSION as usize || lh > MAX_PSD_DIMENSION as usize {
+        if !effective_visible[idx]
+            || lw == 0
+            || lh == 0
+            || lw > MAX_PSD_DIMENSION as usize
+            || lh > MAX_PSD_DIMENSION as usize
+        {
             let skip_total: u64 = layer.channels.iter().map(|(_, len)| *len).sum();
             reader
                 .seek(SeekFrom::Current(skip_total as i64))
@@ -1127,8 +1134,9 @@ fn composite_visible_layers<R: Read + Seek>(
         for &(cid, clen) in &layer.channels {
             let ch_start = reader.stream_position().map_err(|e| e.to_string())?;
             let ch_end = ch_start.saturating_add(clen);
-            if matches!(cid, -1 | 0 | 1 | 2) && clen >= 2 {
-                let data = read_layer_channel_u8(reader, clen, lw, lh, header.depth, header.version)?;
+            if matches!(cid, -1..=2) && clen >= 2 {
+                let data =
+                    read_layer_channel_u8(reader, clen, lw, lh, header.depth, header.version)?;
                 match cid {
                     0 => ch_r = Some(data),
                     1 => ch_g = Some(data),
@@ -1191,11 +1199,17 @@ fn composite_visible_layers<R: Read + Seek>(
                     let out_a = sa + ((da * inv_sa + 127) / 255);
                     if out_a > 0 {
                         let da_scaled = (da * inv_sa + 127) / 255;
-                        let r = ((sr as u32 * sa + dst[0] as u32 * da_scaled + out_a / 2) / out_a)
+                        let r = (sr as u32 * sa + dst[0] as u32 * da_scaled + out_a / 2)
+                            .checked_div(out_a)
+                            .unwrap_or(0)
                             .min(255) as u8;
-                        let g = ((sg as u32 * sa + dst[1] as u32 * da_scaled + out_a / 2) / out_a)
+                        let g = (sg as u32 * sa + dst[1] as u32 * da_scaled + out_a / 2)
+                            .checked_div(out_a)
+                            .unwrap_or(0)
                             .min(255) as u8;
-                        let b = ((sb as u32 * sa + dst[2] as u32 * da_scaled + out_a / 2) / out_a)
+                        let b = (sb as u32 * sa + dst[2] as u32 * da_scaled + out_a / 2)
+                            .checked_div(out_a)
+                            .unwrap_or(0)
                             .min(255) as u8;
                         *dst = Rgba([r, g, b, out_a.min(255) as u8]);
                     }
@@ -1230,7 +1244,14 @@ fn read_layer_channel_u8<R: Read + Seek>(
         0 => {
             for y in 0..height {
                 reader.read_exact(&mut row_buf).map_err(|e| e.to_string())?;
-                sample_row_to_u8(&row_buf, width, depth, 3, 1, &mut out[y * width..(y + 1) * width]);
+                sample_row_to_u8(
+                    &row_buf,
+                    width,
+                    depth,
+                    3,
+                    1,
+                    &mut out[y * width..(y + 1) * width],
+                );
             }
         }
         1 => {
@@ -1253,7 +1274,14 @@ fn read_layer_channel_u8<R: Read + Seek>(
                 reader.read_exact(&mut cbuf).map_err(|e| e.to_string())?;
                 row_buf.fill(0);
                 decode_packbits(&cbuf, &mut row_buf);
-                sample_row_to_u8(&row_buf, width, depth, 3, 1, &mut out[y * width..(y + 1) * width]);
+                sample_row_to_u8(
+                    &row_buf,
+                    width,
+                    depth,
+                    3,
+                    1,
+                    &mut out[y * width..(y + 1) * width],
+                );
             }
         }
         2 | 3 => {
@@ -1264,7 +1292,14 @@ fn read_layer_channel_u8<R: Read + Seek>(
                 if comp == 3 {
                     undo_zip_prediction(&mut row_buf, width, depth);
                 }
-                sample_row_to_u8(&row_buf, width, depth, 3, 1, &mut out[y * width..(y + 1) * width]);
+                sample_row_to_u8(
+                    &row_buf,
+                    width,
+                    depth,
+                    3,
+                    1,
+                    &mut out[y * width..(y + 1) * width],
+                );
             }
         }
         other => return Err(format!("Unsupported layer channel compression ({other}).")),

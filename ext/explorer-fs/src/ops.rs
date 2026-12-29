@@ -28,10 +28,10 @@ fn resolve_known_folder(folder_id: &windows::core::GUID) -> Option<PathBuf> {
 pub fn resolve_home_dir() -> PathBuf {
     #[cfg(windows)]
     {
-        if let Some(profile) = resolve_known_folder(&windows::Win32::UI::Shell::FOLDERID_Profile) {
-            if profile.is_dir() {
-                return profile;
-            }
+        if let Some(profile) = resolve_known_folder(&windows::Win32::UI::Shell::FOLDERID_Profile)
+            && profile.is_dir()
+        {
+            return profile;
         }
         if let Ok(profile) = std::env::var("USERPROFILE") {
             return PathBuf::from(profile);
@@ -66,12 +66,11 @@ pub fn quick_access() -> Vec<QuickAccessItem> {
             "videos" => Some(&FOLDERID_Videos),
             _ => None,
         };
-        if let Some(guid) = folder_id {
-            if let Some(known) = resolve_known_folder(guid) {
-                if known.is_dir() {
-                    return Some(known);
-                }
-            }
+        if let Some(guid) = folder_id
+            && let Some(known) = resolve_known_folder(guid)
+            && known.is_dir()
+        {
+            return Some(known);
         }
         let fallback = home.join(fallback_sub);
         if fallback.is_dir() {
@@ -113,8 +112,7 @@ pub fn quick_access() -> Vec<QuickAccessItem> {
 
 pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
     let target = PathBuf::from(path);
-    let read_dir =
-        fs::read_dir(&target).map_err(|e| format!("Could not open \"{path}\": {e}"))?;
+    let read_dir = fs::read_dir(&target).map_err(|e| format!("Could not open \"{path}\": {e}"))?;
 
     let mut entries = Vec::new();
     for item in read_dir.flatten() {
@@ -244,7 +242,11 @@ pub fn split_path_segments(path: &str) -> Vec<PathSegment> {
                 current.push(comp.as_os_str());
                 let full = current.to_string_lossy().into_owned();
                 let label = full.trim_end_matches(['\\', '/']).to_owned();
-                let display = if label.is_empty() { "/".to_owned() } else { label };
+                let display = if label.is_empty() {
+                    "/".to_owned()
+                } else {
+                    label
+                };
                 segments.push(PathSegment {
                     label: display,
                     path: full,
@@ -312,7 +314,8 @@ pub(crate) fn create_file_with_contents(
     if entry_exists(&target)? {
         return Err(format!("“{trimmed}” already exists."));
     }
-    let mut file = fs::File::create_new(&target).map_err(|e| format!("Could not create file: {e}"))?;
+    let mut file =
+        fs::File::create_new(&target).map_err(|e| format!("Could not create file: {e}"))?;
     if let Err(err) = file.write_all(contents) {
         drop(file);
         let _ = fs::remove_file(&target);
@@ -467,7 +470,14 @@ pub(crate) fn clear_readonly_attribute(path: &Path) {
     // GetFileAttributesW/SetFileAttributesW operate on the entry itself without following links.
     let attrs = unsafe { GetFileAttributesW(PCWSTR(wide.as_ptr())) };
     if attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY.0) != 0 {
-        let _ = unsafe { SetFileAttributesW(PCWSTR(wide.as_ptr()), windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(attrs & !FILE_ATTRIBUTE_READONLY.0)) };
+        let _ = unsafe {
+            SetFileAttributesW(
+                PCWSTR(wide.as_ptr()),
+                windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(
+                    attrs & !FILE_ATTRIBUTE_READONLY.0,
+                ),
+            )
+        };
     }
 }
 
@@ -558,7 +568,9 @@ pub(crate) fn same_existing_path(a: &Path, b: &Path) -> bool {
             return false;
         }
         #[cfg(windows)]
-        return an.to_string_lossy().eq_ignore_ascii_case(&bn.to_string_lossy());
+        return an
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&bn.to_string_lossy());
         #[cfg(not(windows))]
         return an == bn;
     }
@@ -567,7 +579,8 @@ pub(crate) fn same_existing_path(a: &Path, b: &Path) -> bool {
         _ => {
             #[cfg(windows)]
             {
-                a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+                a.to_string_lossy()
+                    .eq_ignore_ascii_case(&b.to_string_lossy())
             }
             #[cfg(not(windows))]
             {
@@ -683,7 +696,10 @@ pub(crate) fn move_exact_detailed(from: &str, to: &str) -> Result<Option<Transfe
     if let Some(parent) = dst.parent()
         && !parent.is_dir()
     {
-        return Err(format!("Destination folder “{}” does not exist.", parent.display()));
+        return Err(format!(
+            "Destination folder “{}” does not exist.",
+            parent.display()
+        ));
     }
     transfer_target(src, dst, TransferKind::Move, false, |log| {
         copy_recursive(src, dst, log)
@@ -693,7 +709,11 @@ pub(crate) fn move_exact_detailed(from: &str, to: &str) -> Result<Option<Transfe
 
 /// Move a single regular file. Do not let a late destination collision turn
 /// into an overwrite between preview, checking the path and issuing the rename.
-pub(crate) fn move_tidy_file(from: &str, to: &str, expected: &str) -> Result<Option<String>, String> {
+pub(crate) fn move_verified_file(
+    from: &str,
+    to: &str,
+    expected: &str,
+) -> Result<Option<String>, String> {
     use crate::copy_snapshot::file_stamp;
     let src = Path::new(from);
     let dst = Path::new(to);
@@ -733,7 +753,9 @@ pub(crate) fn move_tidy_file(from: &str, to: &str, expected: &str) -> Result<Opt
     if file_stamp(src).as_deref() != Some(expected) {
         return Ok(None);
     }
-    manifest.remove_sources(src, dst).map_err(|e| e.to_string())?;
+    manifest
+        .remove_sources(src, dst)
+        .map_err(|e| e.to_string())?;
     Ok(Some(stamp))
 }
 
@@ -752,7 +774,9 @@ pub(crate) fn transfer_target<E: From<String> + std::fmt::Display>(
     copy: impl FnOnce(&CopyLog<'_>) -> Result<(), E>,
 ) -> Result<(Option<TransferCleanup>, Option<String>), E> {
     let backup = if overwrite {
-        let parent = dst.parent().ok_or_else(|| "Missing destination parent".to_owned())?;
+        let parent = dst
+            .parent()
+            .ok_or_else(|| "Missing destination parent".to_owned())?;
         let path = unique_temp_backup(parent)?;
         fs::rename(dst, &path)
             .map_err(|e| format!("Could not prepare overwrite for “{}”: {e}", dst.display()))?;
@@ -864,9 +888,9 @@ pub fn classify_kind(is_dir: bool, ext: &str) -> FileKind {
         "mp4" | "m4v" | "mov" | "qt" | "mkv" | "mk3d" | "webm" | "avi" | "divx" | "xvid"
         | "wmv" | "asf" | "dvr-ms" | "wtv" | "flv" | "f4v" | "mpg" | "mpeg" | "mpe" | "m1v"
         | "m2v" | "m2p" | "m2t" | "mts" | "m2ts" | "vob" | "evo" | "ogv" | "ogm" | "rm"
-        | "rmvb" | "rv" | "3gp" | "3g2" | "amv" | "mxf" | "braw" | "r3d" | "dv" | "hdv"
-        | "tod" | "dav" | "h264" | "h265" | "264" | "265" | "hevc" | "avc" | "nsv" | "ivf"
-        | "y4m" | "mvi" | "roq" => FileKind::Video,
+        | "rmvb" | "rv" | "3gp" | "3g2" | "amv" | "mxf" | "braw" | "r3d" | "dv" | "hdv" | "tod"
+        | "dav" | "h264" | "h265" | "264" | "265" | "hevc" | "avc" | "nsv" | "ivf" | "y4m"
+        | "mvi" | "roq" => FileKind::Video,
         "exe" | "msi" | "dll" | "so" | "dylib" | "app" | "bin" | "deb" | "rpm" => {
             FileKind::Executable
         }
@@ -1008,8 +1032,8 @@ pub(crate) fn walk_copy_tree<E: From<String>>(
         if copy_metadata(&dir)? != CopyEntry::Directory {
             return Err(format!("Source directory changed: “{}”", dir.display()).into());
         }
-        let entries = fs::read_dir(&dir)
-            .map_err(|e| format!("Could not read “{}”: {e}", dir.display()))?;
+        let entries =
+            fs::read_dir(&dir).map_err(|e| format!("Could not read “{}”: {e}", dir.display()))?;
         for entry in entries {
             check()?;
             let path = entry.map_err(|e| e.to_string())?.path();
@@ -1163,9 +1187,7 @@ fn validate_entry_name(name: &str) -> Result<(), String> {
             .chars()
             .any(|c| matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20)
         {
-            return Err(
-                "Name cannot contain invalid characters (\\ / : * ? \" < > |).".to_owned(),
-            );
+            return Err("Name cannot contain invalid characters (\\ / : * ? \" < > |).".to_owned());
         }
         if name.ends_with('.') || name.ends_with(' ') {
             return Err("Name cannot end with a space or period.".to_owned());
@@ -1207,10 +1229,10 @@ fn has_custom_folder_icon(is_dir: bool, meta: Option<&fs::Metadata>) -> Option<b
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
         const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-        if let Some(m) = meta {
-            if (m.file_attributes() & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)) != 0 {
-                return Some(true);
-            }
+        if let Some(m) = meta
+            && (m.file_attributes() & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)) != 0
+        {
+            return Some(true);
         }
     }
     let _ = meta;
@@ -1247,10 +1269,22 @@ mod tests {
         assert!(validate_entry_name("a/b").is_err());
         #[cfg(windows)]
         {
-            assert!(validate_entry_name("a:b").unwrap_err().contains("invalid characters"));
+            assert!(
+                validate_entry_name("a:b")
+                    .unwrap_err()
+                    .contains("invalid characters")
+            );
             assert!(validate_entry_name("foo*bar").is_err());
-            assert!(validate_entry_name("name.").unwrap_err().contains("space or period"));
-            assert!(validate_entry_name("CON.txt").unwrap_err().contains("reserved device name"));
+            assert!(
+                validate_entry_name("name.")
+                    .unwrap_err()
+                    .contains("space or period")
+            );
+            assert!(
+                validate_entry_name("CON.txt")
+                    .unwrap_err()
+                    .contains("reserved device name")
+            );
         }
     }
 }

@@ -19,7 +19,7 @@ const userOperations = {
   folderSize: true,
   diskScan: true,
   dedupeScan: true,
-  gitStatus: false,
+  extension: false,
   searchIndex: false,
   updateCheck: false,
   updateDownload: false,

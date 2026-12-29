@@ -96,40 +96,36 @@ pub fn get_or_scan_repo(
         let mut state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
 
         // Check error cooldown unless explicitly forced.
-        if !force {
-            if let Some(&until) = state.error_cooldowns.get(&key) {
-                if Instant::now() < until {
-                    return Err("Repository scan in cooldown after previous error".to_owned());
-                }
-                state.error_cooldowns.remove(&key);
+        if !force && let Some(&until) = state.error_cooldowns.get(&key) {
+            if Instant::now() < until {
+                return Err("Repository scan in cooldown after previous error".to_owned());
             }
+            state.error_cooldowns.remove(&key);
         }
 
         // Check existing cache entry.
-        if !force {
-            if let Some(entry) = state.repos.get_mut(&key) {
-                let age = entry.data.computed_at.elapsed();
-                if age < FINGERPRINT_RECHECK_AGE {
-                    entry.last_used = Instant::now();
-                    return Ok(Arc::clone(&entry.data));
-                }
-                if age < MAX_CACHE_TTL {
-                    let cached_fp = entry.data.fingerprint;
-                    let cached_data = Arc::clone(&entry.data);
-                    drop(state);
+        if !force && let Some(entry) = state.repos.get_mut(&key) {
+            let age = entry.data.computed_at.elapsed();
+            if age < FINGERPRINT_RECHECK_AGE {
+                entry.last_used = Instant::now();
+                return Ok(Arc::clone(&entry.data));
+            }
+            if age < MAX_CACHE_TTL {
+                let cached_fp = entry.data.fingerprint;
+                let cached_data = Arc::clone(&entry.data);
+                drop(state);
 
-                    let current_fp = git_meta_fingerprint(repo_root);
-                    if current_fp != 0 && current_fp == cached_fp {
-                        let mut st2 = cache().state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(e2) = st2.repos.get_mut(&key) {
-                            e2.last_used = Instant::now();
-                        }
-                        return Ok(cached_data);
+                let current_fp = git_meta_fingerprint(repo_root);
+                if current_fp != 0 && current_fp == cached_fp {
+                    let mut st2 = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(e2) = st2.repos.get_mut(&key) {
+                        e2.last_used = Instant::now();
                     }
-
-                    // Fingerprint changed -> re-acquire and proceed to rescan.
-                    state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
+                    return Ok(cached_data);
                 }
+
+                // Fingerprint changed -> re-acquire and proceed to rescan.
+                state = cache().state.lock().unwrap_or_else(|e| e.into_inner());
             }
         }
 
@@ -138,13 +134,12 @@ pub fn get_or_scan_repo(
             while state.in_flight.contains(&key) {
                 state = cache().cv.wait(state).unwrap_or_else(|e| e.into_inner());
             }
-            if !force {
-                if let Some(entry) = state.repos.get_mut(&key) {
-                    if entry.data.computed_at.elapsed() < MAX_CACHE_TTL {
-                        entry.last_used = Instant::now();
-                        return Ok(Arc::clone(&entry.data));
-                    }
-                }
+            if !force
+                && let Some(entry) = state.repos.get_mut(&key)
+                && entry.data.computed_at.elapsed() < MAX_CACHE_TTL
+            {
+                entry.last_used = Instant::now();
+                return Ok(Arc::clone(&entry.data));
             }
             continue;
         }
@@ -170,15 +165,15 @@ pub fn get_or_scan_repo(
         Ok(data) => {
             state.error_cooldowns.remove(&key);
             let arc = Arc::new(data);
-            if state.repos.len() >= MAX_REPO_CACHE && !state.repos.contains_key(&key) {
-                if let Some(oldest_key) = state
+            if state.repos.len() >= MAX_REPO_CACHE
+                && !state.repos.contains_key(&key)
+                && let Some(oldest_key) = state
                     .repos
                     .iter()
                     .min_by_key(|(_, v)| v.last_used)
                     .map(|(k, _)| k.clone())
-                {
-                    state.repos.remove(&oldest_key);
-                }
+            {
+                state.repos.remove(&oldest_key);
             }
             state.repos.insert(
                 key,
@@ -194,9 +189,7 @@ pub fn get_or_scan_repo(
             if state.error_cooldowns.len() >= MAX_REPO_CACHE * 2 {
                 state.error_cooldowns.retain(|_, until| *until > now);
             }
-            state
-                .error_cooldowns
-                .insert(key, now + ERROR_COOLDOWN);
+            state.error_cooldowns.insert(key, now + ERROR_COOLDOWN);
             Err(err)
         }
     };
@@ -266,11 +259,8 @@ pub fn invalidate_path(path: &str) {
     };
     let target_prefix = with_sep(&target);
 
-    let overlaps = |k: &str| {
-        k == target
-            || k.starts_with(&target_prefix)
-            || target.starts_with(&with_sep(k))
-    };
+    let overlaps =
+        |k: &str| k == target || k.starts_with(&target_prefix) || target.starts_with(&with_sep(k));
 
     state.repos.retain(|k, _| !overlaps(k));
     state.roots.retain(|k, _| !overlaps(k));

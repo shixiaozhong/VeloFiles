@@ -98,10 +98,10 @@ fn detect_heading_level(p_xml: &str) -> Option<usize> {
         return Some(2);
     }
     let lower = val.to_ascii_lowercase();
-    if let Some(num) = lower.strip_prefix("heading") {
-        if let Ok(lvl) = num.trim().parse::<usize>() {
-            return Some(lvl.clamp(1, 6));
-        }
+    if let Some(num) = lower.strip_prefix("heading")
+        && let Ok(lvl) = num.trim().parse::<usize>()
+    {
+        return Some(lvl.clamp(1, 6));
     }
     None
 }
@@ -181,8 +181,7 @@ fn parse_table_to_markdown(tbl_xml: &str) -> String {
 pub fn parse_docx_file(path: &Path) -> Result<MarkdownPreviewResponse, String> {
     let file =
         crate::open_input(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
-    let mut archive =
-        ZipArchive::new(file).map_err(|e| format!("Invalid DOCX archive: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid DOCX archive: {e}"))?;
     let entry = archive
         .by_name("word/document.xml")
         .map_err(|_| "DOCX archive is missing word/document.xml.".to_owned())?;

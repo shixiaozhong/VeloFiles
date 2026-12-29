@@ -7,3 +7,7 @@ dist/
 *.secret
 .DS_Store
 Thumbs.db
+*.dpapi
+.env
+*.pfx
+*.pem

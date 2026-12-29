@@ -34,7 +34,7 @@ pub use types::{
 #[native_module("file-preview")]
 fn native(registry: &mut Registry) {
     registry.module::<FilePreview>();
-    registry.gpu_renderer("file-preview/model3d", model3d::Model3dGpuRenderer::new);
+    registry.gpu_renderer("velofiles/mesh-v1", model3d::Model3dGpuRenderer::new);
 }
 
 /// File preview & inspection operations.
@@ -219,7 +219,12 @@ impl FilePreview {
         }
     }
 
-    /// Executes an installed preview sidecar executable (e.g. `official.model3d-preview`) off the
+    /// Clears cached in-process 3D mesh buffers to reclaim memory when preview plugins are disabled.
+    pub fn clear_mesh_cache() {
+        model3d::clear_cached_meshes();
+    }
+
+    /// Executes an installed preview sidecar executable off the
     /// UI thread and returns its unified [`FilePreviewResult`] (including zero-copy GPU `mesh3d`).
     pub async fn run_preview_sidecar(
         plugin_id: String,
@@ -357,7 +362,11 @@ mod tests {
 
         // 2. CSV table
         let csv = root.join("data.csv");
-        fs::write(&csv, "Name,Role,Score\nAlice,\"Lead, Eng\",98\nBob,Designer,95\n").unwrap();
+        fs::write(
+            &csv,
+            "Name,Role,Score\nAlice,\"Lead, Eng\",98\nBob,Designer,95\n",
+        )
+        .unwrap();
         let csv_res = inspect::inspect(&csv.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(csv_res.mode, PreviewMode::Table);
         let tbl = csv_res.table.unwrap();
@@ -384,8 +393,7 @@ mod tests {
         }
         let zip_res = inspect::inspect(&zip_path.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(zip_res.mode, PreviewMode::Binary);
-        let zip_inner =
-            archive::inspect_archive_entry(&zip_path, "hello.txt", 8192, None).unwrap();
+        let zip_inner = archive::inspect_archive_entry(&zip_path, "hello.txt", 8192, None).unwrap();
         assert_eq!(zip_inner.mode, PreviewMode::Text);
         assert_eq!(zip_inner.content, "hi zip");
 
@@ -484,9 +492,11 @@ mod tests {
         }
         let m3_res = inspect::inspect(&threemf.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(m3_res.mode, PreviewMode::Binary);
-        assert!(archive::extract_3mf_thumbnail(&threemf)
-            .unwrap()
-            .starts_with("file:///"));
+        assert!(
+            archive::extract_3mf_thumbnail(&threemf)
+                .unwrap()
+                .starts_with("file:///")
+        );
 
         let entry_xml =
             archive::inspect_archive_entry(&threemf, "3D/3dmodel.model", 8192, None).unwrap();
@@ -500,13 +510,17 @@ mod tests {
         assert!(entry_png.file_url.starts_with("file:///"));
 
         // 4. Streaming structural summary for huge `.model` XML
-        let mut big_xml = String::from("<model>\n  <resources>\n    <object id=\"1\">\n      <mesh>\n        <vertices>\n");
+        let mut big_xml = String::from(
+            "<model>\n  <resources>\n    <object id=\"1\">\n      <mesh>\n        <vertices>\n",
+        );
         for i in 0..100 {
             big_xml.push_str(&format!("          <vertex x=\"{i}\" y=\"0\" z=\"0\"/>\n"));
         }
         big_xml.push_str("        </vertices>\n        <triangles>\n");
         for i in 0..80 {
-            big_xml.push_str(&format!("          <triangle v1=\"0\" v2=\"1\" v3=\"{i}\"/>\n"));
+            big_xml.push_str(&format!(
+                "          <triangle v1=\"0\" v2=\"1\" v3=\"{i}\"/>\n"
+            ));
         }
         big_xml.push_str("        </triangles>\n      </mesh>\n    </object>\n  </resources>\n  <build><item objectid=\"1\"/></build>\n</model>\n");
 
@@ -551,7 +565,10 @@ mod tests {
 
         let temp_extracted = archive::extract_entry_to_temp(&sz_path, "sub/note.md", None).unwrap();
         assert!(Path::new(&temp_extracted).is_file());
-        assert_eq!(fs::read_to_string(&temp_extracted).unwrap(), "# Inside 7z\nHello");
+        assert_eq!(
+            fs::read_to_string(&temp_extracted).unwrap(),
+            "# Inside 7z\nHello"
+        );
 
         // 2. Create a .3mf package and inspect summary metadata + thumbnail + counts
         let threemf = root.join("print.3mf");
@@ -571,7 +588,8 @@ mod tests {
             )
             .unwrap();
             zw.start_file("Metadata/plate_1.png", opts).unwrap();
-            zw.write_all(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+            zw.write_all(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+                .unwrap();
             zw.start_file("Metadata/plate_1.gcode", opts).unwrap();
             zw.write_all(b"G28\nG1 X10 Y10\n").unwrap();
             zw.start_file("Metadata/slice_info.config", opts).unwrap();
@@ -606,14 +624,18 @@ mod tests {
             md_hdr.set_size(md_data.len() as u64);
             md_hdr.set_mode(0o644);
             md_hdr.set_cksum();
-            builder.append_data(&mut md_hdr, "./docs/readme.md", &md_data[..]).unwrap();
+            builder
+                .append_data(&mut md_hdr, "./docs/readme.md", &md_data[..])
+                .unwrap();
 
             let png_data = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
             let mut png_hdr = tar::Header::new_gnu();
             png_hdr.set_size(png_data.len() as u64);
             png_hdr.set_mode(0o644);
             png_hdr.set_cksum();
-            builder.append_data(&mut png_hdr, "img/thumb.png", &png_data[..]).unwrap();
+            builder
+                .append_data(&mut png_hdr, "img/thumb.png", &png_data[..])
+                .unwrap();
             builder.finish().unwrap();
         }
 
@@ -638,7 +660,10 @@ mod tests {
         assert!(img_res.file_url.starts_with("file:///"));
 
         let temp_md = archive::extract_entry_to_temp(&txz_path, "docs/readme.md", None).unwrap();
-        assert_eq!(fs::read_to_string(&temp_md).unwrap(), "# Tar Preview\nFrom compressed tar");
+        assert_eq!(
+            fs::read_to_string(&temp_md).unwrap(),
+            "# Tar Preview\nFrom compressed tar"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

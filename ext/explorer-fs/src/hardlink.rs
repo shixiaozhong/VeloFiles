@@ -156,10 +156,14 @@ fn validate_path_policy(raw_path: &str, cloud_roots: &[String]) -> Result<(), St
         return Err("Hardlinking inside protected operating system paths is blocked.".to_owned());
     }
     if is_vcs_internal_path(&norm) {
-        return Err("Hardlinking inside VCS repository internals (.git/.hg/.svn) is blocked.".to_owned());
+        return Err(
+            "Hardlinking inside VCS repository internals (.git/.hg/.svn) is blocked.".to_owned(),
+        );
     }
     if is_under_cloud_root(&norm, cloud_roots) {
-        return Err("Hardlinking inside cloud sync folders is blocked to protect sync state.".to_owned());
+        return Err(
+            "Hardlinking inside cloud sync folders is blocked to protect sync state.".to_owned(),
+        );
     }
     Ok(())
 }
@@ -499,7 +503,9 @@ fn replace_one_with_hardlink(
         return Err("Volume does not support NTFS hardlinks.".to_owned());
     }
     if master_id.volume_serial != target_id.volume_serial {
-        return Err("Files are on different volumes; NTFS hardlinks require the same volume.".to_owned());
+        return Err(
+            "Files are on different volumes; NTFS hardlinks require the same volume.".to_owned(),
+        );
     }
     if master_id.file_index != 0 && master_id.file_index == target_id.file_index {
         return Ok(SingleReplaceOutcome::AlreadyLinked);
@@ -594,7 +600,9 @@ fn replace_one_with_hardlink(
         if was_readonly {
             set_readonly(target_fs.as_ref(), true);
         }
-        return Err("Post-swap hardlink verification failed; rolled back original file.".to_owned());
+        return Err(
+            "Post-swap hardlink verification failed; rolled back original file.".to_owned(),
+        );
     }
 
     // Remove temporary backup now that target is verified linked to master.
@@ -613,11 +621,7 @@ fn display_name(path: &str) -> String {
         .unwrap_or_else(|| path.to_owned())
 }
 
-fn run_hardlink_job(
-    job: Arc<HardlinkJob>,
-    items: Vec<HardlinkTaskItem>,
-    cloud_roots: Vec<String>,
-) {
+fn run_hardlink_job(job: Arc<HardlinkJob>, items: Vec<HardlinkTaskItem>, cloud_roots: Vec<String>) {
     let cloud_roots_norm: Vec<String> = cloud_roots
         .iter()
         .map(|r| normalize_path_key(r))

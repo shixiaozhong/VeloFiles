@@ -1,3 +1,4 @@
+import { emit } from "./plugins/extensions/registry";
 // Recycle Bin and permanent delete background job workflows.
 import { pathConflict, withPaths } from "./pathConflicts";
 import { runFileJob } from "./fileJobs";
@@ -9,7 +10,7 @@ import { isArchiveView } from "../archivePath";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
-import { unwatchGitPaths } from "./gitWatch";
+import { beforeDelete } from "./plugins/extensions/kernel";
 import { clearTagsUnderPaths } from "./tags";
 import { bumpTrashVersion, refreshChangedPaths } from "./tabs";
 import { beginOperation, captureActionOrigin, showNotice, type ActionOrigin } from "./actionsCore";
@@ -83,7 +84,7 @@ export async function runPermanentDeleteJob(
     runFileJob({
       kind: "delete",
       label: targetLabel ?? paths[0],
-      beforeStart: () => unwatchGitPaths(paths),
+      beforeStart: () => beforeDelete(paths),
       start: () => FileSystem.startDeleteJob(paths),
       windowId: origin.windowId,
       destDir: "",
@@ -126,7 +127,7 @@ export async function runTrashJob(
     runFileJob({
       kind: "trash",
       label: targetLabel ?? paths[0],
-      beforeStart: () => unwatchGitPaths(paths),
+      beforeStart: () => beforeDelete(paths),
       start: () => OsShell.startTrashJob(paths),
       windowId: origin.windowId,
       destDir: "",
@@ -220,6 +221,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
       invalidateFolderSizesForPaths(removedPaths.length > 0 ? removedPaths : paths);
       batch(() => {
         if (removedPaths.length > 0) {
+          emit("file.deleted", [...removedPaths]);
           origin.tabs.removePathsFromSelection(removedPaths);
           if (deletedPermanently) {
             clearTagsUnderPaths(removedPaths);

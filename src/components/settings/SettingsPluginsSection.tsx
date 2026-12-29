@@ -1,3 +1,6 @@
+import { currentWindowId } from "../../store/windows";
+import { activeModal } from "../../store/plugins/extensions/kernel";
+import { settingsPanel } from "../../store/plugins/extensions/registry";
 import { SearchField } from "../../ui/SearchField";
 import { choiceHover, choicePress, choiceStyle, compactPress, containerShape, focusRing, panelStyle, rowFeedback, rowShape, segmentStyle, segmentTrack } from "../../ui/chrome";
 // Official plugin catalog, installed plugin settings and runtime activity.
@@ -17,21 +20,11 @@ import {
   inferPluginCategory,
   installedPlugins,
   installOfficialPlugin,
+  installPluginFromArchive,
+  pickFile,
   isInstallingPlugin,
-  isOfficialPreviewPackId,
   localizedPluginText,
   needsPluginMigration,
-  OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID,
-  OFFICIAL_GIT_PLUGIN_ID,
-  OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID,
-  tidyEnabled,
-  tidyRuleDialog,
-  pendingDeleteTidyRule,
-  tidyDryRunDialog,
-  smartRulesTransferDialog,
-  pendingDeleteSmartCollection,
-  smartCollectionDialog,
-  OFFICIAL_SMART_ORGANIZE_PLUGIN_ID,
   officialCatalog,
   pendingPluginMigrations,
   refreshInstalledPlugins,
@@ -58,19 +51,14 @@ import {
   Text,
   type IconName,
 } from "../../ui";
-import { AmbientWallpaperPluginSettings } from "./AmbientWallpaperPluginSettings";
 import { permissionLabel, PluginNameWithVersion, sandboxLabel } from "./PluginAccessDialog";
 import { PluginBetaBadge } from "./PluginBetaBadge";
 import { PluginRuntime } from "./PluginRuntime";
 import { PluginTrustBadge } from "./PluginTrustBadge";
-import { SmartOrganizePluginSettings } from "./SmartOrganizePluginSettings";
-import { SmartCollectionsPluginSettings } from "./SmartCollectionsPluginSettings";
-import { GitPluginSettings } from "./GitPluginSettings";
-import { Model3dPluginSettings } from "./Model3dPluginSettings";
 import {
   getSettingsTabState,
   patchSettingsTabState,
-  PLUGINS_KEYWORDS,
+  pluginKeywords,
   SettingSelect,
   requestedSettingsEntry,
   type PluginCategoryFilter,
@@ -486,10 +474,7 @@ export function SettingsPluginsSection(props: {
   });
 
   const hasPluginSettings = (plugin: InstalledPlugin): boolean =>
-    isOfficialPreviewPackId(plugin.id) ||
-    plugin.id === OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID ||
-    plugin.id === OFFICIAL_GIT_PLUGIN_ID ||
-    plugin.id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID ||
+    !!plugin.manifest.ui || !!settingsPanel(plugin.id) ||
     (plugin.manifest.contributes?.settings?.length ?? 0) > 0;
 
   effect(() => {
@@ -502,8 +487,7 @@ export function SettingsPluginsSection(props: {
   });
 
   effect(() => {
-    if (!configuringPluginId() || inspectedItem() || tidyRuleDialog() || pendingDeleteTidyRule() ||
-        tidyDryRunDialog() || smartRulesTransferDialog() || smartCollectionDialog() || pendingDeleteSmartCollection()) return;
+    if (!configuringPluginId() || inspectedItem() || activeModal()) return;
     const unbind = keymap.bind("escape", () => configuringPluginId.set(null), {
       when: "always",
       overFocused: true,
@@ -512,7 +496,7 @@ export function SettingsPluginsSection(props: {
   });
 
   effect(() => {
-    if (!props.showCard("plugins", PLUGINS_KEYWORDS)) return;
+    if (!props.showCard("plugins", pluginKeywords())) return;
     queueMicrotask(() => {
       void refreshInstalledPlugins();
       void refreshOfficialPluginCatalog(true);
@@ -558,11 +542,29 @@ export function SettingsPluginsSection(props: {
   const installedCount = () => installedPlugins().length + migrations().length;
   // Once the persistent prompt is visible, the startup toast can cover a row.
   effect(() => {
-    if (!props.showCard("plugins", PLUGINS_KEYWORDS) || !migrations().length) return;
+    if (!props.showCard("plugins", pluginKeywords()) || !migrations().length) return;
     const message = t("settings.plugins.migrationNotice", { count: migrations().length });
     const notice = toasts().find((toast) => toast.message === message);
     if (notice) queueMicrotask(() => dismissToast(notice.id));
   });
+
+  const handleInstallLocal = async () => {
+    const windowId = currentWindowId();
+    const label = t("settings.plugins.installLocal");
+    try {
+      const path = await pickFile("", label, { label, allowAll: false, mismatchMessage: t("settings.plugins.packageFilter"), extensions: new Set(["vfplugin"]) });
+      if (!path) return;
+      const installed = await installPluginFromArchive(path, null, windowId);
+      activeTab.set("installed");
+      showNotice(t("settings.plugins.installSuccess", {
+        name: localizedPluginText(installed.manifest.name, installed.manifest.nameZh),
+      }));
+    } catch (error) {
+      if (!(error instanceof PluginReviewCancelled)) {
+        showNotice(error instanceof Error ? error.message : String(error), true);
+      }
+    }
+  };
 
   const handleInstallOfficial = async (item: OfficialPluginCatalogItem) => {
     const migrating = needsPluginMigration(item.id);
@@ -600,7 +602,7 @@ export function SettingsPluginsSection(props: {
   };
 
   return (
-    <If when={props.showCard("plugins", PLUGINS_KEYWORDS)}>
+    <If when={props.showCard("plugins", pluginKeywords())}>
       <View testID="settings-plugins-section" class="gap-4">
         {/* Dedicated Full-Width Plugin Settings Sub-page (keeps Installed list compact & scannable) */}
         <If
@@ -698,18 +700,27 @@ export function SettingsPluginsSection(props: {
             </Tab>
           </Tabs>
 
-          <Button
-            testID="plugins-refresh-catalog-btn"
-            label={t(catalogRefreshing() ? "settings.plugins.checkingUpdates" : "settings.plugins.refreshCatalog")}
-            icon="refresh-cw"
-            variant="outline"
-            size="sm"
-            disabled={catalogRefreshing()}
-            onPress={() => {
-              void refreshInstalledPlugins();
-              void refreshOfficialPluginCatalog();
-            }}
-          />
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="plugins-install-local-btn"
+              label={t("settings.plugins.installLocal")}
+              variant="outline"
+              size="sm"
+              onPress={() => void handleInstallLocal()}
+            />
+            <Button
+              testID="plugins-refresh-catalog-btn"
+              label={t(catalogRefreshing() ? "settings.plugins.checkingUpdates" : "settings.plugins.refreshCatalog")}
+              icon="refresh-cw"
+              variant="outline"
+              size="sm"
+              disabled={catalogRefreshing()}
+              onPress={() => {
+                void refreshInstalledPlugins();
+                void refreshOfficialPluginCatalog();
+              }}
+            />
+          </View>
         </View>
 
         <If when={catalogUnavailable() && !catalogRefreshing() && activeTab() !== "runtime"}>
@@ -953,7 +964,6 @@ export function SettingsPluginsSection(props: {
                 <Each of={installedPlugins()} key={(p) => p.id}>
                   {(plugin) => {
                     const m = () => plugin().manifest;
-                    const settingsList = () => m().contributes?.settings ?? [];
                     const previewExts = () =>
                       (m().contributes?.previewers ?? []).flatMap((pr) => pr.extensions);
                     const pendingUpdate = () => findCatalogUpdate(plugin());
@@ -977,8 +987,11 @@ export function SettingsPluginsSection(props: {
                             <View class="flex-1 min-w-0 gap-1">
                               <InstalledPluginHeading manifest={m()} />
                               <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                                <If when={m().ui}>
+                                  <Badge label={t("settings.plugins.uiOnly")} tone="muted" />
+                                </If>
                                 <If when={m().sandbox}>
-                                  <Badge label={sandboxLabel(m().sandbox)} tone="muted" />
+                                  <Badge label={sandboxLabel(m().sandbox, m().capabilities)} tone="muted" />
                                 </If>
                                 <Each of={m().permissions ?? []} key={(perm) => perm}>
                                   {(perm) => (
@@ -1056,7 +1069,13 @@ export function SettingsPluginsSection(props: {
         >
           {(plugin) => {
             const m = () => plugin().manifest;
-            const settingsList = () => m().contributes?.settings ?? [];
+            const panel = () => settingsPanel(plugin().id);
+            const settingsList = () => {
+              const current = panel();
+              const rows = m().contributes?.settings ?? [];
+              if (!current) return rows;
+              return rows.filter((row) => current.replaces && !current.replaces.includes(row.key));
+            };
             return (
               <View testID="plugin-settings-subpage" class="gap-4">
                 {/* Back Navigation Row */}
@@ -1130,110 +1149,51 @@ export function SettingsPluginsSection(props: {
                     }
                   >
                     <View class="gap-3">
-                      <If when={plugin().id === OFFICIAL_SMART_ORGANIZE_PLUGIN_ID && tidyEnabled()}>
-                        <SmartOrganizePluginSettings />
-                      </If>
-                      <If
-                        when={isOfficialPreviewPackId(plugin().id)}
-                        else={
-                          <If
-                            when={plugin().id === OFFICIAL_GIT_PLUGIN_ID || plugin().id === OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID}
-                            else={
-                              <If
-                                when={plugin().id === OFFICIAL_AMBIENT_WALLPAPER_PLUGIN_ID}
-                                else={
-                                  <If
-                                    when={settingsList().length > 0}
-                                    else={
-                                      <View style={panelStyle("card")} class="border px-4 py-4">
-                                        <Text variant="detail" class="text-muted-foreground">
-                                          {t("settings.plugins.noPluginSettingsHint")}
-                                        </Text>
-                                      </View>
-                                    }
-                                  >
-                                    <View style={panelStyle("card")} class="overflow-hidden border">
-                                      <Each of={settingsList()} key={(s) => s.key}>
-                                        {(schema, idx) => (
-                                          <View
-                                            class={`flex-row items-center justify-between gap-4 px-4 py-3 ${
-                                              idx() < settingsList().length - 1
-                                                ? "border-b border-border/60"
-                                                : ""
-                                            }`}
-                                          >
-                                            <View class="flex-1 min-w-0 gap-0.5">
-                                              <Text variant="setting" class="text-foreground">
-                                                {localizedPluginText(schema().title, schema().titleZh)}
-                                              </Text>
-                                              <If
-                                                when={localizedPluginText(
-                                                  schema().description,
-                                                  schema().descriptionZh,
-                                                )}
-                                              >
-                                                {(d) => (
-                                                  <Text variant="detail" class="text-muted-foreground">{d()}</Text>
-                                                )}
-                                              </If>
-                                            </View>
-                                            <PluginSettingControl plugin={plugin()} schema={schema()} />
-                                          </View>
-                                        )}
-                                      </Each>
-                                    </View>
-                                  </If>
-                                }
-                              >
-                                <AmbientWallpaperPluginSettings />
-                              </If>
-                            }
-                          >
-                            <If when={plugin().id === OFFICIAL_SMART_COLLECTIONS_PLUGIN_ID} else={<GitPluginSettings />}>
-                              <SmartCollectionsPluginSettings />
-                            </If>
-                          </If>
-                        }
-                      >
-                        <View class="gap-3">
-                          <Model3dPluginSettings />
-                          <If when={settingsList().filter((s) => s.key !== "detail").length > 0}>
-                            <View style={panelStyle("card")} class="overflow-hidden border">
-                              <Each
-                                of={settingsList().filter((s) => s.key !== "detail")}
-                                key={(s) => s.key}
-                              >
-                                {(schema, idx) => (
-                                  <View
-                                    class={`flex-row items-center justify-between gap-4 px-4 py-3 ${
-                                      idx() <
-                                      settingsList().filter((s) => s.key !== "detail").length - 1
-                                        ? "border-b border-border/60"
-                                        : ""
-                                    }`}
-                                  >
-                                    <View class="flex-1 min-w-0 gap-0.5">
-                                      <Text variant="setting" class="text-foreground">
-                                        {localizedPluginText(schema().title, schema().titleZh)}
-                                      </Text>
-                                      <If
-                                        when={localizedPluginText(
-                                          schema().description,
-                                          schema().descriptionZh,
-                                        )}
-                                      >
-                                        {(d) => (
-                                          <Text variant="detail" class="text-muted-foreground">{d()}</Text>
-                                        )}
-                                      </If>
-                                    </View>
-                                    <PluginSettingControl plugin={plugin()} schema={schema()} />
-                                  </View>
-                                )}
-                              </Each>
+                      <Each of={panel() ? [panel()!] : []} key={(page) => page.generation}>
+                        {(page) => page().render()}
+                      </Each>
+                      <If when={settingsList().length > 0 || !panel()}>
+                        <If
+                          when={settingsList().length > 0}
+                          else={
+                            <View style={panelStyle("card")} class="border px-4 py-4">
+                              <Text variant="detail" class="text-muted-foreground">
+                                {t("settings.plugins.noPluginSettingsHint")}
+                              </Text>
                             </View>
-                          </If>
-                        </View>
+                          }
+                        >
+                          <View style={panelStyle("card")} class="overflow-hidden border">
+                            <Each of={settingsList()} key={(s) => s.key}>
+                              {(schema, idx) => (
+                                <View
+                                  class={`flex-row items-center justify-between gap-4 px-4 py-3 ${
+                                    idx() < settingsList().length - 1
+                                      ? "border-b border-border/60"
+                                      : ""
+                                  }`}
+                                >
+                                  <View class="flex-1 min-w-0 gap-0.5">
+                                    <Text variant="setting" class="text-foreground">
+                                      {localizedPluginText(schema().title, schema().titleZh)}
+                                    </Text>
+                                    <If
+                                      when={localizedPluginText(
+                                        schema().description,
+                                        schema().descriptionZh,
+                                      )}
+                                    >
+                                      {(d) => (
+                                        <Text variant="detail" class="text-muted-foreground">{d()}</Text>
+                                      )}
+                                    </If>
+                                  </View>
+                                  <PluginSettingControl plugin={plugin()} schema={schema()} />
+                                </View>
+                              )}
+                            </Each>
+                          </View>
+                        </If>
                       </If>
                     </View>
                   </If>
@@ -1359,7 +1319,9 @@ export function SettingsPluginsSection(props: {
                         {t("settings.plugins.detailRuntime")}
                       </Text>
                       <Text variant="setting" class="text-foreground">
-                        {t("settings.plugins.runtimeSidecar")}
+                        {item().runtime === "nsh-extension"
+                          ? t("settings.plugins.uiOnly")
+                          : t("settings.plugins.runtimeSidecar")}
                       </Text>
                     </View>
                     <If when={pkgSize()}>

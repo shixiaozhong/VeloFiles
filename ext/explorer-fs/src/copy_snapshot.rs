@@ -155,7 +155,10 @@ pub(crate) fn remove_created_dir(path: &Path, expected: &str) -> io::Result<bool
 pub(crate) fn file_stamp(path: &Path) -> Option<String> {
     let stamp = stamp(path).ok()?;
     let (size, modified) = stamp.file?;
-    Some(format!("{}-{}-{size}-{modified:?}", stamp.identity.0, stamp.identity.1))
+    Some(format!(
+        "{}-{}-{size}-{modified:?}",
+        stamp.identity.0, stamp.identity.1
+    ))
 }
 
 fn stamp(path: &Path) -> io::Result<Stamp> {

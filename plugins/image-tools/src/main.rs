@@ -54,10 +54,10 @@ fn setting_u32(settings: &HashMap<String, serde_json::Value>, key: &str, default
         if let Some(n) = v.as_u64() {
             return n as u32;
         }
-        if let Some(s) = v.as_str() {
-            if let Ok(n) = s.trim().parse::<u32>() {
-                return n;
-            }
+        if let Some(s) = v.as_str()
+            && let Ok(n) = s.trim().parse::<u32>()
+        {
+            return n;
         }
     }
     default

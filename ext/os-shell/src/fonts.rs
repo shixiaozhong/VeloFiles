@@ -5,8 +5,7 @@ pub fn list_system_fonts() -> Vec<String> {
     use std::collections::BTreeMap;
     use windows::Win32::Foundation::LPARAM;
     use windows::Win32::Graphics::Gdi::{
-        DEFAULT_CHARSET, EnumFontFamiliesExW, FONT_CHARSET, GetDC, LOGFONTW, ReleaseDC,
-        TEXTMETRICW,
+        DEFAULT_CHARSET, EnumFontFamiliesExW, FONT_CHARSET, GetDC, LOGFONTW, ReleaseDC, TEXTMETRICW,
     };
 
     unsafe extern "system" fn enum_callback(
@@ -40,8 +39,10 @@ pub fn list_system_fonts() -> Vec<String> {
     unsafe {
         let hdc = GetDC(None);
         if !hdc.is_invalid() {
-            let mut lf = LOGFONTW::default();
-            lf.lfCharSet = FONT_CHARSET(DEFAULT_CHARSET.0 as u8);
+            let lf = LOGFONTW {
+                lfCharSet: FONT_CHARSET(DEFAULT_CHARSET.0),
+                ..Default::default()
+            };
             let lparam = LPARAM((&mut families as *mut BTreeMap<String, String>) as isize);
             let _ = EnumFontFamiliesExW(hdc, &lf, Some(enum_callback), lparam, 0);
             let _ = ReleaseDC(None, hdc);
@@ -49,7 +50,7 @@ pub fn list_system_fonts() -> Vec<String> {
     }
 
     let mut result: Vec<String> = families.into_values().collect();
-    result.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    result.sort_by_key(|a| a.to_lowercase());
     result
 }
 
@@ -70,9 +71,7 @@ pub fn list_system_fonts() -> Vec<String> {
                 if !name.is_empty() && !name.starts_with('@') {
                     let lower = name.to_lowercase();
                     if !lower.ends_with(" italic") && !lower.ends_with(" oblique") {
-                        families
-                            .entry(lower)
-                            .or_insert_with(|| name.to_owned());
+                        families.entry(lower).or_insert_with(|| name.to_owned());
                     }
                 }
             }
@@ -99,11 +98,8 @@ mod tests {
                     && !name.to_lowercase().ends_with(" oblique"))
         );
         #[cfg(windows)]
-        assert!(
-            fonts
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case("Segoe UI")
-                    || name.eq_ignore_ascii_case("Arial"))
-        );
+        assert!(fonts.iter().any(
+            |name| name.eq_ignore_ascii_case("Segoe UI") || name.eq_ignore_ascii_case("Arial")
+        ));
     }
 }

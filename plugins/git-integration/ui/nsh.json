@@ -1,0 +1,5 @@
+{
+  "name": "Git Integration",
+  "id": "io.github.shixiaozhong.velofiles.official.git-integration",
+  "entry": "Extension.tsx"
+}

@@ -14,6 +14,10 @@
       "logs"
     ]
   },
+  "extensions": {
+    "api": "1.0",
+    "roots": ["ksxIS/sqsvATGJY16pxNXw3/veX0s2AL1HJYFX8qWko="]
+  },
   "updater": {
     "github": "shixiaozhong/VeloFiles",
     "source": "runtime",
@@ -57,14 +61,7 @@
         "archive": "#c2410c",
         "official": "#005cae",
         "success": "#0f7b0f",
-        "warning": "#9d5d00",
-        "git-clean": "#10893e",
-        "git-modified": "#d9383a",
-        "git-added": "#0f766e",
-        "git-untracked": "#0078d4",
-        "git-conflict": "#d97706",
-        "git-ignored": "#8a8a8a",
-        "git-badge-fg": "#ffffff"
+        "warning": "#9d5d00"
       },
       "dark": {
         "background": "#1c1c1c",
@@ -99,14 +96,7 @@
         "archive": "#fb923c",
         "official": "#74c7ff",
         "success": "#6ccb5f",
-        "warning": "#fce100",
-        "git-clean": "#2da44e",
-        "git-modified": "#ef5350",
-        "git-added": "#14b8a6",
-        "git-untracked": "#3898ff",
-        "git-conflict": "#f59e0b",
-        "git-ignored": "#6e6e6e",
-        "git-badge-fg": "#ffffff"
+        "warning": "#fce100"
       }
     }
   },

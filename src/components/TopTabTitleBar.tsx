@@ -1,3 +1,4 @@
+import { PluginViews } from "./ExtensionSlots";
 import { dropFeedback, focusRing, rowFeedback, tabStyle } from "../ui/chrome";
 import type { PressEvent, ScrollRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, reduceMotion, Scroll, signal, View } from "nsh";
@@ -28,7 +29,7 @@ import {
   isNonDirectoryPath,
   isAppPage,
   isSettingsView,
-  isSmartView,
+  isProviderPath,
   isTabBarDetachHovered,
   isTabBeingDragged,
   isTabSplitDropHovered,
@@ -42,7 +43,7 @@ import {
   selectTab,
   shortcutLabel,
   sidebarOpen,
-  smartCollectionForPath,
+  folderInfo,
   splitPaneToNewTab,
   chromeTranslucent,
   tabReorderIndicator,
@@ -245,6 +246,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
     <TitleBar class={chromeTranslucent() ? "h-10 bg-transparent" : "h-10 bg-background"}>
       {/* Inner container keeps min-w-0 so TitleBar's native window-control inset stays intact */}
       <View class="flex-1 min-w-0 flex-row items-end gap-1.5 px-2 pt-1.5">
+        <PluginViews slot="titlebar.left" />
         <View class="shrink-0 pb-1">
           <IconButton
             icon="panel-left"
@@ -334,8 +336,8 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                 const onLinux = () => isLinuxView(activePath());
                 const onDiskTree = () => isDiskTreeView(activePath());
                 const onArchive = () => isArchiveView(activePath());
-                const smartCol = () => smartCollectionForPath(activePath());
-                const onSmart = () => isSmartView(activePath());
+                const providerFolder = () => folderInfo(activePath());
+                const onProvider = () => isProviderPath(activePath());
                 const dropId = `tab:${tab().id}`;
                 const drop = createFolderDropTarget(
                   dropId,
@@ -453,8 +455,8 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                                         ? "chart-pie"
                                         : onArchive()
                                           ? "file-archive"
-                                          : onSmart()
-                                            ? (smartCol()?.icon ?? "sparkles")
+                                          : onProvider()
+                                            ? (providerFolder()?.icon ?? "sparkles")
                                             : tab().dualPane
                                             ? "columns-2"
                                             : onHome()
@@ -636,6 +638,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             />
           </View>
 
+          <PluginViews slot="titlebar.right" />
           {/* Guaranteed trailing TitleBar grab region so the window remains draggable even when tabs overflow */}
           <View class="h-full min-w-8 flex-1" />
         </View>

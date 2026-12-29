@@ -1,9 +1,9 @@
 # Shared by key provisioning and the release packager. Keep the seed off argv.
 function Build-PluginSigner {
-  $root = Join-Path $PSScriptRoot "../ext/plugin-host"
-  & cargo build --locked --manifest-path (Join-Path $root "Cargo.toml") --example sign_plugin --target-dir (Join-Path $root "target")
+  $root = Join-Path $PSScriptRoot "../sdk/signer"
+  & cargo build --locked --manifest-path (Join-Path $root "Cargo.toml") --bin sign_plugin --target-dir (Join-Path $root "target")
   if ($LASTEXITCODE -ne 0) { throw "Could not build the plugin signer." }
-  return (Resolve-Path -LiteralPath (Join-Path $root "target/debug/examples/sign_plugin.exe")).Path
+  return (Resolve-Path -LiteralPath (Join-Path $root "target/debug/sign_plugin.exe")).Path
 }
 
 function Read-PluginSigningSeed([string]$Path) {
@@ -24,7 +24,7 @@ function Get-PluginPublicKey([string]$Signer, [string]$Seed) {
 }
 
 function Assert-OfficialPluginKey([string]$PublicKey) {
-  $trusted = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../ext/plugin-host/official-keys.json") -Raw | ConvertFrom-Json
+  $trusted = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../official-keys.json") -Raw | ConvertFrom-Json
   if ($PublicKey -cnotin $trusted) {
     throw "Signing key does not match an official publisher pinned by this app."
   }

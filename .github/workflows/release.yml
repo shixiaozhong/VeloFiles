@@ -21,12 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/heads/plugin-registry
           persist-credentials: false
+      - name: Snapshot the optional public plugin index
+        run: python scripts/snapshot-registry.py registry/plugins-registry.json
       - uses: actions/upload-artifact@v4
         with:
           name: release-plugin-index
-          path: plugins-registry.json
+          path: registry/plugins-registry.json
           if-no-files-found: error
 
   build-windows:
@@ -93,7 +94,6 @@ jobs:
             ext/os-shell
             ext/plugin-host
             ext/quick-search
-            ext/smart-rules-core
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1

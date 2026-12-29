@@ -1,10 +1,10 @@
-# VeloFiles 官方插件开发协议指南 (Plugin Protocol Guide)
+# VeloFiles 官方插件开发与发布
 
-VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程序负责界面、插件管理、验签与授权，插件通过标准输入输出处理请求。文件预览扩展和图片工具复用工作进程。Git、智能合集和自动整理按需启动常驻服务。
+VeloFiles 仅支持官方插件，包括纯原生、纯界面和混合插件。请参阅 [NSH 界面扩展与 SDK](EXTENSIONS.md)。主程序负责插件管理、验签与授权。原生工作进程通过标准输入输出处理请求。文件预览扩展和图片工具复用工作进程。Git、智能合集和自动整理按需启动常驻服务。
 
 ## 插件目录与代码结构
 
-- 开发构建和独立插件发版时，`ext/plugin-host/build.rs` 从 `plugins/<name>/plugin.json` 读取元数据，校验官方 ID，提取预览扩展名和动作计数，生成 Windows x64、ARM64 的独立发布地址。新增插件需要同目录的 Cargo 工程与可执行入口。
+- 主程序单独构建时不读取插件源码。发布包可通过 VELOFILES_PLUGIN_REGISTRY 嵌入索引快照。开发环境只读取打包步骤生成的 .nsh/plugins/catalog.dev.json。没有索引时初始列表为空，仍可刷新市场或安装受信任的本地包。
 - `scripts/package-plugins.ps1` 通过 `sign_plugin --catalog` 读取源码目录，逐包核对签名和源清单，再补充大小与 SHA-256。主程序发布时只使用已发布插件的索引。插件身份取决于包的签名。
 - `src/store/plugins/` 按目录、注册状态、设置、迁移、安装、动作和预览划分。`index.ts` 保留统一的导出入口。
 
@@ -32,11 +32,11 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 ## 安装审查、签名与发布者
 
-用户通过设置或快速预览发起安装和更新时，宿主先在临时目录校验实际内容。确认后重新提取、核对授权摘要并安装。拒绝时保留原版本。新安装的目录带有宿主生成的 `.vf-approved` 摘要，扫描及启动时重新校验。该文件不可打包。旧版插件即使没有摘要，也必须通过官方签名验证。拥有用户目录写权限的程序仍可能删除或修改本地记录。
+用户通过设置或快速预览发起安装和更新时，宿主先在临时目录校验实际内容。确认后重新提取、核对授权摘要并安装。拒绝时保留原版本。新安装的目录带有宿主生成的 `.vf-approved` 摘要，扫描及启动时重新校验。该文件不可打包。扩展 API 1.0 及包含界面的官方包必须具备匹配的 `.vf-approved` 摘要；仅更早版本的纯原生官方包允许在无摘要时通过官方签名校验兼容。拥有用户目录写权限的程序仍可能删除或修改本地记录。
 
 - `plugin.sig` 为必需的 Ed25519 签名信封。签名覆盖按文件名排序的相对路径和 SHA256 清单，包括 `plugin.json`、入口和资源，排除签名本身和本地授权记录。下载包 SHA256 继续独立校验。
-- 宿主内置 `ext/plugin-host/official-keys.json`，其中每一项都是 Base64 编码的 32 字节 Ed25519 官方公钥。不要把私钥写入仓库。清单中的 `official` 或作者名称不能自行授予认证标识。
-- 正式版和开发版统一要求插件 ID 以 `official.` 开头，并使用内置的官方公钥验签。安装、扫描和启动时都执行校验。手动放入插件目录的非官方插件不会加载，宿主保留原文件。
+- 签名工具与宿主共同读取仓库根目录的 `official-keys.json`，其中每一项都是 Base64 编码的 32 字节 Ed25519 官方公钥。不要把私钥写入仓库。清单中的 `official` 或作者名称不能自行授予认证标识。
+- official 命名空间保留给内置官方公钥。只接受 `official.<name>` 格式的 ID。所有包都要通过外层验签，包含界面的包还需要通过 NSH 子证书验证。
 - 未知密钥、签名错误、签名与命名空间不匹配均拒绝安装。已签名版本拒绝未签名覆盖。签名只证明来源和内容完整性，不能取代系统级隔离。
 
 ### 旧版插件迁移
@@ -47,7 +47,7 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 在「设置 → 插件 → 已安装」中选择「更新至沙箱版」，逐项核对发布者和权限。同版本也可以更新。用户取消或验签失败时保留旧目录和偏好。安装成功后按插件 ID 沿用设置和启用状态。
 
-旧的 `official.model3d-preview` 由 `official.file-preview-pack` 替代。两者并存时只提示一次，优先使用预览扩展的设置和状态。只有旧 3D 插件时复制设置并沿用原开关，已有的全局画质设置优先。旧 3D 目录保留在磁盘上，不会执行。
+旧的 `official.model3d-preview` 由 `official.file-preview-pack` 替代。两者并存时只提示一次，优先使用预览扩展的设置和状态。只有旧 3D 插件时复制设置并沿用原开关。启用后由预览扩展校验并迁移旧全局偏好，已有的插件设置优先。旧 3D 目录保留在磁盘上，不会执行。
 
 ### 更新一个插件
 
@@ -62,7 +62,7 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 - `patch`、`minor`、`major` 分别递增补丁、次版本和主版本号，低位归零。也可直接给出更高的三段式版本。默认保留 Beta 标记，`-Beta` 添加标记，`-Stable` 移除标记。转正也要升版本。
 - 脚本检查并同步 `plugin.json`、`Cargo.toml` 和 `Cargo.lock` 的插件自身版本，不升级依赖。保持插件 ID 不变。新插件按现有目录结构命名，Cargo 包名使用 `velofiles-目录名`。
-- 插件需要新版宿主功能时，同步提高 `plugin.json` 中的 `minAppVersion`。如果需要新的宿主接口，先发布支持它的 VeloFiles。独立发版不需要改 `nsh.json`。
+- 使用扩展 API 判断兼容性。带界面的插件声明 `ui.api`，纯原生插件声明 `extensionApi`。当前值为 `"1.0"`，必须与宿主一致。历史纯原生包未声明 API 时按 1.0 处理，仍需通过沙箱和权限检查。独立发版无需修改宿主版本或 Build。
 
 ### 独立发版
 
@@ -81,18 +81,20 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 进入插件页会在后台检查共享索引，成功后 15 分钟内不重复自动请求，失败后 1 分钟可重试。手动刷新可立即检查，同一时间只进行一次。索引不可用时会尝试主程序最新 Release 的清单，再尝试本地开发清单。内置列表和本次会话已获取的可用版本在离线时仍可浏览。
 
-客户端按插件 ID 和当前架构选择满足 `minAppVersion` 的最高兼容版本。SemVer 优先级比较忽略构建元数据，Beta 标记不影响排序。正常更新只提示更高版本。旧版脚本和未沙箱化插件仍按迁移流程处理。
+客户端按插件 ID 和当前架构选择扩展 API 匹配的最高版本。SemVer 优先级比较忽略构建元数据，Beta 标记不影响排序。正常更新只提示更高版本。旧版脚本和未沙箱化插件仍按迁移流程处理。
 
-用户点击更新后，下载并核对包散列、官方签名、ID、版本和 Beta 标记，再确认权限。安装时宿主复核签名和最低主程序版本，阻止降级。批准后替换插件目录，保留同一 ID 的偏好和启用状态。客户端不会静默安装。
+用户点击更新后，下载并核对包散列、官方签名、ID、版本和 Beta 标记，再确认权限。安装时宿主复核签名和扩展 API，阻止降级。批准后替换插件目录，保留同一 ID 的偏好和启用状态。客户端不会静默安装。
 
 ### 官方插件签名与发版
 
 只有 **Release plugin** 的 x64 和 ARM64 打包步骤从 GitHub Actions 仓库 Secret `VELOFILES_PLUGIN_SIGNING_SEED` 读取插件密钥。打包脚本在运行 Cargo 前清除该环境变量，通过标准输入把种子交给签名工具。每个压缩包都经过安装预检和源码清单比对。合并产物时，`-RegistryOnly` 使用内置公钥重新验证两个架构的所有预期包，拒绝缺包、多余包和未通过验证的包。普通 CI 仅在临时检出目录使用一次性密钥和测试公钥。
 
+包含 UI 的插件还需要设置本地环境变量 `VELOFILES_UI_KEY_FILE` 和 `VELOFILES_UI_CERT_FILE`。工作流分别从 `VELOFILES_UI_KEY_B64` 和 `VELOFILES_UI_CERT_B64` 读取对应文件的 Base64 内容，证书须由 `nsh.json` 的官方扩展根签发。
+
 维护者在可信的 Windows 环境下使用 PowerShell 7。只对已审查的代码使用正式密钥。
 
 1. 首次部署时运行 `./scripts/setup-plugin-signing.ps1`。脚本输出公钥，将种子用当前 Windows 账户的 DPAPI 加密保存至 `%LOCALAPPDATA%\VeloFiles\Signing\official-ed25519.dpapi`。再次运行会复用现有文件。可用 `-KeyPath` 指定仓库外的新路径。
-2. 核对公钥并将其加入 `ext/plugin-host/official-keys.json` 的公钥数组。运行 `./scripts/setup-plugin-signing.ps1 -UploadToGitHub` 配置 `shixiaozhong/VeloFiles` 的仓库 Secret。脚本拒绝未固定的公钥或覆盖已有 Secret。GitHub 无法读回种子，DPAPI 文件依赖本机账户，请独立保管安全备份。
+2. 核对公钥并将其加入 `official-keys.json` 的公钥数组。运行 `./scripts/setup-plugin-signing.ps1 -UploadToGitHub` 配置 `shixiaozhong/VeloFiles` 的仓库 Secret。脚本拒绝未固定的公钥或覆盖已有 Secret。GitHub 无法读回种子，DPAPI 文件依赖本机账户，请独立保管安全备份。
 3. 本机打包时传入 `-KeyFile` 或设置 `VELOFILES_PLUGIN_KEY_FILE`，支持上述 DPAPI 文件或仓库外的 Base64 编码 32 字节种子文件。无密钥的开发者可以使用匹配版本的已签名发布包，将其放入 `.nsh/plugins/` 后运行插件测试。
 4. 轮换时先让应用同时信任新旧公钥，再切换发布密钥、更新插件，最后通过应用更新撤销旧公钥。
 
@@ -102,7 +104,7 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 ### 只读动作
 
-文件哈希插件使用 `"sandbox": "selected-files-v1"` 并声明 `fs:read-selected`。此模式面向独立、无外部依赖的 Windows 单次原生动作。每次启动新建临时 AppContainer，使用无附加能力的令牌、独立的单进程作业对象、限定的继承句柄和精简环境。宿主仅为工作程序的临时副本授予读取和执行权限，不修改选中文件的 ACL。
+文件哈希插件在 capabilities 中选择 selected-files-v1 并声明 fs:read-selected。插件只接收所选文件的只读句柄。
 
 宿主将最多 1024 个所选文件以只读句柄传入挂起的子进程，并使用 `--selected-files-v1` 启动。请求的 `entries[].path` 为 `handle-<十进制句柄>`，路径列表和当前目录被清空。插件按条目消费句柄。启动失败直接返回错误，禁止回退到普通原生进程。该模式不支持预览、Git 常驻服务或文件写入。
 
@@ -110,28 +112,28 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 批量编号、路径复制、壁纸和目录树使用 `metadata-v1`。每次调用在新的 Windows AppContainer 中执行，宿主不传入任何文件句柄，隔离失败时停止执行。路径复制需要选中项路径。其余三个插件接收名称、类型和必要的目录元数据。目录树最多 8 层、1200 项，跳过重解析点。壁纸轮换只检查所选目录的直接子项。
 
-批量编号只返回前缀，主程序校验并在原目录内执行双阶段批量改名，负责标签同步及撤销和重做。壁纸插件返回模式，由主程序使用原选区更新设置。路径复制和目录树的文本由主程序核对剪贴板权限后写入。
+批量编号的原生进程只返回前缀。扩展校验前缀后提交批量改名计划，主程序负责同目录双阶段改名、标签同步和撤销重做。壁纸扩展根据原选区和返回模式更新自身设置。路径复制和目录树的文本由主程序核对剪贴板权限后写入。
 
 动作清单的 `input` 指定 `names`、`paths`、`children` 或 `tree`。`settingKeys` 选择传给动作的配置。`effect` 指定宿主可以应用的结果，例如 `prefix-names`、`wallpaper` 和 `organize`。未声明的动作不能请求元数据。
 
 ### 可复用工作进程
 
-- `preview-v1` 只接收当前文件的只读句柄。OBJ 可以按需请求相对路径的 MTL，glTF 和 GLB 可以请求 BIN。宿主限制在模型所在目录及子目录，拒绝绝对路径、向上跳转和解析后越界的路径。最多允许 64 次关联资源请求。
-- `transform-v1` 每个选中项获得只读输入句柄和只写临时输出句柄。插件回复输入序号、输出扩展名与后缀。宿主检查清单中的 `outputExtensions`，在原目录或 `converted` 内另存新文件，遇到重名自动编号。单个输出最多 512 MiB。
+- preview-v1 只接收当前文件的只读句柄。关联资源通过 previewers[].resources 声明，例如 OBJ 可请求相对路径的 MTL。宿主限制在当前文件所在目录及子目录，拒绝绝对路径、向上跳转和解析后越界的路径。最多允许 64 次关联资源请求。
+- transform-v1 每个选中项获得只读输入句柄和只写临时输出句柄。插件回复输入序号、输出扩展名与后缀。宿主校验 outputExtensions 和 outputSuffixes，按 outputFolder 在原目录或指定子目录另存新文件，遇到重名自动编号。单个输出最多 512 MiB。
 
 ### 常驻服务与访问范围
 
-`ext/plugin-io` 通过独立的双向管道处理资源请求。只有来自应用的服务请求能授权访问。插件提交的路径不能自行扩大范围。查询、监听、执行命令和传递句柄相互独立。
+`sdk/rust/plugin-io` 通过独立的双向管道处理资源请求。只有来自应用的服务请求能授权访问。插件提交的路径不能自行扩大范围。查询、监听、执行命令和传递句柄相互独立。
 
 - `directory-query-v1` 和 `directory-plan-v1` 仅获取本次查询的目录元数据，按查询 ID、根目录和递归深度校验，每页最多 512 项。查询完成、取消或到期后撤销授权。智能整理需要检查文件占用时由宿主完成，再把布尔值交给插件。插件负责条件匹配和分组，宿主执行实际文件变更。
-- `repository-status-v1` 只请求 Git 探测、仓库状态与变更监听。系统 Git 由宿主在沙箱外使用用户配置的可执行文件或 PATH 中的 Git 启动，命令参数固定为版本查询和只读状态查询。仓库须属于应用发起的目录查询范围。工作区监听使用只读目录变更句柄。插件负责解析状态、缓存和监听事件。
+- workspace-tool-v1 提供受限的工具探测、固定参数查询、元数据指纹和目录监听。工具运行在沙箱外，仅限由官方签名的清单声明。工作进程只能对已授权工作区发起查询，不能自行传入命令或参数。
 
 ## 一、插件目录与打包格式 (`.vfplugin`)
 
 每个插件包含一个根目录 `plugin.json` 与入口文件（如 `my-plugin.exe`）：
 
 - **分发打包**：使用 `scripts/package-plugins.ps1` 生成带 `plugin.sig` 的 `.vfplugin` 包。开发和自动化测试也需要与当前构建的内置公钥匹配的签名包，详见上文「官方插件签名与发版」。
-- **安装入口**：从「设置 → 插件 → 浏览插件」或快速预览推荐卡片安装。两种构建均不提供本地包或文件夹导入。
+- **安装入口**：从「设置 → 插件 → 浏览插件」或快速预览推荐卡片安装。设置中也可以安装经官方签名的本地 .vfplugin 包。
 - **安装位置**：Windows 默认插件目录为 `%APPDATA%\io.github.shixiaozhong.velofiles\plugins\`。每个插件有独立的 ID 子目录。
 
 ---
@@ -142,6 +144,7 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 {
   "schemaVersion": 1,
   "id": "official.my-plugin",
+  "extensionApi": "1.0",
   "name": "My Plugin",
   "nameZh": "我的自定义插件",
   "version": "1.0.0",
@@ -196,7 +199,7 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 ### 权限声明 (`permissions`)
 - `"fs:read-selected"` 允许只读动作通过宿主获取选中文件的只读句柄。
 - `"clipboard:read"` 允许剪贴板动作接收文本，`"clipboard:write"` 允许请求主程序写入剪贴板。
-- `fs:read` 和 `fs:write` 描述由宿主授予的读取与写入能力。`git:status` 允许调用固定的 Git 状态接口。插件不能指定任意命令或自行启动子进程。
+- fs:read 和 fs:write 描述由宿主授予的读取与写入能力。tool:query 允许通过宿主运行清单中固定的工作区工具。
 
 ## 三、独立二进制插件协议 (`runtime: "sidecar"`)
 
@@ -214,7 +217,10 @@ VeloFiles 的官方插件统一采用 Rust 独立进程（`sidecar`）。主程�
 
 ```powershell
 ./scripts/package-plugins.ps1 -KeyFile "$env:LOCALAPPDATA\VeloFiles\Signing\official-ed25519.dpapi"
-cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_bench
+$target = (rustc -vV | Select-String '^host: ').Line.Substring(6)
+$preview = ".nsh/native/$target/release/velofiles-file-preview-pack.exe"
+$image = ".nsh/native/$target/release/velofiles-image-tools.exe"
+cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_bench -- $preview $image
 ```
 
 ### 1. 预览请求 (`stdin`)
@@ -251,7 +257,7 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 
 在「设置 → 插件 → 浏览插件 → 文件效率」中安装智能合集。侧边栏的「合集」选项卡可打开预设或新建规则。在普通文件夹中输入筛选词后，也可将当前筛选保存为合集。停用插件会停止服务并关闭合集视图，已保存的规则保留在本机。
 
-`official.smart-collections` 是首个虚拟目录提供者。宿主只为已启用、签名通过验证、声明了 `fs:read` 且 ID 对应的官方 Sidecar 注册内置视图。当前只接入 `smart://<collection-id>`，第三方插件不能自行注册任意 URI 或注入 UI。
+`official.smart-collections` 是首个虚拟目录提供者。扩展通过 SDK 注册 `smart://<collection-id>` 视图。启用后，提供程序校验官方身份、读取权限和清单中的协议。宿主将目录请求分发给活动的提供程序。
 
 ```json
 {
@@ -274,9 +280,9 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 
 编辑智能合集或自动整理规则的文件大小条件时，清空数值会保留当前选择的单位。
 
-宿主每次查询最多展示 2,000 项。共享 Rust 库见 [smart-rules-core](../ext/smart-rules-core/src/lib.rs)，分页与异步查询协议见 [service.rs](../ext/smart-rules-core/src/service.rs)。智能合集在 AppContainer 内运行，通过宿主查询目录和元数据。
+宿主每次查询最多展示 2,000 项。共享 Rust 库见 [smart-rules-core](../shared/rules/native/src/lib.rs)，分页与异步查询协议见 [service.rs](../shared/rules/native/src/service.rs)。智能合集在 AppContainer 内运行，通过宿主查询目录和元数据。
 
-验证时先按上文为测试环境构建签名插件包，再运行 `nsh test src/store/smartCollections.test.tsx` 和 `nsh test tests/smartCollections.test.tsx`。Rust 单元测试可直接在这两个 crate 中分别运行 `cargo test`。
+按[本地验证](EXTENSIONS.md)生成测试包后，运行 `./tests/integration.ps1 -SignedStage .nsh/signed -Suite smartCollections`。Rust 单元测试可直接在这两个 crate 中分别运行 `cargo test`。
 
 ## 自动整理插件
 
@@ -296,6 +302,6 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 - 批量移入回收站时若部分失败，整理器会核对哪些文件已从原位置移除，清理对应的标签和撤销记录。同批仍在磁盘上的文件可以继续撤销移动或重命名。
 - 禁用插件会停止新任务、关闭规则界面并保留规则及历史。正在提交的单步文件操作可能会完成。
 
-两个插件独立打包，各自链接 `smart-rules-core`。服务复用 `validate`、`start`、`poll` 和 `cancel`，整理插件额外支持 `group`（右键分组）和`writable`（检查占用）。宿主负责生成预览、监听、路径占用检查、文件操作及撤销时的空目录清理。无需安装智能合集。
+两个插件独立打包，各自链接 `smart-rules-core`。服务复用 `validate`、`start`、`poll` 和 `cancel`，整理插件额外支持 `group`（右键分组）和`writable`（检查占用）。整理扩展负责生成预览、维护监听基线和执行撤销后的空目录清理。宿主提供目录通知、路径占用检查、文件操作与历史记录接口。无需安装智能合集。
 
-[插件入口](../plugins/smart-organize/src/main.rs) · [执行与日志](../src/store/tidyRules.ts) · [目录监听](../src/store/tidyWatch.ts)
+[插件入口](../plugins/smart-organize/src/main.rs) · [执行与日志](../plugins/smart-organize/ui/tidyRules.ts) · [目录监听](../plugins/smart-organize/ui/tidyWatch.ts)

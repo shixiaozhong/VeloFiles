@@ -12,6 +12,7 @@ import {
 import { OsShell } from "os-shell";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
+import { logWarn } from "../logger";
 import { newFileTitle, suggestedFileName, type NewFileType } from "../newItems";
 import { logError } from "../logger";
 import { is3mfPath, isArchiveView, isBrowsableArchivePath } from "../archivePath";
@@ -26,7 +27,7 @@ import {
   type TaskOptions,
 } from "./backgroundTasks";
 import { cleanupFolderSizeJobs } from "./folderSizes";
-import { cleanupGitStatusJobs } from "./gitStatus";
+import { features } from "./plugins/extensions/kernel";
 import {
   currentPath,
   currentTabsStore,
@@ -88,9 +89,10 @@ export interface ShowNoticeOptions {
 }
 
 export interface UndoRecord {
-  kind: TransferKind | "rename" | "trash" | "tidy";
-  tidyId?: string;
-  replayTidy?: (undo: boolean) => Promise<boolean>;
+  kind: TransferKind | "rename" | "trash" | "plugin";
+  owner?: string;
+  historyId?: string;
+  replayPlugin?: (undo: boolean) => Promise<boolean>;
   pairs: TransferPair[];
   label: string;
   /** Epoch timestamp captured right before moving entries to the Recycle Bin. */
@@ -463,7 +465,10 @@ export function cleanupActionResources() {
   FileSystem.cancelAllDeleteJobs();
   OsShell.cancelAllTrashJobs();
   cleanupFolderSizeJobs();
-  cleanupGitStatusJobs();
+  for (const f of features()) {
+    try { f.cancelJobs?.(); }
+    catch (err) { logWarn("extensions", "Extension cancelJobs hook failed", err); }
+  }
   _activeTransfers.set([]);
   if (progressErrorTimer) {
     clearTimeout(progressErrorTimer);
