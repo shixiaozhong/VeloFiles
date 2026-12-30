@@ -46,14 +46,14 @@ jobs:
           path: |
             target/debug
             target/describe
-          key: ${{ runner.os }}-nsh-target-0.11.1-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
+          key: ${{ runner.os }}-nsh-target-0.12.0-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-nsh-target-0.11.1-
+            ${{ runner.os }}-nsh-target-0.12.0-
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.11.1
+          version: 0.12.0
 
       - name: Type-check the explorer
         run: nsh check
@@ -133,7 +133,7 @@ jobs:
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.11.1
+          version: 0.12.0
 
       - name: Verify NSH CLI, Rust extensions & bundle on ARM64
         run: |

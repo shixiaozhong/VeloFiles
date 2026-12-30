@@ -1921,6 +1921,11 @@ test("type-ahead quick jump highlights and selects matching files when typing in
     // Click blank area of the directory list so nothing is selected
     await app.press("id:pane-left-list");
     expect(app.accessibility("label:alpha.txt")?.selected).toBe(false);
+    // NSH 0.12 headless treats focused onTextInput views as editing (#8537)
+    // without dispatching TextInput on keyboard.press(); move focus to the
+    // active tab so the ASCII keymap fallback handles type-ahead in headless.
+    const rootName = root.split("\\").pop() ?? root;
+    await app.press(`role:tab[${rootName}]`);
 
     // Type "ap" directly -> jumps to and highlights apple.txt, showing type-ahead pill
     await app.keyboard.press("a");

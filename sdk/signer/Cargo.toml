@@ -14,7 +14,7 @@ path = "src/main.rs"
 flate2 = "1"
 tempfile = "3"
 plugin-io = { path = "../rust/plugin-io", features = ["host"] }
-nsh-package = "0.11.1"
+nsh-package = "0.12.0"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

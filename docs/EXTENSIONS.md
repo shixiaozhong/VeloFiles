@@ -20,7 +20,7 @@
 
 ## 本地验证
 
-在仓库根目录使用 PowerShell 7、Python 3、Git、NSH 0.11.1 和 Rust MSVC。首次构建需要获取工具链依赖。
+在仓库根目录使用 PowerShell 7、Python 3、Git、NSH 0.12.0 和 Rust MSVC。首次构建需要获取工具链依赖。
 
 ~~~powershell
 nsh check

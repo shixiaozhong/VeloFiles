@@ -240,6 +240,7 @@ export function createNavigation(
       navigate(LINUX_VIEW_PATH, pane);
       return;
     }
+    if (isNonDirectoryPath(cur)) return;
     const parent = FileSystem.parentDir(cur);
     if (parent) navigate(parent, pane);
   }

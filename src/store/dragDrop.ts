@@ -508,6 +508,24 @@ let dwell: { tabId: string; x: number; y: number; timer: ReturnType<typeof setTi
 let lastLocation: TabDropLocation | null = null;
 let shiftDown = false;
 
+export interface TabStripGeometry {
+  left: number;
+  right: number;
+  tabWidth: number;
+  gap: number;
+  scrollX: number;
+}
+
+const tabStripGeometries = new Map<string, TabStripGeometry>();
+
+export function setTabStripGeometry(windowId: string, geom: TabStripGeometry | null) {
+  if (!geom) {
+    tabStripGeometries.delete(windowId);
+  } else {
+    tabStripGeometries.set(windowId, geom);
+  }
+}
+
 export const activeTabDrag = () => {
   const drag = _activeTabDrag();
   return drag && drag.windowId === currentWindowId() ? drag : null;
@@ -624,8 +642,15 @@ function resolveTabDrop(source: TabDragSource, hit: TabDropLocation): TabDropTar
     }
     if (y > TAB_BAR_HEIGHT + TAB_DROP_BELOW_BAR) return { kind: "preview", label: "" };
     if (outside) return null;
-    // Empty space before the first tab or beyond the last tab.
-    to = x < 44 ? 0 : list.length - 1;
+    // Map vertical drift above/below the clipped tab Scroll back to the tab under `x`.
+    const geom = tabStripGeometries.get(source.windowId);
+    if (geom && geom.tabWidth > 0 && x >= geom.left && x <= geom.right) {
+      const idx = Math.floor((x - geom.left + geom.scrollX) / (geom.tabWidth + geom.gap));
+      to = Math.max(0, Math.min(list.length - 1, idx));
+    } else {
+      // Empty space before the first tab or beyond the last tab.
+      to = x < (geom?.left ?? 44) ? 0 : list.length - 1;
+    }
   } else {
     to = list.findIndex((tab) => tab.id === hit.tabId);
     const edge = shiftDown ? 0 : Math.min(14, hit.width * 0.15);

@@ -17,6 +17,7 @@ import {
   closeTab,
   closeTabsToLeft,
   closeTabsToRight,
+  currentWindowId,
   duplicateTab,
   HOME_VIEW_PATH,
   isArchiveView,
@@ -41,6 +42,7 @@ import {
   openWindowCount,
   reopenClosedTab,
   selectTab,
+  setTabStripGeometry,
   shortcutLabel,
   sidebarOpen,
   folderInfo,
@@ -85,6 +87,8 @@ const SCROLL_BTNS_RESERVE = 56;
 export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
   const extDropTabBar = createFolderOnlyHover();
   const tabBarWidth = signal(0);
+  const tabBarLeft = signal(0);
+  const scrollLeft = signal(0);
   const scrollX = signal(0);
   let currentScrollX = 0;
   let tabScrollRef: ScrollRef | null = null;
@@ -238,8 +242,21 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
     }
   });
 
+  effect(() => {
+    const layout = tabLayout();
+    const left = tabBarLeft() + scrollLeft();
+    setTabStripGeometry(currentWindowId(), {
+      left,
+      right: left + layout.stripWidth,
+      tabWidth: layout.tabWidth,
+      gap: TAB_GAP,
+      scrollX: scrollX(),
+    });
+  });
+
   cleanup(() => {
     tabScrollRef = null;
+    setTabStripGeometry(currentWindowId(), null);
   });
 
   return (
@@ -261,6 +278,8 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
           onLayout={(e) => {
             const w = Math.floor(e.bounds.size.width);
             if (w > 0 && w !== tabBarWidth()) tabBarWidth.set(w);
+            const x = Math.round(e.bounds.origin.x);
+            if (x !== tabBarLeft()) tabBarLeft.set(x);
           }}
           canDrop={barDrop.canDrop}
           onDragEnter={barDrop.enter}
@@ -302,6 +321,10 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
             fadingEdgeLength={tabLayout().overflows ? 24 : 0}
             ref={(r) => {
               tabScrollRef = r;
+            }}
+            onLayout={(e) => {
+              const x = Math.round(e.bounds.origin.x);
+              if (x !== scrollLeft()) scrollLeft.set(x);
             }}
             onScroll={(e) => {
               const x = Math.max(0, Math.round(e.offset.x));

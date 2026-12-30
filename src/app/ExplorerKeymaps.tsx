@@ -42,6 +42,7 @@ import {
   handoffActiveFileDrag,
   inlineRename,
   isBrowsableArchivePath,
+  isDiskTreeView,
   isKeystrokeBound,
   isShortcutCustomized,
   isVirtualView,
@@ -439,12 +440,15 @@ export function bindExplorerWindowKeymaps(options: {
     };
 
     // Core navigation, tab, and workspace shortcuts
+    const onDiskTree = isDiskTreeView(currentPath());
     bindAction("goBack", () => goBack());
     bindAction("goForward", () => goForward());
-    bindAction("goUp", () => goUp());
-    bindAction("refresh", () => refresh());
-    if (!isShortcutCustomized("refresh") && !isKeystrokeBound("mod+r")) {
-      bindOne("mod+r", () => refresh());
+    if (!onDiskTree) {
+      bindAction("goUp", () => goUp());
+      bindAction("refresh", () => refresh());
+      if (!isShortcutCustomized("refresh") && !isKeystrokeBound("mod+r")) {
+        bindOne("mod+r", () => refresh());
+      }
     }
     bindAction("newWindow", () => openExplorerWindow());
     bindAction("newTab", () => openNewTab());
@@ -476,7 +480,9 @@ export function bindExplorerWindowKeymaps(options: {
     }
     bindAction("newFolder", () => openNewFolderDialog());
     bindAction("openSettings", () => openSettings());
-    bindAction("openTerminal", () => openInTerminal());
+    if (!onDiskTree) {
+      bindAction("openTerminal", () => openInTerminal());
+    }
     bindAction("dualPane", () => toggleDualPane());
     bindAction("fileShelf", () => toggleShelf());
 
@@ -494,7 +500,9 @@ export function bindExplorerWindowKeymaps(options: {
       },
       { when: "always" },
     );
-    bindAction("focusFilter", () => options.getSearchInput()?.focus(), { when: "always" });
+    if (!onDiskTree) {
+      bindAction("focusFilter", () => options.getSearchInput()?.focus(), { when: "always" });
+    }
 
     // File operations (disabled while typing inside text inputs)
     bindAction("rename", () => openRenameDialog(), { when: "notEditing" });

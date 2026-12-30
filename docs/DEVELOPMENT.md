@@ -7,7 +7,7 @@ Run the commands below from the repository root.
 ## Prerequisites
 - **Windows 10 / 11 (x64 or ARM64)**
 - **Rust 1.100+ toolchain** (`rustup` / `cargo`, MSVC target)
-- **NSH CLI** (`nsh 0.11.1+`):
+- **NSH CLI** (`nsh 0.12.0+`):
   ```powershell
   irm https://nsh.dev/install.ps1 | iex
   ```
@@ -36,12 +36,12 @@ The client and service share [`BUNDLED_SERVICE_VERSION`](../ext/quick-search/src
 
 Setup backs up the old image, keeps the Windows service registration and checks that the replacement is running and reports the expected version over the pipe. Index construction can finish later. On failure, setup attempts to restore the old image and running state. Run `cargo test --manifest-path ext/quick-search/Cargo.toml` and `nsh test tests/indexService.test.tsx` to exercise these paths with temporary files and simulated services.
 
-### Upgrading an existing checkout from NSH 0.10.1
+### Upgrading an existing checkout from NSH 0.11.1
 
-If the generated host reports incompatible Rust types from two copies of `nsh-core`, check `.nsh/rust/Cargo.lock`. Run the following only if it contains both 0.10.1 and 0.11.1. This updates the local host lockfile without removing the build cache.
+If the generated host reports incompatible Rust types from two copies of `nsh-core`, check `.nsh/rust/Cargo.lock`. Run the following only if it contains both 0.11.1 and 0.12.0. This updates the local host lockfile without removing the build cache.
 
 ```powershell
-cargo update --manifest-path .nsh/rust/Cargo.toml -p nsh-core@0.10.1 --precise 0.11.1
+cargo update --manifest-path .nsh/rust/Cargo.toml -p nsh-core@0.11.1 --precise 0.12.0
 nsh check
 ```
 

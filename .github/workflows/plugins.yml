@@ -21,7 +21,7 @@ jobs:
           components: rustfmt, clippy
       - uses: native-shell/setup-nsh@v1
         with:
-          version: 0.11.1
+          version: 0.12.0
       - name: Check Rust formatting and clippy
         run: ./scripts/rust-lint.ps1 -Path plugins/*/Cargo.toml, sdk/rust/*/Cargo.toml, sdk/signer/Cargo.toml, shared/rules/native/Cargo.toml
       - name: Check SDK, contracts, translations and native workers
