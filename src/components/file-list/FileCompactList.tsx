@@ -17,7 +17,6 @@ import {
   requestPaneFocus,
   setActivePane,
   showFileExtensions,
-  smoothScrolling,
   type PaneId,
 } from "../../store";
 import { TruncatedText } from "../../ui";
@@ -384,7 +383,6 @@ function GroupedCompactList(props: FileCompactListProps) {
         viewabilityConfig={{ itemVisibleThreshold: 1 }}
         onViewableItemsChange={props.onViewableItemsChange}
         estimatedItemSize={estimatedRowH()}
-        smoothWheel={smoothScrolling()}
         onPress={() => {
           if (wasMarqueeJustEnded(pane())) return;
           clearTypeAhead();

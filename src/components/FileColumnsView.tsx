@@ -37,7 +37,6 @@ import {
   setActivePane,
   showFileExtensions,
   showHidden,
-  smoothScrolling,
   sidebarOpen,
   sortDirForPath,
   sortKeyForPath,
@@ -188,7 +187,6 @@ function AncestorColumn(props: {
             each={sortedSource()}
             keyExtractor={(e) => e.path}
             estimatedItemSize={compactView() ? 26 : 32}
-            smoothWheel={smoothScrolling()}
             onPrefetch={({ first, last }) => {
               const upcoming = collectEntriesInRange(sortedSource(), first, last, (entry) => entry);
               prefetchListEntryIcons(upcoming, 16);
@@ -326,7 +324,6 @@ function ActiveColumn(props: {
           each={entriesSource()}
           keyExtractor={(e) => e.path}
           estimatedItemSize={compactView() ? 26 : 32}
-          smoothWheel={smoothScrolling()}
           onPress={() => {
             cancelPendingRename();
             clearTypeAhead();

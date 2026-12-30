@@ -18,7 +18,6 @@ import {
   invalidateFolderSizesForPaths,
   refreshChangedPaths,
   refreshDriveCapacities,
-  smoothScrolling,
   trashVersion,
 } from "../store";
 import {
@@ -492,7 +491,6 @@ export function TrashView() {
               each={visibleItems()}
               keyExtractor={(item) => item.id}
               estimatedItemSize={40}
-              smoothWheel={smoothScrolling()}
               onPress={() => selectedIds.set([])}
               class="flex-1"
               contentClass="px-2 py-1.5 gap-0.5"

@@ -5,7 +5,7 @@ import { compareNatural, quickAccessIcon } from "../format";
 import { localizedDriveLabel, localizedQuickAccessLabel, t } from "../i18n";
 import {
   activePathPicker, customFavorites, drives, isNonDirectoryPath, pathsEqual, quickGridItems,
-  resolveShortcutNavigationPath, showHidden, smoothScrolling, type PathPickerRequest,
+  resolveShortcutNavigationPath, showHidden, type PathPickerRequest,
 } from "../store";
 import { childPath } from "../store/pathConflicts";
 function isAbsoluteWindowsPath(p: string): boolean {
@@ -212,8 +212,7 @@ function PathBrowser(props: { picker: PathPickerRequest }) {
         style={{ height: Math.min(320, Math.max(100, windowSize().height - (fileMode ? 330 : 260))) }}
         class="flex-row overflow-hidden rounded-(--radius) border border-border bg-background"
       >
-        <Scroll class="w-[30%] border-r border-border bg-muted/40" contentClass="p-1.5 gap-0.5"
-          smoothWheel={smoothScrolling()}>
+        <Scroll class="w-[30%] border-r border-border bg-muted/40" contentClass="p-1.5 gap-0.5">
           <Each of={shortcuts()} key={(item) => item.path}>
             {(item) => (
               <PickerRow
@@ -264,7 +263,6 @@ function PathBrowser(props: { picker: PathPickerRequest }) {
             estimatedItemSize={32}
             class="flex-1 min-w-0"
             contentClass="p-1.5"
-            smoothWheel={smoothScrolling()}
           >
             {(entry) => (
               <PickerRow

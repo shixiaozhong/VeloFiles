@@ -115,6 +115,7 @@ import {
   shortcutRecording,
   sidebarOpen,
   sidebarWidth,
+  smoothScrolling,
   surfaceBackdropTranslucent,
   windowBackdrop,
   TabsStoreProvider,
@@ -502,6 +503,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
       defaultPosition={spec.defaultPosition}
       restoreBounds={Boolean(spec.isPrimary)}
       backdrop={nativeWindowBackdrop()}
+      smoothWheel={smoothScrolling()}
       closeOnPress={
         !isSoleWindow() ||
         (!minimizeToTray() && activeTaskCount() === 0 && updateStatus() !== "downloading")
@@ -663,6 +665,7 @@ function Root() {
         taskbar={false}
         transparent
         backdrop="none"
+        smoothWheel={smoothScrolling()}
         shadow={false}
         closeOnEscape
         closeOnBlur

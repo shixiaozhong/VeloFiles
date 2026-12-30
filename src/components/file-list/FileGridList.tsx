@@ -26,7 +26,6 @@ import {
   requestPaneFocus,
   setActivePane,
   showFileExtensions,
-  smoothScrolling,
   type PaneId,
 } from "../../store";
 import { Icon, TruncatedText } from "../../ui";
@@ -323,7 +322,6 @@ export function FileGridList(props: {
       viewabilityConfig={{ itemVisibleThreshold: 1 }}
       onViewableItemsChange={props.onViewableItemsChange}
       estimatedItemSize={estimatedRowH()}
-      smoothWheel={smoothScrolling()}
       onPress={() => {
         if (wasMarqueeJustEnded(pane())) return;
         clearTypeAhead();

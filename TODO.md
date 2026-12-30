@@ -83,7 +83,8 @@ NSH 0.12.0 已合入 [PR #8557](https://github.com/longbridge/nsh/pull/8557)（�
 
 - [ ] 评估是否向 NSH 重新提出 `allowedEffects` / 自定义 `dropEffect` 需求（上游在 [#5851](https://github.com/longbridge/nsh/issues/5851) 明确暂不提供），或在 [drag_out.rs](ext/os-shell/src/drag_out.rs) 中自行处理同应用光标反馈。
 - [ ] 分别评估 Shift 强制移动、Alt 创建快捷方式和右键拖放菜单。区分悬停预览与实际传输结果，避免在移动成功前向来源报告成功。
-- [ ] 评估使用 NSH 0.12.0 新增的 `<Window smoothWheel>`（#8418）统一替代各页面单独传给 `<Scroll>` 的 `smoothWheel` 属性。
+- [x] 评估使用 NSH 0.12.0 新增的 `<Window smoothWheel>`（#8418）统一替代各页面单独传给 `<Scroll>` 的 `smoothWheel` 属性。
+  - 已在 [App.tsx](App.tsx) 的主/子资源管理器 `<Window>` 与悬浮启动器 `<Window id="launcher">` 统一绑定 `smoothWheel={smoothScrolling()}`，移除 13 个页面与列表组件中重复透传的 `smoothWheel` 属性；未显式覆写的 `<Scroll>`、`<List>` 及内置组件现均自动跟随窗口设置。
 
 ## 已完成的虚拟列表优化
 

@@ -24,7 +24,6 @@ import {
   selectOnly,
   setActivePane,
   showFileExtensions,
-  smoothScrolling,
   type PaneId,
 } from "../../store";
 import { IconButton, Text, TruncatedText } from "../../ui";
@@ -195,7 +194,6 @@ export function FileDetailsList(props: {
         viewabilityConfig={{ itemVisibleThreshold: 1 }}
         onViewableItemsChange={props.onViewableItemsChange}
         estimatedItemSize={compactView() ? 24 : 28}
-        smoothWheel={smoothScrolling()}
         onPress={() => {
           if (wasMarqueeJustEnded(pane())) return;
           clearTypeAhead();

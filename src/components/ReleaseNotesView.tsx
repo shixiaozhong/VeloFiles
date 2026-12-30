@@ -19,7 +19,6 @@ import {
   downloadAvailableUpdate,
   githubReleaseUrlForVersion,
   refreshAvailableUpdateLocale,
-  smoothScrolling,
   updateError,
   updateStatus,
 } from "../store";
@@ -152,7 +151,6 @@ export function ReleaseNotesView() {
       </If>
       <Scroll
         testID="release-notes-body"
-        smoothWheel={smoothScrolling()}
         contentOffset={{ y: offset() }}
         onScroll={(e) => {
           const info = entry();

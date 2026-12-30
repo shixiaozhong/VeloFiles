@@ -51,7 +51,6 @@ import {
   setThemePreference,
   setWindowBackdrop,
   showFileExtensions,
-  smoothScrolling,
   themePref,
   windowBackdrop,
   type DefaultOpenLocation,
@@ -692,7 +691,6 @@ export function OnboardingModal() {
 
           {/* Body */}
           <Scroll
-            smoothWheel={smoothScrolling()}
             fadingEdgeLength={16}
             class="h-[516px] w-full"
             contentClass="px-6 py-4"

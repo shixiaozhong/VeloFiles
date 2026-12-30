@@ -7,7 +7,7 @@ import { cleanup, effect, linkedSignal, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
-import { activeTabId, chromeTranslucent, currentWindowId, smoothScrolling } from "../store";
+import { activeTabId, chromeTranslucent, currentWindowId } from "../store";
 import { Icon, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
@@ -154,7 +154,6 @@ export function SettingsView() {
         </View>
 
         <Scroll
-          smoothWheel={smoothScrolling()}
           class="flex-1 min-h-0"
           contentClass="gap-1 px-2.5 pb-3"
         >
@@ -207,7 +206,6 @@ export function SettingsView() {
       {/* Right Scrollable Settings Canvas (centered comfortable reading column) */}
       <Scroll
         testID="settings-scroll-canvas"
-        smoothWheel={smoothScrolling()}
         ref={(r) => { scrollRef = r; }}
         contentOffset={{ y: initialOffset() }}
         onLayout={({ bounds }) => {
