@@ -20,7 +20,7 @@
 ### 虚拟列表
 
 - [ ] 复测切换标签、目录和窗格时的滚动位置恢复，评估移除 `scrollToOffset` 重试和 140 ms 保护期。此项独立于已完成的键盘选中项定位（#8520）。
-  - NSH 0.12.0 未专门提及修复复用列表在相同目标 `contentOffset` 下的位置沿用问题，暂保留 [FileListView.tsx](src/components/FileListView.tsx) 的 0 ms / 50 ms 重试与 140 ms 保护期。
+  - [listVisibility.ts](src/components/file-list/listVisibility.ts) 集中管理非零偏移的 0 ms / 50 ms 重试与 140 ms 保护期。滚轮、按下指针或键盘定位会立即取消恢复、重新记录偏移。已通过 Windows 原生十万行混合行高定位与框选测试。
   - 需在详情、横向列表和网格中实机切换标签、目录和窗格，覆盖相同目标偏移和混合行高，确认首个可见项及行内偏移正确、立即手动滚动不会被拉回、选中项定位仍优先后再删除兜底。
 
 ### 快捷键和窗口
@@ -32,18 +32,18 @@
   - 已确认 NSH 0.12.0 无头驱动将聚焦的 `onTextInput` 视图视为 `editing`（与 Windows 一致），保留 [FileListView.tsx](src/components/FileListView.tsx) 的焦点/组字处理与 [ExplorerKeymaps.tsx](src/app/ExplorerKeymaps.tsx) 的 `fileKeyWhen`。
   - 新上游缺口：`nsh-testing 0.12.0` 无头驱动在 `keyboard.press` 遇到聚焦的 `onTextInput` 视图时会吞掉字符键但未派发 `EventKind::TextInput`，[viewsAndTabs.test.tsx](tests/viewsAndTabs.test.tsx) 暂将焦点移至当前标签测试 ASCII 键入跳转；待上游无头支持派发 `TextInput` 后再恢复直接聚焦列表的用例。
 - [ ] [#8387 全局快捷键唤起启动器后未获得前台焦点](https://github.com/longbridge/nsh/issues/8387)（[PR #8458](https://github.com/longbridge/nsh/pull/8458)，已合入 NSH 0.12.0）
-  - 现状：[launcher.ts](src/store/launcher.ts) 的 `ensureLauncherWindowForeground` 调用 [window_focus.rs](ext/os-shell/src/window_focus.rs) 按窗口标题激活。[QuickLauncherModal.tsx](src/components/QuickLauncherModal.tsx) 在 0、24、75、160 ms 重试聚焦。
-  - 待实机验证：让其他应用保持前台，用全局快捷键首次打开和再次唤起启动器，再从托盘打开。确认首个按键进入搜索框，失焦能关闭且不会抢回焦点后再移除原生兜底、重试及 [App.tsx](App.tsx) 调用。
+  - 已移除窗口挂载时的重复激活和多轮定时聚焦。[QuickLauncherModal.tsx](src/components/QuickLauncherModal.tsx) 在窗口打开和激活时聚焦输入框，仅当 120 ms 后仍未激活才调用一次 [launcher.ts](src/store/launcher.ts) 的原生兜底。Windows 原生测试已验证应用内连续两次 Alt+Space 唤起后均可直接输入首键。
+  - 待实机验证：让其他应用保持前台，用全局快捷键首次打开和再次唤起启动器，再从托盘打开。确认首个按键进入搜索框，失焦能关闭且不会抢回焦点后再移除原生兜底。
 
 ### 本地图片缓存
 
-NSH 0.12.0 已合入 [PR #8557](https://github.com/longbridge/nsh/pull/8557)（检查文件变更时间）与 [PR #8538](https://github.com/longbridge/nsh/pull/8538)（重挂载刷新后上报新 `onLoad` 尺寸）。缩减 Blob 兜底前仍需在真实 Windows 完整应用中核对网格、详情和快速预览的像素与尺寸，并保留写入中检测与 PNG 完整性检查。
+NSH 0.12.0 已合入 [PR #8557](https://github.com/longbridge/nsh/pull/8557)（检查文件变更时间）与 [PR #8538](https://github.com/longbridge/nsh/pull/8538)（重挂载刷新后上报新 `onLoad` 尺寸）。[raster.rs](ext/file-preview/src/raster.rs) 保留写入中检测与 PNG 完整性检查，移除了全局首次版本记录。[rasterSource.ts](src/components/preview/rasterSource.ts) 在目录重新列出时检查当前图片的变更时间，正常路径使用 NSH 文件缓存，加载失败才按版本读取共享的 Blob 快照。
 
-- [ ] [#8523 同大小、同修改时间的本地图片替换后仍显示旧图](https://github.com/longbridge/nsh/issues/8523)（[PR #8557](https://github.com/longbridge/nsh/pull/8557)，已合入 NSH 0.12.0）
-  - 已完成代码改进：[FileGridList.tsx](src/components/file-list/FileGridList.tsx) 的失败记录已改为按 `imageRevision` 判断，同 URL 图片修复后可自动重试。
-  - 待实机验证：将红色方块替换为同大小同修改时间的黄色方块（32×32、154 字节 PNG），确认同 URL 首次重挂载及手动刷新显示黄色，再评估缩减 [raster.rs](ext/file-preview/src/raster.rs) / [rasterSource.ts](src/components/preview/rasterSource.ts) 的 Blob 兜底。
+- [x] [#8523 同大小、同修改时间的本地图片替换后仍显示旧图](https://github.com/longbridge/nsh/issues/8523)（[PR #8557](https://github.com/longbridge/nsh/pull/8557)，已合入 NSH 0.12.0）
+  - Windows 原生验证已通过。将红色方块原地替换为黄色方块（均为 32×32、154 字节 PNG），恢复原修改时间后，网格、详情和首次打开的快速预览均显示黄色，手动刷新后仍正确。Rust 测试覆盖旧版本快照被拒绝。
 - [ ] [#8524 Windows 重新挂载后图片已刷新，`onLoad` 仍报告旧尺寸](https://github.com/longbridge/nsh/issues/8524)（[PR #8538](https://github.com/longbridge/nsh/pull/8538)，已合入 NSH 0.12.0）
-  - 待实机验证：用 160×32 蓝色长条替换 32×32 红色方块，跳过预取确认首次重挂载后台刷新后 `onLoad` 更新到 160×32，且同尺寸替换无重复回调或淡入，再评估简化 [DetailsPane.tsx](src/components/DetailsPane.tsx) 与 [QuickLookModal.tsx](src/components/QuickLookModal.tsx) 的兜底。
+  - Windows 原生验证已覆盖 32×32 方块原地替换为 160×32 蓝色长条，两者均为 154 字节且修改时间相同。网格、详情及保持打开的快速预览均显示新图，详情和快速预览尺寸更新到 160×32。手动刷新和重新打开后仍正确。
+  - 待量化同尺寸替换时的 `onLoad` 回调次数与淡入次数。
 
 ### 暂时保留的拖放逻辑
 

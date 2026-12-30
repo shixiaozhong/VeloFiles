@@ -219,7 +219,9 @@ test("opens Quick Launcher in a floating popup window, searches apps, evaluates 
   expect(app.windowIds()).toContain("launcher");
 
   // Unified launcher searches system tools and local files directly without switching scopes
-  await app.type("id:launcher-search-input", "calc");
+  await app.keyboard.press("c");
+  await app.waitUntil(() => app.value("id:launcher-search-input") === "c");
+  await app.type("id:launcher-search-input", "alc");
   await app.waitFor("Calculator");
 
   await app.press("label:Clear launcher query");
@@ -234,6 +236,13 @@ test("opens Quick Launcher in a floating popup window, searches apps, evaluates 
   await app.keyboard.press("escape");
   await app.waitFor("id:quick-launcher-modal", { state: "gone" });
   expect(app.windowIds()).not.toContain("launcher");
+
+  await app.keyboard.press("alt+space");
+  await app.waitFor("id:launcher-search-input");
+  await app.keyboard.press("a");
+  await app.waitUntil(() => app.value("id:launcher-search-input") === "a");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:quick-launcher-modal", { state: "gone" });
 });
 
 test("toggles Quick Launcher add-on, floating window, and tray settings in Settings tab", async () => {
@@ -1440,6 +1449,12 @@ test("exposes grouped update preferences in About, records last checked time, an
   await app.waitFor("id:about-custom-proxy-input");
   await app.type("id:about-custom-proxy-input", "http://bad.example");
   await app.waitFor("Enter a valid HTTPS proxy URL (e.g. https://gh-proxy.com).");
+  const savedProxy = () => JSON.parse(app.storage()["explorer.prefs.v1"] ?? "{}").updateCustomProxyUrl;
+  expect(savedProxy()).not.toBe("http://bad.example");
+  await app.clear("id:about-custom-proxy-input");
+  await app.type("id:about-custom-proxy-input", "https://proxy.example/ ");
+  await app.submit("id:about-custom-proxy-input");
+  await app.waitUntil(() => savedProxy() === "https://proxy.example/");
 });
 
 test("About keeps update descriptions readable when the controls no longer fit beside them", async () => {
@@ -1707,7 +1722,11 @@ test("scans installed terminals, switches default terminal in Settings, and pers
   await app.press("label:Custom executable…");
   await app.waitFor("id:terminal-custom-row");
   await app.waitFor("id:terminal-custom-browse-btn");
-  await app.type("id:terminal-custom-path-input", "C:\\Tools\\WezTerm\\wezterm-gui.exe");
+  await app.type("id:terminal-custom-path-input", "C:\\Program");
+  await app.type("id:terminal-custom-path-input", " ");
+  expect(app.value("id:terminal-custom-path-input")).toBe("C:\\Program ");
+  await app.type("id:terminal-custom-path-input", "Files\\WezTerm\\wezterm-gui.exe");
+  expect(JSON.parse(app.storage()["explorer.prefs.v1"] ?? "{}").terminalCustomPath ?? "").toBe("");
   await app.waitFor("Custom (wezterm-gui.exe)");
   await app.press("id:terminal-custom-done-btn");
   await app.waitFor("id:terminal-custom-row", { state: "gone" });
@@ -1717,7 +1736,7 @@ test("scans installed terminals, switches default terminal in Settings, and pers
     const parsed = JSON.parse(raw);
     return (
       parsed.terminalApp === "custom" &&
-      parsed.terminalCustomPath === "C:\\Tools\\WezTerm\\wezterm-gui.exe"
+      parsed.terminalCustomPath === "C:\\Program Files\\WezTerm\\wezterm-gui.exe"
     );
   });
 

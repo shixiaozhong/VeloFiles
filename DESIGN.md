@@ -29,7 +29,7 @@ WinUI is the default. VeloFiles Classic uses the original neutral surfaces, 6pt 
 | `page` | 18 / 26 | Page and dialog headings |
 | `display` | 20 / 28 | Welcome heading |
 
-The active design supplies weight and letter spacing. Keep explicit emphasis for selected states and settings labels. The font preference defaults to 14 at 100% and applies once through NSH font scaling. Measure truncated text using the same variant and current scale. Keep control heights and file row targets stable across designs.
+The active design supplies weight and letter spacing. Keep explicit emphasis for selected states and settings labels. The font preference defaults to 14 at 100% and applies once through NSH font scaling. Let NSH detect overflow in the laid-out text. Supply an explicit tooltip when a label omits information such as a file extension. Keep control heights and file row targets stable across designs.
 
 ## Window background
 
@@ -82,6 +82,9 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Dropdown Menu & ContextMenu open / close | Theme menu popup recipe | Library reduced motion settings |
 | Dialog (New Folder / New File / Rename) open / close | `Dialog` `animation="fade"` | Instant |
 | Grid image to Quick Look and back | Shared image bounds with object containment (base, 240ms) when both surfaces are ready | Instant, skip the shared transition |
+| Quick Look failure and retry | Keep the header and Open action in place. Replace the body with the failure reason and Retry. Reuse the delayed loading state on retry and the button's standard feedback. | Instant |
+| Terminal path and update proxy edits | Keep the caret and draft stable while typing. Commit on blur or Enter, or when Done is pressed. Use existing input focus and button feedback. | Instant |
+| File name hints and restored scroll position | Let NSH show overflow hints. Restore the list without animation and yield to user input immediately. | Instant |
 | Details / Preview pane show / hide | `LayoutAnimation` (`base`, 240ms) triggered on user toggle | Instant (skip `LayoutAnimation` when `reduceMotion()`) |
 | Drive usage bar fill | Static / `transition-all duration-200` on refresh | Instant |
 | File list scroll & row recycling | No per-row enter animation on recycled `List` cells (avoids flicker on large directories); Git status overlays appear cleanly without row enter motion | None |

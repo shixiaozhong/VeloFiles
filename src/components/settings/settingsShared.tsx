@@ -2,13 +2,24 @@ import { officialCatalog } from "../../store/plugins/catalog";
 import { CompactButton } from "../../ui/Button";
 // Shared primitives, section registry, and keyword-matching helpers for SettingsView.
 import type { JSX } from "nsh";
-import { platform, signal, View } from "nsh";
+import { linkedSignal, platform, signal, View } from "nsh";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
 import { indexStatus, type PluginCategory } from "../../store";
 import { Card, Icon, Text, type IconName } from "../../ui";
 
 export { SelectField as SettingSelect } from "../../ui/SelectField";
+
+// Keep whitespace and the caret intact until the user finishes editing.
+export function createSettingDraft(read: () => string, save: (value: string) => void) {
+  const value = linkedSignal(read);
+  const commit = () => {
+    const next = value().trim();
+    if (next !== read()) save(next);
+    value.set(next);
+  };
+  return { value, commit };
+}
 
 export type SettingsSectionId =
   | "general"

@@ -301,6 +301,8 @@ test("supports CommandBar View menu (icon sizes, compact view, show extensions) 
     await app.press("label:File name extensions");
     await app.waitFor("text:alpha");
     expect(app.shows("text:alpha.txt")).toBe(false);
+    await app.hover("text:alpha");
+    await app.waitFor("text:alpha.txt");
 
     // Turn extensions back on so later tests keep default state
     await app.press("id:view-menu-trigger");
@@ -982,7 +984,7 @@ test("TruncatedText only shows hover tooltip when text is actually truncated", a
     // Hovering a long truncated filename MUST show its full name in a hover tooltip
     await app.hover(`text:${longName}`);
     await app.wait(700);
-    expect(app.texts().filter((t) => t === longName).length).toBeGreaterThanOrEqual(2);
+    expect(app.texts().filter((t) => t === longName).length).toBe(2);
   } finally {
     FileSystem.deleteEntries([root]);
   }

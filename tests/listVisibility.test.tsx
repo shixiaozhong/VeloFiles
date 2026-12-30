@@ -1,4 +1,19 @@
 import { expect, open, test } from "nsh/test";
+import { createScrollRestore } from "../src/components/file-list/listVisibility";
+
+test("manual scroll or keyboard reveal cancels pending restores and resumes recording", async () => {
+  const restore = createScrollRestore();
+  const applied: number[] = [];
+  const apply = (offset: number) => applied.push(offset);
+  restore.start(400, apply, () => true);
+  expect(restore.canRecord()).toBe(false);
+  restore.cancel();
+  expect(restore.canRecord()).toBe(true);
+  restore.start(300, apply, () => true);
+  restore.start(500, apply, () => false);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(applied).toEqual([400, 300, 500]);
+});
 
 test("nearest edge reveal leaves fully visible rows still and aligns clipped and unmounted rows", async () => {
   const app = await open("./fixtures/listVisibility.tsx", { platform: "windows", width: 400, height: 450 });

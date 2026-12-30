@@ -164,8 +164,10 @@ function recordUpdateCheckSuccess(sourceLabel: string): void {
     _lastUpdateCheckAt.set(now);
     _lastUpdateCheckSource.set(sourceLabel);
   });
-  void Storage.setItem(LAST_CHECK_AT_KEY, String(now)).catch(() => {});
-  void Storage.setItem(LAST_CHECK_SOURCE_KEY, sourceLabel).catch(() => {});
+  void Promise.all([
+    Storage.setItem(LAST_CHECK_AT_KEY, String(now)),
+    Storage.setItem(LAST_CHECK_SOURCE_KEY, sourceLabel),
+  ]).catch((err) => logWarn("updater", "Failed to save update check details", err));
 }
 
 async function checkAcrossConfiguredRoutes(

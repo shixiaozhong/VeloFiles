@@ -83,11 +83,9 @@ impl FilePreview {
         inspect::is_previewable_image_ext(&extension)
     }
 
-    /// Check a local image before giving it to NSH. Null means retry later, empty bytes
-    /// allow the native file URL, otherwise the bytes are a fresh image for a Blob URL.
-    pub async fn prepare_raster(path: String, prefetch: bool) -> Result<Option<Vec<u8>>, String> {
-        let prepare =
-            move || raster::prepare(Path::new(&path), prefetch).map_err(|e| e.to_string());
+    /// Returns a version for a complete local raster, or null while it is being written.
+    pub async fn raster_stamp(path: String) -> Result<Option<String>, String> {
+        let prepare = move || raster::stamp(Path::new(&path)).map_err(|e| e.to_string());
         #[cfg(not(target_arch = "wasm32"))]
         {
             blocking(prepare).await.map_err(|e| e.to_string())?
@@ -95,6 +93,19 @@ impl FilePreview {
         #[cfg(target_arch = "wasm32")]
         {
             prepare()
+        }
+    }
+
+    /// Read a checked snapshot only if NSH failed to display the native file URL.
+    pub async fn raster_snapshot(path: String, stamp: String) -> Result<Option<Vec<u8>>, String> {
+        let read = move || raster::snapshot(Path::new(&path), &stamp).map_err(|e| e.to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(read).await.map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            read()
         }
     }
 
@@ -285,18 +296,17 @@ mod tests {
         let image = include_bytes!("../../../assets/icon.png");
         for len in [0, 12, image.len() / 2, image.len() - 1] {
             fs::write(&path, &image[..len]).unwrap();
-            assert_eq!(raster::prepare(&path, false).unwrap(), None);
+            assert_eq!(raster::stamp(&path).unwrap(), None);
             fs::OpenOptions::new()
                 .write(true)
                 .open(&path)
                 .unwrap()
                 .set_len(image.len() as u64)
                 .unwrap();
-            assert_eq!(raster::prepare(&path, true).unwrap(), None);
-            assert_eq!(raster::prepare(&path, false).unwrap(), None);
+            assert_eq!(raster::stamp(&path).unwrap(), None);
         }
         fs::write(&path, image).unwrap();
-        assert_eq!(raster::prepare(&path, false).unwrap(), Some(vec![]));
+        assert!(raster::stamp(&path).unwrap().is_some());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -309,35 +319,34 @@ mod tests {
         writer
             .write_all(include_bytes!("../../../assets/icon-update.png"))
             .unwrap();
-        assert_eq!(raster::prepare(&path, false).unwrap(), None);
+        assert_eq!(raster::stamp(&path).unwrap(), None);
         drop(writer);
-        assert_eq!(raster::prepare(&path, false).unwrap(), Some(vec![]));
+        assert!(raster::stamp(&path).unwrap().is_some());
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn raster_replacement_bypasses_native_prefetch_and_returns_new_bytes() {
+    fn raster_snapshot_rejects_a_replaced_file_even_when_size_and_mtime_match() {
         let root = make_temp_dir("overwritten_png");
         let path = root.join("test.png");
         let first = nsh_core::image::rgba_png(1, 1, &[255, 0, 0, 255]);
         let second = nsh_core::image::rgba_png(1, 1, &[0, 0, 255, 255]);
         assert_eq!(first.len(), second.len());
         fs::write(&path, &first).unwrap();
-        assert_eq!(raster::prepare(&path, true).unwrap(), Some(vec![]));
-        assert_eq!(raster::prepare(&path, false).unwrap(), Some(vec![]));
+        let old = raster::stamp(&path).unwrap().unwrap();
         let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
         fs::write(&path, &second).unwrap();
         fs::OpenOptions::new()
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(stamp + std::time::Duration::from_secs(2))
+            .set_modified(stamp)
             .unwrap();
-        assert_eq!(raster::prepare(&path, true).unwrap(), None);
-        assert_eq!(raster::prepare(&path, false).unwrap(), Some(second));
-        let third = include_bytes!("../../../assets/icon-update.png");
-        fs::write(&path, third).unwrap();
-        assert_eq!(raster::prepare(&path, false).unwrap(), Some(third.to_vec()));
+        let new = raster::stamp(&path).unwrap().unwrap();
+        assert_ne!(old, new);
+        assert_eq!(raster::snapshot(&path, &old).unwrap(), None);
+        assert_eq!(raster::snapshot(&path, &new).unwrap(), Some(second));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,8 +1,7 @@
 import * as state from "./state";
-import { Storage } from "nsh";
+import { saveLocalSetting } from "../localSettings";
 import type { SortDir, SortKey } from "../../format";
 import type { LanguagePreference } from "../../i18n";
-import { logWarn } from "../../logger";
 import type {
   AccentColor,
   ColorStyle,
@@ -105,7 +104,7 @@ export interface SavedPrefs {
 }
 
 export function persistFolderLayouts() {
-  void Storage.setItem(FOLDER_LAYOUTS_KEY, JSON.stringify(state._folderLayouts())).catch(() => {});
+  void saveLocalSetting(FOLDER_LAYOUTS_KEY, state._folderLayouts());
 }
 
 // Preserve keys owned by extensions until each one has migrated its data.
@@ -184,7 +183,5 @@ export function persistPrefs() {
     autoFitNameColumn: state._autoFitNameColumn(),
     onboardingCompleted: state._onboardingCompleted(),
   };
-  void Storage.setItem(PREFS_KEY, JSON.stringify(payload)).catch((err) => {
-    logWarn("prefs", "Failed to persist preferences", err);
-  });
+  void saveLocalSetting(PREFS_KEY, payload);
 }

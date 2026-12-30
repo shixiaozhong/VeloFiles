@@ -1,42 +1,52 @@
-//! NSH caches both the encoded input and the decoded bitmap by filesystem path.
-//! A query string on a file URL is discarded before either cache is consulted.
-use std::collections::{HashMap, hash_map::DefaultHasher};
+//! Check only visible or prefetched rasters. NSH 0.12 revalidates its own
+//! file cache on mount, including changes that preserve length and mtime.
 use std::fs::{File, Metadata, OpenOptions};
-use std::hash::{Hash, Hasher};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 
 const PNG_END: &[u8; 12] = b"\0\0\0\0IEND\xaeB\x60\x82";
 const MAX_BYTES: u64 = 64 << 20; // Same limit as NSH's file image loader.
 
-fn fingerprint(value: impl Hash) -> u64 {
-    let mut h = DefaultHasher::new();
-    value.hash(&mut h);
-    h.finish()
+#[cfg(windows)]
+fn change_time(file: &File, _: &Metadata) -> io::Result<i128> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+    };
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: the open handle outlives this call and FileBasicInfo fills FILE_BASIC_INFO.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileBasicInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    }
+    .map_err(io::Error::other)?;
+    Ok(info.ChangeTime.into())
 }
 
-fn version(meta: &Metadata) -> (u64, Option<SystemTime>, Option<SystemTime>) {
-    (meta.len(), meta.modified().ok(), meta.created().ok())
+#[cfg(unix)]
+fn change_time(_: &File, meta: &Metadata) -> io::Result<i128> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()))
 }
 
-// Only the first version of each path can safely use NSH's file cache. Never
-// forget an old key and accidentally admit a stale bitmap after eviction.
-// Bound the ledger; beyond the limit new paths use snapshots instead.
-fn use_file_url(path: &Path, meta: &Metadata) -> bool {
-    static FIRST: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
-    let mut first = FIRST.get_or_init(Default::default).lock().unwrap();
-    let key = fingerprint(path);
-    let stamp = fingerprint(version(meta));
-    if let Some(old) = first.get(&key) {
-        return *old == stamp;
-    }
-    if first.len() >= 65536 {
-        return false;
-    }
-    first.insert(key, stamp);
-    true
+#[cfg(not(any(unix, windows)))]
+fn change_time(_: &File, _: &Metadata) -> io::Result<i128> {
+    Ok(0)
+}
+
+fn version(file: &File, meta: &Metadata) -> String {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |time| time.as_nanos());
+    let changed = change_time(file, meta).unwrap_or_default();
+    format!("{}-{modified}-{changed}", meta.len())
 }
 
 // WIC can successfully decode a truncated PNG with black rows, even when
@@ -51,7 +61,7 @@ fn png_complete(file: &mut File, len: u64) -> io::Result<bool> {
     Ok(&end == PNG_END)
 }
 
-pub fn prepare(path: &Path, prefetch: bool) -> io::Result<Option<Vec<u8>>> {
+fn open_complete(path: &Path) -> io::Result<Option<(File, Metadata)>> {
     let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("");
     if !super::inspect::is_previewable_image_ext(ext) {
         return Err(io::Error::other("Unsupported image extension"));
@@ -77,16 +87,24 @@ pub fn prepare(path: &Path, prefetch: bool) -> io::Result<Option<Vec<u8>>> {
     {
         return Ok(None);
     }
-    if use_file_url(path, &meta) {
-        return Ok(Some(Vec::new()));
-    }
-    if prefetch {
-        return Ok(None); // A changed image must never warm the old path.
+    Ok(Some((file, meta)))
+}
+
+pub fn stamp(path: &Path) -> io::Result<Option<String>> {
+    Ok(open_complete(path)?.map(|(file, meta)| version(&file, &meta)))
+}
+
+pub fn snapshot(path: &Path, expected: &str) -> io::Result<Option<Vec<u8>>> {
+    let Some((mut file, meta)) = open_complete(path)? else {
+        return Ok(None);
+    };
+    if version(&file, &meta) != expected {
+        return Ok(None);
     }
     file.rewind()?;
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     (&mut file).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != meta.len() || version(&file.metadata()?) != version(&meta) {
+    if bytes.len() as u64 != meta.len() || version(&file, &file.metadata()?) != expected {
         return Ok(None);
     }
     Ok(Some(bytes))

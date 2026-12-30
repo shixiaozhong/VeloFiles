@@ -46,6 +46,7 @@ import {
   type IconName,
 } from "../../ui";
 import {
+  createSettingDraft,
   SettingGroupRow,
   SettingSelect,
   STARTUP_GROUP_KEYWORDS,
@@ -75,6 +76,11 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
   const terminalBrowseError = signal<string | null>(null);
   const terminalBrowsing = signal(false);
   const terminalCustomEditing = signal(false);
+  const customPath = createSettingDraft(terminalCustomPath, setTerminalCustomPath);
+  const finishPath = () => {
+    customPath.commit();
+    if (customPath.value()) terminalCustomEditing.set(false);
+  };
 
   if (desktopAvailable) {
     void refreshLaunchAtLogin();
@@ -141,10 +147,10 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
   const selectedTerminalFallbackIcon = (): IconName =>
     terminalApp() === "custom" ? "folder-open" : "terminal";
 
-  const hasCustomTerminalPath = () => terminalCustomPath().trim().length > 0;
+  const hasCustomTerminalPath = () => customPath.value().trim().length > 0;
 
   const customTerminalMenuLabel = () => {
-    const custom = terminalCustomPath().trim();
+    const custom = customPath.value().trim();
     if (custom) {
       const base = custom.split(/[\\/]/).pop();
       if (base) return t("settings.terminal.customWithExe", { name: base });
@@ -179,7 +185,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
     terminalBrowsing.set(true);
     try {
       const picked = await pickFile(
-        terminalCustomPath().trim(),
+        customPath.value().trim(),
         t("settings.terminal.browseTitle"),
         platform.os === "windows"
           ? { allowAll: true, label: t("settings.terminal.exeFilterName"), extensions: new Set(["exe"]) }
@@ -492,16 +498,14 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                   <View class="flex-row items-center gap-2">
                     <Input
                       testID="terminal-custom-path-input"
-                      value={terminalCustomPath()}
+                      value={customPath.value()}
                       onChange={(val) => {
                         terminalBrowseError.set(null);
-                        setTerminalCustomPath(val);
+                        terminalCustomEditing.set(true);
+                        customPath.value.set(val);
                       }}
-                      onSubmit={() => {
-                        if (hasCustomTerminalPath()) {
-                          terminalCustomEditing.set(false);
-                        }
-                      }}
+                      onBlur={customPath.commit}
+                      onSubmit={finishPath}
                       placeholder={t("settings.terminal.customPlaceholder")}
                       accessibilityLabel={t("settings.terminal.customPathA11y")}
                       class="h-8 flex-1"
@@ -523,7 +527,7 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                         variant="ghost"
                         size="sm"
                         accessibilityLabel={t("settings.terminal.doneA11y")}
-                        onPress={() => terminalCustomEditing.set(false)}
+                        onPress={finishPath}
                       />
                     </If>
                   </View>

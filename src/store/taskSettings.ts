@@ -1,5 +1,6 @@
 import { signal, Storage } from "nsh";
 import { logWarn } from "../logger";
+import { saveLocalSetting } from "./localSettings";
 import { DEFAULT_TASKS, MAX_TASKS, MIN_TASKS } from "./taskScheduler";
 
 const KEY = "explorer.tasks.v1";
@@ -7,13 +8,10 @@ const limit = signal(DEFAULT_TASKS);
 export const taskLimit = () => limit();
 
 let changed = false;
-let pendingSave = Promise.resolve();
 
 function persistLimit(n: number) {
-  // Rapid clicks must not let a slower write restore a previous limit.
-  pendingSave = pendingSave
-    .then(() => Storage.setItem(KEY, JSON.stringify({ limit: n })))
-    .catch((err) => logWarn("tasks", "Failed to save the task limit", err));
+  // NSH 0.12 applies Storage operations in call order, even when not awaited.
+  void saveLocalSetting(KEY, { limit: n });
 }
 
 export function saveTaskLimit(n: number) {

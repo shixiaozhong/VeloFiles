@@ -10,6 +10,7 @@ import { OsShell } from "os-shell";
 import { t } from "../i18n";
 import { logInfo, logWarn } from "../logger";
 import { bindWinE } from "../store/winE";
+import { onSettingsWriteFailure } from "../store/localSettings";
 import { trimSystemIconCache } from "../components/FileEntryIcon";
 import { trimListPrefetchCache } from "../components/file-list/listPrefetch";
 import { trimShellThumbnailCache } from "../components/file-list/shellThumbnailCache";
@@ -106,6 +107,9 @@ export function setupAppRuntime(options: {
 }) {
   const { showActiveWindow, requestAppQuit, updateBadgeIcon, silentStartupCandidate } = options;
   let disposed = false;
+  cleanup(onSettingsWriteFailure(() => {
+    if (hasVisibleExplorerWindow()) showToast(t("common.saveFailed"), "error");
+  }));
 
   void Promise.all([prefsHydrated, pluginsHydrated]).then(() => {
     if (disposed || !hasVisibleExplorerWindow()) return;

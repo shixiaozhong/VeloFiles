@@ -1,6 +1,7 @@
 // Finder-style colored file tags persisted in NSH Storage.
 import { FileSystem, type TransferPair } from "explorer-fs";
 import { logWarn } from "../logger";
+import { saveLocalSetting } from "./localSettings";
 import { batch, computed, signal, Storage } from "nsh";
 
 export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
@@ -56,7 +57,7 @@ const _tagMap = signal<Record<string, TagEntryRecord>>({});
 const _tagsVersion = signal(0);
 
 function persistTags(map: Record<string, TagEntryRecord>) {
-  void Storage.setItem(TAGS_STORAGE_KEY, JSON.stringify(map)).catch(() => {});
+  void saveLocalSetting(TAGS_STORAGE_KEY, map);
 }
 
 // Hydrate tags from Storage on startup.

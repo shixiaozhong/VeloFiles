@@ -146,7 +146,6 @@ function CompactListItem(props: CompactListItemProps) {
                 <TruncatedText
                   text={displayEntryName(entry(), showFileExtensions())}
                   tooltipText={entry().name}
-                  knownWidth={Math.max(40, (props.itemWidth ?? COMPACT_LIST_COL_WIDTH) - 40)}
                   class="min-w-0 flex-1 overflow-hidden truncate text-foreground"
                 />
               }
@@ -190,7 +189,7 @@ export interface FileCompactListProps {
   onToggleGroup: (groupId: string) => void;
   onCollapseAllGroups: () => void;
   onExpandAllGroups: () => void;
-  onWheelZoom?: (e: WheelEvent) => void;
+  onPaneWheel: (e: WheelEvent) => void;
 }
 
 function FlatCompactList(props: FileCompactListProps) {
@@ -227,11 +226,9 @@ function FlatCompactList(props: FileCompactListProps) {
   });
 
   const handleHorizontalWheel = (e: WheelEvent) => {
-    if (e.modifiers.control) {
-      // NSH dispatches `onWheel` only to the nearest listener; forward Ctrl+Wheel to pane view zoom.
-      props.onWheelZoom?.(e);
-      return;
-    }
+    // The pane must see ordinary wheel input too, so it can stop any scroll restore.
+    props.onPaneWheel(e);
+    if (e.modifiers.control) return;
     if (e.modifiers.platform || e.modifiers.alt) return;
     if (Math.abs(e.delta.y) <= 0 || Math.abs(e.delta.x) > Math.abs(e.delta.y)) return;
     const ref = localListRef;

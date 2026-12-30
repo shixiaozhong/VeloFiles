@@ -79,10 +79,14 @@ export function QuickLookModal() {
   const svgCanvasTone = () => svgToneOverride() ?? colorScheme();
 
   // A Quick Look target is a snapshot. Follow its listing revision while it stays open.
-  const liveTarget = computed((prev: FileEntry | null | undefined) => {
+  const listedTarget = computed(() => {
     const target = quickLookEntry();
     if (!target || !isPreviewableImage(target) || parseArchiveViewPath(target.path)) return target;
-    const latest = visibleEntries().find((e) => e.path === target.path) ?? target;
+    return visibleEntries().find((e) => e.path === target.path) ?? target;
+  });
+  const liveTarget = computed((prev: FileEntry | null | undefined) => {
+    const latest = listedTarget();
+    if (!latest || !isPreviewableImage(latest) || parseArchiveViewPath(latest.path)) return latest;
     return prev && imageRevision(prev) === imageRevision(latest) ? prev : latest;
   });
   const previewRes = computed(async (): Promise<QuickLookSnapshot | null> => {
@@ -109,7 +113,7 @@ export function QuickLookModal() {
   // Atomically commit new entry + preview payload together so header metadata and body swap in one frame.
   const committed = computed<QuickLookSnapshot | null>((prev: QuickLookSnapshot | null | undefined) => {
     const target = quickLookEntry();
-    if (!target) return null;
+    if (!target || previewRes.state() === "errored") return null;
     const snap = previewRes();
     if (snap && snap.entry.path === target.path) {
       return snap;
@@ -225,6 +229,11 @@ export function QuickLookModal() {
   };
 
   const isOpen = computed(() => quickLookEntry() !== null);
+  const previewFailure = computed(() => {
+    if (previewRes.state() !== "errored") return null;
+    const error = previewRes.error();
+    return error instanceof Error ? error.message : String(error ?? "");
+  });
 
   let lastKnownEntry: FileEntry | null = null;
   const displayEntry = (): FileEntry | null => {
@@ -253,8 +262,12 @@ export function QuickLookModal() {
     ) return null;
     return snap.entry;
   });
-  const rasterSource = createRasterSource(localRaster);
-  const imageUrl = () => (localRaster() ? rasterSource() : activeData()?.fileUrl);
+  const rasterSource = createRasterSource(() => {
+    const raster = localRaster();
+    const latest = listedTarget();
+    return raster && latest && imageRevision(raster) === imageRevision(latest) ? latest : raster;
+  });
+  const imageUrl = () => (localRaster() ? rasterSource.url() : activeData()?.fileUrl);
 
   const windowId = currentWindowId();
   const transition = createImageTransition(
@@ -867,6 +880,7 @@ export function QuickLookModal() {
                                     }
                                   }}
                                   onError={() => {
+                                    if (localRaster()) return rasterSource.onError();
                                     const p = imageRevision(entry());
                                     imageFailed.update((m) => ({ ...m, [p]: true }));
                                   }}
@@ -879,7 +893,21 @@ export function QuickLookModal() {
                       </If>
                     }
                   >
-                    <View class="flex-1 items-center justify-center">
+                    <View class="flex-1 items-center justify-center gap-3 p-6">
+                      <If when={previewFailure() !== null}>
+                        <Text variant="section" class="text-foreground">{t("quickLook.failed")}</Text>
+                        <Text variant="detail" class="max-w-full line-clamp-3 text-center text-muted-foreground">
+                          {previewFailure()}
+                        </Text>
+                        <Button
+                          testID="quick-look-retry"
+                          label={t("common.retry")}
+                          icon="refresh-cw"
+                          variant="outline"
+                          size="sm"
+                          onPress={() => previewRes.refetch()}
+                        />
+                      </If>
                       <If when={showSlowLoading() || (localRaster() && imageUrl() === undefined)}>
                         <Text variant="detail" class="text-muted-foreground">{t("quickLook.loading")}</Text>
                       </If>

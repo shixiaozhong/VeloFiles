@@ -1,5 +1,6 @@
 {
   "common": {
+    "saveFailed": "Couldn’t save your changes. Check disk space and write permissions.",
     "home": "Home",
     "settings": "Settings",
     "recycleBin": "Recycle Bin",
@@ -646,6 +647,7 @@
     "copiedOriginalPath": "Copied “%{path}”"
   },
   "quickLook": {
+    "failed": "Couldn’t preview this file",
     "onePage": "1 page",
     "lines": "%{count} lines",
     "prevItem": "Previous item",

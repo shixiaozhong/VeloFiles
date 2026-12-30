@@ -88,8 +88,66 @@ test("opens Quick Look preview via Spacebar on Markdown and Code files with Wrap
   await app.waitFor("id:quick-look-modal", { state: "gone" });
 });
 
+const builtinPreviewDesktop = {
+  ...DESKTOP,
+  modules: { "plugin-host": { "PluginHost.scanPluginInventory": { installed: [], legacyOfficialIds: [] } } },
+};
+
+test("Quick Look falls back for a failed table plugin and retries other preview errors", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "preview-retry-" + Date.now());
+  try {
+    const csv = FileSystem.createFile(root, "sample.csv");
+    FileSystem.writeTextFile(csv, "Name,Score\nAlice,42\n");
+    FileSystem.createFile(root, "other.demo");
+    const data = await FilePreview.inspect(csv, 4096);
+    const id = "official.test-preview";
+    const plugin = {
+      id, verifiedOfficial: true, publisher: "Test", installDir: root, approval: "test",
+      manifestJson: JSON.stringify({
+        id, name: "Test preview", version: "1.0.0", runtime: "sidecar", entry: "preview.exe",
+        contributes: { previewers: [{ id: "test", extensions: ["csv", "demo"] }] },
+      }),
+    };
+    let attempts = 0;
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "plugin-host": {
+          "PluginHost.scanPluginInventory": { installed: [plugin], legacyOfficialIds: [] },
+          "PluginHost.setPluginDisabled": () => {},
+        },
+        "file-preview": {
+          "FilePreview.runPreviewSidecar": () => {
+            if (++attempts <= 2) throw new Error("Test preview unavailable");
+            return data;
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:sample.csv");
+    await app.press("label:sample.csv");
+    await app.keyboard.press("space");
+    await app.waitFor("Alice");
+    expect(attempts).toBe(1);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.press("label:other.demo");
+    await app.keyboard.press("space");
+    await app.waitFor("Test preview unavailable");
+    expect(app.shows("Alice")).toBe(false);
+    await app.press("id:quick-look-retry");
+    await app.waitFor("Alice");
+    expect(app.shows("id:quick-look-retry")).toBe(false);
+    expect(attempts).toBe(3);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("opens CSV previews with auto-fit columns and row headers", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  const app = await open(APP_ENTRY, builtinPreviewDesktop);
   await app.waitFor("App.tsx");
   const dir = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "csv-preview-" + Date.now());
   try {
@@ -114,7 +172,7 @@ test("opens CSV previews with auto-fit columns and row headers", async () => {
 });
 
 test("Quick Look restores table scroll after reopening a file", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  const app = await open(APP_ENTRY, builtinPreviewDesktop);
   await app.waitFor("App.tsx");
   const dir = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "table-scroll-" + Date.now());
   try {

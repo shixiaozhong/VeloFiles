@@ -1,4 +1,5 @@
-import { batch, Storage } from "nsh";
+import { batch } from "nsh";
+import { saveLocalSetting } from "../localSettings";
 import { restoreTabsOnStartup } from "../prefs";
 import { TAB_SESSION_KEY } from "../tabsHelpers";
 import { buildSavedSessionPayload, loadValidatedSavedTabs } from "../tabsSession";
@@ -19,12 +20,12 @@ export function createTabSession(
   function writeTabSessionNow() {
     if (!isPrimary) return;
     if (!restoreTabsOnStartup()) {
-      void Storage.removeItem(TAB_SESSION_KEY).catch(() => {});
+      void saveLocalSetting(TAB_SESSION_KEY, null);
       return;
     }
     const payload = buildSavedSessionPayload(_tabs(), _activeTabId());
     if (!payload) return;
-    void Storage.setItem(TAB_SESSION_KEY, JSON.stringify(payload)).catch(() => {});
+    void saveLocalSetting(TAB_SESSION_KEY, payload);
   }
 
   function schedulePersistTabSession() {
@@ -35,7 +36,7 @@ export function createTabSession(
       sessionPersistTimer = null;
     }
     if (!restoreTabsOnStartup()) {
-      void Storage.removeItem(TAB_SESSION_KEY).catch(() => {});
+      void saveLocalSetting(TAB_SESSION_KEY, null);
       return;
     }
     sessionPersistTimer = setTimeout(() => {

@@ -2,7 +2,6 @@
 // Warms raster images, SVG thumbnails, Windows Shell video/media posters, and batched system icons
 // a few rows ahead of the viewport to eliminate placeholder flicker during fast scrolling.
 import { Image } from "nsh";
-import { FilePreview } from "file-preview";
 import type { FileEntry } from "explorer-fs";
 import {
   canShowShellThumbnail,
@@ -12,7 +11,7 @@ import {
 } from "../../format";
 import { iconStyle, isArchiveView } from "../../store";
 import { prewarmSystemIconPaths } from "../FileEntryIcon";
-import { imageRevision } from "../preview/rasterSource";
+import { checkRaster, imageRevision } from "../preview/rasterSource";
 import {
   getCachedShellThumbnail,
   GRID_THUMBNAIL_EDGE,
@@ -122,10 +121,11 @@ export function prefetchGridEntries(entries: readonly FileEntry[], iconSize: num
     }
     if (!inArchive && isPreviewableImage(entry)) {
       const key = imageRevision(entry);
-      if (rememberPrefetchedImage(key) && typeof Image.prefetch === "function") {
-        void FilePreview.prepareRaster(entry.path, true)
-          .then((bytes) => {
-            if (bytes?.length === 0) return Image.prefetch(pathToFileUrl(entry.path));
+      if (typeof Image.prefetch === "function" && rememberPrefetchedImage(key)) {
+        void checkRaster(entry)
+          .then((stamp) => {
+            if (stamp) return Image.prefetch(pathToFileUrl(entry.path));
+            prefetchedImageUrls.delete(key);
           })
           .catch(() => prefetchedImageUrls.delete(key));
       }

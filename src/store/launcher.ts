@@ -305,7 +305,9 @@ function persistMru() {
       if (mruIsDir[key] !== undefined) entry.isDir = mruIsDir[key];
       return entry;
     });
-  void Storage.setItem(MRU_STORAGE_KEY, JSON.stringify(entries)).catch(() => {});
+  void Storage.setItem(MRU_STORAGE_KEY, JSON.stringify(entries)).catch((err) => {
+    logWarn("launcher", "Failed to save recent items", err);
+  });
 }
 
 function trackUsage(key: string, isDir?: boolean) {
@@ -1019,7 +1021,7 @@ export function openLauncher() {
     try {
       Window.get("launcher")?.focus();
     } catch {
-      // ignore if window handle is still mounting; ref & QuickLauncherPanel will activate it once shown
+      // Window.activate and the panel's fallback cover a handle that is still mounting.
     }
   }
 

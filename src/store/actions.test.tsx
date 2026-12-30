@@ -1,4 +1,6 @@
 import { expect, test } from "nsh/test";
+import { Storage } from "nsh";
+import { onSettingsWriteFailure, saveLocalSetting } from "./localSettings";
 import { localizeNativeError, setLocale } from "../i18n";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import {
@@ -84,6 +86,27 @@ function sampleEntry(name: string): FileEntry {
     kind: "document",
   };
 }
+
+test("settings writes report failures and stop notifying after UI cleanup", async () => {
+  const key = "test.settings." + Date.now();
+  // Exceed NSH's 5 MiB quota to exercise a rejected async Storage.setItem.
+  const oversized = { text: "x".repeat(5 * 1024 * 1024) };
+  let failures = 0;
+  const stop = onSettingsWriteFailure(() => { failures++; });
+  try {
+    await saveLocalSetting(key, { theme: "dark" });
+    await saveLocalSetting(key, oversized);
+    expect(failures).toBe(1);
+    expect(await Storage.getItem(key)).toBe('{"theme":"dark"}');
+    stop();
+    await saveLocalSetting(key, oversized);
+    expect(failures).toBe(1);
+  } finally {
+    stop();
+    await saveLocalSetting(key, null);
+  }
+  expect(await Storage.getItem(key)).toBe(null);
+});
 
 test("folder picker resolves only its own window and cancels on window close", async () => {
   const main = createWindowActionUi();

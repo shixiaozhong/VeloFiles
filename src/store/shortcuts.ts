@@ -3,6 +3,7 @@ import type { Modifiers } from "nsh";
 import { keymap, platform, signal, Storage } from "nsh";
 import type { t } from "../i18n";
 import type { IconName } from "../ui";
+import { saveLocalSetting } from "./localSettings";
 
 export type ShortcutTranslationKey = Parameters<typeof t>[0];
 
@@ -539,7 +540,7 @@ export function validateRecordedShortcut(raw: string): RecordedKeyResult {
 }
 
 function persistOverrides(overrides: ShortcutOverrides) {
-  void Storage.setItem(SHORTCUTS_STORAGE_KEY, JSON.stringify(overrides)).catch(() => {});
+  void saveLocalSetting(SHORTCUTS_STORAGE_KEY, overrides);
 }
 
 // Hydrate custom shortcuts from NSH Storage on startup.

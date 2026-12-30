@@ -87,18 +87,17 @@ function RasterGridThumbnail(props: {
     }
   });
   const source = createRasterSource(() => props.entry);
-  const failed = signal("");
   return (
     <If
-      when={source() && imageRevision(props.entry) !== failed()}
+      when={source.url()}
       else={<FileEntryIcon entry={props.entry} size={props.iconSize} />}
     >
       <Image
         testID="grid-raster-thumbnail"
         ref={(ref) => image.set(ref)}
         onLoad={() => ready.set(imageRevision(props.entry))}
-        src={source()}
-        onError={() => failed.set(imageRevision(props.entry))}
+        src={source.url()}
+        onError={source.onError}
         class="size-full object-contain"
       />
     </If>
@@ -499,7 +498,6 @@ export function FileGridList(props: {
                                       <TruncatedText
                                         text={displayEntryName(entry(), showFileExtensions())}
                                         tooltipText={entry().name}
-                                        maxLines={4}
                                         class="min-w-0 flex-1 overflow-hidden line-clamp-4 text-center text-foreground"
                                       />
                                     </View>

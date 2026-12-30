@@ -1,9 +1,9 @@
-import { findPreviewPluginForExt } from "./extensions/kernel";
+import { featureFor, findPreviewPluginForExt } from "./extensions/kernel";
 export { findPreviewPluginForExt };
 import { FilePreview, type FilePreviewResult } from "file-preview";
 import type { FileEntry } from "explorer-fs";
 import { locale } from "../../i18n";
-import { featureFor } from "./extensions/kernel";
+import { logWarn } from "../../logger";
 import { officialCatalog } from "./catalog";
 import { getInstalledPlugin, installedPlugins, isPluginActive } from "./registry";
 import { getResolvedPluginSettings } from "./settings";
@@ -49,7 +49,8 @@ export function findRecommendedPluginForExt(ext: string): RecommendedPluginMatch
   return null;
 }
 
-const pendingPreviews = new Map<string, Promise<FilePreviewResult>>();
+type PreviewResult = { source: "builtin" | "plugin"; data: FilePreviewResult };
+const pendingPreviews = new Map<string, Promise<PreviewResult>>();
 
 /**
  * Inspects a file entry, routing through the highest-priority enabled previewer plugin if one
@@ -58,7 +59,7 @@ const pendingPreviews = new Map<string, Promise<FilePreviewResult>>();
 export async function inspectFileWithPlugins(
   entry: FileEntry,
   maxBytes: number,
-): Promise<{ source: "builtin" | "plugin"; data: FilePreviewResult }> {
+): Promise<PreviewResult> {
   if (!entry.isDir) {
     const match = findPreviewPluginForExt(entry.extension);
     if (match) {
@@ -79,14 +80,26 @@ export async function inspectFileWithPlugins(
       });
       const key = JSON.stringify([plugin.id, plugin.installDir, plugin.manifest.version, entry.modifiedMs, reqJson]);
       const existing = pendingPreviews.get(key);
-      if (existing) return { source: "plugin", data: await existing };
+      if (existing) return existing;
       if (!isPluginActive(plugin.id)) throw new Error("Preview plugin disabled");
-      const pending = FilePreview.runPreviewSidecar(
-        plugin.id, plugin.manifest.entry, entry.path, reqJson, 20000,
-      );
+      // Share both the attempt and the fallback across Details and Quick Look.
+      const inspect = async (): Promise<PreviewResult> => {
+        try {
+          const data = await FilePreview.runPreviewSidecar(
+            plugin.id, plugin.manifest.entry, entry.path, reqJson, 20000,
+          );
+          return { source: "plugin", data };
+        } catch (err) {
+          const ext = normalizeExt(entry.extension);
+          if (ext !== "csv" && ext !== "tsv") throw err;
+          logWarn("preview", `Using the built-in table reader after ${plugin.id} failed`, err);
+          return { source: "builtin", data: await FilePreview.inspect(entry.path, maxBytes) };
+        }
+      };
+      const pending = inspect();
       pendingPreviews.set(key, pending);
       try {
-        return { source: "plugin", data: await pending };
+        return await pending;
       } finally {
         pendingPreviews.delete(key);
       }

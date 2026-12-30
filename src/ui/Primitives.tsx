@@ -2,18 +2,14 @@ import { Badge as ThemedBadge } from "shadcn-nsh/badge";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription, EmptyContent } from "shadcn-nsh/empty";
 import { Progress } from "shadcn-nsh/progress";
 import { Separator as ThemedSeparator } from "shadcn-nsh/separator";
-import type { JSX, StyleProp, TextLayoutLine, TextStyle } from "nsh";
-import { computed, fontScale, signal } from "nsh";
+import type { JSX, StyleProp, TextStyle } from "nsh";
+import { fontScale } from "nsh";
 import { TooltipBubble } from "./Button";
 import { Icon, type IconName } from "./Icon";
 import { Text } from "./Text";
 import { textMetrics, type TextVariant } from "./typography";
 
-/**
- * Estimates single-line rendered width (in points) for proportional UI sans-serif text
- * (Segoe UI / SF Pro / Inter + CJK fallback), calibrated conservatively so non-truncated
- * strings do not false-positive when a `<Text>` shrinks to its own intrinsic width.
- */
+/** Estimate breadcrumb widths before the address bar decides which segments to collapse. */
 export function estimateRenderedTextWidth(text: string, variant?: TextVariant, className = ""): number {
   if (!text) return 0;
   const metrics = textMetrics(variant, className);
@@ -59,105 +55,29 @@ export function estimateRenderedTextWidth(text: string, variant?: TextVariant, c
   return (units * metrics.fontSize * weightScale + (metrics.letterSpacing ?? 0) * (text.length - 1)) * fontScale();
 }
 
-export function isTextLayoutTruncated(
-  fullText: string,
-  lines: TextLayoutLine[],
-  availableWidth: number,
-  maxLines = 1,
-  className?: string,
-  variant?: TextVariant,
-): boolean {
-  const trimmed = fullText.trim();
-  if (!trimmed) return false;
-  if (lines.length > maxLines) return true;
-
-  const renderedRaw = lines.map((l) => l.text).join("");
-  const expectedCompact = trimmed.replace(/[\s\u2060]+/g, "");
-  const renderedCompact = renderedRaw.replace(/[\s\u2060]+/g, "");
-  if (renderedCompact && renderedCompact.length < expectedCompact.length) {
-    return true;
-  }
-
-  const measuredWidth =
-    availableWidth > 0
-      ? availableWidth
-      : lines.reduce((m, l) => Math.max(m, l.bounds.size.width), 0);
-  if (measuredWidth <= 0) return false;
-
-  const estimated = estimateRenderedTextWidth(trimmed, variant, className);
-  if (maxLines <= 1) {
-    return estimated > measuredWidth + 6;
-  }
-  return estimated > measuredWidth * maxLines * 0.88 + 8;
-}
-
-/**
- * Text element that attaches a `TooltipBubble` hover tooltip ONLY when the rendered
- * text actually overflows its laid-out box or line clamp.
- * When `knownWidth` is supplied (e.g. a fixed-width table column), truncation is computed
- * purely from the known width with zero per-row signals, effects, or layout callbacks.
- */
+// NSH shows the full text on overflow. Supply a hint only when the label
+// omits useful information, such as a hidden extension or the parent path.
 export function TruncatedText(props: {
   text: string;
   variant?: TextVariant;
   tooltipText?: string;
+  // Legacy extension props. The text's actual style and line clamp determine overflow.
   maxLines?: number;
   knownWidth?: number;
   class?: string;
   style?: StyleProp<TextStyle>;
   disabled?: boolean;
 }) {
-  if (props.knownWidth !== undefined) {
-    const isClipped = () => {
-      if (props.disabled) return false;
-      const w = props.knownWidth ?? 0;
-      if (w <= 0) return false;
-      const estimated = estimateRenderedTextWidth(props.text.trim(), props.variant, props.class);
-      const maxL = props.maxLines ?? 1;
-      return maxL <= 1 ? estimated > w + 6 : estimated > w * maxL * 0.88 + 8;
-    };
-    return (
-      <Text
-        variant={props.variant}
-        class={props.class}
-        style={props.style}
-        tooltip={isClipped() ? <TooltipBubble label={props.tooltipText ?? props.text} /> : undefined}
-      >
-        {props.text}
-      </Text>
-    );
-  }
-
-  const boxWidth = signal(0);
-  const lastLines = signal<TextLayoutLine[]>([]);
-  const truncated = computed(() => {
-    fontScale();
-    return isTextLayoutTruncated(
-      props.text,
-      lastLines(),
-      boxWidth(),
-      props.maxLines ?? 1,
-      props.class,
-      props.variant,
-    );
-  });
-
   return (
     <Text
       variant={props.variant}
       class={props.class}
       style={props.style}
       tooltip={
-        !props.disabled && truncated() ? (
-          <TooltipBubble label={props.tooltipText ?? props.text} />
-        ) : undefined
+        !props.disabled && props.tooltipText && props.tooltipText !== props.text
+          ? <TooltipBubble label={props.tooltipText} />
+          : undefined
       }
-      onLayout={(e) => {
-        boxWidth.set(e.bounds.size.width);
-      }}
-      onTextLayout={(e) => {
-        lastLines.set(e.lines);
-      }}
     >
       {props.text}
     </Text>

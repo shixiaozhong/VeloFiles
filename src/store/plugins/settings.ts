@@ -1,7 +1,7 @@
 import { legacyPreference } from "../preferences/persistence";
 import { batch, signal, Storage } from "nsh";
 import { PluginHost } from "plugin-host";
-import { logWarn } from "../../logger";
+import { saveLocalSetting } from "../localSettings";
 import { type InstalledPlugin, type PluginManifest } from "./types";
 
 const legacyFlags: Record<string, true> = {};
@@ -43,9 +43,7 @@ function persistPluginPrefs(): void {
     migratedIds: migratedIds(),
     ...legacyFlags,
   };
-  void Storage.setItem(PLUGINS_STORAGE_KEY, JSON.stringify(payload)).catch((err) => {
-    logWarn("plugins", "Failed to persist plugin preferences", err);
-  });
+  void saveLocalSetting(PLUGINS_STORAGE_KEY, payload);
 }
 
 export const settingsHydrated: Promise<void> = Storage.getItem(PLUGINS_STORAGE_KEY)

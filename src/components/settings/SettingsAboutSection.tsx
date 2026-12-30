@@ -61,6 +61,7 @@ import {
 } from "../../ui";
 import {
   ABOUT_KEYWORDS,
+  createSettingDraft,
   formatIndexSummary,
   formatPlatformName,
   SettingGroupRow,
@@ -89,6 +90,7 @@ function formatLastCheckedTime(ms: number): string {
 }
 
 export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: number }) {
+  const proxyUrl = createSettingDraft(updateCustomProxyUrl, setUpdateCustomProxyUrl);
   const copiedAboutInfo = signal(false);
   let copiedInfoTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
@@ -172,7 +174,7 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
   };
 
   const customProxyInvalid = () => {
-    const val = updateCustomProxyUrl();
+    const val = proxyUrl.value().trim();
     return val.length > 0 && normalizeUpdateProxyBase(val) === null;
   };
 
@@ -572,10 +574,12 @@ export function SettingsAboutSection(props: { showCard: ShowCardFn; cpuCount: nu
                   <View class="gap-1 pl-8 pt-1">
                     <Input
                       testID="about-custom-proxy-input"
-                      value={updateCustomProxyUrl()}
+                      value={proxyUrl.value()}
                       placeholder={t("settings.about.updateProxyCustomPlaceholder")}
                       accessibilityLabel={t("settings.about.updateProxyCustomA11y")}
-                      onChange={(val) => setUpdateCustomProxyUrl(val)}
+                      onChange={proxyUrl.value.set}
+                      onBlur={proxyUrl.commit}
+                      onSubmit={proxyUrl.commit}
                       class="h-8"
                     />
                     <If when={customProxyInvalid()}>

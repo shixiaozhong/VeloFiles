@@ -138,11 +138,12 @@ export function DetailsPane() {
     return (await inspectFileWithPlugins(entry, 1024)).data;
   });
 
-  const rasterSource = createRasterSource(() => {
+  const localRaster = computed(() => {
     const entry = primarySelectedEntry();
     return entry && isPreviewableImage(entry) && !isSvgEntry(entry) && !isArchiveView(entry.path)
       ? entry : null;
   });
+  const rasterSource = createRasterSource(localRaster);
 
   const previewImageSrc = (entry: FileEntry) => {
     if (isArchiveView(entry.path)) {
@@ -151,7 +152,7 @@ export function DetailsPane() {
     if (isSvgEntry(entry)) {
       return svgPreview()?.imageUrl ?? "";
     }
-    if (isPreviewableImage(entry)) return rasterSource() ?? "";
+    if (isPreviewableImage(entry)) return rasterSource.url() ?? "";
     if (canShowShellThumbnail(entry)) return shellThumb() ?? "";
     if (!entry.isDir && entry.extension.toLowerCase() === "3mf") {
       return embeddedThumb() ?? "";
@@ -247,6 +248,7 @@ export function DetailsPane() {
                             }
                           }}
                           onError={() => {
+                            if (localRaster()) return rasterSource.onError();
                             const p = imageRevision(entry());
                             imageFailed.update((m) => ({ ...m, [p]: true }));
                           }}

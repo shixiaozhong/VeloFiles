@@ -1,5 +1,6 @@
 {
   "common": {
+    "saveFailed": "更改未能保存，请检查磁盘空间和写入权限。",
     "home": "主页",
     "settings": "设置",
     "recycleBin": "回收站",
@@ -646,6 +647,7 @@
     "copiedOriginalPath": "已复制“%{path}”"
   },
   "quickLook": {
+    "failed": "无法预览此文件",
     "onePage": "1 页",
     "lines": "%{count} 行",
     "prevItem": "上一项",

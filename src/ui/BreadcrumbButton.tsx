@@ -23,7 +23,6 @@ export function BreadcrumbButton(props: {
     >
       <TruncatedText
         text={props.label}
-        knownWidth={props.maxTextWidth}
         style={{ maxWidth: props.maxTextWidth }}
         variant="control" class="min-w-0 truncate text-foreground"
       />

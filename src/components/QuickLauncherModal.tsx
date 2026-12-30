@@ -4,7 +4,7 @@ import { colors } from "shadcn-nsh/theme";
 import { panelStyle, rowShape, rowState } from "../ui/chrome";
 // Listary-style Quick Launcher & ultra-fast NTFS MFT file search panel/window.
 import type { InputRef, ListRef } from "nsh";
-import { cleanup, effect, Image, keymap, List, View } from "nsh";
+import { effect, Image, keymap, List, View } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { resolveSystemIconByPathAsync } from "./FileEntryIcon";
@@ -141,39 +141,23 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
   let resultsList: ListRef | undefined;
   let scrollTop = 0;
   const visibility = createListVisibility();
-  let focusTimers: ReturnType<typeof setTimeout>[] = [];
-
-  const clearFocusTimers = () => {
-    for (const id of focusTimers) clearTimeout(id);
-    focusTimers = [];
-  };
-
-  const focusInputNow = (allowWindowActivate: boolean) => {
-    if (!launcherOpen()) return;
-    if (props.standalone && allowWindowActivate && !hasLauncherWindowActivated()) {
-      ensureLauncherWindowForeground(t("app.quickLauncherTitle"));
-    }
-    queryInput?.focus();
-  };
-
-  cleanup(clearFocusTimers);
 
   effect(() => {
-    const open = launcherOpen();
+    if (!launcherOpen()) return;
     void launcherFocusSeq();
-    clearFocusTimers();
-    if (!open) return;
-
     scrollTop = 0;
-    const needsOsActivation = Boolean(props.standalone && !hasLauncherWindowActivated());
-    // Focus immediately plus short retries to survive Windows Alt+Space popup activation timing.
-    // Once the OS window has activated, only focus the text input without force-stealing foreground.
-    focusInputNow(needsOsActivation);
-    const delays = needsOsActivation ? [0, 24, 75, 160] : [0, 24];
-    for (const delay of delays) {
-      const id = setTimeout(() => focusInputNow(needsOsActivation), delay);
-      focusTimers.push(id);
-    }
+    queryInput?.focus();
+    if (!props.standalone || hasLauncherWindowActivated()) return;
+
+    // Window.activate normally delivers onFocusChange. Keep one fallback for
+    // global shortcuts invoked while a different application has foreground.
+    const fallback = setTimeout(() => {
+      if (!launcherOpen() || hasLauncherWindowActivated()) return;
+      if (ensureLauncherWindowForeground(t("app.quickLauncherTitle"))) {
+        queryInput?.focus();
+      }
+    }, 120);
+    return () => clearTimeout(fallback);
   });
 
   // Keep the keyboard-selected row visible inside the virtualized list viewport.

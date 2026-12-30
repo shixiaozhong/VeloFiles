@@ -104,7 +104,7 @@ import {
   type IndexedDetailsListSource,
   type IndexedGridListSource,
 } from "./file-list/listSources";
-import { createListVisibility } from "./file-list/listVisibility";
+import { createListVisibility, createScrollRestore } from "./file-list/listVisibility";
 import { wasMarqueeJustEnded } from "./file-list/marqueeSelection";
 import { DualPaneHeader } from "./file-list/FileListChrome";
 import {
@@ -361,10 +361,8 @@ export function FileListView(props: {
   let pendingScrollSeq = 0;
   let pendingScrollTarget = "";
   let slowSwitchTimer: ReturnType<typeof setTimeout> | undefined;
-  let restoreScrollTimer: ReturnType<typeof setTimeout> | undefined;
-  let restoreScrollTimer2: ReturnType<typeof setTimeout> | undefined;
+  const scrollRestore = createScrollRestore();
   let lastRestoredScrollKey = "";
-  let scrollRestoreLockUntil = 0;
   const slowSwitchingDir = linkedSignal(() => {
     void state().path;
     void paneListingPath(pane());
@@ -372,16 +370,6 @@ export function FileListView(props: {
     return false;
   });
 
-  const cancelRestoreScrollTimers = () => {
-    if (restoreScrollTimer !== undefined) {
-      clearTimeout(restoreScrollTimer);
-      restoreScrollTimer = undefined;
-    }
-    if (restoreScrollTimer2 !== undefined) {
-      clearTimeout(restoreScrollTimer2);
-      restoreScrollTimer2 = undefined;
-    }
-  };
   const isInitialListingLoad = () => {
     if (!paneListingLoading(pane()) || entries().length > 0) return false;
     const loadedPath = paneListingPath(pane());
@@ -425,7 +413,7 @@ export function FileListView(props: {
       clearTimeout(slowSwitchTimer);
       slowSwitchTimer = undefined;
     }
-    cancelRestoreScrollTimers();
+    scrollRestore.cancel();
   });
 
   const ownerWindowId = currentWindowId();
@@ -446,7 +434,7 @@ export function FileListView(props: {
   };
 
   const recordScrollOffset = (offset: number) => {
-    if (Date.now() < scrollRestoreLockUntil) return;
+    if (!scrollRestore.canRecord()) return;
     const key = activeScrollKey();
     if (!key || key !== lastRestoredScrollKey) return;
     const loadedPath = paneListingPath(pane());
@@ -463,14 +451,9 @@ export function FileListView(props: {
     const loadedPath = paneListingPath(pane());
     const targetPath = state().path;
 
-    if (!key) {
+    if (!key || !ref) {
       lastRestoredScrollKey = "";
-      cancelRestoreScrollTimers();
-      return;
-    }
-    if (!ref) {
-      lastRestoredScrollKey = "";
-      cancelRestoreScrollTimers();
+      scrollRestore.cancel();
       return;
     }
     if (key === lastRestoredScrollKey) return;
@@ -478,27 +461,16 @@ export function FileListView(props: {
     if (!loadedPath || normalizeDirKey(loadedPath) !== normalizeDirKey(targetPath)) return;
 
     lastRestoredScrollKey = key;
-    cancelRestoreScrollTimers();
-
-    if (selectionScrollSeq() !== lastHandledScrollSeq) return;
-
-    const saved = _paneScrollOffsets.get(key) ?? 0;
-    scrollRestoreLockUntil = Date.now() + 140;
-    ref.scrollToOffset({ offset: saved, animated: false });
-    if (saved > 0) {
-      restoreScrollTimer = setTimeout(() => {
-        restoreScrollTimer = undefined;
-        if (activeScrollKey() === key) {
-          listRefForMode(mode)?.scrollToOffset({ offset: saved, animated: false });
-        }
-      }, 0);
-      restoreScrollTimer2 = setTimeout(() => {
-        restoreScrollTimer2 = undefined;
-        if (activeScrollKey() === key) {
-          listRefForMode(mode)?.scrollToOffset({ offset: saved, animated: false });
-        }
-      }, 50);
+    const seq = selectionScrollSeq();
+    if (seq !== lastHandledScrollSeq) {
+      scrollRestore.cancel();
+      return;
     }
+    scrollRestore.start(
+      _paneScrollOffsets.get(key) ?? 0,
+      (offset) => ref.scrollToOffset({ offset, animated: false }),
+      () => activeScrollKey() === key && listRefForMode(mode) === ref && selectionScrollSeq() === seq,
+    );
   });
 
   // Stop stale folder-size / git-status scans only when switching tabs, panes, or directories
@@ -584,6 +556,7 @@ export function FileListView(props: {
   effect(() => {
     const seq = selectionScrollSeq();
     if (seq === 0 || seq === lastHandledScrollSeq || !isActive()) return;
+    scrollRestore.cancel();
     const focusPath = state().selectionFocus;
     if (!focusPath) {
       lastHandledScrollSeq = seq;
@@ -687,6 +660,7 @@ export function FileListView(props: {
   };
 
   const handlePaneWheel = (e: WheelEvent) => {
+    scrollRestore.cancel();
     const overlayBlocking =
       shortcutRecording() !== null ||
       activeDialog() !== null ||
@@ -732,6 +706,7 @@ export function FileListView(props: {
         <View
           onContextMenu={onContextMenu}
           onWheel={handlePaneWheel}
+          onTouchStartCapture={scrollRestore.cancel}
           onMouseEnter={() => props.onHoverChange?.(true)}
           onMouseLeave={() => props.onHoverChange?.(false)}
           ref={(r) => {
@@ -917,7 +892,7 @@ export function FileListView(props: {
                               onToggleGroup={toggleGroupCollapsed}
                               onCollapseAllGroups={collapseAllGroups}
                               onExpandAllGroups={expandAllGroups}
-                              onWheelZoom={handlePaneWheel}
+                              onPaneWheel={handlePaneWheel}
                             />
                           </If>
                         }

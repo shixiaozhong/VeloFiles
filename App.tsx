@@ -73,7 +73,6 @@ import {
   detailsWidth,
   diskTreeTargetFromPath,
   dualPaneEnabled,
-  ensureLauncherWindowForeground,
   enterSilentBackgroundStartup,
   floatingLauncher,
   focusExplorerWindow,
@@ -676,10 +675,6 @@ function Root() {
           win.on("close", () => {
             if (launcherOpen()) closeLauncher();
           });
-          if (launcherOpen()) {
-            win.focus();
-            ensureLauncherWindowForeground(t("app.quickLauncherTitle"));
-          }
         }}
         onOpenChange={(e) => {
           if (!e.open) closeLauncher();
