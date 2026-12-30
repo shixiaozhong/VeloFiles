@@ -2,6 +2,7 @@
 import { expect, open, test } from "nsh/test";
 import { FileSystem } from "explorer-fs";
 import { OsShell } from "os-shell";
+import type { IndexStatus, SearchResponse } from "quick-search";
 import { folderTitleFromPath } from "./src/format";
 import {
   isWindowsShellNamespacePath,
@@ -329,7 +330,35 @@ test("opens Recycle Bin view, filters trashed items, and restores a trashed file
 });
 
 test("AddressBar toggles between current folder filter and in-explorer full-disk search", async () => {
-  const app = await open("./App.tsx", DESKTOP);
+  // Serve hits from a ready index: a real full-disk scan on CI runners can outlast the wait.
+  const hitPath = FileSystem.currentDir() + "\\nsh.json";
+  const readyIndex: IndexStatus = {
+    state: "ready", mode: "fallback", isElevated: false, serviceInstalled: false,
+    serviceConnected: false, serviceUpdateAvailable: false, indexedFiles: 1, indexedApps: 0,
+    indexedVolumes: ["C:\\"], scanMs: 1, usnWatching: false,
+  };
+  const searches: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: {
+      "quick-search": {
+        "QuickSearch.statusAsync": () => Promise.resolve(readyIndex),
+        "QuickSearch.startIndex": () => readyIndex,
+        "QuickSearch.searchAsync": (query: string, scope: string): Promise<SearchResponse> => {
+          searches.push(`${scope}:${query}`);
+          const items = "nsh.json".includes(query.toLowerCase())
+            ? [{
+                id: hitPath, kind: "file", name: "nsh.json", path: hitPath,
+                parentDir: FileSystem.currentDir(), extension: "json", score: 100,
+              }]
+            : [];
+          return Promise.resolve({
+            items, elapsedMs: 1, queueMs: 0, executionMs: 1, returnMs: 0, totalIndexed: 1,
+          });
+        },
+      },
+    },
+  });
   await app.waitFor("App.tsx");
 
   // AddressBar has no zap Quick Launcher button, and shows the Folder/All-disks toggle
@@ -342,9 +371,10 @@ test("AddressBar toggles between current folder filter and in-explorer full-disk
   await app.waitFor("All disks");
   await app.type("id:search-input", "nsh.json");
   await app.waitFor("id:global-search-banner");
-  await app.waitFor("Location", { timeout: 15000 });
+  await app.waitFor("Location");
   await app.waitFor("Actions");
   await app.waitFor("nsh.json");
+  expect(searches).toContain("files:nsh.json");
 
   // Pressing ArrowDown from the search box moves focus into the result list and selects the first hit
   await app.keyboard.press("down");
