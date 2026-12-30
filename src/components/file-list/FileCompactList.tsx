@@ -104,6 +104,7 @@ function CompactListItem(props: CompactListItemProps) {
         trigger={(onContextMenu) => (
           <View
             onFileDragEnter={() => props.externalDrop.enter(entry())}
+            onFileDragOver={props.externalDrop.over}
             onFileDragLeave={props.externalDrop.leave}
             onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
             onContextMenu={onContextMenu}

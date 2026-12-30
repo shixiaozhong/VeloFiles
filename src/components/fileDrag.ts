@@ -48,7 +48,6 @@ function matchesSource(value: FileDragSource) {
 
 // NSH drop events carry the payload and local coordinates, but no modifiers.
 let control = false;
-let cancelled = false;
 let releaseControl: boolean | undefined;
 let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -74,7 +73,7 @@ function begin(source: FileDragSource) {
 }
 
 function enter(source: FileDragSource, target: ResolvedDropTarget | null) {
-  if (cancelled || !fileDragEnabled()) return;
+  if (!fileDragEnabled()) return;
   if (leaveTimer !== undefined) clearTimeout(leaveTimer);
   leaveTimer = undefined;
   if (!activeFileDrag()) begin(source);
@@ -137,7 +136,6 @@ export function createShelfDropTarget(id: string) {
 export const fileDragWindow = {
   ...createFileDropTarget("window", () => null),
   start(e: GestureResponderEvent) {
-    cancelled = false;
     releaseControl = undefined;
     control = e.modifiers.control;
   },
@@ -151,12 +149,5 @@ export const fileDragWindow = {
   },
   end(e: GestureResponderEvent) {
     control = e.modifiers.control;
-  },
-  cancel() {
-    if (!activeFileDrag()) return;
-    // A modified Escape can leave NSH tracking the pointer. Ignore subsequent
-    // target changes until a new press instead of starting the copy again.
-    cancelled = true;
-    cancelFileDrag();
   },
 };

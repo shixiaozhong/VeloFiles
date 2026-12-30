@@ -1468,7 +1468,16 @@ test("column drag moves and copies across ancestors without changing the current
     const sibling = FileSystem.createDir(root, "sibling");
     FileSystem.createFile(current, "leaf.txt");
     FileSystem.createFile(root, "ancestor.txt");
-    const app = await open(APP_ENTRY, { ...DESKTOP, width: 1000 });
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      width: 1000,
+      modules: {
+        "os-shell": {
+          "OsShell.canContinueExternalDrag": false,
+          "OsShell.isCursorOverOtherWindow": false,
+        },
+      },
+    });
     await app.waitFor("App.tsx");
     await enterFolder(app, current);
     await app.waitFor("label:leaf.txt");

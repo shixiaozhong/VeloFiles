@@ -384,6 +384,7 @@ export function SidebarFavoritesSection(props: {
                           onDragLeave={drop.leave}
                           onDrop={drop.drop}
                           onFileDragEnter={external.enter}
+                          onFileDragOver={external.over}
                           onFileDragLeave={external.leave}
                           onFileDrop={external.drop}
                           onAuxClick={(e) => {

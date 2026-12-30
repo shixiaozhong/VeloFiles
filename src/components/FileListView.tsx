@@ -785,6 +785,7 @@ export function FileListView(props: {
             requestPaneFocus();
           }}
           onFileDragEnter={() => externalDrop.enter()}
+          onFileDragOver={externalDrop.over}
           onFileDragLeave={externalDrop.leave}
           onFileDrop={(e) => externalDrop.drop(e.uris)}
           class={`relative flex-1 min-w-0 bg-transparent focus-visible:outline-none ${

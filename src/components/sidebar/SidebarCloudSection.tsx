@@ -60,6 +60,7 @@ export function SidebarCloudSection() {
                         onDragLeave={drop.leave}
                         onDrop={drop.drop}
                         onFileDragEnter={external.enter}
+                        onFileDragOver={external.over}
                         onFileDragLeave={external.leave}
                         onFileDrop={external.drop}
                         onContextMenu={onContextMenu}

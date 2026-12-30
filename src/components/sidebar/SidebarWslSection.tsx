@@ -235,6 +235,7 @@ export function SidebarWslSection() {
                           onDragLeave={drop.leave}
                           onDrop={drop.drop}
                           onFileDragEnter={external.enter}
+                          onFileDragOver={external.over}
                           onFileDragLeave={external.leave}
                           onFileDrop={external.drop}
                           style={navigationStyle()}

@@ -20,10 +20,22 @@ mount(() => {
       size: 0, modifiedMs: 0, extension: "", kind: "folder",
     });
   };
+  const emitOver = (x: number, y: number, control: boolean) => {
+    pane.over({
+      button: "left",
+      pressedButton: "left",
+      pointerType: "mouse",
+      position: { x, y },
+      pagePosition: { x, y },
+      modifiers: { control, alt: false, shift: false, platform: false, altGraph: false },
+    });
+  };
   return (
     <View class="flex-1 gap-2 bg-background p-4">
       <Button label="File" onPress={() => start("model.3mf", false)} />
       <Button label="Folder" onPress={() => start("models", true)} />
+      <Button label="Over Move" onPress={() => emitOver(120, 80, false)} />
+      <Button label="Over Copy" onPress={() => emitOver(240, 140, true)} />
       <Button label="Blank" onPress={() => pane.enter()} />
       <Button label="Drive" onPress={() => { folderOnly.leave(); drive.enter(); pane.leave(); }} />
       <If when={drive.hovered()}><View testID="drive-highlight" class="h-4" /></If>

@@ -81,6 +81,33 @@ const externalHover = signal<{
   target: (ResolvedDropTarget & { kind: "folder" }) | null;
 } | null>(null);
 
+type ExternalDragPointerListener = (x: number, y: number, control: boolean) => void;
+const externalPointerListeners = new Map<string, ExternalDragPointerListener>();
+let lastExternalPointer: { windowId: string; x: number; y: number; control: boolean } | null = null;
+
+export function bindExternalDragPointer(windowId: string, fn: ExternalDragPointerListener) {
+  externalPointerListeners.set(windowId, fn);
+  if (lastExternalPointer?.windowId === windowId) {
+    fn(lastExternalPointer.x, lastExternalPointer.y, lastExternalPointer.control);
+  }
+  return () => {
+    if (externalPointerListeners.get(windowId) === fn) {
+      externalPointerListeners.delete(windowId);
+    }
+  };
+}
+
+export function updateExternalDragPointer(
+  windowId: string,
+  x: number,
+  y: number,
+  control: boolean,
+) {
+  if (!externalDragInFlight()) return;
+  lastExternalPointer = { windowId, x, y, control };
+  externalPointerListeners.get(windowId)?.(x, y, control);
+}
+
 export function externalFolderDestination(owner: object) {
   const hover = externalHover();
   return hover?.owner === owner ? hover.target?.destPath ?? "" : "";
@@ -331,6 +358,7 @@ function handoffToExternalFileDrag(drag: ActiveFileDrag) {
   } catch {
     release();
     externalHover.set(null);
+    lastExternalPointer = null;
     externalDragInFlight.set(null);
     recentExternalDrag = null;
     return false;
@@ -348,6 +376,7 @@ function handoffToExternalFileDrag(drag: ActiveFileDrag) {
     .finally(() => {
       release();
       externalHover.set(null);
+      lastExternalPointer = null;
       externalDragInFlight.set(null);
       dragRecord.finishedAt = Date.now();
     });
@@ -749,6 +778,8 @@ export function finishPaneDrag(source: PaneDragSource, over: PaneDropZone) {
 
 export function cleanupWindowDrags(winId: string) {
   if (externalHover()?.windowId === winId) externalHover.set(null);
+  if (lastExternalPointer?.windowId === winId) lastExternalPointer = null;
+  externalPointerListeners.delete(winId);
   if (_activeFileDrag()?.windowId === winId) cancelFileDrag();
   if (_activeTabDrag()?.windowId === winId) cancelTabDrag();
   if (_activePaneDrag()?.windowId === winId) cancelPaneDrag();

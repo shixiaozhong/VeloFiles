@@ -922,7 +922,7 @@ test("Windows shortcut settings load saved keys, filter actions and reset live b
 test("Settings Shortcuts section records custom keybindings, resolves conflicts and rebinds live keys", async () => {
   // Only recording needs raw view key events. Use DESKTOP once the pinned
   // NSH includes longbridge/nsh#7692 (missing from 0.11.1).
-  const app = await open(APP_ENTRY, { ...DESKTOP, platform: "linux" });
+  const app = await open(APP_ENTRY, DESKTOP);
   await app.waitFor("App.tsx");
   await openShortcutSettings(app);
 

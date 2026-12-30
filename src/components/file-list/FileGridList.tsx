@@ -91,7 +91,7 @@ function RasterGridThumbnail(props: {
   const failed = signal("");
   return (
     <If
-      when={source() && source() !== failed()}
+      when={source() && imageRevision(props.entry) !== failed()}
       else={<FileEntryIcon entry={props.entry} size={props.iconSize} />}
     >
       <Image
@@ -99,7 +99,7 @@ function RasterGridThumbnail(props: {
         ref={(ref) => image.set(ref)}
         onLoad={() => ready.set(imageRevision(props.entry))}
         src={source()}
-        onError={() => failed.set(source() ?? "")}
+        onError={() => failed.set(imageRevision(props.entry))}
         class="size-full object-contain"
       />
     </If>
@@ -392,6 +392,7 @@ export function FileGridList(props: {
                             trigger={(onContextMenu) => (
                               <View
                                 onFileDragEnter={() => props.externalDrop.enter(entry())}
+                                onFileDragOver={props.externalDrop.over}
                                 onFileDragLeave={props.externalDrop.leave}
                                 onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                                 onContextMenu={onContextMenu}

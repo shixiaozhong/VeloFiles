@@ -368,13 +368,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                   title,
                   "tab",
                 );
-                const slot = createTabSlot(tab().id, TAB_GAP, () => {
-                  // NSH considers offscreen drop targets even when Scroll clips them.
-                  const layout = tabLayout();
-                  if (!layout.overflows) return true;
-                  const left = index() * (layout.tabWidth + TAB_GAP) - scrollX();
-                  return left < layout.stripWidth && left + layout.tabWidth > 0;
-                });
+                const slot = createTabSlot(tab().id, TAB_GAP);
                 const external = createExternalFolderTarget(activePath, title);
                 const dropHovered = () =>
                   drop.hovered() || external.hovered() || isTabSplitDropHovered(tab().id);
@@ -434,6 +428,7 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
                           onDragLeave={drop.leave}
                           onDrop={drop.drop}
                           onFileDragEnter={external.enter}
+                          onFileDragOver={external.over}
                           onFileDragLeave={external.leave}
                           onFileDrop={external.drop}
                           onAuxClick={(e) => {

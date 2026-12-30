@@ -5,6 +5,8 @@ import { t } from "../i18n";
 import {
   activeFileDrag,
   activeTabDrag,
+  bindExternalDragPointer,
+  currentWindowId,
   externalFilePreview,
   hoveredDropTarget,
   hoveredTabDropTarget,
@@ -56,9 +58,21 @@ function FileDragBadge(props: {
   };
   const control = signal(props.drag.mode === "copy");
   const visible = signal(!props.native);
-  // OLE sends enter/leave but no move events. Only sample while a native
-  // preview is mounted, and keep per-frame coordinates out of reactive state.
+  let lastNativePos: { x: number; y: number } | null = null;
+  let pollingFrame: number | null = null;
+  const stopPolling = () => {
+    if (pollingFrame !== null) {
+      cancelAnimationFrame(pollingFrame);
+      pollingFrame = null;
+    }
+  };
+  // Prefer NSH's native onFileDragOver events (logical coordinates + stationary Ctrl updates).
+  // Fall back to OsShell.externalDragPointer() only until the first onFileDragOver arrives.
   const sample = () => {
+    if (lastNativePos) {
+      position(lastNativePos.x, lastNativePos.y);
+      return;
+    }
     const pt = OsShell.externalDragPointer?.();
     if (!pt || !(pt.x >= 0 && pt.x < 1 && pt.y >= 0 && pt.y < 1)
       || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
@@ -71,13 +85,26 @@ function FileDragBadge(props: {
   };
   const place = props.native ? sample : props.pointer.bind(position);
   if (props.native) {
-    let frame: number;
+    const unbind = bindExternalDragPointer(currentWindowId(), (px, py, ctrl) => {
+      stopPolling();
+      lastNativePos = { x: px, y: py };
+      control.set(ctrl);
+      position(px, py);
+      visible.set(true);
+    });
     const follow = () => {
+      if (lastNativePos) {
+        pollingFrame = null;
+        return;
+      }
       sample();
-      frame = requestAnimationFrame(follow);
+      pollingFrame = requestAnimationFrame(follow);
     };
-    follow();
-    cleanup(() => cancelAnimationFrame(frame));
+    if (!lastNativePos) follow();
+    cleanup(() => {
+      unbind();
+      stopPolling();
+    });
   }
   const drag = () => props.drag;
   const mode = computed(() => {

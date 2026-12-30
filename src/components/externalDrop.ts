@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { signal, type MouseEvent } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import {
@@ -10,6 +10,7 @@ import {
   isExternalDragInFlight,
   leaveExternalFolder,
   nativeDragHasFolders,
+  updateExternalDragPointer,
 } from "../store";
 
 // Creating tabs and pinning favorites require folders. Existing tabs and
@@ -69,6 +70,9 @@ export function createExternalDrop(currentPath: () => string, label?: () => stri
         incoming.set(dest);
       }
     },
+    over(e: MouseEvent) {
+      updateExternalDragPointer(windowId, e.pagePosition.x, e.pagePosition.y, e.modifiers.control);
+    },
     leave,
     hovered: (entry: FileEntry) => entry.isDir && target() === entry.path,
     drop(uris: string[], entry?: FileEntry) {
@@ -87,6 +91,7 @@ export function createExternalFolderTarget(path: () => string, label?: () => str
   return {
     hovered: () => !!drop.target() && drop.target() === path(),
     enter: () => drop.enter(),
+    over: drop.over,
     leave: drop.leave,
     drop: (e: { uris: string[] }) => drop.drop(e.uris),
   };

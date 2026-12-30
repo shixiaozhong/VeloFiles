@@ -262,6 +262,7 @@ export function FileDetailsList(props: {
                         trigger={(onContextMenu) => (
                           <View
                             onFileDragEnter={() => props.externalDrop.enter(entry())}
+                            onFileDragOver={props.externalDrop.over}
                             onFileDragLeave={props.externalDrop.leave}
                             onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
                             onContextMenu={onContextMenu}

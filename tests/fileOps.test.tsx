@@ -1719,6 +1719,44 @@ for (const control of [false, true]) {
   });
 }
 
+test("native drag preview updates position and Ctrl mode from onFileDragOver without polling", async () => {
+  let finish = () => {};
+  let polls = 0;
+  const app = await open("./fixtures/nativeFileDrag.tsx", {
+    ...DESKTOP,
+    modules: {
+      "os-shell": {
+        "OsShell.canContinueExternalDrag": true,
+        "OsShell.externalDragPointer": () => {
+          polls += 1;
+          return null;
+        },
+        "OsShell.startExternalFileDrag": () => new Promise((resolve) => {
+          finish = () => resolve({ effect: "none", cancelled: true });
+        }),
+      },
+    },
+  });
+  const ghost = "id:file-drag-ghost";
+  try {
+    await app.press("File");
+    expect(app.shows(ghost)).toBe(false);
+
+    await app.press("Over Move");
+    await app.waitFor(ghost);
+    expect(app.texts(ghost)).toEqual(["model.3mfMove to samples"]);
+    const pollsAfterOver = polls;
+
+    await app.press("Over Copy");
+    await app.waitUntil(() => app.texts(ghost)[0] === "model.3mfCopy to samples");
+    await app.wait(60);
+    expect(polls).toBe(pollsAfterOver);
+  } finally {
+    finish();
+  }
+  await app.waitFor(ghost, { state: "gone" });
+});
+
 test("tab path tooltips stay hidden during native file drag and return after release", async () => {
   let finish = () => {};
   let started = false;

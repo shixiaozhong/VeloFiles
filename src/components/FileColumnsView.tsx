@@ -55,46 +55,7 @@ function normalize(p: string): string {
   return p.replace(/[\\/]+$/, "").toLowerCase();
 }
 
-type ColumnViewport = { x: number; width: number };
-type ColumnClip = { left: number; right: number } | null;
-
-// NSH hit-tests the full frame of a drop target even behind the edge of a
-// horizontal Scroll. Restrict the native targets to the visible strip so a
-// hidden folder cannot intercept a drop on the sidebar or Details.
-function createColumnClip(viewport: () => ColumnViewport) {
-  const frame = signal({ x: 0, width: 0 });
-  const clip = computed<ColumnClip>(() => {
-    const col = frame();
-    const view = viewport();
-    const left = Math.max(0, view.x - col.x);
-    const right = Math.max(0, col.x + col.width - view.x - view.width);
-    return left + right < col.width ? { left, right } : null;
-  });
-  return { clip, frame };
-}
-
-function ColumnDropSurface(props: {
-  clip: ColumnClip;
-  drop: ReturnType<typeof createFolderDropTarget>;
-}) {
-  return (
-    <If when={props.clip}>
-      {(clip) => (
-        <View
-          class="absolute inset-y-0 pointer-events-none"
-          style={{ left: clip().left, right: clip().right }}
-          canDrop={props.drop.canDrop}
-          onDragEnter={props.drop.enter}
-          onDragLeave={props.drop.leave}
-          onDrop={props.drop.drop}
-        />
-      )}
-    </If>
-  );
-}
-
 function ColumnRow(props: {
-  clip: ColumnClip;
   pane: PaneId;
   entry: FileEntry;
   ancestor?: boolean;
@@ -115,16 +76,18 @@ function ColumnRow(props: {
         if (!props.renaming) handleItemAuxClick(props.entry, e);
       }}
       dragValue={props.renaming ? undefined : entryDragValue(props.pane, props.entry, props.ancestor)}
+      canDrop={drop.canDrop}
+      onDragEnter={drop.enter}
+      onDragLeave={drop.leave}
+      onDrop={drop.drop}
       class="relative"
     >
-      <If when={props.entry.isDir}>
-        <ColumnDropSurface clip={props.clip} drop={drop} />
-      </If>
       <BaseButton
         selected={props.selected}
         style={rowShape()}
         focusVisibleStyle={focusRing()}
         onFileDragEnter={() => props.externalDrop.enter(props.entry)}
+        onFileDragOver={props.externalDrop.over}
         onFileDragLeave={props.externalDrop.leave}
         onFileDrop={(e) => props.externalDrop.drop(e.uris, props.entry)}
         accessibilityLabel={props.entry.name}
@@ -163,14 +126,12 @@ function ColumnRow(props: {
 }
 
 function AncestorColumn(props: {
-  viewport: ColumnViewport;
   externalDrop: ExternalDrop;
   pane: PaneId;
   dirPath: string;
   label: string;
   activeChildPath: string;
 }) {
-  const { clip, frame } = createColumnClip(() => props.viewport);
   const listing = resource(
     () => `${props.dirPath}\0${showHidden() ? 1 : 0}`,
     async (key) => {
@@ -207,12 +168,14 @@ function AncestorColumn(props: {
 
   return (
     <View
-      onLayout={({ bounds }) => frame.set({ x: bounds.origin.x, width: bounds.size.width })}
+      canDrop={columnDrop.canDrop}
+      onDragEnter={columnDrop.enter}
+      onDragLeave={columnDrop.leave}
+      onDrop={columnDrop.drop}
       class={`relative flex-1 min-w-56 border-r border-border bg-card ${
         columnDrop.hovered() ? "ring-2 ring-inset ring-primary/60" : ""
       }`}
     >
-      <ColumnDropSurface clip={clip()} drop={columnDrop} />
       <View class="h-8 flex-row items-center border-b border-border px-3">
         <Text variant="detail" class="flex-1 truncate font-medium text-muted-foreground">
           {props.label}
@@ -235,7 +198,6 @@ function AncestorColumn(props: {
           >
             {(entry) => (
               <ColumnRow
-                clip={clip()}
                 pane={props.pane}
                 entry={entry()}
                 ancestor
@@ -268,9 +230,7 @@ function ActiveColumn(props: {
   pane: PaneId;
   label: string;
   externalDrop: ExternalDrop;
-  viewport: ColumnViewport;
 }) {
-  const { clip, frame } = createColumnClip(() => props.viewport);
   const entries = () => paneVisibleEntries(props.pane);
   const entriesSource = computed(() => createArrayListSource(entries()));
   const selectedSet = computed(() => {
@@ -342,10 +302,7 @@ function ActiveColumn(props: {
   };
 
   return (
-    <View
-      onLayout={({ bounds }) => frame.set({ x: bounds.origin.x, width: bounds.size.width })}
-      class="flex-1 min-w-56 bg-card"
-    >
+    <View class="flex-1 min-w-56 bg-card">
       <View class="h-8 flex-row items-center justify-between border-b border-border px-3">
         <Text class="flex-1 truncate font-semibold text-foreground">
           {props.label}
@@ -386,7 +343,6 @@ function ActiveColumn(props: {
         >
           {(entry) => (
             <ColumnRow
-              clip={clip()}
               pane={props.pane}
               entry={entry()}
               externalDrop={props.externalDrop}
@@ -405,7 +361,6 @@ function ActiveColumn(props: {
 /** Miller Columns view showing equal-width columns with auto-scroll to the active leaf column. */
 export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDrop }) {
   let scrollRef: ScrollRef | undefined;
-  const viewport = signal({ x: 0, width: 0 });
 
   const panePath = computed(() => paneState(props.pane).path);
   const segments = computed(() => FileSystem.pathSegments(panePath()));
@@ -452,15 +407,12 @@ export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDro
         ref={(r) => (scrollRef = r)}
         horizontal
         testID="columns-view"
-        onLayout={({ bounds }) => viewport.update((v) => ({ ...v, width: bounds.size.width }))}
-        onScroll={({ offset }) => viewport.update((v) => ({ ...v, x: offset.x }))}
         class="flex-1"
         contentClass="flex-row min-h-full min-w-full"
       >
         <Each of={ancestorColumns()} key={(col) => col.path}>
           {(col) => (
             <AncestorColumn
-              viewport={viewport()}
               externalDrop={props.externalDrop}
               pane={props.pane}
               dirPath={col().path}
@@ -470,7 +422,7 @@ export function FileColumnsView(props: { pane: PaneId; externalDrop: ExternalDro
           )}
         </Each>
 
-        <ActiveColumn viewport={viewport()} externalDrop={props.externalDrop} pane={props.pane} label={currentLabel()} />
+        <ActiveColumn externalDrop={props.externalDrop} pane={props.pane} label={currentLabel()} />
       </Scroll>
     </View>
   );

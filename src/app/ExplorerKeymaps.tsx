@@ -3,8 +3,6 @@ import { activeModal } from "../store/plugins/extensions/kernel";
 import type { InputRef, KeyBindingOptions } from "nsh";
 import { cleanup, effect, keymap } from "nsh";
 import { is3mfPath } from "../archivePath";
-import { fileDragWindow } from "../components/fileDrag";
-import { abortTabGesture } from "../components/tabDrag";
 import { cancelPendingRename } from "../components/file-list/fileListInteractions";
 import {
   activeDialog,
@@ -15,8 +13,10 @@ import {
   activeTabDrag,
   activeTabId,
   cancelConflictPrompt,
+  cancelFileDrag,
   cancelInlineRename,
   cancelPaneDrag,
+  cancelTabDrag,
   clearSelection,
   clearTypeAhead,
   closeDialog,
@@ -381,24 +381,15 @@ export function bindExplorerWindowKeymaps(options: {
   getSearchInput: () => InputRef | undefined;
   onCloseWindow: () => void;
 }) {
-  // Windows dispatches Escape with the copy/split modifier as a separate
-  // shortcut. NSH already cancels the unmodified gesture.
   effect(() => {
-    if (activeFileDrag()) {
-      const unbindCtrlEsc = keymap.bind("ctrl+escape", fileDragWindow.cancel, { when: "always" });
-      const unbindAltTab = keymap.bind(
-        "alt+tab",
-        () => {
-          handoffActiveFileDrag();
-        },
-        { when: "always" },
-      );
-      return () => {
-        unbindCtrlEsc();
-        unbindAltTab();
-      };
-    }
-    if (activeTabDrag()) return keymap.bind("shift+escape", abortTabGesture, { when: "always" });
+    if (!activeFileDrag()) return;
+    return keymap.bind(
+      "alt+tab",
+      () => {
+        handoffActiveFileDrag();
+      },
+      { when: "always" },
+    );
   });
 
   effect(() => {
@@ -557,9 +548,9 @@ export function bindExplorerWindowKeymaps(options: {
         } else if (inlineRename()) {
           cancelInlineRename();
         } else if (activeFileDrag()) {
-          fileDragWindow.cancel();
+          cancelFileDrag();
         } else if (activeTabDrag()) {
-          abortTabGesture();
+          cancelTabDrag();
         } else if (activePaneDrag()) {
           cancelPaneDrag();
         } else if (quickLookEntry()) {

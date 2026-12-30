@@ -57,6 +57,7 @@ import {
   activeTaskCount,
   applyCurrentAppearance,
   chromeTranslucent,
+  cancelFileDrag,
   cancelInlineRename,
   cancelUpdateDownload,
   cleanupWindowDrags,
@@ -210,7 +211,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
         fileDragWindow.end(e);
         windowTabDrop.end(e);
       }}
-      onTouchCancelCapture={fileDragWindow.cancel}
+      onTouchCancelCapture={cancelFileDrag}
       canDrop={fileDragWindow.canDrop}
       onDragEnter={fileDragWindow.enter}
       onDragLeave={fileDragWindow.leave}
