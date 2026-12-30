@@ -10,10 +10,10 @@
 
 ### 应用内拖放（`dragValue` / `onDrop`）
 
-- [x] [#8517 滚动区外的隐藏目标仍能收到投放](https://github.com/longbridge/nsh/issues/8517)（[PR #8531](https://github.com/longbridge/nsh/pull/8531)，已合入 NSH 0.12.0）
-  - 已清理：[FileColumnsView.tsx](src/components/FileColumnsView.tsx) 已移除 `createColumnClip` 与 `ColumnDropSurface`，直接将投放事件挂在列与行视图上；[TopTabTitleBar.tsx](src/components/TopTabTitleBar.tsx) 已移除传给 `createTabSlot` 的手动可见性判断，保留标签间隙排序热区，并在 [dragDrop.ts](src/store/dragDrop.ts) 补齐标题栏上下漂移区的水平标签索引映射。
+- [x] [#8517 滚动区外的隐藏目标仍能收到投放](https://github.com/longbridge/nsh/issues/8517)（[PR #8531](https://github.com/longbridge/nsh/pull/8531)，已合入 NSH 0.12.0，`7706b8b`）
+  - 已清理：[FileColumnsView.tsx](src/components/FileColumnsView.tsx) 已移除 `createColumnClip` 与 `ColumnDropSurface`，直接将投放事件挂在列与行视图上；[TopTabTitleBar.tsx](src/components/TopTabTitleBar.tsx) 已移除传给 `createTabSlot` 的手动可见性判断，保留标签间隙排序热区，并在 [dragDrop.ts](src/store/dragDrop.ts) 补齐标题栏上下漂移区的水平标签索引映射（`f043f2f`）。
   - 已通过 `tests/viewsAndTabs.test.tsx` 与 `tests/fileOps.test.tsx` 回归。
-- [x] [#8518 按住 Ctrl 或 Shift 时 Esc 未取消拖动](https://github.com/longbridge/nsh/issues/8518)（[PR #8533](https://github.com/longbridge/nsh/pull/8533)，已合入 NSH 0.12.0）
+- [x] [#8518 按住 Ctrl 或 Shift 时 Esc 未取消拖动](https://github.com/longbridge/nsh/issues/8518)（[PR #8533](https://github.com/longbridge/nsh/pull/8533)，已合入 NSH 0.12.0，`7706b8b`）
   - 已清理：移除 [ExplorerKeymaps.tsx](src/app/ExplorerKeymaps.tsx) 中的 `ctrl+escape` / `shift+escape` 额外绑定，以及 [fileDrag.ts](src/components/fileDrag.ts) 与 [tabDrag.ts](src/components/tabDrag.ts) 中的 `cancelled` 标记；保留 `Alt+Tab` 原生拖放交接。
   - 已通过 `tests/viewsAndTabs.test.tsx` 与 `tests/fileOps.test.tsx` 回归。
 
@@ -25,10 +25,10 @@
 
 ### 快捷键和窗口
 
-- [x] 升级后移除快捷键录制测试的 Linux 模拟（[PR #7692](https://github.com/longbridge/nsh/pull/7692)，已合入 NSH 0.12.0）。
+- [x] 升级后移除快捷键录制测试的 Linux 模拟（[PR #7692](https://github.com/longbridge/nsh/pull/7692)，已合入 NSH 0.12.0，`7706b8b`）。
   - 已将 [settingsAndLauncher.test.tsx](tests/settingsAndLauncher.test.tsx) 快捷键录制用例切回 `DESKTOP`（Windows 无头）并通过全量回归，保留[录制组件](src/components/settings/SettingsShortcutsSection.tsx)对单键绑定的处理。
 
-- [x] [#8521 聚焦 `onTextInput` 视图时，无界面测试与 Windows 的 `notEditing` 行为不同](https://github.com/longbridge/nsh/issues/8521)（[PR #8537](https://github.com/longbridge/nsh/pull/8537)，已合入 NSH 0.12.0）
+- [x] [#8521 聚焦 `onTextInput` 视图时，无界面测试与 Windows 的 `notEditing` 行为不同](https://github.com/longbridge/nsh/issues/8521)（[PR #8537](https://github.com/longbridge/nsh/pull/8537)，已合入 NSH 0.12.0，`f043f2f`）
   - 已确认 NSH 0.12.0 无头驱动将聚焦的 `onTextInput` 视图视为 `editing`（与 Windows 一致），保留 [FileListView.tsx](src/components/FileListView.tsx) 的焦点/组字处理与 [ExplorerKeymaps.tsx](src/app/ExplorerKeymaps.tsx) 的 `fileKeyWhen`。
   - 新上游缺口：`nsh-testing 0.12.0` 无头驱动在 `keyboard.press` 遇到聚焦的 `onTextInput` 视图时会吞掉字符键但未派发 `EventKind::TextInput`，[viewsAndTabs.test.tsx](tests/viewsAndTabs.test.tsx) 暂将焦点移至当前标签测试 ASCII 键入跳转；待上游无头支持派发 `TextInput` 后再恢复直接聚焦列表的用例。
 - [ ] [#8387 全局快捷键唤起启动器后未获得前台焦点](https://github.com/longbridge/nsh/issues/8387)（[PR #8458](https://github.com/longbridge/nsh/pull/8458)，已合入 NSH 0.12.0）
@@ -62,14 +62,14 @@ NSH 0.12.0 已合入 [PR #8557](https://github.com/longbridge/nsh/pull/8557)（�
 
 ### 接入 NSH 的拖拽事件
 
-[PR #8490](https://github.com/longbridge/nsh/pull/8490) 已合并，提供拖动位置和松手时的修饰键状态。[NSH #5851](https://github.com/longbridge/nsh/issues/5851) 仍开放，原生光标效果与应用选择复制或移动的能力仍需单独验证。
+[PR #8490](https://github.com/longbridge/nsh/pull/8490) 已随 NSH 0.12.0 发布，提供 `onFileDragOver` 拖动位置/修饰键和 `onFileDrop` 松手修饰键状态。[NSH #5851](https://github.com/longbridge/nsh/issues/5851) 已关闭：上游暂不提供应用选择 move/copy/link 回报或读取 `allowedEffects`，NSH 会继续向来源回报 Copy（原生光标保持「＋」），由应用自行决定移动或复制。
 
-目前原生拖放预览逐帧调用 `OsShell.externalDragPointer()`。Windows 同应用投放使用 [drag_out.rs](ext/os-shell/src/drag_out.rs) 在 `QueryContinueDrag` 收到鼠标抬起时记录的 `controlAtDrop`，无法确认按键时保留源文件并复制。另有 [App.tsx](App.tsx) 安装的窗口钩子，用于从后台窗口起拖时延迟激活。更新拖放事件后保留该钩子，单独验证后台起拖和普通单击激活。
+[FileDragGhost.tsx](src/components/FileDragGhost.tsx) 现已优先使用 `onFileDragOver` 更新预览并在收到首个事件后停止逐帧轮询（`7706b8b`），仅暂留 `OsShell.externalDragPointer()` 作为首个事件前与无头测试夹具兜底。Windows 同应用投放仍使用 [drag_out.rs](ext/os-shell/src/drag_out.rs) 在 `QueryContinueDrag` 收到鼠标抬起时记录的 `controlAtDrop`，无法确认按键时保留源文件并复制。另有 [App.tsx](App.tsx) 安装的窗口钩子，用于从后台窗口起拖时延迟激活；后续清理轮询或 `controlAtDrop` 后保留该钩子，单独验证后台起拖和普通单击激活。
 
-- [x] 确认包含新 API 的 NSH 版本（NSH 0.12.0），已升级本地和 CI。
-- [ ] 在 [FileDragGhost.tsx](src/components/FileDragGhost.tsx) 使用 `onFileDragOver` 更新预览（已接入并停止收到事件后的逐帧轮询，暂保留 `OsShell.externalDragPointer()` 作为首个事件前与无头测试兜底；待实机验证跨窗口、不同显示缩放比例下的位置以及鼠标静止时 Ctrl 变化后再彻底移除轮询）。
+- [x] 确认包含新 API 的 NSH 版本（NSH 0.12.0），已升级本地和 CI（`f043f2f`）。
+- [ ] 在 [FileDragGhost.tsx](src/components/FileDragGhost.tsx) 使用 `onFileDragOver` 更新预览（已接入并停止收到事件后的逐帧轮询，`7706b8b`；待实机验证跨窗口、不同显示缩放比例下的位置以及鼠标静止时 Ctrl 变化后再彻底移除 `OsShell.externalDragPointer()` 兜底）。
 - [ ] 验证 `onFileDrop` 携带的 `modifiers.control` 与 `controlAtDrop` 在快速松开 Ctrl 和跨窗口投放时是否一致，再评估是否可以移除原生记录。
-- [x] 在 [fileOps.test.tsx](tests/fileOps.test.tsx) 覆盖鼠标抬起后松开或按下 Ctrl、延迟投放回调和按键状态缺失。
+- [x] 在 [fileOps.test.tsx](tests/fileOps.test.tsx) 覆盖鼠标抬起后松开或按下 Ctrl、延迟投放回调、按键状态缺失及 `onFileDragOver` 预览更新。
 - [ ] 在 Windows 实机核对下表。按 Esc 取消后，文件应保持原位，浮动提示和目标高亮应消失。
 
 | 拖入普通文件夹的场景 | 预期结果 |
@@ -81,8 +81,9 @@ NSH 0.12.0 已合入 [PR #8557](https://github.com/longbridge/nsh/pull/8557)（�
 
 ### 后续评估
 
-- [ ] 评估读取拖拽来源允许的操作（`allowedEffects`）能否改善外部拖入提示。
+- [ ] 评估是否向 NSH 重新提出 `allowedEffects` / 自定义 `dropEffect` 需求（上游在 [#5851](https://github.com/longbridge/nsh/issues/5851) 明确暂不提供），或在 [drag_out.rs](ext/os-shell/src/drag_out.rs) 中自行处理同应用光标反馈。
 - [ ] 分别评估 Shift 强制移动、Alt 创建快捷方式和右键拖放菜单。区分悬停预览与实际传输结果，避免在移动成功前向来源报告成功。
+- [ ] 评估使用 NSH 0.12.0 新增的 `<Window smoothWheel>`（#8418）统一替代各页面单独传给 `<Scroll>` 的 `smoothWheel` 属性。
 
 ## 已完成的虚拟列表优化
 
