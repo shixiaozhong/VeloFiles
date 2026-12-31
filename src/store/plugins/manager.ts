@@ -7,7 +7,6 @@ import { currentWindowId, openWindows } from "../windows";
 import { downloadPlugin, getCatalogPackageForCurrentPlatform, localPluginPackage } from "./catalog";
 import { isCompatiblePlugin, hasOfficialAsset } from "./updates";
 import { commitPluginInstall } from "./migration";
-import { clearPluginPreviewCache } from "./preview";
 import { getInstalledPlugin, parseManifestJson, pluginsHydrated } from "./registry";
 import type { InstalledPlugin, OfficialPluginCatalogItem, PluginManifest } from "./types";
 
@@ -74,7 +73,6 @@ export async function installPluginFromArchive(
 }
 
 export async function uninstallPluginById(pluginId: string): Promise<void> {
-  clearPluginPreviewCache(pluginId);
   await withPluginLock(() => uninstallWithUI(pluginId));
 }
 
