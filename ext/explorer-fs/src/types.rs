@@ -199,6 +199,13 @@ pub struct TransferJobProgress {
     pub error: Option<String>,
 }
 
+/// First failure for one selected path, even if a nested item caused it.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DeleteFailure {
+    pub path: String,
+    pub error: String,
+}
+
 /// Live progress and outcome snapshot for an asynchronous permanent delete job.
 #[derive(Debug, Clone, JsObject)]
 pub struct DeleteJobProgress {
@@ -218,6 +225,7 @@ pub struct DeleteJobProgress {
     pub current_name: String,
     /// Top-level input paths that have been completely removed so far.
     pub removed_top_level: Vec<String>,
+    pub failures: Vec<DeleteFailure>,
     /// Error message when `state` is `Error`.
     pub error: Option<String>,
 }

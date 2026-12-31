@@ -23,6 +23,7 @@ import {
   getBackgroundTask,
   registerTask,
   type BackgroundTask,
+  type FinishedTask,
   type TaskKind,
   type TaskOptions,
 } from "./backgroundTasks";
@@ -51,6 +52,7 @@ export type ExplorerDialog =
   | { kind: "newFolder" }
   | { kind: "newFile"; ext: NewFileType; defaultName: string; target: string }
   | { kind: "batchRename"; entries: FileEntry[] }
+  | { kind: "deleteFailures"; task: FinishedTask }
   | { kind: "compress"; paths: string[]; defaultName: string; pane: PaneId }
   | { kind: "extract"; entry: FileEntry; defaultDestDir: string; pane: PaneId }
   | { kind: "archivePassword"; archivePath: string; archiveName: string; invalidAttempt: boolean };

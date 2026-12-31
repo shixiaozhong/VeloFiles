@@ -40,7 +40,7 @@ pub use icons::{SystemIconRequest, SystemIconResult};
 pub use quick_access::PinnedFolder;
 pub use terminal::TerminalAppInfo;
 pub use thumbnails::ShellThumbnailInfo;
-pub use trash::{TrashItem, TrashJobProgress};
+pub use trash::{TrashFailure, TrashItem, TrashJobProgress};
 
 /// Exports the `os-shell` native module to TSX.
 #[native_module("os-shell")]

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use crate::types::{DeleteJobProgress, TransferJobState};
+use crate::types::{DeleteFailure, DeleteJobProgress, TransferJobState};
 
 const DELETE_PARALLEL_MIN_LEAVES: usize = 64;
 const DELETE_PARALLEL_MAX_WORKERS: usize = 8;
@@ -17,6 +17,7 @@ struct DeleteSnapshot {
     state: TransferJobState,
     current_name: String,
     removed_top_level: Vec<String>,
+    failures: Vec<DeleteFailure>,
     error: Option<String>,
 }
 
@@ -154,6 +155,9 @@ fn maybe_update_current_name(job: &DeleteJob, path: &Path) {
 /// Single-pass iterative traversal that both computes exact progress totals and collects
 /// all leaf entries + post-order directories so deletion never walks the tree a second time.
 fn scan_top_level_plan(raw_path: String, job: &DeleteJob) -> Result<TopLevelPlan, DeleteStop> {
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err(DeleteStop::Cancelled);
+    }
     let root = PathBuf::from(&raw_path);
     let mut plan = TopLevelPlan {
         raw_path,
@@ -366,10 +370,22 @@ fn choose_delete_worker_count(leaf_count: usize) -> usize {
 fn delete_leaves_parallel(leaves: &[LeafEntry], job: &DeleteJob) -> Result<(), DeleteStop> {
     let worker_count = choose_delete_worker_count(leaves.len());
     if worker_count <= 1 {
+        let mut first_err: Option<String> = None;
         for leaf in leaves {
-            remove_leaf(leaf, job, None)?;
+            match remove_leaf(leaf, job, None) {
+                Ok(()) => {}
+                Err(DeleteStop::Cancelled) => return Err(DeleteStop::Cancelled),
+                Err(DeleteStop::Error(msg)) => {
+                    if first_err.is_none() {
+                        first_err = Some(msg);
+                    }
+                }
+            }
         }
-        return Ok(());
+        return match first_err {
+            Some(msg) => Err(DeleteStop::Error(msg)),
+            None => Ok(()),
+        };
     }
 
     let next_idx = AtomicUsize::new(0);
@@ -387,14 +403,22 @@ fn delete_leaves_parallel(leaves: &[LeafEntry], job: &DeleteJob) -> Result<(), D
             }
             let end = (start + DELETE_WORKER_BATCH_SIZE).min(leaves.len());
             for leaf in &leaves[start..end] {
-                if let Err(stop) = remove_leaf(leaf, job, Some(&abort)) {
-                    abort.store(true, Ordering::Relaxed);
-                    if let Ok(mut guard) = first_err.lock()
-                        && guard.is_none()
-                    {
-                        *guard = Some(stop);
+                match remove_leaf(leaf, job, Some(&abort)) {
+                    Ok(()) => {}
+                    Err(DeleteStop::Cancelled) => {
+                        abort.store(true, Ordering::Relaxed);
+                        if let Ok(mut guard) = first_err.lock() {
+                            *guard = Some(DeleteStop::Cancelled);
+                        }
+                        return;
                     }
-                    return;
+                    Err(DeleteStop::Error(msg)) => {
+                        if let Ok(mut guard) = first_err.lock()
+                            && guard.is_none()
+                        {
+                            *guard = Some(DeleteStop::Error(msg));
+                        }
+                    }
                 }
             }
         }
@@ -407,13 +431,13 @@ fn delete_leaves_parallel(leaves: &[LeafEntry], job: &DeleteJob) -> Result<(), D
         run_worker();
     });
 
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err(DeleteStop::Cancelled);
+    }
     if let Ok(mut guard) = first_err.lock()
         && let Some(stop) = guard.take()
     {
         return Err(stop);
-    }
-    if job.cancel.load(Ordering::Relaxed) {
-        return Err(DeleteStop::Cancelled);
     }
     Ok(())
 }
@@ -435,49 +459,83 @@ fn finish_with_stop(job: &DeleteJob, stop: DeleteStop) {
 fn run_delete_job(job: Arc<DeleteJob>, paths: Vec<String>) {
     crate::watch::unwatch_under(&paths);
 
+    let mut failures = Vec::new();
+
     // Phase 1: Single-pass scan producing both exact progress totals and flat deletion plans.
     let mut plans = Vec::with_capacity(paths.len());
     for raw in paths {
-        match scan_top_level_plan(raw, &job) {
+        match scan_top_level_plan(raw.clone(), &job) {
             Ok(plan) => plans.push(plan),
-            Err(stop) => {
-                finish_with_stop(&job, stop);
+            Err(DeleteStop::Cancelled) => {
+                finish_with_stop(&job, DeleteStop::Cancelled);
                 return;
+            }
+            Err(DeleteStop::Error(msg)) => {
+                failures.push(DeleteFailure {
+                    path: raw,
+                    error: msg,
+                });
             }
         }
     }
 
     // Phase 2: Delete all leaf files (parallelized for large trees), then remove emptied folders
-    // bottom-up without walking the filesystem a second time.
-    for plan in &plans {
-        if let Err(stop) = delete_leaves_parallel(&plan.leaves, &job) {
-            finish_with_stop(&job, stop);
-            return;
-        }
-        for dir in &plan.dirs_post_order {
-            if let Err(stop) = remove_empty_dir(dir, &job) {
-                finish_with_stop(&job, stop);
+    // bottom-up without walking the filesystem a second time. Continue past individual errors so
+    // the rest of the batch still completes; cancellation still aborts immediately.
+    for plan in plans {
+        let mut plan_error = None;
+        match delete_leaves_parallel(&plan.leaves, &job) {
+            Ok(()) => {}
+            Err(DeleteStop::Cancelled) => {
+                finish_with_stop(&job, DeleteStop::Cancelled);
                 return;
             }
+            Err(DeleteStop::Error(msg)) => {
+                plan_error.get_or_insert(msg);
+            }
         }
-        if let Ok(mut snap) = job.snapshot.lock() {
-            snap.removed_top_level.push(plan.raw_path.clone());
+        for dir in &plan.dirs_post_order {
+            match remove_empty_dir(dir, &job) {
+                Ok(()) => {}
+                Err(DeleteStop::Cancelled) => {
+                    finish_with_stop(&job, DeleteStop::Cancelled);
+                    return;
+                }
+                Err(DeleteStop::Error(msg)) => {
+                    plan_error.get_or_insert(msg);
+                }
+            }
+        }
+        if let Some(error) = plan_error {
+            failures.push(DeleteFailure {
+                path: plan.raw_path,
+                error,
+            });
+        } else if let Ok(mut snap) = job.snapshot.lock() {
+            snap.removed_top_level.push(plan.raw_path);
         }
     }
 
     if let Ok(mut snap) = job.snapshot.lock() {
-        snap.state = TransferJobState::Done;
+        if job.cancel.load(Ordering::Relaxed) {
+            snap.state = TransferJobState::Cancelled;
+        } else if let Some(first) = failures.first() {
+            snap.state = TransferJobState::Error;
+            snap.error = Some(first.error.clone());
+            snap.failures = failures;
+        } else {
+            snap.state = TransferJobState::Done;
+        }
         snap.current_name.clear();
     }
 }
 
-pub fn start_delete_job(paths: Vec<String>) -> u32 {
-    let id = NEXT_DELETE_JOB_ID.fetch_add(1, Ordering::Relaxed);
+fn new_delete_job(id: u32, paths: &[String]) -> Arc<DeleteJob> {
     let initial_name = paths
         .first()
         .map(|p| display_name(Path::new(p)))
         .unwrap_or_default();
-    let job = Arc::new(DeleteJob {
+    Arc::new(DeleteJob {
         id,
         started_at: Instant::now(),
         last_name_update_ms: AtomicU64::new(0),
@@ -490,10 +548,15 @@ pub fn start_delete_job(paths: Vec<String>) -> u32 {
             state: TransferJobState::Running,
             current_name: initial_name,
             removed_top_level: Vec::new(),
+            failures: Vec::new(),
             error: None,
         }),
-    });
+    })
+}
 
+pub fn start_delete_job(paths: Vec<String>) -> u32 {
+    let id = NEXT_DELETE_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    let job = new_delete_job(id, &paths);
     if let Ok(mut map) = delete_jobs_map().lock() {
         map.insert(id, Arc::clone(&job));
     }
@@ -522,6 +585,7 @@ pub fn poll_delete_job(job_id: u32) -> Option<DeleteJobProgress> {
         deleted_bytes: job.deleted_bytes.load(Ordering::Relaxed) as f64,
         current_name: snap.current_name.clone(),
         removed_top_level: snap.removed_top_level.clone(),
+        failures: snap.failures.clone(),
         error: snap.error.clone(),
     })
 }
@@ -547,5 +611,75 @@ pub fn cancel_all_delete_jobs() {
         for (_, job) in map.drain() {
             job.cancel.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::make_temp_dir;
+
+    #[cfg(windows)]
+    #[test]
+    fn delete_job_continues_after_locked_leaf_in_small_and_parallel_trees() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        for count in [3, DELETE_PARALLEL_MIN_LEAVES + 32] {
+            let root = make_temp_dir("partial_delete");
+            let folder = root.join("folder");
+            fs::create_dir(&folder).unwrap();
+            for i in 0..count {
+                fs::write(folder.join(format!("{i:03}")), b"x").unwrap();
+            }
+            let locked = folder.join("000");
+            let handle = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&locked)
+                .unwrap();
+            let next = root.join("next.txt");
+            fs::write(&next, b"y").unwrap();
+            let paths = vec![folder.display().to_string(), next.display().to_string()];
+            let job = new_delete_job(1, &paths);
+            run_delete_job(job.clone(), paths);
+            let snap = job.snapshot.lock().unwrap();
+            assert_eq!(snap.state, TransferJobState::Error);
+            assert!(snap.error.as_ref().unwrap().contains("000"));
+            assert_eq!(snap.failures.len(), 1);
+            assert_eq!(snap.failures[0].path, folder.display().to_string());
+            assert!(snap.failures[0].error.contains("000"));
+            assert_eq!(snap.removed_top_level, [next.display().to_string()]);
+            assert_eq!(job.processed_items.load(Ordering::Relaxed), count as u32);
+            assert!(locked.exists() && !next.exists());
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+            drop(handle);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn delete_job_skips_a_scan_error_and_honours_cancellation_before_scanning() {
+        let root = make_temp_dir("delete_scan");
+        let valid = root.join("next.txt");
+        fs::write(&valid, b"x").unwrap();
+        let paths = vec![String::from("invalid\0path"), valid.display().to_string()];
+        let cancelled = new_delete_job(1, &paths);
+        cancelled.cancel.store(true, Ordering::Relaxed);
+        run_delete_job(cancelled.clone(), paths.clone());
+        assert_eq!(
+            cancelled.snapshot.lock().unwrap().state,
+            TransferJobState::Cancelled
+        );
+        assert_eq!(cancelled.total_items.load(Ordering::Relaxed), 0);
+        assert!(valid.exists());
+
+        let job = new_delete_job(2, &paths);
+        run_delete_job(job.clone(), paths);
+        let snap = job.snapshot.lock().unwrap();
+        assert_eq!(snap.state, TransferJobState::Error);
+        assert_eq!(snap.failures[0].path, "invalid\0path");
+        assert_eq!(snap.removed_top_level, [valid.display().to_string()]);
+        assert!(!valid.exists());
+        fs::remove_dir(root).unwrap();
     }
 }

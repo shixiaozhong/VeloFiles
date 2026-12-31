@@ -24,6 +24,7 @@ import { prepareLaunchTarget, setupAppRuntime } from "./src/app/AppRuntime";
 import { AddressBar } from "./src/components/AddressBar";
 import { AppErrorBoundary } from "./src/components/AppErrorBoundary";
 import { BatchRenameDialog } from "./src/components/BatchRenameDialog";
+import { DeleteFailuresDialog } from "./src/components/DeleteFailuresDialog";
 import { CommandBar } from "./src/components/CommandBar";
 import { DetailsPane } from "./src/components/DetailsPane";
 import { DiskTreeView } from "./src/components/DiskTreeView";
@@ -432,6 +433,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
 
       <ExplorerDialogs />
       <BatchRenameDialog />
+      <DeleteFailuresDialog />
       <PluginViews slot="window.dialogs" />
       <TransferConflictDialog />
       <PropertiesDialog />

@@ -604,6 +604,30 @@ test("a partial move keeps tags on surviving source entries and the committed co
   }
 });
 
+test("localizes deletion failures without dropping paths, error codes or unknown diagnostics", () => {
+  setLocale("zh-CN");
+  try {
+    const locked = "文件正被其他程序占用，请关闭后重试。";
+    expect(localizeNativeError("The file is open in another program.")).toBe(locked);
+    expect(localizeNativeError("“D:/演示.webm”: Sharing violation (0x80270027)"))
+      .toBe("“D:/演示.webm”: " + locked + "（错误代码 0x80270027）");
+    expect(localizeNativeError("Could not delete “子目录/视频.webm”: The process cannot access the file because it is being used by another process. (os error 32)"))
+      .toBe("无法删除“子目录/视频.webm”：" + locked + "（错误代码 32）");
+    expect(localizeNativeError("Could not inspect “docs”: Access is denied. (0x80070005)"))
+      .toContain("访问被拒绝");
+    expect(localizeNativeError("Could not read “docs”: Missing path (0x80070003)"))
+      .toContain("找不到指定的文件或路径");
+    expect(localizeNativeError("The item was not moved to the Recycle Bin.")).toBe("该项目未能移至回收站。");
+    expect(localizeNativeError("Could not move to Recycle Bin (operation aborted).")).toContain("已中止");
+    const unknown = "Unknown provider failure (0x8000FFFF)";
+    expect(localizeNativeError(unknown)).toBe(unknown);
+    setLocale("en");
+    expect(localizeNativeError("文件被占用 (0x80070020)")).toContain("The file is open in another program.");
+  } finally {
+    setLocale(null);
+  }
+});
+
 test("localizes nested recovery and undo errors without dropping recovery paths", () => {
   setLocale("zh-CN");
   try {

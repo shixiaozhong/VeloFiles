@@ -29,6 +29,13 @@ pub struct TrashItem {
     pub deleted_ms: f64,
 }
 
+/// First failure for one selected path, even if a nested item caused it.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct TrashFailure {
+    pub path: String,
+    pub error: String,
+}
+
 /// Live progress and outcome snapshot for an asynchronous Recycle Bin job.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct TrashJobProgress {
@@ -46,21 +53,31 @@ pub struct TrashJobProgress {
     pub processed_bytes: f64,
     /// Display filename of the item currently being recycled.
     pub current_name: String,
+    /// Successfully recycled top-level paths, populated when the job finishes.
+    pub removed_top_level: Vec<String>,
+    pub failures: Vec<TrashFailure>,
     /// Error message when `state` is `"error"` (including `RECYCLE_TOO_LARGE:` / `RECYCLE_UNAVAILABLE:`).
     pub error: Option<String>,
 }
 
+fn confirmed_missing(path: &Path) -> bool {
+    matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 pub fn trash_entries(paths: Vec<String>) -> Result<u32, String> {
-    let existing: Vec<String> = paths
+    let paths: Vec<_> = paths
         .into_iter()
-        .filter(|p| std::fs::symlink_metadata(p).is_ok())
+        .filter(|p| !confirmed_missing(Path::new(p)))
         .collect();
-    if existing.is_empty() {
+    if paths.is_empty() {
         return Ok(0);
     }
-    let count = existing.len() as u32;
-    move_to_trash(&existing)?;
-    Ok(count)
+    let job = TrashJob::new(0, &paths);
+    let result = recycle_paths(&job, paths);
+    match result.error {
+        Some(message) => Err(message),
+        None => Ok(result.removed.len() as u32),
+    }
 }
 
 #[cfg(test)]
@@ -627,11 +644,11 @@ pub(crate) fn extract_volume_guid(volume_name: &str) -> Option<String> {
 
 #[cfg(windows)]
 mod win_recycle {
-    use std::collections::HashMap;
+    use super::{TrashJob, TrashResult, recycle_each};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     use windows::Win32::Foundation::{E_ABORT, MAX_PATH, RPC_E_CHANGED_MODE};
     use windows::Win32::Storage::FileSystem::{
@@ -645,10 +662,12 @@ mod win_recycle {
         HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
     };
     use windows::Win32::UI::Shell::{
-        FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOFX_EARLYFAILURE,
-        FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IFileOperationProgressSink,
-        IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName,
-        SIGDN_NORMALDISPLAY,
+        COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, COPYENGINE_E_RECYCLE_FORCE_NUKE,
+        COPYENGINE_E_RECYCLE_PATH_TOO_LONG, COPYENGINE_E_RECYCLE_SIZE_TOO_BIG,
+        COPYENGINE_E_RECYCLE_UNKNOWN_ERROR, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
+        FOF_SILENT, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation,
+        IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
+        SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY,
     };
     use windows::core::{HRESULT, PCWSTR, implement};
 
@@ -656,13 +675,6 @@ mod win_recycle {
     // Set by Windows in PreDeleteItem when the item will actually be moved to the Recycle Bin.
     // Cleared when Windows has decided to permanently delete (nuke) the item instead.
     const TSF_DELETE_RECYCLE_IF_POSSIBLE: u32 = 0x0080;
-
-    // Windows Copy Engine Recycle Bin HRESULTs (sherrors.h).
-    const COPYENGINE_E_RECYCLE_UNKNOWN_ERROR: i32 = 0x8027_0035u32 as i32;
-    const COPYENGINE_E_RECYCLE_BIN_NOT_FOUND: i32 = 0x8027_0036u32 as i32;
-    const COPYENGINE_E_RECYCLE_SIZE_TOO_BIG: i32 = 0x8027_0037u32 as i32;
-    const COPYENGINE_E_RECYCLE_FORCE_NUKE: i32 = 0x8027_0038u32 as i32;
-    const COPYENGINE_E_RECYCLE_PATH_TOO_LONG: i32 = 0x8027_0039u32 as i32;
 
     const DRIVE_REMOTE: u32 = 4;
     const DRIVE_CDROM: u32 = 5;
@@ -712,16 +724,13 @@ mod win_recycle {
         max_capacity_bytes: Option<u64>,
     }
 
-    fn query_volume_recycle_policy(path: &Path) -> Option<(String, VolumeRecyclePolicy)> {
+    fn query_volume_recycle_policy(path: &Path) -> Option<VolumeRecyclePolicy> {
         let path_str = path.to_string_lossy();
         if path_str.starts_with(r"\\") && !path_str.starts_with(r"\\?\") {
-            return Some((
-                "unc".to_owned(),
-                VolumeRecyclePolicy {
-                    nuke_on_delete: true,
-                    max_capacity_bytes: None,
-                },
-            ));
+            return Some(VolumeRecyclePolicy {
+                nuke_on_delete: true,
+                max_capacity_bytes: None,
+            });
         }
 
         let wide_path = wide_null(&path_str);
@@ -739,13 +748,10 @@ mod win_recycle {
         let mount_w = wide_null(&mount_str);
         let drive_type = unsafe { GetDriveTypeW(PCWSTR(mount_w.as_ptr())) };
         if matches!(drive_type, DRIVE_REMOTE | DRIVE_CDROM | DRIVE_RAMDISK) {
-            return Some((
-                mount_str,
-                VolumeRecyclePolicy {
-                    nuke_on_delete: true,
-                    max_capacity_bytes: None,
-                },
-            ));
+            return Some(VolumeRecyclePolicy {
+                nuke_on_delete: true,
+                max_capacity_bytes: None,
+            });
         }
 
         let mut vol_buf = vec![0u16; 128];
@@ -766,34 +772,10 @@ mod win_recycle {
         } else {
             None
         };
-        Some((
-            guid,
-            VolumeRecyclePolicy {
-                nuke_on_delete,
-                max_capacity_bytes,
-            },
-        ))
-    }
-
-    #[derive(Clone)]
-    pub(super) struct TrashProgressContext {
-        pub cancel: Arc<AtomicBool>,
-        pub total_bytes: Arc<AtomicU64>,
-        pub processed_bytes: Arc<AtomicU64>,
-        pub processed_items: Arc<AtomicU32>,
-        pub current_name: Arc<Mutex<String>>,
-    }
-
-    impl TrashProgressContext {
-        pub(super) fn noop() -> Self {
-            Self {
-                cancel: Arc::new(AtomicBool::new(false)),
-                total_bytes: Arc::new(AtomicU64::new(0)),
-                processed_bytes: Arc::new(AtomicU64::new(0)),
-                processed_items: Arc::new(AtomicU32::new(0)),
-                current_name: Arc::new(Mutex::new(String::new())),
-            }
-        }
+        Some(VolumeRecyclePolicy {
+            nuke_on_delete,
+            max_capacity_bytes,
+        })
     }
 
     #[derive(Debug)]
@@ -903,56 +885,33 @@ mod win_recycle {
     }
 
     fn preflight_recycle_check(
-        abs_paths: &[PathBuf],
-        ctx: &TrashProgressContext,
+        path: &PathBuf,
+        ctx: &TrashJob,
     ) -> Result<Option<u64>, TrashOutcome> {
-        let mut by_volume: HashMap<String, (VolumeRecyclePolicy, Vec<PathBuf>)> = HashMap::new();
-        let mut known_limit: Option<u64> = None;
-        for p in abs_paths {
-            if ctx.cancel.load(Ordering::Relaxed) {
-                return Err(TrashOutcome::Cancelled);
-            }
-            let Some((vol_key, policy)) = query_volume_recycle_policy(p) else {
-                continue;
-            };
-            if policy.nuke_on_delete {
-                return Err(TrashOutcome::Error(
-                    "RECYCLE_UNAVAILABLE: Recycle Bin is disabled or unavailable on this drive."
-                        .to_owned(),
-                ));
-            }
-            if let Some(cap) = policy.max_capacity_bytes {
-                known_limit = Some(known_limit.map_or(cap, |cur| cur.min(cap)));
-            }
-            by_volume
-                .entry(vol_key)
-                .or_insert_with(|| (policy, Vec::new()))
-                .1
-                .push(p.clone());
+        let Some(policy) = query_volume_recycle_policy(path) else {
+            return Ok(None);
+        };
+        if policy.nuke_on_delete {
+            return Err(TrashOutcome::Error(
+                "RECYCLE_UNAVAILABLE: Recycle Bin is disabled or unavailable on this drive."
+                    .to_owned(),
+            ));
         }
-        let mut grand_total: u64 = 0;
-        let mut all_measured = true;
-        for (_vol, (policy, vol_paths)) in by_volume {
-            match measure_volume_bytes(
-                &vol_paths,
+        // Shell byte progress restarts per operation. Use item progress for
+        // multi-selection and retain byte progress for an individual tree.
+        if ctx.total_items == 1 || policy.max_capacity_bytes.is_some() {
+            let bytes = measure_volume_bytes(
+                std::slice::from_ref(path),
                 policy.max_capacity_bytes,
                 &ctx.cancel,
                 PREFLIGHT_SCAN_BUDGET,
-            )? {
-                Some(vol_bytes) => {
-                    grand_total = grand_total.saturating_add(vol_bytes);
-                }
-                None => {
-                    all_measured = false;
-                    break;
-                }
+            )?;
+            if ctx.total_items == 1 {
+                ctx.total_bytes
+                    .store(bytes.unwrap_or_default(), Ordering::Relaxed);
             }
         }
-        ctx.total_bytes.store(
-            if all_measured { grand_total } else { 0 },
-            Ordering::Relaxed,
-        );
-        Ok(known_limit)
+        Ok(policy.max_capacity_bytes)
     }
 
     #[implement(IFileOperationProgressSink)]
@@ -961,7 +920,7 @@ mod win_recycle {
         cancel: Arc<AtomicBool>,
         total_bytes: Arc<AtomicU64>,
         processed_bytes: Arc<AtomicU64>,
-        processed_items: Arc<AtomicU32>,
+        failure: Arc<Mutex<Option<HRESULT>>>,
         current_name: Arc<Mutex<String>>,
     }
 
@@ -1064,8 +1023,10 @@ mod win_recycle {
             hrdelete: HRESULT,
             _psinewlycreated: Option<&IShellItem>,
         ) -> windows::core::Result<()> {
-            if hrdelete.is_ok() {
-                self.processed_items.fetch_add(1, Ordering::Relaxed);
+            if hrdelete.is_err()
+                && let Ok(mut failure) = self.failure.lock()
+            {
+                failure.get_or_insert(hrdelete);
             }
             Ok(())
         }
@@ -1114,34 +1075,53 @@ mod win_recycle {
         }
     }
 
-    struct ComGuard(bool);
+    struct ComGuard;
     impl Drop for ComGuard {
         fn drop(&mut self) {
-            if self.0 {
-                unsafe { CoUninitialize() };
-            }
+            unsafe { CoUninitialize() };
         }
     }
 
-    pub(super) fn move_to_trash_with_progress(
-        paths: &[String],
-        ctx: &TrashProgressContext,
-    ) -> TrashOutcome {
-        let abs_paths: Vec<PathBuf> = paths
-            .iter()
-            .map(|p| {
-                let pb = PathBuf::from(p);
-                let abs = if pb.is_absolute() {
-                    pb
-                } else {
-                    std::env::current_dir().map(|d| d.join(&pb)).unwrap_or(pb)
-                };
-                PathBuf::from(abs.to_string_lossy().replace('/', "\\"))
-            })
-            .collect();
+    // Keep one STA for the whole selection, but isolate each guarded shell operation.
+    // An item rejected by the shell must not abort its siblings or make us retry
+    // a path which might already have been recycled and recreated.
+    pub(super) fn recycle_paths(job: &TrashJob, paths: Vec<String>) -> TrashResult {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if hr == RPC_E_CHANGED_MODE {
+            return std::thread::scope(|scope| {
+                let worker = std::thread::Builder::new()
+                    .name("velofiles-trash-sta".to_owned())
+                    .spawn_scoped(scope, move || recycle_paths(job, paths));
+                match worker {
+                    Ok(handle) => handle.join().unwrap_or_else(|_| {
+                        TrashResult::failed("Recycle Bin STA worker panicked.".into())
+                    }),
+                    Err(e) => {
+                        TrashResult::failed(format!("Could not spawn Recycle Bin STA thread: {e}"))
+                    }
+                }
+            });
+        }
+        if hr.is_err() {
+            return TrashResult::failed(format!(
+                "Could not initialize COM for Recycle Bin (0x{:08X}).",
+                hr.0 as u32
+            ));
+        }
+        let _guard = ComGuard;
+        recycle_each(job, paths, |path| match recycle_one(path, job) {
+            TrashOutcome::Done => Ok(()),
+            TrashOutcome::Cancelled => Err("Recycle Bin operation cancelled.".into()),
+            TrashOutcome::Error(msg) => Err(msg),
+        })
+    }
 
-        // Fast pre-flight check against the drive's Recycle Bin policy & MaxCapacity (MB).
-        let known_limit = match preflight_recycle_check(&abs_paths, ctx) {
+    fn recycle_one(path: &str, ctx: &TrashJob) -> TrashOutcome {
+        let abs = match std::path::absolute(path) {
+            Ok(p) => PathBuf::from(p.to_string_lossy().replace('/', "\\")),
+            Err(e) => return TrashOutcome::Error(e.to_string()),
+        };
+        let known_limit = match preflight_recycle_check(&abs, ctx) {
             Ok(limit) => limit,
             Err(outcome) => return outcome,
         };
@@ -1150,31 +1130,6 @@ mod win_recycle {
         }
 
         unsafe {
-            let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            if hr_init == RPC_E_CHANGED_MODE {
-                // Caller thread is already initialized as MTA; IFileOperation + non-FTM sink requires STA.
-                let paths_owned: Vec<String> = paths.to_vec();
-                let ctx_owned = ctx.clone();
-                return match std::thread::Builder::new()
-                    .name("velofiles-trash-sta".to_owned())
-                    .spawn(move || move_to_trash_with_progress(&paths_owned, &ctx_owned))
-                {
-                    Ok(handle) => handle.join().unwrap_or_else(|_| {
-                        TrashOutcome::Error("Recycle Bin STA worker panicked.".to_owned())
-                    }),
-                    Err(e) => {
-                        TrashOutcome::Error(format!("Could not spawn Recycle Bin STA thread: {e}"))
-                    }
-                };
-            }
-            let _com_guard = ComGuard(hr_init.is_ok());
-            if hr_init.is_err() {
-                return TrashOutcome::Error(format!(
-                    "Could not initialize COM for Recycle Bin (0x{:08X}).",
-                    hr_init.0 as u32
-                ));
-            }
-
             let op: IFileOperation = match CoCreateInstance(&FileOperation, None, CLSCTX_ALL) {
                 Ok(v) => v,
                 Err(e) => {
@@ -1193,12 +1148,13 @@ mod win_recycle {
             }
 
             let nuke_blocked = Arc::new(AtomicBool::new(false));
+            let failure = Arc::new(Mutex::new(None));
             let sink: IFileOperationProgressSink = RecycleGuardSink {
                 nuke_blocked: Arc::clone(&nuke_blocked),
                 cancel: Arc::clone(&ctx.cancel),
                 total_bytes: Arc::clone(&ctx.total_bytes),
                 processed_bytes: Arc::clone(&ctx.processed_bytes),
-                processed_items: Arc::clone(&ctx.processed_items),
+                failure: Arc::clone(&failure),
                 current_name: Arc::clone(&ctx.current_name),
             }
             .into();
@@ -1211,45 +1167,24 @@ mod win_recycle {
                 }
             };
 
-            let mut prep_err: Option<String> = None;
-            for abs in &abs_paths {
-                if ctx.cancel.load(Ordering::Relaxed) {
-                    let _ = op.Unadvise(cookie);
-                    return TrashOutcome::Cancelled;
-                }
-                let w = wide_null(&abs.to_string_lossy());
-                match SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None) {
-                    Ok(item) => {
-                        if let Err(e) = op.DeleteItem(&item, None) {
-                            prep_err = Some(format!("Could not queue item for Recycle Bin: {e}"));
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        prep_err = Some(format!(
-                            "Could not resolve “{}” for Recycle Bin: {e}",
-                            abs.display()
-                        ));
-                        break;
-                    }
-                }
-            }
-
-            let perf_res = if let Some(err) = prep_err {
+            let w = wide_null(&abs.to_string_lossy());
+            let queued = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None)
+                .and_then(|item| op.DeleteItem(&item, None));
+            if let Err(e) = queued {
                 let _ = op.Unadvise(cookie);
-                return TrashOutcome::Error(err);
-            } else {
-                op.PerformOperations()
-            };
+                return TrashOutcome::Error(e.to_string());
+            }
+            if ctx.cancel.load(Ordering::Relaxed) {
+                let _ = op.Unadvise(cookie);
+                return TrashOutcome::Cancelled;
+            }
+            let perf_res = op.PerformOperations();
             let aborted = op
                 .GetAnyOperationsAborted()
                 .map(|b| b.as_bool())
                 .unwrap_or(false);
             let _ = op.Unadvise(cookie);
 
-            if ctx.cancel.load(Ordering::Relaxed) {
-                return TrashOutcome::Cancelled;
-            }
             if nuke_blocked.load(Ordering::SeqCst) {
                 return TrashOutcome::Error(
                     "RECYCLE_UNAVAILABLE: Item cannot be moved to the Recycle Bin without permanent deletion."
@@ -1257,16 +1192,18 @@ mod win_recycle {
                 );
             }
 
-            if let Err(err) = perf_res {
-                let code = err.code().0;
-                if code == COPYENGINE_E_RECYCLE_SIZE_TOO_BIG {
+            // PerformOperations can succeed even when PostDeleteItem reported a failure.
+            let item_error = failure.lock().ok().and_then(|hr| *hr);
+            if let Some(err) = item_error.or_else(|| perf_res.err().map(|e| e.code())) {
+                let code = err.0;
+                if err == COPYENGINE_E_RECYCLE_SIZE_TOO_BIG {
                     return TrashOutcome::Error(format!(
                         "RECYCLE_TOO_LARGE:{}",
                         known_limit.unwrap_or(0)
                     ));
                 }
                 if matches!(
-                    code,
+                    err,
                     COPYENGINE_E_RECYCLE_BIN_NOT_FOUND
                         | COPYENGINE_E_RECYCLE_FORCE_NUKE
                         | COPYENGINE_E_RECYCLE_UNKNOWN_ERROR
@@ -1277,15 +1214,17 @@ mod win_recycle {
                         code as u32
                     ));
                 }
-                return TrashOutcome::Error(format!(
-                    "Could not move to Recycle Bin (0x{:08X}).",
-                    code as u32
-                ));
+                return TrashOutcome::Error(format!("{} (0x{:08X})", err.message(), code as u32));
             }
             if aborted {
                 return TrashOutcome::Error(
                     "Could not move to Recycle Bin (operation aborted).".to_owned(),
                 );
+            }
+            // The shell also has success codes for skipped operations. A broken
+            // link or denied metadata access does not confirm removal.
+            if !super::confirmed_missing(&abs) {
+                return TrashOutcome::Error("The item was not moved to the Recycle Bin.".into());
             }
             let tb = ctx.total_bytes.load(Ordering::Relaxed);
             if tb > 0 {
@@ -1294,34 +1233,23 @@ mod win_recycle {
             TrashOutcome::Done
         }
     }
+}
 
-    pub fn move_to_trash(paths: &[String]) -> Result<(), String> {
-        match move_to_trash_with_progress(paths, &TrashProgressContext::noop()) {
-            TrashOutcome::Done => Ok(()),
-            TrashOutcome::Cancelled => Err("Recycle Bin operation cancelled.".to_owned()),
-            TrashOutcome::Error(msg) => Err(msg),
+#[derive(Default)]
+struct TrashResult {
+    failures: Vec<TrashFailure>,
+    removed: Vec<String>,
+    error: Option<String>,
+    cancelled: bool,
+}
+
+impl TrashResult {
+    fn failed(message: String) -> Self {
+        Self {
+            error: Some(message),
+            ..Self::default()
         }
     }
-}
-
-#[cfg(windows)]
-fn move_to_trash(paths: &[String]) -> Result<(), String> {
-    win_recycle::move_to_trash(paths)
-}
-
-#[cfg(not(windows))]
-fn move_to_trash(paths: &[String]) -> Result<(), String> {
-    let trash_dir = posix_trash_files_dir();
-    fs::create_dir_all(&trash_dir).map_err(|e| format!("Could not access Trash directory: {e}"))?;
-    for p in paths {
-        let src = Path::new(p);
-        let name = src
-            .file_name()
-            .ok_or_else(|| format!("Invalid path: {p}"))?;
-        let dst = trash_dir.join(name);
-        fs::rename(src, &dst).map_err(|e| format!("Could not move “{p}” to Trash: {e}"))?;
-    }
-    Ok(())
 }
 
 struct TrashJob {
@@ -1330,9 +1258,24 @@ struct TrashJob {
     cancel: Arc<AtomicBool>,
     total_bytes: Arc<AtomicU64>,
     processed_bytes: Arc<AtomicU64>,
-    processed_items: Arc<AtomicU32>,
+    processed_items: AtomicU32,
     current_name: Arc<Mutex<String>>,
-    state: Mutex<(String, Option<String>)>,
+    result: Mutex<Option<TrashResult>>,
+}
+
+impl TrashJob {
+    fn new(id: u32, paths: &[String]) -> Self {
+        Self {
+            id,
+            total_items: paths.len() as u32,
+            cancel: Arc::new(AtomicBool::new(false)),
+            total_bytes: Arc::new(AtomicU64::new(0)),
+            processed_bytes: Arc::new(AtomicU64::new(0)),
+            processed_items: AtomicU32::new(0),
+            current_name: Arc::new(Mutex::new(String::new())),
+            result: Mutex::new(None),
+        }
+    }
 }
 
 static NEXT_TRASH_JOB_ID: AtomicU32 = AtomicU32::new(1);
@@ -1342,102 +1285,87 @@ fn trash_jobs_map() -> &'static Mutex<HashMap<u32, Arc<TrashJob>>> {
     TRASH_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(windows)]
+use win_recycle::recycle_paths;
+
+#[cfg(not(windows))]
+fn recycle_paths(job: &TrashJob, paths: Vec<String>) -> TrashResult {
+    let trash_dir = posix_trash_files_dir();
+    if let Err(e) = fs::create_dir_all(&trash_dir) {
+        return TrashResult::failed(format!("Could not access Trash directory: {e}"));
+    }
+    recycle_each(job, paths, |path| {
+        let name = Path::new(path)
+            .file_name()
+            .ok_or_else(|| format!("Invalid path: {path}"))?;
+        let dst = trash_dir.join(name);
+        if fs::symlink_metadata(&dst).is_ok() {
+            return Err(format!(
+                "Trash already contains “{}”",
+                name.to_string_lossy()
+            ));
+        }
+        fs::rename(path, dst).map_err(|e| e.to_string())
+    })
+}
+
+fn recycle_each(
+    job: &TrashJob,
+    paths: Vec<String>,
+    mut recycle: impl FnMut(&str) -> Result<(), String>,
+) -> TrashResult {
+    let mut result = TrashResult::default();
+    for path in paths {
+        if job.cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if let Ok(mut name) = job.current_name.lock() {
+            *name = Path::new(&path)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+        match recycle(&path) {
+            Ok(()) => {
+                result.removed.push(path);
+                job.processed_items.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(error) => result.failures.push(TrashFailure { path, error }),
+        }
+    }
+    result.cancelled = job.cancel.load(Ordering::Relaxed);
+    if !result.cancelled
+        && let Some(TrashFailure { path, error: err }) = result.failures.first()
+    {
+        // Only expose the whole-selection permanent-delete prompt when every
+        // selected item failed the same Recycle Bin policy check.
+        let policy =
+            err.starts_with("RECYCLE_TOO_LARGE:") || err.starts_with("RECYCLE_UNAVAILABLE:");
+        result.error = Some(
+            if policy
+                && result.removed.is_empty()
+                && result.failures.iter().all(|f| &f.error == err)
+            {
+                err.clone()
+            } else {
+                format!("“{path}”: {err}")
+            },
+        );
+    }
+    result
+}
+
 fn run_trash_job(job: Arc<TrashJob>, paths: Vec<String>) {
-    let existing: Vec<String> = paths
-        .into_iter()
-        .filter(|p| std::fs::symlink_metadata(p).is_ok())
-        .collect();
-    if existing.is_empty() {
-        if let Ok(mut st) = job.state.lock() {
-            st.0 = "done".to_owned();
-        }
-        return;
-    }
-
-    #[cfg(windows)]
-    {
-        let ctx = win_recycle::TrashProgressContext {
-            cancel: Arc::clone(&job.cancel),
-            total_bytes: Arc::clone(&job.total_bytes),
-            processed_bytes: Arc::clone(&job.processed_bytes),
-            processed_items: Arc::clone(&job.processed_items),
-            current_name: Arc::clone(&job.current_name),
-        };
-        let outcome = win_recycle::move_to_trash_with_progress(&existing, &ctx);
-        if let Ok(mut st) = job.state.lock() {
-            match outcome {
-                win_recycle::TrashOutcome::Done => {
-                    st.0 = "done".to_owned();
-                }
-                win_recycle::TrashOutcome::Cancelled => {
-                    st.0 = "cancelled".to_owned();
-                }
-                win_recycle::TrashOutcome::Error(msg) => {
-                    st.0 = "error".to_owned();
-                    st.1 = Some(msg);
-                }
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        let trash_dir = posix_trash_files_dir();
-        if let Err(e) = fs::create_dir_all(&trash_dir) {
-            if let Ok(mut st) = job.state.lock() {
-                st.0 = "error".to_owned();
-                st.1 = Some(format!("Could not access Trash directory: {e}"));
-            }
-            return;
-        }
-        for p in existing {
-            if job.cancel.load(Ordering::Relaxed) {
-                if let Ok(mut st) = job.state.lock() {
-                    st.0 = "cancelled".to_owned();
-                }
-                return;
-            }
-            let src = Path::new(&p);
-            let name = match src.file_name() {
-                Some(n) => n.to_string_lossy().into_owned(),
-                None => continue,
-            };
-            if let Ok(mut cur) = job.current_name.lock() {
-                *cur = name.clone();
-            }
-            let dst = trash_dir.join(&name);
-            if let Err(e) = fs::rename(src, &dst) {
-                if let Ok(mut st) = job.state.lock() {
-                    st.0 = "error".to_owned();
-                    st.1 = Some(format!("Could not move “{p}” to Trash: {e}"));
-                }
-                return;
-            }
-            job.processed_items.fetch_add(1, Ordering::Relaxed);
-        }
-        if let Ok(mut st) = job.state.lock() {
-            st.0 = "done".to_owned();
-        }
+    let result = recycle_paths(&job, paths);
+    if let Ok(mut slot) = job.result.lock() {
+        *slot = Some(result);
     }
 }
 
 pub fn start_trash_job(paths: Vec<String>) -> u32 {
     let id = NEXT_TRASH_JOB_ID.fetch_add(1, Ordering::Relaxed);
-    let initial_name = paths
-        .first()
-        .and_then(|p| Path::new(p).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let job = Arc::new(TrashJob {
-        id,
-        total_items: paths.len() as u32,
-        cancel: Arc::new(AtomicBool::new(false)),
-        total_bytes: Arc::new(AtomicU64::new(0)),
-        processed_bytes: Arc::new(AtomicU64::new(0)),
-        processed_items: Arc::new(AtomicU32::new(0)),
-        current_name: Arc::new(Mutex::new(initial_name)),
-        state: Mutex::new(("running".to_owned(), None)),
-    });
+    let job = Arc::new(TrashJob::new(id, &paths));
     if let Ok(mut map) = trash_jobs_map().lock() {
         map.insert(id, Arc::clone(&job));
     }
@@ -1454,7 +1382,20 @@ pub fn start_trash_job(paths: Vec<String>) -> u32 {
 
 pub fn poll_trash_job(job_id: u32) -> Option<TrashJobProgress> {
     let job = trash_jobs_map().lock().ok()?.get(&job_id).cloned()?;
-    let (state, error) = job.state.lock().ok()?.clone();
+    let result = job.result.lock().ok()?;
+    let (state, error, removed_top_level) = match result.as_ref() {
+        None => ("running", None, Vec::new()),
+        Some(done) => {
+            let state = if done.cancelled {
+                "cancelled"
+            } else if done.error.is_some() {
+                "error"
+            } else {
+                "done"
+            };
+            (state, done.error.clone(), done.removed.clone())
+        }
+    };
     let current_name = job
         .current_name
         .lock()
@@ -1463,7 +1404,12 @@ pub fn poll_trash_job(job_id: u32) -> Option<TrashJobProgress> {
         .unwrap_or_default();
     Some(TrashJobProgress {
         job_id: job.id,
-        state,
+        state: state.to_owned(),
+        removed_top_level,
+        failures: result
+            .as_ref()
+            .map(|r| r.failures.clone())
+            .unwrap_or_default(),
         total_items: job.total_items,
         processed_items: job.processed_items.load(Ordering::Relaxed),
         total_bytes: job.total_bytes.load(Ordering::Relaxed) as f64,
@@ -1494,6 +1440,99 @@ pub fn cancel_all_trash_jobs() {
         for (_, job) in map.drain() {
             job.cancel.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn recycle_stops_on_cancel_after_partial_failure() {
+        let paths = vec!["locked".into(), "ok".into(), "untouched".into()];
+        let job = TrashJob::new(1, &paths);
+        let result = recycle_each(&job, paths, |p| match p {
+            "locked" => Err("locked".into()),
+            "ok" => {
+                job.cancel.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            _ => panic!("processed an item after cancellation"),
+        });
+        assert!(result.cancelled && result.error.is_none());
+        assert_eq!(result.removed, ["ok"]);
+        assert_eq!(result.failures.len(), 1);
+        assert_eq!(result.failures[0].path, "locked");
+        assert_eq!(job.processed_items.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn recycle_only_offers_permanent_fallback_for_uniform_policy_failures() {
+        let paths = vec!["large".into(), "second".into()];
+        let job = TrashJob::new(1, &paths);
+        let policy = "RECYCLE_TOO_LARGE:100";
+        let all = recycle_each(&job, paths.clone(), |_| Err(policy.into()));
+        assert_eq!(all.failures.len(), 2);
+        assert_eq!(all.failures[1].path, "second");
+        assert_eq!(all.error.as_deref(), Some(policy));
+        for other in [Ok(()), Err("locked".to_owned())] {
+            let mixed = recycle_each(&job, paths.clone(), |p| {
+                if p == "large" {
+                    Err(policy.into())
+                } else {
+                    other.clone()
+                }
+            });
+            assert_eq!(
+                mixed.error.as_deref(),
+                Some("“large”: RECYCLE_TOO_LARGE:100")
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recycle_keeps_locked_file_and_moves_next_item() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_partial_trash_{stamp}"));
+        fs::create_dir(&root).unwrap();
+        let locked = root.join("locked.txt");
+        let next = root.join(format!("next_{stamp}.txt"));
+        fs::write(&locked, b"locked").unwrap();
+        fs::write(&next, b"next").unwrap();
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap();
+        let paths = vec![locked.display().to_string(), next.display().to_string()];
+        let job = TrashJob::new(1, &paths);
+        let result = recycle_paths(&job, paths);
+        drop(handle);
+        assert!(
+            result
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("locked.txt"),
+            "{:?}",
+            result.error
+        );
+        assert_eq!(result.removed, [next.display().to_string()]);
+        assert_eq!(job.processed_items.load(Ordering::Relaxed), 1);
+        assert!(locked.exists() && !next.exists());
+        let item = list_trash()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == format!("next_{stamp}.txt"))
+            .unwrap();
+        restore_trash_item(&item.id).unwrap();
+        assert_eq!(fs::read(next).unwrap(), b"next");
+        fs::remove_dir_all(root).unwrap();
     }
 }
 

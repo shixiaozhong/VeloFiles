@@ -9,6 +9,7 @@ import {
 import {
   getBackgroundTask,
   registerTask,
+  type FinishedTask,
   type TaskOptions,
   type TaskResult,
 } from "./backgroundTasks";
@@ -64,10 +65,12 @@ export async function runFileJob<T extends JobProgress>(options: {
   onProgress?: (snap: T, jobId: number, cancel: () => void) => Promise<void> | undefined;
   failed?: (snap: T) => boolean;
   retrying?: (snap: T) => boolean;
+  onFailure?: (task: FinishedTask, snap: T) => void;
 }): Promise<T | null> {
   const { kind, windowId, destDir, targetLabel } = options;
   const register = kind === "trash" || kind === "delete" ? registerTask : beginOperation;
   let native: TaskOptions | undefined;
+  let terminal: T | undefined;
   const transfer = kind === "copy" || kind === "move";
   const task = register(kind, {
     priority: "foreground",
@@ -79,6 +82,9 @@ export async function runFileJob<T extends JobProgress>(options: {
     resume: transfer ? () => native?.resume?.() : undefined,
     cancel: () => native?.cancel?.(),
     release: () => native?.release?.(),
+    onFailure: (row) => {
+      if (terminal) options.onFailure?.(row, terminal);
+    },
   });
   let outcome: TaskResult = "failed";
   let retrying = false;
@@ -107,6 +113,7 @@ export async function runFileJob<T extends JobProgress>(options: {
         return null;
       }
       if (snap.state !== "running" && snap.state !== "paused") {
+        terminal = snap;
         retrying = options.retrying?.(snap) ?? false;
         const failed = !retrying && (snap.state === "error" || options.failed?.(snap));
         outcome = failed ? "failed" : snap.state === "cancelled" ? "cancelled" : "completed";

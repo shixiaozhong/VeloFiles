@@ -1,5 +1,5 @@
 // Centralized i18n helpers built on NSH's reactive `nsh/i18n` engine (`locales/en.json`, `locales/zh.json`).
-import { locale } from "nsh";
+import { locale, platform } from "nsh";
 import { setLocale, t } from "nsh/i18n";
 import type { AccentColor } from "./ui";
 
@@ -114,6 +114,43 @@ export function localizedDiskCategoryLabel(category: string, fallback: string): 
   }
 }
 
+// Rust reports Win32 errors as "(os error N)" and the Recycle Bin reports
+// HRESULTs. Match only the underlying reason, never a path or a batch summary.
+function localizeFileError(message: string): string {
+  const match = /^([^“”:\n]*)\((?:os error (\d+)|(0x[0-9a-f]{8}))\)$/i.exec(message);
+  const text = (match?.[1] ?? message).trim();
+  const code = match?.[2] ?? match?.[3];
+  // Decimal errno values have different meanings outside Windows.
+  const windowsCode = match?.[3] ?? (platform.os === "windows" ? match?.[2] : undefined);
+  let reason: string;
+  switch (Number(windowsCode)) {
+    case 32: case 33: case 0x80070020: case 0x80070021:
+    case 0x80270027: case 0x80270028:
+      reason = t("nativeErrors.fileInUse");
+      break;
+    case 5: case 0x80070005: case 0x80270021: case 0x80270022:
+      reason = t("nativeErrors.accessDenied");
+      break;
+    case 2: case 3: case 0x80070002: case 0x80070003:
+    case 0x80270023: case 0x80270024:
+      reason = t("nativeErrors.pathMissing");
+      break;
+    case 145: case 0x80070091:
+      reason = t("nativeErrors.directoryNotEmpty");
+      break;
+    default:
+      if (text === "The file is open in another program." ||
+          text === "The process cannot access the file because it is being used by another process.") {
+        reason = t("nativeErrors.fileInUse");
+      } else if (text === "Access is denied." || text === "Permission denied") {
+        reason = t("nativeErrors.accessDenied");
+      } else {
+        return message;
+      }
+  }
+  return code ? t("nativeErrors.withCode", { reason, code }) : reason;
+}
+
 /** Localizes common native Rust filesystem/shell error messages while preserving OS details. */
 export function localizeNativeError(raw: string): string {
   const msg = raw.trim();
@@ -134,6 +171,8 @@ export function localizeNativeError(raw: string): string {
   if (msg.startsWith("RECYCLE_TOO_LARGE:")) return t("nativeErrors.recycleTooLarge");
   if (msg.startsWith("RECYCLE_UNAVAILABLE:")) return t("nativeErrors.recycleUnavailable");
   if (msg === "Recycle Bin operation cancelled.") return t("nativeErrors.recycleCancelled");
+  if (msg === "Could not move to Recycle Bin (operation aborted).") return t("nativeErrors.recycleAborted");
+  if (msg === "The item was not moved to the Recycle Bin.") return t("nativeErrors.recycleNotMoved");
   if (msg === "Transfer cancelled") return t("nativeErrors.transferCancelled");
   if (msg === "Cannot verify a reparse point") return t("nativeErrors.verifyReparse");
   if (msg === "Cannot verify a link or special file") return t("nativeErrors.verifySpecial");
@@ -189,8 +228,8 @@ export function localizeNativeError(raw: string): string {
   if ((m = /^Could not verify “(.+)”:\s*(.+)$/.exec(msg))) {
     return t("nativeErrors.verifyFailed", { path: m[1], error: localizeNativeError(m[2]) });
   }
-  if ((m = /^Could not inspect “(.+)”:\s*(.+)$/.exec(msg))) {
-    return t("nativeErrors.inspectFailed", { path: m[1], error: m[2] });
+  if ((m = /^Could not inspect “(.+)”:\s*(.+)$/s.exec(msg))) {
+    return t("nativeErrors.inspectFailed", { path: m[1], error: localizeFileError(m[2]) });
   }
   if ((m = /^Could not preserve link “(.+?)”:\s*(.+)$/s.exec(msg))) {
     return t("nativeErrors.linkFailed", { path: m[1], error: localizeNativeError(m[2]) });
@@ -226,14 +265,14 @@ export function localizeNativeError(raw: string): string {
   if ((m = /^Could not create file:\s*(.+)$/.exec(msg))) {
     return t("nativeErrors.createFileFailed", { error: m[1] });
   }
-  if ((m = /^Could not delete “(.+)”:\s*(.+)$/.exec(msg))) {
-    return t("nativeErrors.deleteFailedNamed", { name: m[1], error: m[2] });
+  if ((m = /^Could not delete “(.+)”:\s*(.+)$/s.exec(msg))) {
+    return t("nativeErrors.deleteFailedNamed", { name: m[1], error: localizeFileError(m[2]) });
   }
   if ((m = /^Could not move “(.+)”:\s*(.+)$/.exec(msg))) {
     return t("nativeErrors.moveFailedNamed", { name: m[1], error: m[2] });
   }
-  if ((m = /^Could not read “(.+)”:\s*(.+)$/.exec(msg))) {
-    return t("nativeErrors.readFailedNamed", { name: m[1], error: m[2] });
+  if ((m = /^Could not read “(.+)”:\s*(.+)$/s.exec(msg))) {
+    return t("nativeErrors.readFailedNamed", { name: m[1], error: localizeFileError(m[2]) });
   }
   if ((m = /^Could not read file:\s*(.+)$/.exec(msg))) {
     return t("nativeErrors.readFailed", { error: m[1] });
@@ -260,5 +299,5 @@ export function localizeNativeError(raw: string): string {
     return t("nativeErrors.imageNotExist", { name: m[1] });
   }
 
-  return msg;
+  return localizeFileError(msg);
 }

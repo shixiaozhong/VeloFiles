@@ -46,6 +46,7 @@ export interface TaskOptions {
   cancel?: () => void;
   release?: () => void;
   onFinish?: (result: TaskResult) => void;
+  onFailure?: (task: FinishedTask) => void;
 }
 
 export interface BackgroundTask {
@@ -89,6 +90,10 @@ export interface FinishedTask {
 }
 const finished = signal<FinishedTask[]>([]);
 export const finishedTasks = () => tasksForWindow(finished());
+
+export function dismissFinishedTask(task: FinishedTask) {
+  finished.update((items) => items.filter((item) => item !== task));
+}
 
 export function clearFinishedTasks() {
   const visible = new Set(finishedTasks());
@@ -183,7 +188,9 @@ export function registerTask(kind: TaskKind, options: TaskOptions = {}): Backgro
         releaseSlot?.();
         // Operations already show a toast on success or cancellation.
         if (result === "failed" && !hidden && !retrying) {
-          finished.update((items) => [{ id, windowId, kind, label, status: result }, ...items]);
+          const row: FinishedTask = { id, windowId, kind, label, status: result };
+          options.onFailure?.(row);
+          finished.update((items) => [row, ...items]);
         }
         notify();
         options.onFinish?.(result);

@@ -35,7 +35,7 @@ export function ExplorerDialogs() {
 
   const singleDialog = () => {
     const dlg = activeDialog();
-    return dlg && dlg.kind !== "batchRename" ? dlg : null;
+    return dlg && dlg.kind !== "batchRename" && dlg.kind !== "deleteFailures" ? dlg : null;
   };
 
   const name = linkedSignal(() => {

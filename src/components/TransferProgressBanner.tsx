@@ -10,6 +10,8 @@ import {
   type ActiveTransferProgress,
 } from "../store";
 import { logWarn } from "../logger";
+import { setDialogState } from "../store/actionsCore";
+import { deleteFailureDetails, retryDeleteFailures } from "../store/actionsDelete";
 import {
   clearFinishedTasks,
   finishedTasks,
@@ -203,14 +205,35 @@ function PendingRow(props: { task: BackgroundTask }) {
 }
 
 function FailureLabel(props: { task: FinishedTask }) {
+  const details = () => deleteFailureDetails(props.task);
+  const summary = computed(() => {
+    const state = details();
+    if (!state) return props.task.label;
+    const failed = state.items().length;
+    return t("actions.deleteCounts", { removed: state.total - failed, failed });
+  });
   return (
     <View class="min-w-0 flex-1 flex-row items-center gap-2">
       <Icon name="alert-circle" tone="destructive" size={14} />
-      <Text variant="detail" class="text-destructive">{t("tasks.failed")}</Text>
+      <If when={!details()}>
+        <Text variant="detail" class="text-destructive">{t("tasks.failed")}</Text>
+      </If>
       <Text class="min-w-0 flex-1 truncate text-foreground">
-        {t(`tasks.kind.${props.task.kind}`)}
-        {props.task.label ? ` · ${props.task.label}` : ""}
+        {props.task.kind === "delete" ? t("common.deletePermanently") : t(`tasks.kind.${props.task.kind}`)}
+        {summary() ? ` · ${summary()}` : ""}
       </Text>
+      <If when={details()}>
+        {(state) => (
+          <View class="flex-row items-center gap-1">
+            <Button size="xs" variant="ghost" testID="delete-failure-details"
+              label={t("actions.deleteDetails")} disabled={state().busy()}
+              onPress={() => setDialogState({ kind: "deleteFailures", task: props.task })} />
+            <Button size="xs" variant="outline" testID="delete-retry-failed"
+              label={t("actions.retryFailed")} disabled={state().busy()}
+              onPress={() => void retryDeleteFailures(props.task)} />
+          </View>
+        )}
+      </If>
     </View>
   );
 }
