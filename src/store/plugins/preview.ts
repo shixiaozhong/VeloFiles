@@ -6,10 +6,10 @@ import { locale } from "../../i18n";
 import { logWarn } from "../../logger";
 import { officialCatalog } from "./catalog";
 import { getInstalledPlugin, installedPlugins, isPluginActive } from "./registry";
-import { getResolvedPluginSettings } from "./settings";
+import { getResolvedPluginSettings, onPluginDisabled } from "./settings";
 import {
   matchesExtList, normalizeExt,
-  type InstalledPlugin, type OfficialPluginCatalogItem,
+  type InstalledPlugin, type OfficialPluginCatalogItem, type PluginPreviewerContribution,
 } from "./types";
 
 export type RecommendedPluginMatch =
@@ -49,8 +49,193 @@ export function findRecommendedPluginForExt(ext: string): RecommendedPluginMatch
   return null;
 }
 
+const MAX_PLUGIN_PREVIEW_CACHE_ENTRIES = 24;
+const MAX_PLUGIN_PREVIEW_CACHE_BYTES = 64 * 1024 * 1024;
+
+interface CachedPluginPreview {
+  pluginId: string;
+  data: FilePreviewResult;
+  bytes: number;
+}
+
 type PreviewResult = { source: "builtin" | "plugin"; data: FilePreviewResult };
-const pendingPreviews = new Map<string, Promise<PreviewResult>>();
+const pendingPreviews = new Map<string, { pluginId: string; promise: Promise<PreviewResult> }>();
+const pluginPreviewCache = new Map<string, CachedPluginPreview>();
+let pluginPreviewCacheBytes = 0;
+
+function estimatePreviewBytes(data: FilePreviewResult): number {
+  let bytes = 512 + 2 * (data.fileUrl.length + data.content.length + data.kvTitle.length + data.language.length);
+  for (const { label, value } of data.kvItems ?? []) bytes += 128 + 2 * (label.length + value.length);
+  if (data.table) {
+    for (const header of data.table.headers) bytes += 32 + header.length * 2;
+    for (const row of data.table.rows) {
+      bytes += 32;
+      for (const cell of row) bytes += 32 + cell.length * 2;
+    }
+  }
+  return bytes;
+}
+
+function getCachedPluginPreview(key: string): FilePreviewResult | null {
+  const hit = pluginPreviewCache.get(key);
+  if (!hit) return null;
+  // Refresh LRU recency.
+  pluginPreviewCache.delete(key);
+  pluginPreviewCache.set(key, hit);
+  return hit.data;
+}
+
+function putCachedPluginPreview(key: string, pluginId: string, data: FilePreviewResult): void {
+  // 3D meshes carry an ephemeral Rust-side `meshId` managed by its own LRU cache; skip JS caching.
+  if (data.mode === "model3d") return;
+  const bytes = estimatePreviewBytes(data) + key.length * 2;
+  if (bytes > MAX_PLUGIN_PREVIEW_CACHE_BYTES) return;
+
+  const existing = pluginPreviewCache.get(key);
+  if (existing) {
+    pluginPreviewCacheBytes -= existing.bytes;
+    pluginPreviewCache.delete(key);
+  }
+  pluginPreviewCache.set(key, { pluginId, data, bytes });
+  pluginPreviewCacheBytes += bytes;
+
+  while (
+    pluginPreviewCache.size > MAX_PLUGIN_PREVIEW_CACHE_ENTRIES ||
+    pluginPreviewCacheBytes > MAX_PLUGIN_PREVIEW_CACHE_BYTES
+  ) {
+    const oldestKey = pluginPreviewCache.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    const oldest = pluginPreviewCache.get(oldestKey);
+    if (oldest) pluginPreviewCacheBytes -= oldest.bytes;
+    pluginPreviewCache.delete(oldestKey);
+  }
+}
+
+export function clearPluginPreviewCache(pluginId: string): void {
+  if (prefetchQueue[0]?.pluginId === pluginId) prefetchQueue = [];
+  for (const [key, request] of pendingPreviews) {
+    if (request.pluginId === pluginId) pendingPreviews.delete(key);
+  }
+  for (const [key, entry] of pluginPreviewCache) {
+    if (entry.pluginId === pluginId) {
+      pluginPreviewCacheBytes = Math.max(0, pluginPreviewCacheBytes - entry.bytes);
+      pluginPreviewCache.delete(key);
+    }
+  }
+}
+
+onPluginDisabled((pluginId) => clearPluginPreviewCache(pluginId));
+
+interface PreparedPluginRequest {
+  plugin: InstalledPlugin;
+  previewer: PluginPreviewerContribution;
+  reqJson: string;
+  key: string;
+}
+
+function preparePluginRequest(entry: FileEntry, maxBytes: number): PreparedPluginRequest | null {
+  if (entry.isDir) return null;
+  const match = findPreviewPluginForExt(entry.extension);
+  if (!match) return null;
+  const { plugin, previewer } = match;
+  const settings = getResolvedPluginSettings(plugin);
+  const provider = featureFor(plugin.id)?.preview;
+  const reqJson = JSON.stringify({
+    op: "preview",
+    previewerId: previewer.id,
+    path: entry.path,
+    name: entry.name,
+    extension: normalizeExt(entry.extension),
+    size: entry.size,
+    maxBytes,
+    ...(provider?.matches(entry) ? provider.options() : {}),
+    settings,
+    locale: locale(),
+  });
+  const key = JSON.stringify([
+    plugin.id,
+    plugin.installDir,
+    plugin.manifest.version,
+    entry.modifiedMs,
+    reqJson,
+  ]);
+  return { plugin, previewer, reqJson, key };
+}
+
+async function executePreparedPluginRequest(
+  entry: FileEntry,
+  prepared: PreparedPluginRequest,
+  maxBytes: number,
+): Promise<PreviewResult> {
+  const { plugin, key, reqJson } = prepared;
+  if (!isPluginActive(plugin.id)) throw new Error("Preview plugin disabled");
+  const existing = pendingPreviews.get(key);
+  if (existing) return existing.promise;
+
+  // Details and Quick Look share both the plugin attempt and the CSV/TSV fallback.
+  const inspect = async (): Promise<PreviewResult> => {
+    try {
+      const data = await FilePreview.runPreviewSidecar(
+        plugin.id, plugin.manifest.entry, entry.path, reqJson, 20000,
+      );
+      return { source: "plugin", data };
+    } catch (err) {
+      const ext = normalizeExt(entry.extension);
+      if (ext !== "csv" && ext !== "tsv") throw err;
+      logWarn("preview", `Using the built-in table reader after ${plugin.id} failed`, err);
+      return { source: "builtin", data: await FilePreview.inspect(entry.path, maxBytes) };
+    }
+  };
+  const request = { pluginId: plugin.id, promise: inspect() };
+  pendingPreviews.set(key, request);
+  try {
+    const result = await request.promise;
+    // A disabled or uninstalled plugin may have been re-enabled before this request finished.
+    if (result.source === "plugin" && pendingPreviews.get(key) === request && isPluginActive(plugin.id)) {
+      putCachedPluginPreview(key, plugin.id, result.data);
+    }
+    return result;
+  } finally {
+    if (pendingPreviews.get(key) === request) pendingPreviews.delete(key);
+  }
+}
+
+// Start at most one background request and yield between files to foreground reads.
+let foregroundInFlightCount = 0;
+let prefetchRunning = false;
+let prefetchQueue: Array<{ entry: FileEntry; maxBytes: number; pluginId: string; previewerId: string }> = [];
+
+function pumpPluginPrefetchQueue(): void {
+  if (prefetchRunning || foregroundInFlightCount > 0) return;
+  while (prefetchQueue.length > 0) {
+    const next = prefetchQueue.shift()!;
+    const prepared = preparePluginRequest(next.entry, next.maxBytes);
+    if (prepared?.plugin.id !== next.pluginId || prepared.previewer.id !== next.previewerId) continue;
+    if (getCachedPluginPreview(prepared.key) || pendingPreviews.has(prepared.key)) continue;
+
+    prefetchRunning = true;
+    void executePreparedPluginRequest(next.entry, prepared, next.maxBytes)
+      .catch(() => {})
+      .finally(() => {
+        prefetchRunning = false;
+        pumpPluginPrefetchQueue();
+      });
+    return;
+  }
+}
+
+export function prewarmPluginPreviews(current: FileEntry, entries: FileEntry[], maxBytes: number): () => void {
+  const match = findPreviewPluginForExt(current.extension);
+  if (!match) return () => {};
+  const queue = entries.map((entry) => ({
+    entry, maxBytes, pluginId: match.plugin.id, previewerId: match.previewer.id,
+  }));
+  prefetchQueue = queue;
+  pumpPluginPrefetchQueue();
+  return () => {
+    if (prefetchQueue === queue) prefetchQueue = [];
+  };
+}
 
 /**
  * Inspects a file entry, routing through the highest-priority enabled previewer plugin if one
@@ -60,49 +245,19 @@ export async function inspectFileWithPlugins(
   entry: FileEntry,
   maxBytes: number,
 ): Promise<PreviewResult> {
-  if (!entry.isDir) {
-    const match = findPreviewPluginForExt(entry.extension);
-    if (match) {
-      const { plugin, previewer } = match;
-      const settings = getResolvedPluginSettings(plugin);
-      const provider = featureFor(plugin.id)?.preview;
-      const reqJson = JSON.stringify({
-        op: "preview",
-        previewerId: previewer.id,
-        path: entry.path,
-        name: entry.name,
-        extension: normalizeExt(entry.extension),
-        size: entry.size,
-        maxBytes,
-        ...(provider?.matches(entry) ? provider.options() : {}),
-        settings,
-        locale: locale(),
-      });
-      const key = JSON.stringify([plugin.id, plugin.installDir, plugin.manifest.version, entry.modifiedMs, reqJson]);
-      const existing = pendingPreviews.get(key);
-      if (existing) return existing;
-      if (!isPluginActive(plugin.id)) throw new Error("Preview plugin disabled");
-      // Share both the attempt and the fallback across Details and Quick Look.
-      const inspect = async (): Promise<PreviewResult> => {
-        try {
-          const data = await FilePreview.runPreviewSidecar(
-            plugin.id, plugin.manifest.entry, entry.path, reqJson, 20000,
-          );
-          return { source: "plugin", data };
-        } catch (err) {
-          const ext = normalizeExt(entry.extension);
-          if (ext !== "csv" && ext !== "tsv") throw err;
-          logWarn("preview", `Using the built-in table reader after ${plugin.id} failed`, err);
-          return { source: "builtin", data: await FilePreview.inspect(entry.path, maxBytes) };
-        }
-      };
-      const pending = inspect();
-      pendingPreviews.set(key, pending);
-      try {
-        return await pending;
-      } finally {
-        pendingPreviews.delete(key);
-      }
+  const prepared = preparePluginRequest(entry, maxBytes);
+  if (prepared) {
+    if (!isPluginActive(prepared.plugin.id)) throw new Error("Preview plugin disabled");
+    const cached = getCachedPluginPreview(prepared.key);
+    if (cached) {
+      return { source: "plugin", data: cached };
+    }
+    foregroundInFlightCount++;
+    try {
+      return await executePreparedPluginRequest(entry, prepared, maxBytes);
+    } finally {
+      foregroundInFlightCount = Math.max(0, foregroundInFlightCount - 1);
+      pumpPluginPrefetchQueue();
     }
   }
   return { source: "builtin", data: await FilePreview.inspect(entry.path, maxBytes) };
