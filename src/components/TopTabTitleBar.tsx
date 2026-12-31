@@ -267,8 +267,9 @@ export function TopTabTitleBar(props: { onCloseLastTab?: () => void }) {
         <View class="shrink-0 pb-1">
           <IconButton
             icon="panel-left"
+            class="min-w-7 min-h-7 cursor-default hover:bg-foreground/10 active:bg-foreground/15"
+            tooltip={false}
             accessibilityLabel={sidebarOpen() ? t("tabs.hideSidebar") : t("tabs.showSidebar")}
-            selected={sidebarOpen()}
             onPress={toggleSidebar}
           />
         </View>

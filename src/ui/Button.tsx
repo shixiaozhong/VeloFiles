@@ -184,7 +184,7 @@ export function IconButton(props: {
   icon: IconName;
   iconTone?: IconTone;
   accessibilityLabel: string;
-  tooltip?: string;
+  tooltip?: string | false;
   shortcut?: string;
   variant?: ButtonVariant;
   size?: ButtonSize;
@@ -200,6 +200,10 @@ export function IconButton(props: {
     props.iconTone ?? (variant() === "danger" ? "destructive" : variant() === "primary" ? "primary-foreground" : "default");
 
   const look = compactLook(variant, () => props.disabled);
+  const tooltip = () => {
+    const label = props.tooltip ?? props.accessibilityLabel;
+    return label === false ? undefined : <TooltipBubble label={label} shortcut={props.shortcut} />;
+  };
   // Keep selected semantics and the 24pt hit targets used in dense file chrome.
   return (
     <If when={props.selected !== undefined || size() === "xs" || variant() === "primary"} else={
@@ -211,7 +215,7 @@ export function IconButton(props: {
         testID={props.testID}
         onPress={props.onPress}
         class={props.class}
-        tooltip={<TooltipBubble label={props.tooltip ?? props.accessibilityLabel} shortcut={props.shortcut} />}
+        tooltip={tooltip()}
       >
         <Icon name={props.icon} size={SIZE_ICON[size()] + 1} tone={iconTone()} />
       </ThemedIconButton>
@@ -227,9 +231,7 @@ export function IconButton(props: {
         accessibilityLabel={props.accessibilityLabel}
         testID={props.testID}
         onPress={props.onPress}
-        tooltip={
-          <TooltipBubble label={props.tooltip ?? props.accessibilityLabel} shortcut={props.shortcut} />
-        }
+        tooltip={tooltip()}
         class={`items-center justify-center ${look.class} ${ICON_SIZE_BOX[size()]} ${props.class ?? ""}`}
       >
         <View class="items-center justify-center">
