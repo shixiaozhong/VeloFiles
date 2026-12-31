@@ -5,6 +5,7 @@ import type { ListRef, ViewRef } from "nsh";
 import { cleanup, effect, Image, List, signal, View } from "nsh";
 import { registerThumbnail, thumbnailKey } from "../preview/imageTransition";
 import { createRasterSource, imageRevision } from "../preview/rasterSource";
+import { createPluginImage } from "../preview/pluginImage";
 import type { FileEntry } from "explorer-fs";
 import {
   canShowShellThumbnail,
@@ -158,8 +159,9 @@ function SvgGridThumbnail(props: {
   );
 }
 
-function ShellGridThumbnail(props: {
+function GridPoster(props: {
   entry: FileEntry;
+  pluginImage: ReturnType<typeof createPluginImage>;
   iconSize: number;
   thumbClass: string;
   iconBoxClass: string;
@@ -173,6 +175,7 @@ function ShellGridThumbnail(props: {
     );
 
   effect(() => {
+    if (props.pluginImage.url() !== "") return;
     const e = props.entry;
     const key = shellThumbCacheKey(e.path, e.modifiedMs, e.size, GRID_THUMBNAIL_EDGE);
     if (!getCachedShellThumbnail(key)) {
@@ -181,6 +184,8 @@ function ShellGridThumbnail(props: {
   });
 
   const readyUrl = () => {
+    const pluginUrl = props.pluginImage.url();
+    if (pluginUrl !== "") return pluginUrl ?? "";
     void shellThumbCacheVersion();
     const state = getCachedShellThumbnail(thumbKey());
     return state?.status === "ready" ? state.url : "";
@@ -207,16 +212,17 @@ function ShellGridThumbnail(props: {
           } ${props.entry.isHidden ? "opacity-50" : ""}`}
         >
           <Image
-            testID="grid-shell-thumbnail"
+            testID={props.pluginImage.url() ? "grid-plugin-thumbnail" : "grid-shell-thumbnail"}
             src={readyUrl()}
-            onError={() =>
+            onError={() => {
+              if (props.pluginImage.url()) return props.pluginImage.onError();
               markShellThumbnailFailed(
                 props.entry.path,
                 props.entry.modifiedMs,
                 props.entry.size,
                 GRID_THUMBNAIL_EDGE,
-              )
-            }
+              );
+            }}
             class={`size-full ${isVideo() ? "object-cover" : "object-contain"}`}
           />
           <If when={isVideo()}>
@@ -363,6 +369,7 @@ export function FileGridList(props: {
                 >
                   <Each of={items()} key={(e) => e.path}>
                     {(entry) => {
+                      const pluginImage = createPluginImage(entry, "thumbnail");
                       const drop = createFolderDropTarget(
                         allocateDropSlotId(pane(), "grid"),
                         () => props.entryDropDest(entry()),
@@ -426,12 +433,12 @@ export function FileGridList(props: {
                                 } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
                               >
                                 <If
-                                  when={isSvgEntry(entry()) && !isArchiveView(entry().path)}
+                                  when={isSvgEntry(entry()) && !isArchiveView(entry().path) && pluginImage.url() === ""}
                                   else={
                                     <If
                                       when={
-                                        canShowShellThumbnail(entry()) &&
-                                        !isArchiveView(entry().path)
+                                        pluginImage.url() !== "" ||
+                                        (canShowShellThumbnail(entry()) && !isArchiveView(entry().path))
                                       }
                                       else={
                                         <If
@@ -474,7 +481,8 @@ export function FileGridList(props: {
                                         </If>
                                       }
                                     >
-                                      <ShellGridThumbnail
+                                      <GridPoster
+                                        pluginImage={pluginImage}
                                         entry={entry()}
                                         iconSize={gridMetrics().iconSize}
                                         thumbClass={gridMetrics().thumbClass}

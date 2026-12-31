@@ -237,6 +237,30 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 }
 ```
 
+#### 自动加载网格缩略图和详情图
+
+原生 `preview-v1` 预览器可以在 `contributes.previewers` 中逐项声明两种可选能力。两项默认都关闭，已有插件只会收到原有的预览请求。
+
+```json
+{
+  "id": "photo",
+  "extensions": ["photo"],
+  "thumbnail": true,
+  "detailsImage": true
+}
+```
+
+| 清单字段 | 调用时机 | 请求 | 返回的 data URI 长度上限 |
+| --- | --- | --- | --- |
+| `thumbnail` | 网格可见项和滚动预取 | `op: "thumbnail"`，`maxEdge: 256` | 512 KiB |
+| `detailsImage` | 右侧详情面板选中文件 | `op: "preview"`，`maxEdge: 512` | 2 MiB |
+
+两种请求都传递 `previewerId`、插件设置、语言和只读文件句柄。`maxBytes` 给出上表的长度限制。请按 `maxEdge` 缩放并返回 `{"ok":true,"kind":"image","fileUrl":"data:image/jpeg;base64,..."}`，也可使用 PNG。自动加载只接受内嵌图片，出错时沿用内置预览或文件图标。详情面板不会将缩放后的尺寸当作原文件尺寸。
+
+宿主沿用快速预览的扩展名和优先级选择。目录和虚拟路径不触发自动请求。已匹配的 UI 预览器自行控制详情面板及其开关。缩略图和详情图的缓存独立于快速预览，禁用或卸载插件时清理。
+
+发布前先确认目标宿主已支持这两个字段。旧宿主使用封闭的清单校验，会拒绝含未知字段的插件包。
+
 ### 2. 标准 JSON 预览响应 (`stdout`)
 - Markdown / 代码 / 文本：`{ "ok": true, "kind": "markdown", "content": "# Hello" }`
 - 表格：`{ "ok": true, "kind": "table", "headers": ["A", "B"], "rows": [["1", "2"]] }`

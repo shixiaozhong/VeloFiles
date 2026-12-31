@@ -45,11 +45,15 @@
     "previewers": [
       {
         "id": "photoshop",
+        "thumbnail": true,
+        "detailsImage": true,
         "extensions": ["psd", "psb"],
         "priority": 100
       },
       {
         "id": "camera-raw",
+        "thumbnail": true,
+        "detailsImage": true,
         "extensions": [
           "cr2",
           "cr3",

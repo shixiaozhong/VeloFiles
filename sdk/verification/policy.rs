@@ -103,6 +103,15 @@ impl MinimalManifest {
 }
 
 pub(super) fn validate(m: &MinimalManifest, raw: &str) -> Result<(), String> {
+    if !m.allows("preview-v1")
+        && m.contributes["previewers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p["thumbnail"] == true || p["detailsImage"] == true)
+    {
+        return Err("Automatic preview images require preview-v1".into());
+    }
     if m.sandbox.is_none() && m.runtime != "nsh-extension" {
         return Ok(());
     } // Inventory-only descriptors.
@@ -206,6 +215,25 @@ mod tests {
         v["extensionApi"] = json!("1.0");
         v["unrecognized"] = json!(true);
         assert!(validate_sample(&v).is_err());
+    }
+
+    #[test]
+    fn automatic_images_require_a_preview_worker_and_boolean_flags() {
+        let mut v = json!({"id":"official.sample","name":"Sample","runtime":"sidecar",
+            "version":"1.0.0","entry":"worker.exe","sandbox":"preview-v1",
+            "workerProtocol":"framed-v1","permissions":["fs:read"],
+            "contributes":{"previewers":[{"id":"photo","extensions":["photo"],
+                "thumbnail":true,"detailsImage":true}]}});
+        validate_sample(&v).unwrap();
+        v["contributes"]["previewers"][0]["thumbnail"] = json!("yes");
+        assert!(validate_sample(&v).is_err());
+        v["contributes"]["previewers"][0]["thumbnail"] = json!(false);
+        v["sandbox"] = json!("metadata-v1");
+        v["permissions"] = json!([]);
+        v.as_object_mut().unwrap().remove("workerProtocol");
+        assert!(validate_sample(&v).is_err());
+        v["contributes"]["previewers"][0]["detailsImage"] = json!(false);
+        validate_sample(&v).unwrap();
     }
 
     #[test]

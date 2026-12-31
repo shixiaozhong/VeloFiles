@@ -35,6 +35,8 @@ export type PluginPreviewerContribution = {
   id: string;
   extensions: Array<string>;
   priority?: number;
+  thumbnail?: boolean;
+  detailsImage?: boolean;
   resources?: Record<string, Array<string>>;
 };
 export type PluginActionContribution = {

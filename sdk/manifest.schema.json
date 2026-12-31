@@ -114,6 +114,12 @@
         "priority": {
           "type": "number"
         },
+        "thumbnail": {
+          "type": "boolean"
+        },
+        "detailsImage": {
+          "type": "boolean"
+        },
         "resources": {
           "type": "object",
           "additionalProperties": {

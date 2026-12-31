@@ -7,6 +7,7 @@ import { logWarn } from "../../logger";
 import { officialCatalog } from "./catalog";
 import { getInstalledPlugin, installedPlugins, isPluginActive } from "./registry";
 import { getResolvedPluginSettings, onPluginDisabled } from "./settings";
+import { clearImageRequests, type ImageRequest } from "./imageCache";
 import {
   matchesExtList, normalizeExt,
   type InstalledPlugin, type OfficialPluginCatalogItem, type PluginPreviewerContribution,
@@ -112,6 +113,7 @@ function putCachedPluginPreview(key: string, pluginId: string, data: FilePreview
 }
 
 export function clearPluginPreviewCache(pluginId: string): void {
+  clearImageRequests(pluginId);
   if (prefetchQueue[0]?.pluginId === pluginId) prefetchQueue = [];
   for (const [key, request] of pendingPreviews) {
     if (request.pluginId === pluginId) pendingPreviews.delete(key);
@@ -133,22 +135,27 @@ interface PreparedPluginRequest {
   key: string;
 }
 
-function preparePluginRequest(entry: FileEntry, maxBytes: number): PreparedPluginRequest | null {
+type ImageSurface = "thumbnail" | "detailsImage";
+
+function preparePluginRequest(
+  entry: FileEntry, maxBytes: number, image?: { surface: ImageSurface; maxEdge: number },
+): PreparedPluginRequest | null {
   if (entry.isDir) return null;
   const match = findPreviewPluginForExt(entry.extension);
   if (!match) return null;
   const { plugin, previewer } = match;
+  if (image && (plugin.manifest.runtime !== "sidecar" || previewer[image.surface] !== true)) return null;
   const settings = getResolvedPluginSettings(plugin);
   const provider = featureFor(plugin.id)?.preview;
   const reqJson = JSON.stringify({
-    op: "preview",
+    op: image?.surface === "thumbnail" ? "thumbnail" : "preview",
     previewerId: previewer.id,
     path: entry.path,
     name: entry.name,
     extension: normalizeExt(entry.extension),
     size: entry.size,
     maxBytes,
-    ...(provider?.matches(entry) ? provider.options() : {}),
+    ...(image ? { maxEdge: image.maxEdge } : provider?.matches(entry) ? provider.options() : {}),
     settings,
     locale: locale(),
   });
@@ -160,6 +167,28 @@ function preparePluginRequest(entry: FileEntry, maxBytes: number): PreparedPlugi
     reqJson,
   ]);
   return { plugin, previewer, reqJson, key };
+}
+
+/** Automatic image reads require explicit consent from the selected previewer. */
+export function preparePluginImage(entry: FileEntry, surface: ImageSurface, maxEdge: number): ImageRequest | null {
+  if (!entry.path || entry.path.includes("://") || !entry.extension || entry.isDir) return null;
+  const maxBytes = surface === "thumbnail" ? 512 * 1024 : 2 * 1024 * 1024;
+  const prepared = preparePluginRequest(entry, maxBytes, { surface, maxEdge });
+  if (!prepared) return null;
+  const { plugin, key, reqJson } = prepared;
+  return {
+    key, pluginId: plugin.id, details: surface === "detailsImage",
+    async load() {
+      if (!isPluginActive(plugin.id)) return "";
+      const result = await FilePreview.runPreviewSidecar(
+        plugin.id, plugin.manifest.entry, entry.path, reqJson, 10000,
+      );
+      // Automatic previews must be self-contained and bounded. Never follow a returned path.
+      const url = result.fileUrl;
+      return result.mode === "image" && url.length <= maxBytes &&
+        /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]/i.test(url) ? url : "";
+    },
+  };
 }
 
 async function executePreparedPluginRequest(

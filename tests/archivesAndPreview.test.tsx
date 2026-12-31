@@ -197,6 +197,87 @@ test("Quick Look reuses prefetched plugin images and skips unrelated previewers"
   }
 });
 
+test("plugin images opt in per previewer, isolate Grid, Details and Quick Look, and fall back to Shell", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "plugin-posters-" + Date.now());
+  try {
+    for (const name of ["one.photo", "two.legacy", "three.broken"]) FileSystem.createFile(root, name);
+    const data = await FilePreview.inspect(FileSystem.currentDir() + "\\assets\\icon.png", 4096);
+    const uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const id = "official.test-posters";
+    const plugin = {
+      id, verifiedOfficial: true, publisher: "Test", installDir: root, approval: "test",
+      manifestJson: JSON.stringify({
+        id, name: "Posters", version: "1.0.0", runtime: "sidecar", entry: "preview.exe",
+        sandbox: "capabilities-v1", capabilities: ["preview-v1"], permissions: ["fs:read"], workerProtocol: "framed-v1",
+        contributes: { previewers: [
+          { id: "photo", extensions: ["photo", "broken"], thumbnail: true, detailsImage: true },
+          { id: "legacy", extensions: ["legacy"] },
+        ] },
+      }),
+    };
+    const requests: string[] = [];
+    const shell: string[] = [];
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "plugin-host": {
+          "PluginHost.scanPluginInventory": { installed: [plugin], legacyOfficialIds: [] },
+          "PluginHost.setPluginDisabled": () => {},
+        },
+        "file-preview": {
+          "FilePreview.runPreviewSidecar": (_id: string, _exe: string, _path: string, json: string) => {
+            const req = JSON.parse(json);
+            requests.push([req.name, req.previewerId, req.op, req.maxEdge ?? "full"].join("/"));
+            if (req.extension === "broken") {
+              if (req.op === "thumbnail") throw new Error("No thumbnail");
+              return data; // A file URL is not safe for automatic preview.
+            }
+            return { ...data, fileUrl: uri };
+          },
+        },
+        "os-shell": {
+          "OsShell.fileThumbnailInfo": (path: string) => {
+            shell.push("grid/" + path.split("\\").pop());
+            return { uri, durationSecs: null };
+          },
+          "OsShell.fileThumbnail": (path: string) => {
+            shell.push("details/" + path.split("\\").pop());
+            return uri;
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:one.photo");
+    await app.press("label:Show details pane");
+    await app.press("label:one.photo");
+    await app.waitFor("id:details-image-preview");
+    expect(requests).toEqual(["one.photo/photo/preview/512"]);
+    await app.press("id:view-menu-trigger");
+    await app.press("label:Large icons");
+    await app.waitFor("id:grid-plugin-thumbnail");
+    await app.waitUntil(() => shell.includes("grid/three.broken") && shell.includes("grid/two.legacy"));
+    expect(requests.filter((s) => s === "one.photo/photo/thumbnail/256").length).toBe(1);
+    expect(requests.includes("three.broken/photo/thumbnail/256")).toBe(true);
+    await app.press("label:three.broken");
+    await app.waitUntil(() => shell.includes("details/three.broken"));
+    expect(requests.includes("three.broken/photo/preview/512")).toBe(true);
+    await app.press("label:two.legacy");
+    await app.waitUntil(() => shell.includes("details/two.legacy"));
+    expect(requests.some((s) => s.includes("legacy"))).toBe(false);
+    await app.press("label:one.photo");
+    await app.waitFor("id:details-image-preview");
+    expect(requests.filter((s) => s === "one.photo/photo/preview/512").length).toBe(1);
+    expect(shell.some((s) => s.endsWith("one.photo"))).toBe(false);
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-image-preview");
+    expect(requests.includes("one.photo/photo/preview/full")).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("opens CSV previews with auto-fit columns and row headers", async () => {
   const app = await open(APP_ENTRY, builtinPreviewDesktop);
   await app.waitFor("App.tsx");

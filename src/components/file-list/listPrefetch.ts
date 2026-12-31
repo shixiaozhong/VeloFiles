@@ -12,6 +12,8 @@ import {
 import { iconStyle, isArchiveView } from "../../store";
 import { prewarmSystemIconPaths } from "../FileEntryIcon";
 import { checkRaster, imageRevision } from "../preview/rasterSource";
+import { prefetchPluginThumbnail } from "../preview/pluginImage";
+import { clearImageRequests } from "../../store/plugins/imageCache";
 import {
   getCachedShellThumbnail,
   GRID_THUMBNAIL_EDGE,
@@ -41,6 +43,7 @@ function rememberPrefetchedImage(url: string): boolean {
 /** Releases tracked raster image prefetch URLs when trimming idle memory. */
 export function trimListPrefetchCache(): void {
   prefetchedImageUrls.clear();
+  clearImageRequests();
 }
 
 export interface IndexedRangeSource<T> {
@@ -100,6 +103,7 @@ export function prefetchGridEntries(entries: readonly FileEntry[], iconSize: num
   for (let i = 0; i < limit; i++) {
     const entry = entries[i];
     const inArchive = isArchiveView(entry.path);
+    if (!inArchive && prefetchPluginThumbnail(entry)) continue;
     if (!inArchive && isSvgEntry(entry)) {
       const key = svgThumbCacheKey(entry.path, entry.modifiedMs, entry.size);
       if (!getCachedSvgThumbnail(key)) {

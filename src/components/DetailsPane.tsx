@@ -17,6 +17,7 @@ import {
 import { t } from "../i18n";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { createRasterSource, imageRevision } from "./preview/rasterSource";
+import { createPluginImage } from "./preview/pluginImage";
 import { DETAILS_THUMBNAIL_EDGE } from "./file-list/shellThumbnailCache";
 import { requestSettingsSection } from "./settings/settingsShared";
 import {
@@ -25,7 +26,6 @@ import {
   findRecommendedPluginForExt,
   getArchivePassword,
   inspectFileWithPlugins,
-  installedPlugins,
   isArchiveView,
   isBrowsableArchivePath,
   openArchiveInExplorer,
@@ -57,10 +57,21 @@ function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
 export function DetailsPane() {
   const imageMeta = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
+  const renderer = computed(() => {
+    const entry = primarySelectedEntry();
+    return entry && !isArchiveView(entry.path) ? rendererFor(entry) : undefined;
+  });
+  const detailProvider = () => {
+    const provider = renderer();
+    return provider?.detailsEnabled() ? provider : undefined;
+  };
+  // A UI renderer owns its settings (including an explicit opt-out of compact previews).
+  const pluginImage = createPluginImage(() => renderer() ? null : primarySelectedEntry(), "detailsImage");
+  const builtinEntry = () => pluginImage.url() === "" ? primarySelectedEntry() : null;
 
   const textPreview = computed(async () => {
     if (!previewDetailsPaneText()) return null;
-    const entry = primarySelectedEntry();
+    const entry = builtinEntry();
     if (!entry || entry.isDir || entry.size === 0 || isArchiveView(entry.path)) return null;
     const ext = entry.extension.toLowerCase();
     if (
@@ -69,7 +80,7 @@ export function DetailsPane() {
       entry.kind === "video" ||
       entry.kind === "archive" ||
       entry.kind === "executable" ||
-      rendererFor(entry) ||
+      renderer() ||
       ext === "pdf"
     ) {
       return null;
@@ -78,14 +89,14 @@ export function DetailsPane() {
   });
 
   const embeddedThumb = computed(async () => {
-    const entry = primarySelectedEntry();
+    const entry = builtinEntry();
     if (!entry || entry.isDir || isArchiveView(entry.path)) return "";
     if (entry.extension.toLowerCase() !== "3mf") return "";
     return FilePreview.thumbnailUrl(entry.path);
   });
 
   const shellThumb = computed(async () => {
-    const entry = primarySelectedEntry();
+    const entry = builtinEntry();
     if (!entry || isArchiveView(entry.path) || !canShowShellThumbnail(entry)) {
       return "";
     }
@@ -95,7 +106,7 @@ export function DetailsPane() {
   });
 
   const svgPreview = computed(async () => {
-    const entry = primarySelectedEntry();
+    const entry = builtinEntry();
     if (!entry || entry.isDir || isArchiveView(entry.path) || !isSvgEntry(entry)) {
       return null;
     }
@@ -125,11 +136,6 @@ export function DetailsPane() {
     };
   });
 
-  const detailProvider = () => {
-    const entry = primarySelectedEntry();
-    const provider = rendererFor(entry);
-    return entry && !isArchiveView(entry.path) && provider?.detailsEnabled() ? provider : undefined;
-  };
   const detailResult = computed(async () => {
     const provider = detailProvider();
     const entry = primarySelectedEntry();
@@ -139,13 +145,15 @@ export function DetailsPane() {
   });
 
   const localRaster = computed(() => {
-    const entry = primarySelectedEntry();
+    const entry = builtinEntry();
     return entry && isPreviewableImage(entry) && !isSvgEntry(entry) && !isArchiveView(entry.path)
       ? entry : null;
   });
   const rasterSource = createRasterSource(localRaster);
 
   const previewImageSrc = (entry: FileEntry) => {
+    const pluginUrl = pluginImage.url();
+    if (pluginUrl !== "") return pluginUrl ?? "";
     if (isArchiveView(entry.path)) {
       return isPreviewableImage(entry) ? (archiveImageRes()?.fileUrl ?? "") : "";
     }
@@ -161,6 +169,8 @@ export function DetailsPane() {
   };
 
   const previewDimensions = (entry: FileEntry): { width: number; height: number } | undefined => {
+    // A scaled preview does not tell us the original document's dimensions.
+    if (pluginImage.url() !== "") return undefined;
     if (isSvgEntry(entry)) {
       if (isArchiveView(entry.path)) {
         const res = archiveImageRes();
@@ -224,7 +234,7 @@ export function DetailsPane() {
                   when={detailProvider()}
                   else={
                     <If
-                      when={previewImageSrc(entry()).length > 0 && !imageFailed()[imageRevision(entry())]}
+                      when={!!pluginImage.url() || (previewImageSrc(entry()).length > 0 && !imageFailed()[imageRevision(entry())])}
                       else={
                         <View style={rowShape()} class="size-16 items-center justify-center bg-muted/60">
                           <FileEntryIcon entry={entry()} size={32} />
@@ -241,13 +251,14 @@ export function DetailsPane() {
                         <Image
                           src={previewImageSrc(entry())}
                           onLoad={({ size }) => {
-                            if (isSvgEntry(entry())) return;
+                            if (pluginImage.url() || isSvgEntry(entry())) return;
                             const p = imageRevision(entry());
                             if (size.width > 0 && size.height > 0) {
                               imageMeta.update((m) => ({ ...m, [p]: size }));
                             }
                           }}
                           onError={() => {
+                            if (pluginImage.url()) return pluginImage.onError();
                             if (localRaster()) return rasterSource.onError();
                             const p = imageRevision(entry());
                             imageFailed.update((m) => ({ ...m, [p]: true }));
