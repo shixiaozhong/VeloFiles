@@ -626,6 +626,64 @@ pub fn summarize_large_model_xml<R: BufRead>(
     (cleaned, total_lines)
 }
 
+// Bound actual decompressed output even if the archive reports a smaller size.
+const PLUGIN_ENTRY_LIMIT: u64 = 512 * 1024 * 1024;
+
+struct PreviewFile {
+    file: File,
+    remaining: u64,
+    exceeded: bool,
+}
+
+impl io::Write for PreviewFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() as u64 > self.remaining {
+            self.exceeded = true;
+            return Err(io::Error::other("Archive preview size limit exceeded"));
+        }
+        let n = self.file.write(buf)?;
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// A fresh directory also confines sidecar related-file requests. Never use the
+/// member path as an output path or reuse plaintext from an earlier unlock.
+pub fn with_plugin_entry<T>(
+    archive_path: &Path,
+    entry_name: &str,
+    password: Option<&str>,
+    inspect: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    let ext = Path::new(entry_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| {
+            s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+        .ok_or("Invalid archive preview extension")?;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join(format!("preview.{ext}"));
+    let mut dst = PreviewFile {
+        file: File::create_new(&path).map_err(|e| e.to_string())?,
+        remaining: PLUGIN_ENTRY_LIMIT,
+        exceeded: false,
+    };
+    let result = extract_entry_into(archive_path, entry_name, password, &mut dst);
+    if dst.exceeded {
+        return Err("Archive entry exceeds the 512 MiB plugin preview limit".into());
+    }
+    result?;
+    drop(dst);
+    inspect(path.to_str().ok_or("Invalid temporary preview path")?)
+}
+
 /// Extracts a single file from an archive (`.3mf`, `.zip`, `.7z`, `.tar.*`, `.rar`) into a
 /// temporary directory preserving its basename & extension, returning the extracted file's
 /// absolute path so external apps can open it.
@@ -634,7 +692,6 @@ pub fn extract_entry_to_temp(
     entry_name: &str,
     password: Option<&str>,
 ) -> Result<String, String> {
-    let lower = archive_path.to_string_lossy().to_ascii_lowercase();
     let base_name = Path::new(entry_name)
         .file_name()
         .and_then(|n| n.to_str())
@@ -659,6 +716,20 @@ pub fn extract_entry_to_temp(
         .map_err(|e| format!("Could not create temp preview folder: {e}"))?;
     let out_file = out_dir.join(base_name);
 
+    // Publish only a complete file. Failed reads must not replace an earlier external copy.
+    let mut tmp = tempfile::NamedTempFile::new_in(&out_dir).map_err(|e| e.to_string())?;
+    extract_entry_into(archive_path, entry_name, password, &mut tmp)?;
+    tmp.persist(&out_file).map_err(|e| e.to_string())?;
+    Ok(out_file.to_string_lossy().into_owned())
+}
+
+fn extract_entry_into(
+    archive_path: &Path,
+    entry_name: &str,
+    password: Option<&str>,
+    dst: &mut impl io::Write,
+) -> Result<(), String> {
+    let lower = archive_path.to_string_lossy().to_ascii_lowercase();
     if lower.ends_with(".zip") || lower.ends_with(".3mf") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
         let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
@@ -680,10 +751,7 @@ pub fn extract_entry_to_temp(
             return Err("Cannot open a directory entry externally.".to_owned());
         }
         let mut entry = open_zip_entry(&mut archive, idx, encrypted, password)?;
-        let mut dst =
-            File::create(&out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
-        if let Err(e) = io::copy(&mut entry, &mut dst) {
-            let _ = fs::remove_file(&out_file);
+        if let Err(e) = io::copy(&mut entry, dst) {
             if encrypted {
                 return Err(invalid_password_err(&format!(
                     "Incorrect password or corrupted ZIP entry: {e}"
@@ -692,44 +760,44 @@ pub fn extract_entry_to_temp(
             return Err(format!("Could not extract archive entry: {e}"));
         }
     } else if lower.ends_with(".7z") {
-        extract_7z_entry_to_file(archive_path, entry_name, &out_file, password)?;
+        extract_7z_entry_into(archive_path, entry_name, dst, password)?;
     } else if lower.ends_with(".tar") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR: {e}"))?;
-        extract_tar_entry_to_file(BufReader::new(file), entry_name, &out_file)?;
+        extract_tar_entry_into(BufReader::new(file), entry_name, dst)?;
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.GZ: {e}"))?;
-        extract_tar_entry_to_file(GzDecoder::new(BufReader::new(file)), entry_name, &out_file)?;
+        extract_tar_entry_into(GzDecoder::new(BufReader::new(file)), entry_name, dst)?;
     } else if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.BZ2: {e}"))?;
-        extract_tar_entry_to_file(
+        extract_tar_entry_into(
             bzip2_rs::DecoderReader::new(BufReader::new(file)),
             entry_name,
-            &out_file,
+            dst,
         )?;
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.XZ: {e}"))?;
         let decoder = lzma_rust2::XzReader::new(BufReader::with_capacity(64 * 1024, file), true);
-        extract_tar_entry_to_file(decoder, entry_name, &out_file)?;
+        extract_tar_entry_into(decoder, entry_name, dst)?;
     } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
         let file = File::open(archive_path).map_err(|e| format!("Cannot open TAR.ZST: {e}"))?;
         let decoder = ruzstd::StreamingDecoder::new(BufReader::new(file))
             .map_err(|e| format!("Cannot open ZST stream: {e}"))?;
-        extract_tar_entry_to_file(decoder, entry_name, &out_file)?;
+        extract_tar_entry_into(decoder, entry_name, dst)?;
     } else if lower.ends_with(".rar") {
-        extract_rar_entry_to_file(archive_path, entry_name, &out_file, password)?;
+        extract_rar_entry_into(archive_path, entry_name, dst, password)?;
     } else {
         return Err(
             "Opening entries directly is not supported for this archive format yet.".to_owned(),
         );
     }
 
-    Ok(out_file.to_string_lossy().into_owned())
+    Ok(())
 }
 
-fn extract_tar_entry_to_file<R: Read>(
+fn extract_tar_entry_into<R: Read>(
     reader: R,
     entry_name: &str,
-    out_file: &Path,
+    dst: &mut impl io::Write,
 ) -> Result<(), String> {
     let target = normalize_zip_path(entry_name);
     let mut archive = tar::Archive::new(reader);
@@ -748,10 +816,7 @@ fn extract_tar_entry_to_file<R: Read>(
             if entry.header().entry_type().is_dir() {
                 return Err("Cannot open a directory entry externally.".to_owned());
             }
-            let mut dst =
-                File::create(out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
-            io::copy(&mut entry, &mut dst)
-                .map_err(|e| format!("Could not extract TAR entry: {e}"))?;
+            io::copy(&mut entry, dst).map_err(|e| format!("Could not extract TAR entry: {e}"))?;
             return Ok(());
         }
     }
@@ -817,10 +882,10 @@ fn read_rar_entry_bytes(
     Ok((writer.buf, total, false))
 }
 
-fn extract_rar_entry_to_file(
+fn extract_rar_entry_into(
     archive_path: &Path,
     entry_name: &str,
-    out_file: &Path,
+    dst: &mut impl io::Write,
     password: Option<&str>,
 ) -> Result<(), String> {
     let target = normalize_zip_path(entry_name);
@@ -842,12 +907,7 @@ fn extract_rar_entry_to_file(
     if is_encrypted && !has_pw {
         return Err(password_required_err("This RAR archive is encrypted."));
     }
-    let mut dst = File::create(out_file).map_err(|e| format!("Could not write temp file: {e}"))?;
-    if let Err(e) = archive
-        .by_index(idx)
-        .and_then(|entry| entry.copy_to(&mut dst))
-    {
-        let _ = fs::remove_file(out_file);
+    if let Err(e) = archive.by_index(idx).and_then(|entry| entry.copy_to(dst)) {
         return Err(classify_rar_error(&e, has_pw));
     }
     Ok(())
@@ -968,10 +1028,10 @@ fn read_7z_entry_bytes(
     matched.ok_or_else(|| format!("Entry “{entry_name}” not found in 7z archive."))
 }
 
-fn extract_7z_entry_to_file(
+fn extract_7z_entry_into(
     archive_path: &Path,
     entry_name: &str,
-    out_file: &Path,
+    dst: &mut impl io::Write,
     password: Option<&str>,
 ) -> Result<(), String> {
     let target = normalize_zip_path(entry_name);
@@ -989,15 +1049,7 @@ fn extract_7z_entry_to_file(
             op_err = Some("Cannot open a directory entry externally.".to_owned());
             return Ok(false);
         }
-        let mut dst = match File::create(out_file) {
-            Ok(f) => f,
-            Err(e) => {
-                op_err = Some(format!("Could not write temp file: {e}"));
-                return Ok(false);
-            }
-        };
-        if let Err(e) = io::copy(entry_reader, &mut dst) {
-            let _ = fs::remove_file(out_file);
+        if let Err(e) = io::copy(entry_reader, dst) {
             op_err = Some(if has_pw {
                 invalid_password_err(&format!("Incorrect password for 7z archive: {e}"))
             } else {
@@ -1155,4 +1207,66 @@ pub fn inspect_3mf_summary(path: &Path) -> Result<ThreeMfSummary, String> {
         has_models_dir,
         has_metadata_dir,
     })
+}
+
+#[cfg(test)]
+mod plugin_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn encrypted_member_is_isolated_and_removed_on_success_and_error() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("private.zip");
+        let member = "design/scene.psd";
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .with_aes_encryption(zip::AesMode::Aes256, "secret");
+        zip.start_file(member, options).unwrap();
+        zip.write_all(b"selected").unwrap();
+        zip.start_file("design/other.psd", options).unwrap();
+        zip.write_all(b"other").unwrap();
+        drop(zip.finish().unwrap());
+
+        for (password, prefix) in [
+            (None, ERR_PASSWORD_REQUIRED),
+            (Some("wrong"), ERR_INVALID_PASSWORD),
+        ] {
+            let err = with_plugin_entry::<()>(&archive, member, password, |_| panic!("locked"))
+                .unwrap_err();
+            assert!(err.starts_with(prefix), "{err}");
+        }
+        let mut paths = Vec::new();
+        for fail in [false, true] {
+            let result = with_plugin_entry(&archive, member, Some("secret"), |file| {
+                let path = Path::new(file);
+                assert_eq!(path.file_name().unwrap(), "preview.psd");
+                assert_eq!(fs::read(path).unwrap(), b"selected");
+                assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+                paths.push(path.to_owned());
+                if fail {
+                    Err("worker failed".to_string())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(result.is_err(), fail);
+            assert!(!paths.last().unwrap().parent().unwrap().exists());
+        }
+        assert_ne!(paths[0], paths[1]);
+        assert!(with_plugin_entry::<()>(&archive, "x.psd:stream", None, |_| panic!()).is_err());
+    }
+
+    #[test]
+    fn preview_output_cannot_exceed_budget() {
+        let mut dst = PreviewFile {
+            file: tempfile::tempfile().unwrap(),
+            remaining: 3,
+            exceeded: false,
+        };
+        dst.write_all(b"abc").unwrap();
+        assert!(dst.write_all(b"d").is_err());
+        assert!(dst.exceeded);
+        assert_eq!(dst.file.metadata().unwrap().len(), 3);
+    }
 }

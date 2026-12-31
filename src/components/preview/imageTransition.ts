@@ -1,4 +1,4 @@
-import { computed, effect, linkedSignal, reduceMotion, type ViewRef } from "nsh";
+import { computed, effect, linkedSignal, reduceMotion, signal, type ViewRef } from "nsh";
 import type { PaneId } from "../../store";
 import { MOTION } from "../../ui/motion";
 
@@ -20,6 +20,31 @@ export function registerThumbnail(key: string, image: ViewRef, viewport: ViewRef
   thumbnails.set(key, item);
   return () => {
     if (thumbnails.get(key) === item) thumbnails.delete(key);
+  };
+}
+
+/** Recycled grid cells must stop advertising the old file as soon as their source changes. */
+export function trackThumbnail(
+  key: () => string,
+  viewport: () => ViewRef | undefined,
+  source: () => string | undefined,
+) {
+  const image = signal<ViewRef | undefined>(undefined);
+  const id = computed(key);
+  const url = computed(source);
+  const loaded = linkedSignal(() => {
+    void id();
+    void url();
+    return false;
+  });
+  effect(() => {
+    const ref = image();
+    const bounds = viewport();
+    if (ref && bounds && loaded() && url()) return registerThumbnail(id(), ref, bounds);
+  });
+  return {
+    ref: (ref: ViewRef | undefined) => image.set(ref),
+    onLoad: () => loaded.set(true),
   };
 }
 
@@ -48,7 +73,7 @@ export function createImageTransition(
   // can mount in the commit that removes the full-size image.
   const candidate = computed((prev: { id: string; src: string; item: Thumbnail } | null | undefined) => {
     if (reduceMotion() || dismissed()) return null;
-    if (!open()) return prev ?? null;
+    if (!open()) return prev && thumbnails.get(prev.id) === prev.item ? prev : null;
     const id = key();
     const src = url();
     const item = thumbnails.get(id);

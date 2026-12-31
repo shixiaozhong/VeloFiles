@@ -834,6 +834,7 @@ dependencies = [
  "serde_json",
  "sevenz-rust2",
  "tar",
+ "tempfile",
  "unrar-rs",
  "url",
  "windows",

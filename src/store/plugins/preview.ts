@@ -2,6 +2,8 @@ import { featureFor, findPreviewPluginForExt } from "./extensions/kernel";
 export { findPreviewPluginForExt };
 import { FilePreview, type FilePreviewResult } from "file-preview";
 import type { FileEntry } from "explorer-fs";
+import { parseArchiveViewPath } from "../../archivePath";
+import { archivePasswordsVersion, classifyArchivePasswordError, getArchivePassword } from "../archivePasswords";
 import { locale } from "../../i18n";
 import { logWarn } from "../../logger";
 import { officialCatalog } from "./catalog";
@@ -59,7 +61,7 @@ interface CachedPluginPreview {
   bytes: number;
 }
 
-type PreviewResult = { source: "builtin" | "plugin"; data: FilePreviewResult };
+type PreviewResult = { source: "builtin" | "plugin" | "archive"; data: FilePreviewResult };
 const pendingPreviews = new Map<string, { pluginId: string; promise: Promise<PreviewResult> }>();
 const pluginPreviewCache = new Map<string, CachedPluginPreview>();
 let pluginPreviewCacheBytes = 0;
@@ -150,7 +152,7 @@ function preparePluginRequest(
   const reqJson = JSON.stringify({
     op: image?.surface === "thumbnail" ? "thumbnail" : "preview",
     previewerId: previewer.id,
-    path: entry.path,
+    path: parseArchiveViewPath(entry.path) ? entry.name : entry.path,
     name: entry.name,
     extension: normalizeExt(entry.extension),
     size: entry.size,
@@ -169,18 +171,51 @@ function preparePluginRequest(
   return { plugin, previewer, reqJson, key };
 }
 
+type ArchiveMember = NonNullable<ReturnType<typeof parseArchiveViewPath>>;
+
+// Keep passwords outside the worker JSON and decrypted results outside the local file LRU.
+function runArchivePlugin(member: ArchiveMember, prepared: PreparedPluginRequest) {
+  const { plugin, reqJson } = prepared;
+  return FilePreview.runArchivePreviewSidecar(
+    plugin.id, plugin.manifest.entry, member.archivePath, member.innerPath,
+    reqJson, getArchivePassword(member.archivePath),
+  );
+}
+
+async function inspectArchiveMember(
+  member: ArchiveMember, prepared: PreparedPluginRequest | null, maxBytes: number,
+): Promise<PreviewResult> {
+  void archivePasswordsVersion();
+  const password = getArchivePassword(member.archivePath);
+  const builtin = () => FilePreview.inspectArchiveEntry(member.archivePath, member.innerPath, maxBytes, password);
+  if (!prepared) return { source: "archive", data: await builtin() };
+  try {
+    return { source: "archive", data: await runArchivePlugin(member, prepared) };
+  } catch (err) {
+    if (classifyArchivePasswordError(err)) throw err;
+    // Preserve useful built-in previews (e.g. CSV). A generic binary card would hide a retryable failure.
+    const data = await builtin();
+    if (data.mode === "binary") throw err;
+    return { source: "archive", data };
+  }
+}
+
 /** Automatic image reads require explicit consent from the selected previewer. */
 export function preparePluginImage(entry: FileEntry, surface: ImageSurface, maxEdge: number): ImageRequest | null {
-  if (!entry.path || entry.path.includes("://") || !entry.extension || entry.isDir) return null;
+  if (!entry.path || !entry.extension || entry.isDir) return null;
+  const member = parseArchiveViewPath(entry.path);
+  // Never decompress an entire grid in the background.
+  if (entry.path.includes("://") && (!member?.innerPath || surface !== "detailsImage")) return null;
   const maxBytes = surface === "thumbnail" ? 512 * 1024 : 2 * 1024 * 1024;
   const prepared = preparePluginRequest(entry, maxBytes, { surface, maxEdge });
   if (!prepared) return null;
   const { plugin, key, reqJson } = prepared;
   return {
-    key, pluginId: plugin.id, details: surface === "detailsImage",
+    key: member ? JSON.stringify([key, entry.path, archivePasswordsVersion()]) : key,
+    transient: !!member, pluginId: plugin.id, details: surface === "detailsImage",
     async load() {
       if (!isPluginActive(plugin.id)) return "";
-      const result = await FilePreview.runPreviewSidecar(
+      const result = member ? await runArchivePlugin(member, prepared) : await FilePreview.runPreviewSidecar(
         plugin.id, plugin.manifest.entry, entry.path, reqJson, 10000,
       );
       // Automatic previews must be self-contained and bounded. Never follow a returned path.
@@ -275,6 +310,8 @@ export async function inspectFileWithPlugins(
   maxBytes: number,
 ): Promise<PreviewResult> {
   const prepared = preparePluginRequest(entry, maxBytes);
+  const member = parseArchiveViewPath(entry.path);
+  if (member?.innerPath) return inspectArchiveMember(member, prepared, maxBytes);
   if (prepared) {
     if (!isPluginActive(prepared.plugin.id)) throw new Error("Preview plugin disabled");
     const cached = getCachedPluginPreview(prepared.key);

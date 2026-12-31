@@ -19,12 +19,10 @@ import { createRasterSource, imageRevision } from "./preview/rasterSource";
 import { t } from "../i18n";
 import {
   activePane,
-  archivePasswordsVersion,
   currentWindowId,
   classifyArchivePasswordError,
   closeQuickLook,
   findRecommendedPluginForExt,
-  getArchivePassword,
   inspectFileWithPlugins,
   installedPlugins,
   installOfficialPlugin,
@@ -96,18 +94,7 @@ export function QuickLookModal() {
     // Re-evaluate when a provider or its decoding preferences change.
     void installedPlugins();
     rendererFor(target)?.revision();
-    const inner = parseArchiveViewPath(target.path);
     const limitBytes = previewTextMaxKb() * 1024;
-    if (inner && inner.innerPath) {
-      void archivePasswordsVersion();
-      const data = await FilePreview.inspectArchiveEntry(
-        inner.archivePath,
-        inner.innerPath,
-        limitBytes,
-        getArchivePassword(inner.archivePath),
-      );
-      return { entry: target, source: "archive", data };
-    }
     return { entry: target, ...await inspectFileWithPlugins(target, limitBytes) };
   });
 
@@ -315,7 +302,8 @@ export function QuickLookModal() {
   const transition = createImageTransition(
     isOpen,
     () => {
-      const image = localRaster();
+      const snap = committed();
+      const image = snap?.source === "plugin" && snap.data.mode === "image" ? snap.entry : localRaster();
       if (!image) return "";
       const revision = imageRevision(image);
       return imageFailed()[revision] ? "" : thumbnailKey(windowId, activePane(), revision);

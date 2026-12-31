@@ -172,6 +172,35 @@ impl FilePreview {
         }
     }
 
+    /// Decode one archive member with the same verified read-only worker as a local file.
+    pub async fn run_archive_preview_sidecar(
+        plugin_id: String,
+        entry_rel: String,
+        archive_path: String,
+        entry_name: String,
+        request_json: String,
+        password: Option<String>,
+    ) -> Result<FilePreviewResult, String> {
+        let inspect = move || {
+            archive::with_plugin_entry(
+                Path::new(&archive_path),
+                &entry_name,
+                password.as_deref(),
+                |path| {
+                    sidecar::run_preview_sidecar(&plugin_id, &entry_rel, path, &request_json, 20000)
+                },
+            )
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(inspect).await.map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inspect()
+        }
+    }
+
     /// Extracts an embedded thumbnail URL (`file:///...`) from supported container files (e.g. `.3mf`).
     pub async fn thumbnail_url(path: String) -> Option<String> {
         #[cfg(not(target_arch = "wasm32"))]

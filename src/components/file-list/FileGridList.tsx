@@ -2,8 +2,8 @@ import { PluginViews } from "../ExtensionSlots";
 import { mediaOverlayStyle, previewStyle, rowShape, rowState } from "../../ui/chrome";
 // Virtualized Grid view for FileListView with responsive icon size presets, grouping, and drag/drop.
 import type { ListRef, ViewRef } from "nsh";
-import { cleanup, effect, Image, List, signal, View } from "nsh";
-import { registerThumbnail, thumbnailKey } from "../preview/imageTransition";
+import { cleanup, effect, Image, List, View } from "nsh";
+import { thumbnailKey, trackThumbnail } from "../preview/imageTransition";
 import { createRasterSource, imageRevision } from "../preview/rasterSource";
 import { createPluginImage } from "../preview/pluginImage";
 import type { FileEntry } from "explorer-fs";
@@ -70,24 +70,21 @@ import {
 } from "./marqueeSelection";
 import { collectEntriesInRange, prefetchGridEntries } from "./listPrefetch";
 
-function RasterGridThumbnail(props: {
+interface GridImageProps {
   entry: FileEntry;
   iconSize: number;
   pane: PaneId;
   viewport: () => ViewRef | undefined;
-}) {
+}
+
+function trackGridImage(props: GridImageProps, source: () => string | undefined) {
   const windowId = currentWindowId();
-  const image = signal<ViewRef | undefined>(undefined);
-  const ready = signal("");
-  effect(() => {
-    const ref = image();
-    const viewport = props.viewport();
-    const revision = imageRevision(props.entry);
-    if (ref && viewport && ready() === revision) {
-      return registerThumbnail(thumbnailKey(windowId, props.pane, revision), ref, viewport);
-    }
-  });
+  return trackThumbnail(() => thumbnailKey(windowId, props.pane, imageRevision(props.entry)), props.viewport, source);
+}
+
+function RasterGridThumbnail(props: GridImageProps) {
   const source = createRasterSource(() => props.entry);
+  const track = trackGridImage(props, source.url);
   return (
     <If
       when={source.url()}
@@ -95,8 +92,8 @@ function RasterGridThumbnail(props: {
     >
       <Image
         testID="grid-raster-thumbnail"
-        ref={(ref) => image.set(ref)}
-        onLoad={() => ready.set(imageRevision(props.entry))}
+        ref={track.ref}
+        onLoad={track.onLoad}
         src={source.url()}
         onError={source.onError}
         class="size-full object-contain"
@@ -159,13 +156,12 @@ function SvgGridThumbnail(props: {
   );
 }
 
-function GridPoster(props: {
-  entry: FileEntry;
+function GridPoster(props: GridImageProps & {
   pluginImage: ReturnType<typeof createPluginImage>;
-  iconSize: number;
   thumbClass: string;
   iconBoxClass: string;
 }) {
+  const track = trackGridImage(props, () => props.pluginImage.url());
   const thumbKey = () =>
     shellThumbCacheKey(
       props.entry.path,
@@ -213,6 +209,8 @@ function GridPoster(props: {
         >
           <Image
             testID={props.pluginImage.url() ? "grid-plugin-thumbnail" : "grid-shell-thumbnail"}
+            ref={track.ref}
+            onLoad={track.onLoad}
             src={readyUrl()}
             onError={() => {
               if (props.pluginImage.url()) return props.pluginImage.onError();
@@ -482,6 +480,8 @@ export function FileGridList(props: {
                                       }
                                     >
                                       <GridPoster
+                                        pane={pane()}
+                                        viewport={() => viewport}
                                         pluginImage={pluginImage}
                                         entry={entry()}
                                         iconSize={gridMetrics().iconSize}

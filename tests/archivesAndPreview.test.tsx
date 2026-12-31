@@ -273,6 +273,123 @@ test("plugin images opt in per previewer, isolate Grid, Details and Quick Look, 
     await app.keyboard.press("space");
     await app.waitFor("id:quick-look-image-preview");
     expect(requests.includes("one.photo/photo/preview/full")).toBe(true);
+    // Headless Image does not emit onLoad. An unready tile must not block the preview.
+    await app.waitFor("id:quick-look-static");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("a loaded plugin tile shares its bounds with Quick Look until the cell is recycled", async () => {
+  const id = "official.test-transition";
+  const data = await FilePreview.inspect(FileSystem.currentDir() + "\\assets\\icon.png", 4096);
+  const app = await open("./fixtures/pluginImage.tsx", {
+    ...DESKTOP,
+    modules: {
+      "plugin-host": {
+        "PluginHost.scanPluginInventory": { installed: [{
+          id, verifiedOfficial: true, publisher: "Test", installDir: "C:\\plugins", approval: "test",
+          manifestJson: JSON.stringify({
+            id, name: "Photo", version: "1.0.0", runtime: "sidecar", entry: "preview.exe",
+            contributes: { previewers: [{ id: "photo", extensions: ["photo"], thumbnail: true }] },
+          }),
+        }], legacyOfficialIds: [] },
+        "PluginHost.setPluginDisabled": () => {},
+      },
+      "file-preview": { "FilePreview.runPreviewSidecar": () => data },
+    },
+  });
+  await app.press("id:tile-loaded");
+  await app.press("id:open-image");
+  await app.waitFor("id:quick-look-shared");
+  await app.press("label:Close Quick Look");
+  await app.waitFor("id:quick-look-modal", { state: "gone" });
+  await app.wait(300);
+  await app.press("id:recycle");
+  await app.press("id:open-image");
+  await app.waitFor("id:quick-look-static");
+});
+
+test("archive previews route only selected members to plugins and preserve password prompts and CSV fallback", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "member-plugin-" + Date.now());
+  try {
+    const folder = FileSystem.createDir(root, "photos");
+    for (const file of ["first.photo", "second.photo", "locked.photo", "scores.csv"]) {
+      FileSystem.writeTextFile(FileSystem.createFile(folder, file), "Name,Score\nAlice,42\n");
+    }
+    const zip = await FileSystem.compressEntries([folder], root, "zip", "album");
+    const id = "official.test-archive";
+    const plugin = {
+      id, verifiedOfficial: true, publisher: "Test", installDir: root, approval: "test",
+      manifestJson: JSON.stringify({
+        id, name: "Album", version: "1.0.0", runtime: "sidecar", entry: "preview.exe",
+        sandbox: "preview-v1", permissions: ["fs:read"], workerProtocol: "framed-v1",
+        contributes: { previewers: [
+          { id: "photo", extensions: ["photo"], thumbnail: true, detailsImage: true },
+          { id: "table", extensions: ["csv"] },
+        ] },
+      }),
+    };
+    const image = await FilePreview.inspect(FileSystem.currentDir() + "\\assets\\icon.png", 4096);
+    const requests: string[] = [];
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "plugin-host": {
+          "PluginHost.scanPluginInventory": { installed: [plugin], legacyOfficialIds: [] },
+          "PluginHost.setPluginDisabled": () => {},
+        },
+        "file-preview": {
+          "FilePreview.runPreviewSidecar": () => { requests.push("local"); throw new Error("Unexpected local file"); },
+          "FilePreview.runArchivePreviewSidecar": (
+            pluginId: string, _exe: string, archive: string, member: string, json: string,
+          ) => {
+            const req = JSON.parse(json);
+            if (pluginId !== id || archive !== zip || req.path !== req.name || req.op !== "preview") {
+              throw new Error("Incorrect archive request");
+            }
+            requests.push([req.previewerId, member, req.maxEdge ?? "full"].join("/"));
+            if (member.endsWith("locked.photo")) throw new Error("ARCHIVE_PASSWORD_REQUIRED: locked");
+            if (member.endsWith(".csv")) throw new Error("Table reader unavailable");
+            return { ...image, fileUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:album.zip");
+    await app.rightClick("label:album.zip");
+    await app.press("label:Browse archive");
+    await app.waitFor("id:archive-view-banner");
+    await app.press("label:photos");
+    await app.keyboard.press("enter");
+    await app.waitFor("label:first.photo");
+    await app.press("id:view-menu-trigger");
+    await app.press("label:Large icons");
+    await app.press("label:first.photo");
+    expect(requests).toEqual([]);
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-image-preview");
+    await app.waitFor("id:quick-look-static");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.press("label:Show details pane");
+    await app.waitFor("id:details-image-preview");
+    expect(requests).toEqual(["photo/photos/first.photo/full", "photo/photos/first.photo/512"]);
+    await app.press("label:Hide details pane");
+    await app.press("label:scores.csv");
+    await app.keyboard.press("space");
+    await app.waitFor("Alice");
+    expect(requests.includes("table/photos/scores.csv/full")).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.press("label:locked.photo");
+    await app.keyboard.press("space");
+    await app.waitFor("label:Enter password");
+    expect(requests.includes("photo/photos/locked.photo/full")).toBe(true);
   } finally {
     FileSystem.deleteEntries([root]);
   }

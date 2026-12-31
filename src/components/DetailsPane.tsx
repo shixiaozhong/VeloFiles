@@ -57,10 +57,7 @@ function PropertyRow(props: { label: string; value: string; mono?: boolean }) {
 export function DetailsPane() {
   const imageMeta = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
-  const renderer = computed(() => {
-    const entry = primarySelectedEntry();
-    return entry && !isArchiveView(entry.path) ? rendererFor(entry) : undefined;
-  });
+  const renderer = computed(() => rendererFor(primarySelectedEntry()));
   const detailProvider = () => {
     const provider = renderer();
     return provider?.detailsEnabled() ? provider : undefined;
@@ -116,7 +113,7 @@ export function DetailsPane() {
   });
 
   const archiveImageRes = computed(async () => {
-    const entry = primarySelectedEntry();
+    const entry = builtinEntry();
     if (!entry || entry.isDir || !isArchiveView(entry.path) || !isPreviewableImage(entry)) {
       return null;
     }

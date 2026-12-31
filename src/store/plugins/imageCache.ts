@@ -3,6 +3,7 @@ export interface ImageRequest {
   key: string;
   pluginId: string;
   details: boolean;
+  transient?: boolean;
   load(): Promise<string>;
 }
 
@@ -33,6 +34,7 @@ export function clearImageRequests(pluginId?: string) {
 }
 
 export function storeImage(request: ImageRequest, url: string) {
+  if (request.transient) return;
   const { key, pluginId } = request;
   drop(key);
   const bytes = 2 * (key.length + url.length);

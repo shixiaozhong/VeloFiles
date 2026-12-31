@@ -48,3 +48,11 @@ test("disabled plugins cannot repopulate automatic images after reactivation", a
   expect(stale).toBe(false);
   clearImageRequests("test.images");
 });
+
+test("archive detail images are never reused after the request finishes", async () => {
+  let reads = 0;
+  const member = { ...image("member", async () => String(++reads), true), transient: true };
+  const inspect = () => new Promise<string>((resolve) => { requestImage(member, resolve); });
+  expect(await inspect()).toBe("1");
+  expect(await inspect()).toBe("2");
+});
