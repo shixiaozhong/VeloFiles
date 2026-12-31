@@ -289,15 +289,22 @@ pub fn inspect_archive_entry(
     entry_name: &str,
     max_bytes: u32,
     password: Option<&str>,
+    table_max_rows: Option<u32>,
 ) -> Result<FilePreviewResult, String> {
     let lower = archive_path.to_string_lossy().to_ascii_lowercase();
-    let limit = (max_bytes as usize).clamp(256, 256 * 1024);
 
     let ext = Path::new(entry_name)
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
+
+    let delimiter = table::delimiter(&ext);
+    let limit = if delimiter.is_some() {
+        table::read_limit(max_bytes)
+    } else {
+        (max_bytes as usize).clamp(256, 256 * 1024)
+    };
 
     // Smart streaming structural summary for large `.model` XML files inside `.3mf` / `.zip`
     if ext == "model"
@@ -404,9 +411,8 @@ pub fn inspect_archive_entry(
         content.lines().count() as u32
     };
 
-    if ext == "csv" || ext == "tsv" {
-        let delim = if ext == "tsv" { '\t' } else { ',' };
-        let parsed = table::parse_delimited_table(&content, delim, 200);
+    if let Some(delimiter) = delimiter {
+        let parsed = table::parse_delimited_table(&content, delimiter, table_max_rows, truncated);
         let mut res = empty(PreviewMode::Table);
         res.truncated = truncated || parsed.truncated;
         res.line_count = line_count;

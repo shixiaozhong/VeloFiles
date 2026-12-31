@@ -28,6 +28,7 @@ import {
   type DiskTreeWorkerPreset,
   type PreviewMarkdownMode,
   type PreviewTextLimitKb,
+  type PreviewTableRows,
   type UpdateRouteMode,
   type UpdateProxyPreset,
   type FavoriteFolder,
@@ -116,6 +117,7 @@ export const _previewMediaLoop = signal(true);
 export const _previewCodeWrap = signal(false);
 export const _previewMarkdownMode = signal<PreviewMarkdownMode>("rendered");
 export const _previewTextMaxKb = signal<PreviewTextLimitKb>(512);
+export const _previewTableRows = signal<PreviewTableRows>(250);
 export const _previewDetailsPaneText = signal(false);
 export const _diskTreeEnabled = signal(false);
 export const _diskTreeMetric = signal<DiskTreeMetric>("size");

@@ -8,8 +8,6 @@ use crate::svg;
 use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, TextPreview};
 
-const MAX_TABLE_PREVIEW_ROWS: usize = 200;
-
 /// Returns `true` when `ext` (case-insensitive, with or without leading dot) is a raster image
 /// supported directly by NSH's `<Image>` renderer.
 pub fn is_previewable_image_ext(ext: &str) -> bool {
@@ -161,21 +159,23 @@ fn empty_result(mode: PreviewMode, total_bytes: f64) -> FilePreviewResult {
 
 /// Reads up to `max_bytes` of a file as UTF-8 text, detecting binary data via NUL bytes.
 pub fn read_text(path: &str, max_bytes: u32) -> Result<TextPreview, String> {
+    read_text_limited(path, (max_bytes as usize).clamp(256, 256 * 1024))
+}
+
+fn read_text_limited(path: &str, limit: usize) -> Result<TextPreview, String> {
     let target = Path::new(path);
     let meta = fs::metadata(target).map_err(|e| format!("Cannot read file: {e}"))?;
     if meta.is_dir() {
         return Err("Path is a directory".to_owned());
     }
     let total_bytes = meta.len() as f64;
-    let limit = (max_bytes as usize).clamp(256, 256 * 1024);
-
-    let mut file = fs::File::open(target).map_err(|e| format!("Cannot open file: {e}"))?;
-    let mut buf = vec![0u8; limit + 1];
-    let n = file
-        .read(&mut buf)
+    let file = fs::File::open(target).map_err(|e| format!("Cannot open file: {e}"))?;
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(limit));
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut buf)
         .map_err(|e| format!("Read failed: {e}"))?;
-    let truncated = n > limit;
-    let slice = &buf[..n.min(limit)];
+    let truncated = buf.len() > limit;
+    let slice = &buf[..buf.len().min(limit)];
 
     if slice.contains(&0) {
         return Ok(TextPreview {
@@ -207,7 +207,7 @@ pub fn read_text(path: &str, max_bytes: u32) -> Result<TextPreview, String> {
 pub fn inspect(
     path: &str,
     max_bytes: u32,
-    model3d_max_tris: Option<u32>,
+    table_max_rows: Option<u32>,
 ) -> Result<FilePreviewResult, String> {
     let target = Path::new(path);
     let meta = fs::metadata(target).map_err(|e| format!("Cannot inspect \"{path}\": {e}"))?;
@@ -278,23 +278,26 @@ pub fn inspect(
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
-    let _ = model3d_max_tris;
-
     // 2. Known binary / 3D model files (3D geometry is handled by optional preview workers) -> clean summary card
     if is_known_binary_ext(&ext) {
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
     // 4. Text-based inspection
-    let text = read_text(path, max_bytes)?;
+    let delimiter = table::delimiter(&ext);
+    let text = if delimiter.is_some() {
+        read_text_limited(path, table::read_limit(max_bytes))?
+    } else {
+        read_text(path, max_bytes)?
+    };
     if text.is_binary {
         return Ok(empty_result(PreviewMode::Binary, total_bytes));
     }
 
     // 5. CSV / TSV structured table preview
-    if ext == "csv" || ext == "tsv" {
-        let delimiter = if ext == "tsv" { '\t' } else { ',' };
-        let parsed = table::parse_delimited_table(&text.content, delimiter, MAX_TABLE_PREVIEW_ROWS);
+    if let Some(delimiter) = delimiter {
+        let parsed =
+            table::parse_delimited_table(&text.content, delimiter, table_max_rows, text.truncated);
         let mut res = empty_result(PreviewMode::Table, total_bytes);
         res.truncated = text.truncated || parsed.truncated;
         res.line_count = text.line_count;

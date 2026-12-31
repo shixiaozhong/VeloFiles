@@ -1,10 +1,16 @@
 import { matchesExtList, normalizeExt, type InstalledPlugin, type PluginPreviewerContribution } from "./types";
 
+/** Older signed packs still advertise these formats, including in offline catalogs. */
+export function isBuiltinTable(ext: string): boolean {
+  const clean = normalizeExt(ext);
+  return clean === "csv" || clean === "tsv";
+}
+
 export function selectPreviewer(
   ext: string, providers: readonly InstalledPlugin[],
 ): { plugin: InstalledPlugin; previewer: PluginPreviewerContribution } | null {
   const clean = normalizeExt(ext);
-  if (!clean) return null;
+  if (!clean || isBuiltinTable(clean)) return null;
   let best: {
     plugin: InstalledPlugin;
     previewer: PluginPreviewerContribution;

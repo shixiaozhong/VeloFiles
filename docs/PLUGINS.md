@@ -237,6 +237,10 @@ cargo run --release --manifest-path ext/plugin-host/Cargo.toml --example worker_
 }
 ```
 
+#### 内置表格预览
+
+主程序统一解析本地和压缩包内的 CSV、TSV。每次快速预览最多读取 4 MiB，显示前 48 列。用户可在「设置 → 文件预览」选择 100、250（默认）、500 或 1000 行，表头不计入行数。旧插件对这两种格式的声明会被忽略。文件预览扩展的表格行数设置仅适用于 XLSX、JSONL 和 NDJSON。
+
 #### 自动加载网格缩略图和详情图
 
 原生 `preview-v1` 预览器可以在 `contributes.previewers` 中逐项声明两种可选能力。两项默认都关闭，已有插件只会收到原有的预览请求。

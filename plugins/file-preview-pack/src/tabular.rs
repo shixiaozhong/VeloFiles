@@ -1,4 +1,4 @@
-//! Tabular data preview parsers for `.xlsx`, `.csv`, `.tsv`, and `.jsonl` / `.ndjson`.
+//! Tabular data preview parsers for `.xlsx`, and `.jsonl` / `.ndjson`.
 
 use std::fs::File;
 use std::io::Read;
@@ -61,105 +61,6 @@ pub fn unescape_xml(raw: &str) -> String {
         i += ch.len_utf8();
     }
     out
-}
-
-pub fn parse_delimited_file(
-    path: &Path,
-    delimiter: char,
-    max_rows: usize,
-) -> Result<TablePreviewResponse, String> {
-    let mut file =
-        crate::open_input(path).map_err(|e| format!("Failed to open “{}”: {e}", path.display()))?;
-    let meta_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let mut buf = Vec::with_capacity((meta_len as usize).min(MAX_TEXT_READ_BYTES));
-    file.by_ref()
-        .take((MAX_TEXT_READ_BYTES + 1) as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("Failed to read “{}”: {e}", path.display()))?;
-    let file_truncated = buf.len() > MAX_TEXT_READ_BYTES;
-    if file_truncated {
-        buf.truncate(MAX_TEXT_READ_BYTES);
-    }
-    let text = String::from_utf8_lossy(&buf);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    Ok(parse_delimited_str(
-        text,
-        delimiter,
-        max_rows,
-        file_truncated,
-    ))
-}
-
-fn parse_delimited_str(
-    text: &str,
-    delimiter: char,
-    max_rows: usize,
-    file_truncated: bool,
-) -> TablePreviewResponse {
-    let mut all_rows: Vec<Vec<String>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut field = String::new();
-    let mut in_quotes = false;
-    let mut total_rows: u32 = 0;
-    let mut truncated = file_truncated;
-
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if in_quotes {
-            if ch == '"' {
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                    field.push('"');
-                } else {
-                    in_quotes = false;
-                }
-            } else {
-                field.push(ch);
-            }
-        } else if ch == '"' && field.is_empty() {
-            in_quotes = true;
-        } else if ch == delimiter {
-            if current_row.len() < MAX_COLS {
-                current_row.push(std::mem::take(&mut field));
-            } else {
-                field.clear();
-            }
-        } else if ch == '\r' || ch == '\n' {
-            if ch == '\r' && chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            if !field.is_empty() || !current_row.is_empty() {
-                if current_row.len() < MAX_COLS {
-                    current_row.push(std::mem::take(&mut field));
-                } else {
-                    field.clear();
-                }
-                if all_rows.len() <= max_rows {
-                    all_rows.push(std::mem::take(&mut current_row));
-                } else {
-                    current_row.clear();
-                    truncated = true;
-                }
-                total_rows = total_rows.saturating_add(1);
-            }
-        } else {
-            field.push(ch);
-        }
-    }
-
-    if !field.is_empty() || !current_row.is_empty() {
-        if current_row.len() < MAX_COLS {
-            current_row.push(field);
-        }
-        if all_rows.len() <= max_rows {
-            all_rows.push(current_row);
-        } else {
-            truncated = true;
-        }
-        total_rows = total_rows.saturating_add(1);
-    }
-
-    build_table_response(all_rows, total_rows, truncated)
 }
 
 pub fn parse_jsonl_file(path: &Path, max_rows: usize) -> Result<TablePreviewResponse, String> {

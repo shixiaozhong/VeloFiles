@@ -5,7 +5,8 @@ import type { FileEntry } from "explorer-fs";
 import { parseArchiveViewPath } from "../../archivePath";
 import { archivePasswordsVersion, classifyArchivePasswordError, getArchivePassword } from "../archivePasswords";
 import { locale } from "../../i18n";
-import { logWarn } from "../../logger";
+import { previewTableRows } from "../preferences/preview";
+import { isBuiltinTable } from "./selectPreviewer";
 import { officialCatalog } from "./catalog";
 import { getInstalledPlugin, installedPlugins, isPluginActive } from "./registry";
 import { getResolvedPluginSettings, onPluginDisabled } from "./settings";
@@ -22,7 +23,7 @@ export type RecommendedPluginMatch =
 /** Offer a disabled or catalog provider when the file type has no active previewer. */
 export function findRecommendedPluginForExt(ext: string): RecommendedPluginMatch | null {
   const clean = normalizeExt(ext);
-  if (!clean || findPreviewPluginForExt(clean)) return null;
+  if (!clean || isBuiltinTable(clean) || findPreviewPluginForExt(clean)) return null;
 
   for (const plugin of installedPlugins()) {
     if (plugin.enabled) continue;
@@ -62,7 +63,7 @@ interface CachedPluginPreview {
 }
 
 type PreviewResult = { source: "builtin" | "plugin" | "archive"; data: FilePreviewResult };
-const pendingPreviews = new Map<string, { pluginId: string; promise: Promise<PreviewResult> }>();
+const pendingPreviews = new Map<string, { pluginId: string; promise: Promise<FilePreviewResult> }>();
 const pluginPreviewCache = new Map<string, CachedPluginPreview>();
 let pluginPreviewCacheBytes = 0;
 
@@ -183,17 +184,17 @@ function runArchivePlugin(member: ArchiveMember, prepared: PreparedPluginRequest
 }
 
 async function inspectArchiveMember(
-  member: ArchiveMember, prepared: PreparedPluginRequest | null, maxBytes: number,
+  member: ArchiveMember, prepared: PreparedPluginRequest | null, maxBytes: number, tableRows?: number,
 ): Promise<PreviewResult> {
   void archivePasswordsVersion();
   const password = getArchivePassword(member.archivePath);
-  const builtin = () => FilePreview.inspectArchiveEntry(member.archivePath, member.innerPath, maxBytes, password);
+  const builtin = () => FilePreview.inspectArchiveEntry(member.archivePath, member.innerPath, maxBytes, password, tableRows);
   if (!prepared) return { source: "archive", data: await builtin() };
   try {
     return { source: "archive", data: await runArchivePlugin(member, prepared) };
   } catch (err) {
     if (classifyArchivePasswordError(err)) throw err;
-    // Preserve useful built-in previews (e.g. CSV). A generic binary card would hide a retryable failure.
+    // A generic binary card would hide a retryable failure.
     const data = await builtin();
     if (data.mode === "binary") throw err;
     return { source: "archive", data };
@@ -229,34 +230,22 @@ export function preparePluginImage(entry: FileEntry, surface: ImageSurface, maxE
 async function executePreparedPluginRequest(
   entry: FileEntry,
   prepared: PreparedPluginRequest,
-  maxBytes: number,
-): Promise<PreviewResult> {
+): Promise<FilePreviewResult> {
   const { plugin, key, reqJson } = prepared;
   if (!isPluginActive(plugin.id)) throw new Error("Preview plugin disabled");
   const existing = pendingPreviews.get(key);
   if (existing) return existing.promise;
 
-  // Details and Quick Look share both the plugin attempt and the CSV/TSV fallback.
-  const inspect = async (): Promise<PreviewResult> => {
-    try {
-      const data = await FilePreview.runPreviewSidecar(
-        plugin.id, plugin.manifest.entry, entry.path, reqJson, 20000,
-      );
-      return { source: "plugin", data };
-    } catch (err) {
-      const ext = normalizeExt(entry.extension);
-      if (ext !== "csv" && ext !== "tsv") throw err;
-      logWarn("preview", `Using the built-in table reader after ${plugin.id} failed`, err);
-      return { source: "builtin", data: await FilePreview.inspect(entry.path, maxBytes) };
-    }
+  const request = {
+    pluginId: plugin.id,
+    promise: FilePreview.runPreviewSidecar(plugin.id, plugin.manifest.entry, entry.path, reqJson, 20000),
   };
-  const request = { pluginId: plugin.id, promise: inspect() };
   pendingPreviews.set(key, request);
   try {
     const result = await request.promise;
     // A disabled or uninstalled plugin may have been re-enabled before this request finished.
-    if (result.source === "plugin" && pendingPreviews.get(key) === request && isPluginActive(plugin.id)) {
-      putCachedPluginPreview(key, plugin.id, result.data);
+    if (pendingPreviews.get(key) === request && isPluginActive(plugin.id)) {
+      putCachedPluginPreview(key, plugin.id, result);
     }
     return result;
   } finally {
@@ -278,7 +267,7 @@ function pumpPluginPrefetchQueue(): void {
     if (getCachedPluginPreview(prepared.key) || pendingPreviews.has(prepared.key)) continue;
 
     prefetchRunning = true;
-    void executePreparedPluginRequest(next.entry, prepared, next.maxBytes)
+    void executePreparedPluginRequest(next.entry, prepared)
       .catch(() => {})
       .finally(() => {
         prefetchRunning = false;
@@ -311,7 +300,9 @@ export async function inspectFileWithPlugins(
 ): Promise<PreviewResult> {
   const prepared = preparePluginRequest(entry, maxBytes);
   const member = parseArchiveViewPath(entry.path);
-  if (member?.innerPath) return inspectArchiveMember(member, prepared, maxBytes);
+  const tableRows = !entry.isDir && isBuiltinTable(entry.extension) ? previewTableRows() : undefined;
+  const readLimit = tableRows ? 4 * 1024 * 1024 : maxBytes;
+  if (member?.innerPath) return inspectArchiveMember(member, prepared, readLimit, tableRows);
   if (prepared) {
     if (!isPluginActive(prepared.plugin.id)) throw new Error("Preview plugin disabled");
     const cached = getCachedPluginPreview(prepared.key);
@@ -320,11 +311,11 @@ export async function inspectFileWithPlugins(
     }
     foregroundInFlightCount++;
     try {
-      return await executePreparedPluginRequest(entry, prepared, maxBytes);
+      return { source: "plugin", data: await executePreparedPluginRequest(entry, prepared) };
     } finally {
       foregroundInFlightCount = Math.max(0, foregroundInFlightCount - 1);
       pumpPluginPrefetchQueue();
     }
   }
-  return { source: "builtin", data: await FilePreview.inspect(entry.path, maxBytes) };
+  return { source: "builtin", data: await FilePreview.inspect(entry.path, readLimit, null, tableRows) };
 }

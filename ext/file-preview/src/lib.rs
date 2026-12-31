@@ -45,22 +45,23 @@ pub struct FilePreview;
 impl FilePreview {
     /// Inspects `path` and returns a unified preview payload.
     ///
-    /// Optional `model3d_max_tris` overrides the triangle target for high-poly 3D mesh
-    /// simplification (`0` disables simplification; omitted uses the balanced default).
+    /// The third argument is retained for older callers. CSV/TSV default to 250 rows.
     pub async fn inspect(
         path: String,
         max_bytes: u32,
         model3d_max_tris: Option<u32>,
+        table_max_rows: Option<u32>,
     ) -> Result<FilePreviewResult, String> {
+        let _ = model3d_max_tris;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            blocking(move || inspect::inspect(&path, max_bytes, model3d_max_tris))
+            blocking(move || inspect::inspect(&path, max_bytes, table_max_rows))
                 .await
                 .map_err(|e| e.to_string())?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            inspect::inspect(&path, max_bytes, model3d_max_tris)
+            inspect::inspect(&path, max_bytes, table_max_rows)
         }
     }
 
@@ -147,6 +148,7 @@ impl FilePreview {
         entry_name: String,
         max_bytes: u32,
         password: Option<String>,
+        table_max_rows: Option<u32>,
     ) -> Result<FilePreviewResult, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -156,6 +158,7 @@ impl FilePreview {
                     &entry_name,
                     max_bytes,
                     password.as_deref(),
+                    table_max_rows,
                 )
             })
             .await
@@ -168,6 +171,7 @@ impl FilePreview {
                 &entry_name,
                 max_bytes,
                 password.as_deref(),
+                table_max_rows,
             )
         }
     }
@@ -431,7 +435,8 @@ mod tests {
         }
         let zip_res = inspect::inspect(&zip_path.to_string_lossy(), 8192, None).unwrap();
         assert_eq!(zip_res.mode, PreviewMode::Binary);
-        let zip_inner = archive::inspect_archive_entry(&zip_path, "hello.txt", 8192, None).unwrap();
+        let zip_inner =
+            archive::inspect_archive_entry(&zip_path, "hello.txt", 8192, None, None).unwrap();
         assert_eq!(zip_inner.mode, PreviewMode::Text);
         assert_eq!(zip_inner.content, "hi zip");
 
@@ -537,13 +542,14 @@ mod tests {
         );
 
         let entry_xml =
-            archive::inspect_archive_entry(&threemf, "3D/3dmodel.model", 8192, None).unwrap();
+            archive::inspect_archive_entry(&threemf, "3D/3dmodel.model", 8192, None, None).unwrap();
         assert_eq!(entry_xml.mode, PreviewMode::Code);
         assert_eq!(entry_xml.language, "xml");
         assert!(entry_xml.content.contains("<model"));
 
         let entry_png =
-            archive::inspect_archive_entry(&threemf, "Metadata/thumbnail.png", 8192, None).unwrap();
+            archive::inspect_archive_entry(&threemf, "Metadata/thumbnail.png", 8192, None, None)
+                .unwrap();
         assert_eq!(entry_png.mode, PreviewMode::Image);
         assert!(entry_png.file_url.starts_with("file:///"));
 
@@ -597,7 +603,8 @@ mod tests {
         writer.push_archive_entry(entry, Some(file)).unwrap();
         writer.finish().unwrap();
 
-        let md_res = archive::inspect_archive_entry(&sz_path, "sub/note.md", 8192, None).unwrap();
+        let md_res =
+            archive::inspect_archive_entry(&sz_path, "sub/note.md", 8192, None, None).unwrap();
         assert_eq!(md_res.mode, PreviewMode::Markdown);
         assert!(md_res.content.contains("# Inside 7z"));
 
@@ -688,12 +695,12 @@ mod tests {
         }
 
         let md_res =
-            archive::inspect_archive_entry(&txz_path, "docs/readme.md", 8192, None).unwrap();
+            archive::inspect_archive_entry(&txz_path, "docs/readme.md", 8192, None, None).unwrap();
         assert_eq!(md_res.mode, PreviewMode::Markdown);
         assert!(md_res.content.contains("From compressed tar"));
 
         let img_res =
-            archive::inspect_archive_entry(&txz_path, "img/thumb.png", 8192, None).unwrap();
+            archive::inspect_archive_entry(&txz_path, "img/thumb.png", 8192, None, None).unwrap();
         assert_eq!(img_res.mode, PreviewMode::Image);
         assert!(img_res.file_url.starts_with("file:///"));
 

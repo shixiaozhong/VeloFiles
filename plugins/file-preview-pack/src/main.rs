@@ -2,7 +2,7 @@
 //!
 //! Expandable native preview pack supporting:
 //! - Interactive 3D meshes (`.stl`, `.obj`, `.glb`, `.gltf`, `.3mf`)
-//! - Spreadsheets & structured tables (`.xlsx`, `.csv`, `.tsv`, `.jsonl`, `.ndjson`)
+//! - Spreadsheets & structured tables (`.xlsx`, `.jsonl`, `.ndjson`)
 //! - Word documents (`.docx`)
 
 mod docx;
@@ -350,14 +350,6 @@ fn run(input: &[u8]) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("Failed to encode XLSX table JSON: {e}"))?;
             Ok(format!("{line}\n").into_bytes())
         }
-        "csv" | "tsv" => {
-            let delim = if ext == "tsv" { '\t' } else { ',' };
-            let max_rows = max_table_rows_from_settings(&req.settings);
-            let resp = tabular::parse_delimited_file(path, delim, max_rows)?;
-            let line = serde_json::to_string(&resp)
-                .map_err(|e| format!("Failed to encode table JSON: {e}"))?;
-            Ok(format!("{line}\n").into_bytes())
-        }
         "jsonl" | "ndjson" => {
             let max_rows = max_table_rows_from_settings(&req.settings);
             let resp = tabular::parse_jsonl_file(path, max_rows)?;
@@ -574,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_xlsx_csv_jsonl_and_docx() {
+    fn parses_xlsx_jsonl_and_docx() {
         use std::io::Write as _;
         let root = make_temp_dir("preview_pack");
 

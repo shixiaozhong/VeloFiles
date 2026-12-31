@@ -19,6 +19,7 @@ import {
   type PinnedShellVerb,
   type DetailsColumnWidths,
   DEFAULT_DETAILS_COLUMN_WIDTHS,
+  PREVIEW_TABLE_ROW_PRESETS,
   clampColumnWidth,
   type FolderLayoutPref,
 } from "./model";
@@ -295,6 +296,9 @@ export const prefsHydrated: Promise<void> = Promise.all([
         saved.previewTextMaxKb === 2048
       ) {
         state._previewTextMaxKb.set(saved.previewTextMaxKb);
+      }
+      if (saved.previewTableRows && PREVIEW_TABLE_ROW_PRESETS.includes(saved.previewTableRows)) {
+        state._previewTableRows.set(saved.previewTableRows);
       }
       if (typeof saved.previewDetailsPaneText === "boolean") {
         state._previewDetailsPaneText.set(saved.previewDetailsPaneText);

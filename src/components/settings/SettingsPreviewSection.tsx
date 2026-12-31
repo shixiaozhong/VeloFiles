@@ -5,6 +5,7 @@ import { View } from "nsh";
 import { t } from "../../i18n";
 import {
   PREVIEW_TEXT_LIMIT_PRESETS,
+  PREVIEW_TABLE_ROW_PRESETS,
   previewCodeWrap,
   previewDetailsPaneText,
   previewMarkdownMode,
@@ -13,6 +14,7 @@ import {
   previewMediaMuted,
   previewSpaceQuickLook,
   previewTextMaxKb,
+  previewTableRows,
   setPreviewCodeWrap,
   setPreviewDetailsPaneText,
   setPreviewMarkdownMode,
@@ -21,6 +23,7 @@ import {
   setPreviewMediaMuted,
   setPreviewSpaceQuickLook,
   setPreviewTextMaxKb,
+  setPreviewTableRows,
   type PreviewMarkdownMode,
   type PreviewTextLimitKb,
 } from "../../store";
@@ -186,29 +189,27 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
               icon="file-text"
               title={t("settings.preview.textLimitTitle")}
               description={t("settings.preview.textLimitDesc")}
+              right={
+                <PreviewLimit
+                  presets={PREVIEW_TEXT_LIMIT_PRESETS}
+                  current={previewTextMaxKb()}
+                  label={formatLimitLabel}
+                  onSelect={setPreviewTextMaxKb}
+                />
+              }
+            />
+            <SettingGroupRow
+              icon="file-spreadsheet"
+              title={t("settings.preview.tableRowsTitle")}
+              description={t("settings.preview.tableRowsDesc")}
               last
               right={
-                <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
-                  <Each of={[...PREVIEW_TEXT_LIMIT_PRESETS]} key={(kb) => String(kb)}>
-                    {(kb) => {
-                      const active = () => previewTextMaxKb() === kb();
-                      const label = () => formatLimitLabel(kb());
-                      return (
-                        <CompactButton
-                          selected={active()}
-                          accessibilityLabel={label()}
-                          onPress={() => setPreviewTextMaxKb(kb())}
-                          kind="segment"
-                          class="h-6 px-2 items-center justify-center"
-                        >
-                          <Text variant="control" class={`tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
-                            {label()}
-                          </Text>
-                        </CompactButton>
-                      );
-                    }}
-                  </Each>
-                </View>
+                <PreviewLimit
+                  presets={PREVIEW_TABLE_ROW_PRESETS}
+                  current={previewTableRows()}
+                  label={(rows) => t("settings.preview.tableRowsLabel", { rows })}
+                  onSelect={setPreviewTableRows}
+                />
               }
             />
           </View>
@@ -216,5 +217,36 @@ export function SettingsPreviewSection(props: { showCard: ShowCardFn }) {
 
       </View>
     </If>
+  );
+}
+
+function PreviewLimit<T extends number>(props: {
+  presets: readonly T[];
+  current: T;
+  label: (value: T) => string;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View style={segmentTrack()} class="flex-row items-center gap-1 border border-border p-0.5">
+      <Each of={[...props.presets]} key={(value) => String(value)}>
+        {(value) => {
+          const active = () => props.current === value();
+          const label = () => props.label(value());
+          return (
+            <CompactButton
+              selected={active()}
+              accessibilityLabel={label()}
+              onPress={() => props.onSelect(value())}
+              kind="segment"
+              class="h-6 px-2 items-center justify-center"
+            >
+              <Text variant="control" class={`tabular-nums ${active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                {label()}
+              </Text>
+            </CompactButton>
+          );
+        }}
+      </Each>
+    </View>
   );
 }

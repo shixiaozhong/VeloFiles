@@ -23,6 +23,7 @@ import type {
   DiskTreeWorkerPreset,
   PreviewMarkdownMode,
   PreviewTextLimitKb,
+  PreviewTableRows,
   UpdateRouteMode,
   UpdateProxyPreset,
   FavoriteFolder,
@@ -89,6 +90,7 @@ export interface SavedPrefs {
   previewCodeWrap?: boolean;
   previewMarkdownMode?: PreviewMarkdownMode;
   previewTextMaxKb?: PreviewTextLimitKb;
+  previewTableRows?: PreviewTableRows;
   previewDetailsPaneText?: boolean;
   diskTreeEnabled?: boolean;
   diskTreeMetric?: DiskTreeMetric | "age";
@@ -170,6 +172,7 @@ export function persistPrefs() {
     previewCodeWrap: state._previewCodeWrap(),
     previewMarkdownMode: state._previewMarkdownMode(),
     previewTextMaxKb: state._previewTextMaxKb(),
+    previewTableRows: state._previewTableRows(),
     previewDetailsPaneText: state._previewDetailsPaneText(),
     diskTreeEnabled: state._diskTreeEnabled(),
     diskTreeMetric: state._diskTreeMetric(),

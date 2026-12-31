@@ -1,6 +1,7 @@
 import { EXTENSION_API } from "../../../../sdk/contracts";
 import { logWarn } from "../../../logger";
 import { isOfficialId } from "../official";
+import { isBuiltinTable } from "../selectPreviewer";
 import { dispatch, platform, resources, satisfied, type Resources } from "./platform";
 import type { Events, ViewContext, ViewSlot } from "../../../../sdk";
 import type { Features } from "../../../../sdk/features";
@@ -74,6 +75,7 @@ export function visibleCommands(slot: Slot, context?: PluginActionContext) {
 }
 
 export function previewFor(extension: string) {
+  if (isBuiltinTable(extension)) return null;
   const ext = extension.replace(/^\./, "").toLowerCase();
   for (const owner of activeExtensions()) {
     const preview = owner.previews.find((p) => p.extensions.includes(ext));

@@ -1,6 +1,6 @@
 import { FilePreview } from "file-preview";
 import { installedPlugins } from "../registry";
-import { selectPreviewer } from "../selectPreviewer";
+import { isBuiltinTable, selectPreviewer } from "../selectPreviewer";
 import { effect, untracked } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { logWarn } from "../../../logger";
@@ -29,7 +29,7 @@ export function findPreviewPluginForExt(ext: string) {
   return selectPreviewer(ext, providers);
 }
 export function rendererFor(entry?: FileEntry | null) {
-  if (!entry || entry.isDir) return;
+  if (!entry || entry.isDir || isBuiltinTable(entry.extension)) return;
   const selected = findPreviewPluginForExt(entry.extension);
   if (!selected) return features().find((f) => f.preview?.matches(entry))?.preview;
   const preview = featureFor(selected.plugin.id)?.preview;

@@ -18,3 +18,11 @@ test("preview ownership is deterministic across plugins and activation order", (
   expect(selectPreviewer("demo", [b,c,a])?.plugin.id).toBe(a.id);
   expect(selectPreviewer("demo", [a,b,c])?.plugin.id).toBe(a.id);
 });
+
+test("legacy and wildcard plugins cannot claim built-in table formats", () => {
+  const plugin = provider("official.legacy", 1000);
+  plugin.manifest.contributes!.previewers![0].extensions = ["csv", "tsv", "xlsx", "*"];
+  expect(selectPreviewer(" .CSV ", [plugin])).toBeNull();
+  expect(selectPreviewer("TSV", [plugin])).toBeNull();
+  expect(selectPreviewer("xlsx", [plugin])?.plugin.id).toBe(plugin.id);
+});

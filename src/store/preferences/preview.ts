@@ -1,6 +1,7 @@
 import type {
   PreviewMarkdownMode,
   PreviewTextLimitKb,
+  PreviewTableRows,
 } from "./model";
 import {
   _previewSpaceQuickLook,
@@ -10,6 +11,7 @@ import {
   _previewCodeWrap,
   _previewMarkdownMode,
   _previewTextMaxKb,
+  _previewTableRows,
   _previewDetailsPaneText,
 } from "./state";
 import { persistPrefs } from "./persistence";
@@ -21,6 +23,7 @@ export const previewMediaLoop = () => _previewMediaLoop();
 export const previewCodeWrap = () => _previewCodeWrap();
 export const previewMarkdownMode = () => _previewMarkdownMode();
 export const previewTextMaxKb = () => _previewTextMaxKb();
+export const previewTableRows = () => _previewTableRows();
 export const previewDetailsPaneText = () => _previewDetailsPaneText();
 
 export function setPreviewSpaceQuickLook(enabled: boolean) {
@@ -62,6 +65,12 @@ export function setPreviewMarkdownMode(mode: PreviewMarkdownMode) {
 export function setPreviewTextMaxKb(limitKb: PreviewTextLimitKb) {
   if (_previewTextMaxKb() === limitKb) return;
   _previewTextMaxKb.set(limitKb);
+  persistPrefs();
+}
+
+export function setPreviewTableRows(limit: PreviewTableRows) {
+  if (_previewTableRows() === limit) return;
+  _previewTableRows.set(limit);
   persistPrefs();
 }
 

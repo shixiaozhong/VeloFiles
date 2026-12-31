@@ -102,7 +102,7 @@ export const STARTUP_GROUP_KEYWORDS =
 export const TERMINAL_GROUP_KEYWORDS =
   "terminal shell console command prompt cmd powershell pwsh windows terminal wt git bash nex wezterm alacritty tabby warp windterm cmder conemu hyper rio ghostty mobaxterm custom exe browse 终端 命令行 控制台 默认终端 自定义 浏览 程序";
 
-export const PREVIEW_KEYWORDS =
+export const PREVIEW_KEYWORDS = "csv tsv table rows 表格 行数 " +
   "file preview quick look space spacebar video audio autoplay mute muted silent loop repeat code wrap soft wrap markdown rendered source text limit size details pane 文件 预览 快速预览 空格 空格键 视频 音频 自动播放 静音 循环 代码 自动换行 源码 体积 上限 详细信息 窗格";
 
 export const DISK_TREE_KEYWORDS =

@@ -17,6 +17,7 @@ export {
   type UpdateProxyPreset,
   BUILTIN_UPDATE_PROXIES,
   PREVIEW_TEXT_LIMIT_PRESETS,
+  PREVIEW_TABLE_ROW_PRESETS,
   type FavoriteFolder,
   type ShellMenuContextKind,
   type PinnedShellVerb,

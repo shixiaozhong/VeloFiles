@@ -93,11 +93,12 @@ const builtinPreviewDesktop = {
   modules: { "plugin-host": { "PluginHost.scanPluginInventory": { installed: [], legacyOfficialIds: [] } } },
 };
 
-test("Quick Look falls back for a failed table plugin and retries other preview errors", async () => {
+test("Quick Look owns CSV and TSV even with a legacy plugin and retries other plugin errors", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "preview-retry-" + Date.now());
   try {
     const csv = FileSystem.createFile(root, "sample.csv");
     FileSystem.writeTextFile(csv, "Name,Score\nAlice,42\n");
+    FileSystem.writeTextFile(FileSystem.createFile(root, "sample.tsv"), "Name\tScore\nBob\t53\n");
     FileSystem.createFile(root, "other.demo");
     const data = await FilePreview.inspect(csv, 4096);
     const id = "official.test-preview";
@@ -105,7 +106,7 @@ test("Quick Look falls back for a failed table plugin and retries other preview 
       id, verifiedOfficial: true, publisher: "Test", installDir: root, approval: "test",
       manifestJson: JSON.stringify({
         id, name: "Test preview", version: "1.0.0", runtime: "sidecar", entry: "preview.exe",
-        contributes: { previewers: [{ id: "test", extensions: ["csv", "demo"] }] },
+        contributes: { previewers: [{ id: "test", extensions: ["csv", "tsv", "demo"] }] },
       }),
     };
     let attempts = 0;
@@ -118,7 +119,7 @@ test("Quick Look falls back for a failed table plugin and retries other preview 
         },
         "file-preview": {
           "FilePreview.runPreviewSidecar": () => {
-            if (++attempts <= 2) throw new Error("Test preview unavailable");
+            if (++attempts === 1) throw new Error("Test preview unavailable");
             return data;
           },
         },
@@ -130,7 +131,13 @@ test("Quick Look falls back for a failed table plugin and retries other preview 
     await app.press("label:sample.csv");
     await app.keyboard.press("space");
     await app.waitFor("Alice");
-    expect(attempts).toBe(1);
+    expect(attempts).toBe(0);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.press("label:sample.tsv");
+    await app.keyboard.press("space");
+    await app.waitFor("Bob");
+    expect(attempts).toBe(0);
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
     await app.press("label:other.demo");
@@ -140,7 +147,7 @@ test("Quick Look falls back for a failed table plugin and retries other preview 
     await app.press("id:quick-look-retry");
     await app.waitFor("Alice");
     expect(app.shows("id:quick-look-retry")).toBe(false);
-    expect(attempts).toBe(3);
+    expect(attempts).toBe(2);
   } finally {
     FileSystem.deleteEntries([root]);
   }
@@ -312,7 +319,7 @@ test("a loaded plugin tile shares its bounds with Quick Look until the cell is r
   await app.waitFor("id:quick-look-static");
 });
 
-test("archive previews route only selected members to plugins and preserve password prompts and CSV fallback", async () => {
+test("archive previews route only selected members to plugins and keep CSV built in", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "member-plugin-" + Date.now());
   try {
     const folder = FileSystem.createDir(root, "photos");
@@ -352,7 +359,6 @@ test("archive previews route only selected members to plugins and preserve passw
             }
             requests.push([req.previewerId, member, req.maxEdge ?? "full"].join("/"));
             if (member.endsWith("locked.photo")) throw new Error("ARCHIVE_PASSWORD_REQUIRED: locked");
-            if (member.endsWith(".csv")) throw new Error("Table reader unavailable");
             return { ...image, fileUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
           },
         },
@@ -383,13 +389,57 @@ test("archive previews route only selected members to plugins and preserve passw
     await app.press("label:scores.csv");
     await app.keyboard.press("space");
     await app.waitFor("Alice");
-    expect(requests.includes("table/photos/scores.csv/full")).toBe(true);
+    expect(requests.some((req) => req.includes("scores.csv"))).toBe(false);
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
     await app.press("label:locked.photo");
     await app.keyboard.press("space");
     await app.waitFor("label:Enter password");
     expect(requests.includes("photo/photos/locked.photo/full")).toBe(true);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("CSV and archived TSV use the same saved Quick Look row limit without plugins", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "table-prefs-" + Date.now());
+  try {
+    const rows = Array.from({ length: 300 }, (_, i) => "item-" + i + "," + i);
+    const text = ["Name,Score", ...rows].join("\n");
+    FileSystem.writeTextFile(FileSystem.createFile(root, "items.csv"), text);
+    const tsv = FileSystem.createFile(root, "items.tsv");
+    FileSystem.writeTextFile(tsv, text.replace(/,/g, "\t"));
+    await FileSystem.compressEntries([tsv], root, "zip", "tables");
+    const app = await open(APP_ENTRY, { ...builtinPreviewDesktop, height: 1050 });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:items.csv");
+    await app.press("label:items.csv");
+    await app.keyboard.press("space");
+    await app.waitFor("Showing first 250 rows");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-nav-preview");
+    await app.waitFor("CSV / TSV preview rows");
+    await app.press("label:100 rows");
+    await app.waitUntil(() => JSON.parse(app.storage()["explorer.prefs.v1"] ?? "{}").previewTableRows === 100);
+    await app.press("label:Close Settings tab");
+    await app.waitFor("id:settings-view", { state: "gone" });
+    await app.press("label:items.csv");
+    await app.keyboard.press("space");
+    await app.waitFor("Showing first 100 rows");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+    await app.rightClick("label:tables.zip");
+    await app.press("label:Browse archive");
+    await app.waitFor("id:archive-view-banner");
+    await app.waitFor("label:items.tsv");
+    await app.press("label:items.tsv");
+    await app.keyboard.press("space");
+    await app.waitFor("Showing first 100 rows");
+    await app.waitFor("2 columns • 300 rows");
   } finally {
     FileSystem.deleteEntries([root]);
   }
