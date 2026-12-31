@@ -499,7 +499,8 @@ test("Quick Look restores table scroll after reopening a file", async () => {
 });
 
 test("previews audio and video files in Quick Look with native players", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  const app = await open(APP_ENTRY, { ...DESKTOP, clock: {} });
+  const clock = app.clock!;
   await app.waitFor("App.tsx");
 
   const tempBase = `${FileSystem.currentDir()}\\.nsh`;
@@ -522,8 +523,19 @@ test("previews audio and video files in Quick Look with native players", async (
     await app.waitFor("id:video-preview");
     await app.waitFor("1×");
 
-    // Escape closes Quick Look cleanly
+    // Windows needs a source-free frame before the native player is removed.
+    await app.waitFor("id:video-player");
+    clock.pause();
     await app.keyboard.press("escape");
+    expect(app.shows("id:video-player-empty")).toBe(true);
+    clock.resume();
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    await app.keyboard.press("space");
+    await app.waitFor("id:video-player");
+    await app.keyboard.press("left");
+    await app.waitFor("id:audio-preview");
+    await app.keyboard.press("space");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
   } finally {
     try {

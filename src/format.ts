@@ -1,6 +1,6 @@
 import { formatBytes, folderTitleFromPath } from "../sdk/format";
 export { formatBytes, folderTitleFromPath };
-import { locale, localeSettings, type LocaleSettings } from "nsh";
+import { locale, localeSettings, platform, type LocaleSettings } from "nsh";
 import { fileURLToPath, pathToFileURL } from "url";
 import type { FileEntry, FileKind } from "explorer-fs";
 import { OsShell } from "os-shell";
@@ -344,6 +344,12 @@ export function fileUrlToPath(uri: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Media Foundation can treat percent-encoded Unicode as a literal filename.
+ * Give NSH the Windows path so its media backend escapes only URL delimiters. */
+export function mediaPlaybackSource(url: string, os = platform.os): string {
+  return os === "windows" && url.startsWith("file:") ? fileUrlToPath(url) ?? url : url;
 }
 
 /** Deduplicates and converts a list of `file:` URLs into valid local paths. */

@@ -2,7 +2,7 @@ import { containerShape, mediaOverlayStyle, panelStyle, previewStyle } from "../
 import type { VideoRef } from "nsh";
 import { bindPreviewMedia } from "./mediaSession";
 import { AudioPlayer, cleanup, effect, linkedSignal, signal, Video, View } from "nsh";
-import { formatBytes } from "../../format";
+import { formatBytes, mediaPlaybackSource } from "../../format";
 import { t } from "../../i18n";
 import {
   previewMediaAutoPlay,
@@ -189,11 +189,12 @@ export function VideoPreviewBody(props: {
               class="relative flex-1 min-h-0 items-center justify-center bg-background"
             >
               <Video
+                testID={props.fileUrl ? "video-player" : "video-player-empty"}
                 ref={(r) => (videoRef = r)}
-                src={props.fileUrl}
+                src={mediaPlaybackSource(props.fileUrl)}
                 controls={false}
-                paused={paused()}
-                muted={muted()}
+                paused={!props.fileUrl || paused()}
+                muted={!props.fileUrl || muted()}
                 repeat={loop()}
                 rate={rate()}
                 progressUpdateInterval={50}
@@ -446,7 +447,7 @@ export function AudioPreviewBody(props: {
     if (!url) return;
 
     try {
-      const next = new AudioPlayer(url, {
+      const next = new AudioPlayer(mediaPlaybackSource(url), {
         volume: initMuted ? 0 : 0.85,
         rate: 1,
         loop: initLoop,

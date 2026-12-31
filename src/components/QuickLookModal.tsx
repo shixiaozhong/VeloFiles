@@ -98,15 +98,32 @@ export function QuickLookModal() {
     return { entry: target, ...await inspectFileWithPlugins(target, limitBytes) };
   });
 
+  // Windows can keep playing a detached <Video>. Clear its source while it is
+  // still mounted, then allow the next frame to remove it or switch files.
+  const videoReleased = linkedSignal(() => {
+    void quickLookEntry()?.path;
+    return false;
+  });
   // Atomically commit new entry + preview payload together so header metadata and body swap in one frame.
   const committed = computed<QuickLookSnapshot | null>((prev: QuickLookSnapshot | null | undefined) => {
     const target = quickLookEntry();
+    if (prev?.data.mode === "video" && prev.entry.path !== target?.path && !videoReleased()) return prev;
     if (!target || previewRes.state() === "errored") return null;
     const snap = previewRes();
     if (snap && snap.entry.path === target.path) {
       return snap;
     }
     return prev ?? null;
+  });
+
+  const releasingVideo = computed(() => {
+    const snap = committed();
+    return snap?.data.mode === "video" && snap.entry.path !== quickLookEntry()?.path;
+  });
+  effect(() => {
+    if (!releasingVideo() || videoReleased()) return;
+    const frame = requestAnimationFrame(() => videoReleased.set(true));
+    return () => cancelAnimationFrame(frame);
   });
 
   const svgViewMode = linkedSignal<"rendered" | "source">(() => {
@@ -257,7 +274,7 @@ export function QuickLookModal() {
     );
   };
 
-  const isOpen = computed(() => quickLookEntry() !== null);
+  const isOpen = computed(() => quickLookEntry() !== null || releasingVideo());
   const previewFailure = computed(() => {
     if (previewRes.state() !== "errored") return null;
     const error = previewRes.error();
@@ -842,7 +859,7 @@ export function QuickLookModal() {
                             <VideoPreviewBody
                               path={entry().path}
                               name={entry().name}
-                              fileUrl={activeData()?.fileUrl ?? ""}
+                              fileUrl={releasingVideo() ? "" : activeData()?.fileUrl ?? ""}
                               onOpenExternal={() => {
                                 const target = quickLookEntry() ?? entry();
                                 closeQuickLook();

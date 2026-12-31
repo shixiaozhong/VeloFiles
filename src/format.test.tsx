@@ -8,6 +8,7 @@ import {
   displayEntryName,
   fileUrlsToPaths,
   fileUrlToPath,
+  mediaPlaybackSource,
   pathToFileUrl,
   formatDate,
   formatDateWithSettings,
@@ -29,6 +30,17 @@ test("decodes file: URLs for Windows paths, Chinese filenames, and UNC shares", 
       "",
     ]),
   ).toEqual(["F:\\repos\\nsh-file-explorer\\App.tsx"]);
+});
+
+test("Windows media playback uses native paths for Unicode filenames and UNC shares", () => {
+  for (const path of ["C:\\视频\\演示 #1+100%.webm", "\\\\server\\share\\音乐 %20.mp3"]) {
+    const url = pathToFileUrl(path);
+    expect(mediaPlaybackSource(url, "windows")).toBe(path);
+    expect(mediaPlaybackSource(url, "macos")).toBe(url);
+  }
+  const remote = "https://example.com/demo%20video.webm";
+  expect(mediaPlaybackSource(remote, "windows")).toBe(remote);
+  expect(mediaPlaybackSource("", "windows")).toBe("");
 });
 
 test("file URLs use canonical drives and UNC hosts and preserve literal filename characters", () => {
