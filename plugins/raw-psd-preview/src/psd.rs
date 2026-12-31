@@ -18,6 +18,8 @@ use crate::encode::linear_to_srgb_u8;
 const MAX_PSD_DIMENSION: u32 = 300_000;
 const MAX_RESOURCE_THUMB_BYTES: u32 = 32 * 1024 * 1024;
 const MAX_LAYER_COUNT: usize = 4096;
+// Allow two bytes per sample byte even for one-byte literal runs, plus padding.
+const MAX_PACKED_ROW_BYTES: usize = MAX_PSD_DIMENSION as usize * 4 * 2 + 1024;
 
 #[derive(Debug, Clone, Copy)]
 struct PsdHeader {
@@ -204,7 +206,7 @@ pub fn decode_psd<R: Read + Seek>(
         };
         // Per Adobe spec, layer_info_len is rounded up to a multiple of 2.
         if layer_info_len % 2 != 0 {
-            layer_info_len += 1;
+            layer_info_len = layer_info_len.saturating_add(1);
         }
         let info_start = reader.stream_position().map_err(|e| e.to_string())?;
         let info_end = info_start
@@ -297,7 +299,7 @@ fn scan_image_resources<R: Read + Seek>(
             break;
         };
         // Pascal string (1 length byte + name_len bytes) padded to an even byte count.
-        let name_skip = name_len as i64 + if (1 + name_len) % 2 == 1 { 1 } else { 0 };
+        let name_skip = i64::from(name_len) + i64::from(name_len.is_multiple_of(2));
         if reader.seek(SeekFrom::Current(name_skip)).is_err() {
             break;
         }
@@ -358,7 +360,7 @@ fn decode_embedded_thumbnail<R: Read + Seek>(
             .or_else(|_| image::load_from_memory(&payload))
             .map_err(|e| format!("Embedded PSD JPEG thumbnail decode failed: {e}"))?
     } else if format == 0 && width > 0 && height > 0 {
-        let row_bytes = ((width * 24).div_ceil(32) * 4) as usize;
+        let row_bytes = (width as usize * 3).next_multiple_of(4);
         if payload.len() < row_bytes.saturating_mul(height as usize) {
             return Err("Truncated raw PSD thumbnail resource.".to_owned());
         }
@@ -457,6 +459,8 @@ fn decode_merged_image_data<R: Read + Seek>(
     };
 
     let mut planes = vec![vec![0u8; plane_len]; needed_channels];
+    // Transfer curves apply to linear color samples, never to opacity.
+    let linear_color = |ch: usize| ch < base_ch && matches!(header.color_mode, 1 | 3);
 
     match compression {
         0 => {
@@ -483,7 +487,7 @@ fn decode_merged_image_data<R: Read + Seek>(
                             &row_buf,
                             header.width as usize,
                             header.depth,
-                            header.color_mode,
+                            linear_color(ch),
                             1,
                             &mut plane[oy * out_w as usize..(oy + 1) * out_w as usize],
                         );
@@ -500,7 +504,7 @@ fn decode_merged_image_data<R: Read + Seek>(
                             &row_buf,
                             header.width as usize,
                             header.depth,
-                            header.color_mode,
+                            linear_color(ch),
                             step,
                             &mut plane[oy * out_w as usize..(oy + 1) * out_w as usize],
                         );
@@ -524,12 +528,17 @@ fn decode_merged_image_data<R: Read + Seek>(
 
             let needed_rows = needed_channels * (header.height as usize);
             let mut row_lengths = Vec::with_capacity(needed_rows);
+            let mut remaining = file_len - rle_data_start;
             for _ in 0..needed_rows {
                 let len = if header.version == 2 {
                     read_u32_be(reader)?
                 } else {
                     read_u16_be(reader)? as u32
                 };
+                if len as usize > MAX_PACKED_ROW_BYTES || u64::from(len) > remaining {
+                    return Err("Invalid PSD RLE scanline length.".into());
+                }
+                remaining -= u64::from(len);
                 row_lengths.push(len);
             }
 
@@ -559,14 +568,13 @@ fn decode_merged_image_data<R: Read + Seek>(
                     reader
                         .read_exact(&mut comp_buf)
                         .map_err(|e| format!("Truncated PSD RLE scanline: {e}"))?;
-                    row_buf.fill(0);
-                    decode_packbits(&comp_buf, &mut row_buf);
+                    decode_packbits(&comp_buf, &mut row_buf)?;
                     let oy = sy / step;
                     sample_row_to_u8(
                         &row_buf,
                         header.width as usize,
                         header.depth,
-                        header.color_mode,
+                        linear_color(ch),
                         step,
                         &mut plane[oy * out_w as usize..(oy + 1) * out_w as usize],
                     );
@@ -578,7 +586,6 @@ fn decode_merged_image_data<R: Read + Seek>(
             let mut z = ZlibDecoder::new(reader);
             let mut row_buf = vec![0u8; raw_row_bytes];
             for (ch, plane) in planes.iter_mut().enumerate() {
-                let _ = ch;
                 for sy in 0..header.height as usize {
                     z.read_exact(&mut row_buf)
                         .map_err(|e| format!("PSD ZIP stream decode failed: {e}"))?;
@@ -593,7 +600,7 @@ fn decode_merged_image_data<R: Read + Seek>(
                         &row_buf,
                         header.width as usize,
                         header.depth,
-                        header.color_mode,
+                        linear_color(ch),
                         step,
                         &mut plane[oy * out_w as usize..(oy + 1) * out_w as usize],
                     );
@@ -619,8 +626,8 @@ fn decode_merged_image_data<R: Read + Seek>(
     Ok(DynamicImage::ImageRgba8(rgba))
 }
 
-/// Decodes Apple/Photoshop PackBits RLE bytes into `dst` (stopping safely if `src` or `dst` ends).
-pub(crate) fn decode_packbits(src: &[u8], dst: &mut [u8]) {
+/// Decode one complete scanline or TIFF chunk. Ignore padding after the last run.
+pub(crate) fn decode_packbits(src: &[u8], dst: &mut [u8]) -> Result<(), String> {
     let mut si = 0usize;
     let mut di = 0usize;
     while si < src.len() && di < dst.len() {
@@ -628,12 +635,12 @@ pub(crate) fn decode_packbits(src: &[u8], dst: &mut [u8]) {
         si += 1;
         if header >= 0 {
             let count = (header as usize) + 1;
-            let avail_src = src.len() - si;
-            let avail_dst = dst.len() - di;
-            let n = count.min(avail_src).min(avail_dst);
-            dst[di..di + n].copy_from_slice(&src[si..si + n]);
-            si += count.min(avail_src);
-            di += n;
+            if count > src.len() - si || count > dst.len() - di {
+                return Err("Invalid PackBits literal run.".into());
+            }
+            dst[di..di + count].copy_from_slice(&src[si..si + count]);
+            si += count;
+            di += count;
         } else if header != -128 {
             if si >= src.len() {
                 break;
@@ -641,11 +648,17 @@ pub(crate) fn decode_packbits(src: &[u8], dst: &mut [u8]) {
             let val = src[si];
             si += 1;
             let count = (1 - (header as isize)) as usize;
-            let n = count.min(dst.len() - di);
-            dst[di..di + n].fill(val);
-            di += n;
+            if count > dst.len() - di {
+                return Err("Invalid PackBits repeat run.".into());
+            }
+            dst[di..di + count].fill(val);
+            di += count;
         }
     }
+    if di != dst.len() {
+        return Err("Incomplete PackBits data.".into());
+    }
+    Ok(())
 }
 
 fn undo_zip_prediction(row: &mut [u8], width: usize, depth: u16) {
@@ -689,7 +702,7 @@ fn sample_row_to_u8(
     row: &[u8],
     width: usize,
     depth: u16,
-    color_mode: u16,
+    is_linear_hdr: bool,
     step: usize,
     out: &mut [u8],
 ) {
@@ -723,7 +736,6 @@ fn sample_row_to_u8(
             }
         }
         32 => {
-            let is_linear_hdr = color_mode == 3 || color_mode == 1;
             for (ox, dst) in out.iter_mut().enumerate() {
                 let sx = (ox * step).min(width - 1);
                 let o = sx * 4;
@@ -1052,7 +1064,7 @@ fn composite_visible_layers<R: Read + Seek>(
                             {
                                 section_divider = Some(div_type);
                             }
-                            let next_pos = dstart.saturating_add((alen + 1) & !1);
+                            let next_pos = dstart.saturating_add(alen.saturating_add(1) & !1);
                             if next_pos > extra_end
                                 || reader.seek(SeekFrom::Start(next_pos)).is_err()
                             {
@@ -1110,8 +1122,17 @@ fn composite_visible_layers<R: Read + Seek>(
     let mut canvas = RgbaImage::new(out_w, out_h);
 
     for (idx, layer) in layers.iter().enumerate() {
-        let lw = (layer.right - layer.left).max(0) as usize;
-        let lh = (layer.bottom - layer.top).max(0) as usize;
+        let lw = layer.right.saturating_sub(layer.left).max(0) as usize;
+        let lh = layer.bottom.saturating_sub(layer.top).max(0) as usize;
+        let layer_end = layer
+            .channels
+            .iter()
+            .try_fold(
+                reader.stream_position().map_err(|e| e.to_string())?,
+                |pos, (_, len)| pos.checked_add(*len),
+            )
+            .filter(|&pos| pos <= lref.section_end)
+            .ok_or("Invalid PSD layer channel range.")?;
 
         if !effective_visible[idx]
             || lw == 0
@@ -1119,9 +1140,8 @@ fn composite_visible_layers<R: Read + Seek>(
             || lw > MAX_PSD_DIMENSION as usize
             || lh > MAX_PSD_DIMENSION as usize
         {
-            let skip_total: u64 = layer.channels.iter().map(|(_, len)| *len).sum();
             reader
-                .seek(SeekFrom::Current(skip_total as i64))
+                .seek(SeekFrom::Start(layer_end))
                 .map_err(|e| e.to_string())?;
             continue;
         }
@@ -1242,13 +1262,16 @@ fn read_layer_channel_u8<R: Read + Seek>(
 
     match comp {
         0 => {
+            if rem < raw_row_bytes * height {
+                return Err("Truncated layer channel.".into());
+            }
             for y in 0..height {
                 reader.read_exact(&mut row_buf).map_err(|e| e.to_string())?;
                 sample_row_to_u8(
                     &row_buf,
                     width,
                     depth,
-                    3,
+                    false,
                     1,
                     &mut out[y * width..(y + 1) * width],
                 );
@@ -1260,25 +1283,29 @@ fn read_layer_channel_u8<R: Read + Seek>(
                 return Err("Truncated layer RLE table.".to_owned());
             }
             let mut counts = Vec::with_capacity(height);
+            let mut remaining = rem - height * entry_bytes;
             for _ in 0..height {
                 let c = if version == 2 {
                     read_u32_be(reader)? as usize
                 } else {
                     read_u16_be(reader)? as usize
                 };
+                if c > MAX_PACKED_ROW_BYTES || c > remaining {
+                    return Err("Invalid layer RLE scanline length.".into());
+                }
+                remaining -= c;
                 counts.push(c);
             }
             let mut cbuf = Vec::new();
             for (y, &cl) in counts.iter().enumerate() {
                 cbuf.resize(cl, 0);
                 reader.read_exact(&mut cbuf).map_err(|e| e.to_string())?;
-                row_buf.fill(0);
-                decode_packbits(&cbuf, &mut row_buf);
+                decode_packbits(&cbuf, &mut row_buf)?;
                 sample_row_to_u8(
                     &row_buf,
                     width,
                     depth,
-                    3,
+                    false,
                     1,
                     &mut out[y * width..(y + 1) * width],
                 );
@@ -1296,7 +1323,7 @@ fn read_layer_channel_u8<R: Read + Seek>(
                     &row_buf,
                     width,
                     depth,
-                    3,
+                    false,
                     1,
                     &mut out[y * width..(y + 1) * width],
                 );
@@ -1305,4 +1332,49 @@ fn read_layer_channel_u8<R: Read + Seek>(
         other => return Err(format!("Unsupported layer channel compression ({other}).")),
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn float_opacity_is_not_gamma_corrected() {
+        let header = PsdHeader {
+            version: 1,
+            channels: 4,
+            height: 1,
+            width: 1,
+            depth: 32,
+            color_mode: 3,
+        };
+        let mut bytes = 0u16.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&0.5f32.to_be_bytes().repeat(4));
+        let len = bytes.len() as u64;
+        let image = decode_merged_image_data(
+            &mut Cursor::new(bytes),
+            len,
+            header,
+            None,
+            false,
+            false,
+            128,
+        )
+        .unwrap();
+        assert_eq!(image.to_rgba8().get_pixel(0, 0).0, [188, 188, 188, 128]);
+    }
+
+    #[test]
+    fn rejects_incomplete_packbits_and_invalid_psb_row_lengths() {
+        let mut row = [0; 3];
+        assert!(decode_packbits(&[2, 1], &mut row).is_err());
+        assert!(decode_packbits(&[255, 1], &mut row).is_err());
+        decode_packbits(&[254, 7], &mut row).unwrap();
+        assert_eq!(row, [7; 3]);
+        let mut bytes = 1u16.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&8u32.to_be_bytes());
+        let err = read_layer_channel_u8(&mut Cursor::new(bytes), 6, 1, 1, 8, 2).unwrap_err();
+        assert!(err.contains("scanline length"));
+    }
 }

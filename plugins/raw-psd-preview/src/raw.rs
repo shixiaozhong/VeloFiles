@@ -1629,18 +1629,25 @@ fn select_demosaic_ifds(ifds: &mut [RawIfdInfo]) -> Vec<RawIfdInfo> {
 }
 
 fn decompress_chunk(raw: &[u8], compression: u16, expected_len: usize) -> Result<Vec<u8>, String> {
+    // Strips and padded tiles have their own dimensions, independent of the sensor bounds.
+    if expected_len > 256 * 1024 * 1024 {
+        return Err("RAW chunk exceeds the preview memory budget.".into());
+    }
     match compression {
-        1 => Ok(raw.to_vec()),
+        1 => raw
+            .get(..expected_len)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| "Truncated RAW chunk.".into()),
         8 | 32946 => {
-            let mut z = ZlibDecoder::new(raw);
-            let mut out = Vec::with_capacity(expected_len);
-            z.read_to_end(&mut out)
+            let mut out = vec![0; expected_len];
+            ZlibDecoder::new(raw)
+                .read_exact(&mut out)
                 .map_err(|e| format!("RAW Deflate chunk decode failed: {e}"))?;
             Ok(out)
         }
         32773 => {
             let mut out = vec![0u8; expected_len];
-            decode_packbits(raw, &mut out);
+            decode_packbits(raw, &mut out)?;
             Ok(out)
         }
         other => Err(format!("Unsupported RAW chunk compression ({other}).")),
@@ -1715,11 +1722,15 @@ fn decode_raw_ifd<R: Read + Seek>(
     let total_samples = w
         .checked_mul(h)
         .and_then(|p| p.checked_mul(spp))
-        .ok_or("Overflow")?;
+        .filter(|&n| n <= 192 * 1024 * 1024)
+        .ok_or("RAW samples exceed the preview memory budget.")?;
     let mut samples = vec![0u16; total_samples];
 
     if !ifd.strip_offsets.is_empty() && ifd.strip_offsets.len() == ifd.strip_byte_counts.len() {
         let rps = (ifd.rows_per_strip as usize).clamp(1, h);
+        if ifd.strip_offsets.len() < h.div_ceil(rps) {
+            return Err("Incomplete RAW strip table.".into());
+        }
         let row_samples = w * spp;
         let row_bytes = (row_samples * (bps as usize)).div_ceil(8);
         for (idx, (&soff_rel, &slen)) in ifd
@@ -1744,14 +1755,8 @@ fn decode_raw_ifd<R: Read + Seek>(
             reader.read_exact(&mut comp).map_err(|e| e.to_string())?;
             let expected = rows_here * row_bytes;
             let raw = decompress_chunk(&comp, ifd.compression, expected)?;
-            for r in 0..rows_here {
-                let slice_start = r * row_bytes;
-                if slice_start >= raw.len() {
-                    break;
-                }
-                let slice_end = (slice_start + row_bytes).min(raw.len());
-                let unpacked =
-                    unpack_samples_u16(&raw[slice_start..slice_end], row_samples, bps, tc.le);
+            for (r, row) in raw.chunks_exact(row_bytes).enumerate() {
+                let unpacked = unpack_samples_u16(row, row_samples, bps, tc.le);
                 let dst_start = (y0 + r) * row_samples;
                 samples[dst_start..dst_start + row_samples].copy_from_slice(&unpacked);
             }
@@ -1766,7 +1771,12 @@ fn decode_raw_ifd<R: Read + Seek>(
         let tiles_across = w.div_ceil(tw);
         let tile_row_samples = tw * spp;
         let tile_row_bytes = (tile_row_samples * (bps as usize)).div_ceil(8);
-        let expected_tile_bytes = th * tile_row_bytes;
+        let expected_tile_bytes = th
+            .checked_mul(tile_row_bytes)
+            .ok_or("RAW tile size overflow")?;
+        if ifd.tile_offsets.len() < tiles_across * h.div_ceil(th) {
+            return Err("Incomplete RAW tile table.".into());
+        }
 
         for (tidx, (&toff_rel, &tlen)) in ifd
             .tile_offsets
@@ -1791,15 +1801,10 @@ fn decode_raw_ifd<R: Read + Seek>(
             let raw = decompress_chunk(&comp, ifd.compression, expected_tile_bytes)?;
             let copy_w = (w - tx).min(tw);
             let copy_h = (h - ty).min(th);
-            for r in 0..copy_h {
-                let s0 = r * tile_row_bytes;
-                if s0 >= raw.len() {
-                    break;
-                }
-                let s1 = (s0 + tile_row_bytes).min(raw.len());
-                let unpacked = unpack_samples_u16(&raw[s0..s1], tile_row_samples, bps, tc.le);
+            for (r, row) in raw.chunks_exact(tile_row_bytes).take(copy_h).enumerate() {
+                let unpacked = unpack_samples_u16(row, copy_w * spp, bps, tc.le);
                 let dst_off = ((ty + r) * w + tx) * spp;
-                samples[dst_off..dst_off + copy_w * spp].copy_from_slice(&unpacked[..copy_w * spp]);
+                samples[dst_off..dst_off + copy_w * spp].copy_from_slice(&unpacked);
             }
         }
     } else {
@@ -1841,10 +1846,12 @@ fn decode_raw_ifd<R: Read + Seek>(
         } else {
             (2usize, 2usize)
         };
-        let pat: &[u8] = if ifd.cfa_pattern.len() >= pw * ph {
-            &ifd.cfa_pattern[..pw * ph]
+        let pat: &[u8] = if ifd.cfa_pattern.is_empty() && (pw, ph) == (2, 2) {
+            &[0, 1, 1, 2] // Default RGGB only for a missing 2x2 pattern.
         } else {
-            &[0, 1, 1, 2] // Default RGGB
+            ifd.cfa_pattern
+                .get(..pw * ph)
+                .ok_or("Incomplete RAW CFA pattern.")?
         };
         let color_at = |x: usize, y: usize| -> u8 {
             let c = pat[(y % ph) * pw + (x % pw)];
@@ -2013,5 +2020,44 @@ fn decode_with_windows_wic(file: &mut File) -> Result<DynamicImage, String> {
             CoUninitialize();
         }
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::{Cursor, Write};
+
+    #[test]
+    fn constrains_raw_chunk_output_and_rejects_truncation() {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&[1, 2, 3, 4]).unwrap();
+        let encoded = encoder.finish().unwrap();
+        assert_eq!(decompress_chunk(&encoded, 8, 2).unwrap(), [1, 2]);
+        assert!(decompress_chunk(&encoded, 8, 5).is_err());
+        assert!(decompress_chunk(&[1], 1, 2).is_err());
+        assert!(decompress_chunk(&[], 32773, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn incomplete_cfa_pattern_returns_an_error() {
+        let info = RawIfdInfo {
+            width: 3,
+            height: 2,
+            bits_per_sample: vec![8],
+            samples_per_pixel: 1,
+            compression: 1,
+            photometric: 32803,
+            rows_per_strip: 2,
+            strip_offsets: vec![0],
+            strip_byte_counts: vec![6],
+            cfa_repeat_dim: [2, 3],
+            cfa_pattern: vec![0, 1, 1, 2],
+            ..Default::default()
+        };
+        let tc = TiffCursor { base: 0, le: true };
+        let result = decode_raw_ifd(&mut Cursor::new([1; 6]), &tc, 6, &info, 128);
+        assert!(result.unwrap_err().contains("CFA pattern"));
     }
 }

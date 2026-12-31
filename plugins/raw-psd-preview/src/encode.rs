@@ -179,7 +179,7 @@ pub fn encode_image_data_uri(
     let keep_alpha = transparency == TransparencyMode::Preserve && has_non_opaque_alpha(&resized);
 
     if keep_alpha {
-        let rgba = resized.to_rgba8();
+        let rgba = resized.into_rgba8();
         let (rw, rh) = rgba.dimensions();
         let mut buf = Vec::with_capacity((rw as usize * rh as usize).min(4 * 1024 * 1024));
         // `Sub` filter avoids running all 5 adaptive heuristics per scanline, cutting PNG encode
@@ -189,6 +189,20 @@ pub fn encode_image_data_uri(
         encoder
             .write_image(rgba.as_raw(), rw, rh, ColorType::Rgba8.into())
             .map_err(|e| format!("PNG encode failed: {e}"))?;
+        // Keep the base64 data URI and its JSON envelope inside the 64 MiB preview frame.
+        if buf.len() > 47 * 1024 * 1024 {
+            if rw.max(rh) <= 3072 {
+                return Err("PNG exceeds the preview response limit.".into());
+            }
+            drop(buf);
+            return encode_image_data_uri(
+                DynamicImage::ImageRgba8(rgba),
+                3072,
+                jpeg_quality,
+                transparency,
+                fast_resize,
+            );
+        }
         let mut uri = String::with_capacity(22 + (buf.len() * 4).div_ceil(3));
         uri.push_str("data:image/png;base64,");
         base64_append(&buf, &mut uri);
