@@ -146,6 +146,57 @@ test("Quick Look falls back for a failed table plugin and retries other preview 
   }
 });
 
+test("Quick Look reuses prefetched plugin images and skips unrelated previewers", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "preview-cache-" + Date.now());
+  try {
+    for (const name of ["a.photo", "b.photo", "c.docdemo"]) FileSystem.createFile(root, name);
+    const data = await FilePreview.inspect(FileSystem.currentDir() + "\\assets\\icon.png", 4096);
+    const id = "official.test-image-preview";
+    const plugin = {
+      id, verifiedOfficial: true, publisher: "Test", installDir: root, approval: "test",
+      manifestJson: JSON.stringify({
+        id, name: "Image preview", version: "1.0.0", runtime: "sidecar", entry: "preview.exe",
+        contributes: { previewers: [
+          { id: "photo", extensions: ["photo"] },
+          { id: "document", extensions: ["docdemo"] },
+        ] },
+      }),
+    };
+    const requests: string[] = [];
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "plugin-host": {
+          "PluginHost.scanPluginInventory": { installed: [plugin], legacyOfficialIds: [] },
+          "PluginHost.setPluginDisabled": () => {},
+        },
+        "file-preview": {
+          "FilePreview.runPreviewSidecar": (_id: string, _exe: string, _path: string, request: string) => {
+            requests.push(JSON.parse(request).name);
+            return data;
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:a.photo");
+    await app.press("label:a.photo");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-image-preview");
+    await app.waitUntil(() => requests.length >= 2);
+    expect(requests).toEqual(["a.photo", "b.photo"]);
+    await app.keyboard.press("right");
+    await app.wait(150);
+    await app.keyboard.press("left");
+    await app.wait(150);
+    expect(requests).toEqual(["a.photo", "b.photo"]);
+    await app.keyboard.press("escape");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("opens CSV previews with auto-fit columns and row headers", async () => {
   const app = await open(APP_ENTRY, builtinPreviewDesktop);
   await app.waitFor("App.tsx");

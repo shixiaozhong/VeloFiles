@@ -35,6 +35,7 @@ import {
   openEntry,
   openSettings,
   parseArchiveViewPath,
+  prewarmPluginPreviews,
   previewCodeWrap,
   previewMarkdownMode,
   previewTextMaxKb,
@@ -217,6 +218,47 @@ export function QuickLookModal() {
         void FilePreview.renderSvg(n.path, 1600).catch(() => {});
       }
     }
+  });
+
+  let previousIndex = -1;
+  let direction = 1;
+  effect(() => {
+    const current = quickLookEntry();
+    if (!current) {
+      previousIndex = -1;
+      direction = 1;
+      return;
+    }
+    const snap = committed();
+    if (snap?.source !== "plugin" || snap.entry.path !== current.path || snap.data.mode !== "image") return;
+    const list = visibleEntries();
+    const idx = list.findIndex((e) => e.path === current.path);
+    if (idx < 0 || list.length < 2) return;
+    if (previousIndex >= 0 && previousIndex !== idx) {
+      const distance = (idx - previousIndex + list.length) % list.length;
+      direction = distance <= list.length / 2 ? 1 : -1;
+    }
+    previousIndex = idx;
+
+    const seen = new Set([current.path]);
+    const neighbors: FileEntry[] = [];
+    for (const delta of [direction, 2 * direction, -direction]) {
+      const entry = list[(idx + delta + list.length) % list.length];
+      if (entry && !entry.isDir && !seen.has(entry.path) && !parseArchiveViewPath(entry.path)) {
+        seen.add(entry.path);
+        neighbors.push(entry);
+      }
+    }
+    if (!neighbors.length) return;
+    const limit = previewTextMaxKb() * 1024;
+    let cancel: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      cancel = prewarmPluginPreviews(current, neighbors, limit);
+    }, 50);
+    return () => {
+      clearTimeout(timer);
+      cancel?.();
+    };
   });
 
   const isPasswordBlocked = () => {

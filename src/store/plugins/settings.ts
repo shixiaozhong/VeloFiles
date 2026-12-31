@@ -15,6 +15,14 @@ const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
 const _disabledPluginIds = signal<string[]>([]);
 const _pluginSettings = signal<Record<string, Record<string, string | number | boolean>>>({});
 const _migratedIds = signal<string[]>([]);
+const _pluginDisabledListeners = new Set<(pluginId: string) => void>();
+
+export function onPluginDisabled(listener: (pluginId: string) => void): () => void {
+  _pluginDisabledListeners.add(listener);
+  return () => {
+    _pluginDisabledListeners.delete(listener);
+  };
+}
 
 export const disabledPluginIds = () => _disabledPluginIds();
 export const migratedIds = () => _migratedIds();
@@ -76,8 +84,14 @@ export const settingsHydrated: Promise<void> = Storage.getItem(PLUGINS_STORAGE_K
 export function setPluginPreference(pluginId: string, enabled: boolean): void {
   const cur = new Set(_disabledPluginIds());
   PluginHost.setPluginDisabled(pluginId, !enabled);
-  if (enabled) cur.delete(pluginId);
-  else cur.add(pluginId);
+  if (enabled) {
+    cur.delete(pluginId);
+  } else {
+    cur.add(pluginId);
+    for (const listener of _pluginDisabledListeners) {
+      listener(pluginId);
+    }
+  }
   _disabledPluginIds.set(Array.from(cur));
   persistPluginPrefs();
 }
