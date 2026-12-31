@@ -1,0 +1,32 @@
+[package]
+name = "velofiles-raw-psd-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+plugin-process = { path = "../../sdk/rust/plugin-process" }
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com",
+] }
+
+[dev-dependencies]
+plugin-process = { path = "../../sdk/rust/plugin-process", features = ["host"] }
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
