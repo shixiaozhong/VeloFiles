@@ -10,7 +10,6 @@ import { isMiddleAuxClick } from "./explorerMouseInteractions";
 import { createFolderDropTarget } from "./fileDrag";
 import { createExternalFolderTarget } from "./externalDrop";
 import {
-  archiveViewPath,
   canGoBack,
   canGoForward,
   canGoUp,
@@ -24,11 +23,8 @@ import {
   goForward,
   goUp,
   HOME_VIEW_PATH,
-  isArchiveView,
-  isBrowsableArchivePath,
   isHomeView,
   isLinuxView,
-  isNonDirectoryPath,
   isAppPage,
   isReleaseNotesView,
   isSettingsView,
@@ -57,6 +53,7 @@ import {
   setSearchScope,
   shortcutLabel,
   showHidden,
+  submitAddress,
   tagColorFromPath,
   tagDef,
   toggleDetailsPane,
@@ -434,15 +431,13 @@ export function AddressBar(props: {
     clearBlurTimer();
     const idx = selectedIdx();
     const list = suggestions();
-    const rawPicked = idx >= 0 && idx < list.length ? list[idx].path : pathDraft().trim();
-    const picked =
-      rawPicked && !isArchiveView(rawPicked) && isBrowsableArchivePath(rawPicked)
-        ? archiveViewPath(rawPicked)
-        : rawPicked;
-    setEditingPath(false);
-    if (picked && picked !== currentPath()) {
-      navigate(picked);
+    if (idx >= 0 && idx < list.length) {
+      commitSuggestion(list[idx].path);
+      return;
     }
+    const draft = pathDraft();
+    setEditingPath(false);
+    void submitAddress(draft);
   };
 
   const stepSuggestion = (delta: -1 | 1) => {

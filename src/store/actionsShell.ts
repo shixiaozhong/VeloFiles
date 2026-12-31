@@ -1,5 +1,5 @@
 // OS shell commands, folder pinning, tagging, tab opening, and folder-size actions.
-import { Clipboard } from "nsh";
+import { Clipboard, platform } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import {
@@ -9,7 +9,7 @@ import {
   isBrowsableArchivePath,
   parseArchiveViewPath,
 } from "../archivePath";
-import { fileUrlsToPaths, folderTitleFromPath } from "../format";
+import { fileUrlToPath, fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { localizedTagLabel, t } from "../i18n";
 import { calculateFolderSizes } from "./folderSizes";
 import { isFavorite, toggleFavorite } from "./prefs";
@@ -27,12 +27,63 @@ import {
   primarySelectedEntry,
   setActivePane,
   type PaneId,
+  type TabsStore,
 } from "./tabs";
 import { terminalApp, terminalCustomPath } from "./prefs";
 import { addTagToPaths, type TagColor } from "./tags";
 import { currentWindowId } from "./windows";
 import { captureActionOrigin, showNotice, type ActionOrigin } from "./actionsCore";
 import { openArchiveInnerEntry } from "./actionsArchive";
+
+const addressRequests = new WeakMap<TabsStore, Record<PaneId, number>>();
+
+/** Only explicit address submissions may launch programs. Navigation and search stay path-only. */
+export async function submitAddress(raw: string, pane: PaneId = activePane()) {
+  const input = raw.trim();
+  const { tabs, ui } = captureActionOrigin();
+  const tab = tabs.activeTabId();
+  const current = tabs.paneState(pane).path;
+  // An earlier network lookup may finish after the user submitted another address.
+  let requests = addressRequests.get(tabs);
+  if (!requests) {
+    requests = { left: 0, right: 0 };
+    addressRequests.set(tabs, requests);
+  }
+  const request = ++requests[pane];
+  if (!input || input === current) return;
+
+  const internal = isNonDirectoryPath(input);
+  if (internal || platform.os !== "windows") {
+    tabs.navigate(!internal && isBrowsableArchivePath(input) ? archiveViewPath(input) : input, pane);
+    return;
+  }
+
+  const stillCurrent = () =>
+    requests[pane] === request &&
+    tabs.activeTabId() === tab &&
+    tabs.paneState(pane).path === current &&
+    (pane === "left" || tabs.dualPaneEnabled());
+  const directory = isNonDirectoryPath(current) ? "" : current;
+  try {
+    const value = /^file:/i.test(input) ? fileUrlToPath(input) : input;
+    if (!value) throw new Error(t("nativeErrors.doesNotExist", { name: input }));
+    const { kind, target, parameters } = await OsShell.resolveAddress(value, directory);
+    if (!stillCurrent()) return;
+    if (kind === "directory") {
+      tabs.navigate(target, pane);
+    } else if (kind === "file" && isBrowsableArchivePath(target)) {
+      tabs.navigate(archiveViewPath(target), pane);
+    } else if (kind === "program") {
+      await OsShell.openAddressProgram(target, parameters, directory);
+    } else if (kind === "shell") {
+      OsShell.openInSystemExplorer(target);
+    } else {
+      OsShell.openExternal(target);
+    }
+  } catch (err) {
+    if (stillCurrent()) showNotice(err instanceof Error ? err.message : String(err), true, ui);
+  }
+}
 
 export function openInTerminal(targetPath?: string) {
   const path = targetPath ?? paneState(activePane()).path;

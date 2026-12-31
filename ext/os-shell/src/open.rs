@@ -46,6 +46,15 @@ pub(crate) fn prepare_shell_launch(raw: &str) -> Result<(String, Option<PathBuf>
 }
 
 pub fn open_external(path: &str) -> Result<(), String> {
+    shell_execute(path, None)
+}
+
+/// Ordinary file opens use the file's parent. Address commands supply a working directory
+/// and a separate parameter string for ShellExecuteExW.
+pub(crate) fn shell_execute(
+    path: &str,
+    #[cfg_attr(not(windows), allow(unused_variables))] command: Option<(PathBuf, String)>,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
@@ -56,7 +65,17 @@ pub fn open_external(path: &str) -> Result<(), String> {
         use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL};
         use windows::core::{HRESULT, PCWSTR};
 
-        let (target, working_dir) = prepare_shell_launch(path)?;
+        let (target, working_dir, params) = match command {
+            Some((dir, args)) => (
+                path.to_owned(),
+                Some(dir),
+                (!args.is_empty()).then(|| wide(&args)),
+            ),
+            None => {
+                let (target, dir) = prepare_shell_launch(path)?;
+                (target, dir, None)
+            }
+        };
         let owner_raw = unsafe { GetForegroundWindow() }.0 as isize;
         let display = path.to_owned();
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
@@ -86,6 +105,9 @@ pub fn open_external(path: &str) -> Result<(), String> {
                     hwnd: HWND(owner_raw as *mut _),
                     lpVerb: PCWSTR::null(),
                     lpFile: PCWSTR(file_w.as_ptr()),
+                    lpParameters: params
+                        .as_ref()
+                        .map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
                     lpDirectory: dir_w
                         .as_ref()
                         .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
@@ -231,7 +253,7 @@ pub fn open_in_vscode(path: &str) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 

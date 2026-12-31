@@ -7,12 +7,9 @@ import { folderTitleFromPath, type SortKey } from "../../format";
 import { t } from "../../i18n";
 import {
   activePane,
-  archiveViewPath,
   goBack,
   goUp,
   HOME_VIEW_PATH,
-  isArchiveView,
-  isBrowsableArchivePath,
   isHomeView,
   isLinuxView,
   isPaneBeingDragged,
@@ -32,6 +29,7 @@ import {
   setSort,
   setViewMode,
   splitPaneToNewTab,
+  submitAddress,
   swapDualPanes,
   syncPaneToOther,
   toggleDualPane,
@@ -327,12 +325,8 @@ export function DualPaneHeader(props: { pane: PaneId }) {
   const commitEdit = () => {
     clearSelectTimers();
     const raw = draft().trim();
-    const picked =
-      raw && !isArchiveView(raw) && isBrowsableArchivePath(raw) ? archiveViewPath(raw) : raw;
     editing.set(false);
-    if (picked && picked !== path()) {
-      navigate(picked, pane());
-    }
+    void submitAddress(raw, pane());
   };
 
   const allSegs = () => panePathSegments(pane());

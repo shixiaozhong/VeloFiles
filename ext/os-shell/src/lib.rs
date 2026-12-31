@@ -3,6 +3,7 @@
 //! Exports [`OsShell`] to TSX for Recycle Bin / Trash, mounted drives & capacity,
 //! native Windows shell file icons, and launching files with default system apps.
 
+mod address;
 mod cloud_wsl;
 mod context_menu;
 mod default_handler;
@@ -29,6 +30,7 @@ mod window_focus;
 
 use nsh_core::prelude::*;
 
+pub use address::{AddressKind, AddressTarget};
 pub use cloud_wsl::{CloudDriveItem, WslDistroItem};
 pub use context_menu::ShellMenuResult;
 pub use default_handler::ShellIntegrationStatus;
@@ -273,6 +275,39 @@ impl OsShell {
         {
             let _ = requests;
             Vec::new()
+        }
+    }
+
+    /// Resolves a submitted Windows address without opening it. Disk and network lookups run off the UI thread.
+    pub async fn resolve_address(
+        input: String,
+        directory: String,
+    ) -> Result<AddressTarget, String> {
+        #[cfg(windows)]
+        return blocking(move || address::resolve(&input, &directory))
+            .await
+            .map_err(|e| e.to_string())?;
+        #[cfg(not(windows))]
+        {
+            let _ = (input, directory);
+            Err("Windows address resolution is unavailable.".into())
+        }
+    }
+
+    /// Starts a resolved Windows program with its original argument string in the browsing directory.
+    pub async fn open_address_program(
+        program: String,
+        parameters: String,
+        directory: String,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        return blocking(move || address::launch(program, parameters, directory))
+            .await
+            .map_err(|e| e.to_string())?;
+        #[cfg(not(windows))]
+        {
+            let _ = (program, parameters, directory);
+            Err("Windows address commands are unavailable.".into())
         }
     }
 

@@ -116,6 +116,7 @@ export {
   revealPathInExplorer,
   runAsAdministrator,
   setAsDesktopWallpaper,
+  submitAddress,
   addDroppedUrisToShelf,
   tagDroppedUrisWithColor,
   tagPathsWithColor,
