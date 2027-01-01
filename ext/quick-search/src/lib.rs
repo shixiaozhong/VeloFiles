@@ -16,12 +16,13 @@ mod matcher;
 mod ntfs;
 mod pinyin_util;
 mod service_ipc;
+mod size_changes;
 mod types;
 mod volume;
 
 use nsh_core::prelude::*;
 
-pub use types::{IndexStatus, MruEntry, SearchHit, SearchResponse};
+pub use types::{FolderSizeChanges, IndexStatus, MruEntry, SearchHit, SearchResponse};
 
 /// Internal shared runtime helpers consumed by the standalone `VeloFilesIndexService` binary.
 #[doc(hidden)]
@@ -36,6 +37,7 @@ pub mod svc_runtime {
         PipeResponse, SERVICE_DISPLAY_NAME, SERVICE_NAME, SetupFailure, installed_service_exe_path,
         legacy_service_exe_path, send_request,
     };
+    pub use crate::size_changes::volume_changes;
     pub use crate::volume::VolumeIndex;
 }
 
@@ -51,6 +53,20 @@ pub struct QuickSearch;
 
 #[module]
 impl QuickSearch {
+    /// Consult only an already active index. Unsupported services return an empty cursor.
+    pub async fn folder_size_changes(root: String, cursor: String) -> FolderSizeChanges {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || index::folder_size_changes(root, cursor))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            index::folder_size_changes(root, cursor)
+        }
+    }
+
     /// Returns the current indexing state, backend mode (`"ntfs-mft"` or `"fallback"`),
     /// Administrator elevation status, and file/app counts.
     pub fn status() -> IndexStatus {

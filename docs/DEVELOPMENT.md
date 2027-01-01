@@ -56,6 +56,16 @@ nsh check
 - Copies preserve symbolic links and Windows directory junctions, including broken links, without copying their targets. Relative links resolve from their new location. If a link cannot be created, choose Skip or Cancel. A new folder copy can skip just that link. Moves and overwrites skip the whole affected item to protect the source and the previous destination.
 - To schedule a job, specify its `priority` and await `task.ready` before opening the native job. Stop if it resolves to `false` or the handle has been disposed. The limit counts jobs and excludes internal worker threads and the shared search index service. Windows disk scanning, deduplication scans and folder-size workers also request background thread mode.
 
+## Folder sizes and the search index
+
+Global search and automatic folder sizes have independent switches. Enabling search alone does not collect sizes. Turning off automatic calculation cancels only the pane's automatic job. A manual calculation always rescans.
+
+With both switches on and a ready NTFS index, the first scan runs under the current user's permissions and aggregates sizes from the leaves up. The process keeps up to 32,768 complete directory totals. The list caches up to 2,000 display results. The service uses the existing search journal cursor and parent links to send invalidation keys. Directory totals stay in the client process.
+
+Foreground panes check tracked volumes every three seconds. A file change invalidates its containing directory and ancestors. Moving a directory also invalidates the old and new subtrees. A journal gap, index rebuild or history overflow invalidates the affected volume. Older services, unavailable journals and paths outside the index use regular scanning.
+
+To verify the indexed path, use the service built from this branch or an elevated in-process index. On NTFS, create two sibling trees and wait for their totals. Edit a deeply nested file and check the total and size sort order. Move a subtree between siblings and check both totals. Exercise all four switch combinations and confirm manual recalculation still works with search off.
+
 ## Testing
 
 ```powershell

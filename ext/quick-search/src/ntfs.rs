@@ -503,8 +503,16 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
 
 /// Polls new NTFS USN Journal events since `vol.next_usn` and applies creates/renames/deletes in place.
 ///
-/// Returns the number of applied mutations.
-pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
+/// Returns the number of applied mutations, or None for a failed or partial read.
+pub fn poll_usn_updates(vol: &mut VolumeIndex) -> Option<usize> {
+    let result = read_updates(vol);
+    if result.is_none() {
+        vol.size_changes = Default::default();
+    }
+    result
+}
+
+fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
     #[cfg(windows)]
     {
         use std::mem::size_of;
@@ -517,19 +525,19 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
         use windows::Win32::System::IO::DeviceIoControl;
         use windows::Win32::System::Ioctl::{
             FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V0, USN_REASON_CLOSE,
-            USN_REASON_FILE_CREATE, USN_REASON_FILE_DELETE, USN_REASON_RENAME_NEW_NAME,
-            USN_REASON_RENAME_OLD_NAME, USN_RECORD_V2,
+            USN_REASON_DATA_EXTEND, USN_REASON_DATA_OVERWRITE, USN_REASON_DATA_TRUNCATION,
+            USN_REASON_FILE_CREATE, USN_REASON_FILE_DELETE, USN_REASON_HARD_LINK_CHANGE,
+            USN_REASON_RENAME_NEW_NAME, USN_REASON_RENAME_OLD_NAME,
+            USN_REASON_REPARSE_POINT_CHANGE, USN_REASON_SECURITY_CHANGE, USN_RECORD_V2,
         };
         use windows::core::PCWSTR;
 
         use crate::volume::{FRN_MASK, NTFS_ROOT_FRN};
 
         if vol.journal_id == 0 {
-            return 0;
+            return None;
         }
-        let Some(letter) = vol.root.chars().next() else {
-            return 0;
-        };
+        let letter = vol.root.chars().next()?;
         let dev_path = format!(r"\\.\{}:", letter.to_ascii_uppercase());
         let dev_wide: Vec<u16> = std::ffi::OsStr::new(&dev_path)
             .encode_wide()
@@ -547,12 +555,20 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
                 None,
             )
         }) else {
-            return 0;
+            return None;
         };
 
         let mut buf_u64 = vec![0u64; 4096];
         let buf_byte_len = (buf_u64.len() * size_of::<u64>()) as u32;
         let mut applied = 0usize;
+        let mut caught_up = false;
+        let size_mask = USN_REASON_DATA_EXTEND
+            | USN_REASON_DATA_TRUNCATION
+            | USN_REASON_DATA_OVERWRITE
+            | USN_REASON_HARD_LINK_CHANGE
+            | USN_REASON_REPARSE_POINT_CHANGE
+            | USN_REASON_SECURITY_CHANGE;
+        let track_sizes = vol.size_changes.active();
 
         // Drain up to 64 MiB of USN records per catch-up so large software installs or archive
         // extractions after idle never get truncated mid-journal; exits early as soon as caught up.
@@ -563,7 +579,8 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
                     | USN_REASON_FILE_DELETE
                     | USN_REASON_RENAME_NEW_NAME
                     | USN_REASON_RENAME_OLD_NAME
-                    | USN_REASON_CLOSE,
+                    | USN_REASON_CLOSE
+                    | if track_sizes { size_mask } else { 0 },
                 ReturnOnlyOnClose: 0,
                 Timeout: 0,
                 BytesToWaitFor: 0,
@@ -583,12 +600,19 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
                     None,
                 )
             };
-            if ok.is_err() || returned <= 8 {
+            if ok.is_err() || returned < 8 {
                 break;
             }
 
             let next_usn = buf_u64[0] as i64;
+            if next_usn < vol.next_usn {
+                break;
+            }
             vol.next_usn = next_usn;
+            if returned == 8 {
+                caught_up = true;
+                break;
+            }
 
             let base_ptr = buf_u64.as_ptr() as *const u8;
             let total = returned as usize;
@@ -597,13 +621,41 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
             while offset + size_of::<USN_RECORD_V2>() <= total {
                 let rec = unsafe { &*(base_ptr.add(offset) as *const USN_RECORD_V2) };
                 let rec_len = rec.RecordLength as usize;
-                if rec_len == 0 || offset + rec_len > total {
+                if rec.MajorVersion != 2
+                    || rec_len < size_of::<USN_RECORD_V2>()
+                    || !rec_len.is_multiple_of(8)
+                    || offset + rec_len > total
+                {
                     break;
                 }
 
                 let frn = rec.FileReferenceNumber & FRN_MASK;
                 let parent_frn = rec.ParentFileReferenceNumber & FRN_MASK;
                 let reason = rec.Reason;
+                if track_sizes && reason & !USN_REASON_CLOSE != 0 {
+                    let is_dir = rec.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+                    let start = offset + rec.FileNameOffset as usize;
+                    let bytes = rec.FileNameLength as usize;
+                    if reason & USN_REASON_HARD_LINK_CHANGE != 0
+                        || start + bytes > offset + rec_len
+                        || bytes == 0
+                        || !start.is_multiple_of(2)
+                        || !bytes.is_multiple_of(2)
+                    {
+                        vol.size_changes = Default::default();
+                    } else {
+                        let dir = is_dir.then(|| {
+                            let name = unsafe {
+                                std::slice::from_raw_parts(
+                                    base_ptr.add(start) as *const u16,
+                                    bytes / 2,
+                                )
+                            };
+                            String::from_utf16_lossy(name)
+                        });
+                        vol.record_size_change(parent_frn, dir.as_deref(), rec.Usn);
+                    }
+                }
 
                 if (reason & USN_REASON_FILE_DELETE) != 0 {
                     vol.remove(frn);
@@ -633,8 +685,7 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
                 offset += rec_len;
             }
 
-            // If buffer wasn't nearly full, we caught up to the journal head.
-            if (returned as usize) < (buf_byte_len as usize) - 1024 {
+            if offset != total {
                 break;
             }
         }
@@ -643,11 +694,11 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> usize {
             let _ = CloseHandle(handle);
         }
 
-        applied
+        caught_up.then_some(applied)
     }
     #[cfg(not(windows))]
     {
         let _ = vol;
-        0
+        None
     }
 }

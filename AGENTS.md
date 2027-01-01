@@ -2,6 +2,11 @@
 
 只有用户明确要求调整版本时，才修改主程序版本号、Build、SDK 版本、扩展 API 版本、插件版本或 UI 构建号。开发、重构、测试、打包和提交本身都不授权升版。插件兼容性按扩展 API 判断，不能用主程序版本号替代。
 
+# Cargo 使用规则
+
+- 日常开发、编译、检查和测试使用 `cargo-fast`，例如 `cargo-fast build`、`cargo-fast check` 和 `cargo-fast test`。多个 worktree 共用构建缓存。
+- 正式打包和发布使用官方 `cargo`，包括主程序、索引服务、插件及签名工具的构建。打包前用 `cargo -V` 确认当前环境使用的是官方版本，避免 `cargo-fast` 忽略 `--target-dir` 导致打包脚本读取错误的产物。
+
 # 提交与 PR 合并
 
 - 有关联 Issue 的提交（包括 Squash 合并提交）必须在正文中单独写一行 `Refs #Issue编号`，例如 `Refs #36`。关联多个 Issue 时逐行列出，放在 `Co-authored-by` 之前。

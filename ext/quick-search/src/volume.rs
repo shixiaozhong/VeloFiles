@@ -175,6 +175,7 @@ pub struct VolumeIndex {
     pub journal_id: u64,
     /// Next USN cursor for incremental polling.
     pub next_usn: i64,
+    pub(crate) size_changes: crate::size_changes::History,
 }
 
 impl VolumeIndex {
@@ -202,6 +203,7 @@ impl VolumeIndex {
             live_count: 0,
             journal_id: 0,
             next_usn: 0,
+            size_changes: Default::default(),
         }
     }
 
@@ -454,8 +456,11 @@ impl VolumeIndex {
     }
 
     pub(crate) fn resolve_parent(&self, rec: &FileRecord) -> Option<String> {
+        self.resolve_directory(rec.parent_frn(), true)
+    }
+
+    pub(crate) fn resolve_directory(&self, mut cur: u64, search: bool) -> Option<String> {
         let mut chain: Vec<&str> = Vec::with_capacity(8);
-        let mut cur = rec.parent_frn();
         let mut hops = 0u32;
 
         while cur != NTFS_ROOT_FRN {
@@ -467,9 +472,10 @@ impl VolumeIndex {
             let dir_name = self.slice_name(node.name_off, node.name_len);
             let node_parent = node.parent_frn();
             // Skip deleted Windows Recycle Bin or NTFS internal $Extend subtrees.
-            if dir_name.eq_ignore_ascii_case("$Recycle.Bin")
-                || dir_name.eq_ignore_ascii_case("System Volume Information")
-                || (node_parent == NTFS_ROOT_FRN && dir_name.starts_with('$'))
+            if search
+                && (dir_name.eq_ignore_ascii_case("$Recycle.Bin")
+                    || dir_name.eq_ignore_ascii_case("System Volume Information")
+                    || (node_parent == NTFS_ROOT_FRN && dir_name.starts_with('$')))
             {
                 return None;
             }

@@ -2,7 +2,7 @@ import { PluginViews } from "./ExtensionSlots";
 import { observeDirectory, folderFor } from "../store/plugins/extensions/kernel";
 import { containerShape, panelStyle } from "../ui/chrome";
 import type { ListRef, ViewRef, WheelEvent } from "nsh";
-import { cleanup, computed, effect, linkedSignal, signal, View } from "nsh";
+import { cleanup, computed, effect, lifecycle, linkedSignal, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { folderTitleFromPath, groupEntries, type EntryGroup } from "../format";
 import { localizedTagLabel, t } from "../i18n";
@@ -11,6 +11,11 @@ import {
   activePane,
   activeTabId,
   autoCalculateFolderSizes,
+  quickSearchEnabled,
+  indexStatus,
+  refreshIndexedFolderSizes,
+  folderSizeInvalidations,
+  cancelAutomaticFolderSizes,
   calculateFolderSizes,
   cancelFolderSizeChannel,
   classifyArchivePasswordError,
@@ -495,18 +500,38 @@ export function FileListView(props: {
   });
 
   // Optionally auto-calculate uncached folder sizes in the active folder.
+  const canUseIndex = computed(() =>
+    autoCalculateFolderSizes() && quickSearchEnabled() &&
+    indexStatus().state === "ready" && indexStatus().usnWatching,
+  );
+  let previousIndexMode = false;
   effect(() => {
     const enabled = autoCalculateFolderSizes();
+    const useIndex = canUseIndex();
+    if (useIndex) void folderSizeInvalidations();
     const path = panePath();
     const list = entries();
     const channel = folderSizeChannel();
     const seq = ++folderSizeEffectSeq;
+    if (previousIndexMode !== useIndex) cancelAutomaticFolderSizes(channel);
+    previousIndexMode = useIndex;
     if (enabled && !isVirtualView(path)) {
       queueMicrotask(() => {
         if (paneScanDisposed || seq !== folderSizeEffectSeq) return;
-        calculateFolderSizes(list, { automatic: true, channel });
+        calculateFolderSizes(list, { automatic: true, channel, useIndex });
       });
+    } else {
+      cancelAutomaticFolderSizes(channel);
     }
+  });
+
+  // The listing watcher observes immediate children only. Deep writes do not
+  // necessarily change a displayed folder's mtime.
+  effect(() => {
+    if (!canUseIndex() || lifecycle() === "background" || isVirtualView(panePath())) return;
+    const path = panePath();
+    const timer = setInterval(() => refreshIndexedFolderSizes(path), 3000);
+    return () => clearInterval(timer);
   });
 
   observeDirectory(() => ["pane", ownerWindowId, pane()].join(":"), panePath, entries);

@@ -361,6 +361,19 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest, client: &File) -> PipeResponse {
             match req {
+                PipeRequest::FolderSizeChanges { root, cursor } => {
+                    let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
+                    let changes = if guard.state == "ready" {
+                        quick_search::svc_runtime::volume_changes(
+                            &mut guard.volumes,
+                            &root,
+                            &cursor,
+                        )
+                    } else {
+                        Default::default()
+                    };
+                    PipeResponse::FolderSizeChanges { changes }
+                }
                 PipeRequest::Heartbeat { idle } => {
                     let prev_idle = self.ui_idle.swap(idle, Ordering::AcqRel);
                     self.wake_if_standby();

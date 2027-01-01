@@ -1,6 +1,7 @@
 // Asynchronous cached folder-size calculation store for Details view and StatusBar.
 import { createJobChannels } from "./jobChannels";
 import { FileSystem, type FileEntry } from "explorer-fs";
+import { QuickSearch } from "quick-search";
 import { signal } from "nsh";
 
 export interface CachedFolderSize {
@@ -13,10 +14,18 @@ const MAX_CACHE_ENTRIES = 2000;
 
 const sizeCache = new Map<string, CachedFolderSize>();
 const _folderSizesVersion = signal(0);
+// Notify all mounted panes of journal evictions, independently of result writes.
+const invalidations = signal(0);
+export const folderSizeInvalidations = () => invalidations();
 const _calculatingPaths = signal<Record<string, boolean>>({});
 // Non-reactive ref-counted mirror so effects calling `calculateFolderSizes` never subscribe
 // to `_calculatingPaths` (which would otherwise form a reactive read/write feedback loop).
 const calculatingKeyCounts = new Map<string, number>();
+const cursors = new Map<string, string>();
+const checking = new Map<string, Promise<boolean>>();
+const requests = new Map<string, object>();
+const manual = new Set<string>();
+const changedDuringScan = new Set<string>();
 const channels = createJobChannels("folderSize", (id, notify) =>
   FileSystem.onFolderSizeProgress(id, notify),
 );
@@ -104,13 +113,72 @@ export function isFolderSizeCalculating(path: string): boolean {
 
 /** Cancels any active folder-size calculation running on `channel`. */
 export function cancelFolderSizeChannel(channel: string) {
+  requests.delete(channel);
   channels.stop(channel);
+}
+
+export function cancelAutomaticFolderSizes(channel: string) {
+  if (!manual.has(channel)) cancelFolderSizeChannel(channel);
+}
+
+// One ordered cursor per volume, shared by all panes. A disconnected/older
+// service, fallback index or unavailable journal never authorizes subtree reuse.
+function syncVolume(root: string): Promise<boolean> {
+  const pending = checking.get(root);
+  if (pending) return pending;
+  const previous = cursors.get(root) ?? "";
+  let check!: Promise<boolean>;
+  check = (async () => {
+    try {
+      const change = await QuickSearch.folderSizeChanges(root, previous);
+      if (checking.get(root) !== check) return false;
+      if (!change.cursor) return false;
+      if (change.reset || change.keys.length || change.subtrees.length) {
+        const displayed = [...new Set([...sizeCache.keys(), ...calculatingKeyCounts.keys()])]
+          .filter((key) => key.startsWith(root));
+        const removed = await FileSystem.applyFolderSizeChanges(
+          root, change.reset, change.keys, change.subtrees, displayed,
+        );
+        if (checking.get(root) !== check) return false;
+        let refresh = false;
+        for (const key of removed) {
+          if (calculatingKeyCounts.has(key)) changedDuringScan.add(key);
+          if (sizeCache.delete(key)) refresh = true;
+        }
+        if (refresh) {
+          _folderSizesVersion.update((n) => n + 1);
+          invalidations.update((n) => n + 1);
+        }
+      }
+      cursors.set(root, change.cursor);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  checking.set(root, check);
+  void check.then((ok) => {
+    if (checking.get(root) !== check) return;
+    checking.delete(root);
+    if (!ok && cursors.delete(root)) {
+      invalidateFolderSizesForDir(root);
+      invalidations.update((n) => n + 1);
+    }
+  });
+  return check;
+}
+
+/** Only poll volumes which successfully negotiated a journal checkpoint. */
+export function refreshIndexedFolderSizes(path: string) {
+  const root = path.replace(/\//g, "\\").toLowerCase().match(/^[a-z]:\\/)?.[0];
+  if (root && cursors.has(root)) void syncVolume(root);
 }
 
 /** Invalidates cached folder sizes for `dirPath` and nested child directories under it. */
 export function invalidateFolderSizesForDir(dirPath: string) {
   const dirKey = normalizeKey(dirPath);
   if (!dirKey) return;
+  FileSystem.forgetFolderSizes([dirPath]);
   const prefix = `${dirKey}\\`;
   let removed = false;
   for (const key of Array.from(sizeCache.keys())) {
@@ -129,8 +197,9 @@ export function invalidateFolderSizesForDir(dirPath: string) {
  * and their ancestor directories (exact ancestor keys only), preserving untouched sibling folders.
  */
 export function invalidateFolderSizesForPaths(paths: readonly string[]) {
-  if (paths.length === 0 || sizeCache.size === 0) return;
-  const subtreeKeys: string[] = [];
+  if (paths.length === 0) return;
+  FileSystem.forgetFolderSizes([...paths]);
+  if (sizeCache.size === 0 && calculatingKeyCounts.size === 0) return;
   const exactKeys = new Set<string>();
   const seenTargets = new Set<string>();
 
@@ -138,7 +207,6 @@ export function invalidateFolderSizesForPaths(paths: readonly string[]) {
     const key = normalizeKey(raw);
     if (!key || seenTargets.has(key)) continue;
     seenTargets.add(key);
-    subtreeKeys.push(key);
     exactKeys.add(key);
 
     let ancestor = parentKeyOf(key);
@@ -148,12 +216,21 @@ export function invalidateFolderSizesForPaths(paths: readonly string[]) {
     }
   }
 
-  if (subtreeKeys.length === 0) return;
-  const prefixes = subtreeKeys.map((k) => `${k}\\`);
+  if (seenTargets.size === 0) return;
+  const affected = (key: string) => {
+    if (exactKeys.has(key)) return true;
+    for (let parent = parentKeyOf(key); parent; parent = parentKeyOf(parent)) {
+      if (seenTargets.has(parent)) return true;
+    }
+    return false;
+  };
 
   let removed = false;
+  for (const key of calculatingKeyCounts.keys()) {
+    if (affected(key)) changedDuringScan.add(key);
+  }
   for (const key of Array.from(sizeCache.keys())) {
-    if (exactKeys.has(key) || prefixes.some((prefix) => key.startsWith(prefix))) {
+    if (affected(key)) {
       sizeCache.delete(key);
       removed = true;
     }
@@ -165,6 +242,9 @@ export function invalidateFolderSizesForPaths(paths: readonly string[]) {
 
 /** Clears all cached folder sizes without stopping active jobs. */
 export function clearFolderSizeCache() {
+  FileSystem.forgetFolderSizes([]);
+  cursors.clear();
+  checking.clear();
   if (sizeCache.size === 0) return;
   sizeCache.clear();
   _folderSizesVersion.update((n) => n + 1);
@@ -172,6 +252,9 @@ export function clearFolderSizeCache() {
 
 /** Stops all active folder-size subscriptions and workers on shutdown or reset. */
 export function cleanupFolderSizeJobs() {
+  requests.clear();
+  checking.clear();
+  changedDuringScan.clear();
   channels.stopAll();
   calculatingKeyCounts.clear();
   _calculatingPaths.set({});
@@ -181,16 +264,33 @@ export function cleanupFolderSizeJobs() {
 /** Starts or refreshes recursive size calculation for folder entries on a named channel. */
 export function calculateFolderSizes(
   entries: FileEntry[],
-  options?: { force?: boolean; channel?: string; automatic?: boolean },
+  options?: { force?: boolean; channel?: string; automatic?: boolean; useIndex?: boolean },
 ) {
   const force = options?.force ?? false;
   const channel = options?.channel ?? "manual";
   const dirs = entries.filter((e) => e.isDir);
+  if (options?.automatic && manual.has(channel)) return;
+  const ticket = {};
+  requests.set(channel, ticket);
   if (dirs.length === 0) {
-    if (force) channels.stop(channel);
+    if (force) cancelFolderSizeChannel(channel);
     return;
   }
+  const root = normalizeKey(dirs[0].path).match(/^[a-z]:\\/)?.[0];
+  if (!force && options?.useIndex && root && dirs.every((d) => normalizeKey(d.path).startsWith(root))) {
+    void syncVolume(root).then((ok) => {
+      if (requests.get(channel) === ticket) startScan(dirs, channel, false, true, ok ? root : undefined);
+    });
+    return;
+  }
+  if (force) invalidateFolderSizesForPaths(dirs.map((d) => d.path));
+  startScan(dirs, channel, force, !!options?.automatic);
+}
 
+function startScan(
+  dirs: FileEntry[], channel: string, force: boolean, automatic: boolean,
+  root?: string, retry = true,
+) {
   const seenKeys = new Set<string>();
   const uncachedDirs: FileEntry[] = [];
   let hasUnscheduledDir = false;
@@ -237,11 +337,14 @@ export function calculateFolderSizes(
   }
   const paths = queuedDirs.map((e) => e.path);
   let pendingKeys = queuedDirs.map((e) => normalizeKey(e.path));
+  const staleKeys = new Set<string>();
+  for (const key of pendingKeys) changedDuringScan.delete(key);
+  if (!automatic) manual.add(channel);
   updateCalculatingKeys(pendingKeys, true);
   channels.start(channel, {
     label: paths[0],
-    hidden: options?.automatic,
-    open: () => FileSystem.startFolderSizeJob(paths),
+    hidden: automatic,
+    open: () => root ? FileSystem.startIndexedFolderSizeJob(paths) : FileSystem.startFolderSizeJob(paths),
     poll(task, jobId) {
       const snap = FileSystem.pollFolderSizeJob(jobId);
       if (!snap) return "failed";
@@ -249,13 +352,17 @@ export function calculateFolderSizes(
         const doneKeys: string[] = [];
         for (const item of snap.newlyCompleted) {
           const key = normalizeKey(item.path);
+          doneKeys.push(key);
+          if (changedDuringScan.delete(key)) {
+            staleKeys.add(key);
+            continue;
+          }
           const modMs = modifiedByKey.get(key) ?? 0;
           setCacheEntry(key, {
             bytes: item.bytes,
             fileCount: item.fileCount,
             modifiedMs: modMs,
           });
-          doneKeys.push(key);
         }
         if (doneKeys.length > 0) {
           const doneSet = new Set(doneKeys);
@@ -267,9 +374,25 @@ export function calculateFolderSizes(
 
       task.report(queuedDirs.length - pendingKeys.length, queuedDirs.length);
       if (snap.cancelled) return "cancelled";
+      if (snap.done && (root || staleKeys.size)) {
+        // Recheck changes during a long scan. Retry affected roots once, without
+        // a recursive retry loop when the directory is continuously changing.
+        const ticket = requests.get(channel);
+        const checked = root ? syncVolume(root) : Promise.resolve(false);
+        void checked.then((ok) => {
+          if (!retry || !ticket || requests.get(channel) !== ticket) return;
+          const stale = queuedDirs.filter((e) => {
+            const key = normalizeKey(e.path);
+            return staleKeys.has(key) || (queuedDirs.length <= MAX_CACHE_ENTRIES && !sizeCache.has(key));
+          });
+          if (stale.length) startScan(stale, channel, false, automatic, ok ? root : undefined, false);
+        });
+      }
       return snap.done ? "completed" : null;
     },
     release(jobId) {
+      manual.delete(channel);
+      for (const key of pendingKeys) changedDuringScan.delete(key);
       if (pendingKeys.length) updateCalculatingKeys(pendingKeys, false);
       if (jobId !== undefined) FileSystem.releaseFolderSizeJob(jobId);
     },

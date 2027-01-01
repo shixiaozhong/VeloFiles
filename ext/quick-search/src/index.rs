@@ -76,6 +76,29 @@ fn engine() -> &'static SearchEngine {
     })
 }
 
+pub fn folder_size_changes(root: String, cursor: String) -> crate::FolderSizeChanges {
+    let eng = engine();
+    let service = {
+        let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
+        if guard.state != "ready" || !guard.usn_watching {
+            return Default::default();
+        }
+        match guard.mode.as_str() {
+            "service" => true,
+            "ntfs-mft" => false,
+            _ => return Default::default(),
+        }
+    };
+    if service {
+        return match service_ipc::send_request(&PipeRequest::FolderSizeChanges { root, cursor }) {
+            Ok(PipeResponse::FolderSizeChanges { changes }) => changes,
+            _ => Default::default(),
+        };
+    }
+    let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
+    crate::size_changes::volume_changes(&mut guard.volumes, &root, &cursor)
+}
+
 /// Updates whether the desktop UI is currently idle in the system tray and notifies
 /// `VeloFilesIndexService` immediately so it can enter/leave light sleep.
 pub fn set_idle(idle: bool) {

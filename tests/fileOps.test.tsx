@@ -2004,6 +2004,8 @@ test("tab path tooltips stay hidden during native file drag and return after rel
   const path = FileSystem.currentDir();
   const tab = "role:tab[" + path.split(/[\\/]/).pop() + "]";
   await app.waitFor("label:App.tsx");
+  await app.waitFor(tab);
+  await app.hover("label:App.tsx");
   await app.hover(tab);
   await app.wait(700);
   expect(app.texts()).toContain(path);

@@ -1,5 +1,15 @@
 use nsh_core::prelude::*;
 
+/// Opaque per-volume checkpoint and invalidation keys, never file sizes.
+#[derive(Debug, Clone, Default, JsObject, serde::Serialize, serde::Deserialize)]
+pub struct FolderSizeChanges {
+    /// Empty if this volume cannot be tracked.
+    pub cursor: String,
+    pub reset: bool,
+    pub keys: Vec<String>,
+    pub subtrees: Vec<String>,
+}
+
 /// Current state of the background quick-search index and app launcher.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct IndexStatus {

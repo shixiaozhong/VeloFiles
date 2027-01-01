@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
+use crate::size_cache::{CACHE, Total};
 use crate::types::{FolderSizeEntry, FolderSizeJobProgress};
 use nsh_core::prelude::Stop;
 use tokio::sync::mpsc;
@@ -33,7 +34,7 @@ impl FolderSizeState {
 }
 
 struct WorkQueueState {
-    items: VecDeque<(usize, PathBuf)>,
+    items: VecDeque<Arc<FolderAccum>>,
     active_workers: usize,
 }
 
@@ -43,7 +44,7 @@ struct WorkQueue {
 }
 
 impl WorkQueue {
-    fn new(initial: VecDeque<(usize, PathBuf)>) -> Self {
+    fn new(initial: VecDeque<Arc<FolderAccum>>) -> Self {
         Self {
             state: Mutex::new(WorkQueueState {
                 items: initial,
@@ -60,10 +61,25 @@ impl WorkQueue {
 }
 
 struct FolderAccum {
-    path: String,
+    path: PathBuf,
+    parent: Option<Arc<FolderAccum>>,
+    incomplete: AtomicBool,
     bytes: AtomicU64,
     file_count: AtomicU32,
     pending_dirs: AtomicUsize,
+}
+
+impl FolderAccum {
+    fn new(path: PathBuf, parent: Option<Arc<Self>>) -> Arc<Self> {
+        Arc::new(Self {
+            path,
+            parent,
+            incomplete: AtomicBool::new(false),
+            bytes: AtomicU64::new(0),
+            file_count: AtomicU32::new(0),
+            pending_dirs: AtomicUsize::new(1),
+        })
+    }
 }
 
 struct FolderSizeJob {
@@ -82,6 +98,7 @@ fn jobs_map() -> &'static Mutex<HashMap<u32, Arc<FolderSizeJob>>> {
 }
 
 struct DirScanOutcome {
+    incomplete: bool,
     bytes: u64,
     file_count: u32,
     subdirs: Vec<PathBuf>,
@@ -175,6 +192,7 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
     };
     let Ok(handle) = handle else {
         return Some(DirScanOutcome {
+            incomplete: true,
             bytes: 0,
             file_count: 0,
             subdirs: Vec::new(),
@@ -182,6 +200,7 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
     };
     if handle == INVALID_HANDLE_VALUE {
         return Some(DirScanOutcome {
+            incomplete: true,
             bytes: 0,
             file_count: 0,
             subdirs: Vec::new(),
@@ -195,6 +214,7 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
         }
     }
     let _guard = FindHandleGuard(handle);
+    let incomplete;
 
     let mut bytes = 0u64;
     let mut file_count = 0u32;
@@ -233,13 +253,15 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
             }
         }
 
-        let has_next = unsafe { FindNextFileW(handle, &mut data) }.is_ok();
-        if !has_next {
+        if let Err(error) = unsafe { FindNextFileW(handle, &mut data) } {
+            incomplete =
+                error.code() != windows::Win32::Foundation::ERROR_NO_MORE_FILES.to_hresult();
             break;
         }
     }
 
     Some(DirScanOutcome {
+        incomplete,
         bytes,
         file_count,
         subdirs,
@@ -253,6 +275,7 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
     }
     let Ok(entries) = fs::read_dir(dir) else {
         return Some(DirScanOutcome {
+            incomplete: true,
             bytes: 0,
             file_count: 0,
             subdirs: Vec::new(),
@@ -264,12 +287,18 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
     let mut subdirs = Vec::new();
     let mut inspected = 0u32;
 
-    for item in entries.flatten() {
+    let mut incomplete = false;
+    for item in entries {
+        let Ok(item) = item else {
+            incomplete = true;
+            continue;
+        };
         inspected = inspected.wrapping_add(1);
         if inspected & 63 == 0 && cancel.load(Ordering::Relaxed) {
             return None;
         }
         let Ok(ft) = item.file_type() else {
+            incomplete = true;
             continue;
         };
         if ft.is_symlink() {
@@ -280,10 +309,13 @@ fn scan_single_dir(dir: &Path, cancel: &AtomicBool) -> Option<DirScanOutcome> {
         } else if let Ok(meta) = item.metadata() {
             file_count = file_count.saturating_add(1);
             bytes = bytes.saturating_add(meta.len());
+        } else {
+            incomplete = true;
         }
     }
 
     Some(DirScanOutcome {
+        incomplete,
         bytes,
         file_count,
         subdirs,
@@ -300,7 +332,45 @@ fn emit_completed_folder(job: &FolderSizeJob, entry: FolderSizeEntry) {
     }
 }
 
-fn worker_loop(job: Arc<FolderSizeJob>, accums: Arc<Vec<FolderAccum>>) {
+// The last child owns propagation. Only requested roots publish UI progress.
+fn complete(job: &FolderSizeJob, mut dir: Arc<FolderAccum>, epoch: Option<u64>, mut cached: bool) {
+    loop {
+        let total = Total {
+            bytes: dir.bytes.load(Ordering::Acquire),
+            files: dir.file_count.load(Ordering::Acquire),
+        };
+        let incomplete = dir.incomplete.load(Ordering::Acquire);
+        if !incomplete
+            && !cached
+            && let Some(epoch) = epoch
+        {
+            CACHE.lock().unwrap().insert(epoch, &dir.path, total);
+        }
+        let Some(parent) = dir.parent.clone() else {
+            emit_completed_folder(
+                job,
+                FolderSizeEntry {
+                    path: dir.path.to_string_lossy().into_owned(),
+                    bytes: total.bytes as f64,
+                    file_count: total.files,
+                },
+            );
+            return;
+        };
+        if incomplete {
+            parent.incomplete.store(true, Ordering::Relaxed);
+        }
+        parent.bytes.fetch_add(total.bytes, Ordering::Relaxed);
+        parent.file_count.fetch_add(total.files, Ordering::Relaxed);
+        if parent.pending_dirs.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return;
+        }
+        dir = parent;
+        cached = false;
+    }
+}
+
+fn worker_loop(job: Arc<FolderSizeJob>, epoch: Option<u64>) {
     // This worker owns its thread until exit. Never change a UI or shared pool thread.
     #[cfg(windows)]
     {
@@ -336,58 +406,44 @@ fn worker_loop(job: Arc<FolderSizeJob>, accums: Arc<Vec<FolderAccum>>) {
             }
         };
 
-        let Some((folder_idx, mut current_dir)) = next_item else {
-            return;
-        };
-
-        // Process linear subdirectory chains on the same thread without touching the shared queue,
-        // and spill sibling subdirectories into the shared queue so idle workers help in parallel.
+        let Some(mut dir) = next_item else { return };
+        // Follow one child locally and offer the other branches to idle workers.
         loop {
             if job.cancel.load(Ordering::Relaxed) {
                 break;
             }
-            let Some(mut outcome) = scan_single_dir(&current_dir, &job.cancel) else {
+            let hit = epoch.and_then(|_| CACHE.lock().unwrap().get(&dir.path));
+            if let Some(total) = hit {
+                dir.bytes.store(total.bytes, Ordering::Relaxed);
+                dir.file_count.store(total.files, Ordering::Relaxed);
+                complete(&job, dir, epoch, true);
+                break;
+            }
+            let Some(mut outcome) = scan_single_dir(&dir.path, &job.cancel) else {
                 break;
             };
-
-            let acc = &accums[folder_idx];
-            if outcome.bytes > 0 {
-                acc.bytes.fetch_add(outcome.bytes, Ordering::Relaxed);
-            }
-            if outcome.file_count > 0 {
-                acc.file_count
-                    .fetch_add(outcome.file_count, Ordering::Relaxed);
-            }
-
-            if let Some(next_dir) = outcome.subdirs.pop() {
-                if !outcome.subdirs.is_empty() {
-                    acc.pending_dirs
-                        .fetch_add(outcome.subdirs.len(), Ordering::AcqRel);
-                    if let Ok(mut guard) = job.queue.state.lock() {
-                        for sub in outcome.subdirs {
-                            guard.items.push_back((folder_idx, sub));
-                        }
-                    }
-                    job.queue.cvar.notify_all();
-                }
-                current_dir = next_dir;
-                continue;
-            }
-
-            // Reached a leaf directory: release this thread's 1 unit of pending_dirs.
-            if acc.pending_dirs.fetch_sub(1, Ordering::AcqRel) == 1 {
-                emit_completed_folder(
-                    &job,
-                    FolderSizeEntry {
-                        path: acc.path.clone(),
-                        bytes: acc.bytes.load(Ordering::Acquire) as f64,
-                        file_count: acc.file_count.load(Ordering::Acquire),
-                    },
+            dir.bytes.store(outcome.bytes, Ordering::Relaxed);
+            dir.file_count.store(outcome.file_count, Ordering::Relaxed);
+            dir.incomplete.store(outcome.incomplete, Ordering::Relaxed);
+            dir.pending_dirs
+                .store(outcome.subdirs.len(), Ordering::Relaxed);
+            let Some(next) = outcome.subdirs.pop() else {
+                complete(&job, dir, epoch, false);
+                break;
+            };
+            if !outcome.subdirs.is_empty() {
+                let mut guard = job.queue.state.lock().unwrap();
+                guard.items.extend(
+                    outcome
+                        .subdirs
+                        .into_iter()
+                        .map(|path| FolderAccum::new(path, Some(dir.clone()))),
                 );
+                drop(guard);
+                job.queue.cvar.notify_all();
             }
-            break;
+            dir = FolderAccum::new(next, Some(dir));
         }
-
         if let Ok(mut guard) = job.queue.state.lock() {
             guard.active_workers = guard.active_workers.saturating_sub(1);
             if guard.items.is_empty() && guard.active_workers == 0 {
@@ -397,8 +453,7 @@ fn worker_loop(job: Arc<FolderSizeJob>, accums: Arc<Vec<FolderAccum>>) {
     }
 }
 
-fn run_folder_size_job(job: Arc<FolderSizeJob>, paths: Vec<String>) {
-    let mut accums = Vec::new();
+fn run_folder_size_job(job: Arc<FolderSizeJob>, paths: Vec<String>, epoch: Option<u64>) {
     let mut initial_work = VecDeque::new();
 
     for raw_path in paths {
@@ -426,22 +481,13 @@ fn run_folder_size_job(job: Arc<FolderSizeJob>, paths: Vec<String>) {
             continue;
         }
 
-        let idx = accums.len();
-        accums.push(FolderAccum {
-            path: raw_path.clone(),
-            bytes: AtomicU64::new(0),
-            file_count: AtomicU32::new(0),
-            pending_dirs: AtomicUsize::new(1),
-        });
-        initial_work.push_back((idx, PathBuf::from(raw_path)));
+        initial_work.push_back(FolderAccum::new(PathBuf::from(raw_path), None));
     }
 
-    if !accums.is_empty() {
+    if !initial_work.is_empty() {
         if let Ok(mut guard) = job.queue.state.lock() {
             guard.items = initial_work;
         }
-
-        let accums = Arc::new(accums);
         let worker_count = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2)
@@ -450,16 +496,15 @@ fn run_folder_size_job(job: Arc<FolderSizeJob>, paths: Vec<String>) {
         let mut handles = Vec::with_capacity(worker_count - 1);
         for _ in 1..worker_count {
             let job_clone = Arc::clone(&job);
-            let accums_clone = Arc::clone(&accums);
             if let Ok(handle) = std::thread::Builder::new()
                 .name("folder-size".to_owned())
-                .spawn(move || worker_loop(job_clone, accums_clone))
+                .spawn(move || worker_loop(job_clone, epoch))
             {
                 handles.push(handle);
             }
         }
 
-        worker_loop(Arc::clone(&job), accums);
+        worker_loop(Arc::clone(&job), epoch);
 
         for handle in handles {
             let _ = handle.join();
@@ -495,11 +540,16 @@ fn register_job(total_folders: u32) -> Arc<FolderSizeJob> {
 
 /// Starts a background recursive size calculation job for `paths` and returns its `job_id`.
 pub fn start_folder_size_job(paths: Vec<String>) -> u32 {
+    start_job(paths, false)
+}
+
+pub fn start_job(paths: Vec<String>, indexed: bool) -> u32 {
+    let epoch = indexed.then(|| CACHE.lock().unwrap().epoch);
     let job = register_job(paths.len() as u32);
     let job_id = job.id;
     if !paths.is_empty() {
         std::thread::spawn(move || {
-            run_folder_size_job(job, paths);
+            run_folder_size_job(job, paths, epoch);
         });
     }
 
@@ -589,6 +639,48 @@ pub fn cancel_all_folder_size_jobs() {
 mod tests {
     use super::*;
     use mpsc::error::TryRecvError;
+
+    fn scan_indexed(root: &Path) -> FolderSizeEntry {
+        let id = start_job(vec![root.to_string_lossy().into_owned()], true);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            assert!(std::time::Instant::now() < deadline);
+            let mut result = poll_folder_size_job(id).unwrap();
+            if let Some(entry) = result.newly_completed.pop() {
+                assert_eq!(result.total_folders, 1);
+                assert_eq!(result.completed_folders, 1);
+                release_folder_size_job(id);
+                return entry;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn scan_reuses_complete_children_and_only_recounts_dirty_branches() {
+        let _guard = crate::size_cache::CACHE_TEST.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("velofiles-cache-{}", std::process::id()));
+        let a = root.join("a");
+        let b = root.join("b");
+        let leaf = a.join("leaf");
+        fs::create_dir_all(&leaf).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(leaf.join("file"), b"123").unwrap();
+        fs::write(b.join("file"), b"4567").unwrap();
+        let first = scan_indexed(&root);
+        assert_eq!((first.bytes, first.file_count), (7.0, 2));
+        assert_eq!(CACHE.lock().unwrap().get(&leaf).unwrap().bytes, 3);
+        fs::write(leaf.join("file"), b"changed").unwrap();
+        assert_eq!(scan_indexed(&leaf).bytes, 3.0);
+        crate::size_cache::forget(vec![leaf.join("file").to_string_lossy().into_owned()]);
+        assert!(CACHE.lock().unwrap().get(&a).is_none());
+        assert!(CACHE.lock().unwrap().get(&root).is_none());
+        assert_eq!(CACHE.lock().unwrap().get(&b).unwrap().bytes, 4);
+        let updated = scan_indexed(&root);
+        assert_eq!((updated.bytes, updated.file_count), (11.0, 2));
+        crate::size_cache::forget(vec![root.to_string_lossy().into_owned()]);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn folder_size_notifications_coalesce_until_drained_and_wake_on_finish() {

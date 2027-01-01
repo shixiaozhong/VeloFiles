@@ -1,12 +1,56 @@
 import { expect, open, test } from "nsh/test";
 import type { IndexStatus } from "quick-search";
-import { APP_ENTRY, DESKTOP } from "./testHelpers";
+import { FileSystem } from "explorer-fs";
+import { APP_ENTRY, DESKTOP, enterFolder } from "./testHelpers";
 
 const connected: IndexStatus = {
   mode: "service", state: "ready", serviceInstalled: true, serviceConnected: true,
   serviceUpdateAvailable: true, indexedFiles: 412, indexedApps: 3, indexedVolumes: ["C:"],
   usnWatching: true, scanMs: 15, isElevated: false,
 };
+
+test("folder sizes use an active index and recover after a journal reset or old service", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "sizes-index-" + Date.now());
+  const dir = FileSystem.createDir(root, "indexed-child");
+  const file = FileSystem.createDir(dir, "deep") + "\\example.txt";
+  let cursor = "first";
+  let reads = 0;
+  try {
+    FileSystem.writeTextFile(file, "1234567");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "quick-search": {
+          "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
+          "QuickSearch.folderSizeChanges": (_root: string, from: string) => {
+            reads++;
+            return { cursor, reset: from !== cursor, keys: [], subtrees: [] };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:indexed-child");
+    expect(reads).toBe(0);
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.type("id:settings-search-input", "folder size");
+    await app.press("label:Auto-calculate folder sizes");
+    await enterFolder(app, root);
+    await app.waitFor("7 B");
+    await app.waitUntil(() => reads >= 2);
+    // A write in a grandchild need not touch the listed directory's mtime.
+    FileSystem.writeTextFile(file, "1234567890123");
+    cursor = "rebuilt";
+    await app.waitFor("13 B", { timeout: 8000 });
+    FileSystem.writeTextFile(file, "1234567890123456789");
+    cursor = "";
+    await app.waitFor("19 B", { timeout: 8000 });
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
 
 test("service update awaits the helper, reports rollback and lets the user retry", async () => {
   let snap = connected;
@@ -105,4 +149,48 @@ test("disabling search discards an old status request without restarting indexin
   resolveProbe({ ...connected, state: "idle", mode: "idle" });
   await app.wait(50);
   expect(starts).toBe(0);
+});
+
+test("automatic folder sizes work independently when global search is disabled", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "sizes-local-" + Date.now());
+  let reads = 0;
+  try {
+    const dir = FileSystem.createDir(root, "local-child");
+    FileSystem.writeTextFile(FileSystem.createDir(dir, "deep") + "\\example.txt", "12345678901");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "quick-search": {
+          "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
+          "QuickSearch.stopIndex": null,
+          "QuickSearch.folderSizeChanges": () => {
+            reads++;
+            return { cursor: "", reset: false, keys: [], subtrees: [] };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await app.press("label:Settings");
+    await app.press("id:settings-nav-launcher");
+    await app.press("label:Enable Quick Launcher and Search");
+    await app.press("label:Close Settings tab");
+    await app.waitFor("id:settings-view", { state: "gone" });
+    await enterFolder(app, root);
+    await app.waitFor("label:local-child");
+    await app.wait(100);
+    expect(app.shows("11 B")).toBe(false);
+    expect(reads).toBe(0);
+
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.type("id:settings-search-input", "folder size");
+    await app.waitFor("Auto-calculate folder sizes");
+    await app.press("label:Auto-calculate folder sizes");
+    await enterFolder(app, root);
+    await app.waitFor("11 B");
+    expect(reads).toBe(0);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
 });
