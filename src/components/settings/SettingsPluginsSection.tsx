@@ -4,7 +4,7 @@ import { settingsPanel } from "../../store/plugins/extensions/registry";
 import { SearchField } from "../../ui/SearchField";
 import { choiceHover, choicePress, choiceStyle, compactPress, containerShape, focusRing, panelStyle, rowFeedback, rowShape, segmentStyle, segmentTrack } from "../../ui/chrome";
 // Official plugin catalog, installed plugin settings and runtime activity.
-import { cleanup, computed, effect, keymap, linkedSignal, signal, View } from "nsh";
+import { cleanup, computed, effect, keymap, linkedSignal, signal, untracked, View } from "nsh";
 import { Button as BaseButton, Tab, Tabs } from "nsh/base";
 import { t } from "../../i18n";
 import {
@@ -24,6 +24,7 @@ import {
   pickFile,
   isInstallingPlugin,
   localizedPluginText,
+  markPluginUpdatesSeen,
   needsPluginMigration,
   officialCatalog,
   pendingPluginMigrations,
@@ -34,6 +35,7 @@ import {
   showNotice,
   toasts,
   uninstallPluginById,
+  unreadPluginUpdateCount,
   type InstalledPlugin,
   type OfficialPluginCatalogItem,
   type PluginCategory,
@@ -403,6 +405,7 @@ export function SettingsPluginsSection(props: {
   showCard: ShowCardFn;
   tabKey: string;
   resetSubpageSeq: () => number;
+  sectionActive: boolean;
 }) {
   const initialPluginsState =
     requestedSettingsEntry()?.section === "plugins"
@@ -410,9 +413,16 @@ export function SettingsPluginsSection(props: {
       : getSettingsTabState(props.tabKey)?.plugins;
 
   let prevTabReqSeq = requestedSettingsEntry()?.seq ?? 0;
+  let prevTabResetSeq = props.resetSubpageSeq();
   let lastActiveTab: PluginsViewTab = initialPluginsState?.activeTab ?? "catalog";
   const activeTab = linkedSignal<PluginsViewTab>(() => {
     const req = requestedSettingsEntry();
+    const resetSeq = props.resetSubpageSeq();
+    if (resetSeq !== prevTabResetSeq) {
+      prevTabResetSeq = resetSeq;
+      // Only a deliberate navigation should switch tabs, never a background refresh.
+      if (untracked(unreadPluginUpdateCount)) lastActiveTab = "installed";
+    }
     const reqSeq = req?.seq ?? 0;
     if (req && req.section === "plugins" && reqSeq !== prevTabReqSeq) {
       prevTabReqSeq = reqSeq;
@@ -471,6 +481,18 @@ export function SettingsPluginsSection(props: {
   const configuringPlugin = computed<InstalledPlugin | null>(() => {
     const id = configuringPluginId();
     return id ? getInstalledPlugin(id) : null;
+  });
+
+  // Search matches, plugin preferences and runtime activity don't show the update list.
+  effect(() => {
+    if (!props.sectionActive || configuringPlugin() || inspectedItem() || !unreadPluginUpdateCount()) return;
+    if (activeTab() !== "installed" &&
+        (activeTab() !== "catalog" || selectedCategory() !== "all" || searchQuery().trim())) return;
+    let visible = true;
+    cleanup(() => { visible = false; });
+    queueMicrotask(() => {
+      if (visible) markPluginUpdatesSeen();
+    });
   });
 
   const hasPluginSettings = (plugin: InstalledPlugin): boolean =>

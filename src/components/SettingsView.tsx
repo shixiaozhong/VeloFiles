@@ -7,8 +7,11 @@ import { cleanup, effect, linkedSignal, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { DiskTree } from "disk-tree";
 import { t } from "../i18n";
-import { activeTabId, chromeTranslucent, currentWindowId } from "../store";
-import { Icon, Text } from "../ui";
+import {
+  activeTabId, chromeTranslucent, currentWindowId, installedPlugins, pluginsHydrated,
+  prefsHydrated, refreshOfficialPluginCatalog, unreadPluginUpdateCount,
+} from "../store";
+import { Badge, Icon, Text } from "../ui";
 import {
   ABOUT_KEYWORDS,
   clearRequestedSettingsSection,
@@ -45,6 +48,10 @@ export function SettingsView() {
     requestedSettingsEntry() ? "" : (initialSaved?.query ?? ""),
   );
   const pluginsResetSeq = signal(0);
+  // Share the plugin page's in-flight request and automatic refresh interval.
+  void Promise.all([prefsHydrated, pluginsHydrated]).then(() => {
+    if (installedPlugins().length) void refreshOfficialPluginCatalog(true);
+  });
   const cpuCount = DiskTree.cpuCount();
   let scrollRef: ScrollRef | undefined;
   let scrollY = requestedSettingsEntry() ? 0 : (initialSaved?.scrollY ?? 0);
@@ -160,11 +167,14 @@ export function SettingsView() {
           <Each of={SECTIONS} key={(s) => s.id}>
             {(sec) => {
               const selected = () => !isSearching() && activeSection() === sec().id;
+              const unread = () => sec().id === "plugins" ? unreadPluginUpdateCount() : 0;
               return (
                 <BaseButton
                   selected={selected()}
                   testID={`settings-nav-${sec().id}`}
-                  accessibilityLabel={t("settings.sectionA11y", { label: sec().label() })}
+                  accessibilityLabel={unread()
+                    ? t("settings.plugins.unreadUpdatesA11y", { count: unread() })
+                    : t("settings.sectionA11y", { label: sec().label() })}
                   onPress={() => {
                     clearRequestedSettingsSection();
                     filterQuery.set("");
@@ -194,6 +204,11 @@ export function SettingsView() {
                   >
                     {sec().label()}
                   </Text>
+                  <If when={unread() > 0}>
+                    <View testID="settings-plugin-updates-badge" class="shrink-0" accessibilityElementsHidden>
+                      <Badge tone="primary" label={String(unread())} />
+                    </View>
+                  </If>
                 </BaseButton>
               );
             }}
@@ -252,6 +267,7 @@ export function SettingsView() {
             showCard={showCard}
             tabKey={initialKey}
             resetSubpageSeq={pluginsResetSeq}
+            sectionActive={!isSearching() && activeSection() === "plugins"}
           />
           <SettingsAboutSection showCard={showCard} cpuCount={cpuCount} />
 

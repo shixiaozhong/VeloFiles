@@ -1244,6 +1244,7 @@
     "plugins": {
       "viewTabsA11y": "Plugin views",
       "browsePlugins": "Browse Plugins",
+      "unreadUpdatesA11y": "Plugins settings, unseen updates: %{count}",
       "runtime": "Activity",
       "runtimeInfo": "This session · Refreshes every 2 seconds · P95 covers the last 100 calls.",
       "runtimeEmpty": "Run a plugin to see its activity here.",

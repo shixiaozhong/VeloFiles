@@ -91,7 +91,7 @@ test("rejects unofficial records, flags and release repositories", () => {
   expect(mergePluginCatalog([other], [foreign, { ...release("1.0.0"), official: false }], platform).length).toBe(0);
 });
 
-test("checks the standalone index on entering Plugins, throttles re-entry and supports manual refresh", async () => {
+test("checks installed plugin updates in Settings, throttles re-entry and supports manual refresh", async () => {
   let checks = 0;
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
@@ -113,8 +113,12 @@ test("checks the standalone index on entering Plugins, throttles re-entry and su
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.waitFor("id:settings-view");
-  expect(checks).toBe(0);
+  await app.waitFor("id:settings-plugin-updates-badge");
+  expect(checks).toBe(1);
   await app.press("id:settings-nav-plugins");
+  await app.waitFor("id:plugins-installed-view");
+  await app.waitFor("id:settings-plugin-updates-badge", { state: "gone" });
+  await app.press("id:plugins-tab-catalog");
   await app.waitFor("text:Snippets 90.0.0");
   await app.press("id:settings-nav-general");
   await app.press("id:settings-nav-plugins");
@@ -125,6 +129,8 @@ test("checks the standalone index on entering Plugins, throttles re-entry and su
   await app.press("id:plugins-refresh-catalog-btn");
   await app.waitFor("text:Update to v91.0.0");
   expect(checks).toBe(2);
+  await app.press("id:settings-nav-general");
+  expect(app.shows("id:settings-plugin-updates-badge")).toBe(false);
 });
 
 test("sends uncached downloads to the native host for checksum verification before review", async () => {

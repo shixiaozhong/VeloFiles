@@ -1244,6 +1244,7 @@
     "plugins": {
       "viewTabsA11y": "插件视图切换",
       "browsePlugins": "浏览插件",
+      "unreadUpdatesA11y": "插件设置，有 %{count} 个插件更新尚未查看",
       "runtime": "运行监控",
       "runtimeInfo": "本次会话 · 每 2 秒刷新 · P95 统计最近 100 次调用",
       "runtimeEmpty": "使用插件后即可在这里查看运行数据。",

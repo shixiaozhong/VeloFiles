@@ -9,6 +9,7 @@ WinUI is the default. VeloFiles Classic uses the original neutral surfaces, 6pt 
 | Change design, appearance or accent | Update surfaces and the selected preview together, without remounting the shell | Immediate |
 | Choose a design preview | Focus ring, hover wash and pressed feedback | No scale |
 | Extension commands, settings and previews | Use host controls, hover, keyboard focus and dialog transitions. Remove registrations immediately on disable or upgrade | No extra motion |
+| Plugin updates in Settings | Show the unread count at the end of the Plugins row. Keep the row and icon fixed. Clear the count when viewing updates, with the usual navigation hover, press and focus feedback. | Immediate count changes, shared navigation presets |
 | Standard controls and dialogs | Active shadcn-nsh control and surface presets | Use the library's reduced motion settings |
 | Delete failure details and retries | Standard dialog and button presets, immediate list updates | Inherit reduced motion, no custom transitions |
 | Adjust a HeroUI slider | The capsule extends above and below the rail. Its neutral edge stays visible as the thumb follows the pointer and compresses slightly on press. | Keep direct tracking and use the theme's reduced motion settings. |

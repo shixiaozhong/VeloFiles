@@ -2,6 +2,7 @@ import { legacyPreference } from "../preferences/persistence";
 import { batch, signal, Storage } from "nsh";
 import { PluginHost } from "plugin-host";
 import { saveLocalSetting } from "../localSettings";
+import { isOfficialId } from "./official";
 import { type InstalledPlugin, type PluginManifest } from "./types";
 
 const legacyFlags: Record<string, true> = {};
@@ -9,12 +10,14 @@ interface PersistedPluginPrefs {
   disabledIds?: string[];
   settings?: Record<string, Record<string, string | number | boolean>>;
   migratedIds?: string[];
+  seenUpdates?: Record<string, string>;
 }
 
 const PLUGINS_STORAGE_KEY = "explorer.plugins.v1";
 const _disabledPluginIds = signal<string[]>([]);
 const _pluginSettings = signal<Record<string, Record<string, string | number | boolean>>>({});
 const _migratedIds = signal<string[]>([]);
+const _seenUpdates = signal<Record<string, string>>({});
 const _pluginDisabledListeners = new Set<(pluginId: string) => void>();
 
 export function onPluginDisabled(listener: (pluginId: string) => void): () => void {
@@ -26,6 +29,15 @@ export function onPluginDisabled(listener: (pluginId: string) => void): () => vo
 
 export const disabledPluginIds = () => _disabledPluginIds();
 export const migratedIds = () => _migratedIds();
+export const seenPluginUpdates = () => _seenUpdates();
+
+export function recordSeenUpdates(updates: { id: string; version: string }[]) {
+  if (!updates.length) return;
+  const seen = { ..._seenUpdates() };
+  for (const { id, version } of updates) seen[id] = version;
+  _seenUpdates.set(seen);
+  persistPluginPrefs();
+}
 
 export function wasReplaced(id: string, flag?: string) {
   return migratedIds().includes(id) || (!!flag && legacyFlags[flag] === true);
@@ -49,6 +61,7 @@ function persistPluginPrefs(): void {
     disabledIds: _disabledPluginIds(),
     settings: _pluginSettings(),
     migratedIds: migratedIds(),
+    seenUpdates: _seenUpdates(),
     ...legacyFlags,
   };
   void saveLocalSetting(PLUGINS_STORAGE_KEY, payload);
@@ -64,6 +77,15 @@ export const settingsHydrated: Promise<void> = Storage.getItem(PLUGINS_STORAGE_K
             if (/^legacy[A-Z][A-Za-z0-9]+$/.test(flag) && value === true) legacyFlags[flag] = true;
           }
           _migratedIds.set(Array.isArray(saved.migratedIds) ? saved.migratedIds.filter((id) => typeof id === "string") : []);
+          if (saved.seenUpdates && typeof saved.seenUpdates === "object") {
+            const seen: Record<string, string> = {};
+            for (const [id, version] of Object.entries(saved.seenUpdates)) {
+              if (isOfficialId(id) && typeof version === "string" && PluginHost.compareVersions(version, version) === 0) {
+                seen[id] = version;
+              }
+            }
+            _seenUpdates.set(seen);
+          }
           if (Array.isArray(saved.disabledIds)) {
             _disabledPluginIds.set(
               saved.disabledIds.filter((id): id is string => typeof id === "string"),
