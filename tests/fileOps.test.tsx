@@ -2454,6 +2454,169 @@ test("supports slow-second-click inline rename while preserving double-click, mu
   }
 });
 
+async function openTrashList(names: string[], preferences: Record<string, unknown> = {}) {
+  const items: TrashItem[] = names.map((name, index) => ({
+    id: "trash-" + index,
+    name,
+    originalDir: "C:\\Docs",
+    originalPath: "C:\\Docs\\" + name,
+    storedPath: "C:\\Bin\\$R" + index,
+    isDir: false,
+    size: index,
+    deletedMs: names.length - index,
+  }));
+  const restored: string[][] = [];
+  const deleted: string[][] = [];
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: { "explorer.prefs.v1": JSON.stringify(preferences) },
+    modules: {
+      "os-shell": {
+        "OsShell.listTrash": async () => items,
+        "OsShell.restoreTrashItems": (ids: string[]) => { restored.push(ids); return ids.length; },
+        "OsShell.deleteTrashItems": (ids: string[]) => { deleted.push(ids); return ids.length; },
+      },
+    },
+  });
+  const row = (i: number) => "id:trash-list >> label:" + items[i].name;
+  await app.waitFor("App.tsx");
+  await app.press("label:Recycle Bin");
+  await app.waitFor("id:trash-list");
+  return { app, row, restored, deleted };
+}
+
+test("Recycle Bin details uses compact rows, resizable columns and a shared scroll offset", async () => {
+  const { app, row } = await openTrashList(["a", "b", "c"], { compactView: true });
+  const item = () => app.layout(row(1))!;
+  const handle = () => app.layout("id:col-resize-location")!;
+  const gutter = "id:pane-trash-row-gutter >> nth=1";
+  await app.waitFor(row(1));
+  expect(item().height).toBe(24);
+  expect(app.layout(gutter)!.width).toBeGreaterThanOrEqual(100);
+  await app.press(row(1));
+  await app.press(gutter);
+  expect(app.accessibility(row(1))?.selected).toBe(false);
+  const start = handle().x;
+  const width = item().width;
+  await app.drag("id:col-resize-location", { x: 70, y: 0 });
+  expect(handle().x - start).toBeGreaterThanOrEqual(65);
+  expect(item().width - width).toBeGreaterThanOrEqual(65);
+  await app.setViewport(960, 640);
+  await app.waitUntil(() => item().width < width);
+  await app.drag("id:col-resize-name", { x: 320, y: 0 });
+  const left = item().x;
+  const right = handle().x;
+  await app.scroll("id:pane-trash-details-scroll", 140);
+  await app.waitUntil(() => handle().x < right - 50);
+  expect(Math.abs((right - handle().x) - (left - item().x))).toBeLessThanOrEqual(1);
+});
+
+test("Recycle Bin details combines Ctrl and Shift selection and limits actions to filtered items", async () => {
+  const { app, row, restored } = await openTrashList(["a", "b", "match-1", "match-2", "match-3"]);
+  await app.press(row(0));
+  await app.keyboard.down("ctrl");
+  await app.press(row(2));
+  await app.keyboard.down("shift");
+  await app.press(row(4));
+  await app.keyboard.up("shift");
+  await app.keyboard.up("ctrl");
+  await app.waitFor("Restore (4)");
+  expect(app.accessibility(row(1))?.selected).toBe(false);
+  await app.type("id:trash-filter-input", "match-");
+  await app.waitFor("Restore (3)");
+  await app.press("id:trash-restore-btn");
+  await app.waitUntil(() => restored.length === 1);
+  expect(restored[0]).toEqual(["trash-2", "trash-3", "trash-4"]);
+});
+
+test("Recycle Bin details keyboard selection follows visible rows and confirms deletion", async () => {
+  const { app, row, deleted } = await openTrashList(["a", "b", "c", "d"]);
+  await app.press(row(1));
+  await app.keyboard.press("shift+down");
+  await app.waitFor("Restore (2)");
+  expect(app.accessibility(row(2))?.selected).toBe(true);
+  await app.keyboard.press("shift+end");
+  await app.waitFor("Restore (3)");
+  await app.keyboard.press("home");
+  expect(app.accessibility(row(0))?.selected).toBe(true);
+  await app.keyboard.press("mod+a");
+  await app.waitFor("Restore (4)");
+  await app.keyboard.press("escape");
+  expect(app.accessibility("id:trash-restore-btn")?.disabled).toBe(true);
+  await app.keyboard.press("mod+a");
+  let accept = false;
+  app.onDialog(() => accept ? "Delete permanently" : "Cancel");
+  await app.keyboard.press("delete");
+  await app.waitUntil(() => app.dialogs().length === 1);
+  expect(app.dialogs()[0].title).toContain("Permanently delete 4 items from Recycle Bin?");
+  expect(deleted).toEqual([]);
+  accept = true;
+  await app.keyboard.press("shift+delete");
+  await app.waitUntil(() => deleted.length === 1);
+  expect(app.dialogs().length).toBe(2);
+  expect(deleted[0]).toEqual(["trash-0", "trash-1", "trash-2", "trash-3"]);
+});
+
+test("Recycle Bin marquee selects from blank space and rows and respects modifiers", async () => {
+  const { app, row, restored } = await openTrashList(["a", "b", "c", "d", "e"]);
+  await app.waitFor(row(2));
+  await app.dragAndHold("id:trash-list", row(2));
+  await app.waitFor("id:pane-trash-marquee");
+  await app.waitFor("Restore (3)");
+  await app.drop();
+  await app.waitFor("id:pane-trash-marquee", { state: "gone" });
+  expect(app.accessibility(row(1))?.selected).toBe(false);
+  expect(app.accessibility(row(2))?.selected).toBe(true);
+  await app.press("id:trash-list");
+  expect(app.accessibility("id:trash-restore-btn")?.disabled).toBe(true);
+  await app.drag(row(1), row(3));
+  await app.waitFor("Restore (3)");
+  await app.keyboard.down("ctrl");
+  await app.drag(row(2), row(4));
+  await app.keyboard.up("ctrl");
+  await app.waitFor("Restore (2)");
+  expect(app.accessibility(row(1))?.selected).toBe(true);
+  expect(app.accessibility(row(4))?.selected).toBe(true);
+  await app.keyboard.down("shift");
+  await app.drag(row(3), row(2));
+  await app.keyboard.up("shift");
+  await app.waitFor("Restore (4)");
+  await app.press("id:trash-restore-btn");
+  await app.waitUntil(() => restored.length === 1);
+  expect(restored[0].slice().sort()).toEqual(["trash-1", "trash-2", "trash-3", "trash-4"]);
+});
+
+test("Recycle Bin marquee uses the sorted record IDs for repeated original paths", async () => {
+  const { app, row, restored } = await openTrashList(["same.txt", "b", "c", "d", "same.txt"]);
+  await app.press("label:Sort by Size");
+  await app.waitUntil(() => app.layout(row(3))!.y < app.layout(row(1))!.y);
+  await app.drag("id:trash-list", row(2));
+  await app.waitFor("Restore (3)");
+  await app.press("id:trash-restore-btn");
+  await app.waitUntil(() => restored.length === 1);
+  expect(restored[0].slice().sort()).toEqual(["trash-0", "trash-1", "trash-2"]);
+});
+
+test("Recycle Bin marquee follows the filtered list through edge scrolling", async () => {
+  const names = Array.from({ length: 160 }, (_, i) => "item-" + i + ".txt");
+  const { app, row } = await openTrashList(names);
+  await app.type("id:trash-filter-input", "item-1");
+  await app.waitFor(row(0), { state: "gone" });
+  await app.waitFor(row(11));
+  const list = app.layout("id:trash-list")!;
+  const start = app.layout(row(11))!;
+  await app.dragAndHold(row(11), {
+    x: 80, y: list.y + list.height - 2 - start.y - start.height / 2,
+  });
+  // item-11 through item-19, followed by item-100 through item-159.
+  await app.waitFor("Restore (69)", { timeout: 8000 });
+  await app.drop();
+  await app.waitFor("id:pane-trash-marquee", { state: "gone" });
+  expect(app.layout(row(11))).toBeNull();
+  expect(app.accessibility(row(159))?.selected).toBe(true);
+  expect(app.shows("Restore (69)")).toBe(true);
+});
+
 test("Recycle Bin requests icons by original extension and reads embedded icons from stored files", async () => {
   const items: TrashItem[] = ["photo.WEBP", "track.flac", "app.exe", "app.exe", "folder.exe"].map(
     (name, i) => ({

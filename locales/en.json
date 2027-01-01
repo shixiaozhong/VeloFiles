@@ -610,8 +610,6 @@
     "swapPanes": "Swap panes"
   },
   "trash": {
-    "sortDeleted": "Deleted",
-    "sortOriginalPath": "Original path",
     "filterPlaceholder": "Filter Recycle Bin…",
     "filterA11y": "Filter Recycle Bin",
     "clearFilterA11y": "Clear Recycle Bin filter",
@@ -619,8 +617,6 @@
     "restoreCount": "Restore (%{count})",
     "empty": "Empty",
     "refreshA11y": "Refresh Recycle Bin",
-    "sortLabel": "Sort:",
-    "sortByA11y": "Sort Recycle Bin by %{label}",
     "selectAllA11y": "Select all Recycle Bin items",
     "selectAll": "Select all",
     "deselectAll": "Deselect all",

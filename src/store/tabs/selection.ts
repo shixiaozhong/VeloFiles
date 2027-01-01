@@ -1,6 +1,7 @@
 import { batch, computed } from "nsh";
 import type { FileEntry } from "explorer-fs";
 import { normalizePathKey, pathsEqual, type PaneId, type PaneState } from "../tabsHelpers";
+import { listRange, nextListIndex, toggleListItem } from "../listSelection";
 import type { createTabState } from "./state";
 import type { createPaneListings } from "./listing";
 
@@ -108,74 +109,19 @@ export function createSelection(
 
   function toggleSelect(path: string, targetPane?: PaneId) {
     const pane = targetPane ?? activePane();
-    batch(() => {
-      _keyboardZone.set("files");
-      updateActiveTab((tab) => {
-        const p = tab[pane];
-        const exists = p.selectedPaths.includes(path);
-        const nextPaths = exists
-          ? p.selectedPaths.filter((item) => item !== path)
-          : [...p.selectedPaths, path];
-        const nextFocus = exists ? (nextPaths[nextPaths.length - 1] ?? null) : path;
-        return {
-          ...tab,
-          activePane: tab.dualPane ? pane : "left",
-          [pane]: {
-            ...p,
-            selectedPaths: nextPaths,
-            selectionAnchor: exists
-              ? p.selectionAnchor === path
-                ? nextFocus
-                : p.selectionAnchor
-              : path,
-            selectionFocus: nextFocus,
-          },
-        };
-      });
-    });
+    const p = paneState(pane);
+    const next = toggleListItem(p.selectedPaths, p.selectionAnchor, path);
+    setSelection(next.ids, pane, next);
   }
 
   function selectRange(targetPath: string, targetPane?: PaneId, additive = false) {
     const pane = targetPane ?? activePane();
-    const list = paneVisibleEntries(pane);
     const p = paneState(pane);
-    const targetIdx = list.findIndex((e) => e.path === targetPath);
-    if (targetIdx === -1) {
-      selectOnly(targetPath, pane);
-      return;
-    }
-
-    const anchorPath = p.selectionAnchor ?? p.selectedPaths[0] ?? null;
-    const anchorIdx = anchorPath ? list.findIndex((e) => e.path === anchorPath) : -1;
-    if (anchorIdx === -1) {
-      selectOnly(targetPath, pane);
-      return;
-    }
-
-    const lo = Math.min(anchorIdx, targetIdx);
-    const hi = Math.max(anchorIdx, targetIdx);
-    const rangePaths = list.slice(lo, hi + 1).map((e) => e.path);
-
-    let nextPaths = rangePaths;
-    if (additive && p.selectedPaths.length > 0) {
-      const merged = new Set(p.selectedPaths);
-      for (const item of rangePaths) merged.add(item);
-      nextPaths = Array.from(merged);
-    }
-
-    batch(() => {
-      _keyboardZone.set("files");
-      updateActiveTab((tab) => ({
-        ...tab,
-        activePane: tab.dualPane ? pane : "left",
-        [pane]: {
-          ...tab[pane],
-          selectedPaths: nextPaths,
-          selectionAnchor: anchorPath,
-          selectionFocus: targetPath,
-        },
-      }));
-    });
+    const next = listRange(
+      paneVisibleEntries(pane), (entry) => entry.path,
+      p.selectedPaths, p.selectionAnchor, targetPath, additive,
+    );
+    setSelection(next.ids, pane, next);
   }
 
   function moveSelection(delta: number, extend = false, targetPane?: PaneId) {
@@ -187,14 +133,7 @@ export function createSelection(
     const focusPath = p.selectionFocus ?? p.selectedPaths[p.selectedPaths.length - 1] ?? null;
     const curIdx = focusPath ? list.findIndex((e) => e.path === focusPath) : -1;
 
-    let nextIdx: number;
-    if (curIdx === -1) {
-      nextIdx = delta >= 0 ? 0 : list.length - 1;
-    } else {
-      nextIdx = Math.max(0, Math.min(list.length - 1, curIdx + delta));
-    }
-
-    const target = list[nextIdx];
+    const target = list[nextListIndex(curIdx, list.length, delta)];
     if (!target) return;
 
     batch(() => {

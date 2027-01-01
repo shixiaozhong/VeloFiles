@@ -20,8 +20,6 @@ import {
   clipboard,
   conflictPrompt,
   currentWindowId,
-  autoFitNameColumn,
-  detailsColumnWidths,
   dualPaneEnabled,
   editingPath,
   focusPaneSeq,
@@ -155,7 +153,6 @@ export function FileListView(props: {
   const paneIsGlobal = computed(() => paneIsGlobalSearch(pane()));
   const paneGridColumns = computed(() => paneGridColumnCount(pane()));
   const paneListRows = computed(() => paneListRowCount(pane()));
-  const dualPane = computed(() => dualPaneEnabled());
 
   const normalizeDirKey = (p: string) =>
     p.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -265,51 +262,6 @@ export function FileListView(props: {
   });
 
   const externalDrop = createExternalDrop(() => state().path);
-  const detailsViewportWidth = signal(0);
-  const detailsCols = computed(() => {
-    const raw = detailsColumnWidths();
-    const isGlobal = paneIsGlobal() || isProviderPath(panePath());
-    const showKind = !dualPane() && !isGlobal;
-    const actionsWidth = isGlobal ? 58 : 0;
-    const fixedNonName =
-      raw.modified + (showKind ? raw.kind : 0) + raw.size + actionsWidth + 18;
-    const avail = detailsViewportWidth();
-    const autoFit = autoFitNameColumn();
-
-    if (isGlobal) {
-      const usable =
-        avail > 0 ? Math.max(520, Math.floor(avail - 16)) : raw.name + fixedNonName + 260;
-      const nameWidth = autoFit
-        ? Math.min(raw.name, Math.max(160, Math.floor(usable * 0.28)))
-        : raw.name;
-      const locationWidth = Math.max(140, usable - nameWidth - fixedNonName);
-      const rowWidth = nameWidth + locationWidth + fixedNonName;
-      return {
-        name: nameWidth,
-        location: locationWidth,
-        modified: raw.modified,
-        kind: raw.kind,
-        size: raw.size,
-        actions: actionsWidth,
-        rowWidth,
-      };
-    }
-
-    const nameWidth =
-      autoFit && avail > 0 && raw.name + fixedNonName > avail - 16
-        ? Math.max(120, Math.floor(avail - 16 - fixedNonName))
-        : raw.name;
-    const rowWidth = nameWidth + fixedNonName;
-    return {
-      name: nameWidth,
-      location: 0,
-      modified: raw.modified,
-      kind: raw.kind,
-      size: raw.size,
-      actions: 0,
-      rowWidth,
-    };
-  });
   let composing = false;
   let paneFocusRef: ViewRef | undefined;
   let detailsListRefCur: ListRef | undefined;
@@ -846,7 +798,6 @@ export function FileListView(props: {
                               <FileDetailsList
                                 pane={pane()}
                                 rows={detailsRows()}
-                                cols={detailsCols()}
                                 isSelected={isSelected}
                                 isFocusCursor={isFocusCursor}
                                 isCut={isCut}
@@ -856,11 +807,6 @@ export function FileListView(props: {
                                 entryMenuPaths={entryMenuPaths}
                                 ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
                                 onListRef={(r) => setModeListRef("details", r)}
-                                onViewportWidth={(w) => {
-                                  if (Math.abs(w - detailsViewportWidth()) >= 2) {
-                                    detailsViewportWidth.set(w);
-                                  }
-                                }}
                                 onViewableItemsChange={visibility.details.update}
                                 onScrollOffset={recordScrollOffset}
                                 onToggleGroup={toggleGroupCollapsed}

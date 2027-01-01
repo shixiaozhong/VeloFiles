@@ -59,6 +59,8 @@ export interface PinnedShellVerb {
 
 export interface DetailsColumnWidths {
   name: number;
+  location: number;
+  deleted: number;
   modified: number;
   kind: number;
   size: number;
@@ -68,6 +70,8 @@ export type DetailsColumnKey = keyof DetailsColumnWidths;
 
 export const DEFAULT_DETAILS_COLUMN_WIDTHS: DetailsColumnWidths = {
   name: 280,
+  location: 220,
+  deleted: 128,
   modified: 128,
   kind: 112,
   size: 96,
@@ -75,6 +79,8 @@ export const DEFAULT_DETAILS_COLUMN_WIDTHS: DetailsColumnWidths = {
 
 const DETAILS_COLUMN_BOUNDS: Record<DetailsColumnKey, { min: number; max: number }> = {
   name: { min: 140, max: 1600 },
+  location: { min: 100, max: 1600 },
+  deleted: { min: 88, max: 280 },
   modified: { min: 88, max: 280 },
   kind: { min: 64, max: 260 },
   size: { min: 64, max: 220 },

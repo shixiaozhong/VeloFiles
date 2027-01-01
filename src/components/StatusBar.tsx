@@ -32,6 +32,40 @@ import {
 import { Icon, IconButton, Separator, Text, TooltipBubble } from "../ui";
 import { createShelfDropTarget } from "./fileDrag";
 
+export function statusBarClass() {
+  return chromeTranslucent()
+    ? "h-8 flex-row items-center justify-between border-t border-border/60 bg-transparent px-3"
+    : "h-8 flex-row items-center justify-between border-t border-border bg-background px-3";
+}
+
+export function SelectionSummary(props: {
+  shown: number;
+  total: number;
+  selected: number;
+  selectedBytes: number;
+  totalBytes?: number;
+}) {
+  return (
+    <>
+      <Text variant="detail" class="shrink-0 text-muted-foreground tabular-nums">
+        {props.shown === props.total
+          ? props.shown === 1
+            ? t("statusBar.countSingle")
+            : t("statusBar.countMany", { count: props.shown })
+          : t("statusBar.filteredCount", { shown: props.shown, total: props.total })}
+        {props.totalBytes !== undefined ? ` · ${formatBytes(props.totalBytes)}` : ""}
+      </Text>
+      <If when={props.selected > 0}>
+        <Separator vertical class="h-3 shrink-0" />
+        <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
+          {t("statusBar.selectedCount", { count: props.selected })}
+          {props.selectedBytes > 0 ? ` (${formatBytes(props.selectedBytes)})` : ""}
+        </Text>
+      </If>
+    </>
+  );
+}
+
 export function StatusBar() {
   const shelfDrop = createShelfDropTarget("shelf:statusbar");
   const extShelfHovered = signal(false);
@@ -47,31 +81,13 @@ export function StatusBar() {
     );
 
   return (
-    <View
-      class={
-        chromeTranslucent()
-          ? "h-8 flex-row items-center justify-between border-t border-border/60 bg-transparent px-3"
-          : "h-8 flex-row items-center justify-between border-t border-border bg-background px-3"
-      }
-    >
+    <View class={statusBarClass()}>
       {/* Left: counts & selection size */}
       <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
-        <Text variant="detail" class="shrink-0 text-muted-foreground tabular-nums">
-          {paneIsGlobalSearch(activePane()) || shownCount() === totalCount()
-            ? shownCount() === 1
-              ? t("statusBar.countSingle")
-              : t("statusBar.countMany", { count: shownCount() })
-            : t("statusBar.filteredCount", { shown: shownCount(), total: totalCount() })}
-        </Text>
-
-        <If when={selCount() > 0}>
-          <Separator vertical class="h-3 shrink-0" />
-          <Text variant="detail" class="shrink-0 text-foreground tabular-nums">
-            {t("statusBar.selectedCount", { count: selCount() })}
-            {selBytes() > 0 ? ` (${formatBytes(selBytes())})` : ""}
-          </Text>
-        </If>
-
+        <SelectionSummary
+          shown={shownCount()} total={paneIsGlobalSearch(activePane()) ? shownCount() : totalCount()}
+          selected={selCount()} selectedBytes={selBytes()}
+        />
         <PluginViews slot="statusbar.left" />
         <If when={clipboard()}>
           {(clip) => (

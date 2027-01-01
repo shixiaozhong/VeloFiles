@@ -610,8 +610,6 @@
     "swapPanes": "交换窗格"
   },
   "trash": {
-    "sortDeleted": "删除时间",
-    "sortOriginalPath": "原路径",
     "filterPlaceholder": "筛选回收站…",
     "filterA11y": "筛选回收站",
     "clearFilterA11y": "清除回收站筛选",
@@ -619,8 +617,6 @@
     "restoreCount": "还原 (%{count})",
     "empty": "清空",
     "refreshA11y": "刷新回收站",
-    "sortLabel": "排序：",
-    "sortByA11y": "按%{label}排序回收站",
     "selectAllA11y": "全选回收站项目",
     "selectAll": "全选",
     "deselectAll": "取消全选",

@@ -45,6 +45,7 @@ import {
   isDiskTreeView,
   isKeystrokeBound,
   isShortcutCustomized,
+  isTrashView,
   isVirtualView,
   keyboardZone,
   launcherOpen,
@@ -143,6 +144,31 @@ function bindFileKeys(bindings: Record<string, () => void>, options: KeyBindingO
   });
 }
 
+type ListNavigation = (target: -1 | 1 | "first" | "last", extend: boolean) => void;
+
+export interface TrashCommands {
+  navigate: ListNavigation;
+  selectAll: () => void;
+  clearSelection: () => void;
+  confirmDelete: () => void;
+  focusFilter: () => void;
+}
+
+function bindListNavigation(navigate: ListNavigation) {
+  bindFileKeys({
+    up: () => navigate(-1, false),
+    down: () => navigate(1, false),
+    "shift+up": () => navigate(-1, true),
+    "shift+down": () => navigate(1, true),
+  }, { repeat: true });
+  bindFileKeys({
+    home: () => navigate("first", false),
+    end: () => navigate("last", false),
+    "shift+home": () => navigate("first", true),
+    "shift+end": () => navigate("last", true),
+  });
+}
+
 /** Active while an incremental type-ahead prefix is in progress so Space extends multi-word filenames instead of opening Quick Look. */
 function TypeAheadSpaceKey() {
   bindFileKeys(
@@ -210,27 +236,11 @@ export function FileListKeymap() {
     });
   });
 
-  bindFileKeys(
-    {
-      up: () => {
-        clearTypeAhead();
-        moveSelection(-verticalStep(), false);
-      },
-      down: () => {
-        clearTypeAhead();
-        moveSelection(verticalStep(), false);
-      },
-      "shift+up": () => {
-        clearTypeAhead();
-        moveSelection(-verticalStep(), true);
-      },
-      "shift+down": () => {
-        clearTypeAhead();
-        moveSelection(verticalStep(), true);
-      },
-    },
-    { repeat: true },
-  );
+  bindListNavigation((target, extend) => {
+    clearTypeAhead();
+    if (typeof target === "number") moveSelection(target * verticalStep(), extend);
+    else selectEdge(target, extend);
+  });
 
   bindFileKeys(
     {
@@ -270,22 +280,6 @@ export function FileListKeymap() {
         } else if (isFlatListMode()) {
           moveSelection(listRowCount(), true);
         }
-      },
-      home: () => {
-        clearTypeAhead();
-        selectEdge("first", false);
-      },
-      end: () => {
-        clearTypeAhead();
-        selectEdge("last", false);
-      },
-      "shift+home": () => {
-        clearTypeAhead();
-        selectEdge("first", true);
-      },
-      "shift+end": () => {
-        clearTypeAhead();
-        selectEdge("last", true);
       },
       backspace: () => {
         if (!typeAheadBackspace()) {
@@ -334,6 +328,10 @@ export function QuickLookSpaceKey() {
 }
 
 export function canNavigateFileList(): boolean {
+  return (!isVirtualView(currentPath()) || paneIsGlobalSearch(activePane())) && canNavigateList();
+}
+
+function canNavigateList(): boolean {
   return (
     shortcutRecording() === null &&
     !activeDialog() &&
@@ -346,7 +344,6 @@ export function canNavigateFileList(): boolean {
     !propertiesEntry() &&
     !onboardingModalOpen() &&
     !launcherOpen() &&
-    (!isVirtualView(currentPath()) || paneIsGlobalSearch(activePane())) &&
     keyboardZone() === "files"
   );
 }
@@ -379,8 +376,15 @@ export function bindExplorerWindowKeymaps(options: {
   windowId: string;
   getPathInput: () => InputRef | undefined;
   getSearchInput: () => InputRef | undefined;
+  getTrashCommands: () => TrashCommands | undefined;
   onCloseWindow: () => void;
 }) {
+  effect(() => {
+    if (isTrashView(currentPath()) && canNavigateList()) {
+      bindListNavigation((target, extend) => options.getTrashCommands()?.navigate(target, extend));
+    }
+  });
+
   effect(() => {
     if (!activeFileDrag()) return;
     return keymap.bind(
@@ -492,7 +496,10 @@ export function bindExplorerWindowKeymaps(options: {
       { when: "always" },
     );
     if (!onDiskTree) {
-      bindAction("focusFilter", () => options.getSearchInput()?.focus(), { when: "always" });
+      bindAction("focusFilter", () => {
+        if (isTrashView(currentPath())) options.getTrashCommands()?.focusFilter();
+        else options.getSearchInput()?.focus();
+      }, { when: "always" });
     }
 
     // File operations (disabled while typing inside text inputs)
@@ -506,14 +513,19 @@ export function bindExplorerWindowKeymaps(options: {
     if (!isShortcutCustomized("redo") && !isKeystrokeBound("mod+shift+z")) {
       bindOne("mod+shift+z", () => redoLastAction(), { when: "notEditing" });
     }
-    bindAction("selectAll", () => selectAll(), { when: "notEditing" });
-    bindAction("deleteToTrash", () => void confirmDelete(undefined, false), { when: "notEditing" });
+    bindAction("selectAll", () => {
+      if (!isTrashView(currentPath())) selectAll();
+      else if (canNavigateList()) options.getTrashCommands()?.selectAll();
+    }, { when: "notEditing" });
+    const deleteSelection = (permanent: boolean) => {
+      if (!isTrashView(currentPath())) void confirmDelete(undefined, permanent);
+      else if (canNavigateList()) options.getTrashCommands()?.confirmDelete();
+    };
+    bindAction("deleteToTrash", () => deleteSelection(false), { when: "notEditing" });
     if (!isShortcutCustomized("deleteToTrash") && !isKeystrokeBound("mod+d")) {
-      bindOne("mod+d", () => void confirmDelete(undefined, false), { when: "notEditing" });
+      bindOne("mod+d", () => deleteSelection(false), { when: "notEditing" });
     }
-    bindAction("permanentDelete", () => void confirmDelete(undefined, true), {
-      when: "notEditing",
-    });
+    bindAction("permanentDelete", () => deleteSelection(true), { when: "notEditing" });
     bindAction(
       "properties",
       () => {
@@ -565,6 +577,8 @@ export function bindExplorerWindowKeymaps(options: {
       activeModal()![1]();
         } else if (editingPath()) {
           setEditingPath(false);
+        } else if (isTrashView(currentPath())) {
+          options.getTrashCommands()?.clearSelection();
         } else if (searchQuery()) {
           setSearchQuery("");
         } else if (typeAheadState()) {

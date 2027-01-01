@@ -1,14 +1,19 @@
-import { CompactButton } from "../ui/Button";
 import { SearchField } from "../ui/SearchField";
-import { focusRing, rowFeedback, rowShape, rowState } from "../ui/chrome";
+import { focusRing, rowFeedback, rowShape } from "../ui/chrome";
+import { listRange, nextListIndex, toggleListItem } from "../store/listSelection";
 import { pathConflict, withPaths } from "../store/pathConflicts";
-import type { PressEvent } from "nsh";
-import { Clipboard, computed, effect, List, resource, signal, View } from "nsh";
+import type { TrashCommands } from "../app/ExplorerKeymaps";
+import type { InputRef, ListRef, PressEvent } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, resource, signal, View } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell, type TrashItem } from "os-shell";
 import { splitEntryName } from "../batchRename";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { createDetailsLayout, DetailsCells, DetailsList, detailsRowClass } from "./file-list/DetailsList";
+import { SortableColumnHeader } from "./file-list/FileListChrome";
+import { createListVisibility } from "./file-list/listVisibility";
+import { SelectionSummary, statusBarClass } from "./StatusBar";
 import { compareNatural, formatBytes, formatDate } from "../format";
 import { t } from "../i18n";
 import {
@@ -18,18 +23,18 @@ import {
   invalidateFolderSizesForPaths,
   refreshChangedPaths,
   refreshDriveCapacities,
+  setKeyboardZone,
   trashVersion,
 } from "../store";
 import {
-  Badge,
   Button,
   ContextMenu,
   EmptyState,
-  Icon,
   IconButton,
   MenuItem,
   MenuSeparator,
   Text,
+  TruncatedText,
 } from "../ui";
 
 type TrashSortKey = "deleted" | "name" | "size" | "location";
@@ -49,12 +54,12 @@ function trashIconEntry(item: TrashItem): FileEntry {
   };
 }
 
-const SORT_OPTIONS: { id: TrashSortKey; label: () => string }[] = [
-  { id: "deleted", label: () => t("trash.sortDeleted") },
+const TRASH_COLUMNS = [
   { id: "name", label: () => t("common.name") },
+  { id: "location", label: () => t("trash.originalLocation") },
+  { id: "deleted", label: () => t("trash.dateDeleted") },
   { id: "size", label: () => t("common.size") },
-  { id: "location", label: () => t("trash.sortOriginalPath") },
-];
+] as const;
 
 interface TrashTabUiState {
   filterQuery: string;
@@ -74,7 +79,8 @@ function saveTrashTabState(key: string, state: TrashTabUiState) {
 }
 
 /** Full-page in-app Recycle Bin browser (`trash://`) with restore, permanent delete, and empty actions. */
-export function TrashView() {
+export function TrashView(props: { onCommands?: (commands: TrashCommands | undefined) => void }) {
+  let filterInput: InputRef | undefined;
   const initialKey = `${currentWindowId()}:${activeTabId()}`;
   const saved = _trashTabStates.get(initialKey);
   const filterQuery = signal(saved?.filterQuery ?? "");
@@ -133,10 +139,29 @@ export function TrashView() {
   );
 
   const selectedSet = computed(() => new Set(selectedIds()));
+  const byId = computed(() => new Map(visibleItems().map((item) => [item.id, item])));
   const activeSelectedIds = computed(() => {
-    const visibleMap = new Set(visibleItems().map((it) => it.id));
-    return selectedIds().filter((id) => visibleMap.has(id));
+    const visible = byId();
+    return selectedIds().filter((id) => visible.has(id));
   });
+  const selectedBytes = computed(() =>
+    activeSelectedIds().reduce((sum, id) => sum + Math.max(0, byId().get(id)?.size ?? 0), 0),
+  );
+
+  const layout = createDetailsLayout(() => "trash");
+  const cols = layout.cols;
+  const visibility = createListVisibility();
+  let listRef: ListRef | undefined;
+  const focusId = signal<string | null>(null);
+  function select(ids: string[], anchor: string | null = ids[0] ?? null, focus: string | null = ids[ids.length - 1] ?? null) {
+    batch(() => {
+      setKeyboardZone("files");
+      selectedIds.set(ids);
+      anchorId.set(anchor);
+      focusId.set(focus);
+    });
+  }
+  const selection = { read: activeSelectedIds, write: (ids: string[]) => select(ids) };
 
   const reloadNow = () => {
     reloadTick.update((n) => n + 1);
@@ -151,36 +176,20 @@ export function TrashView() {
     }
   };
 
-  const handleRowPress = (item: TrashItem, e?: PressEvent) => {
-    const id = item.id;
-    const isShift = Boolean(e?.modifiers.shift);
-    const isCtrl = Boolean(e?.modifiers.control);
-    const list = visibleItems();
-
-    if (isShift && anchorId()) {
-      const aIdx = list.findIndex((x) => x.id === anchorId());
-      const bIdx = list.findIndex((x) => x.id === id);
-      if (aIdx !== -1 && bIdx !== -1) {
-        const lo = Math.min(aIdx, bIdx);
-        const hi = Math.max(aIdx, bIdx);
-        selectedIds.set(list.slice(lo, hi + 1).map((x) => x.id));
-        return;
-      }
-    }
-
-    if (isCtrl) {
-      const cur = selectedIds();
-      if (cur.includes(id)) {
-        selectedIds.set(cur.filter((x) => x !== id));
-      } else {
-        selectedIds.set([...cur, id]);
-        anchorId.set(id);
-      }
+  const selectItem = (id: string, extend: boolean, toggle: boolean) => {
+    if (!extend && !toggle) {
+      select([id]);
       return;
     }
+    const current = activeSelectedIds();
+    const next = extend
+      ? listRange(visibleItems(), (item) => item.id, current, anchorId(), id, toggle)
+      : toggleListItem(current, anchorId(), id);
+    select(next.ids, next.anchor, next.focus);
+  };
 
-    selectedIds.set([id]);
-    anchorId.set(id);
+  const handleRowPress = (item: TrashItem, e: PressEvent) => {
+    selectItem(item.id, e.modifiers.shift, e.modifiers.control || e.modifiers.platform);
   };
 
   const restoreIds = async (ids: string[]) => {
@@ -198,8 +207,7 @@ export function TrashView() {
       if (restoredPaths.length > 0) {
         invalidateFolderSizesForPaths(restoredPaths);
       }
-      selectedIds.set([]);
-      anchorId.set(null);
+      select([]);
       bumpTrashVersion();
       if (restoredPaths.length) refreshChangedPaths(restoredPaths);
       else void refreshDriveCapacities();
@@ -243,8 +251,7 @@ export function TrashView() {
       if (action !== "delete") return;
       statusBanner.set(null);
       const deleted = await withPaths({ trash: "manage" }, () => OsShell.deleteTrashItems(ids));
-      selectedIds.set([]);
-      anchorId.set(null);
+      select([]);
       bumpTrashVersion();
       void refreshDriveCapacities();
       statusBanner.set({
@@ -263,6 +270,22 @@ export function TrashView() {
     }
   };
 
+  props.onCommands?.({
+    navigate(target, extend) {
+      const items = visibleItems();
+      if (busy() || !items.length) return;
+      const index = target === "first" ? 0 : target === "last" ? items.length - 1
+        : nextListIndex(items.findIndex((item) => item.id === focusId()), items.length, target);
+      selectItem(items[index].id, extend, false);
+      if (listRef) visibility.reveal(listRef, index);
+    },
+    selectAll: () => select(visibleItems().map((item) => item.id)),
+    clearSelection: () => select([]),
+    confirmDelete: () => void deleteIdsPermanently(activeSelectedIds()),
+    focusFilter: () => filterInput?.focus(),
+  });
+  cleanup(() => props.onCommands?.(undefined));
+
   const emptyRecycleBin = async () => {
     if (busy() || rawItems().length === 0 || trashBusy()) return;
     busy.set(true);
@@ -278,8 +301,7 @@ export function TrashView() {
       if (action !== "empty") return;
       statusBanner.set(null);
       await withPaths({ trash: "manage" }, () => OsShell.emptyTrash());
-      selectedIds.set([]);
-      anchorId.set(null);
+      select([]);
       bumpTrashVersion();
       void refreshDriveCapacities();
       statusBanner.set({ message: t("trash.emptied") });
@@ -307,162 +329,59 @@ export function TrashView() {
 
   return (
     <View testID="trash-view" class="flex-1 min-h-0 bg-transparent">
-      {/* Top Toolbar Header */}
-      <View class="flex-row items-center justify-between gap-3 border-b border-border/70 bg-transparent px-4 py-2.5">
-        <View class="flex-row items-center gap-2.5 min-w-0">
-          <Icon name="trash-2" size={18} tone="primary" />
-          <Text variant="section" class="text-foreground">{t("common.recycleBin")}</Text>
-          <Badge
-            label={`${
-              rawItems().length === 1
-                ? t("statusBar.countSingle")
-                : t("statusBar.countMany", { count: rawItems().length })
-            } · ${formatBytes(totalBytes())}`}
-          />
-        </View>
-
-        <View class="flex-row items-center gap-2">
-          <View class="w-56">
-            <SearchField
-              compact
-              testID="trash-filter-input"
-              value={filterQuery()}
-              onChange={filterQuery.set}
-              onClear={() => filterQuery.set("")}
-              placeholder={t("trash.filterPlaceholder")}
-              accessibilityLabel={t("trash.filterA11y")}
-              clearLabel={t("trash.clearFilterA11y")}
-            />
-          </View>
-
-          <Button
-            label={
-              activeSelectedIds().length > 0
-                ? t("trash.restoreCount", { count: activeSelectedIds().length })
-                : t("trash.restore")
-            }
-            icon="rotate-ccw"
-            variant="primary"
-            size="xs"
-            disabled={busy() || activeSelectedIds().length === 0}
-            testID="trash-restore-btn"
-            onPress={() => void restoreIds(activeSelectedIds())}
-          />
-          <Button
-            label={t("common.delete")}
-            icon="trash-2"
-            variant="outline"
-            size="xs"
-            disabled={busy() || activeSelectedIds().length === 0}
-            testID="trash-delete-btn"
-            onPress={() => void deleteIdsPermanently(activeSelectedIds())}
-          />
-          <Button
-            label={t("trash.empty")}
-            variant="danger"
-            size="xs"
-            disabled={busy() || rawItems().length === 0}
-            testID="trash-empty-btn"
-            onPress={() => void emptyRecycleBin()}
-          />
-          <IconButton
-            icon="refresh-cw"
-            size="xs"
-            accessibilityLabel={t("trash.refreshA11y")}
-            tooltip={t("trash.refreshA11y")}
-            onPress={reloadNow}
+      <View class="flex-row items-center gap-2 border-b border-border/70 px-3 py-1.5">
+        <Button
+          label={
+            activeSelectedIds().length > 0
+              ? t("trash.restoreCount", { count: activeSelectedIds().length })
+              : t("trash.restore")
+          }
+          icon="rotate-ccw"
+          variant="primary"
+          size="xs"
+          disabled={busy() || activeSelectedIds().length === 0}
+          testID="trash-restore-btn"
+          onPress={() => void restoreIds(activeSelectedIds())}
+        />
+        <Button
+          label={t("common.delete")}
+          icon="trash-2"
+          variant="outline"
+          size="xs"
+          disabled={busy() || activeSelectedIds().length === 0}
+          testID="trash-delete-btn"
+          onPress={() => void deleteIdsPermanently(activeSelectedIds())}
+        />
+        <Button
+          label={t("trash.empty")}
+          variant="danger"
+          size="xs"
+          disabled={busy() || rawItems().length === 0}
+          testID="trash-empty-btn"
+          onPress={() => void emptyRecycleBin()}
+        />
+        <IconButton
+          icon="refresh-cw"
+          size="xs"
+          accessibilityLabel={t("trash.refreshA11y")}
+          tooltip={t("trash.refreshA11y")}
+          onPress={reloadNow}
+        />
+        <View class="flex-1 min-w-0" />
+        <View class="w-56 min-w-24 shrink">
+          <SearchField
+            compact
+            testID="trash-filter-input"
+            inputRef={(input) => { filterInput = input; }}
+            value={filterQuery()}
+            onChange={filterQuery.set}
+            onClear={() => filterQuery.set("")}
+            placeholder={t("trash.filterPlaceholder")}
+            accessibilityLabel={t("trash.filterA11y")}
+            clearLabel={t("trash.clearFilterA11y")}
           />
         </View>
       </View>
-
-      {/* Sort & Status Strip */}
-      <View class="flex-row items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-1.5">
-        <View class="flex-row items-center gap-1.5">
-          <Text variant="detail" class="text-muted-foreground pe-1">{t("trash.sortLabel")}</Text>
-          <Each of={SORT_OPTIONS} key={(opt) => opt.id}>
-            {(opt) => {
-              const active = () => sortBy() === opt().id;
-              return (
-                <CompactButton
-                  selected={active()}
-                  accessibilityLabel={t("trash.sortByA11y", { label: opt().label() })}
-                  onPress={() => toggleSort(opt().id)}
-                  kind="segment"
-                  class="h-6 flex-row items-center gap-1 px-2"
-                >
-                  <Text
-                    variant="control" class={`${
-                      active() ? "font-semibold text-foreground" : "text-muted-foreground"
-                    }`}
-                  >
-                    {opt().label()}
-                  </Text>
-                  <If when={active()}>
-                    <Icon
-                      name={sortAsc() ? "chevron-up" : "chevron-down"}
-                      size={11}
-                      tone="primary"
-                    />
-                  </If>
-                </CompactButton>
-              );
-            }}
-          </Each>
-        </View>
-
-        <View class="flex-row items-center gap-3">
-          <If when={statusBanner()}>
-            {(banner) => (
-              <Text
-                variant="detail" class={`${
-                  banner().isError ? "text-destructive" : "text-primary"
-                }`}
-              >
-                {banner().message}
-              </Text>
-            )}
-          </If>
-          <If when={visibleItems().length > 0}>
-            <BaseButton
-              accessibilityLabel={t("trash.selectAllA11y")}
-              onPress={() => {
-                const all = visibleItems().map((it) => it.id);
-                selectedIds.set(
-                  selectedIds().length === all.length ? [] : all,
-                );
-              }}
-              style={rowShape()}
-              focusVisibleStyle={focusRing()}
-              class={`px-1.5 py-0.5 ${rowFeedback()}`}
-            >
-              <Text variant="detail" class="text-muted-foreground">
-                {activeSelectedIds().length === visibleItems().length &&
-                visibleItems().length > 0
-                  ? t("trash.deselectAll")
-                  : t("trash.selectAll")}
-              </Text>
-            </BaseButton>
-          </If>
-        </View>
-      </View>
-
-      {/* Column Headers */}
-      <If when={visibleItems().length > 0}>
-        <View class="flex-row items-center border-b border-border/70 bg-transparent px-4 py-1.5">
-          <Text variant="detail" class="flex-1 min-w-44 font-medium text-muted-foreground">
-            {t("common.name")}
-          </Text>
-          <Text variant="detail" class="flex-1 min-w-48 px-2 font-medium text-muted-foreground">
-            {t("trash.originalLocation")}
-          </Text>
-          <Text variant="detail" class="w-36 px-2 font-medium text-muted-foreground">
-            {t("trash.dateDeleted")}
-          </Text>
-          <Text variant="detail" class="w-20 text-right font-medium text-muted-foreground">
-            {t("common.size")}
-          </Text>
-        </View>
-      </If>
 
       {/* Main Content */}
       <If
@@ -486,24 +405,42 @@ export function TrashView() {
               />
             }
           >
-            <List
-              testID="trash-list"
-              each={visibleItems()}
-              keyExtractor={(item) => item.id}
-              estimatedItemSize={40}
-              onPress={() => selectedIds.set([])}
-              class="flex-1"
-              contentClass="px-2 py-1.5 gap-0.5"
+            <DetailsList<TrashItem>
+              layout={layout}
+              rows={visibleItems()}
+              target={{ selection }}
+              onListRef={(ref) => { listRef = ref; }}
+              onViewableItemsChange={visibility.update}
+              onBlankPress={() => select([])}
+              header={
+                <Each of={TRASH_COLUMNS} key={(col) => col.id}>
+                  {(col) => (
+                    <SortableColumnHeader
+                      col={col().id}
+                      label={col().label()}
+                      width={() => {
+                        const key = col().id;
+                        return cols()[key === "deleted" ? "date" : key];
+                      }}
+                      direction={sortBy() === col().id ? (sortAsc() ? "asc" : "desc") : undefined}
+                      alignEnd={col().id === "size"}
+                      onSort={() => toggleSort(col().id)}
+                    />
+                  )}
+                </Each>
+              }
             >
-              {(item) => {
+              {(item, marquee) => {
                 const iconEntry = computed(() => trashIconEntry(item()));
                 const isSelected = () => selectedSet().has(item().id);
-                const contextIds = () =>
-                  isSelected() && activeSelectedIds().length > 1
-                    ? activeSelectedIds()
-                    : [item().id];
+                const contextIds = () => isSelected() ? activeSelectedIds() : [item().id];
                 return (
                   <ContextMenu
+                    class="shrink-0"
+                    style={{ width: cols().rowWidth }}
+                    onOpenChange={(open) => {
+                      if (open && !isSelected()) select([item().id]);
+                    }}
                     trigger={
                       <View
                         accessible
@@ -511,26 +448,24 @@ export function TrashView() {
                         role="option"
                         accessibilityLabel={item().name}
                         accessibilityState={{ selected: isSelected() }}
-                        onPress={(e) => handleRowPress(item(), e)}
+                        onPress={(e) => {
+                          if (!marquee.wasJustEnded()) handleRowPress(item(), e);
+                        }}
                         style={rowShape()}
-                        focusVisibleStyle={focusRing()}
-                        class={`h-9 flex-row items-center border px-2 ${rowState(isSelected(), isSelected())}`}
+                        class={detailsRowClass(isSelected(), focusId() === item().id)}
                       >
-                        <View class="flex-1 min-w-44 overflow-hidden flex-row items-center gap-2 pe-2">
-                          <FileEntryIcon entry={iconEntry()} size={16} showOverlays={false} />
-                          <Text class="min-w-0 flex-1 overflow-hidden truncate font-medium text-foreground">
-                            {item().name}
-                          </Text>
-                        </View>
-                        <Text variant="detail" class="flex-1 min-w-48 overflow-hidden truncate px-2 text-muted-foreground">
-                          {item().originalDir || "—"}
-                        </Text>
-                        <Text variant="detail" class="w-36 truncate px-2 text-muted-foreground tabular-nums">
-                          {item().deletedMs > 0 ? formatDate(item().deletedMs) : "—"}
-                        </Text>
-                        <Text variant="detail" class="w-20 truncate text-right text-muted-foreground tabular-nums">
-                          {formatBytes(item().size)}
-                        </Text>
+                        <DetailsCells
+                          layout={layout}
+                          location={item().originalDir || "—"}
+                          date={item().deletedMs > 0 ? formatDate(item().deletedMs) : "—"}
+                          size={formatBytes(item().size)}
+                        >
+                          <View class="w-4 shrink-0 items-center justify-center">
+                            <FileEntryIcon entry={iconEntry()} size={16} showOverlays={false} />
+                          </View>
+                          <TruncatedText text={item().name}
+                            class="min-w-0 flex-1 overflow-hidden truncate text-foreground" />
+                        </DetailsCells>
                       </View>
                     }
                   >
@@ -562,7 +497,7 @@ export function TrashView() {
                   </ContextMenu>
                 );
               }}
-            </List>
+            </DetailsList>
           </If>
         }
       >
@@ -570,6 +505,42 @@ export function TrashView() {
           <Text variant="detail" class="text-muted-foreground">{t("trash.loading")}</Text>
         </View>
       </If>
+      <View class={statusBarClass()}>
+        <View class="flex-1 min-w-0 flex-row items-center gap-2 pe-2">
+          <SelectionSummary
+            total={rawItems().length}
+            shown={visibleItems().length}
+            selected={activeSelectedIds().length}
+            selectedBytes={selectedBytes()}
+            totalBytes={totalBytes()}
+          />
+          <If when={statusBanner()}>
+            {(banner) => (
+              <TruncatedText text={banner().message} variant="detail"
+                class={`min-w-0 flex-1 truncate ${banner().isError ? "text-destructive" : "text-primary"}`} />
+            )}
+          </If>
+        </View>
+        <If when={visibleItems().length > 0}>
+          <BaseButton
+            accessibilityLabel={t("trash.selectAllA11y")}
+            onPress={() => {
+              const all = visibleItems().map((it) => it.id);
+              select(activeSelectedIds().length === all.length ? [] : all);
+            }}
+            style={rowShape()}
+            focusVisibleStyle={focusRing()}
+            class={`px-1.5 py-0.5 ${rowFeedback()}`}
+          >
+            <Text variant="detail" class="text-muted-foreground">
+              {activeSelectedIds().length === visibleItems().length &&
+              visibleItems().length > 0
+                ? t("trash.deselectAll")
+                : t("trash.selectAll")}
+            </Text>
+          </BaseButton>
+        </If>
+      </View>
     </View>
   );
 }

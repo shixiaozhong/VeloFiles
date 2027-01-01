@@ -99,16 +99,6 @@ export function FileEntryTooltip(props: { entry: FileEntry }) {
   );
 }
 
-export interface DetailsColumnLayout {
-  name: number;
-  location: number;
-  modified: number;
-  kind: number;
-  size: number;
-  actions: number;
-  rowWidth: number;
-}
-
 export function TagDots(props: { path: string }) {
   const colors = () => (fileTagsEnabled() ? tagsForPath(props.path) : []);
   return (

@@ -15,6 +15,7 @@ import { t } from "./src/i18n";
 import { installGlobalErrorLogging, logInfo, logWarn } from "./src/logger";
 import {
   bindExplorerWindowKeymaps,
+  type TrashCommands,
   canNavigateFileList,
   canToggleQuickLook,
   FileListKeymap,
@@ -137,12 +138,14 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   const transferHeight = signal(0);
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
+  let trashCommands: TrashCommands | undefined;
   let hoveredPane: PaneId | null = null;
 
   bindExplorerWindowKeymaps({
     windowId: props.windowId,
     getPathInput: () => pathInput,
     getSearchInput: () => searchInput,
+    getTrashCommands: () => trashCommands,
     onCloseWindow: props.onCloseWindow,
   });
 
@@ -409,7 +412,7 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                       </If>
                     }
                   >
-                    <TrashView />
+                    <TrashView onCommands={(commands) => { trashCommands = commands; }} />
                   </If>
                 }
               >
