@@ -114,7 +114,10 @@ pub fn volume_changes(volumes: &mut [VolumeIndex], root: &str, cursor: &str) -> 
         return Default::default();
     }
     let mut changes = vol.size_changes.since(vol.journal_id, vol.next_usn, cursor);
-    changes.mft_ready = vol.size_changes.layout.prepare(&vol.root);
+    changes.mft_ready = vol
+        .size_changes
+        .layout
+        .prepare(&vol.root, vol.journal_id, vol.next_usn);
     changes
 }
 

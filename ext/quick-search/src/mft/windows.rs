@@ -45,11 +45,15 @@ fn root_handle(root: &str) -> Option<File> {
         .ok()
 }
 
+pub(super) fn volume_serial(root: &str) -> Option<u32> {
+    Some(directory(&root_handle(root)?)?.0)
+}
+
 pub(super) fn read_layout(root: &str, active: impl Fn() -> bool) -> Option<Table> {
     // Dedicated thread, no search lock. The system supplies decoded records,
     // including resident streams, without reading raw sectors or file contents.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
-    let serial = directory(&root_handle(root)?)?.0;
+    let serial = volume_serial(root)?;
     let volume = OpenOptions::new()
         .read(true)
         .open(format!(r"\\.\{}:", &root[..1]))
@@ -102,7 +106,7 @@ pub(super) fn read_layout(root: &str, active: impl Fn() -> bool) -> Option<Table
 
 // Resolve paths as the caller. The pipe never accepts filesystem paths to open.
 pub(crate) fn identify(root: &str, paths: &[String]) -> Option<(u32, Vec<(u64, usize)>)> {
-    let serial = directory(&root_handle(root)?)?.0;
+    let serial = volume_serial(root)?;
     let mut ids = vec![];
     for (i, path) in paths.iter().take(MAX_REQUEST).enumerate() {
         if !path

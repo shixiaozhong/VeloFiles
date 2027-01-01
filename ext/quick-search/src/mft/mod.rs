@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(any(windows, test))]
 mod layout;
+#[cfg(windows)]
+mod snapshot;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -14,7 +16,7 @@ mod windows;
 
 pub const MAX_REQUEST: usize = 256;
 const MAX_DIRS: usize = 1_000_000;
-const MAX_DIRTY: usize = 32_768;
+pub(crate) const MAX_DIRTY: usize = 32_768;
 const MAX_CHECKS: usize = 4096;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -110,7 +112,7 @@ impl State {
         self.dirty = Default::default();
     }
 
-    pub(crate) fn prepare(&mut self, root: &str) -> bool {
+    pub(crate) fn prepare(&mut self, root: &str, journal: u64, next: i64) -> bool {
         #[cfg(windows)]
         {
             if self.build.is_none()
@@ -125,7 +127,9 @@ impl State {
                 if std::thread::Builder::new()
                     .name("folder-size-layout".into())
                     .spawn(move || {
-                        let snapshot = windows::read_layout(&root, || weak.strong_count() != 0);
+                        let snapshot = snapshot::load_or_build(&root, journal, next, || {
+                            weak.strong_count() != 0
+                        });
                         if let Some(slot) = weak.upgrade() {
                             let _ = slot.set(snapshot.map(Arc::new));
                         }
@@ -140,7 +144,7 @@ impl State {
             }
         }
         #[cfg(not(windows))]
-        let _ = root;
+        let _ = (root, journal, next);
         self.table().is_some()
     }
 

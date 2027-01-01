@@ -1,0 +1,317 @@
+//! A snapshot is a base for USN replay, never an authoritative answer on its own.
+//! Store the cursor from BEFORE enumeration. Writes during the scan must be
+//! replayed on every restore, even if the application exited mid-build.
+use super::{Directory, FRN_MASK, MAX_DIRS, Table, windows};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use ::windows::Win32::Foundation::{HLOCAL, LocalFree};
+use ::windows::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+};
+use ::windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+};
+use ::windows::Win32::System::Com::CoTaskMemFree;
+use ::windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use ::windows::core::PCWSTR;
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod tests;
+
+const MAGIC: &[u8; 8] = b"VFSIZE\0\x01";
+const MAX_BYTES: usize = 32 + MAX_DIRS * 32;
+const MAX_FILE: usize = MAX_BYTES + 64 * 1024;
+const PRESENT: u32 = 1 << 31;
+const INCOMPLETE: u32 = 1 << 30;
+
+#[derive(Clone, Copy)]
+struct Checkpoint {
+    serial: u32,
+    journal: u64,
+    next: i64,
+}
+
+fn encode(table: &Table, point: Checkpoint) -> Option<Vec<u8>> {
+    if table.serial != point.serial
+        || table.dirs.is_empty()
+        || table.dirs.len() > MAX_DIRS
+        || point.journal == 0
+        || point.next <= 0
+    {
+        return None;
+    }
+    let mut out = Vec::with_capacity(32 + table.dirs.len() * 32);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&point.serial.to_le_bytes());
+    out.extend_from_slice(&point.journal.to_le_bytes());
+    out.extend_from_slice(&point.next.to_le_bytes());
+    out.extend_from_slice(&(table.dirs.len() as u32).to_le_bytes());
+    for (&id, node) in &table.dirs {
+        let mut flags = node.children.len() as u32;
+        if node.present {
+            flags |= PRESENT;
+        }
+        if node.incomplete {
+            flags |= INCOMPLETE;
+        }
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&node.bytes.to_le_bytes());
+        out.extend_from_slice(&node.files.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        for child in &node.children {
+            out.extend_from_slice(&child.to_le_bytes());
+        }
+    }
+    (out.len() <= MAX_BYTES).then_some(out)
+}
+
+fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
+    let (head, tail) = bytes.split_at_checked(N)?;
+    *bytes = tail;
+    head.try_into().ok()
+}
+
+fn decode(mut bytes: &[u8], point: Checkpoint) -> Option<(Table, i64)> {
+    if bytes.len() > MAX_BYTES
+        || &take::<8>(&mut bytes)? != MAGIC
+        || u32::from_le_bytes(take(&mut bytes)?) != point.serial
+        || u64::from_le_bytes(take(&mut bytes)?) != point.journal
+    {
+        return None;
+    }
+    let from = i64::from_le_bytes(take(&mut bytes)?);
+    let count = u32::from_le_bytes(take(&mut bytes)?) as usize;
+    if from <= 0
+        || from > point.next
+        || point.journal == 0
+        || count == 0
+        || count > MAX_DIRS
+        || count > bytes.len() / 24
+    {
+        return None;
+    }
+    let mut dirs = HashMap::with_capacity(count);
+    let mut remaining_links = count;
+    for _ in 0..count {
+        let id = u64::from_le_bytes(take(&mut bytes)?);
+        let size = u64::from_le_bytes(take(&mut bytes)?);
+        let files = u32::from_le_bytes(take(&mut bytes)?);
+        let flags = u32::from_le_bytes(take(&mut bytes)?);
+        let n = (flags & !(PRESENT | INCOMPLETE)) as usize;
+        remaining_links = remaining_links.checked_sub(n)?;
+        if n > bytes.len() / 8 {
+            return None;
+        }
+        let mut children = Vec::with_capacity(n);
+        for _ in 0..n {
+            children.push(u64::from_le_bytes(take(&mut bytes)?));
+        }
+        if dirs
+            .insert(
+                id,
+                Directory {
+                    bytes: size,
+                    files,
+                    children,
+                    present: flags & PRESENT != 0,
+                    incomplete: flags & INCOMPLETE != 0,
+                },
+            )
+            .is_some()
+        {
+            return None;
+        }
+    }
+    if !bytes.is_empty() {
+        return None;
+    }
+    Some((
+        Table {
+            dirs,
+            serial: point.serial,
+        },
+        from,
+    ))
+}
+
+// The service (LocalSystem) and an elevated UI use separate profiles and
+// DPAPI identities. No client-provided path or volume label enters the name.
+fn location(serial: u32) -> Option<PathBuf> {
+    let raw =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) }.ok()?;
+    let path = unsafe { raw.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(raw.0.cast())) };
+    let mut dir = PathBuf::from(path?);
+    for component in ["VeloFiles", "FolderSizes"] {
+        dir.push(component);
+        if let Err(e) = fs::create_dir(&dir)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return None;
+        }
+        let meta = fs::symlink_metadata(&dir).ok()?;
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return None;
+        }
+    }
+    Some(dir.join(format!("{serial:08x}.bin")))
+}
+
+fn protect(mut data: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: data.len().try_into().ok()?,
+        pbData: data.as_mut_ptr(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if encrypt {
+            CryptProtectData(
+                &input,
+                PCWSTR::null(),
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                None,
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        }
+    }
+    .ok()?;
+    if output.pbData.is_null() {
+        return None;
+    }
+    let len = output.cbData as usize;
+    let bytes = (len > 0 && len <= MAX_FILE)
+        .then(|| unsafe { std::slice::from_raw_parts(output.pbData, len).to_vec() });
+    unsafe {
+        let _ = LocalFree(HLOCAL(output.pbData.cast()));
+    }
+    bytes
+}
+
+fn load(path: &Path, point: Checkpoint) -> Option<(Table, i64)> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file()
+        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        || meta.len() > MAX_FILE as u64
+        || meta.len() == 0
+    {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_FILE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() != meta.len() as usize {
+        return None;
+    }
+    decode(&protect(bytes, false)?, point)
+}
+
+fn save(path: &Path, table: &Table, point: Checkpoint, active: &dyn Fn() -> bool) -> Option<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let bytes = protect(encode(table, point)?, true)?;
+    if !active() {
+        return None;
+    }
+    let tmp = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = File::create_new(&tmp).ok()?;
+    let written = file.write_all(&bytes).and_then(|_| file.sync_all()).is_ok();
+    drop(file);
+    if written && active() && fs::rename(&tmp, path).is_ok() {
+        return Some(());
+    }
+    let _ = fs::remove_file(tmp);
+    None
+}
+
+fn restore(
+    path: &Path,
+    point: Checkpoint,
+    replay: impl FnOnce(i64) -> Option<std::collections::HashSet<u64>>,
+) -> Option<Table> {
+    let (mut table, from) = load(path, point)?;
+    let dirty = replay(from)?;
+    if !dirty.is_empty() {
+        // An invalid leaf automatically invalidates each ancestor in Table::sum.
+        // Keep clean siblings available even after a move or a deletion.
+        for (&id, node) in &mut table.dirs {
+            if dirty.contains(&(id & FRN_MASK)) {
+                node.incomplete = true;
+            }
+        }
+    }
+    Some(table)
+}
+
+pub(super) fn load_or_build(
+    root: &str,
+    journal: u64,
+    next: i64,
+    active: impl Fn() -> bool,
+) -> Option<Table> {
+    let point = Checkpoint {
+        serial: windows::volume_serial(root)?,
+        journal,
+        next,
+    };
+    let path = location(point.serial);
+    load_at(root, point, path.as_deref(), &active)
+}
+
+fn load_at(
+    root: &str,
+    point: Checkpoint,
+    path: Option<&Path>,
+    active: &dyn Fn() -> bool,
+) -> Option<Table> {
+    if !active() {
+        return None;
+    }
+    if let Some(path) = path
+        && let Some(table) = restore(path, point, |from| {
+            crate::ntfs::replay_layout_changes(root, point.journal, from, point.next, active)
+        })
+    {
+        return Some(table);
+    }
+    if !active() {
+        return None;
+    }
+    let table = windows::read_layout(root, active)?;
+    if table.serial != point.serial {
+        return None;
+    }
+    if let Some(path) = path
+        && active()
+    {
+        // Cache failures must not disable the working in-memory index.
+        let _ = save(path, &table, point, active);
+    }
+    Some(table)
+}

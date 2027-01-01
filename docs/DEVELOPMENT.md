@@ -60,17 +60,23 @@ nsh check
 
 Global search and automatic folder sizes have independent switches. Enabling search alone does not collect sizes. Turning off automatic calculation cancels only the pane's automatic job. A manual calculation always rescans.
 
-When both switches are on and the search index is ready, foreground panes request a background read of journaled NTFS volumes. The service or elevated process uses `FSCTL_QUERY_FILE_LAYOUT` to sum logical bytes in unnamed data streams by parent file ID. It retains directory relationships and direct totals in memory. Search alone never starts the reader.
+When both switches are on and the search index is ready, foreground panes request a background read of journaled NTFS volumes. The service or elevated process uses `FSCTL_QUERY_FILE_LAYOUT` to sum logical bytes in unnamed data streams by parent file ID. The first successful read saves directory relationships and direct totals for later sessions. Search alone never starts the reader.
 
 On a first visit the client queries by volume serial number and full file ID. The service impersonates the pipe client and checks listing access to every directory before returning a subtree total. Each batch covers up to 256 requests, with a budget of 4,096 permission checks and 100 ms. Unavailable, ambiguous, changed or inaccessible branches fall back to scanning, including reparse points and multiple hard links. The client keeps up to 32,768 scanned totals and 2,000 display results.
 
 USN updates mark directories dirty from the start of enumeration. A read is limited to 120 seconds and one million directories. A journal gap or more than 32,768 dirty directories discards the snapshot. The same journal session waits at least 60 seconds between build starts.
+
+The index owner stores one DPAPI-protected snapshot per volume in `%LOCALAPPDATA%\VeloFiles\FolderSizes\<serial>.bin`. LocalSystem and elevated desktop processes use separate profiles. The file contains directory IDs, links, byte and file counts, validity flags and a journal checkpoint. It omits names and paths. After flushing a new file the worker atomically replaces the previous snapshot. A write failure leaves the in-memory table usable.
+
+On the next warm-up, the worker validates the volume serial, journal ID and available USN range. A private cursor replays changes from the start of the original enumeration, including writes during that scan. The live search cursor stays independent. A changed directory invalidates totals that include it. Unchanged branches remain eligible for permission-checked lookups. The disk checkpoint stays fixed until the next full read. Missing or corrupt data, a journal gap, hard-link changes or replay overflow trigger a new background read. Scanning remains available throughout.
 
 Foreground panes check tracked volumes every three seconds. A file change invalidates its containing directory and ancestors. Moving a directory also invalidates the old and new subtrees. A journal gap, index rebuild or history overflow invalidates the affected volume. Older services, unavailable journals and paths outside the index use regular scanning.
 
 To verify the indexed path, use the service built from this branch or an elevated in-process index. On NTFS, create two sibling trees and wait for their totals. Edit a deeply nested file and check the total and size sort order. Move a subtree between siblings and check both totals. Exercise all four switch combinations and confirm manual recalculation still works with search off.
 
 For a live comparison, use an elevated terminal with a local NTFS temp directory and run `cargo-fast test --locked --manifest-path ext/quick-search/Cargo.toml --lib mft::tests::live_ntfs_layout_matches_fixture -- --exact --ignored --nocapture`. The test creates 16,384 temporary files and times the background read, first permission-checked lookup, serial enumeration and snapshot release separately. Use `benchmark_first_directory_lookup` instead for synthetic layouts without elevation.
+
+Run `cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::snapshot::tests::live_snapshot_replays_offline_changes -- --exact --ignored --nocapture` in the same elevated environment to verify persistence. The test drops the table between reads and uses an isolated temporary snapshot. It compares the cold and restored totals, edits a nested file, moves its parent and checks that only the unaffected sibling remains reusable.
 
 ## Testing
 

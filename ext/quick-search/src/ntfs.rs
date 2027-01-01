@@ -342,6 +342,31 @@ where
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn journal_info(
+    handle: windows::Win32::Foundation::HANDLE,
+) -> Option<windows::Win32::System::Ioctl::USN_JOURNAL_DATA_V0> {
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::{FSCTL_QUERY_USN_JOURNAL, USN_JOURNAL_DATA_V0};
+    let mut info = USN_JOURNAL_DATA_V0::default();
+    let mut returned = 0;
+    let len = size_of::<USN_JOURNAL_DATA_V0>() as u32;
+    unsafe {
+        DeviceIoControl(
+            handle,
+            FSCTL_QUERY_USN_JOURNAL,
+            None,
+            0,
+            Some(std::ptr::from_mut(&mut info).cast()),
+            len,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .ok()?;
+    (returned >= len).then_some(info)
+}
+
 /// Enumerates an entire NTFS volume directly from its MFT using `FSCTL_ENUM_USN_DATA`.
 ///
 /// Requires Administrator elevation on Windows.
@@ -356,10 +381,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
             FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
         };
         use windows::Win32::System::IO::DeviceIoControl;
-        use windows::Win32::System::Ioctl::{
-            FSCTL_ENUM_USN_DATA, FSCTL_QUERY_USN_JOURNAL, MFT_ENUM_DATA_V0, USN_JOURNAL_DATA_V0,
-            USN_RECORD_V2,
-        };
+        use windows::Win32::System::Ioctl::{FSCTL_ENUM_USN_DATA, MFT_ENUM_DATA_V0, USN_RECORD_V2};
         use windows::core::PCWSTR;
 
         use crate::volume::{FRN_MASK, NTFS_ROOT_FRN};
@@ -389,21 +411,9 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
         }
         .map_err(|e| format!("Could not open NTFS volume {dev_path} (Admin required): {e}"))?;
 
-        let mut journal = USN_JOURNAL_DATA_V0::default();
-        let mut bytes_ret = 0u32;
-        let has_journal = unsafe {
-            DeviceIoControl(
-                handle,
-                FSCTL_QUERY_USN_JOURNAL,
-                None,
-                0,
-                Some((&mut journal as *mut USN_JOURNAL_DATA_V0).cast()),
-                size_of::<USN_JOURNAL_DATA_V0>() as u32,
-                Some(&mut bytes_ret),
-                None,
-            )
-        }
-        .is_ok();
+        let journal = journal_info(handle);
+        let has_journal = journal.is_some();
+        let journal = journal.unwrap_or_default();
 
         let mut vol = VolumeIndex::new(format!("{letter}:\\"));
         vol.dirs.reserve(32_768);
@@ -505,14 +515,45 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
 ///
 /// Returns the number of applied mutations, or None for a failed or partial read.
 pub fn poll_usn_updates(vol: &mut VolumeIndex) -> Option<usize> {
-    let result = read_updates(vol);
+    let result = read_updates(vol, None);
     if result.is_none() {
         vol.size_changes.reset();
     }
     result
 }
 
-fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
+// Replay uses a private cursor, never the live search index. The original
+// reader enforces the same time-independent batch bound and record format.
+#[cfg(windows)]
+pub(crate) fn replay_layout_changes(
+    root: &str,
+    journal: u64,
+    from: i64,
+    until: i64,
+    active: &dyn Fn() -> bool,
+) -> Option<std::collections::HashSet<u64>> {
+    if from <= 0 || from > until || journal == 0 {
+        return None;
+    }
+    let mut cursor = VolumeIndex::new(root.to_owned());
+    cursor.journal_id = journal;
+    cursor.next_usn = from;
+    let mut replay = LayoutReplay {
+        until,
+        active,
+        dirty: Default::default(),
+    };
+    read_updates(&mut cursor, Some(&mut replay))?;
+    (cursor.next_usn >= until).then_some(replay.dirty)
+}
+
+struct LayoutReplay<'a> {
+    until: i64,
+    active: &'a dyn Fn() -> bool,
+    dirty: std::collections::HashSet<u64>,
+}
+
+fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>) -> Option<usize> {
     #[cfg(windows)]
     {
         use std::mem::size_of;
@@ -558,6 +599,18 @@ fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
             return None;
         };
 
+        if let Some(replay) = replay.as_ref()
+            && !journal_info(handle).is_some_and(|current| {
+                current.UsnJournalID == vol.journal_id
+                    && vol.next_usn >= current.FirstUsn.max(current.LowestValidUsn)
+                    && replay.until <= current.NextUsn
+            })
+        {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return None;
+        }
         let mut buf_u64 = vec![0u64; 4096];
         let buf_byte_len = (buf_u64.len() * size_of::<u64>()) as u32;
         let mut applied = 0usize;
@@ -568,11 +621,14 @@ fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
             | USN_REASON_HARD_LINK_CHANGE
             | USN_REASON_REPARSE_POINT_CHANGE
             | USN_REASON_SECURITY_CHANGE;
-        let track_sizes = vol.size_changes.active();
+        let track_sizes = replay.is_some() || vol.size_changes.active();
 
         // Drain up to 64 MiB of USN records per catch-up so large software installs or archive
         // extractions after idle never get truncated mid-journal; exits early as soon as caught up.
         for _ in 0..2048 {
+            if replay.as_ref().is_some_and(|r| !(r.active)()) {
+                break;
+            }
             let read_data = READ_USN_JOURNAL_DATA_V0 {
                 StartUsn: vol.next_usn,
                 ReasonMask: USN_REASON_FILE_CREATE
@@ -605,7 +661,7 @@ fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
             }
 
             let next_usn = buf_u64[0] as i64;
-            if next_usn < vol.next_usn {
+            if next_usn < vol.next_usn || (next_usn == vol.next_usn && returned > 8) {
                 break;
             }
             vol.next_usn = next_usn;
@@ -632,6 +688,23 @@ fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
                 let frn = rec.FileReferenceNumber & FRN_MASK;
                 let parent_frn = rec.ParentFileReferenceNumber & FRN_MASK;
                 let reason = rec.Reason;
+                if let Some(r) = replay.as_deref_mut() {
+                    if reason & USN_REASON_HARD_LINK_CHANGE != 0 {
+                        // Other parents of a changed link cannot be inferred.
+                        break;
+                    }
+                    if reason & !USN_REASON_CLOSE != 0 {
+                        r.dirty.insert(parent_frn);
+                        if rec.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+                            r.dirty.insert(frn);
+                        }
+                        if r.dirty.len() > crate::mft::MAX_DIRTY {
+                            break;
+                        }
+                    }
+                    offset += rec_len;
+                    continue;
+                }
                 if track_sizes && reason & !USN_REASON_CLOSE != 0 {
                     let is_dir = rec.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
                     vol.size_changes
@@ -689,6 +762,10 @@ fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
             }
 
             if offset != total {
+                break;
+            }
+            if replay.as_ref().is_some_and(|r| next_usn >= r.until) {
+                caught_up = true;
                 break;
             }
         }
