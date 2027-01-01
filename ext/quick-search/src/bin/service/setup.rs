@@ -120,7 +120,7 @@ fn start(expected: Option<&str>) -> Result {
     }
     if wait_until(|| {
         matches!(state(), Ok(Some(SERVICE_RUNNING)))
-            && matches!(send_request(&PipeRequest::Status),
+            && matches!(send_request(&PipeRequest::Status{folder_sizes:false}),
                 Ok(PipeResponse::Status { service_version, .. })
                     if expected.is_none() || service_version.as_deref() == expected)
     }) {

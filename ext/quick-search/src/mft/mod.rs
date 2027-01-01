@@ -1,4 +1,4 @@
-//! Directory-only NTFS snapshot. Files are folded into their parent as layout
+//! Directory-only NTFS and ReFS snapshots. Files are folded into their parent as layout
 //! pages arrive. No filenames or per-file size array survive the enumeration.
 use crate::volume::{FRN_MASK, NTFS_ROOT_FRN, VolumeIndex};
 use std::collections::{HashMap, HashSet};
@@ -6,6 +6,64 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 mod aggregate;
+#[cfg(windows)]
+pub(crate) mod refs;
+
+pub trait Key: Copy + Ord + std::hash::Hash + Default + Send + Sync + 'static {}
+impl Key for u64 {}
+impl Key for [u8; 16] {}
+
+#[cfg(windows)]
+pub(crate) trait Backend<S>: Key {
+    fn load(
+        root: &str,
+        journal: u64,
+        next: i64,
+        active: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Table<Self, S>>;
+    fn refresh(
+        root: &str,
+        serial: S,
+        ids: &HashSet<Self>,
+        active: &dyn Fn() -> bool,
+    ) -> Option<HashMap<Self, Directory<Self>>>;
+    fn save(
+        table: &Shared<Self, S>,
+        journal: u64,
+        next: i64,
+        active: &dyn Fn() -> bool,
+    ) -> Option<()>;
+}
+
+#[cfg(windows)]
+impl Backend<u32> for u64 {
+    fn load(
+        root: &str,
+        journal: u64,
+        next: i64,
+        active: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Table> {
+        snapshot::load_or_build(root, journal, next, active)
+    }
+    fn refresh(
+        root: &str,
+        serial: u32,
+        ids: &HashSet<Self>,
+        active: &dyn Fn() -> bool,
+    ) -> Option<HashMap<Self, Directory>> {
+        windows::refresh(root, serial, ids, active)
+    }
+    fn save(table: &Shared, journal: u64, next: i64, active: &dyn Fn() -> bool) -> Option<()> {
+        snapshot::checkpoint(table, journal, next, active)
+    }
+}
+#[cfg(not(windows))]
+pub(crate) trait Backend<S>: Key {}
+#[cfg(not(windows))]
+impl Backend<u32> for u64 {}
+
+#[cfg(all(windows, test))]
+mod refs_probe;
 
 #[cfg(any(windows, test))]
 mod layout;
@@ -22,17 +80,17 @@ pub(crate) const MAX_DIRTY: usize = 32_768;
 const MAX_CHECKS: usize = 4096;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct Total {
-    pub id: u64,
+pub struct Total<I = u64> {
+    pub id: I,
     pub bytes: u64,
     pub files: u32,
 }
 
 #[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Default)]
-struct Directory {
-    parent: u64,
-    branch: Option<Box<aggregate::Branch>>,
+pub(crate) struct Directory<I = u64> {
+    parent: I,
+    branch: Option<Box<aggregate::Branch<I>>>,
     bytes: u64,
     files: u32,
     present: bool,
@@ -41,37 +99,37 @@ struct Directory {
 
 #[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Default)]
-struct Table {
+pub(crate) struct Table<I = u64, S = u32> {
     // Use the full NTFS file ID including its sequence number. A recycled
     // record must never serve the previous directory's total.
-    dirs: HashMap<u64, Directory>,
-    serial: u32,
+    dirs: HashMap<I, Directory<I>>,
+    serial: S,
 }
 
-type Shared = Arc<RwLock<Table>>;
-type Build = Arc<OnceLock<Option<Shared>>>;
+type Shared<I = u64, S = u32> = Arc<RwLock<Table<I, S>>>;
+type Build<I = u64, S = u32> = Arc<OnceLock<Option<Shared<I, S>>>>;
 
 #[derive(Default, Debug)]
-struct Batch {
-    ids: Arc<HashSet<u64>>,
+struct Batch<I> {
+    ids: Arc<HashSet<I>>,
     // True if the table still needs saving. An error invalidates the generation.
     done: OnceLock<Result<bool, ()>>,
 }
 
 #[derive(Default, Debug)]
-pub(crate) struct State {
-    build: Option<Build>,
-    dirty: Arc<HashSet<u64>>,
-    batch: Option<Arc<Batch>>,
+pub(crate) struct State<I = u64, S = u32> {
+    build: Option<Build<I, S>>,
+    dirty: Arc<HashSet<I>>,
+    batch: Option<Arc<Batch<I>>>,
     started: Option<Instant>,
     attempted: Option<Instant>,
     unsaved: bool,
 }
 
-impl State {
+impl<I: Backend<S>, S: Copy + Send + Sync + 'static> State<I, S> {
     // Keep the sequence bits for OpenFileById. An event arriving while a
     // refresh is in flight goes into the NEXT batch, even for the same ID.
-    pub(crate) fn invalidate(&mut self, parent: u64, directory: Option<u64>) {
+    pub(crate) fn invalidate(&mut self, parent: I, directory: Option<I>) {
         if self.build.is_none() {
             return;
         }
@@ -119,9 +177,7 @@ impl State {
                     .name("folder-size-layout".into())
                     .spawn(move || {
                         windows::background();
-                        let snapshot = snapshot::load_or_build(&root, journal, next, || {
-                            weak.strong_count() != 0
-                        });
+                        let snapshot = I::load(&root, journal, next, &|| weak.strong_count() != 0);
                         if let Some(slot) = weak.upgrade() {
                             let _ = slot.set(snapshot.map(|t| Arc::new(RwLock::new(t))));
                         }
@@ -142,7 +198,7 @@ impl State {
         self.table().is_some()
     }
 
-    fn table(&self) -> Option<&Shared> {
+    fn table(&self) -> Option<&Shared<I, S>> {
         self.build.as_ref()?.get()?.as_ref()
     }
 
@@ -193,7 +249,7 @@ impl State {
                 let result = (|| {
                     let serial = table.read().ok()?.serial;
                     if !job.ids.is_empty() {
-                        let updates = windows::refresh(&root, serial, &job.ids, &active)?;
+                        let updates = I::refresh(&root, serial, &job.ids, &active)?;
                         if !active() {
                             return None;
                         }
@@ -204,10 +260,7 @@ impl State {
                         };
                         unsaved |= changed;
                     }
-                    if unsaved
-                        && save
-                        && snapshot::checkpoint(&table, journal, next, &active).is_some()
-                    {
+                    if unsaved && save && I::save(&table, journal, next, &active).is_some() {
                         unsaved = false;
                     }
                     Some(unsaved)
@@ -224,18 +277,23 @@ impl State {
 }
 
 /// The pipe can impersonate its caller without retaining the search lock.
-pub struct Query {
+pub struct Query<I = u64, S = u32> {
     root: String,
-    table: Shared,
-    dirty: Arc<HashSet<u64>>,
-    pending: Arc<HashSet<u64>>,
+    table: Shared<I, S>,
+    dirty: Arc<HashSet<I>>,
+    pending: Arc<HashSet<I>>,
 }
 
 pub fn query(volumes: &[VolumeIndex], root: &str) -> Option<Query> {
     let vol = volumes
         .iter()
         .find(|v| v.journal_id != 0 && v.root.eq_ignore_ascii_case(root))?;
-    let state = &vol.size_changes.layout;
+    make_query(vol, &vol.size_changes.layout)
+}
+fn make_query<I: Backend<S>, S: Copy + Send + Sync + 'static>(
+    vol: &VolumeIndex,
+    state: &State<I, S>,
+) -> Option<Query<I, S>> {
     let pending = match &state.batch {
         Some(b) => match b.done.get() {
             Some(Err(())) => return None,
@@ -280,6 +338,13 @@ impl Query {
         let Some(mut allowed) = windows::access(&self.root, serial) else {
             return vec![];
         };
+        self.authorized(ids, &mut allowed)
+    }
+}
+
+#[cfg(windows)]
+impl<I: Key, S> Query<I, S> {
+    fn authorized(&self, ids: &[I], allowed: &mut impl FnMut(I) -> bool) -> Vec<Total<I>> {
         let start = Instant::now();
         let mut budget = MAX_CHECKS;
         let mut totals = Vec::new();
@@ -317,6 +382,9 @@ pub mod fixtures {
     use super::*;
     pub static RESTORED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     pub fn fixture_cursor(vol: &VolumeIndex, path: &std::path::Path) -> Option<i64> {
+        if let Some(serial) = vol.refs_serial {
+            return refs::stored_cursor(path, (serial, vol.journal_id, vol.next_usn));
+        }
         let serial = vol.size_changes.layout.table()?.read().ok()?.serial;
         snapshot::stored_cursor(path, serial, vol.journal_id, vol.next_usn)
     }
@@ -324,13 +392,23 @@ pub mod fixtures {
     pub fn fixture_ids(root: &str, paths: &[String]) -> Option<(u32, Vec<(u64, usize)>)> {
         identify(root, paths)
     }
+    pub fn refs_stats(vol: &VolumeIndex) -> Option<(usize, usize)> {
+        let t = vol.size_changes.refs.table()?.read().ok()?;
+        let bytes = t.dirs.capacity() * size_of::<(refs::Id, Directory<refs::Id>)>()
+            + t.dirs
+                .values()
+                .filter_map(|n| n.branch.as_ref())
+                .map(|b| size_of::<aggregate::Branch<refs::Id>>() + b.children.capacity() * 16)
+                .sum::<usize>();
+        Some((t.dirs.len(), bytes))
+    }
     pub fn layout_stats(vol: &VolumeIndex) -> Option<(usize, usize)> {
         let t = vol.size_changes.layout.table()?.read().ok()?;
         let bytes = t.dirs.capacity() * size_of::<(u64, Directory)>()
             + t.dirs
                 .values()
                 .filter_map(|n| n.branch.as_ref())
-                .map(|b| size_of::<aggregate::Branch>() + b.children.capacity() * 8)
+                .map(|b| size_of::<aggregate::Branch<u64>>() + b.children.capacity() * 8)
                 .sum::<usize>();
         Some((t.dirs.len(), bytes))
     }

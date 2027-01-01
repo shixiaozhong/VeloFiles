@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
 };
 
-fn handle(file: &File) -> HANDLE {
+pub(super) fn handle(file: &File) -> HANDLE {
     HANDLE(file.as_raw_handle())
 }
 
@@ -34,7 +34,7 @@ fn directory(file: &File) -> Option<(u32, u64)> {
     ))
 }
 
-fn root_handle(root: &str) -> Option<File> {
+pub(super) fn root_handle(root: &str) -> Option<File> {
     if root.len() != 3 || !root.as_bytes()[0].is_ascii_alphabetic() || !root.ends_with(":\\") {
         return None;
     }
@@ -113,6 +113,14 @@ pub(super) fn read_layout(root: &str, active: impl Fn() -> bool) -> Option<Table
 // Resolve paths as the caller. The pipe never accepts filesystem paths to open.
 pub(crate) fn identify(root: &str, paths: &[String]) -> Option<(u32, Vec<(u64, usize)>)> {
     let serial = volume_serial(root)?;
+    Some((serial, select_paths(root, paths, serial, directory)))
+}
+pub(super) fn select_paths<S: Eq, I>(
+    root: &str,
+    paths: &[String],
+    serial: S,
+    directory: impl Fn(&File) -> Option<(S, I)>,
+) -> Vec<(I, usize)> {
     let mut ids = vec![];
     for (i, path) in paths.iter().take(MAX_REQUEST).enumerate() {
         if !path
@@ -139,7 +147,7 @@ pub(crate) fn identify(root: &str, paths: &[String]) -> Option<(u32, Vec<(u64, u
             ids.push((id, i));
         }
     }
-    Some((serial, ids))
+    ids
 }
 
 pub(super) fn background() {
@@ -308,6 +316,10 @@ pub(super) fn refresh(
 /// Never authorize a subtree based on access to its top directory alone.
 /// If any descendant cannot be listed by this client, omit the entire result.
 pub fn serve(client: &File, query: Query, ids: &[u64], serial: u32) -> Vec<Total> {
+    as_client(client, || query.run(ids, serial))
+}
+
+pub(super) fn as_client<T>(client: &File, run: impl FnOnce() -> Vec<T>) -> Vec<T> {
     struct Revert;
     impl Drop for Revert {
         fn drop(&mut self) {
@@ -320,5 +332,5 @@ pub fn serve(client: &File, query: Query, ids: &[u64], serial: u32) -> Vec<Total
         return vec![];
     }
     let _guard = Revert;
-    query.run(ids, serial)
+    run()
 }

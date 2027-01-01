@@ -1,5 +1,6 @@
 // Opt-in service integration. The deployed endpoint and cache are never used.
 use super::*;
+use quick_search::svc_runtime::scan_fixed_volume;
 use quick_search::svc_runtime::{FIXTURE_DIR, fixture_ids, layout_stats};
 use std::fs;
 use std::os::windows::fs::MetadataExt;
@@ -281,4 +282,161 @@ fn live_maintenance() {
         "100 post-restart hits, median {:?}, p95 {:?}",
         samples[49], samples[94]
     );
+}
+
+#[test]
+#[ignore = "elevated ReFS test with an isolated writable fixture directory"]
+fn live_refs_maintenance() {
+    use quick_search::svc_runtime::{RESTORED, refs_identify, refs_stats, scan_with_sizes};
+    let root = std::env::var("VELOFILES_REFS_TEST_ROOT").unwrap();
+    let path = PathBuf::from(std::env::var("VELOFILES_REFS_TEST_DIR").unwrap())
+        .join(format!("velofiles-maintenance-{}", std::process::id()));
+    assert!(path.starts_with(&root));
+    fs::create_dir(&path).unwrap();
+    let _fixture = Fixture(path.clone());
+    let [left, right, stable, bulk, cache] =
+        ["left", "right", "stable", "bulk", "cache"].map(|n| path.join(n));
+    for p in [&left, &right, &stable, &bulk, &cache] {
+        fs::create_dir(p).unwrap();
+    }
+    FIXTURE_DIR.set(cache.clone()).unwrap();
+    let deep = left.join("deep");
+    let moved = right.join("deep");
+    fs::create_dir(&deep).unwrap();
+    fs::write(deep.join("file"), b"123").unwrap();
+    fs::write(stable.join("fixed"), b"1234567").unwrap();
+    let names = [&left, &right, &stable, &bulk].map(|p| p.to_string_lossy().into_owned());
+    let (serial, pairs) = refs_identify(&root, &names).unwrap();
+    let ids: Vec<_> = pairs.into_iter().map(|v| v.0).collect();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        4
+    );
+    let drive = list_fixed_drives(std::slice::from_ref(&root))
+        .into_iter()
+        .next()
+        .unwrap();
+    assert!(!drive.is_ntfs);
+    let svc = Arc::new(SharedService::new());
+    let begin = Instant::now();
+    {
+        let vol = scan_with_sizes(&drive, true).unwrap();
+        println!(
+            "ReFS cold search and sizes {:?}, entries {}, directory stats {:?}",
+            begin.elapsed(),
+            vol.live_count,
+            refs_stats(&vol)
+        );
+        assert_ne!(vol.journal_id, 0);
+        assert!(refs_stats(&vol).is_some(), "missing combined scan");
+        let mut corpus = svc.corpus.write().unwrap();
+        corpus.volumes.push(vol);
+        corpus.state = "ready".into();
+    }
+    let file = cache.join(format!("refs-{serial:016x}.bin"));
+    let req = PipeRequest::RefsFolderSizeTotals {
+        root: root.clone(),
+        serial,
+        ids: ids.clone(),
+    };
+    let lookup = || {
+        let PipeResponse::RefsFolderSizeTotals { totals } = exchange(&svc, req.clone()) else {
+            panic!("unexpected response")
+        };
+        totals
+            .into_iter()
+            .map(|t| (t.id, (t.bytes, t.files)))
+            .collect::<Vec<_>>()
+    };
+    let mut cursor = String::new();
+    let mut check = |label: &str, expected: [(u64, u32); 4]| {
+        let start = Instant::now();
+        loop {
+            let ready = sync(&svc, &root, &mut cursor);
+            let actual = lookup();
+            for (id, value) in &actual {
+                assert_eq!(
+                    *value,
+                    expected[ids.iter().position(|v| v == id).unwrap()],
+                    "stale result in {label}"
+                );
+            }
+            if actual.len() == 4 && file.is_file() {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(50),
+                "{label}: ready={ready} hits={} saved={}",
+                actual.len(),
+                file.is_file()
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        if !label.is_empty() {
+            println!("{label} {:?}", start.elapsed());
+        }
+    };
+    check(
+        "First verified lookup and save",
+        [(3, 1), (0, 0), (7, 1), (0, 0)],
+    );
+    let cold =
+        quick_search::svc_runtime::fixture_cursor(&svc.corpus.read().unwrap().volumes[0], &file)
+            .unwrap();
+    println!("Snapshot bytes {}", fs::metadata(&file).unwrap().len());
+    let stamp = fs::metadata(&file).unwrap().last_write_time();
+    fs::write(deep.join("file"), b"123456789").unwrap();
+    check("Edit", [(9, 1), (0, 0), (7, 1), (0, 0)]);
+    fs::rename(&deep, &moved).unwrap();
+    check("Move", [(0, 0), (9, 1), (7, 1), (0, 0)]);
+    for i in 0..1024 {
+        fs::write(bulk.join(i.to_string()), b"abcd").unwrap();
+    }
+    check("Create 1024", [(0, 0), (9, 1), (7, 1), (4096, 1024)]);
+    for i in 0..1024 {
+        fs::remove_file(bulk.join(i.to_string())).unwrap();
+    }
+    fs::remove_file(moved.join("file")).unwrap();
+    fs::remove_dir(&moved).unwrap();
+    check("Delete 1024 and subtree", [(0, 0), (0, 0), (7, 1), (0, 0)]);
+    let wait = Instant::now();
+    while fs::metadata(&file).unwrap().last_write_time() == stamp {
+        check("", [(0, 0), (0, 0), (7, 1), (0, 0)]);
+        assert!(wait.elapsed() < Duration::from_secs(50), "no checkpoint");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let latest =
+        quick_search::svc_runtime::fixture_cursor(&svc.corpus.read().unwrap().volumes[0], &file)
+            .unwrap();
+    assert!(latest > cold);
+    println!("Persisted new checkpoint");
+    quick_search::svc_runtime::release_fixture_layout(&mut svc.corpus.write().unwrap().volumes[0]);
+    fs::write(stable.join("fixed"), b"12345").unwrap();
+    check(
+        "Restore after offline edit",
+        [(0, 0), (0, 0), (5, 1), (0, 0)],
+    );
+    assert_eq!(RESTORED.load(Ordering::Relaxed), 1);
+    let mut hits = Vec::new();
+    for _ in 0..100 {
+        let now = Instant::now();
+        let values = lookup();
+        assert_eq!(values.len(), 4);
+        assert_eq!(values[2].1, (5, 1));
+        hits.push(now.elapsed());
+    }
+    hits.sort_unstable();
+    println!("100 hits median {:?} p95 {:?}", hits[49], hits[94]);
+    let PipeResponse::RefsFolderSizeTotals { totals } = exchange(
+        &svc,
+        PipeRequest::RefsFolderSizeTotals {
+            root,
+            serial: serial ^ 1,
+            ids,
+        },
+    ) else {
+        panic!()
+    };
+    assert!(totals.is_empty());
 }

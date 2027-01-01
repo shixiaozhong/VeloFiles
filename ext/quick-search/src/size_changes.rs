@@ -17,13 +17,19 @@ pub(crate) struct History {
     floor: i64,
     latest: HashMap<(String, bool), i64>,
     pub(crate) layout: crate::mft::State,
+    #[cfg(windows)]
+    pub(crate) refs: crate::mft::State<[u8; 16], u64>,
 }
 
 impl History {
     pub(crate) fn reset(&mut self) {
         self.layout.discard();
+        #[cfg(windows)]
+        self.refs.discard();
         *self = Self {
             layout: std::mem::take(&mut self.layout),
+            #[cfg(windows)]
+            refs: std::mem::take(&mut self.refs),
             ..Default::default()
         };
     }
@@ -46,7 +52,11 @@ impl History {
         self.latest.insert((key::change_key(path), subtree), usn);
     }
 
-    fn since(&mut self, journal: u64, next: i64, cursor: &str) -> FolderSizeChanges {
+    pub(crate) fn expire_keys(&mut self, next: i64) {
+        self.latest.clear();
+        self.floor = next;
+    }
+    pub(crate) fn since(&mut self, journal: u64, next: i64, cursor: &str) -> FolderSizeChanges {
         if !self.active() {
             let stamp = SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
@@ -82,14 +92,16 @@ impl History {
 impl VolumeIndex {
     // Resolve before upsert/remove, including the OLD_NAME half of a move.
     pub(crate) fn record_size_change(&mut self, parent: u64, directory: Option<&str>, usn: i64) {
-        let Some(mut path) = self.resolve_directory(parent, false) else {
+        let Some(path) = self.resolve_directory(parent, false) else {
             // An omitted system directory or a long path cannot be mapped to
             // client keys. Expire those keys, but the full parent ID was
             // already queued for refresh. This is not a gap in the journal.
-            self.size_changes.latest.clear();
-            self.size_changes.floor = usn.saturating_add(1);
+            self.size_changes.expire_keys(usn.saturating_add(1));
             return;
         };
+        self.record_size_path(path, directory, usn)
+    }
+    pub(crate) fn record_size_path(&mut self, mut path: String, directory: Option<&str>, usn: i64) {
         if let Some(name) = directory {
             let child = format!("{}\\{name}", path.trim_end_matches('\\'));
             self.size_changes.record(&child, true, usn);
@@ -104,8 +116,8 @@ impl VolumeIndex {
     }
 }
 
-/// Both the elevated engine and the shared service drain the SAME journal cursor
-/// used by search. Never acknowledge a partial catch-up or a failed read.
+/// NTFS shares the search cursor. ReFS uses a dedicated V3 size cursor.
+/// Never acknowledge a partial catch-up or a failed read.
 pub fn volume_changes(volumes: &mut [VolumeIndex], root: &str, cursor: &str) -> FolderSizeChanges {
     let Some(vol) = volumes
         .iter_mut()
@@ -113,10 +125,25 @@ pub fn volume_changes(volumes: &mut [VolumeIndex], root: &str, cursor: &str) -> 
     else {
         return Default::default();
     };
+    #[cfg(windows)]
+    if vol.refs_serial.is_some()
+        && !vol.size_changes.active()
+        && crate::mft::refs::poll(vol).is_none()
+    {
+        return Default::default();
+    }
     if crate::ntfs::poll_usn_updates(vol).is_none() {
         return Default::default();
     }
     let mut changes = vol.size_changes.since(vol.journal_id, vol.next_usn, cursor);
+    #[cfg(windows)]
+    if vol.refs_serial.is_some() {
+        changes.mft_ready = vol
+            .size_changes
+            .refs
+            .prepare(&vol.root, vol.journal_id, vol.next_usn);
+        return changes;
+    }
     changes.mft_ready = vol
         .size_changes
         .layout

@@ -35,7 +35,12 @@ pub mod svc_runtime {
     #[cfg(all(windows, feature = "service-tests"))]
     pub use crate::mft::fixtures::*;
     #[cfg(windows)]
+    pub use crate::mft::refs::{
+        identify as refs_identify, query as refs_query, serve as serve_refs,
+    };
+    #[cfg(windows)]
     pub use crate::mft::{query as layout_query, serve as serve_layout};
+    pub use crate::ntfs::scan_with_sizes;
     pub use crate::ntfs::{
         FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,
     };
@@ -60,6 +65,11 @@ pub struct QuickSearch;
 
 #[module]
 impl QuickSearch {
+    /// Only affects the next cold scan. Never starts a service or a job.
+    pub fn set_folder_size_hint(enabled: bool) {
+        index::FOLDER_SIZES.store(enabled, std::sync::atomic::Ordering::Release);
+    }
+
     /// Return only complete directory totals that this caller may read.
     pub async fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<IndexedFolderTotal> {
         #[cfg(windows)]
@@ -428,9 +438,40 @@ mod tests {
         .expect("search response from a service without queue timings");
         assert!(matches!(legacy, PipeResponse::Search { queue_ms, .. } if queue_ms == 0.0));
 
+        for cmd in [
+            r#"{"cmd":"status"}"#,
+            r#"{"cmd":"rebuild","include_drives":[]}"#,
+        ] {
+            assert!(matches!(
+                serde_json::from_str::<PipeRequest>(cmd).unwrap(),
+                PipeRequest::Status {
+                    folder_sizes: false
+                } | PipeRequest::Rebuild {
+                    folder_sizes: false,
+                    ..
+                }
+            ));
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "cmd", rename_all = "snake_case")]
+        enum OldRequest {
+            Status,
+        }
+        let status = serde_json::to_string(&PipeRequest::Status { folder_sizes: true }).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<OldRequest>(&status),
+            Ok(OldRequest::Status)
+        ));
+
         let hb: PipeRequest =
             serde_json::from_str(r#"{"cmd":"heartbeat","idle":true}"#).expect("heartbeat idle");
-        assert!(matches!(hb, PipeRequest::Heartbeat { idle: true }));
+        assert!(matches!(
+            hb,
+            PipeRequest::Heartbeat {
+                idle: true,
+                folder_sizes: false
+            }
+        ));
         let set_idle_raw =
             serde_json::to_string(&PipeRequest::SetIdle { idle: true }).expect("set_idle");
         assert!(matches!(

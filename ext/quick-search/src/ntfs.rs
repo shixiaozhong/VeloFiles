@@ -99,11 +99,29 @@ pub fn list_fixed_drives(filter_drives: &[String]) -> Vec<FixedDrive> {
 /// Scans any local fixed drive: uses direct NTFS MFT enumeration for NTFS drives,
 /// and fast multi-threaded directory traversal for ReFS Dev Drives / exFAT / FAT32.
 pub fn scan_fixed_volume(drive: &FixedDrive) -> Result<VolumeIndex, String> {
+    scan_with_sizes(drive, false)
+}
+pub fn scan_with_sizes(drive: &FixedDrive, sizes: bool) -> Result<VolumeIndex, String> {
+    #[cfg(windows)]
+    if !drive.is_ntfs
+        && crate::mft::refs::is_refs(&drive.root)
+        && let Some(vol) = crate::mft::refs::scan(&drive.root, sizes)
+    {
+        return Ok(vol);
+    }
+    #[cfg(not(windows))]
+    let _ = sizes;
     if drive.is_ntfs {
         scan_ntfs_volume(&drive.root)
     } else {
         Ok(scan_non_ntfs_volume(&drive.root))
     }
+}
+
+pub(crate) fn skip_search_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("$Recycle.Bin")
+        || name.eq_ignore_ascii_case("System Volume Information")
+        || name.eq_ignore_ascii_case(".git")
 }
 
 /// Fast multi-threaded traversal for ReFS Dev Drives, exFAT, and FAT32 volumes.
@@ -117,11 +135,7 @@ pub fn scan_non_ntfs_volume(drive_root: &str) -> VolumeIndex {
     let mut vol = VolumeIndex::new(drive_root.to_owned());
     let root_path = PathBuf::from(&vol.root);
 
-    fn should_skip(name: &str) -> bool {
-        name.eq_ignore_ascii_case("$Recycle.Bin")
-            || name.eq_ignore_ascii_case("System Volume Information")
-            || name.eq_ignore_ascii_case(".git")
-    }
+    use skip_search_name as should_skip;
 
     // Seed top-level + second-level folders into a shared work queue so repos inside e.g. F:\repos\*
     // fan out across all CPU cores evenly.
@@ -511,10 +525,21 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
     }
 }
 
-/// Polls new NTFS USN Journal events since `vol.next_usn` and applies creates/renames/deletes in place.
+/// Drain NTFS search and size changes, or ReFS size changes, from `vol.next_usn`.
 ///
 /// Returns the number of applied mutations, or None for a failed or partial read.
 pub fn poll_usn_updates(vol: &mut VolumeIndex) -> Option<usize> {
+    #[cfg(windows)]
+    if vol.refs_serial.is_some() {
+        if !vol.size_changes.active() {
+            return Some(0);
+        }
+        let result = crate::mft::refs::poll(vol);
+        if result.is_none() {
+            vol.size_changes.reset();
+        }
+        return result;
+    }
     let result = read_updates(vol, None);
     if result.is_none() {
         vol.size_changes.reset();

@@ -174,7 +174,7 @@ function syncVolume(root: string): Promise<boolean> {
 }
 
 /** Give the service a head start before the first visit to another volume.
- * Only a ready NTFS journal can start the background layout reader. */
+ * Only volumes with a usable NTFS or ReFS journal can serve indexed totals. */
 export function prepareIndexedFolderSizes(volumes: string[]) {
   for (const volume of volumes) {
     const drive = volume.toLowerCase().match(/^[a-z]:\\?$/);

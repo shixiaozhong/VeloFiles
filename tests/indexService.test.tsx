@@ -204,6 +204,7 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
   const visited = new Set<string>();
   const extra = new Set<string>();
   let largestBatch = 0;
+  const hints: boolean[] = [];
   try {
     for (let i = 0; i < 260; i++) {
       extra.add(FileSystem.createDir(root, "zz-extra-" + i));
@@ -216,6 +217,7 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
       modules: {
         "quick-search": {
           "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
+          "QuickSearch.setFolderSizeHint": (enabled: boolean) => { hints.push(enabled); },
           "QuickSearch.folderSizeChanges": (_drive: string, cursor: string) => ({
             cursor: "layout", reset: !cursor, keys: [], subtrees: [], mftReady: true,
           }),
@@ -238,6 +240,7 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
     await enterFolder(app, root);
     await app.waitFor("label:layout-hit");
     expect(requests).toBe(0);
+    expect(hints[hints.length - 1]).toBe(false);
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-view");
     await app.type("id:settings-search-input", "folder size");
@@ -247,6 +250,7 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
     await app.waitFor("123 B");
     await app.waitFor("7 B");
     expect(queries > 0).toBe(true);
+    expect(hints[hints.length - 1]).toBe(true);
     expect(visited.size).toBe(260);
     expect(largestBatch).toBe(256);
     await app.press("label:Sort by Size");

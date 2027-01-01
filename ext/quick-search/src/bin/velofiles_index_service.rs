@@ -34,7 +34,7 @@ mod service_app {
 
     use quick_search::svc_runtime::{
         PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_NAME, VolumeIndex,
-        list_fixed_drives, parse_query, poll_usn_updates, scan_fixed_volume, search_volumes_raw,
+        list_fixed_drives, parse_query, poll_usn_updates, search_volumes_raw,
         watch_non_ntfs_volume,
     };
     use windows::Win32::Foundation::{
@@ -163,7 +163,7 @@ mod service_app {
             }
         }
 
-        fn wake_if_standby(&self) {
+        fn wake_if_standby(&self, folder_sizes: bool) {
             self.touch_activity();
             if self.is_standby.load(Ordering::Acquire) {
                 let needs_wake = {
@@ -171,7 +171,7 @@ mod service_app {
                     guard.state == "standby"
                 };
                 if needs_wake {
-                    self.trigger_scan(Vec::new());
+                    self.trigger_scan(Vec::new(), folder_sizes);
                 }
             }
         }
@@ -207,7 +207,7 @@ mod service_app {
             );
         }
 
-        fn trigger_scan(&self, include_drives: Vec<String>) {
+        fn trigger_scan(&self, include_drives: Vec<String>, folder_sizes: bool) {
             let my_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
             self.is_standby.store(false, Ordering::Release);
             self.usn_needs_catchup.store(false, Ordering::Release);
@@ -243,7 +243,11 @@ mod service_app {
                     let results: Vec<Result<VolumeIndex, String>> = std::thread::scope(|scope| {
                         let handles: Vec<_> = drives
                             .iter()
-                            .map(|drv| scope.spawn(move || scan_fixed_volume(drv)))
+                            .map(|drv| {
+                                scope.spawn(move || {
+                                    quick_search::svc_runtime::scan_with_sizes(drv, folder_sizes)
+                                })
+                            })
                             .collect();
                         handles
                             .into_iter()
@@ -366,6 +370,20 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest, client: &File) -> PipeResponse {
             match req {
+                PipeRequest::RefsFolderSizeTotals { root, serial, ids } => {
+                    let snapshot = {
+                        let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
+                        if guard.state == "ready" {
+                            quick_search::svc_runtime::refs_query(&guard.volumes, &root)
+                        } else {
+                            None
+                        }
+                    };
+                    let totals = snapshot
+                        .map(|q| quick_search::svc_runtime::serve_refs(client, q, &ids, serial))
+                        .unwrap_or_default();
+                    PipeResponse::RefsFolderSizeTotals { totals }
+                }
                 PipeRequest::FolderSizeTotals { root, serial, ids } => {
                     let snapshot = {
                         let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
@@ -393,9 +411,9 @@ mod service_app {
                     };
                     PipeResponse::FolderSizeChanges { changes }
                 }
-                PipeRequest::Heartbeat { idle } => {
+                PipeRequest::Heartbeat { idle, folder_sizes } => {
                     let prev_idle = self.ui_idle.swap(idle, Ordering::AcqRel);
-                    self.wake_if_standby();
+                    self.wake_if_standby(folder_sizes);
                     if idle && (!prev_idle || !self.trimmed_since_activity.load(Ordering::Acquire))
                     {
                         self.maybe_trim_for_light_sleep();
@@ -436,8 +454,8 @@ mod service_app {
                         message: if idle { "idle" } else { "active" }.to_owned(),
                     }
                 }
-                PipeRequest::Status => {
-                    self.wake_if_standby();
+                PipeRequest::Status { folder_sizes } => {
+                    self.wake_if_standby(folder_sizes);
                     let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
                     let indexed_files: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
                     let indexed_volumes = guard.volumes.iter().map(|v| v.root.clone()).collect();
@@ -453,9 +471,12 @@ mod service_app {
                         ),
                     }
                 }
-                PipeRequest::Rebuild { include_drives } => {
+                PipeRequest::Rebuild {
+                    include_drives,
+                    folder_sizes,
+                } => {
                     self.touch_search_activity();
-                    self.trigger_scan(include_drives);
+                    self.trigger_scan(include_drives, folder_sizes);
                     PipeResponse::Ack {
                         message: "Rebuild triggered".to_owned(),
                     }
@@ -496,7 +517,7 @@ mod service_app {
                         };
                     }
                     self.touch_search_activity();
-                    self.wake_if_standby();
+                    self.wake_if_standby(false);
                     self.sync_usn_if_stale(250);
                     let started = Instant::now();
                     let parsed = parse_query(&query, &scope);

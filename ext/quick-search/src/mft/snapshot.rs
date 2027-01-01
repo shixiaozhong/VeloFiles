@@ -26,7 +26,7 @@ mod tests;
 
 const MAGIC: &[u8; 8] = b"VFSIZE\0\x01";
 const MAX_BYTES: usize = 32 + MAX_DIRS * 32;
-const MAX_FILE: usize = MAX_BYTES + 64 * 1024;
+const MAX_FILE: usize = 48 + MAX_DIRS * 48 + 64 * 1024;
 const PRESENT: u32 = 1 << 31;
 const INCOMPLETE: u32 = 1 << 30;
 
@@ -71,7 +71,7 @@ fn encode(table: &Table, point: Checkpoint) -> Option<Vec<u8>> {
     (out.len() <= MAX_BYTES).then_some(out)
 }
 
-fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
+pub(super) fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
     let (head, tail) = bytes.split_at_checked(N)?;
     *bytes = tail;
     head.try_into().ok()
@@ -143,9 +143,12 @@ fn decode(mut bytes: &[u8], point: Checkpoint) -> Option<(Table, i64)> {
 // The service (LocalSystem) and an elevated UI use separate profiles and
 // DPAPI identities. No client-provided path or volume label enters the name.
 fn location(serial: u32) -> Option<PathBuf> {
+    directory().map(|dir| dir.join(format!("{serial:08x}.bin")))
+}
+pub(super) fn directory() -> Option<PathBuf> {
     #[cfg(feature = "service-tests")]
     if let Some(dir) = super::fixtures::FIXTURE_DIR.get() {
-        return Some(dir.join(format!("{serial:08x}.bin")));
+        return Some(dir.clone());
     }
     let raw =
         unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) }.ok()?;
@@ -164,7 +167,7 @@ fn location(serial: u32) -> Option<PathBuf> {
             return None;
         }
     }
-    Some(dir.join(format!("{serial:08x}.bin")))
+    Some(dir)
 }
 
 fn protect(mut data: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
@@ -210,6 +213,9 @@ fn protect(mut data: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
 }
 
 fn load(path: &Path, point: Checkpoint) -> Option<(Table, i64)> {
+    decode(&read_snapshot(path)?, point)
+}
+pub(super) fn read_snapshot(path: &Path) -> Option<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
@@ -230,7 +236,7 @@ fn load(path: &Path, point: Checkpoint) -> Option<(Table, i64)> {
     if bytes.len() != meta.len() as usize {
         return None;
     }
-    decode(&protect(bytes, false)?, point)
+    protect(bytes, false)
 }
 
 fn save(path: &Path, table: &Table, point: Checkpoint, active: &dyn Fn() -> bool) -> Option<()> {
@@ -264,7 +270,7 @@ pub(super) fn checkpoint(
     write_snapshot(&path, data, active)
 }
 
-fn write_snapshot(path: &Path, data: Vec<u8>, active: &dyn Fn() -> bool) -> Option<()> {
+pub(super) fn write_snapshot(path: &Path, data: Vec<u8>, active: &dyn Fn() -> bool) -> Option<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let bytes = protect(data, true)?;
     if !active() {

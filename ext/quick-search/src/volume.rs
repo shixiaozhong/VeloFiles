@@ -175,6 +175,8 @@ pub struct VolumeIndex {
     pub journal_id: u64,
     /// Next USN cursor for incremental polling.
     pub next_usn: i64,
+    /// ReFS uses an independent V3 size journal and 128-bit file identifiers.
+    pub(crate) refs_serial: Option<u64>,
     pub(crate) size_changes: crate::size_changes::History,
 }
 
@@ -203,6 +205,7 @@ impl VolumeIndex {
             live_count: 0,
             journal_id: 0,
             next_usn: 0,
+            refs_serial: None,
             size_changes: Default::default(),
         }
     }

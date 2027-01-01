@@ -63,6 +63,11 @@ pub const LEGACY_SERVICE_NAME: &str = "NshIndexService";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PipeRequest {
+    RefsFolderSizeTotals {
+        root: String,
+        serial: u64,
+        ids: Vec<[u8; 16]>,
+    },
     FolderSizeTotals {
         root: String,
         serial: u32,
@@ -72,8 +77,13 @@ pub enum PipeRequest {
         root: String,
         cursor: String,
     },
-    Status,
+    Status {
+        #[serde(default)]
+        folder_sizes: bool,
+    },
     Heartbeat {
+        #[serde(default)]
+        folder_sizes: bool,
         #[serde(default)]
         idle: bool,
     },
@@ -81,6 +91,8 @@ pub enum PipeRequest {
         idle: bool,
     },
     Rebuild {
+        #[serde(default)]
+        folder_sizes: bool,
         #[serde(default)]
         include_drives: Vec<String>,
     },
@@ -108,6 +120,9 @@ pub struct PipeHit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PipeResponse {
+    RefsFolderSizeTotals {
+        totals: Vec<crate::mft::Total<[u8; 16]>>,
+    },
     FolderSizeTotals {
         totals: Vec<crate::mft::Total>,
     },

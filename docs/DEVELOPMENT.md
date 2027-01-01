@@ -62,6 +62,10 @@ Global search and automatic folder sizes have independent switches. Enabling sea
 
 When both switches are on and the search index is ready, foreground panes request a background read of journaled NTFS volumes. The service or elevated process uses `FSCTL_QUERY_FILE_LAYOUT` to sum logical bytes in unnamed data streams by parent file ID. The first successful read saves directory relationships and direct totals for later sessions. Search alone never starts the reader.
 
+On local ReFS volumes with a readable USN V3 journal, a cold scan with both switches enabled and no snapshot builds the name index and directory totals in one parallel walk. It enumerates entries with `FileIdExtdDirectoryInfo` and checks lengths and link counts with `OpenFileById`. Search exclusions such as `.git` still count toward sizes. The service keeps `ReadDirectoryChangesW` for search and a separate USN V3 cursor for sizes. Search alone uses the standard walk. Enabling sizes later restores or builds the table in the background.
+
+ReFS tables, pipe requests and snapshots preserve 128-bit file IDs and the 64-bit volume serial. ReFS snapshots use `refs-<16-digit hex serial>.bin` beside the NTFS files. A delete record without a name still refreshes the parent by ID. When a directory path cannot be resolved, clients invalidate cached paths for that volume.
+
 On a first visit the client queries by volume serial number and full file ID. The service impersonates the pipe client and checks listing access to every directory before returning a subtree total. Large listings issue sequential batches of up to 256 requests, with a budget of 4,096 permission checks and 100 ms. Unavailable, ambiguous, changed or inaccessible branches fall back to scanning, including reparse points and multiple hard links. The client keeps up to 32,768 scanned totals and 2,000 display results.
 
 USN updates mark directories dirty from the start of enumeration. A background worker opens changed directories by full file ID, reads only their immediate entries and checks file lengths and link counts. File edits propagate byte and count differences to ancestors. Topology changes rebuild affected ancestor totals together. Later changes queue separately while that batch runs. Pending or incomplete branches fall back to scanning. Each refresh has a 60-second budget and each directory is limited to 65,536 direct entries. Only non-leaf directories allocate child arrays and store recursive totals. Permission results never cross request boundaries. A read is limited to 120 seconds and one million directories. A journal gap or more than 32,768 dirty directories discards the snapshot. The same journal session waits at least 60 seconds between build starts.
@@ -79,6 +83,15 @@ For a live comparison, use an elevated terminal with a local NTFS temp directory
 Run `cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::snapshot::tests::live_snapshot_replays_offline_changes -- --exact --ignored --nocapture` in the same elevated environment to verify persistence. The test drops the table between reads and uses an isolated temporary snapshot. It compares the cold and restored totals, edits a nested file, moves its parent and checks the updated totals on both sides and the unaffected sibling.
 
 Use `cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_maintenance -- --exact --ignored --nocapture` for the isolated service test in an elevated terminal. It scans up to two local NTFS volumes and exercises the service request handler over private local pipes. Temporary files, snapshots and the test endpoint are independent of the installed service. The memory estimate counts directory map capacity, branch payloads and child buffers. It excludes allocator overhead and the separate search index.
+
+For ReFS, use an elevated terminal. Replace the example paths with a local ReFS volume and an existing writable directory on it. The first test probes volume capabilities. The second uses private pipes and snapshots to verify the combined scan, edits, moves, bulk creation and deletion, and offline replay. Neither installs a service.
+
+```powershell
+$env:VELOFILES_REFS_TEST_ROOT = 'F:\'
+$env:VELOFILES_REFS_TEST_DIR = 'F:\scratch'
+cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --lib mft::refs_probe::probe -- --exact --ignored --nocapture
+cargo-fast test --locked --offline --manifest-path ext/quick-search/Cargo.toml --features service-tests --bin VeloFilesIndexService service_app::maintenance_tests::live_refs_maintenance -- --exact --ignored --nocapture
+```
 
 ## Testing
 

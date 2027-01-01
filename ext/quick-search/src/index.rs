@@ -19,6 +19,8 @@ use crate::service_ipc::{self, PipeRequest, PipeResponse};
 use crate::types::{IndexStatus, MruEntry, SearchHit, SearchResponse};
 use crate::volume::VolumeIndex;
 
+pub(crate) static FOLDER_SIZES: AtomicBool = AtomicBool::new(false);
+
 struct EngineState {
     state: String,
     mode: String,
@@ -78,6 +80,9 @@ fn engine() -> &'static SearchEngine {
 
 #[cfg(windows)]
 pub fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<crate::IndexedFolderTotal> {
+    if crate::mft::refs::is_refs(&root) {
+        return refs_totals(root, paths);
+    }
     let Some((serial, selected)) = crate::mft::identify(&root, &paths) else {
         return vec![];
     };
@@ -108,6 +113,54 @@ pub fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<crate::Indexe
             }
         }
     };
+    selected_totals(paths, selected, totals)
+}
+
+#[cfg(windows)]
+fn refs_totals(root: String, paths: Vec<String>) -> Vec<crate::IndexedFolderTotal> {
+    let Some((serial, selected)) = crate::mft::refs::identify(&root, &paths) else {
+        return vec![];
+    };
+    if selected.is_empty() {
+        return vec![];
+    }
+    let ids: Vec<_> = selected.iter().map(|&(id, _)| id).collect();
+    let snapshot = {
+        let state = engine().inner.read().unwrap_or_else(|e| e.into_inner());
+        if state.state != "ready" || !state.usn_watching {
+            return vec![];
+        }
+        match state.mode.as_str() {
+            "service" => None,
+            "ntfs-mft" => match crate::mft::refs::query(&state.volumes, &root) {
+                Some(q) => Some(q),
+                None => return vec![],
+            },
+            _ => return vec![],
+        }
+    };
+    let totals = match snapshot {
+        Some(q) => q.run_refs(&ids, serial),
+        None => {
+            match service_ipc::send_request(&PipeRequest::RefsFolderSizeTotals {
+                root,
+                serial,
+                ids,
+            }) {
+                Ok(PipeResponse::RefsFolderSizeTotals { totals }) => totals,
+                _ => return vec![],
+            }
+        }
+    };
+    selected_totals(paths, selected, totals)
+}
+
+#[cfg(windows)]
+fn selected_totals<I: Eq + std::hash::Hash + Copy>(
+    paths: Vec<String>,
+    selected: Vec<(I, usize)>,
+    totals: Vec<crate::mft::Total<I>>,
+) -> Vec<crate::IndexedFolderTotal> {
     let totals: HashMap<_, _> = totals.into_iter().map(|t| (t.id, t)).collect();
     selected
         .into_iter()
@@ -215,7 +268,10 @@ fn probe_and_sync_service(eng: &SearchEngine, epoch: u64) -> bool {
     {
         return false;
     }
-    let response = service_ipc::send_request(&PipeRequest::Status).ok();
+    let response = service_ipc::send_request(&PipeRequest::Status {
+        folder_sizes: FOLDER_SIZES.load(Ordering::Acquire),
+    })
+    .ok();
     let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
     eng.generation.load(Ordering::Acquire) == epoch && apply_probe(&mut guard, response)
 }
@@ -329,6 +385,7 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
             // 2. If VeloFilesIndexService is online, attach directly (or trigger service rebuild when requested).
             if was_service {
                 let _ = service_ipc::send_request(&PipeRequest::Rebuild {
+                    folder_sizes: FOLDER_SIZES.load(Ordering::Acquire),
                     include_drives: include_drives.clone(),
                 });
             }
@@ -352,7 +409,11 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
                     let results: Vec<Result<VolumeIndex, String>> = std::thread::scope(|scope| {
                         let handles: Vec<_> = fixed_drives
                             .iter()
-                            .map(|drv| scope.spawn(move || ntfs::scan_fixed_volume(drv)))
+                            .map(|drv| {
+                                scope.spawn(move || {
+                                    ntfs::scan_with_sizes(drv, FOLDER_SIZES.load(Ordering::Acquire))
+                                })
+                            })
                             .collect();
                         handles
                             .into_iter()
@@ -484,7 +545,10 @@ fn run_service_heartbeat_loop(eng: &'static SearchEngine, epoch: u64, drives: Ve
         if connected {
             let idle = UI_IDLE.load(Ordering::Acquire);
             if matches!(
-                service_ipc::send_request(&PipeRequest::Heartbeat { idle }),
+                service_ipc::send_request(&PipeRequest::Heartbeat {
+                    idle,
+                    folder_sizes: FOLDER_SIZES.load(Ordering::Acquire)
+                }),
                 Ok(PipeResponse::Ack { .. })
             ) {
                 failures = 0;

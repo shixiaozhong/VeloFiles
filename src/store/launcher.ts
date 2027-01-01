@@ -14,6 +14,7 @@ import { searchWithSignal } from "./searchRequest";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
 import {
+  autoCalculateFolderSizes,
   customFavorites,
   fileTagsEnabled,
   floatingLauncher,
@@ -384,6 +385,7 @@ let lifecycleSyncGen = 0;
 /** Synchronizes background index & optional global hotkey with current user preferences. */
 export function syncQuickSearchLifecycle() {
   const enabled = quickSearchEnabled();
+  QuickSearch.setFolderSizeHint(enabled && autoCalculateFolderSizes());
   const hkEnabled = globalHotkeyEnabled();
   const hkCombo = globalHotkeyCombo();
   const syncGen = ++lifecycleSyncGen;

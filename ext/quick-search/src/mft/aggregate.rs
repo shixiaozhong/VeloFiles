@@ -1,6 +1,6 @@
 //! Keep only direct directory entries and a compact recursive count. Zero nodes
 //! means that a complete answer cannot be certified (including cycles).
-use super::{Directory, HashMap, HashSet, MAX_DIRS, Table, Total};
+use super::{Directory, HashMap, HashSet, Key, MAX_DIRS, Table, Total};
 
 #[derive(Default, Debug, Clone, Copy)]
 pub(super) struct Rollup {
@@ -13,13 +13,13 @@ pub(super) struct Rollup {
 // and its aggregate only for directories that actually have descendants.
 #[cfg_attr(test, derive(Clone))]
 #[derive(Default, Debug)]
-pub(super) struct Branch {
-    pub(super) children: Vec<u64>,
+pub(super) struct Branch<I> {
+    pub(super) children: Vec<I>,
     rollup: Rollup,
 }
 
-impl Directory {
-    pub(super) fn with_children(children: Vec<u64>) -> Self {
+impl<I: Key> Directory<I> {
+    pub(super) fn with_children(children: Vec<I>) -> Self {
         let branch = (!children.is_empty()).then(|| {
             Box::new(Branch {
                 children,
@@ -31,10 +31,10 @@ impl Directory {
             ..Default::default()
         }
     }
-    pub(super) fn children(&self) -> &[u64] {
+    pub(super) fn children(&self) -> &[I] {
         self.branch.as_ref().map_or(&[], |b| b.children.as_slice())
     }
-    pub(super) fn add_child(&mut self, id: u64) {
+    pub(super) fn add_child(&mut self, id: I) {
         self.branch
             .get_or_insert_with(Default::default)
             .children
@@ -60,20 +60,20 @@ impl Directory {
     }
 }
 
-impl Table {
+impl<I: Key, S> Table<I, S> {
     pub(super) fn index(&mut self) -> Option<()> {
         let mut edges = Vec::new();
         for (&id, node) in &mut self.dirs {
-            if id == 0 {
+            if id == I::default() {
                 return None;
             }
             node.compact();
-            node.parent = 0;
+            node.parent = I::default();
             edges.extend(node.children().iter().map(|&child| (id, child)));
         }
         for (parent, child) in edges {
             let entry = self.dirs.get_mut(&child)?;
-            if entry.parent != 0 {
+            if entry.parent != I::default() {
                 return None;
             }
             entry.parent = parent;
@@ -81,13 +81,13 @@ impl Table {
         let roots = self
             .dirs
             .iter()
-            .filter_map(|(&id, d)| (d.parent == 0).then_some(id));
+            .filter_map(|(&id, d)| (d.parent == I::default()).then_some(id));
         let stack = roots.map(|id| (id, false)).collect();
         self.recalculate(stack, None);
         Some(())
     }
 
-    fn aggregate(&self, id: u64) -> Option<Rollup> {
+    fn aggregate(&self, id: I) -> Option<Rollup> {
         let d = &self.dirs[&id];
         if !d.present || d.incomplete {
             return None;
@@ -111,7 +111,7 @@ impl Table {
 
     // Iterative postorder. Children outside the changed paths already have
     // current totals. A disconnected cycle has no root and stays invalid.
-    fn recalculate(&mut self, mut stack: Vec<(u64, bool)>, limit: Option<&HashSet<u64>>) {
+    fn recalculate(&mut self, mut stack: Vec<(I, bool)>, limit: Option<&HashSet<I>>) {
         while let Some((id, visited)) = stack.pop() {
             let d = &self.dirs[&id];
             if d.branch.is_none() {
@@ -134,8 +134,8 @@ impl Table {
         }
     }
 
-    fn ancestors(&self, mut id: u64, affected: &mut HashSet<u64>) {
-        while id != 0 && affected.insert(id) {
+    fn ancestors(&self, mut id: I, affected: &mut HashSet<I>) {
+        while id != I::default() && affected.insert(id) {
             let Some(d) = self.dirs.get(&id) else {
                 break;
             };
@@ -145,12 +145,12 @@ impl Table {
 
     // The common case (file edits/creates/deletes) touches no directory
     // edges. Propagate only the difference, even for a very wide ancestor.
-    fn adjust(&mut self, mut id: u64, new: &Directory) -> Option<()> {
+    fn adjust(&mut self, mut id: I, new: &Directory<I>) -> Option<()> {
         let node = self.dirs.get_mut(&id)?;
         let (bytes, files) = (node.bytes, node.files);
         node.bytes = new.bytes;
         node.files = new.files;
-        while id != 0 {
+        while id != I::default() {
             let d = self.dirs.get_mut(&id)?;
             if let Some(b) = &mut d.branch {
                 if b.rollup.nodes == 0 {
@@ -166,7 +166,7 @@ impl Table {
 
     // Apply a whole journal batch together, so neither half of a move can
     // publish an intermediate total. On an inconsistent graph discard the table.
-    pub(super) fn replace(&mut self, mut updates: HashMap<u64, Directory>) -> Option<bool> {
+    pub(super) fn replace(&mut self, mut updates: HashMap<I, Directory<I>>) -> Option<bool> {
         // Writes of the snapshot itself must not cause an endless save loop.
         // A metadata-only event still invalidates client entries and triggers
         // a fresh caller access check, but need not rewrite the same table.
@@ -203,24 +203,24 @@ impl Table {
         }
         let mut edges = Vec::new();
         for (id, mut new) in updates {
-            if id == 0 {
+            if id == I::default() {
                 return None;
             }
             let old = self.dirs.remove(&id).unwrap_or_default();
             new.parent = old.parent;
             for child in old.children() {
-                self.dirs.get_mut(child)?.parent = 0;
+                self.dirs.get_mut(child)?.parent = I::default();
             }
             new.compact();
             edges.extend(new.children().iter().map(|&c| (id, c)));
             self.dirs.insert(id, new);
         }
         for (parent, child) in edges {
-            if child == 0 {
+            if child == I::default() {
                 return None;
             }
             let node = self.dirs.entry(child).or_default();
-            if node.parent != 0 {
+            if node.parent != I::default() {
                 return None;
             }
             node.parent = parent;
@@ -230,7 +230,7 @@ impl Table {
                 if let Some(b) = &mut node.branch {
                     b.rollup = Rollup::default();
                 }
-                if node.parent == 0 && !node.present && node.branch.is_none() {
+                if node.parent == I::default() && !node.present && node.branch.is_none() {
                     self.dirs.remove(&id);
                 }
             }
@@ -243,7 +243,7 @@ impl Table {
             .filter_map(|id| {
                 self.dirs
                     .get(id)
-                    .filter(|d| d.parent == 0)
+                    .filter(|d| d.parent == I::default())
                     .map(|_| (*id, false))
             })
             .collect();
@@ -255,11 +255,11 @@ impl Table {
     // lock survives a filesystem call. Reject over-budget trees in O(1).
     pub(super) fn plan(
         &self,
-        id: u64,
+        id: I,
         budget: usize,
-        dirty: &HashSet<u64>,
-        pending: &HashSet<u64>,
-    ) -> Option<(Total, Vec<u64>)> {
+        dirty: &HashSet<I>,
+        pending: &HashSet<I>,
+    ) -> Option<(Total<I>, Vec<I>)> {
         let cached = self.dirs.get(&id)?.total();
         if cached.nodes == 0 || cached.nodes as usize > budget {
             return None;
