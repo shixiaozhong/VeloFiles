@@ -109,15 +109,21 @@ impl Table {
             }
             offset = offset.checked_add(next)?;
         }
+        #[cfg(feature = "service-tests")]
+        if parent.is_none() {
+            eprintln!("Missing long name in layout record");
+        }
         let parent = parent?;
         if is_dir {
             let node = self.dirs.entry(id).or_default();
             if node.present {
+                #[cfg(feature = "service-tests")]
+                eprintln!("Repeated directory in layout");
                 return None;
             }
             node.present = true;
             node.incomplete |= reparse;
-            self.dirs.entry(parent).or_default().children.push(id);
+            self.dirs.entry(parent).or_default().add_child(id);
         } else {
             let dir = self.dirs.entry(parent).or_default();
             let size = if reparse || stream < 40 {

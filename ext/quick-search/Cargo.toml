@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[features]
+service-tests = []
+
 [[bin]]
 name = "VeloFilesIndexService"
 path = "src/bin/velofiles_index_service.rs"

@@ -52,7 +52,7 @@ pub(super) fn volume_serial(root: &str) -> Option<u32> {
 pub(super) fn read_layout(root: &str, active: impl Fn() -> bool) -> Option<Table> {
     // Dedicated thread, no search lock. The system supplies decoded records,
     // including resident streams, without reading raw sectors or file contents.
-    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    background();
     let serial = volume_serial(root)?;
     let volume = OpenOptions::new()
         .read(true)
@@ -86,7 +86,7 @@ pub(super) fn read_layout(root: &str, active: impl Fn() -> bool) -> Option<Table
             )
         };
         if let Err(e) = status {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "service-tests"))]
             if e.code() != ERROR_HANDLE_EOF.to_hresult() {
                 eprintln!("Layout read failed with {:?}", e.code());
             }
@@ -98,6 +98,12 @@ pub(super) fn read_layout(root: &str, active: impl Fn() -> bool) -> Option<Table
         }
         let bytes =
             unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), used as usize) };
+        #[cfg(feature = "service-tests")]
+        if table.page(bytes).is_none() {
+            eprintln!("Invalid layout page after {} directories", table.dirs.len());
+            return None;
+        }
+        #[cfg(not(feature = "service-tests"))]
         table.page(bytes)?;
         input.Flags &= !QUERY_FILE_LAYOUT_RESTART;
     }
@@ -136,32 +142,167 @@ pub(crate) fn identify(root: &str, paths: &[String]) -> Option<(u32, Vec<(u64, u
     Some((serial, ids))
 }
 
+pub(super) fn background() {
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
+fn by_id(hint: &File, id: u64, access: u32) -> Option<File> {
+    let descriptor = FILE_ID_DESCRIPTOR {
+        dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
+        Type: FileIdType,
+        Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: id as i64 },
+    };
+    let raw = unsafe {
+        OpenFileById(
+            handle(hint),
+            &descriptor,
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        )
+    }
+    .ok()?;
+    Some(unsafe { File::from_raw_handle(raw.0) })
+}
+
+fn list_by_id(hint: &File, serial: u32, id: u64) -> Option<File> {
+    let file = by_id(hint, id, FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0)?;
+    (directory(&file) == Some((serial, id))).then_some(file)
+}
+
 pub(super) fn access(root: &str, serial: u32) -> Option<impl FnMut(u64) -> bool> {
     let hint = root_handle(root)?;
     if directory(&hint)?.0 != serial {
         return None;
     }
-    Some(move |id| {
-        let descriptor = FILE_ID_DESCRIPTOR {
-            dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
-            Type: FileIdType,
-            Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: id as i64 },
-        };
-        let Ok(raw) = (unsafe {
-            OpenFileById(
-                handle(&hint),
-                &descriptor,
-                FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                None,
-                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+    Some(move |id| list_by_id(&hint, serial, id).is_some())
+}
+
+// Only enumerate the direct entries. Opening the file for attributes catches
+// hard links and stale directory-entry lengths without reading file data.
+fn direct(
+    hint: &File,
+    serial: u32,
+    id: u64,
+    buf: &mut [u64],
+    active: &dyn Fn() -> bool,
+) -> Option<super::Directory> {
+    use std::mem::offset_of;
+    use windows::Win32::Foundation::ERROR_NO_MORE_FILES;
+    let dir = list_by_id(hint, serial, id)?;
+    let mut result = super::Directory {
+        present: true,
+        ..Default::default()
+    };
+    let mut count = 0;
+    loop {
+        if !active() {
+            return None;
+        }
+        let len = std::mem::size_of_val(buf);
+        let status = unsafe {
+            GetFileInformationByHandleEx(
+                handle(&dir),
+                FileIdBothDirectoryInfo,
+                buf.as_mut_ptr().cast(),
+                len as u32,
             )
-        }) else {
-            return false;
         };
-        let file = unsafe { File::from_raw_handle(raw.0) };
-        directory(&file) == Some((serial, id))
-    })
+        if let Err(err) = status {
+            if err.code() != ERROR_NO_MORE_FILES.to_hresult() {
+                return None;
+            }
+            result.compact();
+            return Some(result);
+        }
+        let mut pos = 0;
+        loop {
+            if pos + size_of::<FILE_ID_BOTH_DIR_INFO>() > len || !pos.is_multiple_of(8) {
+                return None;
+            }
+            let info = unsafe { &*buf.as_ptr().add(pos / 8).cast::<FILE_ID_BOTH_DIR_INFO>() };
+            let next = info.NextEntryOffset as usize;
+            let n = info.FileNameLength as usize;
+            let end = pos + offset_of!(FILE_ID_BOTH_DIR_INFO, FileName) + n;
+            if n == 0
+                || !n.is_multiple_of(2)
+                || end > len
+                || (next != 0 && (pos + next < end || pos + next > len))
+            {
+                return None;
+            }
+            let dot = info.FileName[0] == 46
+                && (n == 2
+                    || (n == 4 && unsafe { *buf.as_ptr().cast::<u16>().add((end - 2) / 2) } == 46));
+            if !dot {
+                count += 1;
+                if count > 65536 || info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+                    return None;
+                }
+                let child = info.FileId as u64;
+                if child == 0 || child == id {
+                    return None;
+                }
+                if info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+                    result.add_child(child);
+                } else {
+                    let file = by_id(hint, child, FILE_READ_ATTRIBUTES.0)?;
+                    let mut meta = BY_HANDLE_FILE_INFORMATION::default();
+                    unsafe { GetFileInformationByHandle(handle(&file), &mut meta) }.ok()?;
+                    let actual =
+                        (u64::from(meta.nFileIndexHigh) << 32) | u64::from(meta.nFileIndexLow);
+                    if actual != child
+                        || meta.dwVolumeSerialNumber != serial
+                        || meta.nNumberOfLinks != 1
+                        || meta.dwFileAttributes
+                            & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0)
+                            != 0
+                    {
+                        return None;
+                    }
+                    let bytes =
+                        (u64::from(meta.nFileSizeHigh) << 32) | u64::from(meta.nFileSizeLow);
+                    result.bytes = result.bytes.checked_add(bytes)?;
+                    result.files += 1;
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            pos += next;
+        }
+    }
+}
+
+pub(super) fn refresh(
+    root: &str,
+    serial: u32,
+    ids: &std::collections::HashSet<u64>,
+    active: &dyn Fn() -> bool,
+) -> Option<std::collections::HashMap<u64, super::Directory>> {
+    let hint = root_handle(root)?;
+    if directory(&hint)?.0 != serial {
+        return None;
+    }
+    let mut buf = vec![0u64; 8192];
+    let mut updates = std::collections::HashMap::with_capacity(ids.len());
+    let mut links = 0;
+    let start = std::time::Instant::now();
+    let running = || active() && start.elapsed() < std::time::Duration::from_secs(60);
+    for &id in ids {
+        if !running() {
+            return None;
+        }
+        // An unreadable or deleted directory never becomes a zero-byte hit.
+        let node = direct(&hint, serial, id, &mut buf, &running).unwrap_or_default();
+        links += node.children().len();
+        if links > super::MAX_DIRS {
+            return None;
+        }
+        updates.insert(id, node);
+    }
+    running().then_some(updates)
 }
 
 /// Never authorize a subtree based on access to its top directory alone.

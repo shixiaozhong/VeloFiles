@@ -311,40 +311,43 @@ async function calculateIndexed(dirs: FileEntry[], root: string, channel: string
   const synced = await syncVolume(root);
   if (requests.get(channel) !== ticket) return;
   if (synced && layouts.has(root)) {
-    const candidates = new Map<string, number>();
-    for (const dir of dirs) {
-      const key = normalizeKey(dir.path);
-      const cached = sizeCache.get(key);
-      if (!calculatingKeyCounts.has(key) && (!cached || cached.modifiedMs !== dir.modifiedMs)) {
-        candidates.set(dir.path, dir.modifiedMs);
-        if (candidates.size === 256) break;
+    const revision = cacheRevision;
+    const cursor = cursors.get(root);
+    let updated = false;
+    // Keep only one pipe request in flight per pane. Do not issue more
+    // requests after navigation or a journal change during a long listing.
+    for (let i = 0; i < dirs.length;) {
+      const candidates = new Map<string, number>();
+      while (i < dirs.length && candidates.size < 256) {
+        const dir = dirs[i++];
+        const key = normalizeKey(dir.path);
+        const cached = sizeCache.get(key);
+        if (!calculatingKeyCounts.has(key) && (!cached || cached.modifiedMs !== dir.modifiedMs)) {
+          candidates.set(dir.path, dir.modifiedMs);
+        }
       }
-    }
-    if (candidates.size) {
-      const revision = cacheRevision;
-      const cursor = cursors.get(root);
+      if (!candidates.size) break;
       try {
         const totals = await QuickSearch.folderSizeTotals(root, [...candidates.keys()]);
         if (requests.get(channel) !== ticket) return;
-        if (revision === cacheRevision && cursor === cursors.get(root)) {
-          let updated = false;
-          for (const { path, bytes, fileCount } of totals) {
-            const key = normalizeKey(path);
-            if (!candidates.has(path) || calculatingKeyCounts.has(key)) continue;
-            setCacheEntry(key, { bytes, fileCount, modifiedMs: candidates.get(path)! });
-            updated = true;
-          }
-          if (updated) {
-            _folderSizesVersion.update((n) => n + 1);
-            // A write can race a permission check. Replay any changes since
-            // the checkpoint, just as we do on completion of a normal job.
-            void syncVolume(root);
-          }
+        if (revision !== cacheRevision || cursor !== cursors.get(root)) break;
+        let changed = false;
+        for (const { path, bytes, fileCount } of totals) {
+          const key = normalizeKey(path);
+          if (!candidates.has(path) || calculatingKeyCounts.has(key)) continue;
+          setCacheEntry(key, { bytes, fileCount, modifiedMs: candidates.get(path)! });
+          changed = true;
+        }
+        if (changed) {
+          updated = true;
+          _folderSizesVersion.update((n) => n + 1);
         }
       } catch {
-        // Missing capability or disconnected service. Scan unresolved paths.
+        // The service disconnected. Leave unresolved paths to the scanner.
+        break;
       }
     }
+    if (updated && requests.get(channel) === ticket) void syncVolume(root);
   }
   if (requests.get(channel) === ticket) {
     startScan(dirs, channel, false, true, synced && cursors.has(root) ? root : undefined);

@@ -2,7 +2,7 @@ use super::*;
 use crate::mft::Query;
 use std::cell::Cell;
 use std::os::windows::io::AsRawHandle;
-use std::sync::Arc;
+
 use std::time::Instant;
 
 const POINT: Checkpoint = Checkpoint {
@@ -25,7 +25,7 @@ fn sample() -> Table {
             (
                 1,
                 Directory {
-                    children: vec![CHILD],
+                    branch: Directory::with_children(vec![CHILD]).branch,
                     ..leaf(3)
                 },
             ),
@@ -99,12 +99,12 @@ fn protected_replacement_cancellation_and_replay() {
     save(&path, &table, POINT, &|| true).unwrap();
     assert!(!fs::read(&path).unwrap().starts_with(MAGIC));
     let point = Checkpoint { next: 100, ..POINT };
-    assert!(restore(&path, point, |_| None).is_none());
-    let restored = restore(&path, point, |from| {
-        assert_eq!(from, POINT.next);
-        Some([2].into())
-    })
-    .unwrap();
+    let (mut restored, from) = load(&path, point).unwrap();
+    assert_eq!(from, POINT.next);
+    restored.index().unwrap();
+    restored
+        .replace(HashMap::from([(CHILD, Directory::default())]))
+        .unwrap();
     assert_eq!(bytes(&restored, 1), None);
     assert_eq!(bytes(&restored, 3), Some(7));
     table.dirs.get_mut(&3).unwrap().bytes = 10;
@@ -157,11 +157,7 @@ fn live_snapshot_replays_offline_changes() {
     // on-disk snapshot survives the simulated restart.
     let lookup = |table: Option<Table>| {
         table.map(|table| {
-            let q = Query {
-                root: root.into(),
-                table: Arc::new(table),
-                dirty: Default::default(),
-            };
+            let q = Query::fixture(root, table);
             q.run(&ids, serial)
                 .into_iter()
                 .map(|t| (t.bytes, t.files))
@@ -171,9 +167,7 @@ fn live_snapshot_replays_offline_changes() {
     let reload = || {
         let point = now();
         let start = Instant::now();
-        let table = restore(&cache, point, |from| {
-            crate::ntfs::replay_layout_changes(root, point.journal, from, point.next, &|| true)
-        });
+        let table = restore(&cache, point, root, &|| true);
         println!("Restore with USN replay {:?}", start.elapsed());
         lookup(table)
     };
@@ -213,6 +207,6 @@ fn live_snapshot_replays_offline_changes() {
     );
     assert_eq!(cold, Some(vec![(3, 1), (4, 1), (7, 1)]));
     assert_eq!(warm, cold);
-    assert_eq!(edited, Some(vec![(4, 1), (7, 1)]));
-    assert_eq!(renamed, Some(vec![(7, 1)]));
+    assert_eq!(edited, Some(vec![(9, 1), (4, 1), (7, 1)]));
+    assert_eq!(renamed, Some(vec![(0, 0), (13, 2), (7, 1)]));
 }

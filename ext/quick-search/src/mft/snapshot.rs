@@ -1,7 +1,7 @@
 //! A snapshot is a base for USN replay, never an authoritative answer on its own.
-//! Store the cursor from BEFORE enumeration. Writes during the scan must be
-//! replayed on every restore, even if the application exited mid-build.
-use super::{Directory, FRN_MASK, MAX_DIRS, Table, windows};
+//! Capture the cursor before each enumeration or refresh batch. Any write
+//! racing that batch remains replayable across an interrupted checkpoint.
+use super::{Directory, MAX_DIRS, Table, windows};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -53,7 +53,7 @@ fn encode(table: &Table, point: Checkpoint) -> Option<Vec<u8>> {
     out.extend_from_slice(&point.next.to_le_bytes());
     out.extend_from_slice(&(table.dirs.len() as u32).to_le_bytes());
     for (&id, node) in &table.dirs {
-        let mut flags = node.children.len() as u32;
+        let mut flags = node.children().len() as u32;
         if node.present {
             flags |= PRESENT;
         }
@@ -64,7 +64,7 @@ fn encode(table: &Table, point: Checkpoint) -> Option<Vec<u8>> {
         out.extend_from_slice(&node.bytes.to_le_bytes());
         out.extend_from_slice(&node.files.to_le_bytes());
         out.extend_from_slice(&flags.to_le_bytes());
-        for child in &node.children {
+        for child in node.children() {
             out.extend_from_slice(&child.to_le_bytes());
         }
     }
@@ -118,9 +118,9 @@ fn decode(mut bytes: &[u8], point: Checkpoint) -> Option<(Table, i64)> {
                 Directory {
                     bytes: size,
                     files,
-                    children,
                     present: flags & PRESENT != 0,
                     incomplete: flags & INCOMPLETE != 0,
+                    ..Directory::with_children(children)
                 },
             )
             .is_some()
@@ -143,6 +143,10 @@ fn decode(mut bytes: &[u8], point: Checkpoint) -> Option<(Table, i64)> {
 // The service (LocalSystem) and an elevated UI use separate profiles and
 // DPAPI identities. No client-provided path or volume label enters the name.
 fn location(serial: u32) -> Option<PathBuf> {
+    #[cfg(feature = "service-tests")]
+    if let Some(dir) = super::fixtures::FIXTURE_DIR.get() {
+        return Some(dir.join(format!("{serial:08x}.bin")));
+    }
     let raw =
         unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) }.ok()?;
     let path = unsafe { raw.to_string() }.ok();
@@ -230,8 +234,39 @@ fn load(path: &Path, point: Checkpoint) -> Option<(Table, i64)> {
 }
 
 fn save(path: &Path, table: &Table, point: Checkpoint, active: &dyn Fn() -> bool) -> Option<()> {
+    write_snapshot(path, encode(table, point)?, active)
+}
+
+// Only serialize a table after the entire batch has been installed. Release
+// the read lock before DPAPI and disk I/O. Failed writes leave the old cursor.
+pub(super) fn checkpoint(
+    table: &super::Shared,
+    journal: u64,
+    next: i64,
+    active: &dyn Fn() -> bool,
+) -> Option<()> {
+    let (serial, data) = {
+        let reader = table.read().ok()?;
+        let serial = reader.serial;
+        (
+            serial,
+            encode(
+                &reader,
+                Checkpoint {
+                    serial,
+                    journal,
+                    next,
+                },
+            )?,
+        )
+    };
+    let path = location(serial)?;
+    write_snapshot(&path, data, active)
+}
+
+fn write_snapshot(path: &Path, data: Vec<u8>, active: &dyn Fn() -> bool) -> Option<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let bytes = protect(encode(table, point)?, true)?;
+    let bytes = protect(data, true)?;
     if !active() {
         return None;
     }
@@ -250,21 +285,31 @@ fn save(path: &Path, table: &Table, point: Checkpoint, active: &dyn Fn() -> bool
     None
 }
 
-fn restore(
-    path: &Path,
-    point: Checkpoint,
-    replay: impl FnOnce(i64) -> Option<std::collections::HashSet<u64>>,
-) -> Option<Table> {
+#[cfg(feature = "service-tests")]
+pub(super) fn stored_cursor(path: &Path, serial: u32, journal: u64, next: i64) -> Option<i64> {
+    Some(
+        load(
+            path,
+            Checkpoint {
+                serial,
+                journal,
+                next,
+            },
+        )?
+        .1,
+    )
+}
+
+fn restore(path: &Path, point: Checkpoint, root: &str, active: &dyn Fn() -> bool) -> Option<Table> {
     let (mut table, from) = load(path, point)?;
-    let dirty = replay(from)?;
-    if !dirty.is_empty() {
-        // An invalid leaf automatically invalidates each ancestor in Table::sum.
-        // Keep clean siblings available even after a move or a deletion.
-        for (&id, node) in &mut table.dirs {
-            if dirty.contains(&(id & FRN_MASK)) {
-                node.incomplete = true;
-            }
-        }
+    let dirty = crate::ntfs::replay_layout_changes(root, point.journal, from, point.next, active)?;
+    table.index()?;
+    if !dirty.is_empty()
+        && table.replace(windows::refresh(root, point.serial, &dirty, active)?)?
+        && active()
+    {
+        // Commit the replayed state too, even if the volume stays idle.
+        let _ = save(path, &table, point, active);
     }
     Some(table)
 }
@@ -294,16 +339,22 @@ fn load_at(
         return None;
     }
     if let Some(path) = path
-        && let Some(table) = restore(path, point, |from| {
-            crate::ntfs::replay_layout_changes(root, point.journal, from, point.next, active)
-        })
+        && let Some(table) = restore(path, point, root, active)
     {
+        #[cfg(feature = "service-tests")]
+        super::fixtures::RESTORED.fetch_add(1, Ordering::Relaxed);
         return Some(table);
     }
     if !active() {
         return None;
     }
-    let table = windows::read_layout(root, active)?;
+    let mut table = windows::read_layout(root, active)?;
+    #[cfg(feature = "service-tests")]
+    eprintln!(
+        "Layout read completed with {} directories",
+        table.dirs.len()
+    );
+    table.index()?;
     if table.serial != point.serial {
         return None;
     }

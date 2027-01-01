@@ -32,6 +32,8 @@ pub use types::{
 pub mod svc_runtime {
     pub use crate::index::search_volumes_raw;
     pub use crate::matcher::parse_query;
+    #[cfg(all(windows, feature = "service-tests"))]
+    pub use crate::mft::fixtures::*;
     #[cfg(windows)]
     pub use crate::mft::{query as layout_query, serve as serve_layout};
     pub use crate::ntfs::{

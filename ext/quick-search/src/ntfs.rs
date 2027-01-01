@@ -519,6 +519,12 @@ pub fn poll_usn_updates(vol: &mut VolumeIndex) -> Option<usize> {
     if result.is_none() {
         vol.size_changes.reset();
     }
+    #[cfg(windows)]
+    if result.is_some() {
+        vol.size_changes
+            .layout
+            .maintain(&vol.root, vol.journal_id, vol.next_usn);
+    }
     result
 }
 
@@ -694,9 +700,9 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                         break;
                     }
                     if reason & !USN_REASON_CLOSE != 0 {
-                        r.dirty.insert(parent_frn);
+                        r.dirty.insert(rec.ParentFileReferenceNumber);
                         if rec.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
-                            r.dirty.insert(frn);
+                            r.dirty.insert(rec.FileReferenceNumber);
                         }
                         if r.dirty.len() > crate::mft::MAX_DIRTY {
                             break;
@@ -707,9 +713,10 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                 }
                 if track_sizes && reason & !USN_REASON_CLOSE != 0 {
                     let is_dir = rec.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-                    vol.size_changes
-                        .layout
-                        .invalidate(parent_frn, is_dir.then_some(frn));
+                    vol.size_changes.layout.invalidate(
+                        rec.ParentFileReferenceNumber,
+                        is_dir.then_some(rec.FileReferenceNumber),
+                    );
                     let start = offset + rec.FileNameOffset as usize;
                     let bytes = rec.FileNameLength as usize;
                     if reason & USN_REASON_HARD_LINK_CHANGE != 0
@@ -718,6 +725,8 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                         || !start.is_multiple_of(2)
                         || !bytes.is_multiple_of(2)
                     {
+                        #[cfg(feature = "service-tests")]
+                        eprintln!("Ambiguous or hard-link journal update");
                         vol.size_changes.reset();
                     } else {
                         let dir = is_dir.then(|| {

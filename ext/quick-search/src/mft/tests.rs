@@ -1,5 +1,19 @@
 use super::*;
 
+impl Table {
+    pub(super) fn sum(
+        &self,
+        id: u64,
+        dirty: &HashSet<u64>,
+        allowed: &mut impl FnMut(u64) -> bool,
+    ) -> Option<Total> {
+        let mut table = self.clone();
+        table.index()?;
+        let (total, checks) = table.plan(id, MAX_CHECKS, dirty, &HashSet::new())?;
+        checks.into_iter().all(allowed).then_some(total)
+    }
+}
+
 fn put(buf: &mut [u8], offset: usize, bytes: &[u8]) {
     buf[offset..offset + bytes.len()].copy_from_slice(bytes);
 }
@@ -148,8 +162,16 @@ fn writes_during_build_and_moves_distrust_only_affected_branches() {
             record(13, 12, None),
         ]))
         .unwrap();
-    slot.set(Some(Arc::new(table))).unwrap();
-    let sum = |id, state: &State| state.table().unwrap().sum(id, &state.dirty, &mut |_| true);
+    table.index().unwrap();
+    slot.set(Some(Arc::new(RwLock::new(table)))).unwrap();
+    let sum = |id, state: &State| {
+        state
+            .table()
+            .unwrap()
+            .read()
+            .unwrap()
+            .sum(id, &state.dirty, &mut |_| true)
+    };
     assert!(sum(10, &state).is_none());
     assert!(sum(11, &state).is_none());
     assert!(sum(12, &state).is_some());
@@ -168,21 +190,22 @@ fn directory_access_checks_real_caller_handles_and_preserves_full_ids() {
     let (serial, ids) = windows::identify(root, std::slice::from_ref(&path)).unwrap();
     assert_eq!(ids.len(), 1);
     let id = ids[0].0;
-    let q = || Query {
-        root: root.to_owned(),
-        table: Arc::new(Table {
-            serial,
-            dirs: HashMap::from([(
-                id,
-                Directory {
-                    present: true,
-                    bytes: 77,
-                    files: 1,
-                    ..Default::default()
-                },
-            )]),
-        }),
-        dirty: Default::default(),
+    let q = || {
+        Query::fixture(
+            root,
+            Table {
+                serial,
+                dirs: HashMap::from([(
+                    id,
+                    Directory {
+                        present: true,
+                        bytes: 77,
+                        files: 1,
+                        ..Default::default()
+                    },
+                )]),
+            },
+        )
     };
     assert!(q().run(&[id], serial ^ 1).is_empty());
     assert_eq!(
@@ -265,14 +288,10 @@ fn benchmark(live: bool) {
             table
                 .dirs
                 .get(&parent)
-                .is_some_and(|d| d.present && !d.incomplete && d.children.len() == 64)
+                .is_some_and(|d| d.present && !d.incomplete && d.children().len() == 64)
         );
     }
-    let query = Query {
-        root: root.into(),
-        table: Arc::new(table),
-        dirty: Default::default(),
-    };
+    let query = Query::fixture(root, table);
     let lookup_once = || {
         let (_, ids) = windows::identify(root, std::slice::from_ref(&path)).unwrap();
         query.run(&[ids[0].0], serial)
@@ -353,7 +372,8 @@ fn service_checks_the_pipe_client_and_rejects_non_pipe_handles() {
         .page(&page(vec![record(id, 5, None), record(500, id, Some(88))]))
         .unwrap();
     let slot = Build::default();
-    slot.set(Some(Arc::new(table))).unwrap();
+    table.index().unwrap();
+    slot.set(Some(Arc::new(RwLock::new(table)))).unwrap();
     v.size_changes.layout.build = Some(slot);
     let snapshot = || query(std::slice::from_ref(&v), drive).unwrap();
     let name = format!(r"\\.\pipe\velofiles-test-layout-{}", std::process::id());
@@ -397,4 +417,168 @@ fn service_checks_the_pipe_client_and_rejects_non_pipe_handles() {
             files: 1
         }]
     );
+}
+
+fn direct_node(bytes: u64, files: u32, children: &[u64]) -> Directory {
+    Directory {
+        bytes,
+        files,
+        present: true,
+        ..Directory::with_children(children.to_vec())
+    }
+}
+
+fn cached(t: &Table, id: u64) -> Option<(u64, u32)> {
+    t.plan(id, MAX_CHECKS, &HashSet::new(), &HashSet::new())
+        .map(|(total, _)| (total.bytes, total.files))
+}
+
+#[test]
+fn changes_propagate_exact_deltas_and_rewire_both_sides_of_a_move() {
+    let mut t = Table {
+        serial: 1,
+        dirs: HashMap::from([
+            (1, direct_node(7, 1, &[2, 3])),
+            (2, direct_node(8, 1, &[4])),
+            (3, direct_node(9, 1, &[])),
+            (4, direct_node(10, 2, &[])),
+        ]),
+    };
+    t.index().unwrap();
+    assert_eq!(cached(&t, 1), Some((34, 5)));
+    for i in 0..10000 {
+        let new = direct_node(i, i as u32, &[]);
+        assert!(t.replace(HashMap::from([(4, new)])).unwrap());
+        assert_eq!(cached(&t, 1), Some((24 + i, 3 + i as u32)));
+        assert_eq!(cached(&t, 3), Some((9, 1)));
+    }
+    assert!(
+        !t.replace(HashMap::from([(4, direct_node(9999, 9999, &[]))]))
+            .unwrap()
+    );
+    t.replace(HashMap::from([
+        (2, direct_node(8, 1, &[])),
+        (3, direct_node(9, 1, &[4])),
+    ]))
+    .unwrap();
+    assert_eq!(cached(&t, 2), Some((8, 1)));
+    assert_eq!(cached(&t, 3), Some((10008, 10000)));
+    t.replace(HashMap::from([(4, direct_node(0, 0, &[]))]))
+        .unwrap();
+    assert_eq!(cached(&t, 3), Some((9, 1)));
+    assert_eq!(cached(&t, 1), Some((24, 3)));
+    t.replace(HashMap::from([
+        (3, direct_node(9, 1, &[])),
+        (4, Directory::default()),
+    ]))
+    .unwrap();
+    assert!(!t.dirs.contains_key(&4));
+    assert_eq!(t.dirs.len(), 3);
+    let recycled = 4 | (1 << 48);
+    t.replace(HashMap::from([
+        (3, direct_node(9, 1, &[recycled])),
+        (recycled, direct_node(22, 1, &[])),
+    ]))
+    .unwrap();
+    assert_eq!(cached(&t, 1), Some((46, 4)));
+    assert_eq!(cached(&t, 4), None);
+    assert!(t.plan(1, 3, &HashSet::new(), &HashSet::new()).is_none());
+    assert!(
+        t.plan(1, 4, &HashSet::new(), &HashSet::from([recycled]))
+            .is_none()
+    );
+    assert_eq!(cached(&t, 2), Some((8, 1)));
+}
+
+#[test]
+fn missing_directory_blocks_ancestors_and_can_recover() {
+    let mut table = Table {
+        serial: 1,
+        dirs: HashMap::from([(1, direct_node(3, 1, &[2])), (2, direct_node(5, 2, &[]))]),
+    };
+    table.index().unwrap();
+    table
+        .replace(HashMap::from([(2, Directory::default())]))
+        .unwrap();
+    assert_eq!(cached(&table, 1), None);
+    table
+        .replace(HashMap::from([(2, direct_node(22, 2, &[]))]))
+        .unwrap();
+    assert_eq!(cached(&table, 1), Some((25, 3)));
+    assert!(
+        table
+            .replace(HashMap::from([(3, direct_node(1, 1, &[2]))]))
+            .is_none()
+    );
+}
+
+#[test]
+fn repeated_events_during_refresh_survive_previous_completion() {
+    let mut v = VolumeIndex::new("C:\\".into());
+    v.journal_id = 1;
+    let mut table = Table {
+        serial: 1,
+        dirs: HashMap::from([(1, direct_node(5, 1, &[]))]),
+    };
+    table.index().unwrap();
+    let slot = Build::default();
+    slot.set(Some(Arc::new(RwLock::new(table)))).unwrap();
+    let batch = Arc::new(Batch {
+        ids: Arc::new(HashSet::from([1])),
+        ..Default::default()
+    });
+    let state = &mut v.size_changes.layout;
+    state.build = Some(slot);
+    state.batch = Some(batch.clone());
+    state.invalidate(1, None);
+    batch.done.set(Ok(false)).unwrap();
+    let q = query(std::slice::from_ref(&v), "C:\\").unwrap();
+    assert!(q.pending.is_empty());
+    assert!(
+        q.table
+            .read()
+            .unwrap()
+            .plan(1, 1, &q.dirty, &q.pending)
+            .is_none()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn direct_refresh_uses_ids_and_does_not_recurse_or_accept_multiple_links() {
+    use std::fs;
+    let base = std::env::temp_dir().join(format!("velofiles-direct-{}", std::process::id()));
+    fs::create_dir(&base).unwrap();
+    let child = base.join("child");
+    fs::create_dir(&child).unwrap();
+    let file = base.join("data");
+    fs::write(&file, b"123").unwrap();
+    fs::write(child.join("nested"), b"1234567").unwrap();
+    let paths = [&base, &child].map(|p| p.to_string_lossy().into_owned());
+    let root = &paths[0][..3];
+    let (serial, ids) = identify(root, &paths).unwrap();
+    let parent = ids[0].0;
+    let id = ids[1].0;
+    let read = || {
+        windows::refresh(root, serial, &HashSet::from([parent]), &|| true)
+            .unwrap()
+            .remove(&parent)
+            .unwrap()
+    };
+    let direct = read();
+    fs::write(&file, b"12345").unwrap();
+    let updated = read();
+    fs::hard_link(&file, child.join("link")).unwrap();
+    let unsupported = read();
+    for f in [child.join("link"), child.join("nested"), file] {
+        fs::remove_file(f).unwrap();
+    }
+    fs::remove_dir(child).unwrap();
+    fs::remove_dir(base).unwrap();
+    assert_eq!(
+        (direct.bytes, direct.files, direct.children().to_vec()),
+        (3, 1, vec![id])
+    );
+    assert_eq!(updated.bytes, 5);
+    assert!(!unsupported.present);
 }

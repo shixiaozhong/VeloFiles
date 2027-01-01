@@ -201,7 +201,13 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
   const miss = FileSystem.createDir(root, "scan-fallback");
   let queries = 0;
   let requests = 0;
+  const visited = new Set<string>();
+  const extra = new Set<string>();
+  let largestBatch = 0;
   try {
+    for (let i = 0; i < 260; i++) {
+      extra.add(FileSystem.createDir(root, "zz-extra-" + i));
+    }
     // A deliberately different sentinel makes a hidden recursive rescan observable.
     FileSystem.writeTextFile(hit + "\\small.txt", "abc");
     FileSystem.writeTextFile(miss + "\\local.txt", "1234567");
@@ -215,9 +221,15 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
           }),
           "QuickSearch.folderSizeTotals": (_drive: string, paths: string[]) => {
             requests++;
-            if (!paths.includes(hit)) return [];
-            queries++;
-            return [{ path: hit, bytes: 123, fileCount: 2 }];
+            largestBatch = Math.max(largestBatch, paths.length);
+            const hits = paths.filter((path) => extra.has(path));
+            for (const path of hits) visited.add(path);
+            const totals = hits.map((path) => ({ path, bytes: 0, fileCount: 0 }));
+            if (paths.includes(hit)) {
+              queries++;
+              totals.push({ path: hit, bytes: 123, fileCount: 2 });
+            }
+            return totals;
           },
         },
       },
@@ -235,6 +247,8 @@ test("ready MFT totals skip recursive scanning and missing subtrees fall back", 
     await app.waitFor("123 B");
     await app.waitFor("7 B");
     expect(queries > 0).toBe(true);
+    expect(visited.size).toBe(260);
+    expect(largestBatch).toBe(256);
     await app.press("label:Sort by Size");
     await app.press("label:layout-hit");
     await app.waitFor("1 selected (123 B)");

@@ -83,8 +83,11 @@ impl VolumeIndex {
     // Resolve before upsert/remove, including the OLD_NAME half of a move.
     pub(crate) fn record_size_change(&mut self, parent: u64, directory: Option<&str>, usn: i64) {
         let Some(mut path) = self.resolve_directory(parent, false) else {
-            // An orphan cannot be placed safely. Never reuse totals across a gap.
-            self.size_changes.reset();
+            // An omitted system directory or a long path cannot be mapped to
+            // client keys. Expire those keys, but the full parent ID was
+            // already queued for refresh. This is not a gap in the journal.
+            self.size_changes.latest.clear();
+            self.size_changes.floor = usn.saturating_add(1);
             return;
         };
         if let Some(name) = directory {
@@ -192,6 +195,7 @@ mod tests {
         let reset = vol.size_changes.since(123, 10000, &start.cursor);
         assert!(reset.reset);
         vol.record_size_change(9999, None, 10000);
+        assert!(vol.size_changes.active());
         assert!(vol.size_changes.since(123, 10001, &reset.cursor).reset);
         assert!(History::default().since(124, 10001, &reset.cursor).reset);
     }

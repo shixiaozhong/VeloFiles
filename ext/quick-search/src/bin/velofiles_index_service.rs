@@ -17,6 +17,11 @@ mod setup;
 
 #[cfg(windows)]
 mod service_app {
+    #[cfg(all(test, feature = "service-tests"))]
+    mod maintenance_tests {
+        include!("service/maintenance_tests.rs");
+    }
+
     use std::collections::HashMap;
     use std::fs::{File, OpenOptions};
     use std::io::{BufRead, BufReader, Write};
