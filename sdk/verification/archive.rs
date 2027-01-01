@@ -264,6 +264,9 @@ fn unpack_archive(archive: impl Read + Seek, staging: &Path) -> Result<PathBuf, 
 }
 fn validate_release(dir: &Path) -> Result<(MinimalManifest, String, trust::Identity), String> {
     let (minimal, manifest_json) = validate_plugin_dir(dir)?;
+    if extension::requires_update(&minimal) {
+        return Err("Plugin requires an update for this extension API".into());
+    }
     let identity = trust::inspect(dir, &minimal, false)?;
     if minimal.runtime != "nsh-extension"
         && (minimal.runtime != "sidecar" || minimal.sandbox.is_none())

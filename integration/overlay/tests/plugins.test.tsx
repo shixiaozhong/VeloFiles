@@ -142,6 +142,76 @@ test("migrates the retired 3D plugin once, preferring an existing preview pack",
   }
 });
 
+test("migrates the active native preview detail once even when the plugin is disabled", async () => {
+  const id = OFFICIAL_PREVIEW_PACK_PLUGIN_ID;
+  const key = "explorer.plugins.v1";
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "preview-upgrade-" + Date.now());
+  PluginHost.setPluginsDirOverride(root);
+  try {
+    // Simulate the old inventory in the first app only. Install the signed replacement on disk.
+    const old = {
+      id, version: "1.0.0", name: "File Preview", runtime: "sidecar", entry: "preview.exe",
+      contributes: { settings: [{ key: "detail", type: "select" }] },
+    };
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: {
+        [key]: JSON.stringify({ disabledIds: [id], settings: { [id]: { detail: "fast", maxTableRows: "500" } } }),
+        "explorer.prefs.v1": JSON.stringify({ previewModel3dDetail: "high" }),
+      },
+      modules: { "plugin-host": {
+        "PluginHost.scanPluginInventory": {
+          installed: [{ id, manifestJson: JSON.stringify(old), installDir: root, publisher: "VeloFiles",
+            approval: "fixture", verifiedOfficial: true }],
+          legacyOfficialIds: [],
+        },
+      } },
+    });
+    await app.waitFor("App.tsx");
+    await app.press("label:Settings");
+    await app.waitFor("id:settings-plugin-updates-badge");
+    await app.press("id:settings-nav-plugins");
+    const item = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[]).find((p) => p.id === id)!;
+    const update = "text:Update to v" + item.version;
+    await app.waitFor(update);
+    await app.press(update);
+    await approvePluginReview(app);
+    await app.waitUntil(() => JSON.parse(app.storage()[key]).settings[id].detail === "high");
+    const prefs = JSON.parse(app.storage()[key]);
+    expect(prefs.disabledIds).toEqual([id]);
+    expect(prefs.settings[id].maxTableRows).toBe("500");
+
+    const restarted = await open(APP_ENTRY, { ...DESKTOP, storage: app.storage() });
+    await restarted.waitFor("App.tsx");
+    await restarted.press("label:Settings");
+    await restarted.press("id:settings-nav-plugins");
+    await restarted.press("id:plugins-tab-installed");
+    const toggle = "id:plugin-enable-switch-" + id;
+    await restarted.waitFor(toggle);
+    expect(restarted.accessibility(toggle)?.checked).toBe("false");
+    await restarted.press(toggle);
+    await restarted.waitUntil(() => restarted.accessibility(toggle)?.checked === "true");
+    await restarted.press("id:plugin-open-settings-btn-" + id);
+    await restarted.waitFor("id:preview-3d-detail-high");
+    expect(restarted.accessibility("id:preview-3d-detail-high")?.selected).toBe(true);
+    await restarted.press("id:preview-3d-detail-original");
+    await restarted.waitUntil(() => JSON.parse(restarted.storage()[key]).settings[id].detail === "original");
+
+    // A later edit belongs to the plugin. Starting the UI must not import the host value again.
+    const again = await open(APP_ENTRY, { ...DESKTOP, storage: restarted.storage() });
+    await again.waitFor("App.tsx");
+    await again.press("label:Settings");
+    await again.press("id:settings-nav-plugins");
+    await again.press("id:plugins-tab-installed");
+    await again.press("id:plugin-open-settings-btn-" + id);
+    await again.waitFor("id:preview-3d-detail-original");
+    expect(again.accessibility("id:preview-3d-detail-original")?.selected).toBe(true);
+  } finally {
+    PluginHost.setPluginsDirOverride(null);
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("rejects signed packages with a different version or Beta status before installing", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "plugins-release-mismatch-" + Date.now());
   const item = (JSON.parse(PluginHost.bundledCatalog()) as OfficialPluginCatalogItem[])
@@ -304,6 +374,9 @@ test("filters Beta plugins and displays the status of each offered and installed
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.press("id:settings-nav-plugins");
+  // The older installed release opens the updates list first.
+  await app.waitFor("id:plugins-installed-view");
+  await app.press("id:plugins-tab-catalog");
   await app.waitFor("id:plugins-catalog-view");
   const badges = () => app.texts().filter((text) => text === "Beta").length;
   expect(badges()).toBe(1);
@@ -397,8 +470,12 @@ test("keeps the plugin install label readable while blocking repeat presses", as
   }
 });
 
+const emptyInventory = {
+  "plugin-host": { "PluginHost.scanPluginInventory": { installed: [], legacyOfficialIds: [] } },
+};
+
 test("shows Browse Plugins in Chinese and keeps runtime details off the cards", async () => {
-  const app = await open(APP_ENTRY, { ...DESKTOP, locale: "zh-CN" });
+  const app = await open(APP_ENTRY, { ...DESKTOP, locale: "zh-CN", modules: emptyInventory });
   await app.waitFor("App.tsx");
   await app.press("label:设置");
   await app.press("id:settings-nav-plugins");
@@ -423,7 +500,7 @@ test("shows Browse Plugins in Chinese and keeps runtime details off the cards", 
 });
 
 test("keeps refresh available without local plugin controls on all plugin tabs", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  const app = await open(APP_ENTRY, { ...DESKTOP, modules: emptyInventory });
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.press("id:settings-nav-plugins");

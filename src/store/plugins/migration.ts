@@ -4,7 +4,7 @@ import type { InstalledPlugin, PluginManifest } from "./types";
 import { seedCatalog, officialCatalog } from "./catalog";
 import { getInstalledPlugin, legacyOfficialIds, refreshInstalledPlugins } from "./registry";
 import {
-  disabledPluginIds, wasReplaced, markReplaced,
+  disabledPluginIds, importPluginPreferences, wasReplaced, markReplaced,
   setPluginPreference,
 } from "./settings";
 
@@ -46,6 +46,11 @@ export async function commitPluginInstall(
   const from = existing || oldIds.has(id) ? id : replacementsFor(manifest, oldIds)[0]?.from;
   const rec = await commit(!from || !disabled.has(from));
   const signed: PluginManifest = JSON.parse(rec.manifestJson);
+  // Capture host-owned preferences before publishing the new inventory, even
+  // when a disabled plugin will only start on a later launch.
+  if (rec.verifiedOfficial && signed.ui && existing && !existing.manifest.ui) {
+    importPluginPreferences(signed, existing.manifest);
+  }
   const entries = rec.verifiedOfficial ? replacementsFor(signed, oldIds) : [];
   const aliases = entries.map((m) => m.from);
   if (aliases.length) {

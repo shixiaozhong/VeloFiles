@@ -853,6 +853,33 @@ mod tests {
     }
 
     #[test]
+    fn retired_repository_status_is_inventory_only() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "official.git-integration";
+        let entry = "velofiles-git-integration.exe";
+        let dir = root.path().join(id);
+        fs::create_dir(&dir).unwrap();
+        let mut manifest = serde_json::json!({
+            "schemaVersion": 1, "id": id, "name": "Git Integration", "version": "1.0.0",
+            "runtime": "sidecar", "entry": entry, "sandbox": "repository-status-v1",
+            "permissions": ["fs:read", "git:status"], "contributes": {}
+        });
+        fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        fs::write(dir.join(entry), "legacy").unwrap();
+        let inventory = scan_inventory(root.path());
+        assert!(inventory.installed.is_empty());
+        assert_eq!(inventory.legacy_official_ids, [id]);
+        assert!(checked_entry_in(root.path(), id, entry).unwrap_err().contains("requires an update"));
+        assert!(matches!(validate_release(&dir), Err(err) if err.contains("requires an update")));
+
+        fs::write(dir.join("plugin.sig"), "broken").unwrap();
+        assert!(scan_inventory(root.path()).legacy_official_ids.is_empty());
+        manifest["permissions"] = serde_json::json!(["fs:read", "git:status", "unknown"]);
+        fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        assert!(validate_plugin_dir(&dir).is_err());
+    }
+
+    #[test]
     fn checked_entry_rejects_retired_api_2_hybrid_sidecar() {
         let root = make_temp_dir("retired-api");
         let dir = root.join("official.retired-demo");

@@ -12,7 +12,10 @@ import { currentPath, selectedEntries } from "../../tabs";
 import { currentWindowId } from "../../windows";
 import { getMatchingPluginActions, invokePluginAction } from "../actions";
 import { getInstalledPlugin } from "../registry";
-import { getResolvedPluginSettings, getSavedPluginSettingValue, importPluginPreferences, setPluginSettingValue } from "../settings";
+import {
+  getResolvedPluginSettings, getSavedPluginSettingValue, importPluginPreferences,
+  isValidPluginSetting, setPluginSettingValue,
+} from "../settings";
 import type { PluginActionContext } from "../types";
 
 export type Slot = "toolbar" | "sidebar" | "command" | "context";
@@ -37,7 +40,7 @@ export const closeExtensionDialog = () => extensionDialog.set(null);
 export function setReady(id: string, build?: number, verified = getInstalledPlugin(id)?.manifest) {
   // An install activates the signed UI before the new inventory is published.
   if (build && verified?.official && verified.id === id && verified.ui?.build === build) {
-    importPluginPreferences(id, verified.migration?.preferences);
+    importPluginPreferences(verified);
   }
   ready.update((old) => {
     const next = { ...old };
@@ -167,11 +170,9 @@ function register(id: string, setup: (api: PluginAPI) => void) {
     },
     schema: () => activeExtensions().includes(owner) ? requireActive().manifest.contributes?.settings ?? [] : [],
     set(key, value, options) {
-      const definitions = requireActive().manifest.contributes;
-      const row = definitions?.settings?.find((s) => s.key === key);
-      const type = row?.type ?? definitions?.privateSettings?.[key];
-      if (!type || (type === "select" ? !row?.options?.some((o) => o.value === value) : typeof value !== type)
-          || (typeof value === "number" && !Number.isFinite(value))) throw new Error("Invalid plugin setting: " + key);
+      if (!isValidPluginSetting(requireActive().manifest, key, value)) {
+        throw new Error("Invalid plugin setting: " + key);
+      }
       setPluginSettingValue(id, key, value, options);
     },
     async runAction(actionId) {

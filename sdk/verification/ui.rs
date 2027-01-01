@@ -9,9 +9,14 @@ pub(super) struct UiPackage {
 
 const API: &str = env!("VELOFILES_EXTENSION_API");
 
-// The retired 2.0 development API is inventory-only. Never activate its signed UI.
+// Retired protocols are inventory-only. Never install or run their code.
 pub(super) fn requires_update(m: &MinimalManifest) -> bool {
     m.ui.as_ref().is_some_and(|ui| ui.api != API)
+        || (m.runtime == "sidecar"
+            && m.ui.is_none()
+            && m.extension_api.is_none()
+            && m.sandbox.as_deref() == Some("repository-status-v1")
+            && m.permissions == ["fs:read", "git:status"])
 }
 
 pub(super) fn validate(m: &MinimalManifest) -> Result<(), String> {

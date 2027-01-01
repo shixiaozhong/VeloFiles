@@ -118,18 +118,31 @@ export function setPluginPreference(pluginId: string, enabled: boolean): void {
   persistPluginPrefs();
 }
 
-export function importPluginPreferences(id: string, mapping?: Record<string, string>) {
+export function isValidPluginSetting(
+  manifest: PluginManifest, key: string, value: unknown,
+): value is string | number | boolean {
+  const row = manifest.contributes?.settings?.find((s) => s.key === key);
+  const type = row?.type ?? manifest.contributes?.privateSettings?.[key];
+  if (type === "select") return !!row?.options?.some((o) => o.value === value);
+  return !!type && typeof value === type && (typeof value !== "number" || Number.isFinite(value));
+}
+
+export function importPluginPreferences(manifest: PluginManifest, previous?: PluginManifest) {
+  const { id } = manifest;
+  const mapping = manifest.migration?.preferences;
   if (!mapping) return;
+  // The native-only host read mapped settings from app preferences, even if the
+  // old plugin also had a stale copy. Only that first UI upgrade may replace it.
+  const nativeSettings = previous?.id === id && !previous.ui ? previous.contributes?.settings : undefined;
   const values: Record<string, string | number | boolean> = {};
   for (const [source, key] of Object.entries(mapping)) {
-    if (!key || getSavedPluginSettingValue(id, key) !== undefined) continue;
+    const saved = getSavedPluginSettingValue(id, key);
+    if (!key || (saved !== undefined && !nativeSettings?.some((row) => row.key === key))) continue;
     const value = legacyPreference(source);
-    if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") {
-      values[key] = value;
-    }
+    if (value !== saved && isValidPluginSetting(manifest, key, value)) values[key] = value;
   }
   if (!Object.keys(values).length) return;
-  _pluginSettings.update((prev) => ({ ...prev, [id]: { ...values, ...prev[id] } }));
+  _pluginSettings.update((prev) => ({ ...prev, [id]: { ...prev[id], ...values } }));
   persistPluginPrefs();
 }
 
