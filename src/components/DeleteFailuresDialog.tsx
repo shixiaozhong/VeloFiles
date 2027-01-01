@@ -1,7 +1,9 @@
 import { linkedSignal, Scroll, View } from "nsh";
 import { localizeNativeError, t } from "../i18n";
 import { activeDialog, closeDialog } from "../store/actionsCore";
-import { deleteFailureDetails, retryDeleteFailures } from "../store/actionsDelete";
+import {
+  deleteFailureDetails, permanentFallbackCount, permanentlyDeleteFailures, retryDeleteFailures,
+} from "../store/actionsDelete";
 import { Button, Dialog, Text } from "../ui";
 
 const PAGE_SIZE = 20;
@@ -23,6 +25,16 @@ export function DeleteFailuresDialog() {
   const pages = () => Math.ceil(items().length / PAGE_SIZE);
   const visible = () => items().slice(page() * PAGE_SIZE, (page() + 1) * PAGE_SIZE);
   const permanent = () => task()?.kind === "delete";
+  const fallbackCount = () => {
+    const row = task();
+    return row ? permanentFallbackCount(row) : 0;
+  };
+  function deleteFailed() {
+    const row = task();
+    if (!row || state()?.busy()) return;
+    closeDialog();
+    void permanentlyDeleteFailures(row);
+  }
   function retry(path?: string) {
     const row = task();
     if (!row || state()?.busy()) return;
@@ -38,7 +50,7 @@ export function DeleteFailuresDialog() {
       description={permanent() ? t("common.deletePermanently") : t("common.moveToRecycleBin")}
       width={620}
       footer={
-        <View class="w-full flex-row items-center gap-2">
+        <View class="w-full flex-row flex-wrap items-center justify-end gap-2">
           <If when={pages() > 1}>
             <Button size="xs" label={t("actions.previousFailures")} disabled={page() === 0}
               onPress={() => page.set(page() - 1)} />
@@ -47,6 +59,11 @@ export function DeleteFailuresDialog() {
               onPress={() => page.set(page() + 1)} />
           </If>
           <View class="flex-1" />
+          <If when={fallbackCount() > 0}>
+            <Button size="md" variant="outline" testID="delete-failed-permanently"
+              label={t("actions.deleteFailedPermanently", { count: fallbackCount() })}
+              disabled={state()?.busy()} onPress={deleteFailed} />
+          </If>
           <Button size="md" variant="secondary" label={t("common.close")} onPress={closeDialog} />
           <Button size="md" variant={permanent() ? "danger" : "primary"} testID="delete-details-retry-all"
             label={t("actions.retryFailed")} disabled={state()?.busy()} onPress={() => retry()} />

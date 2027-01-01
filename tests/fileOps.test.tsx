@@ -1496,6 +1496,139 @@ test("partial batch delete counts selections and undoes only recycled paths", as
   }
 });
 
+test("partial batch delete confirms only oversized folders and keeps recycled items undoable", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "overflow-batch-" + Date.now());
+  try {
+    const moved = FileSystem.createFile(root, "small.txt");
+    const large = ["large-one", "large-two"].map((name) => FileSystem.createDir(root, name));
+    const calls: string[][] = [];
+    const error = "RECYCLE_TOO_LARGE:" + 17 * 1024 ** 3;
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.startTrashJob": () => {
+            FileSystem.deleteEntries([moved]);
+            return 1;
+          },
+          "OsShell.pollTrashJob": () => ({
+            jobId: 1, state: "error", totalItems: 3, processedItems: 1,
+            totalBytes: 0, processedBytes: 0, currentName: "", removedTopLevel: [moved],
+            failures: large.map((path) => ({ path, error })), error: "“" + large[0] + "”: " + error,
+          }),
+          "OsShell.releaseTrashJob": () => {},
+          "OsShell.listTrash": async () => [{
+            id: "small", originalPath: moved, originalDir: root, name: "small.txt",
+            storedPath: moved, size: 0, deletedMs: Date.now(), isDir: false,
+          }],
+          "OsShell.restoreTrashItem": async () => FileSystem.createFile(root, "small.txt"),
+        },
+        "explorer-fs": {
+          "FileSystem.startDeleteJob": (paths: string[]) => calls.push(paths),
+          "FileSystem.pollDeleteJob": () => ({
+            jobId: 1, state: "done", totalItems: 2, processedItems: 2,
+            totalBytes: 0, deletedBytes: 0, currentName: "", removedTopLevel: large, failures: [],
+          }),
+          "FileSystem.releaseDeleteJob": () => {},
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:small.txt");
+    let accept = false;
+    app.onDialog(() => accept ? "Delete permanently" : "Cancel");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("delete");
+    await app.waitUntil(() => app.dialogs().length === 1);
+    const prompt = app.dialogs()[0];
+    expect(prompt.title).toContain("Too large");
+    expect(prompt.message).toContain("Moved to the Recycle Bin: 1");
+    expect(prompt.message).toContain("17.0 GB");
+    expect(prompt.message).toContain("2 selected items");
+    for (const path of large) expect(prompt.message).toContain(path);
+    expect(prompt.message?.includes(moved)).toBe(false);
+    expect(calls.length).toBe(0);
+    await app.waitFor("label:small.txt", { state: "gone" });
+    await app.press("label:large-one");
+    await app.press("id:delete-failure-details");
+    await app.waitFor("id:delete-failed-permanently");
+    expect(app.texts().some((v) => v.includes("limit (17.0 GB)"))).toBe(true);
+    accept = true;
+    await app.press("id:delete-failed-permanently");
+    await app.waitFor("id:transfer-results", { state: "gone" });
+    expect(app.dialogs().length).toBe(2);
+    expect(calls).toEqual([large]);
+    await app.keyboard.press("mod+z");
+    await app.waitFor("Undid delete “small.txt”");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("partial batch delete excludes locked items and rechecks folder identity after confirmation", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "overflow-mixed-" + Date.now());
+  try {
+    const locked = FileSystem.createFile(root, "locked.txt");
+    const large = FileSystem.createDir(root, "big-folder");
+    const replaced = FileSystem.createDir(root, "replaced");
+    const calls: string[][] = [];
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.startTrashJob": () => 1,
+          "OsShell.pollTrashJob": () => ({
+            jobId: 1, state: "error", totalItems: 3, processedItems: 0,
+            totalBytes: 0, processedBytes: 0, currentName: "", removedTopLevel: [],
+            failures: [
+              { path: locked, error: "Locked" },
+              { path: large, error: "RECYCLE_TOO_LARGE:100" },
+              { path: replaced, error: "RECYCLE_TOO_LARGE:200" },
+            ],
+            error: "Locked",
+          }),
+          "OsShell.releaseTrashJob": () => {},
+        },
+        "explorer-fs": {
+          "FileSystem.startDeleteJob": (paths: string[]) => calls.push(paths),
+          "FileSystem.pollDeleteJob": () => ({
+            jobId: 1, state: "done", totalItems: 1, processedItems: 1,
+            totalBytes: 0, deletedBytes: 0, currentName: "", removedTopLevel: [large], failures: [],
+          }),
+          "FileSystem.releaseDeleteJob": () => {},
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:locked.txt");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("delete");
+    await app.waitFor("id:delete-failure-details");
+    expect(app.dialogs().length).toBe(0);
+    await app.press("id:delete-failure-details");
+    await app.waitFor("id:delete-failed-permanently");
+    app.onDialog(() => {
+      FileSystem.renameEntry(replaced, "saved");
+      FileSystem.createDir(root, "replaced");
+      return "Delete permanently";
+    });
+    await app.press("id:delete-failed-permanently");
+    await app.waitUntil(() => calls.length === 1);
+    expect(app.dialogs()[0].message?.includes(locked)).toBe(false);
+    expect(app.dialogs()[0].message?.includes("100 B")).toBe(false);
+    expect(calls).toEqual([[large]]);
+    await app.waitUntil(() => app.accessibility("id:delete-failure-details")?.disabled === false);
+    await app.press("id:delete-failure-details");
+    await app.waitFor("The item has changed. Check it and select it again to delete it.");
+    expect(app.texts()).toContain(locked);
+    expect(app.shows("id:delete-failed-permanently")).toBe(false);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("partial batch delete shows each reason and retries only remaining failures", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "retry-trash-" + Date.now());
   try {

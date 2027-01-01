@@ -1,6 +1,7 @@
 // Centralized i18n helpers built on NSH's reactive `nsh/i18n` engine (`locales/en.json`, `locales/zh.json`).
 import { locale, platform } from "nsh";
 import { setLocale, t } from "nsh/i18n";
+import { formatBytes } from "../sdk/format";
 import type { AccentColor } from "./ui";
 
 export { locale, setLocale, t };
@@ -168,7 +169,12 @@ export function localizeNativeError(raw: string): string {
     });
   }
   if (msg === "Invalid shortcut target.") return t("dialogs.invalidShortcutTarget");
-  if (msg.startsWith("RECYCLE_TOO_LARGE:")) return t("nativeErrors.recycleTooLarge");
+  if (msg.startsWith("RECYCLE_TOO_LARGE:")) {
+    const limit = Number(msg.slice("RECYCLE_TOO_LARGE:".length));
+    return limit > 0 && Number.isFinite(limit)
+      ? t("nativeErrors.recycleTooLargeLimit", { limit: formatBytes(limit) })
+      : t("nativeErrors.recycleTooLarge");
+  }
   if (msg.startsWith("RECYCLE_UNAVAILABLE:")) return t("nativeErrors.recycleUnavailable");
   if (msg === "Recycle Bin operation cancelled.") return t("nativeErrors.recycleCancelled");
   if (msg === "Could not move to Recycle Bin (operation aborted).") return t("nativeErrors.recycleAborted");
