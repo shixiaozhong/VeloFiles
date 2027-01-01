@@ -8,6 +8,15 @@ pub struct FolderSizeChanges {
     pub reset: bool,
     pub keys: Vec<String>,
     pub subtrees: Vec<String>,
+    #[serde(default)]
+    pub mft_ready: bool,
+}
+
+#[derive(Debug, Clone, JsObject)]
+pub struct IndexedFolderTotal {
+    pub path: String,
+    pub bytes: f64,
+    pub file_count: u32,
 }
 
 /// Current state of the background quick-search index and app launcher.

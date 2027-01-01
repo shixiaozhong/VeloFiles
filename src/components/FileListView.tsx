@@ -14,6 +14,7 @@ import {
   quickSearchEnabled,
   indexStatus,
   refreshIndexedFolderSizes,
+  prepareIndexedFolderSizes,
   folderSizeInvalidations,
   cancelAutomaticFolderSizes,
   calculateFolderSizes,
@@ -504,6 +505,11 @@ export function FileListView(props: {
     autoCalculateFolderSizes() && quickSearchEnabled() &&
     indexStatus().state === "ready" && indexStatus().usnWatching,
   );
+  effect(() => {
+    if (canUseIndex() && lifecycle() !== "background") {
+      prepareIndexedFolderSizes(indexStatus().indexedVolumes);
+    }
+  });
   let previousIndexMode = false;
   effect(() => {
     const enabled = autoCalculateFolderSizes();

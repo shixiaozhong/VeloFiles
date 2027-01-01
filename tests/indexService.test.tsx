@@ -194,3 +194,51 @@ test("automatic folder sizes work independently when global search is disabled",
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("ready MFT totals skip recursive scanning and missing subtrees fall back", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "mft-sizes-" + Date.now());
+  const hit = FileSystem.createDir(root, "layout-hit");
+  const miss = FileSystem.createDir(root, "scan-fallback");
+  let queries = 0;
+  let requests = 0;
+  try {
+    // A deliberately different sentinel makes a hidden recursive rescan observable.
+    FileSystem.writeTextFile(hit + "\\small.txt", "abc");
+    FileSystem.writeTextFile(miss + "\\local.txt", "1234567");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "quick-search": {
+          "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
+          "QuickSearch.folderSizeChanges": (_drive: string, cursor: string) => ({
+            cursor: "layout", reset: !cursor, keys: [], subtrees: [], mftReady: true,
+          }),
+          "QuickSearch.folderSizeTotals": (_drive: string, paths: string[]) => {
+            requests++;
+            if (!paths.includes(hit)) return [];
+            queries++;
+            return [{ path: hit, bytes: 123, fileCount: 2 }];
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:layout-hit");
+    expect(requests).toBe(0);
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:settings-view");
+    await app.type("id:settings-search-input", "folder size");
+    await app.waitFor("Auto-calculate folder sizes");
+    await app.press("label:Auto-calculate folder sizes");
+    await enterFolder(app, root);
+    await app.waitFor("123 B");
+    await app.waitFor("7 B");
+    expect(queries > 0).toBe(true);
+    await app.press("label:Sort by Size");
+    await app.press("label:layout-hit");
+    await app.waitFor("1 selected (123 B)");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

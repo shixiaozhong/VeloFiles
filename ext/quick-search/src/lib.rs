@@ -13,6 +13,7 @@ mod elevation;
 mod fallback;
 mod index;
 mod matcher;
+mod mft;
 mod ntfs;
 mod pinyin_util;
 mod service_ipc;
@@ -22,13 +23,17 @@ mod volume;
 
 use nsh_core::prelude::*;
 
-pub use types::{FolderSizeChanges, IndexStatus, MruEntry, SearchHit, SearchResponse};
+pub use types::{
+    FolderSizeChanges, IndexStatus, IndexedFolderTotal, MruEntry, SearchHit, SearchResponse,
+};
 
 /// Internal shared runtime helpers consumed by the standalone `VeloFilesIndexService` binary.
 #[doc(hidden)]
 pub mod svc_runtime {
     pub use crate::index::search_volumes_raw;
     pub use crate::matcher::parse_query;
+    #[cfg(windows)]
+    pub use crate::mft::{query as layout_query, serve as serve_layout};
     pub use crate::ntfs::{
         FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,
     };
@@ -53,6 +58,21 @@ pub struct QuickSearch;
 
 #[module]
 impl QuickSearch {
+    /// Return only complete directory totals that this caller may read.
+    pub async fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<IndexedFolderTotal> {
+        #[cfg(windows)]
+        {
+            blocking(move || index::folder_size_totals(root, paths))
+                .await
+                .unwrap_or_default()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (root, paths);
+            Vec::new()
+        }
+    }
+
     /// Consult only an already active index. Unsupported services return an empty cursor.
     pub async fn folder_size_changes(root: String, cursor: String) -> FolderSizeChanges {
         #[cfg(not(target_arch = "wasm32"))]

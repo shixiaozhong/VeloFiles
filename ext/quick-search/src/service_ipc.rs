@@ -63,6 +63,11 @@ pub const LEGACY_SERVICE_NAME: &str = "NshIndexService";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PipeRequest {
+    FolderSizeTotals {
+        root: String,
+        serial: u32,
+        ids: Vec<u64>,
+    },
     FolderSizeChanges {
         root: String,
         cursor: String,
@@ -103,6 +108,9 @@ pub struct PipeHit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PipeResponse {
+    FolderSizeTotals {
+        totals: Vec<crate::mft::Total>,
+    },
     FolderSizeChanges {
         changes: crate::types::FolderSizeChanges,
     },

@@ -507,7 +507,7 @@ pub fn scan_ntfs_volume(drive_root: &str) -> Result<VolumeIndex, String> {
 pub fn poll_usn_updates(vol: &mut VolumeIndex) -> Option<usize> {
     let result = read_updates(vol);
     if result.is_none() {
-        vol.size_changes = Default::default();
+        vol.size_changes.reset();
     }
     result
 }
@@ -634,6 +634,9 @@ fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
                 let reason = rec.Reason;
                 if track_sizes && reason & !USN_REASON_CLOSE != 0 {
                     let is_dir = rec.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+                    vol.size_changes
+                        .layout
+                        .invalidate(parent_frn, is_dir.then_some(frn));
                     let start = offset + rec.FileNameOffset as usize;
                     let bytes = rec.FileNameLength as usize;
                     if reason & USN_REASON_HARD_LINK_CHANGE != 0
@@ -642,7 +645,7 @@ fn read_updates(vol: &mut VolumeIndex) -> Option<usize> {
                         || !start.is_multiple_of(2)
                         || !bytes.is_multiple_of(2)
                     {
-                        vol.size_changes = Default::default();
+                        vol.size_changes.reset();
                     } else {
                         let dir = is_dir.then(|| {
                             let name = unsafe {

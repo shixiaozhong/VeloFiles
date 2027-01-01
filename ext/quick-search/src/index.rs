@@ -76,6 +76,52 @@ fn engine() -> &'static SearchEngine {
     })
 }
 
+#[cfg(windows)]
+pub fn folder_size_totals(root: String, paths: Vec<String>) -> Vec<crate::IndexedFolderTotal> {
+    let Some((serial, selected)) = crate::mft::identify(&root, &paths) else {
+        return vec![];
+    };
+    if selected.is_empty() {
+        return vec![];
+    }
+    let ids: Vec<_> = selected.iter().map(|&(id, _)| id).collect();
+    let snapshot = {
+        let state = engine().inner.read().unwrap_or_else(|e| e.into_inner());
+        if state.state != "ready" || !state.usn_watching {
+            return vec![];
+        }
+        match state.mode.as_str() {
+            "service" => None,
+            "ntfs-mft" => match crate::mft::query(&state.volumes, &root) {
+                Some(q) => Some(q),
+                None => return vec![],
+            },
+            _ => return vec![],
+        }
+    };
+    let totals = match snapshot {
+        Some(q) => q.run(&ids, serial),
+        None => {
+            match service_ipc::send_request(&PipeRequest::FolderSizeTotals { root, serial, ids }) {
+                Ok(PipeResponse::FolderSizeTotals { totals }) => totals,
+                _ => return vec![],
+            }
+        }
+    };
+    let totals: HashMap<_, _> = totals.into_iter().map(|t| (t.id, t)).collect();
+    selected
+        .into_iter()
+        .filter_map(|(id, idx)| {
+            let t = totals.get(&id)?;
+            Some(crate::IndexedFolderTotal {
+                path: paths[idx].clone(),
+                bytes: t.bytes as f64,
+                file_count: t.files,
+            })
+        })
+        .collect()
+}
+
 pub fn folder_size_changes(root: String, cursor: String) -> crate::FolderSizeChanges {
     let eng = engine();
     let service = {

@@ -16,9 +16,18 @@ pub(crate) struct History {
     epoch: String,
     floor: i64,
     latest: HashMap<(String, bool), i64>,
+    pub(crate) layout: crate::mft::State,
 }
 
 impl History {
+    pub(crate) fn reset(&mut self) {
+        self.layout.discard();
+        *self = Self {
+            layout: std::mem::take(&mut self.layout),
+            ..Default::default()
+        };
+    }
+
     pub fn active(&mut self) -> bool {
         if self
             .last_query
@@ -75,7 +84,7 @@ impl VolumeIndex {
     pub(crate) fn record_size_change(&mut self, parent: u64, directory: Option<&str>, usn: i64) {
         let Some(mut path) = self.resolve_directory(parent, false) else {
             // An orphan cannot be placed safely. Never reuse totals across a gap.
-            self.size_changes = History::default();
+            self.size_changes.reset();
             return;
         };
         if let Some(name) = directory {
@@ -104,7 +113,9 @@ pub fn volume_changes(volumes: &mut [VolumeIndex], root: &str, cursor: &str) -> 
     if crate::ntfs::poll_usn_updates(vol).is_none() {
         return Default::default();
     }
-    vol.size_changes.since(vol.journal_id, vol.next_usn, cursor)
+    let mut changes = vol.size_changes.since(vol.journal_id, vol.next_usn, cursor);
+    changes.mft_ready = vol.size_changes.layout.prepare(&vol.root);
+    changes
 }
 
 #[cfg(test)]

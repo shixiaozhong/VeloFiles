@@ -361,6 +361,20 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest, client: &File) -> PipeResponse {
             match req {
+                PipeRequest::FolderSizeTotals { root, serial, ids } => {
+                    let snapshot = {
+                        let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
+                        if guard.state == "ready" {
+                            quick_search::svc_runtime::layout_query(&guard.volumes, &root)
+                        } else {
+                            None
+                        }
+                    };
+                    let totals = snapshot
+                        .map(|q| quick_search::svc_runtime::serve_layout(client, q, &ids, serial))
+                        .unwrap_or_default();
+                    PipeResponse::FolderSizeTotals { totals }
+                }
                 PipeRequest::FolderSizeChanges { root, cursor } => {
                     let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());
                     let changes = if guard.state == "ready" {

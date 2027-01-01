@@ -22,6 +22,8 @@ const _calculatingPaths = signal<Record<string, boolean>>({});
 // to `_calculatingPaths` (which would otherwise form a reactive read/write feedback loop).
 const calculatingKeyCounts = new Map<string, number>();
 const cursors = new Map<string, string>();
+const layouts = new Set<string>();
+let cacheRevision = 0;
 const checking = new Map<string, Promise<boolean>>();
 const requests = new Map<string, object>();
 const manual = new Set<string>();
@@ -150,6 +152,8 @@ function syncVolume(root: string): Promise<boolean> {
           invalidations.update((n) => n + 1);
         }
       }
+      if (change.mftReady) layouts.add(root);
+      else layouts.delete(root);
       cursors.set(root, change.cursor);
       return true;
     } catch {
@@ -160,12 +164,24 @@ function syncVolume(root: string): Promise<boolean> {
   void check.then((ok) => {
     if (checking.get(root) !== check) return;
     checking.delete(root);
+    if (!ok) layouts.delete(root);
     if (!ok && cursors.delete(root)) {
       invalidateFolderSizesForDir(root);
       invalidations.update((n) => n + 1);
     }
   });
   return check;
+}
+
+/** Give the service a head start before the first visit to another volume.
+ * Only a ready NTFS journal can start the background layout reader. */
+export function prepareIndexedFolderSizes(volumes: string[]) {
+  for (const volume of volumes) {
+    const drive = volume.toLowerCase().match(/^[a-z]:\\?$/);
+    if (!drive) continue;
+    const root = volume.slice(0, 2).toLowerCase() + "\\";
+    if (!cursors.has(root)) void syncVolume(root);
+  }
 }
 
 /** Only poll volumes which successfully negotiated a journal checkpoint. */
@@ -178,6 +194,7 @@ export function refreshIndexedFolderSizes(path: string) {
 export function invalidateFolderSizesForDir(dirPath: string) {
   const dirKey = normalizeKey(dirPath);
   if (!dirKey) return;
+  cacheRevision++;
   FileSystem.forgetFolderSizes([dirPath]);
   const prefix = `${dirKey}\\`;
   let removed = false;
@@ -198,6 +215,7 @@ export function invalidateFolderSizesForDir(dirPath: string) {
  */
 export function invalidateFolderSizesForPaths(paths: readonly string[]) {
   if (paths.length === 0) return;
+  cacheRevision++;
   FileSystem.forgetFolderSizes([...paths]);
   if (sizeCache.size === 0 && calculatingKeyCounts.size === 0) return;
   const exactKeys = new Set<string>();
@@ -243,6 +261,8 @@ export function invalidateFolderSizesForPaths(paths: readonly string[]) {
 /** Clears all cached folder sizes without stopping active jobs. */
 export function clearFolderSizeCache() {
   FileSystem.forgetFolderSizes([]);
+  cacheRevision++;
+  layouts.clear();
   cursors.clear();
   checking.clear();
   if (sizeCache.size === 0) return;
@@ -252,6 +272,8 @@ export function clearFolderSizeCache() {
 
 /** Stops all active folder-size subscriptions and workers on shutdown or reset. */
 export function cleanupFolderSizeJobs() {
+  cacheRevision++;
+  layouts.clear();
   requests.clear();
   checking.clear();
   changedDuringScan.clear();
@@ -278,13 +300,55 @@ export function calculateFolderSizes(
   }
   const root = normalizeKey(dirs[0].path).match(/^[a-z]:\\/)?.[0];
   if (!force && options?.useIndex && root && dirs.every((d) => normalizeKey(d.path).startsWith(root))) {
-    void syncVolume(root).then((ok) => {
-      if (requests.get(channel) === ticket) startScan(dirs, channel, false, true, ok ? root : undefined);
-    });
+    void calculateIndexed(dirs, root, channel, ticket);
     return;
   }
   if (force) invalidateFolderSizesForPaths(dirs.map((d) => d.path));
   startScan(dirs, channel, force, !!options?.automatic);
+}
+
+async function calculateIndexed(dirs: FileEntry[], root: string, channel: string, ticket: object) {
+  const synced = await syncVolume(root);
+  if (requests.get(channel) !== ticket) return;
+  if (synced && layouts.has(root)) {
+    const candidates = new Map<string, number>();
+    for (const dir of dirs) {
+      const key = normalizeKey(dir.path);
+      const cached = sizeCache.get(key);
+      if (!calculatingKeyCounts.has(key) && (!cached || cached.modifiedMs !== dir.modifiedMs)) {
+        candidates.set(dir.path, dir.modifiedMs);
+        if (candidates.size === 256) break;
+      }
+    }
+    if (candidates.size) {
+      const revision = cacheRevision;
+      const cursor = cursors.get(root);
+      try {
+        const totals = await QuickSearch.folderSizeTotals(root, [...candidates.keys()]);
+        if (requests.get(channel) !== ticket) return;
+        if (revision === cacheRevision && cursor === cursors.get(root)) {
+          let updated = false;
+          for (const { path, bytes, fileCount } of totals) {
+            const key = normalizeKey(path);
+            if (!candidates.has(path) || calculatingKeyCounts.has(key)) continue;
+            setCacheEntry(key, { bytes, fileCount, modifiedMs: candidates.get(path)! });
+            updated = true;
+          }
+          if (updated) {
+            _folderSizesVersion.update((n) => n + 1);
+            // A write can race a permission check. Replay any changes since
+            // the checkpoint, just as we do on completion of a normal job.
+            void syncVolume(root);
+          }
+        }
+      } catch {
+        // Missing capability or disconnected service. Scan unresolved paths.
+      }
+    }
+  }
+  if (requests.get(channel) === ticket) {
+    startScan(dirs, channel, false, true, synced && cursors.has(root) ? root : undefined);
+  }
 }
 
 function startScan(
