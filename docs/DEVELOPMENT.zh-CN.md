@@ -1,6 +1,6 @@
 # VeloFiles 开发指南
 
-[返回项目首页](../README.zh-CN.md) · [English](DEVELOPMENT.md) · [插件开发协议](PLUGINS.md)
+[返回项目首页](../README.zh-CN.md) · [English](DEVELOPMENT.md) · [插件开发协议](PLUGINS.md) · [外部导航接口](EXTERNAL_NAVIGATION.md)
 
 以下命令均在仓库根目录执行。
 

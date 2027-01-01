@@ -6,6 +6,7 @@ import {
   _minimizeToTray,
   _autostartOpenWindow,
   _singleWindowMode,
+  _externalNavigationEnabled,
   _defaultOpenLocation,
   _restoreTabsOnStartup,
   _launchAtLogin,
@@ -19,6 +20,7 @@ let _launchAtLoginRefreshPromise: Promise<boolean> | null = null;
 export const minimizeToTray = () => _minimizeToTray();
 export const autostartOpenWindow = () => _autostartOpenWindow();
 export const singleWindowMode = () => _singleWindowMode();
+export const externalNavigationEnabled = () => _externalNavigationEnabled();
 export const defaultOpenLocation = () => _defaultOpenLocation();
 export const restoreTabsOnStartup = () => _restoreTabsOnStartup();
 export const launchAtLogin = () => _launchAtLogin();
@@ -134,6 +136,11 @@ export function setAutostartOpenWindow(open: boolean) {
 
 export function setSingleWindowMode(enabled: boolean) {
   _singleWindowMode.set(enabled);
+  persistPrefs();
+}
+
+export function setExternalNavigationEnabled(enabled: boolean) {
+  _externalNavigationEnabled.set(enabled);
   persistPrefs();
 }
 

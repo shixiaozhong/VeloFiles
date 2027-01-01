@@ -10,6 +10,8 @@ mod default_handler;
 mod drag_out;
 mod drives;
 #[cfg(windows)]
+mod external_navigation;
+#[cfg(windows)]
 mod file_clipboard;
 mod fonts;
 mod icons;
@@ -582,6 +584,34 @@ impl OsShell {
     /// Registers or unregisters VeloFiles in HKCU for Win+E and File Explorer icon launches (zero UAC).
     pub fn set_win_e_handler(enabled: bool) -> Result<bool, String> {
         default_handler::set_win_e_handler(enabled)
+    }
+
+    /// Listen for local navigation requests until the returned stop function is called.
+    pub fn on_external_navigation(
+        #[args(method, hwnd, path, deadline)] listener: Callback<
+            (String, String, String, f64),
+            String,
+        >,
+        cx: CallCx<'_>,
+    ) -> Result<Stop, String> {
+        #[cfg(windows)]
+        return external_navigation::listen(listener, cx);
+        #[cfg(not(windows))]
+        {
+            let _ = (listener, cx);
+            Err("External navigation requires Windows".into())
+        }
+    }
+
+    /// Resolve only visible top-level windows owned by this process.
+    pub fn navigation_window_title(hwnd: String) -> Option<String> {
+        #[cfg(windows)]
+        return external_navigation::window_title(&hwnd);
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            None
+        }
     }
 
     /// Listen for Win+E while this packaged instance owns the Explorer registration.

@@ -217,6 +217,7 @@ export const prefsHydrated: Promise<void> = Promise.all([
       if (typeof saved.singleWindowMode === "boolean") {
         state._singleWindowMode.set(saved.singleWindowMode);
       }
+      state._externalNavigationEnabled.set(saved.externalNavigationEnabled === true);
       if (
         saved.defaultOpenLocation === "home" ||
         saved.defaultOpenLocation === "desktop" ||

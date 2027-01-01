@@ -21,6 +21,7 @@ import {
   QuickLookSpaceKey,
 } from "./src/app/ExplorerKeymaps";
 import { prepareLaunchTarget, setupAppRuntime } from "./src/app/AppRuntime";
+import { explorerWindowTitle } from "./src/store/externalNavigation";
 import { AddressBar } from "./src/components/AddressBar";
 import { AppErrorBoundary } from "./src/components/AppErrorBoundary";
 import { BatchRenameDialog } from "./src/components/BatchRenameDialog";
@@ -497,7 +498,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
   return (
     <Window
       id={spec.id}
-      title="VeloFiles"
+      title={explorerWindowTitle(spec.id)}
       titleBar={{ style: "hidden", height: 40 }}
       defaultSize={{ width: 1220, height: 780 }}
       minSize={{ width: 820, height: 520 }}

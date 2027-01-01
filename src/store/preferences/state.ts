@@ -91,6 +91,7 @@ export const _floatingLauncher = signal(true);
 export const _minimizeToTray = signal(false);
 export const _autostartOpenWindow = signal(false);
 export const _singleWindowMode = signal(false);
+export const _externalNavigationEnabled = signal(false);
 export const _defaultOpenLocation = signal<DefaultOpenLocation>("home");
 export const _terminalApp = signal<TerminalAppPreference>("system");
 export const _terminalCustomPath = signal("");

@@ -97,6 +97,7 @@ export function patchSettingsTabState(
 export type ShowCardFn = (section: SettingsSectionId, keywords: string) => boolean;
 
 export const STARTUP_GROUP_KEYWORDS =
+  "external navigation 外部应用导航 " +
   "startup background tray system tray minimize notification area close restore tabs session open folder default handler explorer win+e single window multi window launch login autostart silent hidden auto open window new tab default location home desktop downloads documents user 启动 后台 托盘 系统托盘 通知区域 关闭 恢复 标签页 默认 文件夹 资源管理器 单一窗口 多窗口 开机 自启动 静默 自动打开 主窗口 打开位置 主页 桌面 下载 文档 用户目录";
 
 export const TERMINAL_GROUP_KEYWORDS =

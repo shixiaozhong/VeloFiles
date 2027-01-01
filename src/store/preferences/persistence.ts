@@ -70,6 +70,7 @@ export interface SavedPrefs {
   minimizeToTray?: boolean;
   autostartOpenWindow?: boolean;
   singleWindowMode?: boolean;
+  externalNavigationEnabled?: boolean;
   defaultOpenLocation?: DefaultOpenLocation;
   terminalApp?: TerminalAppPreference;
   terminalCustomPath?: string;
@@ -152,6 +153,7 @@ export function persistPrefs() {
     minimizeToTray: state._minimizeToTray(),
     autostartOpenWindow: state._autostartOpenWindow(),
     singleWindowMode: state._singleWindowMode(),
+    externalNavigationEnabled: state._externalNavigationEnabled(),
     defaultOpenLocation: state._defaultOpenLocation(),
     terminalApp: state._terminalApp(),
     terminalCustomPath: state._terminalCustomPath(),

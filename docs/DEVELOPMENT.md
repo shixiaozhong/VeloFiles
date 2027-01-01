@@ -1,6 +1,6 @@
 # VeloFiles development guide
 
-[Back to the README](../README.md) · [简体中文](DEVELOPMENT.zh-CN.md) · [Plugin protocol](PLUGINS.md)
+[Back to the README](../README.md) · [简体中文](DEVELOPMENT.zh-CN.md) · [Plugin protocol](PLUGINS.md) · [External navigation](EXTERNAL_NAVIGATION.md)
 
 Run the commands below from the repository root.
 

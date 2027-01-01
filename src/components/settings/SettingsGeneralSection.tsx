@@ -7,11 +7,13 @@ import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { OsShell } from "os-shell";
 import { t } from "../../i18n";
 import { explorerIntegrationCopy, setWinEHandler, winEHandler, winENote } from "../../store/winE";
+import { externalNavigationUnavailable } from "../../store/externalNavigation";
 import {
   autostartOpenWindow,
   defaultOpenLocation,
   detectedTerminals,
   detectedTerminalsLoaded,
+  externalNavigationEnabled,
   flushTabSession,
   launchAtLogin,
   launchAtLoginBusy,
@@ -22,6 +24,7 @@ import {
   restoreTabsOnStartup,
   setAutostartOpenWindow,
   setDefaultOpenLocation,
+  setExternalNavigationEnabled,
   setLaunchAtLogin,
   setMinimizeToTray,
   setRestoreTabsOnStartup,
@@ -269,6 +272,23 @@ export function SettingsGeneralSection(props: { showCard: ShowCardFn }) {
                   checked={winEHandler()}
                   onCheckedChange={(checked) => setWinEHandler(checked)}
                   accessibilityLabel={integration.label()}
+                />
+              }
+            />
+
+            <SettingGroupRow
+              icon="folder-open"
+              title={t("settings.launcher.externalNavigationTitle")}
+              description={t("settings.launcher.externalNavigationDesc")}
+              note={
+                externalNavigationUnavailable() ? t("settings.launcher.externalNavigationUnavailable") : null
+              }
+              right={
+                <Switch
+                  testID="external-navigation-switch"
+                  checked={externalNavigationEnabled()}
+                  onCheckedChange={setExternalNavigationEnabled}
+                  accessibilityLabel={t("settings.launcher.externalNavigationTitle")}
                 />
               }
             />
