@@ -101,7 +101,7 @@ All presentation colors resolve from semantic tokens in light and dark appearanc
 | Organizer rules and steps | Show a grip and label preview. Highlight the receiving row and apply the new order only on release. | Instant |
 | Tab drag | NSH moves the preview. Show an insertion line on reorder, a highlighted tab after 400 ms of dwell or immediately with Shift, and a left or right highlight over the workspace. Show a window badge for detach or transfer. | Keep the dwell delay, no animation |
 | Release notes tab | Select the window's release notes tab with the standard tab feedback. Keep the heading and actions visible while the notes scroll. Wrap feature cards in narrow windows. Use the shared button feedback for GitHub, download and restart. | Instant tab and layout changes, shared reduced-motion controls |
-| First-run Welcome Onboarding modal (`OnboardingModal`) | Modal fade with immediate chip selection | Instant |
+| First-run Welcome Onboarding modal (`OnboardingModal`) | Modal fade, shared button hover, press and keyboard focus. Step content, translated labels and shortcut hints update immediately. Keep the header and footer fixed while the body scrolls. | Instant selection and content changes, shared control presets |
 | DiskTree mode switcher (`Analyzer` / `Duplicates` / `Health`) & filter pills | Theme tab indicator and focus ring | Instant |
 | DiskTree Duplicates & Space Health list rows & selection checkboxes | Theme list feedback with no entrance animation on recycled rows | Instant |
 | DiskTree NTFS Hardlink merge confirmation modal | `Dialog` `animation="fade"` | Instant |

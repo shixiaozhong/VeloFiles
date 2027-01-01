@@ -1299,6 +1299,7 @@ test("derives WCAG-adapted light and dark accent tokens for Follow system accent
 test("opens welcome onboarding guide on fresh packaged launch, steps through all 5 pages, persists completion, and reopens from About", async () => {
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
+    storage: { "explorer.shortcuts.v1": JSON.stringify({ dualPane: "alt+shift+d" }) },
     modules: {
       "os-shell": {
         "OsShell.shellIntegrationStatus": {
@@ -1316,6 +1317,8 @@ test("opens welcome onboarding guide on fresh packaged launch, steps through all
   await app.waitFor("id:onboarding-modal");
   await app.waitFor("id:onboarding-step-welcome");
   expect(app.spanStyle("text:Welcome to VeloFiles").fontSize).toBe(20);
+  expect(app.shows("text:Built-in Quick Look")).toBe(true);
+  expect(app.shows("text:Add more formats and tools with plugins")).toBe(true);
   expect(app.shows("id:onboarding-back-btn")).toBe(false);
 
   // Step 2: Personalize Appearance (pick Dark theme & Green accent live)
@@ -1339,6 +1342,9 @@ test("opens welcome onboarding guide on fresh packaged launch, steps through all
   await app.waitFor("id:onboarding-step-appearance");
   await app.press("id:onboarding-step-tab-tools");
   await app.waitFor("id:onboarding-step-tools");
+  await app.waitFor("id:onboarding-plugin-guide");
+  expect(app.shows("text:PSD & Camera RAW Preview")).toBe(true);
+  expect(app.shows("text:File Preview Extensions")).toBe(true);
 
   // Step 4: Toggle DiskTree on
   expect(app.accessibility("id:onboarding-disktree-switch")?.checked).toBe("false");
@@ -1348,6 +1354,8 @@ test("opens welcome onboarding guide on fresh packaged launch, steps through all
   // Step 5: Shortcuts overview & Finish
   await app.press("id:onboarding-next-btn");
   await app.waitFor("id:onboarding-step-shortcuts");
+  expect(app.shows("text:Alt+Shift+D")).toBe(true);
+  expect(app.shows("text:Alt+Shift+P")).toBe(false);
   await app.waitFor("id:onboarding-finish-btn");
   expect(app.shows("id:onboarding-skip-btn")).toBe(false);
 
@@ -1363,6 +1371,27 @@ test("opens welcome onboarding guide on fresh packaged launch, steps through all
   await app.waitFor("id:onboarding-modal");
   await app.waitFor("id:onboarding-step-welcome");
   await app.press("id:onboarding-skip-btn");
+  await app.waitFor("id:onboarding-modal", { state: "gone" });
+});
+
+test("keeps onboarding navigation visible in a small window with large Chinese text", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP, width: 820, height: 520,
+    storage: {
+      "explorer.prefs.v1": JSON.stringify({ language: "zh-CN", fontSize: 18, onboardingCompleted: false }),
+    },
+  });
+  await app.waitFor("text:欢迎使用 VeloFiles");
+  expect(app.layout("id:onboarding-step-strip")!.y >= 0).toBe(true);
+  const next = app.layout("id:onboarding-next-btn")!;
+  expect(next.y + next.height <= 520).toBe(true);
+  await app.scroll("id:onboarding-body", 1000);
+  await app.press("id:onboarding-step-tab-shortcuts");
+  await app.waitFor("id:onboarding-finish-btn");
+  expect(app.layout("text:常用快捷键")!.clipped).toBe(false);
+  const finish = app.layout("id:onboarding-finish-btn")!;
+  expect(finish.y + finish.height <= 520).toBe(true);
+  await app.press("id:onboarding-finish-btn");
   await app.waitFor("id:onboarding-modal", { state: "gone" });
 });
 

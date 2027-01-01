@@ -2,7 +2,7 @@ import { CompactButton } from "../ui/Button";
 import { colors } from "shadcn-nsh/theme";
 import { panelStyle, rowShape } from "../ui/chrome";
 // First-run welcome & quick setup onboarding modal (re-openable anytime from Settings -> About).
-import type { JSX } from "nsh";
+import type { JSX, ScrollRef } from "nsh";
 import {
   accentColor as systemAccentColor,
   colorScheme,
@@ -12,6 +12,7 @@ import {
   Scroll,
   signal,
   View,
+  windowSize,
 } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
@@ -36,6 +37,7 @@ import {
   launchAtLogin,
   launchAtLoginBusy,
   onboardingModalOpen,
+  previewSpaceQuickLook,
   quickSearchEnabled,
   refreshLaunchAtLogin,
   setAccentColor,
@@ -50,8 +52,11 @@ import {
   setShowFileExtensions,
   setThemePreference,
   setWindowBackdrop,
+  shortcutKey,
+  shortcutLabel,
   showFileExtensions,
   themePref,
+  type ShortcutActionId,
   windowBackdrop,
   type DefaultOpenLocation,
   type IconStyle,
@@ -109,44 +114,6 @@ const STEPS: {
     title: () => t("onboarding.shortcuts.title"),
     subtitle: () => t("onboarding.shortcuts.subtitle"),
   },
-];
-
-interface IntroHighlightDef {
-  id: string;
-  icon: IconName;
-  title: () => string;
-  desc: () => string;
-}
-
-const INTRO_HIGHLIGHTS: [IntroHighlightDef, IntroHighlightDef][] = [
-  [
-    {
-      id: "native",
-      icon: "zap",
-      title: () => t("onboarding.intro.nativeTitle"),
-      desc: () => t("onboarding.intro.nativeDesc"),
-    },
-    {
-      id: "search",
-      icon: "search",
-      title: () => t("onboarding.intro.searchTitle"),
-      desc: () => t("onboarding.intro.searchDesc"),
-    },
-  ],
-  [
-    {
-      id: "preview",
-      icon: "eye",
-      title: () => t("onboarding.intro.previewTitle"),
-      desc: () => t("onboarding.intro.previewDesc"),
-    },
-    {
-      id: "disktree",
-      icon: "chart-pie",
-      title: () => t("onboarding.intro.diskTreeTitle"),
-      desc: () => t("onboarding.intro.diskTreeDesc"),
-    },
-  ],
 ];
 
 const LANGUAGE_OPTIONS: {
@@ -219,7 +186,7 @@ const VIEW_MODE_OPTIONS: {
 interface ShortcutCardDef {
   id: string;
   icon: IconName;
-  keys: () => string;
+  action: ShortcutActionId;
   title: () => string;
   desc: () => string;
 }
@@ -229,14 +196,14 @@ const SHORTCUT_CARDS: [ShortcutCardDef, ShortcutCardDef][] = [
     {
       id: "quick-look",
       icon: "eye",
-      keys: () => t("onboarding.shortcuts.quickLookKey"),
+      action: "quickLook",
       title: () => t("onboarding.shortcuts.quickLookTitle"),
       desc: () => t("onboarding.shortcuts.quickLookDesc"),
     },
     {
       id: "launcher",
       icon: "search",
-      keys: () => t("onboarding.shortcuts.launcherKey"),
+      action: "fullDiskSearch",
       title: () => t("onboarding.shortcuts.launcherTitle"),
       desc: () => t("onboarding.shortcuts.launcherDesc"),
     },
@@ -245,14 +212,14 @@ const SHORTCUT_CARDS: [ShortcutCardDef, ShortcutCardDef][] = [
     {
       id: "dual-pane",
       icon: "columns-2",
-      keys: () => t("onboarding.shortcuts.dualPaneKey"),
+      action: "dualPane",
       title: () => t("onboarding.shortcuts.dualPaneTitle"),
       desc: () => t("onboarding.shortcuts.dualPaneDesc"),
     },
     {
       id: "shelf",
       icon: "inbox",
-      keys: () => t("onboarding.shortcuts.shelfKey"),
+      action: "fileShelf",
       title: () => t("onboarding.shortcuts.shelfTitle"),
       desc: () => t("onboarding.shortcuts.shelfDesc"),
     },
@@ -261,32 +228,19 @@ const SHORTCUT_CARDS: [ShortcutCardDef, ShortcutCardDef][] = [
     {
       id: "tabs",
       icon: "plus",
-      keys: () => t("onboarding.shortcuts.newTabKey"),
+      action: "newTab",
       title: () => t("onboarding.shortcuts.newTabTitle"),
       desc: () => t("onboarding.shortcuts.newTabDesc"),
     },
     {
       id: "rename",
       icon: "pencil",
-      keys: () => t("onboarding.shortcuts.renameKey"),
+      action: "rename",
       title: () => t("onboarding.shortcuts.renameTitle"),
       desc: () => t("onboarding.shortcuts.renameDesc"),
     },
   ],
 ];
-
-
-function IntroHighlightCard(props: { item: IntroHighlightDef }) {
-  return (
-    <View style={panelStyle("card")} class="flex-1 min-w-0 gap-1.5 border bg-card p-3.5">
-      <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-accent">
-        <Icon name={props.item.icon} size={16} tone="primary" />
-      </View>
-      <Text class="font-semibold text-foreground">{props.item.title()}</Text>
-      <Text variant="detail" class="leading-4 text-muted-foreground">{props.item.desc()}</Text>
-    </View>
-  );
-}
 
 function StepHeading(props: { title: string; subtitle: string }) {
   return (
@@ -302,46 +256,38 @@ function StepHeading(props: { title: string; subtitle: string }) {
 function OnboardingIntroStep() {
   return (
     <View testID="onboarding-step-welcome" class="gap-3.5">
-      {/* Centered Hero */}
-      <View class="items-center gap-2.5 px-4 pt-1">
-        <View style={panelStyle("card")} class="size-16 items-center justify-center overflow-hidden border bg-card p-2.5">
-          <Image
-            src={appIcon}
-            accessibilityElementsHidden
-            class="size-full object-contain"
-          />
-        </View>
-        <View class="items-center gap-1">
-          <View class="flex-row items-center gap-2">
+      <View class="flex-row items-center gap-3.5 py-1">
+        <Image src={appIcon} accessibilityElementsHidden class="size-14 shrink-0 object-contain" />
+        <View class="flex-1 min-w-0 gap-1">
+          <View class="flex-row flex-wrap items-center gap-2">
             <Text role="header" variant="display" class="text-popover-foreground">
               {t("onboarding.intro.title")}
             </Text>
             <Badge label={`v${nshManifest.version}`} />
           </View>
-          <Text variant="detail" class="max-w-[540px] text-center leading-5 text-muted-foreground">
-            {t("onboarding.intro.tagline")}
-          </Text>
+          <Text variant="detail" class="text-muted-foreground">{t("onboarding.intro.tagline")}</Text>
         </View>
       </View>
 
-      {/* 2x2 Feature Highlights */}
-      <View class="gap-2.5">
-        <Each of={INTRO_HIGHLIGHTS} key={([a, b]) => `${a.id}:${b.id}`}>
-          {(pair) => (
-            <View class="flex-row gap-2.5">
-              <IntroHighlightCard item={pair()[0]} />
-              <IntroHighlightCard item={pair()[1]} />
-            </View>
-          )}
-        </Each>
+      <View style={panelStyle("card")} class="overflow-hidden border bg-card">
+        <OnboardingGroupRow icon="columns-2" title={t("onboarding.intro.nativeTitle")}
+          description={t("onboarding.intro.nativeDesc")} />
+        <OnboardingGroupRow icon="eye" title={t("onboarding.intro.previewTitle")}
+          description={t("onboarding.intro.previewDesc")} />
+        <OnboardingGroupRow icon="search" title={t("onboarding.intro.searchTitle")}
+          description={t("onboarding.intro.searchDesc")} />
+        <OnboardingGroupRow icon="chart-pie" title={t("onboarding.intro.diskTreeTitle")}
+          description={t("onboarding.intro.diskTreeDesc")} last />
       </View>
 
-      {/* Gentle Reassurance */}
-      <View style={rowShape()} class="border border-border/60 bg-card/50 px-4 py-2">
-        <Text variant="detail" class="text-center text-muted-foreground">
-          {t("onboarding.intro.footerHint")}
-        </Text>
+      <View style={panelStyle("card")} class="flex-row items-center gap-3 border bg-accent p-3.5">
+        <Icon name="puzzle" size={20} tone="primary" />
+        <View class="flex-1 min-w-0 gap-1">
+          <Text variant="setting" class="text-foreground">{t("onboarding.intro.pluginsTitle")}</Text>
+          <Text variant="detail" class="text-foreground">{t("onboarding.intro.pluginsDesc")}</Text>
+        </View>
       </View>
+      <Text variant="detail" class="text-center text-muted-foreground">{t("onboarding.intro.footerHint")}</Text>
     </View>
   );
 }
@@ -396,6 +342,14 @@ function OnboardingGroupRow(props: {
 }
 
 function ShortcutTipCard(props: { item: ShortcutCardDef }) {
+  const label = () => {
+    const action = props.item.action;
+    if ((action === "fullDiskSearch" && !quickSearchEnabled()) ||
+        (action === "quickLook" && shortcutKey(action) === "space" && !previewSpaceQuickLook())) {
+      return t("common.disabled");
+    }
+    return shortcutLabel(action) ?? t("settings.shortcuts.unbound");
+  };
   return (
     <View style={panelStyle("card")} class="flex-1 min-w-0 gap-1.5 border bg-card p-3">
       <View class="flex-row items-center justify-between gap-2">
@@ -404,7 +358,7 @@ function ShortcutTipCard(props: { item: ShortcutCardDef }) {
         </View>
         <View style={rowShape()} class="border border-border bg-card px-2 py-0.5">
           <Text variant="caption" class="font-medium text-foreground tabular-nums">
-            {props.item.keys()}
+            {label()}
           </Text>
         </View>
       </View>
@@ -607,6 +561,12 @@ export function OnboardingModal() {
     return 0;
   });
   const currentStep = () => STEPS[stepIndex()] ?? STEPS[0];
+  let body: ScrollRef | undefined;
+  const goToStep = (index: number) => {
+    if (index === stepIndex() || index < 0 || index >= STEPS.length) return;
+    body?.scrollTo({ y: 0, animated: false });
+    stepIndex.set(index);
+  };
   const isLastStep = () => stepIndex() >= STEPS.length - 1;
   const isDark = () => colorScheme() === "dark";
 
@@ -650,7 +610,7 @@ export function OnboardingModal() {
                         num: idx() + 1,
                         label: step().label(),
                       })}
-                      onPress={() => stepIndex.set(idx())}
+                      onPress={() => goToStep(idx())}
                       class="h-8 flex-1 flex-row items-center justify-center gap-1.5 border px-2"
                     >
                       <View
@@ -691,8 +651,12 @@ export function OnboardingModal() {
 
           {/* Body */}
           <Scroll
+            testID="onboarding-body"
+            ref={(ref) => { body = ref; }}
             fadingEdgeLength={16}
-            class="h-[516px] w-full"
+            class="w-full"
+            // Leave room for both navigation bars and the outer window margin.
+            style={{ height: Math.min(516, Math.max(160, windowSize().height - 160)) }}
             contentClass="px-6 py-4"
           >
             {/* Step 1: Welcome Intro */}
@@ -883,7 +847,7 @@ export function OnboardingModal() {
                           {t("settings.launcher.title")}
                         </Text>
                         <Text variant="detail" class="text-muted-foreground">
-                          {t("settings.launcher.desc")}
+                          {t("onboarding.tools.searchDesc")}
                         </Text>
                       </View>
                     </View>
@@ -956,22 +920,21 @@ export function OnboardingModal() {
                   />
                 </View>
 
-                {/* Optional plugins */}
-                <View style={panelStyle("card")} class="flex-row items-center justify-between gap-4 border bg-card p-4">
-                  <View class="flex-1 min-w-0 flex-row items-center gap-3">
+                <View testID="onboarding-plugin-guide" style={panelStyle("card")} class="border bg-card">
+                  <View class="flex-row items-center gap-3 border-b border-border/60 p-3.5">
                     <View style={rowShape()} class="size-8 shrink-0 items-center justify-center bg-accent">
                       <Icon name="puzzle" size={15} tone="primary" />
                     </View>
                     <View class="flex-1 min-w-0 gap-0.5">
-                      <Text class="font-semibold text-foreground">
-                        {t("onboarding.tools.pluginsTitle")}
-                      </Text>
-                      <Text variant="detail" class="text-muted-foreground">
-                        {t("onboarding.tools.pluginsDesc")}
-                      </Text>
+                      <Text variant="setting" class="text-foreground">{t("onboarding.tools.pluginsTitle")}</Text>
+                      <Text variant="detail" class="text-muted-foreground">{t("onboarding.tools.pluginsDesc")}</Text>
                     </View>
+                    <Badge label={t("onboarding.tools.optionalBadge")} tone="muted" />
                   </View>
-                  <Badge label={t("onboarding.tools.optionalBadge")} tone="muted" />
+                  <OnboardingGroupRow icon="image" title={t("onboarding.tools.rawTitle")}
+                    description={t("onboarding.tools.rawDesc")} />
+                  <OnboardingGroupRow icon="file-text" title={t("onboarding.tools.previewPackTitle")}
+                    description={t("onboarding.tools.previewPackDesc")} last />
                 </View>
               </View>
             </If>
@@ -1032,7 +995,7 @@ export function OnboardingModal() {
                   variant="outline"
                   size="sm"
                   testID="onboarding-back-btn"
-                  onPress={() => stepIndex.update((n) => Math.max(0, n - 1))}
+                  onPress={() => goToStep(stepIndex() - 1)}
                 />
               </If>
               <If
@@ -1044,9 +1007,7 @@ export function OnboardingModal() {
                     variant="primary"
                     size="sm"
                     testID="onboarding-next-btn"
-                    onPress={() =>
-                      stepIndex.update((n) => Math.min(STEPS.length - 1, n + 1))
-                    }
+                    onPress={() => goToStep(stepIndex() + 1)}
                   />
                 }
               >
