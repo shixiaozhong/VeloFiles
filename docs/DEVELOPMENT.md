@@ -88,6 +88,10 @@ nsh test tests/diskDedupeHealth.test.tsx
 
 ## Release Packaging
 
+Use the script below for Windows. NSH 0.12.0 can compare a long extension cache path and its parent in different Windows path formats, preventing the extension from loading from cache after restart. The script verifies the SHA-256 of the `nsh-engine` archive and builds a project-local copy under `.nsh` with consistent canonical paths on both sides of the directory checks. Running `nsh package` directly skips this fix.
+
+Run `pwsh -File tests/windows-extensions.ps1` to test installation, upgrade, rollback and restart under normal and long paths. When upgrading NSH, verify both cases against the upstream runtime before retiring the build patch.
+
 ```powershell
 # Generates .nsh/out/release/ with portable ZIP, Inno Setup installer, and SHA256SUMS.txt
 pwsh -File scripts/package-windows.ps1 -SkipUpdateManifest

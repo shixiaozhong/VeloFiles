@@ -38,18 +38,31 @@ try {
       Invoke-TestNsh publish Broken.tsx @common --build 3 -o broken.nshpkg
     }
   }
-  Invoke-TestNsh package --target windows
+  # Build the Windows runner from source, as VeloFiles does. Keep the host
+  # dependency out of the UI bundles signed above.
+  $config.dependencies = @{ 'os-shell' = @{ path = '../../ext/os-shell' } }
+  $config | ConvertTo-Json -Depth 8 | Set-Content nsh.json -Encoding utf8NoBOM
+  & "$repo/scripts/package-nsh-windows.ps1"
   $exe = Get-ChildItem .nsh/out -Recurse -File -Filter ExtensionProbe.exe | Select-Object -First 1
   if (!$exe) { throw 'Missing test host.' }
-  foreach ($expected in 'SEEDED','PASS') {
-    Remove-Item -LiteralPath "$token-result.log" -Force -ErrorAction SilentlyContinue
-    $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -WindowStyle Hidden -PassThru
-    if (!$process.WaitForExit(45000)) { $process.Kill(); throw "Loader timed out in $stage" }
-    if ($process.ExitCode -ne 0) { throw "Loader exited with code $($process.ExitCode) during $expected" }
-    $result = Get-Content -LiteralPath "$token-result.log" -Raw
-    if ($result -ne $expected) { throw $result }
-  }
-  Write-Host 'Windows extension installation, update, rollback, cleanup and cold re-enable passed.'
+  # Exercise the same signed bytes twice in each profile. The second launch
+  # must see batch-number in Extensions.list(), even when the staged package
+  # crosses MAX_PATH but the updates directory itself is still short.
+  $previous = $env:APPDATA
+  try {
+    foreach ($profile in $previous, "$stage/.nsh/long-profile-for-extension-cache") {
+      $env:APPDATA = (New-Item -ItemType Directory -Force -Path $profile).FullName
+      foreach ($expected in 'SEEDED','PASS') {
+        Remove-Item -LiteralPath "$token-result.log" -Force -ErrorAction SilentlyContinue
+        $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -WindowStyle Hidden -PassThru
+        if (!$process.WaitForExit(45000)) { $process.Kill(); throw "Loader timed out in $stage" }
+        if ($process.ExitCode -ne 0) { throw "Loader exited with code $($process.ExitCode) during $expected" }
+        $result = Get-Content -LiteralPath "$token-result.log" -Raw
+        if ($result -ne $expected) { throw "Expected $expected in $profile, got $result" }
+      }
+    }
+  } finally { $env:APPDATA = $previous }
+  Write-Host 'Windows extension installation, update, rollback, cleanup and cold re-enable passed in both profiles.'
 } finally {
   Remove-Item -LiteralPath "$stage/$token-root.secret","$stage/$token-release.secret" -Force -ErrorAction SilentlyContinue
   Pop-Location

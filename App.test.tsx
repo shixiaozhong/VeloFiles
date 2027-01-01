@@ -487,6 +487,19 @@ test("standalone macOS reopen restores the hidden Explorer window", async () => 
   expect(app.windowIds()).toEqual(["main"]);
 });
 
+test("launch metadata distinguishes folders, files and unavailable paths", async () => {
+  const dir = FileSystem.currentDir();
+  expect(await FileSystem.isDirectory(dir)).toBe(true);
+  expect(await FileSystem.isDirectory(dir + "/nsh.json")).toBe(false);
+  let unavailable = false;
+  try {
+    await FileSystem.isDirectory(dir + "/nsh.json/missing");
+  } catch {
+    unavailable = true;
+  }
+  expect(unavailable).toBe(true);
+});
+
 test("parses Explorer /select CLI arguments and selects target file on cold start", async () => {
   expect(parseLaunchTarget(['/select,"C:\\Users\\me\\file.txt"'], "F:\\work")).toEqual({
     path: "C:\\Users\\me\\file.txt",
@@ -511,10 +524,18 @@ test("parses Explorer /select CLI arguments and selects target file on cold star
 
   const repoDir = FileSystem.currentDir();
   const targetFile = `${repoDir}\\nsh.json`;
+  const recursiveLookups: string[] = [];
+  const noFolderScan = {
+    "FileSystem.inspectProperties": async (path: string) => {
+      recursiveLookups.push(path);
+      throw new Error("Launch must not calculate recursive folder statistics");
+    },
+  };
 
   const app = await open("./App.tsx", {
     ...DESKTOP,
     modules: {
+      "explorer-fs": noFolderScan,
       "os-shell": {
         "OsShell.launchArgs": [`/select,"${targetFile}"`],
       },
@@ -529,7 +550,11 @@ test("parses Explorer /select CLI arguments and selects target file on cold star
   // and `OsShell.captureShellSelection` delivers the exact child file to select.
   const shellRevealApp = await open("./App.tsx", {
     ...DESKTOP,
+    storage: {
+      "explorer.quicksearch.mru.v1": JSON.stringify([{ path: repoDir, count: 1 }]),
+    },
     modules: {
+      "explorer-fs": noFolderScan,
       "os-shell": {
         "OsShell.launchArgs": [repoDir],
         "OsShell.captureShellSelection": [targetFile],
@@ -541,6 +566,11 @@ test("parses Explorer /select CLI arguments and selects target file on cold star
     () => shellRevealApp.accessibility("label:nsh.json")?.selected === true,
   );
   expect(shellRevealApp.accessibility("label:nsh.json")?.selected).toBe(true);
+  await shellRevealApp.waitUntil(() => {
+    const saved = shellRevealApp.storage()["explorer.quicksearch.mru.v1"];
+    return typeof saved === "string" && JSON.parse(saved)[0]?.isDir === true;
+  });
+  expect(recursiveLookups).toEqual([]);
 });
 
 test("opens the folder even when Windows refuses the selection proxy", async () => {

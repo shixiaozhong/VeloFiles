@@ -869,7 +869,11 @@ mod tests {
         let inventory = scan_inventory(root.path());
         assert!(inventory.installed.is_empty());
         assert_eq!(inventory.legacy_official_ids, [id]);
-        assert!(checked_entry_in(root.path(), id, entry).unwrap_err().contains("requires an update"));
+        assert!(
+            checked_entry_in(root.path(), id, entry)
+                .unwrap_err()
+                .contains("requires an update")
+        );
         assert!(matches!(validate_release(&dir), Err(err) if err.contains("requires an update")));
 
         fs::write(dir.join("plugin.sig"), "broken").unwrap();

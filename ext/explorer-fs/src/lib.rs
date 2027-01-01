@@ -702,6 +702,23 @@ impl FileSystem {
         }
     }
 
+    /// Follows links and reports lookup failures without enumerating directory contents.
+    pub async fn is_directory(path: String) -> Result<bool, String> {
+        let lookup = move || {
+            std::fs::metadata(path)
+                .map(|meta| meta.is_dir())
+                .map_err(|err| err.to_string())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(lookup).await.map_err(|err| err.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            lookup()
+        }
+    }
+
     /// Inspects detailed properties (including recursive size/counts for folders).
     pub async fn inspect_properties(path: String) -> Result<EntryProperties, String> {
         #[cfg(not(target_arch = "wasm32"))]

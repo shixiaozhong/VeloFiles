@@ -309,32 +309,34 @@ export function setupAppRuntime(options: {
     target: PreparedLaunchTarget,
     destination: "currentTab" | "newTab" | "newWindow",
   ) => {
-    void FileSystem.inspectProperties(target.path)
-      .then((info) => {
+    const { path } = target;
+    void FileSystem.isDirectory(path)
+      .then((isDir) => {
+        const parent = target.select || !isDir ? FileSystem.parentDir(path) : null;
         if (destination === "newWindow" || openWindowCount() === 0) {
-          if ((target.select || !info.isDir) && info.parentPath) {
-            openExplorerWindow({ initialPath: info.parentPath, selectPath: info.path });
+          if (parent) {
+            openExplorerWindow({ initialPath: parent, selectPath: path });
           } else {
-            const winId = openExplorerWindow({ initialPath: info.path });
-            finishShellSelection(target.capture, winId, info.path);
+            const winId = openExplorerWindow({ initialPath: path });
+            finishShellSelection(target.capture, winId, path);
           }
           return;
         }
         showActiveWindow();
         const winId = focusedWindowId();
-        if ((target.select || !info.isDir) && info.parentPath) {
+        if (parent) {
           if (destination === "currentTab") {
-            navigateAndSelect(info.parentPath, info.path);
+            navigateAndSelect(parent, path);
           } else {
-            openNewTab(info.parentPath, info.path);
+            openNewTab(parent, path);
           }
         } else {
           if (destination === "currentTab") {
-            navigate(info.path);
+            navigate(path);
           } else {
-            openNewTab(info.path);
+            openNewTab(path);
           }
-          finishShellSelection(target.capture, winId, info.path);
+          finishShellSelection(target.capture, winId, path);
         }
       })
       .catch((err) => {

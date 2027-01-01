@@ -88,6 +88,10 @@ nsh test tests/diskDedupeHealth.test.tsx
 
 ## 发版打包
 
+Windows 请使用下方脚本。NSH 0.12.0 会将长缓存路径和短目录转换为不同格式，导致 UI 插件重启后无法从缓存恢复。脚本校验 `nsh-engine` 源码包的 SHA-256，在项目的 `.nsh` 内统一目录和文件的规范路径格式，并保留原有目录边界检查。直接执行 `nsh package` 会跳过这项修复。
+
+可用 `pwsh -File tests/windows-extensions.ps1` 验证普通路径和长路径下的安装、升级、回滚和重启恢复。升级 NSH 时，先确认上游已修复这两种路径，再移除临时构建补丁。
+
 ```powershell
 # 在 .nsh/out/release/ 下生成便携版 ZIP、Inno Setup 安装包与 SHA256SUMS.txt
 pwsh -File scripts/package-windows.ps1 -SkipUpdateManifest

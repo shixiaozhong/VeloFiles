@@ -337,8 +337,7 @@ function probeLegacyMruMetadata() {
   void Promise.all(
     candidates.map(async ({ key, path }) => {
       try {
-        const info = await FileSystem.inspectProperties(path);
-        mruIsDir[key] = info.isDir;
+        mruIsDir[key] = await FileSystem.isDirectory(path);
         mruMissing.delete(key);
         return true;
       } catch {
@@ -666,12 +665,12 @@ const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
           if (reveal) {
             navigateAndSelect(parentDir, rec.path);
           } else {
-            void FileSystem.inspectProperties(rec.path)
-              .then((info) => {
-                if (info.isDir) {
-                  navigate(info.path);
+            void FileSystem.isDirectory(rec.path)
+              .then((isDir) => {
+                if (isDir) {
+                  navigate(rec.path);
                 } else {
-                  OsShell.openExternal(info.path);
+                  OsShell.openExternal(rec.path);
                 }
               })
               .catch(() => {

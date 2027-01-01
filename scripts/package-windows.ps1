@@ -470,10 +470,7 @@ try {
   }
 
   Write-Host "[2/5] Packaging VeloFiles desktop app with nsh..."
-  & nsh package --target windows -o $resolvedOutDir
-  if ($LASTEXITCODE -ne 0) {
-    throw "nsh package failed (exit code $LASTEXITCODE)."
-  }
+  & "$PSScriptRoot/package-nsh-windows.ps1" -OutDir $resolvedOutDir
 
   $stageDir = Join-Path $resolvedOutDir "VeloFiles"
   if (-not (Test-Path -LiteralPath $stageDir -PathType Container)) {
