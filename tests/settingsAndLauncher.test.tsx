@@ -561,8 +561,8 @@ test("release notes tab downloads an update and shows installation errors withou
     },
     modules: {
       "nsh/updater": {
-        shellInfo: { version: manifest.version, build: manifest.build, nshVersion: "0.11.1", packages: false },
-        checkForUpdate: { version: "0.8.0", notes: "New version", canInstall: true, shell: false },
+        shellInfo: { version: manifest.version, build: manifest.build, nshVersion: "0.12.0", packages: false },
+        checkForUpdate: { version: "0.8.1", notes: "New version", canInstall: true, shell: false },
         downloadUpdate: null,
         installOnQuit: null,
         installAndRestart: () => { throw new Error("Installer unavailable"); },
@@ -589,7 +589,7 @@ test("automatically opens What's New release notes tab once after upgrading from
     ...DESKTOP,
     modules: {
       "nsh/updater": {
-        shellInfo: { version: manifest.version, build: manifest.build, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: manifest.version, build: manifest.build, nshVersion: "0.12.0", packages: false },
         checkForUpdate: null,
         downloadUpdate: null,
         installOnQuit: null,
@@ -601,10 +601,10 @@ test("automatically opens What's New release notes tab once after upgrading from
         activeIndex: 0,
         tabs: [{ leftPath: FileSystem.currentDir() + "\\src", dualPane: false, pinned: false }],
       }),
-      "explorer.updater.lastSeenVersion.v1": "0.6.1",
+      "explorer.updater.lastSeenVersion.v1": "0.7.0",
       "explorer.updater.pendingReleaseNotes.v1": JSON.stringify({
         version: manifest.version,
-        date: "2026-12-27",
+        date: "2027-01-01",
         notes: "### Added\n- **Post-Update Notes**: Automatically shown once after upgrading.",
         url: `https://github.com/shixiaozhong/VeloFiles/releases/tag/v${manifest.version}`,
         source: "post-update",
@@ -623,7 +623,7 @@ test("defers post-update release notes until the first window opens after silent
   const app = await open("./fixtures/relaunch.tsx", {
     ...DESKTOP,
     host: {},
-    storage: { "explorer.updater.lastSeenVersion.v1": "0.6.1" },
+    storage: { "explorer.updater.lastSeenVersion.v1": "0.7.0" },
     modules: { "os-shell": { "OsShell.launchArgs": ["--autostart"] } },
   });
   await app.wait(100);
@@ -660,14 +660,14 @@ test("renders localized Simplified Chinese release notes aligned with CHANGELOG 
 
   await app.waitFor("id:release-notes-view");
   await app.waitFor(`VeloFiles ${manifest.version} 的更新内容`);
-  await app.waitFor("六种界面风格");
+  await app.waitFor("插件更新提醒");
   await app.waitFor("优化与变更");
   await app.waitFor("问题修复");
-  await app.waitFor("Windows 拖放复制");
-  expect(app.spanStyle("text:六种界面风格").italic).toBe(false);
+  await app.waitFor("批量删除");
+  expect(app.spanStyle("text:插件更新提醒").italic).toBe(false);
 
-  const first = "text:六种界面风格";
-  const second = "text:字号实时预览";
+  const first = "text:插件更新提醒";
+  const second = "text:PSD 与相机 RAW 预览（Beta）";
   expect(app.layout(first)!.y).toBe(app.layout(second)!.y);
   await app.setViewport(820, 520);
   expect(app.layout(second)!.y).toBeGreaterThan(app.layout(first)!.y);
@@ -1425,7 +1425,7 @@ test("exposes grouped update preferences in About, records last checked time, an
     ...DESKTOP,
     modules: {
       "nsh/updater": {
-        shellInfo: { version: manifest.version, build: manifest.build, nshVersion: "0.11.1", packages: false },
+        shellInfo: { version: manifest.version, build: manifest.build, nshVersion: "0.12.0", packages: false },
         checkForUpdate: null,
         downloadUpdate: null,
         installOnQuit: null,
@@ -1436,10 +1436,10 @@ test("exposes grouped update preferences in About, records last checked time, an
       "explorer.prefs.v1": JSON.stringify({
         showReleaseNotesAfterUpdate: false,
       }),
-      "explorer.updater.lastSeenVersion.v1": "0.6.1",
+      "explorer.updater.lastSeenVersion.v1": "0.7.0",
       "explorer.updater.pendingReleaseNotes.v1": JSON.stringify({
         version: manifest.version,
-        date: "2026-12-27",
+        date: "2027-01-01",
         notes: "### Added\n- **Post-Update Notes**: Should stay suppressed when toggle is off.",
         url: `https://github.com/shixiaozhong/VeloFiles/releases/tag/v${manifest.version}`,
         source: "post-update",

@@ -7,10 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
 ### Added
-- Install signed plugins from a local file in Settings → Plugins. UI extensions can be updated while the app is running.
-- [Plugin SDK 0.1.0](docs/EXTENSIONS.md) supports independent plugin projects, 20 UI slots, commands, events, per-plugin storage, versioned services and sandboxed Rust computation. All ten official plugins now use the SDK. UI extensions target API 1.0. Update older UI packages before use.
-- The explorer now builds without plugin sources. Signed manifests declare composable native capabilities, workspace tools and migrations. Only official VeloFiles plugins are accepted. Each plugin can ship independently from the same repository.
+- **Plugin updates** — Open Settings → Plugins to update installed plugins or install a local package signed by VeloFiles. The badge clears when you view the updates. UI extensions can update without restarting the app.
+- **PSD & Camera RAW Preview (Beta)** — Install this optional plugin for PSD, PSB and supported camera RAW files. See thumbnails in Grid view, inspect images in the details pane or press Space for Quick Look.
+- **External navigation on Windows** — Enable “Allow navigation from other apps” in Settings → General to let local apps running under your account read folder paths in tabs, open folders and select files. This option is off by default.
+- **Plugin SDK** — The [internal SDK 0.1.0](docs/EXTENSIONS.md) provides UI slots, commands, events, per-plugin storage and sandboxed Rust workers. Official plugins can be built and released independently. UI extensions use API 1.0.
+
+### Changed
+- **Upgrading from 0.7.0** — Update older UI plugins in Settings → Plugins. VeloFiles loads plugins only when enabled. Disabling a plugin keeps its package and preferences so you can re-enable it offline.
+- **Quick Look** — VeloFiles caches plugin previews and preloads adjacent images. Plugin previews now work inside archives, and plugin images animate when opened from the grid. CSV and TSV previews always use the built-in viewer.
+- **Address bar** — Enter a program name to launch it in the active folder. Both panes now resolve Windows paths and program names the same way.
+- **Welcome guide and release notes** — The guide shows your current shortcuts and identifies previews that need a plugin. What’s New opens in its own tab, and settings descriptions stay readable in narrow windows.
+
+### Fixed
+- **Batch deletion** — If an item fails, deletion continues with the remaining items. View the error for each file and retry one or all failed items. You can still undo successful moves to the Recycle Bin.
+- **Audio and video** — Fixed playback failures for Windows paths containing Chinese characters. Closing a video preview or switching files now stops its audio.
+- **Plugin upgrades** — Upgrading from older plugins preserves the Git integration’s enabled state and the selected 3D model detail level.
+- **Long paths on Windows** — Fixed an NSH 0.12.0 issue that could make a UI extension disappear after restart when its cache path was long.
+- **Startup and recent folders** — Opening a folder from Windows or checking recent items in the launcher no longer scans the entire folder tree to identify a directory.
+- **File selection** — Marquee selection follows the actual row positions. Keyboard navigation scrolls just enough to keep the selected item visible.
 
 ## [0.7.0] - 2026-12-27
 
