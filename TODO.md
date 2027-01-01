@@ -4,6 +4,13 @@
 
 - [x] 更新欢迎引导页面，区分内置预览和可选插件，展示当前快捷键，并适配小窗口和大字号。
 
+## NSH 后续升级
+
+- [ ] 等 NSH 发布包含 [PR #9648](https://github.com/longbridge/nsh/pull/9648) 的正式版并升级本地和 CI 后，移除 Windows 签名 UI 插件的长路径临时修复（[上游 Issue #9644](https://github.com/longbridge/nsh/issues/9644)）。
+  - 将 [Windows 打包脚本](scripts/package-windows.ps1) 和 [插件集成测试](tests/windows-extensions.ps1) 改回直接调用 `nsh package --target windows`，删除用于临时覆盖 `nsh-engine` 的 [package-nsh-windows.ps1](scripts/package-nsh-windows.ps1)。
+  - 用新版 NSH 在 Windows 上重新打包，分别测试试装文件完整路径为 259、260、275、320、360、420 个 ASCII 字符的情况。首次安装后正常退出，第二次启动时确认无需重装即可从缓存加载并激活插件。
+  - 已在 Windows 11 x64 验证 PR 提交 `43f9b55`，六组双启动测试和 54 项 `updates` 单元测试全部通过，详见[上游验证记录](https://github.com/longbridge/nsh/issues/9644#issuecomment-8282466922)。
+
 ## NSH 0.12.0 升级复查
 
 截至 2026-12-30，本地和 CI 已升级至 NSH 0.12.0。以下逐项记录已清理项与仍需 Windows 实机验证的事项。原生文件拖放另见 [Windows 文件拖放](#windows-文件拖放)。

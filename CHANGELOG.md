@@ -220,7 +220,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - 2026-12-08
 
 ### Added
-- **Arke-inspired Tabbed Windows Explorer Shell**: custom integrated TitleBar tabs with pinning, duplication, `Ctrl+Shift+T` reopen, tab drag-to-detach into new windows, optional startup session restore, Home overview, and independent multi-window support (`Ctrl+N`, Single Window toggle, system tray minimize & single-window relaunch).
+- **Tabbed file browsing on Windows** — Pin or duplicate tabs in the title bar, reopen closed tabs with `Ctrl+Shift+T`, or drag a tab into a new window. The app also includes a Home overview, optional session restore at startup, and support for multiple windows. Use `Ctrl+N` to open a new window, minimize to the system tray, or enable Single Window mode to reuse the existing window on relaunch.
 - **Dual Pane, File Shelf & Rich View Modes**: side-by-side Dual Pane (`Alt+Shift+P`, tab drag-to-split & detach, Swap/Sync), cross-folder **File Shelf** staging dock (`Alt+Shift+S`), Details / Grid / Miller Columns views, icon size presets, compact density, `Group by` per-folder persistence, live Address Bar path autocomplete (`Ctrl+L`), and in-app Recycle Bin (`trash://`).
 - **TortoiseGit-Style Git Status Overlays (`ext/git`)**: standalone Git native module showing bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch/ahead-behind pill, debounced live repository watching with `.gitignore` filtering, and dedicated Git Settings.
 - **Cloud Drives & Registry-Based WSL Discovery**: automatic Sidebar detection for OneDrive, Dropbox, Google Drive, iCloud, Nutstore, and other cloud providers plus zero-VM-boot WSL distribution browsing (`\\wsl.localhost\...`).

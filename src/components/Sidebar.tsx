@@ -80,7 +80,7 @@ export function Sidebar() {
       </If>
 
       <Scroll class="flex-1" contentClass="p-2 gap-2.5">
-        {/* Arke-style Home pill button */}
+        {/* Middle-click Home to open it in a new tab. */}
         <View
           onAuxClick={(e) => {
             if (isMiddleAuxClick(e)) openNewTab(HOME_VIEW_PATH);

@@ -554,7 +554,7 @@ export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes>
   "0.1.0": {
     date: "2026-12-08",
     en: `### Added
-- **Arke-inspired Tabbed Windows Explorer Shell**: custom integrated TitleBar tabs with pinning, duplication, \`Ctrl+Shift+T\` reopen, tab drag-to-detach into new windows, optional startup session restore, Home overview, and independent multi-window support.
+- **Tabbed file browsing on Windows** — Pin or duplicate tabs in the title bar, reopen closed tabs with \`Ctrl+Shift+T\`, or drag a tab into a new window. The app also includes a Home overview, optional session restore at startup, and support for multiple windows.
 - **Dual Pane, File Shelf & Transfer Controls**: side-by-side Dual Pane (\`Alt+Shift+P\`, tab drag-to-split & detach, Swap/Sync), cross-folder File Shelf staging dock (\`Alt+Shift+S\`), transfer Pause/Resume, non-blocking delete/Recycle Bin progress banners with silent-permanent-delete guard, and live drive capacity refresh.
 - **TortoiseGit-Style Git Status Overlays**: standalone \`ext/git\` native module showing bottom-left Fluent status badges, ancestor folder bubbling, multi-repo parent scanning, status bar branch pill, and debounced live repository watching.
 - **Cloud Drives & WSL Discovery**: automatic Sidebar detection for OneDrive, Dropbox, Google Drive, iCloud, Nutstore, and other cloud providers plus registry-based WSL distribution browsing without booting VMs.
