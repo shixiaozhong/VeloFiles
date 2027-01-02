@@ -7,18 +7,18 @@ param(
   [Parameter(Mandatory)][string[]]$AssetNames
 )
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/release-downloads.ps1"
-$downloads = Get-WindowsDownloads $Tag
+if ($Tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+[-a-zA-Z0-9.+]*$') { throw "Invalid release tag: $Tag" }
+$version = $Tag.Substring(1)
 $base = "https://github.com/$Repository"
 function Get-ReleaseDownload([string]$Name) {
   if ($Name -cnotin $AssetNames) { throw "Missing release asset: $Name" }
   return "$base/releases/download/$([uri]::EscapeDataString($Tag))/$([uri]::EscapeDataString($Name))"
 }
 
-$x64Setup = Get-ReleaseDownload $downloads.X64Setup.Name
-$armSetup = Get-ReleaseDownload $downloads.ArmSetup.Name
-$x64Zip = Get-ReleaseDownload $downloads.X64Zip.Name
-$armZip = Get-ReleaseDownload $downloads.ArmZip.Name
+$x64Setup = Get-ReleaseDownload "VeloFiles-$Tag-windows-x64-setup.exe"
+$armSetup = Get-ReleaseDownload "VeloFiles-$Tag-windows-arm64-setup.exe"
+$x64Zip = Get-ReleaseDownload "VeloFiles-$version-windows-x86_64.zip"
+$armZip = Get-ReleaseDownload "VeloFiles-$version-windows-aarch64.zip"
 $checksums = Get-ReleaseDownload 'SHA256SUMS.txt'
 
 @"

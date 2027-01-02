@@ -10,7 +10,6 @@ param(
   [string]$ReleaseTag = "",
   [string]$UpdateKeyPath = "",
   [string[]]$PreviousArchives = @(),
-  [switch]$NumberedDownloads,
   [switch]$SkipUpdateManifest,
   [switch]$SkipChecksums
 )
@@ -152,12 +151,6 @@ try {
         Remove-Item -LiteralPath $notesTempDir -Recurse -Force -ErrorAction SilentlyContinue
       }
     }
-  }
-
-  # Keep presentation-only copies out of the signed manifest but include them in SHA256SUMS.
-  if ($NumberedDownloads) {
-    . "$PSScriptRoot/release-downloads.ps1"
-    Add-WindowsDownloads -ReleaseDir $resolvedReleaseDir -Tag $effectiveTag
   }
 
   $releaseAssets = @(

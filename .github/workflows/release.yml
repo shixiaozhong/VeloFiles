@@ -307,8 +307,7 @@ jobs:
               -ReleaseDir ".nsh\out\release" `
               -ReleaseTag "${{ steps.version.outputs.tag }}" `
               -UpdateKeyPath $tempKeyFile `
-              -PreviousArchives $prevRaw `
-              -NumberedDownloads
+              -PreviousArchives $prevRaw
           } finally {
             if ($tempKeyFile -and (Test-Path -LiteralPath $tempKeyFile)) {
               Remove-Item -LiteralPath $tempKeyFile -Force -ErrorAction SilentlyContinue
