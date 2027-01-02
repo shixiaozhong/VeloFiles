@@ -28,8 +28,8 @@ mod volume;
 use nsh_core::prelude::*;
 
 pub use types::{
-    FolderSizeChanges, IndexStatus, IndexedFolderBatch, IndexedFolderTotal, MruEntry, SearchHit,
-    SearchResponse,
+    FolderSizeChanges, FolderSizeIndexStatus, IndexStatus, IndexedFolderBatch, IndexedFolderTotal,
+    MruEntry, SearchHit, SearchResponse,
 };
 
 /// Internal shared runtime helpers consumed by the standalone `VeloFilesIndexService` binary.
@@ -39,7 +39,6 @@ pub mod svc_runtime {
     #[cfg(windows)]
     pub use crate::index_cache::{manage_cache, reset_size_cache};
     pub use crate::matcher::parse_query;
-    pub use crate::mft::Checked;
     #[cfg(all(windows, feature = "service-tests"))]
     pub use crate::mft::fixtures::*;
     #[cfg(windows)]
@@ -48,6 +47,7 @@ pub mod svc_runtime {
     };
     #[cfg(windows)]
     pub use crate::mft::windows::as_client;
+    pub use crate::mft::{Checked, size_index_status};
     #[cfg(windows)]
     pub use crate::mft::{query as layout_query, serve as serve_layout};
     pub use crate::ntfs::load_volumes;
@@ -540,6 +540,7 @@ mod tests {
             state: "ready".to_owned(),
             indexed_files: 123_456,
             indexed_volumes: vec!["C:\\".to_owned(), "F:\\".to_owned()],
+            folder_size_index: None,
             scan_ms: 820.5,
             usn_watching: true,
             error: None,

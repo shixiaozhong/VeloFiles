@@ -161,6 +161,8 @@ pub enum PipeResponse {
         state: String,
         indexed_files: u32,
         indexed_volumes: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_size_index: Option<Box<crate::FolderSizeIndexStatus>>,
         scan_ms: f64,
         usn_watching: bool,
         error: Option<String>,
@@ -468,37 +470,33 @@ fn service_asset(app_dir: &std::path::Path) -> std::path::PathBuf {
         .join(SERVICE_EXE_NAME)
 }
 
-/// Locate the packaged service, excluding the installed ProgramData copy and
-/// any stale sibling left by an earlier installation.
+// A previous release build can predate the protocol used by the dev host.
+// On equal timestamps prefer debug, the usual development profile.
+#[cfg(any(debug_assertions, test))]
+fn development_service(target: &std::path::Path) -> Option<std::path::PathBuf> {
+    ["release", "debug"]
+        .into_iter()
+        .filter_map(|profile| {
+            let path = target.join(profile).join(SERVICE_EXE_NAME);
+            let meta = path.metadata().ok()?;
+            meta.is_file().then(|| (meta.modified().ok(), path))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+}
+
 pub fn locate_bundled_service_binary() -> Option<std::path::PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(service_asset(dir));
-    }
-
-    // Packaged releases must never elevate a binary found via the working directory.
     #[cfg(debug_assertions)]
+    if let Some(path) =
+        development_service(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target"))
     {
-        // Development builds use the crate's compile-time manifest directory.
-        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        candidates.push(
-            manifest_dir
-                .join("target")
-                .join("release")
-                .join(SERVICE_EXE_NAME),
-        );
-        candidates.push(
-            manifest_dir
-                .join("target")
-                .join("debug")
-                .join(SERVICE_EXE_NAME),
-        );
+        return Some(path);
     }
 
-    candidates.into_iter().find(|p| p.is_file())
+    // Packaged releases only elevate their app-relative asset, never a CWD candidate.
+    let exe = std::env::current_exe().ok()?;
+    let asset = service_asset(exe.parent()?);
+    asset.is_file().then_some(asset)
 }
 
 /// Returns `true` when both files exist and their byte contents differ.
@@ -680,6 +678,26 @@ fn run_setup(_: &str) -> Result<(), String> {
     Err("Windows index service is only supported on Windows.".to_owned())
 }
 
+// A legacy helper can exit successfully after reinstalling an obsolete service.
+// Verify the running pipe from the client's side without waking the index.
+#[cfg(any(windows, test))]
+fn verify_setup(reply: Result<PipeResponse, String>) -> Result<(), String> {
+    match reply {
+        Ok(PipeResponse::Status {
+            state,
+            filtered_search: true,
+            service_version: Some(version),
+            ..
+        }) if matches!(state.as_str(), "standby" | "indexing" | "ready")
+            && !is_bundled_service_newer(BUNDLED_SERVICE_VERSION, Some(&version), true) =>
+        {
+            Ok(())
+        }
+        Err(_) => Err("Index service did not respond after setup.".into()),
+        _ => Err("Index service is incompatible after setup.".into()),
+    }
+}
+
 #[cfg(windows)]
 fn run_setup(arg: &str) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
@@ -696,6 +714,7 @@ fn run_setup(arg: &str) -> Result<(), String> {
     let bin = locate_bundled_service_binary()
         .ok_or("VeloFilesIndexService.exe is missing from the app directory.")?;
     let exe: Vec<_> = bin.as_os_str().encode_wide().chain([0]).collect();
+    let installing = matches!(arg, "--install" | "--install-managed");
     let arg: Vec<_> = arg.encode_utf16().chain([0]).collect();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -736,7 +755,11 @@ fn run_setup(arg: &str) -> Result<(), String> {
             }
             _ => Err(windows::core::Error::from_win32().to_string()),
         }
+    }?;
+    if installing {
+        verify_setup(send_request(&PipeRequest::Ping))?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -755,6 +778,61 @@ mod tests {
             name
         ));
         p
+    }
+
+    #[test]
+    fn development_service_uses_most_recent_worktree_build() {
+        let target = temp_path("profiles");
+        let release = target.join("release").join(super::SERVICE_EXE_NAME);
+        let debug = target.join("debug").join(super::SERVICE_EXE_NAME);
+        let select = || super::development_service(&target);
+        assert_eq!(select(), None);
+        for path in [&release, &debug] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::File::create(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH)
+                .unwrap();
+            assert_eq!(select().as_ref(), Some(path));
+        }
+        fs::write(&release, "new release").unwrap();
+        assert_eq!(select().as_ref(), Some(&release));
+        fs::File::create(&release)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        fs::write(&debug, "new debug").unwrap();
+        assert_eq!(select().as_ref(), Some(&debug));
+        fs::remove_dir_all(target).unwrap();
+    }
+
+    #[test]
+    fn setup_requires_a_compatible_live_service_even_after_exit_zero() {
+        let status = |state: &str, version: &str, filtered_search| {
+            Ok(PipeResponse::Status {
+                state: state.into(),
+                indexed_files: 0,
+                indexed_volumes: vec![],
+                folder_size_index: None,
+                scan_ms: 0.,
+                usn_watching: false,
+                error: None,
+                service_version: Some(version.into()),
+                filtered_search,
+            })
+        };
+        for state in ["standby", "indexing", "ready"] {
+            assert!(super::verify_setup(status(state, BUNDLED_SERVICE_VERSION, true)).is_ok());
+        }
+        assert!(super::verify_setup(status("ready", BUNDLED_SERVICE_VERSION, false)).is_err());
+        assert!(super::verify_setup(status("ready", "0.1.0", true)).is_err());
+        assert!(
+            super::verify_setup(Ok(PipeResponse::Error {
+                message: "unknown ping".into()
+            }))
+            .is_err()
+        );
+        assert!(super::verify_setup(Err("offline".into())).is_err());
     }
 
     #[test]
@@ -856,6 +934,7 @@ mod tests {
             PipeResponse::Status {
                 service_version: None,
                 filtered_search: false,
+                folder_size_index: None,
                 ..
             }
         ));

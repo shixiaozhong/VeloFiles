@@ -34,6 +34,7 @@ import {
   dualPaneEnabled,
   editingPath,
   globalHotkeyCombo,
+  launcherEnabled,
   goBack,
   goForward,
   goUp,
@@ -464,10 +465,8 @@ export function bindExplorerWindowKeymaps(options: {
       }
     });
     const launcherCombo = globalHotkeyCombo();
-    if (!isKeystrokeBound(launcherCombo)) {
-      bindOne(launcherCombo, () => {
-        if (quickSearchEnabled()) toggleLauncher();
-      });
+    if (launcherEnabled() && !isKeystrokeBound(launcherCombo)) {
+      bindOne(launcherCombo, toggleLauncher);
     }
     bindAction("newFolder", () => openNewFolderDialog());
     bindAction("openSettings", () => openSettings());

@@ -75,7 +75,7 @@ import {
   diskTreeTargetFromPath,
   dualPaneEnabled,
   enterSilentBackgroundStartup,
-  floatingLauncher,
+  launcherEnabled,
   focusExplorerWindow,
   goBack,
   goForward,
@@ -101,7 +101,6 @@ import {
   parseVirtualShellNamespaceArg,
   propertiesEntry,
   quickLookEntry,
-  quickSearchEnabled,
   refreshKnownFolderShortcuts,
   registerTabsStore,
   registerWindowActionUi,
@@ -625,7 +624,7 @@ function Root() {
   // floating popup window without emitting `onOpenChange`.
   let sawVisibleLauncherWin = false;
   effect(() => {
-    const wantOpen = desktopAvailable && quickSearchEnabled() && floatingLauncher() && launcherOpen();
+    const wantOpen = desktopAvailable && launcherEnabled() && launcherOpen();
     if (!wantOpen) {
       sawVisibleLauncherWin = false;
       return;
@@ -653,7 +652,7 @@ function Root() {
       <Window
         id="launcher"
         title={t("app.quickLauncherTitle")}
-        open={desktopAvailable && quickSearchEnabled() && floatingLauncher() && launcherOpen()}
+        open={desktopAvailable && launcherEnabled() && launcherOpen()}
         kind="popup"
         frame="none"
         level="floating"

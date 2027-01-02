@@ -30,6 +30,15 @@ pub struct IndexedFolderTotal {
     pub file_count: u32,
 }
 
+/// Drive roots grouped by the live size table state, independent of name indexing.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, serde::Serialize, serde::Deserialize)]
+pub struct FolderSizeIndexStatus {
+    pub ready: Vec<String>,
+    pub building: Vec<String>,
+    pub pending: Vec<String>,
+    pub scan: Vec<String>,
+}
+
 /// Current state of the background quick-search index and app launcher.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct IndexStatus {
@@ -51,6 +60,8 @@ pub struct IndexStatus {
     pub indexed_apps: u32,
     /// Indexed volume roots or directory roots (e.g. `["C:\\", "D:\\"]`).
     pub indexed_volumes: Vec<String>,
+    /// Absent when disabled, using user-folder fallback, or connected to a legacy service.
+    pub folder_size_index: Option<FolderSizeIndexStatus>,
     /// Elapsed time (ms) of the last completed full index scan.
     pub scan_ms: f64,
     /// Whether real-time NTFS USN Journal incremental monitoring is active.

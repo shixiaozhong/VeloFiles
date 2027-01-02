@@ -52,6 +52,62 @@ test("folder sizes use an active index and recover after a journal reset or old 
   }
 });
 
+test("folder size index reports live drive states separately from its Files switch", async () => {
+  let snap: IndexStatus = {
+    ...connected, serviceUpdateAvailable: false, indexedVolumes: ["C:\\", "F:\\"],
+    folderSizeIndex: { ready: ["C:\\"], building: ["F:\\"], pending: [], scan: [] },
+  };
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "quick-search": {
+        "QuickSearch.statusAsync": () => snap,
+        "QuickSearch.indexCacheBytes": () => 0,
+        "QuickSearch.configureIndex": () => {},
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-launcher");
+  await app.waitFor("Index status");
+  await app.waitFor("Folder size index");
+  await app.waitFor("Off");
+  await app.waitFor("Service Active");
+  expect(app.shows("id:index-advanced")).toBe(false);
+  expect(app.shows("id:index-service-action")).toBe(false);
+  expect(app.shows("label:Auto-calculate folder sizes")).toBe(false);
+  await app.press("id:settings-nav-files");
+  await app.waitFor("Automatically calculate and show folder sizes in the file list.");
+  await app.press("label:Auto-calculate folder sizes");
+  await app.press("id:settings-nav-launcher");
+  await app.waitFor("Ready (C:)");
+  await app.waitFor("Preparing (F:)");
+
+  const refresh = async (next: IndexStatus, expected: string) => {
+    await app.press("id:settings-nav-files");
+    snap = next;
+    await app.press("id:settings-nav-launcher");
+    await app.waitFor(expected);
+  };
+  await refresh({
+    ...snap, folderSizeIndex: { ready: [], building: [], pending: ["F:\\"], scan: ["C:\\"] },
+  }, "On demand (F:)");
+  await app.waitFor("Using folder scans (C:)");
+  await refresh(connected, "Enabled, details unavailable from this service");
+  await app.waitFor("Update available");
+  expect(app.shows("Service Active")).toBe(false);
+  await app.waitFor("label:Update service");
+  await refresh({
+    ...connected, serviceConnected: false, serviceUpdateAvailable: false, mode: "fallback", usnWatching: false,
+  }, "Using folder scans");
+  await app.waitFor("Disconnected");
+  await app.waitFor("label:Repair service");
+  await refresh({ ...connected, state: "error", serviceUpdateAvailable: false }, "Service error");
+  await app.waitFor("Index results are unavailable. Try again shortly.");
+  await refresh({ ...snap, serviceConnected: false, mode: "fallback" }, "Index error");
+});
+
 test("service update awaits the helper, reports rollback and lets the user retry", async () => {
   let snap = connected;
   let probes = 0;
@@ -78,25 +134,70 @@ test("service update awaits the helper, reports rollback and lets the user retry
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.press("id:settings-nav-launcher");
-  expect(app.shows("id:index-repair")).toBe(false);
-  await app.press("id:index-advanced");
-  await app.waitFor("id:index-repair");
+  await app.waitFor("label:Update service");
   expect(probes > 0).toBe(true);
-  await app.press("id:index-repair");
+  await app.press("id:index-service-action");
   expect(attempts).toBe(1);
-  expect(app.accessibility("id:index-repair")?.disabled).toBe(true);
+  await app.waitFor("Updating…");
+  expect(app.shows("Update available")).toBe(false);
+  expect(app.accessibility("id:index-service-action")?.disabled).toBe(true);
   rejectSetup(new Error("Index service update failed. The previous version was restored. (exit 18)"));
   await app.waitFor("Index service update failed. The previous version was restored.");
-  await app.waitUntil(() => app.accessibility("id:index-repair")?.disabled === false);
-  await app.press("id:index-repair");
+  await app.waitUntil(() => app.accessibility("id:index-service-action")?.disabled === false);
+  await app.press("id:index-service-action");
   await app.waitUntil(() => attempts === 2);
   expect(attempts).toBe(2);
   await app.waitFor("Background index service updated and running.");
+  await app.waitFor("id:index-service-action", { state: "gone" });
+  await app.waitFor("Indexing");
   snap = { ...snap, state: "ready" };
   await app.waitFor("Service Active");
 });
 
-test("portable launch does not elevate, repair is explicit and cache clearing requires confirmation", async () => {
+test("a successful helper exit cannot mask an incompatible service or a failed probe", async () => {
+  let attempts = 0;
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "quick-search": {
+        "QuickSearch.statusAsync": () => {
+          if (attempts === 2) throw new Error("Pipe timed out");
+          if (attempts >= 3) return { ...connected, serviceUpdateAvailable: false };
+          return { ...connected, mode: "fallback", serviceConnected: false, usnWatching: false };
+        },
+        "QuickSearch.indexCacheBytes": () => {
+          if (attempts < 3) throw new Error("Unknown request: inspect");
+          return 321;
+        },
+        "QuickSearch.installService": () => { attempts++; },
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-launcher");
+  const cacheError = "Could not access the index cache. Check the service or retry.";
+  const success = "Background index service updated and running.";
+  await app.waitFor(cacheError);
+  expect(app.accessibility("id:index-clear")?.disabled).toBe(true);
+  await app.press("label:Update service");
+  await app.waitFor("The index service is still incompatible. Check the service file in the app package.");
+  expect(app.shows(success)).toBe(false);
+  expect(app.shows("Updating…")).toBe(false);
+  await app.waitUntil(() => app.accessibility("id:index-service-action")?.disabled === false);
+  await app.press("label:Update service");
+  await app.waitFor("Could not confirm the index service connection. Check its status again shortly.");
+  expect(app.shows(success)).toBe(false);
+  await app.waitUntil(() => app.accessibility("id:index-service-action")?.disabled === false);
+  await app.press("label:Update service");
+  await app.waitFor(success);
+  await app.waitFor("Index cache · 321 B");
+  expect(app.shows(cacheError)).toBe(false);
+  expect(app.shows("id:index-service-action")).toBe(false);
+  expect(attempts).toBe(3);
+});
+
+test("portable launch does not elevate, installation is explicit and cache clearing requires confirmation", async () => {
   const local = {
     ...connected, mode: "fallback", serviceInstalled: false, serviceConnected: false,
     serviceUpdateAvailable: false, usnWatching: false,
@@ -129,21 +230,62 @@ test("portable launch does not elevate, repair is explicit and cache clearing re
   await app.press("id:settings-nav-launcher");
   expect(repairs).toBe(0);
   expect(app.shows("label:Install background NTFS index service")).toBe(false);
-  await app.press("id:index-advanced");
   await app.waitFor("Index cache · 123 B");
+  await app.waitFor("Not installed");
+  await app.waitFor("label:Install service");
   await app.press("id:index-clear");
   await app.waitFor("id:index-confirm");
   expect(cleared).toBe(0);
   await app.press("id:index-confirm");
   await app.waitFor("Index cache · 0 B");
   expect(cleared).toBe(1);
-  await app.press("id:index-repair");
+  await app.press("id:index-service-action");
   await app.waitFor("Index service operation cancelled.");
-  await app.press("id:index-repair");
+  await app.waitFor("label:Install service");
+  await app.press("id:index-service-action");
   await app.waitFor("Service Active");
   expect(probes > 0).toBe(true);
   expect(repairs).toBe(2);
+  expect(app.shows("id:index-service-action")).toBe(false);
   expect(starts).toBe(0);
+});
+
+test("offline service offers repair and hides it once the service responds during warm-up", async () => {
+  let snap: IndexStatus = {
+    ...connected, serviceConnected: false, serviceUpdateAvailable: false, mode: "fallback",
+  };
+  let repairs = 0;
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    modules: {
+      "quick-search": {
+        "QuickSearch.statusAsync": () => snap,
+        "QuickSearch.indexCacheBytes": () => 0,
+        "QuickSearch.installService": () => {
+          repairs++;
+          // Local files are still searchable until the service finishes indexing.
+          snap = { ...snap, serviceConnected: true };
+        },
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-launcher");
+  await app.waitFor("label:Repair service");
+  await app.waitFor("Disconnected");
+  expect(app.shows("label:Install service")).toBe(false);
+  await app.press("label:Repair service");
+  await app.waitFor("Background index service repaired and running.");
+  await app.waitFor("Service connected. Using the local index until the full-disk index is ready.");
+  await app.waitFor("Indexing");
+  expect(app.shows("Disconnected")).toBe(false);
+  snap = { ...snap, mode: "service" };
+  await app.waitFor("Service Active");
+  await app.waitFor("id:index-service-action", { state: "gone" });
+  expect(app.shows("id:index-rebuild")).toBe(true);
+  expect(app.shows("id:index-clear")).toBe(true);
+  expect(repairs).toBe(1);
 });
 
 test("Ctrl+K searches files without enabling a launcher or global shortcut", async () => {
@@ -192,7 +334,7 @@ test("built-in search retries a failed first probe and recovers without setup", 
       "quick-search": {
         "QuickSearch.statusAsync": () => {
           if (++probes === 1) throw new Error("offline");
-          return probes === 2 ? { ...connected, state: "idle" } : connected;
+          return probes === 2 ? { ...connected, state: "idle" } : { ...connected, serviceUpdateAvailable: false };
         },
         "QuickSearch.startIndex": () => { starts++; return connected; },
       },
@@ -226,11 +368,11 @@ test("legacy opt-out never starts search before hydration and can be retired onc
   expect(modes.join()).toBe("false");
   expect(JSON.parse(app.storage()[key] ?? "{}").quickSearchEnabled).toBe(false);
   await app.press("id:index-enable-built-in");
-  await app.waitFor("Floating launcher window");
+  await app.waitFor("label:Enable Quick Launcher");
   expect(app.shows("id:index-enable-built-in")).toBe(false);
   expect(modes.join()).toBe("false,true");
   await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").quickSearchEnabled === undefined);
-  expect(JSON.parse(app.storage()[key]).globalHotkeyEnabled).toBe(false);
+  expect(JSON.parse(app.storage()[key]).launcherEnabled).toBe(false);
 });
 
 test("automatic folder sizes work independently when global search is disabled", async () => {

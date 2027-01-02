@@ -276,6 +276,47 @@ impl<I: Backend<S>, S: Copy + Send + Sync + 'static> State<I, S> {
     }
 }
 
+/// Passive snapshot. Do not call prepare(), poll the journal or take a table lock
+/// on a heartbeat, even if the user has expanded the maintenance panel.
+pub fn size_index_status(volumes: &[VolumeIndex]) -> crate::FolderSizeIndexStatus {
+    fn group<'a, I, S>(
+        state: &State<I, S>,
+        status: &'a mut crate::FolderSizeIndexStatus,
+    ) -> &'a mut Vec<String> {
+        match &state.build {
+            None if state.started.is_none() => &mut status.pending,
+            None => &mut status.scan,
+            Some(build) => match build.get() {
+                None => &mut status.building,
+                Some(Some(_))
+                    if !matches!(
+                        state.batch.as_ref().and_then(|b| b.done.get()),
+                        Some(Err(()))
+                    ) =>
+                {
+                    &mut status.ready
+                }
+                _ => &mut status.scan,
+            },
+        }
+    }
+
+    let mut status = crate::FolderSizeIndexStatus::default();
+    for vol in volumes {
+        if vol.journal_id == 0 {
+            status.scan.push(vol.root.clone());
+            continue;
+        }
+        #[cfg(windows)]
+        if vol.refs_serial.is_some() {
+            group(&vol.size_changes.refs, &mut status).push(vol.root.clone());
+            continue;
+        }
+        group(&vol.size_changes.layout, &mut status).push(vol.root.clone());
+    }
+    status
+}
+
 /// The pipe can impersonate its caller without retaining the search lock.
 pub struct Query<I = u64, S = u32> {
     root: String,

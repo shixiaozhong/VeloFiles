@@ -41,6 +41,10 @@ impl SharedService {
             state: guard.state.clone(),
             indexed_files: guard.volumes.iter().map(|v| v.live_count).sum(),
             indexed_volumes: guard.volumes.iter().map(|v| v.root.clone()).collect(),
+            folder_size_index: self
+                .want_sizes
+                .load(Ordering::Acquire)
+                .then(|| Box::new(quick_search::svc_runtime::size_index_status(&guard.volumes))),
             scan_ms: guard.scan_ms,
             usn_watching: guard.usn_watching,
             error: guard.error.clone(),

@@ -34,7 +34,7 @@ nsh run
 
 `scripts/package-windows.ps1` embeds `scripts/index-service.iss` into Inno Setup. After copying files, the installer runs the bundled helper. Updates reuse backup, startup verification and rollback. The uninstaller checks ownership so an obsolete copy cannot remove a service managed from another location. An elevated setup reuses its privileges. Interactive setup can request UAC. Unelevated silent installs and removals skip machine service operations, so run unattended deployments elevated. Declining elevation leaves local features available.
 
-Inno records the installed directory and attempted app release for the current user. After a whole-app ZIP update, the first use of indexing checks the managed service and attempts an applicable update once. Release identity suppresses repeated prompts. Service versions determine upgrade order. Portable copies and development hosts do not install automatically. Index maintenance provides repair, rebuild and snapshot cleanup. Running indexes can recreate snapshots after changes.
+Inno records the installed directory and attempted app release for the current user. After a whole-app ZIP update, the first use of indexing checks the managed service and attempts an applicable update once. Release identity suppresses repeated prompts. Service versions determine upgrade order. Portable copies and development hosts do not install automatically. Index status provides repair, rebuild and snapshot cleanup. Running indexes can recreate snapshots after changes.
 
 Search runs by default after preferences load. A saved `quickSearchEnabled: false` stays in effect until the user explicitly enables built-in search in Settings. Other profiles omit the legacy key on save. The table describes internal session modes.
 

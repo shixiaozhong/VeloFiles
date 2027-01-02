@@ -695,3 +695,41 @@ fn partial_plans_only_replace_incomplete_direct_entries() {
             .is_empty()
     );
 }
+
+#[test]
+fn size_status_tracks_the_live_table_without_starting_work() {
+    let mut vol = VolumeIndex::new("C:".into());
+    let report = |v: &VolumeIndex| size_index_status(std::slice::from_ref(v));
+    assert_eq!(report(&vol).scan, [r"C:\"]);
+    vol.journal_id = 1;
+    assert_eq!(report(&vol).pending, [r"C:\"]);
+    assert!(vol.size_changes.layout.started.is_none());
+    let build = Build::default();
+    vol.size_changes.layout.build = Some(build.clone());
+    vol.size_changes.layout.started = Some(Instant::now());
+    assert_eq!(report(&vol).building, [r"C:\"]);
+    build.set(Some(Default::default())).unwrap();
+    assert_eq!(report(&vol).ready, [r"C:\"]);
+    let batch = Arc::new(Batch::default());
+    batch.done.set(Err(())).unwrap();
+    vol.size_changes.layout.batch = Some(batch);
+    assert_eq!(report(&vol).scan, [r"C:\"]);
+    vol.size_changes.layout.discard();
+    assert_eq!(report(&vol).scan, [r"C:\"]);
+    vol.release_sizes();
+    assert_eq!(report(&vol).pending, [r"C:\"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn size_status_uses_the_refs_table_and_reports_mixed_drives() {
+    let mut refs = VolumeIndex::new("F:".into());
+    refs.journal_id = 9;
+    refs.refs_serial = Some(8);
+    let slot = Build::default();
+    slot.set(Some(Default::default())).unwrap();
+    refs.size_changes.refs.build = Some(slot);
+    let status = size_index_status(&[VolumeIndex::new("D:".into()), refs]);
+    assert_eq!(status.ready, [r"F:\"]);
+    assert_eq!(status.scan, [r"D:\"]);
+}

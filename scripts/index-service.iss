@@ -38,9 +38,9 @@ begin
       if Installing then
       begin
         if VeloFilesIsChineseUI then
-          MsgBox('索引服务未完成安装或升级。仍可使用本地搜索和文件夹扫描，稍后可在设置的“索引维护”中修复。', mbInformation, MB_OK)
+          MsgBox('索引服务未完成安装或升级。仍可使用本地搜索和文件夹扫描，稍后可在设置的“索引状态”中修复。', mbInformation, MB_OK)
         else
-          MsgBox('Index service setup did not finish. Local search and folder scans are available. You can repair the service under Index maintenance.', mbInformation, MB_OK);
+          MsgBox('Index service setup did not finish. Local search and folder scans are available. You can repair the service under Index status.', mbInformation, MB_OK);
       end else if VeloFilesIsChineseUI then
         MsgBox('未能移除索引服务。可重新安装 VeloFiles 后再次卸载。', mbInformation, MB_OK)
       else

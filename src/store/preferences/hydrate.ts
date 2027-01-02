@@ -191,9 +191,10 @@ export const prefsHydrated: Promise<void> = Promise.all([
         saveMigration = reconciled.changed;
       }
       state._legacySearchOptOut.set(saved.quickSearchEnabled === false);
-      if (typeof saved.globalHotkeyEnabled === "boolean") {
-        state._globalHotkeyEnabled.set(saved.globalHotkeyEnabled);
-      }
+      // Only migrate an active global shortcut. An old window style must never claim a key.
+      state._launcherEnabled.set(saved.quickSearchEnabled !== false && (
+        typeof saved.launcherEnabled === "boolean" ? saved.launcherEnabled : saved.globalHotkeyEnabled === true
+      ));
       if (
         saved.globalHotkeyCombo === "alt+space" ||
         saved.globalHotkeyCombo === "ctrl+shift+space" ||
@@ -201,9 +202,6 @@ export const prefsHydrated: Promise<void> = Promise.all([
         saved.globalHotkeyCombo === "alt+q"
       ) {
         state._globalHotkeyCombo.set(saved.globalHotkeyCombo);
-      }
-      if (typeof saved.floatingLauncher === "boolean") {
-        state._floatingLauncher.set(saved.floatingLauncher);
       }
       if (typeof saved.minimizeToTray === "boolean") {
         state._minimizeToTray.set(saved.minimizeToTray);

@@ -12,10 +12,10 @@ import {
   diskTreeShowHidden,
   diskTreeSort,
   diskTreeWorkerPreset,
-  floatingLauncher,
+  formatHotkeyLabel,
   getAvailableDiskTreeWorkerPresets,
   globalHotkeyCombo,
-  globalHotkeyEnabled,
+  launcherEnabled,
   globalHotkeyError,
   quickSearchEnabled,
   resolveDiskTreeWorkers,
@@ -27,10 +27,8 @@ import {
   setDiskTreeShowHidden,
   setDiskTreeSort,
   setDiskTreeWorkerPreset,
-  setFloatingLauncher,
   setGlobalHotkeyCombo,
-  setGlobalHotkeyEnabled,
-  enableBuiltInSearch,
+  setLauncherEnabled,
   type DiskTreeMetric,
   type DiskTreeSort,
   type DiskTreeWorkerPreset,
@@ -45,12 +43,46 @@ import {
   type ShowCardFn,
 } from "./settingsShared";
 
-const HOTKEY_OPTIONS: { id: GlobalHotkeyCombo; label: string }[] = [
-  { id: "alt+space", label: "Alt+Space" },
-  { id: "ctrl+shift+space", label: "Ctrl+Shift+Space" },
-  { id: "ctrl+alt+space", label: "Ctrl+Alt+Space" },
-  { id: "alt+q", label: "Alt+Q" },
-];
+const HOTKEY_OPTIONS: GlobalHotkeyCombo[] = ["alt+space", "ctrl+shift+space", "ctrl+alt+space", "alt+q"];
+
+function QuickLauncherSettings() {
+  return (
+    <SettingCard
+      testID="quick-launcher-settings"
+      title={t("settings.launcher.groupTitle")}
+      description={t("settings.launcher.launcherDesc")}
+      right={
+        <Switch
+          checked={launcherEnabled()}
+          onCheckedChange={setLauncherEnabled}
+          accessibilityLabel={t("settings.launcher.enableLauncher")}
+        />
+      }
+    >
+      <If when={launcherEnabled()}>
+        <View class="gap-2 border-t border-border pt-3">
+          <Text variant="detail" class="font-medium text-muted-foreground">{t("settings.launcher.hotkeyTitle")}</Text>
+          <View class="flex-row flex-wrap gap-2">
+            <Each of={HOTKEY_OPTIONS} key={(id) => id}>
+              {(id) => (
+                <OptionChip
+                  label={formatHotkeyLabel(id())}
+                  a11y={t("settings.launcher.hotkeyOptionA11y", { label: formatHotkeyLabel(id()) })}
+                  selected={globalHotkeyCombo() === id()}
+                  onPress={() => setGlobalHotkeyCombo(id())}
+                  fitLabel
+                />
+              )}
+            </Each>
+          </View>
+          <If when={globalHotkeyError()}>
+            {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
+          </If>
+        </View>
+      </If>
+    </SettingCard>
+  );
+}
 
 const DISK_TREE_METRIC_OPTIONS: { id: DiskTreeMetric; label: () => string }[] = [
   { id: "size", label: () => t("diskTree.metricSize") },
@@ -76,71 +108,10 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
       {/* === Search & Launcher Cards === */}
       <If when={props.showCard("launcher", SETTINGS_KEYWORDS.launcher)}>
         <View class="gap-4">
-          <SettingCard
-            title={t("settings.launcher.title")}
-            description={quickSearchEnabled() ? t("settings.launcher.desc") : t("settings.launcher.legacyOff")}
-          >
-            <If when={!quickSearchEnabled()}>
-              <CompactButton
-                testID="index-enable-built-in"
-                accessibilityLabel={t("settings.launcher.enableBuiltIn")}
-                onPress={enableBuiltInSearch}
-                class="h-8 self-start justify-center border px-3"
-              >
-                <Text class="text-foreground">{t("settings.launcher.enableBuiltIn")}</Text>
-              </CompactButton>
-            </If>
-            <IndexMaintenance />
-          </SettingCard>
+          <IndexMaintenance />
 
           <If when={quickSearchEnabled()}>
-            <SettingCard
-              title={t("settings.launcher.floatingTitle")}
-              description={t("settings.launcher.floatingDesc")}
-              right={
-                <Switch
-                  checked={floatingLauncher()}
-                  onCheckedChange={(checked) => setFloatingLauncher(checked)}
-                  accessibilityLabel={t("settings.launcher.floatingA11y")}
-                />
-              }
-            />
-
-            <SettingCard
-              title={t("settings.launcher.hotkeyTitle")}
-              description={
-                floatingLauncher()
-                  ? t("settings.launcher.hotkeyDescFloating")
-                  : t("settings.launcher.hotkeyDescMain")
-              }
-              right={
-                <Switch
-                  checked={globalHotkeyEnabled()}
-                  onCheckedChange={(checked) => setGlobalHotkeyEnabled(checked)}
-                  accessibilityLabel={t("settings.launcher.hotkeyA11y")}
-                />
-              }
-            >
-              <If when={globalHotkeyEnabled()}>
-                <View class="gap-2 border-t border-border pt-3">
-                  <View class="flex-row flex-wrap gap-2">
-                    <Each of={HOTKEY_OPTIONS} key={(h) => h.id}>
-                      {(opt) => (
-                        <OptionChip
-                          label={opt().label}
-                          a11y={t("settings.launcher.hotkeyOptionA11y", { label: opt().label })}
-                          selected={globalHotkeyCombo() === opt().id}
-                          onPress={() => setGlobalHotkeyCombo(opt().id)}
-                        />
-                      )}
-                    </Each>
-                  </View>
-                  <If when={globalHotkeyError()}>
-                    {(err) => <Text variant="detail" class="text-destructive">{err()}</Text>}
-                  </If>
-                </View>
-              </If>
-            </SettingCard>
+            <QuickLauncherSettings />
           </If>
         </View>
       </If>

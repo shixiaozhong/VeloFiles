@@ -162,3 +162,30 @@ fn live_modes() {
     assert!(svc.is_standby.load(Ordering::Acquire));
     println!("cache clearance and standby verified");
 }
+
+#[test]
+fn passive_size_status_round_trips_over_the_test_pipe() {
+    let svc = Arc::new(SharedService::new());
+    svc.corpus
+        .write()
+        .unwrap()
+        .volumes
+        .push(VolumeIndex::new("F:".into()));
+    assert!(matches!(
+        exchange(&svc, PipeRequest::Ping),
+        PipeResponse::Status {
+            folder_size_index: None,
+            ..
+        }
+    ));
+    svc.want_sizes.store(true, Ordering::Release);
+    let PipeResponse::Status {
+        folder_size_index: Some(status),
+        ..
+    } = exchange(&svc, PipeRequest::Ping)
+    else {
+        panic!("missing size status")
+    };
+    assert_eq!(status.scan, [r"F:\"]);
+    assert!(svc.is_standby.load(Ordering::Acquire));
+}

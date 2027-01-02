@@ -59,8 +59,10 @@ struct EngineState {
     mru: HashMap<String, u32>,
     service_indexed_files: u32,
     service_volumes: Vec<String>,
+    service_size_index: Option<Box<crate::FolderSizeIndexStatus>>,
     service_version: Option<String>,
     reconnecting: bool,
+    service_warming: bool,
     incompatible_service: bool,
 }
 
@@ -77,10 +79,18 @@ impl Default for EngineState {
             mru: HashMap::new(),
             service_indexed_files: 0,
             service_volumes: Vec::new(),
+            service_size_index: None,
             service_version: None,
             reconnecting: false,
+            service_warming: false,
             incompatible_service: false,
         }
+    }
+}
+
+impl EngineState {
+    fn service_connected(&self) -> bool {
+        self.mode == "service" || self.service_warming
     }
 }
 
@@ -277,6 +287,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
     if guard.state == "idle" {
         return false;
     }
+    guard.service_warming = false;
     guard.incompatible_service = matches!(
         response,
         Some(
@@ -297,6 +308,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
         state,
         indexed_files,
         indexed_volumes,
+        folder_size_index,
         scan_ms,
         usn_watching,
         error,
@@ -304,23 +316,27 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
         ..
     }) = response
     else {
+        guard.service_version = None;
         if guard.mode == "service" {
             guard.mode = "idle".to_owned();
             guard.state = "indexing".to_owned();
             guard.reconnecting = true;
             guard.service_indexed_files = 0;
             guard.service_volumes.clear();
-            guard.service_version = None;
+            guard.service_size_index = None;
             guard.usn_watching = false;
             guard.scan_ms = 0.0;
             guard.error = None;
         }
         return false;
     };
-    // Keep serving local results while the replacement service warms up.
+    // The service is responding even when the active results still come
+    // from a local index. Maintenance must not suggest reinstalling it.
+    guard.service_version = service_version;
     if state == "indexing"
         && (guard.reconnecting || guard.state == "ready" && guard.mode != "service")
     {
+        guard.service_warming = true;
         return false;
     }
     guard.reconnecting = false;
@@ -329,7 +345,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
     guard.state = state;
     guard.service_indexed_files = indexed_files;
     guard.service_volumes = indexed_volumes;
-    guard.service_version = service_version;
+    guard.service_size_index = folder_size_index;
     guard.scan_ms = scan_ms;
     guard.usn_watching = usn_watching;
     guard.error = error;
@@ -387,7 +403,7 @@ pub fn status() -> IndexStatus {
     let installed = service_ipc::is_service_installed();
     let (connected, version) = {
         let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
-        (guard.mode == "service", guard.service_version.clone())
+        (guard.service_connected(), guard.service_version.clone())
     };
     let update =
         installed && service_ipc::is_service_update_available(connected, version.as_deref());
@@ -397,7 +413,7 @@ pub fn status() -> IndexStatus {
 fn snapshot(eng: &SearchEngine, installed: bool, update: bool) -> IndexStatus {
     let elevated = elevation::is_elevated();
     let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
-    let service_connected = guard.mode == "service";
+    let service_connected = guard.service_connected();
     let service_installed = service_connected || installed;
     let service_update_available =
         service_installed && (guard.incompatible_service || service_connected && update);
@@ -419,6 +435,15 @@ fn snapshot(eng: &SearchEngine, installed: bool, update: bool) -> IndexStatus {
         indexed_files,
         indexed_apps: guard.apps.len() as u32,
         indexed_volumes,
+        folder_size_index: if !FOLDER_SIZES.load(Ordering::Acquire) {
+            None
+        } else if guard.mode == "service" {
+            guard.service_size_index.as_deref().cloned()
+        } else if guard.mode == "ntfs-mft" {
+            Some(crate::mft::size_index_status(&guard.volumes))
+        } else {
+            None
+        },
         scan_ms: guard.scan_ms,
         usn_watching: guard.usn_watching,
         error: guard.error.clone(),
@@ -660,11 +685,13 @@ fn reset_index() {
     guard.reconnecting = false;
     guard.service_indexed_files = 0;
     guard.service_volumes.clear();
+    guard.service_size_index = None;
     guard.state = "idle".to_owned();
     guard.mode = "idle".to_owned();
     guard.volumes.clear();
     guard.apps.clear();
     guard.service_version = None;
+    guard.service_warming = false;
     guard.incompatible_service = false;
     guard.scan_ms = 0.0;
     guard.usn_watching = false;
@@ -1308,6 +1335,7 @@ mod tests {
             scan_ms: 12.0,
             usn_watching: true,
             error: None,
+            folder_size_index: None,
             service_version: Some(version.into()),
             filtered_search: true,
         })
@@ -1359,8 +1387,13 @@ mod tests {
             assert!(!apply_probe(&mut guard, reply));
             assert_eq!(guard.volumes.len(), 1);
             assert_eq!(guard.mode, "fallback");
+            assert_eq!(guard.service_connected(), status == "indexing");
         }
+        assert!(!apply_probe(&mut guard, None));
+        assert!(!guard.service_connected());
+        assert_eq!(guard.service_version, None);
         assert!(apply_probe(&mut guard, online("1.0.0", 10)));
+        assert!(guard.service_connected());
         assert!(!guard.incompatible_service);
         assert!(guard.volumes.is_empty());
     }

@@ -209,7 +209,11 @@ test("moves the task limit to file settings and discards previous task records",
 });
 
 test("opens Quick Launcher in a floating popup window, searches apps, evaluates math, and closes", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  // An active legacy shortcut migrates to the standalone launcher even from the old inline mode.
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: { "explorer.prefs.v1": JSON.stringify({ globalHotkeyEnabled: true, floatingLauncher: false }) },
+  });
   await app.waitFor("App.tsx");
 
   // External Quick Launcher is summoned via its hotkey (Alt+Space), not an AddressBar button
@@ -245,7 +249,7 @@ test("opens Quick Launcher in a floating popup window, searches apps, evaluates 
   await app.waitFor("id:quick-launcher-modal", { state: "gone" });
 });
 
-test("keeps built-in search available while toggling the global shortcut, floating window and tray", async () => {
+test("the launcher switch gates hotkeys without disabling built-in search", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
   await app.waitFor("App.tsx");
   await app.waitFor("id:search-scope-toggle");
@@ -258,20 +262,58 @@ test("keeps built-in search available while toggling the global shortcut, floati
   await app.press("label:Keep running in background after closing window");
 
   await app.press("id:settings-nav-launcher");
-  await app.waitFor("Quick Launcher & Search");
-  await app.waitFor("Floating launcher window");
-
-  // Toggle floating window switch cleanly
-  await app.press("label:Use floating launcher window");
-  await app.press("label:Use floating launcher window");
-
-  expect(app.shows("label:Enable Quick Launcher and Search")).toBe(false);
+  await app.waitFor("Index status");
+  await app.waitFor("id:index-rebuild");
+  expect(app.shows("Quick Launcher & Search")).toBe(false);
+  expect(app.shows("Press Ctrl+K to find files and folders. VeloFiles keeps the index up to date.")).toBe(false);
+  await app.waitFor("id:quick-launcher-settings");
+  await app.waitFor("Quick Launcher");
+  expect(app.shows("label:Use floating launcher window")).toBe(false);
+  expect(app.shows("label:Enable global shortcut")).toBe(false);
+  expect(app.shows("label:Global hotkey Alt+Q")).toBe(false);
   expect(app.shows("id:index-enable-built-in")).toBe(false);
-  await app.press("label:Enable global wake hotkey");
-  await app.press("label:Enable global wake hotkey");
+  await app.press("label:Enable Quick Launcher");
+  await app.waitFor("Global shortcut");
+  await app.press("label:Global hotkey Alt+Q");
+  const saved = () => JSON.parse(app.storage()["explorer.prefs.v1"] ?? "{}");
+  await app.waitUntil(() => saved().launcherEnabled && saved().globalHotkeyCombo === "alt+q");
+  await app.press("label:Enable Quick Launcher");
+  await app.waitFor("Global shortcut", { state: "gone" });
+  await app.waitUntil(() => saved().launcherEnabled === false);
+  expect(saved().globalHotkeyCombo).toBe("alt+q");
+  expect(saved().globalHotkeyEnabled).toBe(undefined);
+  expect(saved().floatingLauncher).toBe(undefined);
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
-  await app.waitFor("id:search-scope-toggle");
+  await app.keyboard.press("alt+q");
+  await app.wait(120);
+  expect(app.shows("id:quick-launcher-modal")).toBe(false);
+  await app.keyboard.press("mod+k");
+  await app.waitFor("label:Search all disks…");
+});
+
+test("a saved shortcut only opens the standalone launcher when enabled", async () => {
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: { "explorer.prefs.v1": JSON.stringify({
+      globalHotkeyEnabled: false, floatingLauncher: true, globalHotkeyCombo: "alt+q",
+    }) },
+  });
+  await app.waitFor("App.tsx");
+  await app.keyboard.press("alt+q");
+  await app.wait(120);
+  expect(app.windowIds()).not.toContain("launcher");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-launcher");
+  await app.press("label:Enable Quick Launcher");
+  await app.waitFor("label:Global hotkey Alt+Q");
+  await app.press("label:Close Settings tab");
+  await app.waitFor("id:settings-view", { state: "gone" });
+  await app.keyboard.press("alt+q");
+  await app.waitFor("id:quick-launcher-modal");
+  expect(app.windowIds()).toContain("launcher");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:quick-launcher-modal", { state: "gone" });
 });
 
 test("auto-detects Simplified Chinese system locale (zh-Hans-CN and zh-CN)", async () => {

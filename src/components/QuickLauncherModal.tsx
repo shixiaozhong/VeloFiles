@@ -12,7 +12,6 @@ import {
   activateLauncherItem,
   closeLauncher,
   ensureLauncherWindowForeground,
-  floatingLauncher,
   hasLauncherWindowActivated,
   iconStyle,
   indexStatus,
@@ -365,9 +364,9 @@ export function QuickLauncherPanel(props: { standalone?: boolean }) {
   return panel;
 }
 
-/** In-window modal fallback used when floating popup window mode is turned off. */
+/** Fallback for runtimes without desktop popup windows. */
 export function QuickLauncherModal() {
-  const showModal = () => (!desktopAvailable || !floatingLauncher()) && launcherOpen();
+  const showModal = () => !desktopAvailable && launcherOpen();
   return (
     <BaseDialog
       open={showModal()}

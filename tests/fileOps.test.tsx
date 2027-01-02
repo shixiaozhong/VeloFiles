@@ -217,7 +217,9 @@ test("redo without a copy snapshot leaves the preceding undo available", async (
 });
 
 test("assigns colored file tags, filters via Sidebar Tags view, and searches tag:red in Launcher", async () => {
-  const app = await open(APP_ENTRY, DESKTOP);
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP, storage: { "explorer.prefs.v1": JSON.stringify({ launcherEnabled: true }) },
+  });
   await app.waitFor("App.tsx");
 
   // Select App.tsx and assign the Red tag via the CommandBar tag menu

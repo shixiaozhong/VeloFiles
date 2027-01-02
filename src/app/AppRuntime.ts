@@ -52,7 +52,7 @@ import {
   pendingPluginMigrations,
   pluginsHydrated,
   prefsHydrated,
-  quickSearchEnabled,
+  launcherEnabled,
   refreshGlobalDrives,
   refreshSystemClipboard,
   selectItemsInWindowFolder,
@@ -65,6 +65,7 @@ import {
   closeProviderTabs,
   syncDirWatchers,
   syncQuickSearchLifecycle,
+  syncLauncherShortcut,
   UPDATE_NOTIFICATION_PREFIX,
   updateProgressPercent,
   updateStatus,
@@ -190,6 +191,9 @@ export function setupAppRuntime(options: {
   effect(() => {
     if (searchPrefsReady()) syncQuickSearchLifecycle();
   });
+  effect(() => {
+    if (searchPrefsReady()) syncLauncherShortcut();
+  });
 
   // Notify VeloFilesIndexService to enter light sleep and trim main-process idle memory when hidden in tray.
   let idleTrimTimer: ReturnType<typeof setTimeout> | null = null;
@@ -230,7 +234,7 @@ export function setupAppRuntime(options: {
   // silent login auto-start state, and updater state.
   effect(() => {
     const stayInTray = minimizeToTray() || silentTrayActive();
-    const hasLauncher = quickSearchEnabled();
+    const hasLauncher = launcherEnabled();
     const updStatus = updateStatus();
     const updVersion = availableUpdate()?.version ?? "";
     const updPct = updStatus === "downloading" ? updateProgressPercent() : null;
