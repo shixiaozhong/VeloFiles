@@ -128,13 +128,18 @@ foreach ($dir in $pluginDirs) {
       if (-not (Test-Path -LiteralPath $cargoToml -PathType Leaf)) {
         throw "Sidecar plugin '$pluginId' is missing Cargo.toml in $($dir.FullName)"
       }
+      $nativeTargetDir = if (-not [string]::IsNullOrWhiteSpace($env:VELOFILES_PLUGIN_NATIVE_TARGET_DIR)) {
+        $env:VELOFILES_PLUGIN_NATIVE_TARGET_DIR
+      } else {
+        "$repoRoot/.nsh/native"
+      }
       Write-Host "Building $pluginId ($rustTarget)..."
-      & cargo build --locked --release --manifest-path $cargoToml --target $rustTarget --target-dir "$repoRoot/.nsh/native"
+      & cargo build --locked --release --manifest-path $cargoToml --target $rustTarget --target-dir $nativeTargetDir
       if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed for $pluginId ($rustTarget)."
       }
 
-      $exePath = Join-Path $repoRoot ".nsh\native\$rustTarget\release\$entryFile"
+      $exePath = Join-Path $nativeTargetDir "$rustTarget\release\$entryFile"
       if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
         throw "Expected sidecar binary not found at $exePath"
       }

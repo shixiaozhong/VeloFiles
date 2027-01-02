@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+env:
+  NSH_VERSION: "0.12.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
   plugin-index:
     name: Snapshot published plugin versions
@@ -83,22 +88,50 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
+      - name: Restore release Rust & runner cache
+        id: release-cache
+        uses: actions/cache/restore@v4
         with:
-          key: ${{ matrix.arch }}
-          workspaces: |
-            ext/disk-tree
-            ext/explorer-fs
-            ext/file-preview
-            ext/os-shell
-            ext/plugin-host
-            ext/quick-search
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/describe
+            target/runner/deps
+            target/runner/build
+            target/runner/.fingerprint
+            ext/quick-search/target/release/deps
+            ext/quick-search/target/release/build
+            ext/quick-search/target/release/.fingerprint
+          key: ${{ runner.os }}-release-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml', 'scripts/package-nsh-windows.ps1') }}
+          restore-keys: |
+            ${{ runner.os }}-release-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-
+
+      - name: Restore CI check cache for type-checking
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/describe
+            .nsh/rust/.built
+            .nsh/rust/description.json
+            .nsh/rust-describe/.built
+            .nsh/rust-describe/description.json
+          key: ${{ runner.os }}-ci-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-${{ hashFiles('ext/**/src/**', 'ext/**/build.rs', 'sdk/rust/**/src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
+            ${{ runner.os }}-ci-${{ matrix.arch }}-v2-${{ env.NSH_VERSION }}-
+
+      - name: Clear restored NSH build markers before release build
+        run: Remove-Item -LiteralPath '.nsh/rust/.built','.nsh/rust/description.json','.nsh/rust-describe/.built','.nsh/rust-describe/description.json' -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.12.0
+          version: ${{ env.NSH_VERSION }}
 
       - name: Ensure Inno Setup 6 is available
         run: |
@@ -121,6 +154,9 @@ jobs:
           }
 
       - name: Type-check before packaging
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           nsh --version
           nsh check
@@ -144,6 +180,23 @@ jobs:
             .nsh/out/release/VeloFiles-*.zip
             .nsh/out/release/VeloFiles-*-setup.exe
           if-no-files-found: error
+
+      - name: Save release Rust & runner cache
+        if: ${{ !cancelled() && steps.release-cache.outputs.cache-hit != 'true' && steps.release-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/describe
+            target/runner/deps
+            target/runner/build
+            target/runner/.fingerprint
+            ext/quick-search/target/release/deps
+            ext/quick-search/target/release/build
+            ext/quick-search/target/release/.fingerprint
+          key: ${{ steps.release-cache.outputs.cache-primary-key }}
 
   publish-release:
     name: Generate Manifest & Publish GitHub Release
@@ -183,7 +236,7 @@ jobs:
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.12.0
+          version: ${{ env.NSH_VERSION }}
 
       - name: Download both Windows builds and their plugin index snapshot
         uses: actions/download-artifact@v4

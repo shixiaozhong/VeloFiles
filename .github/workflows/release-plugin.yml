@@ -21,6 +21,9 @@ defaults:
 
 env:
   PLUGIN: ${{ inputs.plugin }}
+  NSH_VERSION: "0.12.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
 
 jobs:
   build:
@@ -42,15 +45,31 @@ jobs:
         run: |
           if ((Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository -ne $env:GITHUB_REPOSITORY) { throw 'Unexpected release repository' }
       - uses: dtolnay/rust-toolchain@stable
+      - name: Restore plugin release Rust cache
+        id: plugin-release-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/native
+            .nsh/test-target/debug
+            sdk/signer/target/debug
+          key: ${{ runner.os }}-release-plugin-${{ matrix.arch }}-v2-${{ hashFiles('plugins/**/Cargo.lock', 'plugins/**/Cargo.toml', 'sdk/**/Cargo.lock', 'sdk/**/Cargo.toml', 'shared/**/Cargo.lock', 'shared/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-release-plugin-${{ matrix.arch }}-v2-
       - uses: native-shell/setup-nsh@v1
         with:
-          version: 0.12.0
+          version: ${{ env.NSH_VERSION }}
       - name: Validate version and test the selected plugin
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           . ./scripts/plugin-version.ps1
           $source = Get-PluginSource $env:PLUGIN
           if ($source.Manifest.runtime -eq 'sidecar') {
-            cargo test --locked --manifest-path (Join-Path $source.Directory 'Cargo.toml')
+            cargo test --locked --manifest-path (Join-Path $source.Directory 'Cargo.toml') --target-dir .nsh/test-target
           }
       - name: Package and sign one plugin
         env:
@@ -76,6 +95,18 @@ jobs:
           name: plugin-${{ matrix.arch }}
           path: .nsh/standalone/*.vfplugin
           if-no-files-found: error
+      - name: Save plugin release Rust cache
+        if: ${{ !cancelled() && steps.plugin-release-cache.outputs.cache-hit != 'true' && steps.plugin-release-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/native
+            .nsh/test-target/debug
+            sdk/signer/target/debug
+          key: ${{ steps.plugin-release-cache.outputs.cache-primary-key }}
 
   publish:
     needs: build
@@ -89,6 +120,19 @@ jobs:
         run: |
           if ((Get-Content plugin-registry.json -Raw | ConvertFrom-Json).repository -ne $env:GITHUB_REPOSITORY) { throw 'Unexpected release repository' }
       - uses: dtolnay/rust-toolchain@stable
+      - name: Restore plugin signer cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/native
+            .nsh/test-target/debug
+            sdk/signer/target/debug
+          key: ${{ runner.os }}-release-plugin-x64-v2-${{ hashFiles('plugins/**/Cargo.lock', 'plugins/**/Cargo.toml', 'sdk/**/Cargo.lock', 'sdk/**/Cargo.toml', 'shared/**/Cargo.lock', 'shared/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-release-plugin-x64-v2-
       - uses: actions/download-artifact@v4
         with:
           pattern: plugin-*
