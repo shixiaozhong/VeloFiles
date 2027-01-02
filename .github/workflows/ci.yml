@@ -31,6 +31,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify release downloads and update archive names
+        run: ./tests/release-downloads.ps1
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

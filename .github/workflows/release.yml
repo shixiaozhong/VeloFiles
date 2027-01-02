@@ -307,12 +307,19 @@ jobs:
               -ReleaseDir ".nsh\out\release" `
               -ReleaseTag "${{ steps.version.outputs.tag }}" `
               -UpdateKeyPath $tempKeyFile `
-              -PreviousArchives $prevRaw
+              -PreviousArchives $prevRaw `
+              -NumberedDownloads
           } finally {
             if ($tempKeyFile -and (Test-Path -LiteralPath $tempKeyFile)) {
               Remove-Item -LiteralPath $tempKeyFile -Force -ErrorAction SilentlyContinue
             }
           }
+
+      - name: Check Windows downloads and render the release page
+        run: |
+          $assets = @(Get-ChildItem -LiteralPath .nsh/out/release -File -Name)
+          ./scripts/release-notes.ps1 -Repository $env:GITHUB_REPOSITORY -Tag "${{ steps.version.outputs.tag }}" -AssetNames $assets |
+            Set-Content -LiteralPath .nsh/out/release-notes.md -Encoding utf8NoBOM
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -322,27 +329,4 @@ jobs:
           prerelease: ${{ steps.version.outputs.prerelease }}
           generate_release_notes: true
           files: .nsh/out/release/*
-          body: |
-            ## Downloads
-
-            ### Windows x64 (Intel / AMD)
-            - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-x64-setup.exe`
-            - **Portable / Auto-Update Archive**: `VeloFiles-${{ steps.version.outputs.version }}-windows-x86_64.zip` (includes `VeloFilesIndexService.exe`)
-
-            ### Windows ARM64 (Snapdragon / Copilot+ PC)
-            - **Installer (Recommended)**: `VeloFiles-${{ steps.version.outputs.tag }}-windows-arm64-setup.exe`
-            - **Portable / Auto-Update Archive**: `VeloFiles-${{ steps.version.outputs.version }}-windows-aarch64.zip` (includes `VeloFilesIndexService.exe`)
-
-            ### File Explorer recovery after uninstalling an older version (#23)
-            If folders or Win+E no longer open, use the affected Windows account to install this release with the **setup.exe** installer in the original folder. Then uninstall VeloFiles from Windows Settings. You can skip launching the app.
-
-            如果卸载旧版后无法打开文件夹或使用 Win+E，请用原 Windows 账户运行本版 **setup.exe 安装包**，安装到原目录后从 Windows 设置中卸载 VeloFiles。无需启动应用。
-
-            ### Optional Plugins (Settings -> Plugins -> Browse Plugins)
-            [Official plugins](https://github.com/shixiaozhong/VeloFiles-Plugins/releases) are released independently. Upgrade VeloFiles from v0.8.0 or earlier to receive new plugin updates. `plugins-registry.json` is a snapshot of the plugin marketplace.
-
-            ### Auto-Update & Verification
-            - **Updater Manifest & Delta Patches**: `latest.json` + `latest.json.sig` + `*.patch` (covers both `windows-x86_64` and `windows-aarch64`)
-            - **Checksums**: `SHA256SUMS.txt`
-
-            See [`CHANGELOG.md`](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.md) ([中文更新日志](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/CHANGELOG.zh-CN.md)) for detailed highlights.
+          body_path: .nsh/out/release-notes.md
