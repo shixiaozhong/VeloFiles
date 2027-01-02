@@ -230,6 +230,8 @@ fn live_journal_recovery() {
         .unwrap();
     let svc = Arc::new(SharedService::new());
     svc.test_drives.set(roots.to_vec()).unwrap();
+    *quick_search::svc_runtime::FAIL_INITIAL_SCAN.lock().unwrap() = Some(roots[1].clone());
+    let partial_epoch = std::cell::Cell::new(None);
     let wait = |search| {
         let start = Instant::now();
         loop {
@@ -250,6 +252,17 @@ fn live_journal_recovery() {
             else {
                 panic!("bad session")
             };
+            if search
+                && state == "ready"
+                && partial_epoch.get().is_none()
+                && resyncing_volumes.as_deref() == Some(&roots[1..])
+            {
+                assert_eq!(indexed_volumes, &roots[..1]);
+                assert!(
+                    paths(exchange(&svc, request(&format!("vf-recovery-{pid}"), 10))).contains(&nt)
+                );
+                partial_epoch.set(Some(svc.epoch.load(Ordering::Acquire)));
+            }
             if state == "ready" && resyncing_volumes.is_none() {
                 assert_eq!(indexed_volumes.len(), 2);
                 assert_eq!(indexed_files > 0, search);
@@ -263,7 +276,16 @@ fn live_journal_recovery() {
         }
         start.elapsed()
     };
-    println!("cold start {:?}", wait(true));
+    println!("cold start with first ReFS scan failed {:?}", wait(true));
+    assert_eq!(partial_epoch.get(), Some(svc.epoch.load(Ordering::Acquire)));
+    assert!(matches!(
+        exchange(&svc, PipeRequest::Ping),
+        PipeResponse::Status {
+            recovery_revision: Some(1),
+            ..
+        }
+    ));
+    println!("healthy NTFS stayed searchable, ReFS retried in same generation");
     let find = |name: &str| paths(exchange(&svc, request(name, 10)));
     let key = format!("journalcanary{pid}");
     struct Sample(PathBuf);
@@ -272,7 +294,7 @@ fn live_journal_recovery() {
             let _ = fs::remove_file(&self.0);
         }
     }
-    let samples = [&nt, &re].map(|p| Sample(p.join(format!("{key}.txt"))));
+    let samples = [&nt, &re].map(|p| Sample(p.join("stable").join(format!("{key}.txt"))));
     for ix in 0..2 {
         let root = &roots[ix];
         let other = &roots[1 - ix];
@@ -317,6 +339,43 @@ fn live_journal_recovery() {
     expected.sort();
     assert_eq!(hits, expected);
     println!("both new files found once each");
+    assert!(matches!(
+        exchange(&svc, PipeRequest::Ping),
+        PipeResponse::Status {
+            recovery_revision: Some(3),
+            ..
+        }
+    ));
+    let check = |dir: &Path| {
+        let target = dir.join(format!("{key}.txt"));
+        let start = Instant::now();
+        loop {
+            let hits = find(&key);
+            if hits.len() == 2 && hits.contains(&target) && hits.contains(&samples[0].0) {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(12),
+                "live move did not converge"
+            );
+            std::thread::sleep(Duration::from_millis(120));
+        }
+    };
+    let from = re.join("stable");
+    let renamed = re.join("renamed");
+    let parent = re.join("container");
+    let moved = parent.join("renamed");
+    fs::create_dir(&parent).unwrap();
+    fs::rename(&from, &renamed).unwrap();
+    check(&renamed);
+    fs::create_dir(&from).unwrap();
+    fs::rename(&renamed, &moved).unwrap();
+    check(&moved);
+    fs::remove_dir(&from).unwrap();
+    fs::rename(&moved, &from).unwrap();
+    check(&from);
+    fs::remove_dir(&parent).unwrap();
+    println!("live rename, old path reuse, cross-parent move and restoration passed");
     // Metadata-only recovery must not build search tables.
     wait(false);
     {

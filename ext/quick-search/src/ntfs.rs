@@ -125,7 +125,8 @@ pub(crate) fn scan_active(
     if drive.is_ntfs {
         scan_ntfs_volume(&drive.root, active)
     } else {
-        scan_non_ntfs_volume(&drive.root, active).ok_or_else(|| "Index generation cancelled".into())
+        scan_non_ntfs_volume(&drive.root, active)
+            .ok_or_else(|| format!("Incomplete directory enumeration for {}", drive.root))
     }
 }
 
@@ -141,7 +142,7 @@ pub(crate) fn scan_non_ntfs_volume(
     active: &(dyn Fn() -> bool + Sync),
 ) -> Option<VolumeIndex> {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     use crate::volume::{NTFS_ROOT_FRN, stable_path_frn};
@@ -154,7 +155,9 @@ pub(crate) fn scan_non_ntfs_volume(
     // Seed top-level + second-level folders into a shared work queue so repos inside e.g. F:\repos\*
     // fan out across all CPU cores evenly.
     let mut seeds: Vec<(PathBuf, u64)> = Vec::new();
-    if let Ok(rd) = fs::read_dir(&root_path) {
+    // An unreadable root is a failed scan, not a successfully indexed empty drive.
+    {
+        let rd = fs::read_dir(&root_path).ok()?;
         for entry in rd.flatten() {
             if !active() {
                 return None;
@@ -228,52 +231,17 @@ pub(crate) fn scan_non_ntfs_volume(
                         if !active() {
                             break;
                         }
-                        walk_subtree(&start_dir, start_frn, &mut local, active);
+                        walk_subtree(&start_dir, start_frn, 2, &mut local, active);
                     }
                     local
                 })
             })
             .collect();
-        handles.into_iter().filter_map(|h| h.join().ok()).collect()
-    });
-
-    fn walk_subtree(
-        dir: &Path,
-        dir_frn: u64,
-        out: &mut Vec<(u64, u64, String, bool)>,
-        active: &dyn Fn() -> bool,
-    ) {
-        let mut stack: Vec<(PathBuf, u64, u32)> = vec![(dir.to_path_buf(), dir_frn, 0)];
-        while let Some((cur, parent_frn, depth)) = stack.pop() {
-            if !active() {
-                return;
-            }
-            if depth > 24 {
-                continue;
-            }
-            let Ok(rd) = fs::read_dir(&cur) else {
-                continue;
-            };
-            for entry in rd.flatten() {
-                let Ok(ft) = entry.file_type() else {
-                    continue;
-                };
-                if ft.is_symlink() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.is_empty() || should_skip(&name) {
-                    continue;
-                }
-                let is_dir = ft.is_dir();
-                let frn = stable_path_frn(parent_frn, &name);
-                out.push((frn, parent_frn, name, is_dir));
-                if is_dir && depth < 24 {
-                    stack.push((entry.path(), frn, depth + 1));
-                }
-            }
-        }
-    }
+        handles
+            .into_iter()
+            .map(|h| h.join().ok())
+            .collect::<Option<Vec<_>>>()
+    })?;
 
     if !active() {
         return None;
@@ -295,132 +263,169 @@ pub(crate) fn scan_non_ntfs_volume(
     Some(vol)
 }
 
-/// Watches a non-NTFS volume (such as a ReFS Dev Drive) using `ReadDirectoryChangesW`
-/// and invokes `on_change(rel_path, is_delete, is_dir)` on live file system mutations.
-pub fn watch_non_ntfs_volume<F>(drive_root: &str, should_stop: impl Fn() -> bool, mut on_change: F)
-where
-    F: FnMut(String, bool, bool),
-{
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use std::path::Path;
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::Storage::FileSystem::{
-            CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
-            FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
-            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_INFORMATION,
-            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-            ReadDirectoryChangesW,
-        };
-        use windows::core::PCWSTR;
-
-        let wide: Vec<u16> = std::ffi::OsStr::new(drive_root)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let Ok(handle) = (unsafe {
-            CreateFileW(
-                PCWSTR(wide.as_ptr()),
-                FILE_LIST_DIRECTORY.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                None,
-                OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS
-                    | windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED,
-                None,
-            )
-        }) else {
+pub(crate) fn walk_subtree(
+    dir: &std::path::Path,
+    dir_frn: u64,
+    depth: u32,
+    out: &mut Vec<(u64, u64, String, bool)>,
+    active: &dyn Fn() -> bool,
+) {
+    use crate::volume::stable_path_frn;
+    use std::fs;
+    use std::path::PathBuf;
+    let mut stack: Vec<(PathBuf, u64, u32)> = vec![(dir.to_path_buf(), dir_frn, depth)];
+    while let Some((cur, parent_frn, depth)) = stack.pop() {
+        if !active() {
             return;
-        };
-
-        use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
-        use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-        let Ok(event) = (unsafe { CreateEventW(None, true, false, PCWSTR::null()) }) else {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            return;
-        };
-        let mut buf = vec![0u64; 4096]; // 32 KB aligned buffer
-        let buf_bytes = (buf.len() * std::mem::size_of::<u64>()) as u32;
-
-        while !should_stop() {
-            let mut returned = 0u32;
-            let mut ov = OVERLAPPED {
-                hEvent: event,
-                ..Default::default()
-            };
-            let ok = unsafe {
-                ReadDirectoryChangesW(
-                    handle,
-                    buf.as_mut_ptr().cast(),
-                    buf_bytes,
-                    true,
-                    FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
-                    None,
-                    Some(&mut ov),
-                    None,
-                )
-            };
-            if ok.is_err() {
-                break;
-            }
-            // A quiet drive may have no changes for hours. Retire the
-            // pending operation before releasing its buffer or handle.
-            loop {
-                let status = unsafe { WaitForSingleObject(event, 500) };
-                if status == WAIT_OBJECT_0 {
-                    break;
-                }
-                if status != WAIT_TIMEOUT || should_stop() {
-                    let _ = unsafe { CancelIoEx(handle, Some(&ov)) };
-                    break;
-                }
-            }
-            let done = unsafe { GetOverlappedResult(handle, &ov, &mut returned, true) };
-            if done.is_err() || returned == 0 || should_stop() {
-                break;
-            }
-
-            let base = buf.as_ptr() as *const u8;
-            let mut offset = 0usize;
-            while offset < returned as usize {
-                let info = unsafe { &*(base.add(offset) as *const FILE_NOTIFY_INFORMATION) };
-                let name_len = (info.FileNameLength as usize) / 2;
-                let name_ptr = std::ptr::addr_of!(info.FileName) as *const u16;
-                let rel = String::from_utf16_lossy(unsafe {
-                    std::slice::from_raw_parts(name_ptr, name_len)
-                });
-                if !rel.is_empty() && !rel.contains("\\.git\\") {
-                    match info.Action {
-                        FILE_ACTION_REMOVED | FILE_ACTION_RENAMED_OLD_NAME => {
-                            on_change(rel, true, false);
-                        }
-                        FILE_ACTION_ADDED | FILE_ACTION_RENAMED_NEW_NAME => {
-                            let full = Path::new(drive_root).join(&rel);
-                            let is_dir = full.is_dir();
-                            on_change(rel, false, is_dir);
-                        }
-                        _ => {}
-                    }
-                }
-                if info.NextEntryOffset == 0 {
-                    break;
-                }
-                offset += info.NextEntryOffset as usize;
-            }
         }
-
-        unsafe {
-            let _ = CloseHandle(event);
-            let _ = CloseHandle(handle);
+        if depth > 26 {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            #[cfg(windows)]
+            if ft.is_dir()
+                && entry.metadata().is_ok_and(|meta| {
+                    use std::os::windows::fs::MetadataExt;
+                    meta.file_attributes()
+                        & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT.0
+                        != 0
+                })
+            {
+                continue;
+            }
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.is_empty() || skip_search_name(&name) {
+                continue;
+            }
+            let is_dir = ft.is_dir();
+            let frn = stable_path_frn(parent_frn, &name);
+            out.push((frn, parent_frn, name, is_dir));
+            if is_dir && depth < 26 {
+                stack.push((entry.path(), frn, depth + 1));
+            }
         }
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (drive_root, should_stop, &mut on_change);
+}
+
+/// Deliver one complete notification buffer at a time.
+#[cfg(windows)]
+pub(crate) fn watch_non_ntfs_volume(
+    drive_root: &str,
+    should_stop: impl Fn() -> bool,
+    mut on_change: impl FnMut(Vec<(String, bool)>),
+) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
+        FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
+        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_INFORMATION,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
+    };
+    use windows::core::PCWSTR;
+
+    let wide: Vec<u16> = std::ffi::OsStr::new(drive_root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let Ok(handle) = (unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED,
+            None,
+        )
+    }) else {
+        return;
+    };
+
+    use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    let Ok(event) = (unsafe { CreateEventW(None, true, false, PCWSTR::null()) }) else {
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return;
+    };
+    let mut buf = vec![0u64; 4096]; // 32 KB aligned buffer
+    let buf_bytes = (buf.len() * std::mem::size_of::<u64>()) as u32;
+
+    while !should_stop() {
+        let mut returned = 0u32;
+        let mut ov = OVERLAPPED {
+            hEvent: event,
+            ..Default::default()
+        };
+        let ok = unsafe {
+            ReadDirectoryChangesW(
+                handle,
+                buf.as_mut_ptr().cast(),
+                buf_bytes,
+                true,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+                None,
+                Some(&mut ov),
+                None,
+            )
+        };
+        if ok.is_err() {
+            break;
+        }
+        // A quiet drive may have no changes for hours. Retire the
+        // pending operation before releasing its buffer or handle.
+        loop {
+            let status = unsafe { WaitForSingleObject(event, 500) };
+            if status == WAIT_OBJECT_0 {
+                break;
+            }
+            if status != WAIT_TIMEOUT || should_stop() {
+                let _ = unsafe { CancelIoEx(handle, Some(&ov)) };
+                break;
+            }
+        }
+        let done = unsafe { GetOverlappedResult(handle, &ov, &mut returned, true) };
+        if done.is_err() || returned == 0 || should_stop() {
+            break;
+        }
+
+        let mut changes = Vec::new();
+        let base = buf.as_ptr() as *const u8;
+        let mut offset = 0usize;
+        while offset < returned as usize {
+            let info = unsafe { &*(base.add(offset) as *const FILE_NOTIFY_INFORMATION) };
+            let name_len = (info.FileNameLength as usize) / 2;
+            let name_ptr = std::ptr::addr_of!(info.FileName) as *const u16;
+            let rel =
+                String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name_ptr, name_len) });
+            match info.Action {
+                FILE_ACTION_REMOVED | FILE_ACTION_RENAMED_OLD_NAME => changes.push((rel, false)),
+                FILE_ACTION_ADDED | FILE_ACTION_RENAMED_NEW_NAME => changes.push((rel, true)),
+                _ => {}
+            }
+            if info.NextEntryOffset == 0 {
+                break;
+            }
+            offset += info.NextEntryOffset as usize;
+        }
+        on_change(changes);
+    }
+
+    unsafe {
+        let _ = CloseHandle(event);
+        let _ = CloseHandle(handle);
     }
 }
 

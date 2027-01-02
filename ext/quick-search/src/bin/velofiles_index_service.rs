@@ -38,8 +38,7 @@ mod service_app {
 
     use quick_search::svc_runtime::{
         PIPE_NAME, PipeHit, PipeRequest, PipeResponse, SERVICE_NAME, VolumeIndex,
-        list_fixed_drives, parse_query, poll_usn_updates, search_volumes_raw,
-        watch_non_ntfs_volume,
+        list_fixed_drives, parse_query, poll_usn_updates, search_volumes_raw, spawn_path_watcher,
     };
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_PIPE_CONNECTED, FALSE, GetLastError, HANDLE, HLOCAL,
@@ -334,57 +333,16 @@ mod service_app {
 
                     // Spawn live ReadDirectoryChangesW watchers for non-NTFS fixed drives (e.g. ReFS Dev Drive).
                     for root in non_ntfs_roots {
-                        let c = Arc::clone(&corpus);
                         let ep = Arc::clone(&epoch);
-                        let _ = std::thread::Builder::new()
-                            .name(format!("svc-watch-{}", root.trim_end_matches('\\')))
-                            .spawn(move || {
-                                let root_key = root.to_lowercase();
-                                let stopped = || {
-                                    STOP_FLAG.load(Ordering::Acquire)
-                                        || ep.load(Ordering::Acquire) != my_epoch
-                                };
-                                while !stopped() {
-                                    watch_non_ntfs_volume(
-                                        &root,
-                                        stopped,
-                                        |rel, is_delete, is_dir| {
-                                            let mut guard =
-                                                c.write().unwrap_or_else(|e| e.into_inner());
-                                            if ep.load(Ordering::Acquire) != my_epoch {
-                                                return;
-                                            }
-                                            if let Some(vol) = guard.volumes.iter_mut().find(|v| {
-                                                !v.is_resyncing()
-                                                    && v.root.to_lowercase() == root_key
-                                            }) {
-                                                if is_delete {
-                                                    vol.remove_relative_path(&rel);
-                                                } else {
-                                                    vol.upsert_relative_path(&rel, is_dir);
-                                                }
-                                            }
-                                        },
-                                    );
-                                    // Buffer overflow or a disconnected watcher can lose
-                                    // events even when the ReFS journal is still intact.
-                                    {
-                                        let mut guard =
-                                            c.write().unwrap_or_else(|e| e.into_inner());
-                                        if stopped() {
-                                            break;
-                                        }
-                                        if let Some(vol) = guard
-                                            .volumes
-                                            .iter_mut()
-                                            .find(|v| v.root.to_lowercase() == root_key)
-                                        {
-                                            vol.request_resync();
-                                        }
-                                    }
-                                    std::thread::sleep(Duration::from_secs(2));
-                                }
-                            });
+                        spawn_path_watcher(
+                            root,
+                            Arc::clone(&corpus),
+                            move |_| {
+                                !STOP_FLAG.load(Ordering::Acquire)
+                                    && ep.load(Ordering::Acquire) == my_epoch
+                            },
+                            |c| &mut c.volumes,
+                        );
                     }
 
                     if search && has_usn {

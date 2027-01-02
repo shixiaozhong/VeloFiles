@@ -570,3 +570,49 @@ test("a directory notification lets a ready index take over pending automatic wo
     FileSystem.deleteEntries([root]);
   }
 });
+
+for (const launcher of [false, true]) {
+  test((launcher ? "Quick Launcher" : "Ctrl+K") + " repeats the active query after drive recovery", async () => {
+    let recovered = false;
+    let runs = 0;
+    const query = "vf-recovery-check";
+    const hit = (drive: string) => ({
+      kind: "file", name: query + "-" + drive + ".txt",
+      path: drive + ":\\" + query + "-" + drive + ".txt", extension: "txt", score: 100,
+    });
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: { "explorer.prefs.v1": JSON.stringify({ launcherEnabled: true }) },
+      modules: {
+        "quick-search": {
+          "QuickSearch.configureIndex": () => {},
+          "QuickSearch.statusAsync": () => ({
+            ...connected, serviceUpdateAvailable: false, recoveryRevision: recovered ? 1 : 0,
+            indexedVolumes: recovered ? ["C:\\", "F:\\"] : ["C:\\"],
+            resyncingVolumes: recovered ? null : ["F:\\"],
+          }),
+          "QuickSearch.beginSearch": () => 1,
+          "QuickSearch.cancelSearch": () => {},
+          "QuickSearch.searchAsync": (raw: string) => {
+            if (raw === query) runs++;
+            const items = launcher ? [hit("C")] : [];
+            if (recovered) items.push(hit("F"));
+            return { items, totalIndexed: 412, elapsedMs: 1, queueMs: 0 };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await app.keyboard.press(launcher ? "alt+space" : "mod+k");
+    const input = launcher ? "id:launcher-search-input" : "id:search-input";
+    await app.waitFor(launcher ? input : "label:Search all disks…");
+    await app.type(input, query);
+    await app.waitUntil(() => runs > 0);
+    if (launcher) await app.waitFor(hit("C").name);
+    const before = runs;
+    recovered = true;
+    await app.waitFor(hit("F").name, { timeout: 4000 });
+    expect(runs > before).toBe(true);
+    expect(app.value(input)).toBe(query);
+  });
+}

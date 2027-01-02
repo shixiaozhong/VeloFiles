@@ -17,6 +17,8 @@ mod index_cache;
 mod matcher;
 mod mft;
 mod ntfs;
+#[cfg(windows)]
+mod path_changes;
 mod pinyin_util;
 #[cfg(windows)]
 mod recovery;
@@ -54,9 +56,11 @@ pub mod svc_runtime {
     pub use crate::mft::{query as layout_query, serve as serve_layout};
     pub use crate::ntfs::load_volumes;
     pub use crate::ntfs::scan_with_sizes;
-    pub use crate::ntfs::{
-        FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume, watch_non_ntfs_volume,
-    };
+    pub use crate::ntfs::{FixedDrive, list_fixed_drives, poll_usn_updates, scan_fixed_volume};
+    #[cfg(windows)]
+    pub use crate::path_changes::spawn_path_watcher;
+    #[cfg(all(windows, feature = "service-tests"))]
+    pub use crate::search_snapshot::FAIL_INITIAL_SCAN;
     #[cfg(windows)]
     pub use crate::search_snapshot::size_volumes;
     pub use crate::service_ipc::{
@@ -543,6 +547,7 @@ mod tests {
             indexed_files: 123_456,
             indexed_volumes: vec!["C:\\".to_owned(), "F:\\".to_owned()],
             resyncing_volumes: None,
+            recovery_revision: None,
             folder_size_index: None,
             scan_ms: 820.5,
             usn_watching: true,

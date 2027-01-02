@@ -60,6 +60,7 @@ struct EngineState {
     service_indexed_files: u32,
     service_volumes: Vec<String>,
     service_resyncing_volumes: Option<Vec<String>>,
+    service_recovery_revision: Option<u32>,
     service_size_index: Option<Box<crate::FolderSizeIndexStatus>>,
     service_version: Option<String>,
     reconnecting: bool,
@@ -81,6 +82,7 @@ impl Default for EngineState {
             service_indexed_files: 0,
             service_volumes: Vec::new(),
             service_resyncing_volumes: None,
+            service_recovery_revision: None,
             service_size_index: None,
             service_version: None,
             reconnecting: false,
@@ -311,6 +313,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
         indexed_files,
         indexed_volumes,
         resyncing_volumes,
+        recovery_revision,
         folder_size_index,
         scan_ms,
         usn_watching,
@@ -327,6 +330,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
             guard.service_indexed_files = 0;
             guard.service_volumes.clear();
             guard.service_resyncing_volumes = None;
+            guard.service_recovery_revision = None;
             guard.service_size_index = None;
             guard.usn_watching = false;
             guard.scan_ms = 0.0;
@@ -350,6 +354,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
     guard.service_indexed_files = indexed_files;
     guard.service_volumes = indexed_volumes;
     guard.service_resyncing_volumes = resyncing_volumes;
+    guard.service_recovery_revision = recovery_revision;
     guard.service_size_index = folder_size_index;
     guard.scan_ms = scan_ms;
     guard.usn_watching = usn_watching;
@@ -461,6 +466,11 @@ fn snapshot(eng: &SearchEngine, installed: bool, update: bool) -> IndexStatus {
         indexed_files,
         indexed_apps: guard.apps.len() as u32,
         indexed_volumes,
+        recovery_revision: if guard.mode == "service" {
+            guard.service_recovery_revision
+        } else {
+            VolumeIndex::recovery_revision(&guard.volumes)
+        },
         resyncing_volumes: if guard.mode == "service" {
             guard.service_resyncing_volumes.clone()
         } else {
@@ -503,6 +513,7 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
         let prev = guard.mode == "service";
         guard.volumes.retain(|v| !v.is_resyncing());
         guard.service_resyncing_volumes = None;
+        guard.service_recovery_revision = None;
         guard.reconnecting = false;
         guard.state = "indexing".to_owned();
         guard.error = None;
@@ -579,6 +590,8 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
 
             // 3. Otherwise build local file index via NTFS MFT + ReFS/fixed drives (if elevated) or user-folder fallback.
             let elevated = elevation::is_elevated();
+            #[cfg(windows)]
+            let mut watch_paths = Vec::new();
             let (mode, volumes, err_msg, watch_usn) = if !search {
                 #[cfg(windows)]
                 let vols = if elevated {
@@ -606,6 +619,13 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
                         false,
                     )
                 } else {
+                    #[cfg(windows)]
+                    watch_paths.extend(
+                        fixed_drives
+                            .iter()
+                            .filter(|d| !d.is_ntfs)
+                            .map(|d| d.root.clone()),
+                    );
                     let results = ntfs::load_volumes(
                         &fixed_drives,
                         FOLDER_SIZES.load(Ordering::Acquire),
@@ -665,6 +685,17 @@ fn start_generation(eng: &'static SearchEngine, include_drives: Vec<String>, ret
                 guard.error = err_msg;
             }
 
+            #[cfg(windows)]
+            for root in watch_paths {
+                let gen_id = Arc::clone(&generation);
+                crate::path_changes::spawn_path_watcher(
+                    root,
+                    Arc::clone(&inner),
+                    move |c| gen_id.load(Ordering::Acquire) == epoch && c.mode == "ntfs-mft",
+                    |c| &mut c.volumes,
+                );
+            }
+
             // 3. Start lightweight USN Journal incremental sync loop if NTFS MFT is active.
             if watch_usn && search {
                 last_usn_poll_ms.store(boot.elapsed().as_millis() as u64, Ordering::Release);
@@ -719,6 +750,7 @@ fn reset_index() {
     guard.service_indexed_files = 0;
     guard.service_volumes.clear();
     guard.service_resyncing_volumes = None;
+    guard.service_recovery_revision = None;
     guard.service_size_index = None;
     guard.state = "idle".to_owned();
     guard.mode = "idle".to_owned();
@@ -1370,6 +1402,7 @@ mod tests {
             usn_watching: true,
             error: None,
             resyncing_volumes: None,
+            recovery_revision: None,
             folder_size_index: None,
             service_version: Some(version.into()),
             filtered_search: true,

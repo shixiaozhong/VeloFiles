@@ -62,6 +62,8 @@ pub struct IndexStatus {
     pub indexed_volumes: Vec<String>,
     /// Temporarily excluded until a fresh journal checkpoint is available.
     pub resyncing_volumes: Option<Vec<String>>,
+    /// Completed drive recoveries in this search generation.
+    pub recovery_revision: Option<u32>,
     /// Absent when disabled, using user-folder fallback, or connected to a legacy service.
     pub folder_size_index: Option<FolderSizeIndexStatus>,
     /// Elapsed time (ms) of the last completed full index scan.

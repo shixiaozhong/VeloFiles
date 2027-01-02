@@ -11,6 +11,7 @@ import { prewarmSystemIconPaths } from "../components/FileEntryIcon";
 import { folderTitleFromPath } from "../format";
 import { localizedQuickAccessLabel, localizedTagLabel, t } from "../i18n";
 import { logWarn } from "../logger";
+import { searchRevision } from "./searchRevision";
 import { searchWithSignal } from "./searchRequest";
 import type { IconName } from "../ui";
 import { allTaggedRecords, isTagColor, tagDef, tagsVersion, tagViewPath } from "./tags";
@@ -87,7 +88,6 @@ const serviceActions = {
 } as const;
 type ServiceAction = (typeof serviceActions)[keyof typeof serviceActions];
 const pendingServiceAction = signal<ServiceAction | null>(null);
-const _indexVersion = signal(0);
 const _launcherFocusSeq = signal(0);
 const _fileSearchPending = signal(false);
 const _asyncFileSearch = signal<{
@@ -211,6 +211,20 @@ function scheduleServiceRefresh(failed = false) {
   refreshTimer = setTimeout(() => void refreshIndexStatus(), delay);
 }
 
+function publishIndexStatus(next: IndexStatus) {
+  const prev = _indexStatus();
+  _indexStatus.set(next);
+  if (prev.mode === next.mode && prev.state === next.state &&
+      (prev.recoveryRevision ?? 0) === (next.recoveryRevision ?? 0) &&
+      prev.indexedVolumes.join() === next.indexedVolumes.join() &&
+      (prev.resyncingVolumes ?? []).join() === (next.resyncingVolumes ?? []).join()) return;
+
+  searchRevision.update((v) => v + 1);
+  // Recomputing the display bundle alone would reuse the last async result.
+  const query = _launcherQuery();
+  if (_launcherOpen() && needsAsyncFileSearch(query)) dispatchAsyncFileSearch(query, 0);
+}
+
 async function refreshIndexStatus(afterSetup = false) {
   if (refreshInFlight || indexMonitor || (!afterSetup && (serviceUpdating() || !needsIndex()))) return;
   stopStatusPoller();
@@ -228,12 +242,7 @@ async function refreshIndexStatus(afterSetup = false) {
       pollIndexUntilReady();
       return;
     }
-    const prev = _indexStatus();
-    _indexStatus.set(next);
-    if (prev.mode !== next.mode || prev.state !== next.state ||
-        prev.resyncingVolumes?.join() !== next.resyncingVolumes?.join()) {
-      _indexVersion.update((v) => v + 1);
-    }
+    publishIndexStatus(next);
     if (next.state === "indexing") pollIndexUntilReady();
     else scheduleServiceRefresh(next.state === "error");
     return next;
@@ -263,9 +272,8 @@ function pollIndexUntilReady() {
     try {
       const snap = await QuickSearch.statusAsync();
       if (task.disposed) return;
-      _indexStatus.set(snap);
+      publishIndexStatus(snap);
       if (snap.state !== "indexing") {
-        _indexVersion.update((v) => v + 1);
         task.finish(snap.state === "error" ? "failed" : "completed");
         scheduleServiceRefresh(snap.state === "error" || snap.state === "idle");
         return;
@@ -599,8 +607,7 @@ function narrowCachedFileHits(hits: SearchHit[], rawQuery: string): SearchHit[] 
 
 /** Pure computed unified Listary-style search bundle (instant calc/MRU/system commands + off-thread full-disk index). */
 const _launcherSearchBundle = computed<LauncherSearchBundle>(() => {
-  // Depend on indexVersion and mruVersion so results refresh automatically.
-  _indexVersion();
+  searchRevision();
   _mruVersion();
   if (!_launcherOpen()) {
     return { items: [], elapsedMs: 0, totalIndexed: _indexStatus().indexedFiles };

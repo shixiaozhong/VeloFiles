@@ -47,6 +47,7 @@ impl SharedService {
                 .map(|v| v.root.clone())
                 .collect(),
             resyncing_volumes: VolumeIndex::resyncing_roots(&guard.volumes),
+            recovery_revision: VolumeIndex::recovery_revision(&guard.volumes),
             folder_size_index: self
                 .want_sizes
                 .load(Ordering::Acquire)

@@ -20,6 +20,8 @@ pub(crate) struct Recovery {
 impl Recovery {
     fn retry(&mut self) {
         self.failures = self.failures.saturating_add(1);
+        #[cfg(feature = "service-tests")]
+        eprintln!("{} scheduling retry #{}", self.drive.root, self.failures);
         self.retry_at = Instant::now() + Duration::from_secs((1 << self.failures.min(6)).min(60));
     }
 }
@@ -33,18 +35,28 @@ impl VolumeIndex {
             root: self.root.clone(),
             is_ntfs: self.refs_serial.is_none(),
         };
-        let mut slot = Self::new(self.root.clone());
-        slot.sizes_only = self.sizes_only;
-        slot.recovery = Some(Recovery {
+        self.size_changes.reset();
+        let mut slot = Self::pending_drive(drive, self.sizes_only, false);
+        slot.recoveries = self.recoveries;
+        *self = slot;
+        self.progress_resync();
+    }
+
+    pub(crate) fn pending_drive(drive: FixedDrive, sizes_only: bool, failed: bool) -> Self {
+        let mut slot = Self::new(drive.root.clone());
+        slot.sizes_only = sizes_only;
+        let mut state = Recovery {
             drive,
             ticket: Arc::new(()),
             job: None,
             retry_at: Instant::now(),
             failures: 0,
-        });
-        self.size_changes.reset();
-        *self = slot;
-        self.progress_resync();
+        };
+        if failed {
+            state.retry();
+        }
+        slot.recovery = Some(state);
+        slot
     }
 
     pub fn progress_resync(&mut self) {
@@ -56,9 +68,16 @@ impl VolumeIndex {
                 return;
             }
             let result = state.job.take().unwrap().join().ok().flatten();
+            #[cfg(feature = "service-tests")]
+            eprintln!(
+                "{} rebuild ready for publication: {}",
+                state.drive.root,
+                result.is_some()
+            );
             if let Some((mut fresh, serial)) = result
                 && search_snapshot::finish_recovery(&state.drive, &mut fresh, serial).is_some()
             {
+                fresh.recoveries = self.recoveries.wrapping_add(1);
                 *self = fresh;
             } else {
                 state.retry();
@@ -74,6 +93,8 @@ impl VolumeIndex {
         match std::thread::Builder::new()
             .name(format!("resync-{}", drive.root))
             .spawn(move || {
+                #[cfg(feature = "service-tests")]
+                eprintln!("{} rebuilding, sizes only: {sizes_only}", drive.root);
                 search_snapshot::rebuild(&drive, sizes_only, &|| ticket.strong_count() != 0)
             }) {
             Ok(job) => state.job = Some(job),

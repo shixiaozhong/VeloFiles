@@ -15,7 +15,7 @@ use windows::{handle, root_handle};
 mod journal;
 mod search;
 mod storage;
-pub(crate) use search::catch_up_names;
+pub(crate) use search::{catch_up_names, clear_children};
 #[cfg(test)]
 mod tests;
 pub(crate) use journal::poll;

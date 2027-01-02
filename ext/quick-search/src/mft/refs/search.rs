@@ -125,6 +125,19 @@ fn reconcile(
             }
         }
     }
+    clear_children(v, &old_children, removed, visited);
+    for (id, (parent, name, is_dir)) in entries {
+        v.upsert(id, parent, name, is_dir);
+    }
+    Some(())
+}
+
+pub(crate) fn clear_children(
+    v: &mut VolumeIndex,
+    old_children: &HashMap<u64, Vec<u64>>,
+    mut removed: Vec<u64>,
+    mut visited: HashSet<u64>,
+) {
     // Traverse only removed namespaces. Deleting a stale parent alone would
     // resurrect old children if that name were recreated later.
     let mut cleared = HashSet::new();
@@ -143,10 +156,6 @@ fn reconcile(
     for id in stale {
         v.remove(id);
     }
-    for (id, (parent, name, is_dir)) in entries {
-        v.upsert(id, parent, name, is_dir);
-    }
-    Some(())
 }
 
 #[cfg(test)]

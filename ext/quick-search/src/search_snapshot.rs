@@ -277,17 +277,18 @@ pub(crate) fn rebuild(
 ) -> Option<(VolumeIndex, u64)> {
     let start = Point::current(drive)?;
     if sizes_only {
-        return Some((
-            size_volumes(std::slice::from_ref(drive)).pop()?,
-            start.serial,
-        ));
+        return Some((size_volume(drive, start), start.serial));
     }
     let mut v = ntfs::scan_active(drive, false, active).ok()?;
+    #[cfg(feature = "service-tests")]
+    eprintln!("{} scan complete, replaying names", drive.root);
     let now = Point::current(drive).filter(|p| p.serial == start.serial)?;
     catch_up(&mut v, now, active)?;
     if let Some(path) = now.path().filter(|_| v.unique_ids()) {
         let _ = save(&path, &v, now, v.next_usn, active);
     }
+    #[cfg(feature = "service-tests")]
+    eprintln!("{} replaying snapshot tail", drive.root);
     let end = Point::current(drive).filter(|p| p.serial == start.serial)?;
     catch_up(&mut v, end, active)?;
     Some((v, start.serial))
@@ -313,12 +314,24 @@ struct Pending {
     checkpoint: Option<Point>,
 }
 
+#[cfg(feature = "service-tests")]
+pub static FAIL_INITIAL_SCAN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 fn prepare(
     drive: &FixedDrive,
     sizes: bool,
     force: bool,
     active: &(dyn Fn() -> bool + Sync),
 ) -> Result<Pending, String> {
+    #[cfg(feature = "service-tests")]
+    if FAIL_INITIAL_SCAN
+        .lock()
+        .unwrap()
+        .take_if(|root| *root == drive.root)
+        .is_some()
+    {
+        return Err("Simulated transient scan failure".into());
+    }
     let checkpoint = Point::current(drive);
     let path = checkpoint.and_then(Point::path);
     if !force
@@ -389,13 +402,16 @@ pub(crate) fn load_volumes(
         .iter()
         .zip(prepared)
         .map(|(drive, pending)| {
-            let Pending {
-                mut volume,
-                checkpoint,
-            } = pending?;
             if !active() {
                 return Err("Index generation cancelled".into());
             }
+            let Pending {
+                mut volume,
+                checkpoint,
+            } = match pending {
+                Ok(volume) => volume,
+                Err(error) => return retry_initial(drive, false).ok_or(error),
+            };
             if let Some(point) = checkpoint {
                 let cursor = volume.next_usn;
                 let ok = Point::current(drive)
@@ -435,17 +451,29 @@ pub(crate) fn refresh_cursor(v: &mut VolumeIndex) -> Option<()> {
     Some(())
 }
 
+fn retry_initial(drive: &FixedDrive, sizes_only: bool) -> Option<VolumeIndex> {
+    // A failed first scan has no journal cursor yet. Keep the drive in the
+    // generation so normal recovery can retry it without rescanning its peers.
+    (drive.is_ntfs || refs::is_refs(&drive.root))
+        .then(|| VolumeIndex::pending_drive(drive.clone(), sizes_only, true))
+}
+
+fn size_volume(drive: &FixedDrive, p: Point) -> VolumeIndex {
+    let mut v = VolumeIndex::new(drive.root.clone());
+    v.sizes_only = true;
+    v.journal_id = p.journal;
+    v.next_usn = p.next;
+    v.refs_serial = (!p.ntfs).then_some(p.serial);
+    v
+}
+
 pub fn size_volumes(drives: &[FixedDrive]) -> Vec<VolumeIndex> {
     drives
         .iter()
         .filter_map(|drive| {
-            let p = Point::current(drive)?;
-            let mut v = VolumeIndex::new(drive.root.clone());
-            v.sizes_only = true;
-            v.journal_id = p.journal;
-            v.next_usn = p.next;
-            v.refs_serial = (!p.ntfs).then_some(p.serial);
-            Some(v)
+            Point::current(drive)
+                .map(|p| size_volume(drive, p))
+                .or_else(|| retry_initial(drive, true))
         })
         .collect()
 }

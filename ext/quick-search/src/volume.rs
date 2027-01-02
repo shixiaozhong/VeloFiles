@@ -183,6 +183,7 @@ pub struct VolumeIndex {
     /// ReFS uses an independent V3 size journal and 128-bit file identifiers.
     pub(crate) refs_serial: Option<u64>,
     pub(crate) sizes_only: bool,
+    pub(crate) recoveries: u32,
     #[cfg(windows)]
     pub(crate) recovery: Option<crate::recovery::Recovery>,
     #[cfg(feature = "service-tests")]
@@ -200,6 +201,14 @@ impl VolumeIndex {
         {
             false
         }
+    }
+
+    /// A recovery can start and finish between consecutive UI status polls.
+    pub fn recovery_revision(volumes: &[Self]) -> Option<u32> {
+        let revision = volumes
+            .iter()
+            .fold(0u32, |n, v| n.wrapping_add(v.recoveries));
+        (revision != 0).then_some(revision)
     }
 
     pub fn resyncing_roots(volumes: &[Self]) -> Option<Vec<String>> {
@@ -243,6 +252,7 @@ impl VolumeIndex {
             next_usn: 0,
             refs_serial: None,
             sizes_only: false,
+            recoveries: 0,
             #[cfg(windows)]
             recovery: None,
             #[cfg(feature = "service-tests")]
@@ -574,23 +584,6 @@ impl VolumeIndex {
         let leaf = parts[parts.len() - 1];
         let leaf_frn = stable_path_frn(parent_frn, leaf);
         self.upsert(leaf_frn, parent_frn, leaf.to_owned(), is_dir);
-    }
-
-    /// Removes a relative path like `repos\BambuStudio\Plater.cpp` from a non-NTFS volume.
-    pub fn remove_relative_path(&mut self, rel_path: &str) {
-        let parts: Vec<&str> = rel_path
-            .split(['\\', '/'])
-            .filter(|s| !s.is_empty())
-            .collect();
-        if parts.is_empty() {
-            return;
-        }
-        let mut parent_frn = NTFS_ROOT_FRN;
-        for dir_name in &parts[..parts.len() - 1] {
-            parent_frn = stable_path_frn(parent_frn, dir_name);
-        }
-        let leaf_frn = stable_path_frn(parent_frn, parts[parts.len() - 1]);
-        self.remove(leaf_frn);
     }
 
     /// Reconstructs `(full_path, parent_dir)` for a record by walking its parent FRN chain.

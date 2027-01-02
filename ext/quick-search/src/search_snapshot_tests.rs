@@ -163,3 +163,38 @@ fn large_bulk_reuses_names_and_preserves_overlays() {
     );
     assert!(v.records().all(|(id, _)| id != 5001));
 }
+
+#[test]
+fn initial_failures_retain_retryable_drives_only_for_active_generations() {
+    let drives = [FixedDrive {
+        root: String::new(),
+        is_ntfs: true,
+    }];
+    let mut search = load_volumes(&drives, false, true, &|| true)
+        .pop()
+        .unwrap()
+        .unwrap();
+    assert!(search.is_resyncing() && !search.sizes_only);
+    search.progress_resync();
+    assert!(search.is_resyncing());
+    let sizes = size_volumes(&drives).pop().unwrap();
+    assert!(sizes.is_resyncing() && sizes.sizes_only);
+    assert!(
+        load_volumes(&drives, false, true, &|| false)
+            .pop()
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn unavailable_path_root_is_not_a_successful_empty_scan() {
+    let root = std::env::temp_dir().join(format!("vf-no-root-{}", std::process::id()));
+    assert!(!root.exists());
+    let drive = FixedDrive {
+        root: root.to_string_lossy().into_owned(),
+        is_ntfs: false,
+    };
+    assert!(ntfs::scan_fixed_volume(&drive).is_err());
+    assert!(size_volumes(&[drive]).is_empty());
+}
