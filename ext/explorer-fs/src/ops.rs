@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::copy_snapshot::{CopyLog, CopySnapshot, MoveManifest};
 use crate::types::{
     CleanupStage, ConflictPolicy, DirListing, FileEntry, FileKind, PathSegment, QuickAccessItem,
-    TransferCleanup, TransferKind, TransferPair, TransferResult,
+    RecursiveDirListing, TransferCleanup, TransferKind, TransferPair, TransferResult,
 };
 
 #[cfg(windows)]
@@ -110,6 +111,69 @@ pub fn quick_access() -> Vec<QuickAccessItem> {
     items
 }
 
+fn is_reparse_or_symlink(meta: Option<&fs::Metadata>) -> bool {
+    let Some(m) = meta else {
+        return false;
+    };
+    if m.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn build_file_entry(
+    entry_path: &Path,
+    name: String,
+    meta: Option<&fs::Metadata>,
+    is_dir: bool,
+    is_hidden: bool,
+) -> FileEntry {
+    let size = if is_dir {
+        0.0
+    } else {
+        meta.map(|m| m.len() as f64).unwrap_or(0.0)
+    };
+
+    let modified_ms = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0);
+
+    let extension = if is_dir {
+        String::new()
+    } else {
+        entry_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+
+    let kind = classify_kind(is_dir, &extension);
+    let has_custom_icon = has_custom_folder_icon(is_dir, meta);
+
+    FileEntry {
+        name,
+        path: entry_path.to_string_lossy().into_owned(),
+        is_dir,
+        is_hidden,
+        size,
+        modified_ms,
+        extension,
+        kind,
+        has_custom_icon,
+    }
+}
+
 pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
     let target = PathBuf::from(path);
     let read_dir = fs::read_dir(&target).map_err(|e| format!("Could not open \"{path}\": {e}"))?;
@@ -129,48 +193,104 @@ pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
             continue;
         }
 
-        let size = if is_dir {
-            0.0
-        } else {
-            meta.as_ref().map(|m| m.len() as f64).unwrap_or(0.0)
-        };
-
-        let modified_ms = meta
-            .as_ref()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as f64)
-            .unwrap_or(0.0);
-
-        let extension = if is_dir {
-            String::new()
-        } else {
-            entry_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
-                .unwrap_or_default()
-        };
-
-        let kind = classify_kind(is_dir, &extension);
-        let has_custom_icon = has_custom_folder_icon(is_dir, meta.as_ref());
-
-        entries.push(FileEntry {
+        entries.push(build_file_entry(
+            &entry_path,
             name,
-            path: entry_path.to_string_lossy().into_owned(),
+            meta.as_ref(),
             is_dir,
             is_hidden,
-            size,
-            modified_ms,
-            extension,
-            kind,
-            has_custom_icon,
-        });
+        ));
     }
 
     Ok(DirListing {
         path: normalize_path(&target),
         entries,
+    })
+}
+
+/// Recursively lists entries beneath `path` iteratively (BFS) for Flat View.
+///
+/// - Skips symlink/reparse directories so directory loops never hang traversal.
+/// - Skips protected system entries, and skips hidden entries/subdirectories when `!show_hidden`.
+/// - Caps results at `max_entries` (default `20_000` when `0`, clamped to `100_000`) and sets
+///   `truncated = true` when traversal stops early.
+pub fn list_dir_recursive(
+    path: &str,
+    show_hidden: bool,
+    include_dirs: bool,
+    max_entries: u32,
+) -> Result<RecursiveDirListing, String> {
+    let target = PathBuf::from(path);
+    let root_read = fs::read_dir(&target).map_err(|e| format!("Could not open \"{path}\": {e}"))?;
+    let limit = if max_entries == 0 {
+        20_000
+    } else {
+        (max_entries as usize).min(100_000)
+    };
+
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    let mut queue = VecDeque::new();
+    let mut pending_iter = Some(root_read);
+
+    loop {
+        let read_dir = if let Some(rd) = pending_iter.take() {
+            rd
+        } else if let Some(next_dir) = queue.pop_front() {
+            match fs::read_dir(&next_dir) {
+                Ok(rd) => rd,
+                Err(_) => continue,
+            }
+        } else {
+            break;
+        };
+
+        for item in read_dir.flatten() {
+            let entry_path = item.path();
+            let name = item.file_name().to_string_lossy().into_owned();
+            let meta = fs::symlink_metadata(&entry_path)
+                .ok()
+                .or_else(|| item.metadata().ok());
+            if is_protected_system_entry(meta.as_ref()) {
+                continue;
+            }
+            let is_hidden = is_entry_hidden(&name, meta.as_ref());
+            if !show_hidden && is_hidden {
+                continue;
+            }
+            let is_link = is_reparse_or_symlink(meta.as_ref());
+            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+
+            if is_dir && !is_link {
+                queue.push_back(entry_path.clone());
+                if !include_dirs {
+                    continue;
+                }
+            }
+
+            if entries.len() >= limit {
+                truncated = true;
+                break;
+            }
+
+            entries.push(build_file_entry(
+                &entry_path,
+                name,
+                meta.as_ref(),
+                is_dir,
+                is_hidden,
+            ));
+        }
+
+        if truncated {
+            break;
+        }
+    }
+
+    Ok(RecursiveDirListing {
+        path: normalize_path(&target),
+        entries,
+        truncated,
     })
 }
 
@@ -1259,7 +1379,9 @@ fn is_entry_hidden(name: &str, meta: Option<&fs::Metadata>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_entry_name;
+    use super::{list_dir_recursive, validate_entry_name};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn validates_entry_names_including_windows_illegal_characters() {
@@ -1286,5 +1408,78 @@ mod tests {
                     .contains("reserved device name")
             );
         }
+    }
+
+    #[test]
+    fn lists_directory_recursively_with_dir_hidden_and_limit_controls() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_flat_view_{stamp}"));
+        let sub = root.join("sub");
+        let deep = sub.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(root.join("root.txt"), "r").unwrap();
+        fs::write(sub.join("a.png"), "a").unwrap();
+        fs::write(deep.join("b.psd"), "b").unwrap();
+
+        let files_only =
+            list_dir_recursive(&root.to_string_lossy(), true, false, 100).expect("files only");
+        assert!(!files_only.truncated);
+        assert_eq!(files_only.entries.len(), 3);
+        assert!(files_only.entries.iter().all(|e| !e.is_dir));
+
+        let with_dirs =
+            list_dir_recursive(&root.to_string_lossy(), true, true, 100).expect("with dirs");
+        assert!(!with_dirs.truncated);
+        assert_eq!(with_dirs.entries.len(), 5);
+        assert_eq!(with_dirs.entries.iter().filter(|e| e.is_dir).count(), 2);
+
+        let capped = list_dir_recursive(&root.to_string_lossy(), true, true, 2).expect("capped");
+        assert!(capped.truncated);
+        assert_eq!(capped.entries.len(), 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn list_dir_recursive_respects_hidden_flag_on_windows() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
+        use windows::core::PCWSTR;
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_flat_hidden_{stamp}"));
+        let hidden_dir = root.join("secret");
+        fs::create_dir_all(&hidden_dir).unwrap();
+        let visible_file = root.join("visible.txt");
+        let hidden_file = root.join("hidden.txt");
+        let inside_hidden = hidden_dir.join("nested.txt");
+        fs::write(&visible_file, "v").unwrap();
+        fs::write(&hidden_file, "h").unwrap();
+        fs::write(&inside_hidden, "n").unwrap();
+
+        for p in [&hidden_dir, &hidden_file] {
+            let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let _ = SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_HIDDEN);
+            }
+        }
+
+        let without_hidden =
+            list_dir_recursive(&root.to_string_lossy(), false, true, 100).expect("no hidden");
+        assert_eq!(without_hidden.entries.len(), 1);
+        assert_eq!(without_hidden.entries[0].name, "visible.txt");
+
+        let with_hidden =
+            list_dir_recursive(&root.to_string_lossy(), true, true, 100).expect("with hidden");
+        assert_eq!(with_hidden.entries.len(), 4);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

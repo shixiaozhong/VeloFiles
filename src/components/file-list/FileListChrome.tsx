@@ -222,7 +222,7 @@ export const GRID_SIZE_METRICS: Record<GridIconSize, GridSizeMetrics> = {
 
 export type DetailsListRow =
   | { kind: "group"; id: string; groupId: string; label: string; count: number; collapsed: boolean }
-  | { kind: "entry"; id: string; entry: FileEntry };
+  | { kind: "entry"; id: string; entry: FileEntry; depth?: number };
 
 export type GridListRow =
   | { kind: "group"; id: string; groupId: string; label: string; count: number; collapsed: boolean }

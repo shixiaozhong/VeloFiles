@@ -25,8 +25,9 @@ pub use types::{
     ArchiveJobKind, ArchiveJobProgress, CleanupStage, ConflictPolicy, DeleteFailure,
     DeleteJobProgress, DirListing, ExtractConflictItem, ExtractConflictRule, FileEntry, FileKind,
     FolderSizeEntry, FolderSizeJobProgress, HardlinkFailure, HardlinkJobProgress, HardlinkTaskItem,
-    PathSegment, QuickAccessItem, TransferCleanup, TransferJobProgress, TransferJobState,
-    TransferKind, TransferLinkIssue, TransferPair, TransferPlanItem, TransferResult,
+    PathSegment, QuickAccessItem, RecursiveDirListing, TransferCleanup, TransferJobProgress,
+    TransferJobState, TransferKind, TransferLinkIssue, TransferPair, TransferPlanItem,
+    TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -75,6 +76,25 @@ impl FileSystem {
         #[cfg(target_arch = "wasm32")]
         {
             ops::list_dir(&path, show_hidden)
+        }
+    }
+
+    /// Recursively lists entries beneath `path` for Flat View (bounded by `max_entries`).
+    pub async fn list_dir_recursive(
+        path: String,
+        show_hidden: bool,
+        include_dirs: bool,
+        max_entries: u32,
+    ) -> Result<RecursiveDirListing, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || ops::list_dir_recursive(&path, show_hidden, include_dirs, max_entries))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ops::list_dir_recursive(&path, show_hidden, include_dirs, max_entries)
         }
     }
 

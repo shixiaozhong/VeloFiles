@@ -47,6 +47,9 @@ import {
   launcherOpen,
   navigate,
   openNewFolderDialog,
+  paneFlatView,
+  paneFlatViewDepths,
+  paneFlatViewTruncated,
   paneGlobalSearchMeta,
   paneGridColumnCount,
   paneGridSize,
@@ -68,6 +71,7 @@ import {
   refresh,
   removeFavorite,
   requestPaneFocus,
+  setFlatView,
   setPaneTextFocus,
   selectionScrollSeq,
   selectOnly,
@@ -99,6 +103,7 @@ import { ArchiveHeaderBanner } from "./file-list/ArchiveHeaderBanner";
 import { FileCompactList } from "./file-list/FileCompactList";
 import { createFolderDropTarget } from "./fileDrag";
 import { cancelPendingRename, createExternalDrop } from "./file-list/fileListInteractions";
+import { DEFAULT_FLAT_VIEW_MAX_ENTRIES, groupFlatEntriesByFolder } from "./file-list/flatView";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
 import {
@@ -154,6 +159,7 @@ export function FileListView(props: {
   const panePath = computed(() => state().path);
   const paneQuery = computed(() => state().searchQuery);
   const paneGroup = computed(() => paneGroupBy(pane()));
+  const paneFlat = computed(() => paneFlatView(pane()));
   const paneSortKeySig = computed(() => paneSortKey(pane()));
   const paneSortDirSig = computed(() => paneSortDir(pane()));
   const paneGridSizeSig = computed(() => paneGridSize(pane()));
@@ -236,21 +242,40 @@ export function FileListView(props: {
   };
 
   const detailsRows = computed<IndexedDetailsListSource>(() => {
+    const flat = paneFlat();
+    if (flat === "grouped") {
+      return createDetailsListSource(entries(), null, null, paneFlatViewDepths(pane()));
+    }
     const groups = paneIsGlobal() || paneGroup() === "none" ? null : entryGroups();
     return createDetailsListSource(entries(), groups, collapsedGroupIds());
   });
 
-  const isListGrouped = () => !paneIsGlobal() && paneGroup() !== "none" && entryGroups().length > 0;
+  const flatFolderGroups = computed<EntryGroup[]>(() => {
+    if (paneIsGlobal() || paneFlat() !== "grouped" || paneGroup() !== "none") return [];
+    return groupFlatEntriesByFolder(panePath(), entries());
+  });
+
+  const activeNonDetailsGroups = (): EntryGroup[] | null => {
+    if (paneIsGlobal()) return null;
+    if (paneGroup() !== "none") return entryGroups();
+    if (paneFlat() === "grouped") return flatFolderGroups();
+    return null;
+  };
+
+  const isListGrouped = () => {
+    const groups = activeNonDetailsGroups();
+    return Boolean(groups && groups.length > 0);
+  };
 
   const compactListColumns = computed<IndexedCompactListColumnSource>(() =>
     createCompactListColumnSource(entries(), paneListRows()),
   );
 
   const compactListGroupedRows = computed<IndexedGridListSource>(() => {
-    const groups = isListGrouped() ? entryGroups() : null;
+    const groups = activeNonDetailsGroups();
     return createGridListSource(
       entries(),
-      groups,
+      groups && groups.length > 0 ? groups : null,
       paneGridColumns(),
       "list",
       collapsedGroupIds(),
@@ -258,10 +283,10 @@ export function FileListView(props: {
   });
 
   const gridRows = computed<IndexedGridListSource>(() => {
-    const groups = paneIsGlobal() || paneGroup() === "none" ? null : entryGroups();
+    const groups = activeNonDetailsGroups();
     return createGridListSource(
       entries(),
-      groups,
+      groups && groups.length > 0 ? groups : null,
       paneGridColumns(),
       paneGridSizeSig(),
       collapsedGroupIds(),
@@ -847,6 +872,39 @@ export function FileListView(props: {
           </If>
           <If when={isArchiveView(state().path) && !paneIsGlobalSearch(pane())}>
             <ArchiveHeaderBanner path={state().path} pane={pane()} />
+          </If>
+          <If when={paneFlat() !== "off" && !paneIsGlobalSearch(pane())}>
+            <View
+              testID="flat-view-banner"
+              class="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-background/60 px-3 py-1.5"
+            >
+              <View class="flex-1 min-w-0 flex-row items-center gap-2">
+                <Icon name="layout-list" size={14} tone="primary" />
+                <Text variant="detail" class="truncate text-foreground tabular-nums">
+                  {t("fileList.flatViewBanner", {
+                    mode:
+                      paneFlat() === "mixed-no-folders"
+                        ? t("commandBar.flatViewMixedNoFolders")
+                        : paneFlat() === "mixed"
+                          ? t("commandBar.flatViewMixed")
+                          : t("commandBar.flatViewGrouped"),
+                    count: entries().length,
+                  })}
+                  {paneFlatViewTruncated(pane())
+                    ? ` · ${t("fileList.flatViewTruncated", { limit: DEFAULT_FLAT_VIEW_MAX_ENTRIES })}`
+                    : ""}
+                </Text>
+              </View>
+              <View class="shrink-0 flex-row items-center gap-1.5">
+                <Button
+                  label={t("fileList.exitFlatView")}
+                  icon="x"
+                  variant="ghost"
+                  size="xs"
+                  onPress={() => setFlatView("off", pane())}
+                />
+              </View>
+            </View>
           </If>
           <PluginViews slot="explorer.header" />
           <If when={!paneIsGlobalSearch(pane())}>

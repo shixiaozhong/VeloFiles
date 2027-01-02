@@ -14,8 +14,10 @@ import {
   nextTabId,
   pathSegmentsForPath,
   resolveDefaultOpenPath,
+  supportsFlatViewForPath,
   type ClosedTabEntry,
   type ExplorerTab,
+  type FlatViewMode,
   type KeyboardZone,
   type PaneId,
   type PaneSearchScope,
@@ -87,6 +89,13 @@ export function createTabState(options: CreateTabsStoreOptions) {
   const searchScope = (): PaneSearchScope => paneSearchScope(activePane());
   const paneIsGlobalSearch = (pane: PaneId): boolean =>
     paneSearchScope(pane) === "global" && paneState(pane).searchQuery.trim().length > 0;
+  const paneFlatView = (pane: PaneId): FlatViewMode => {
+    if (paneIsGlobalSearch(pane) || !supportsFlatViewForPath(paneState(pane).path)) {
+      return "off";
+    }
+    return paneState(pane).flatView;
+  };
+  const flatView = (): FlatViewMode => paneFlatView(activePane());
   const selectedPaths = () => currentPaneState().selectedPaths;
   const paneCanGoBack = (pane: PaneId) => paneState(pane).historyIndex > 0;
   const paneCanGoForward = (pane: PaneId) =>
@@ -160,6 +169,20 @@ export function createTabState(options: CreateTabsStoreOptions) {
     _editingPath.set(editing);
   }
 
+  function setFlatView(mode: FlatViewMode, targetPane?: PaneId) {
+    const pane = targetPane ?? activePane();
+    const cur = paneState(pane);
+    if (mode !== "off" && !supportsFlatViewForPath(cur.path)) return;
+    if (cur.flatView === mode) return;
+    updatePane(pane, (prev) => ({
+      ...prev,
+      flatView: mode,
+      selectedPaths: [],
+      selectionAnchor: null,
+      selectionFocus: null,
+    }));
+  }
+
   return {
     windowId,
     isPrimary,
@@ -182,6 +205,9 @@ export function createTabState(options: CreateTabsStoreOptions) {
     paneSearchScope,
     searchScope,
     paneIsGlobalSearch,
+    paneFlatView,
+    flatView,
+    setFlatView,
     selectedPaths,
     paneCanGoBack,
     paneCanGoForward,

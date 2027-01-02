@@ -167,6 +167,9 @@ export interface DiskTreeTabSession {
 }
 
 export type PaneSearchScope = "folder" | "global";
+export type FlatViewMode = "off" | "mixed-no-folders" | "mixed" | "grouped";
+
+export const supportsFlatViewForPath = (path: string): boolean => !isNonDirectoryPath(path);
 
 export interface GlobalSearchMeta {
   loading: boolean;
@@ -185,6 +188,7 @@ export interface PaneState {
   selectionFocus: string | null;
   searchQuery: string;
   searchScope: PaneSearchScope;
+  flatView: FlatViewMode;
 }
 
 export interface ExplorerTab {
@@ -233,6 +237,7 @@ export function makePane(initialPath: string, selectPath?: string): PaneState {
     selectionFocus: selectPath ?? null,
     searchQuery: "",
     searchScope: "folder",
+    flatView: "off",
   };
 }
 

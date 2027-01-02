@@ -1,8 +1,13 @@
 import { folderInfo } from "../plugins/extensions/kernel";
 import { computed, resource } from "nsh";
-import type { FileEntry } from "explorer-fs";
+import { FileSystem, type DirListing, type FileEntry } from "explorer-fs";
+import {
+  buildGroupedFlatEntries,
+  DEFAULT_FLAT_VIEW_MAX_ENTRIES,
+} from "../../components/file-list/flatView";
 import { archivePasswordsVersion } from "../archivePasswords";
-import { showHidden } from "../prefs";
+import { folderSizeFor, folderSizesVersion } from "../folderSizes";
+import { showHidden, sortDirForPath, sortKeyForPath } from "../prefs";
 import { isTagView, tagsVersion } from "../tags";
 import {
   isArchiveView,
@@ -10,18 +15,64 @@ import {
   isVirtualView,
   loadPaneListing,
   orderPaneEntries,
+  supportsFlatViewForPath,
   wslVersion,
+  type FlatViewMode,
   type PaneId,
 } from "../tabsHelpers";
 import type { createTabState } from "./state";
 import type { createPaneSearch } from "./search";
 
+interface PaneListingResult extends DirListing {
+  truncated?: boolean;
+}
+
+const EMPTY_DEPTHS: ReadonlyMap<string, number> = new Map();
+
+async function fetchPaneListing(
+  path: string,
+  hidden: boolean,
+  flatMode: FlatViewMode,
+  current: () => boolean,
+): Promise<PaneListingResult> {
+  if (flatMode !== "off" && supportsFlatViewForPath(path)) {
+    return FileSystem.listDirRecursive(
+      path,
+      hidden,
+      flatMode !== "mixed-no-folders",
+      DEFAULT_FLAT_VIEW_MAX_ENTRIES,
+    );
+  }
+  return loadPaneListing(path, hidden, current);
+}
+
+function orderGroupedFlat(
+  path: string,
+  list: FileEntry[],
+  searchQuery: string,
+): { entries: FileEntry[]; depths: Map<string, number> } {
+  const key = sortKeyForPath(path);
+  const dir = sortDirForPath(path);
+  let sizeLookup: ((entry: FileEntry) => number | null) | undefined;
+  if (key === "size") {
+    void folderSizesVersion();
+    sizeLookup = (e) => folderSizeFor(e.path, e.modifiedMs)?.bytes ?? null;
+  }
+  return buildGroupedFlatEntries(path, list, key, dir, searchQuery, sizeLookup);
+}
+
 export function createPaneListings(
   stateStore: ReturnType<typeof createTabState>,
   searchStore: ReturnType<typeof createPaneSearch>,
 ) {
-  const { _leftRefreshTick, _rightRefreshTick, activeTab, activePane, paneIsGlobalSearch } =
-    stateStore;
+  const {
+    _leftRefreshTick,
+    _rightRefreshTick,
+    activeTab,
+    activePane,
+    paneIsGlobalSearch,
+    paneFlatView,
+  } = stateStore;
   const { _leftGlobalSearch, _rightGlobalSearch } = searchStore;
 
   const _leftListingKey = computed<string | undefined>(() => {
@@ -36,14 +87,18 @@ export function createPaneListings(
     const providerVersion = folderInfo(path)?.version ?? 0;
     const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
     const wslVer = isLinuxView(path) ? wslVersion() : 0;
-    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${providerVersion}`;
+    const flat = paneFlatView("left");
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${providerVersion}\0${flat}`;
   });
 
   const _leftListing = resource(
     () => _leftListingKey(),
     async (key) => {
-      const [path, hiddenFlag] = key.split("\0");
-      return loadPaneListing(path, hiddenFlag === "1", () => _leftListingKey() === key);
+      const parts = key.split("\0");
+      const path = parts[0];
+      const hidden = parts[1] === "1";
+      const flat = (parts[7] as FlatViewMode) || "off";
+      return fetchPaneListing(path, hidden, flat, () => _leftListingKey() === key);
     },
   );
 
@@ -61,14 +116,18 @@ export function createPaneListings(
     const providerVersion = folderInfo(path)?.version ?? 0;
     const pwVer = isArchiveView(path) ? archivePasswordsVersion() : 0;
     const wslVer = isLinuxView(path) ? wslVersion() : 0;
-    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${providerVersion}`;
+    const flat = paneFlatView("right");
+    return `${path}\0${hidden}\0${tick}\0${tagVer}\0${pwVer}\0${wslVer}\0${providerVersion}\0${flat}`;
   });
 
   const _rightListing = resource(
     () => _rightListingKey(),
     async (key) => {
-      const [path, hiddenFlag] = key.split("\0");
-      return loadPaneListing(path, hiddenFlag === "1", () => _rightListingKey() === key);
+      const parts = key.split("\0");
+      const path = parts[0];
+      const hidden = parts[1] === "1";
+      const flat = (parts[7] as FlatViewMode) || "off";
+      return fetchPaneListing(path, hidden, flat, () => _rightListingKey() === key);
     },
   );
 
@@ -95,6 +154,12 @@ export function createPaneListings(
     return err instanceof Error ? err.message : String(err);
   }
 
+  function paneFlatViewTruncated(pane: PaneId): boolean {
+    if (paneFlatView(pane) === "off") return false;
+    const listing = pane === "left" ? _leftListing() : _rightListing();
+    return Boolean(listing?.truncated);
+  }
+
   const _leftRawEntries = computed<FileEntry[]>(() => _leftListing()?.entries ?? []);
   const _rightRawEntries = computed<FileEntry[]>(() => _rightListing()?.entries ?? []);
 
@@ -105,14 +170,28 @@ export function createPaneListings(
   const _leftTabPath = computed(() => activeTab().left.path);
   const _leftTabQuery = computed(() => activeTab().left.searchQuery);
   const _leftIsGlobalSearch = computed(() => paneIsGlobalSearch("left"));
+  const _leftFlatView = computed(() => paneFlatView("left"));
   const _rightTabPath = computed(() => activeTab().right.path);
   const _rightTabQuery = computed(() => activeTab().right.searchQuery);
   const _rightIsGlobalSearch = computed(() => paneIsGlobalSearch("right"));
+  const _rightFlatView = computed(() => paneFlatView("right"));
+
+  const _leftGroupedFlat = computed(() => {
+    if (_leftIsGlobalSearch() || _leftFlatView() !== "grouped") return null;
+    return orderGroupedFlat(_leftTabPath(), _leftRawEntries(), _leftTabQuery());
+  });
+
+  const _rightGroupedFlat = computed(() => {
+    if (_rightIsGlobalSearch() || _rightFlatView() !== "grouped") return null;
+    return orderGroupedFlat(_rightTabPath(), _rightRawEntries(), _rightTabQuery());
+  });
 
   const _leftVisibleEntries = computed<FileEntry[]>(() => {
     if (_leftIsGlobalSearch()) {
       return _leftGlobalSearch()?.entries ?? [];
     }
+    const grouped = _leftGroupedFlat();
+    if (grouped) return grouped.entries;
     return orderPaneEntries(_leftTabPath(), _leftRawEntries(), _leftTabQuery());
   });
 
@@ -120,11 +199,18 @@ export function createPaneListings(
     if (_rightIsGlobalSearch()) {
       return _rightGlobalSearch()?.entries ?? [];
     }
+    const grouped = _rightGroupedFlat();
+    if (grouped) return grouped.entries;
     return orderPaneEntries(_rightTabPath(), _rightRawEntries(), _rightTabQuery());
   });
 
   function paneVisibleEntries(pane: PaneId): FileEntry[] {
     return pane === "left" ? _leftVisibleEntries() : _rightVisibleEntries();
+  }
+
+  function paneFlatViewDepths(pane: PaneId): ReadonlyMap<string, number> {
+    const grouped = pane === "left" ? _leftGroupedFlat() : _rightGroupedFlat();
+    return grouped?.depths ?? EMPTY_DEPTHS;
   }
 
   const listingState = () => paneListingState(activePane());
@@ -137,6 +223,8 @@ export function createPaneListings(
     paneListingLoading,
     paneListingPath,
     paneListingError,
+    paneFlatViewTruncated,
+    paneFlatViewDepths,
     paneVisibleEntries,
     listingState,
     listingError,

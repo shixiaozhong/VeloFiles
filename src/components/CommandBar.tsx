@@ -23,6 +23,7 @@ import {
   dualPaneEnabled,
   extractSelectedArchiveItems,
   fileTagsEnabled,
+  flatView,
   gridSize,
   groupBy,
   hasPasteableFiles,
@@ -47,6 +48,7 @@ import {
   selectedEntries,
   shortcutLabel,
   selectedPaths,
+  setFlatView,
   setGridSize,
   setGroupBy,
   setSort,
@@ -57,6 +59,7 @@ import {
   sortDir,
   sortKey,
   supportsColumnsViewForPath,
+  supportsFlatViewForPath,
   TAG_COLORS,
   toggleCompactView,
   toggleDetailsPane,
@@ -414,7 +417,8 @@ export function CommandBar() {
             when={
               supportsColumnsViewForPath(currentPath()) &&
               !dualPaneEnabled() &&
-              !paneIsGlobalSearch(activePane())
+              !paneIsGlobalSearch(activePane()) &&
+              flatView() === "off"
             }
           >
             <MenuItem
@@ -449,6 +453,48 @@ export function CommandBar() {
             />
           </MenuSub>
         </Menu>
+
+        <If
+          when={
+            supportsFlatViewForPath(currentPath()) &&
+            !paneIsGlobalSearch(activePane())
+          }
+        >
+          <Menu
+            trigger={
+              <Button
+                label={t("commandBar.flatView")}
+                icon="layout-list"
+                iconTone={flatView() !== "off" ? "primary" : undefined}
+                trailingIcon="chevron-down"
+                variant={flatView() !== "off" ? "secondary" : "ghost"}
+                size="xs"
+                testID="flat-view-menu-trigger"
+              />
+            }
+          >
+            <MenuItem
+              label={t("commandBar.flatViewOff")}
+              checked={flatView() === "off"}
+              onSelect={() => setFlatView("off")}
+            />
+            <MenuItem
+              label={t("commandBar.flatViewMixedNoFolders")}
+              checked={flatView() === "mixed-no-folders"}
+              onSelect={() => setFlatView("mixed-no-folders")}
+            />
+            <MenuItem
+              label={t("commandBar.flatViewMixed")}
+              checked={flatView() === "mixed"}
+              onSelect={() => setFlatView("mixed")}
+            />
+            <MenuItem
+              label={t("commandBar.flatViewGrouped")}
+              checked={flatView() === "grouped"}
+              onSelect={() => setFlatView("grouped")}
+            />
+          </Menu>
+        </If>
 
         <If when={selectedExtractableArchive()}>
           {(archive) => (

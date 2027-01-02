@@ -13,6 +13,7 @@ import {
   refreshGlobalDrives,
   type DiskTreeTabSession,
   type ExplorerTab,
+  type FlatViewMode,
   type KeyboardZone,
   type PaneId,
   type PaneSearchScope,
@@ -187,6 +188,13 @@ export const searchQuery = () => currentTabsStore().searchQuery();
 export const paneSearchScope = (pane: PaneId) => currentTabsStore().paneSearchScope(pane);
 export const searchScope = () => currentTabsStore().searchScope();
 export const paneIsGlobalSearch = (pane: PaneId) => currentTabsStore().paneIsGlobalSearch(pane);
+export const paneFlatView = (pane: PaneId) => currentTabsStore().paneFlatView(pane);
+export const flatView = () => currentTabsStore().flatView();
+export const setFlatView = (mode: FlatViewMode, pane?: PaneId) =>
+  currentTabsStore().setFlatView(mode, pane);
+export const paneFlatViewTruncated = (pane: PaneId) =>
+  currentTabsStore().paneFlatViewTruncated(pane);
+export const paneFlatViewDepths = (pane: PaneId) => currentTabsStore().paneFlatViewDepths(pane);
 export const selectedPaths = () => currentTabsStore().selectedPaths();
 export const paneCanGoBack = (pane: PaneId) => currentTabsStore().paneCanGoBack(pane);
 export const paneCanGoForward = (pane: PaneId) => currentTabsStore().paneCanGoForward(pane);
