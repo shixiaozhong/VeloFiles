@@ -149,9 +149,12 @@ test("supports Ctrl+Z / Ctrl+Y undo and redo for rename and copy", async () => {
 
     await app.keyboard.press("mod+z");
     await app.waitFor("beta - Copy.txt", { state: "gone" });
+    // The directory watcher can report removal before the history operation completes.
+    await app.waitFor("Undid copy “beta - Copy.txt”");
 
     await app.keyboard.press("mod+y");
     await app.waitFor("beta - Copy.txt");
+    await app.waitFor("Redid copy “beta - Copy.txt”");
 
     // Replace the redo output with a different file at the same path.
     const copy = undoDir + "\\beta - Copy.txt";
@@ -2137,9 +2140,10 @@ test("tab path tooltips stay hidden during native file drag and return after rel
   const path = FileSystem.currentDir();
   const tab = "role:tab[" + path.split(/[\\/]/).pop() + "]";
   await app.waitFor("label:App.tsx");
+  // Enter the tab from the drag source, just as we do after release.
+  await app.hover("label:App.tsx");
   await app.hover(tab);
-  await app.wait(700);
-  expect(app.texts()).toContain(path);
+  await app.waitUntil(() => app.texts().includes(path));
   try {
     await app.dragAndHold("label:App.tsx", { x: 0, y: 120 });
     await app.waitUntil(() => started);
@@ -2152,8 +2156,7 @@ test("tab path tooltips stay hidden during native file drag and return after rel
   }
   await app.hover("label:App.tsx");
   await app.hover(tab);
-  await app.wait(700);
-  expect(app.texts()).toContain(path);
+  await app.waitUntil(() => app.texts().includes(path));
 });
 
 test("native folder drag shows both folder hints before leaving the file pane", async () => {
