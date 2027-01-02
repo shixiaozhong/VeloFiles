@@ -180,10 +180,20 @@ fn writes_during_build_and_moves_distrust_only_affected_branches() {
     assert!(sum(12, &state).is_none());
 }
 
+// Windows can return an 8.3 alias for TEMP (notably on CI). identify()
+// deliberately accepts only normalized, drive-qualified paths.
+#[cfg(windows)]
+fn fixture_path(name: &str) -> std::path::PathBuf {
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    let path = temp.to_str().unwrap();
+    std::path::Path::new(path.strip_prefix(r"\\?\").unwrap_or(path))
+        .join(format!("velofiles-{name}-{}", std::process::id()))
+}
+
 #[cfg(windows)]
 #[test]
 fn directory_access_checks_real_caller_handles_and_preserves_full_ids() {
-    let base = std::env::temp_dir().join(format!("velofiles-mft-{}", std::process::id()));
+    let base = fixture_path("mft");
     std::fs::create_dir(&base).unwrap();
     let path = base.to_string_lossy().into_owned();
     let root = &path[..3];
@@ -236,7 +246,7 @@ fn benchmark_first_directory_lookup() {
 
 #[cfg(windows)]
 fn benchmark(live: bool) {
-    let base = std::env::temp_dir().join(format!("velofiles-layout-bench-{}", std::process::id()));
+    let base = fixture_path("layout-bench");
     std::fs::create_dir(&base).unwrap();
     let path = base.to_str().unwrap().to_owned();
     let root = &path[..3];
@@ -356,7 +366,7 @@ fn service_checks_the_pipe_client_and_rejects_non_pipe_handles() {
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
     use std::os::windows::io::FromRawHandle;
-    let root = std::env::temp_dir().join(format!("velofiles-pipe-{}", std::process::id()));
+    let root = fixture_path("pipe");
     std::fs::create_dir(&root).unwrap();
     let path = root.to_string_lossy().into_owned();
     let drive = &path[..3];
@@ -549,7 +559,7 @@ fn repeated_events_during_refresh_survive_previous_completion() {
 #[test]
 fn direct_refresh_uses_ids_and_does_not_recurse_or_accept_multiple_links() {
     use std::fs;
-    let base = std::env::temp_dir().join(format!("velofiles-direct-{}", std::process::id()));
+    let base = fixture_path("direct");
     fs::create_dir(&base).unwrap();
     let child = base.join("child");
     fs::create_dir(&child).unwrap();

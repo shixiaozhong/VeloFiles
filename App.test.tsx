@@ -186,36 +186,36 @@ test("supports keyboard arrow navigation and Shift range multi-selection", async
 
   // Down arrow selects the first item
   await app.keyboard.press("down");
-  await app.waitFor("1 selected");
+  await app.waitFor("1 selected (—)");
 
   // Shift+Down extends selection cleanly to 3 items
   await app.keyboard.press("shift+down");
-  await app.waitFor("2 selected");
+  await app.waitFor("2 selected (—)");
   await app.keyboard.press("shift+down");
-  await app.waitFor("3 selected");
+  await app.waitFor("3 selected (—)");
 
   // End jumps to the last item and Home jumps back to the first folder
   await app.keyboard.press("end");
-  await app.waitFor("3 selected", { state: "gone" });
+  await app.waitFor("3 selected (—)", { state: "gone" });
   expect(app.texts().some((t) => t.startsWith("1 selected"))).toBe(true);
   await app.keyboard.press("home");
-  await app.waitFor("1 selected");
+  await app.waitFor("1 selected (—)");
 
   // Escape clears selection
   await app.keyboard.press("escape");
-  await app.waitFor("1 selected", { state: "gone" });
+  await app.waitFor("1 selected (—)", { state: "gone" });
 
   // Clicking a folder row focuses it; Enter must open it instead of re-selecting
   await app.press("label:src");
-  await app.waitFor("1 selected");
+  await app.waitFor("1 selected (—)");
   await app.keyboard.press("enter");
   await app.waitFor("components");
 
   // Selecting an item and clicking blank space below the list clears selection
   await app.press("label:components");
-  await app.waitFor("1 selected");
+  await app.waitFor("1 selected (—)");
   await app.press("id:pane-left-list");
-  await app.waitFor("1 selected", { state: "gone" });
+  await app.waitFor("1 selected (—)", { state: "gone" });
 
   // Backspace returns to parent folder
   await app.keyboard.press("backspace");
