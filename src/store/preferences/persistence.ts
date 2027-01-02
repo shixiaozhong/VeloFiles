@@ -146,7 +146,7 @@ export function persistPrefs() {
     quickGridCustomized: state._quickGridCustomized(),
     knownFoldersMigrated: state._knownFoldersMigrated(),
     favorites: state._customFavorites(),
-    quickSearchEnabled: state._quickSearchEnabled(),
+    quickSearchEnabled: state._legacySearchOptOut() ? false : undefined,
     globalHotkeyEnabled: state._globalHotkeyEnabled(),
     globalHotkeyCombo: state._globalHotkeyCombo(),
     floatingLauncher: state._floatingLauncher(),

@@ -59,6 +59,7 @@ export const prefsHydrated: Promise<void> = Promise.all([
     }
     const saved = JSON.parse(raw) as SavedPrefs;
     retainLegacyPreferences(saved);
+    let saveMigration = false;
     batch(() => {
       if (typeof saved.onboardingCompleted === "boolean") {
         state._onboardingCompleted.set(saved.onboardingCompleted);
@@ -187,13 +188,9 @@ export const prefsHydrated: Promise<void> = Promise.all([
           state._customFavorites.set(reconciled.favorites);
         }
         state._knownFoldersMigrated.set(reconciled.knownFoldersMigrated);
-        if (reconciled.changed) {
-          persistPrefs();
-        }
+        saveMigration = reconciled.changed;
       }
-      if (typeof saved.quickSearchEnabled === "boolean") {
-        state._quickSearchEnabled.set(saved.quickSearchEnabled);
-      }
+      state._legacySearchOptOut.set(saved.quickSearchEnabled === false);
       if (typeof saved.globalHotkeyEnabled === "boolean") {
         state._globalHotkeyEnabled.set(saved.globalHotkeyEnabled);
       }
@@ -380,6 +377,8 @@ export const prefsHydrated: Promise<void> = Promise.all([
         );
       }
     });
+    // A migration write must include the stored opt-out and all later fields.
+    if (saveMigration) persistPrefs();
     applyAppearance(state._themePref(), state._accentColor(), state._fontFamilyPref());
     if (isLanguagePreference(saved.language)) {
       applyLanguagePreference(saved.language);

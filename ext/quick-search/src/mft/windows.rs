@@ -385,7 +385,7 @@ pub(super) fn checked_chunks<T: Sync>(
     })
 }
 
-pub(super) fn as_client<T: Default>(client: &File, run: impl FnOnce() -> T) -> T {
+pub fn as_client<T: Default>(client: &File, run: impl FnOnce() -> T) -> T {
     struct Revert;
     impl Drop for Revert {
         fn drop(&mut self) {

@@ -61,6 +61,7 @@ struct EngineState {
     service_volumes: Vec<String>,
     service_version: Option<String>,
     reconnecting: bool,
+    incompatible_service: bool,
 }
 
 impl Default for EngineState {
@@ -78,6 +79,7 @@ impl Default for EngineState {
             service_volumes: Vec::new(),
             service_version: None,
             reconnecting: false,
+            incompatible_service: false,
         }
     }
 }
@@ -275,6 +277,22 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
     if guard.state == "idle" {
         return false;
     }
+    guard.incompatible_service = matches!(
+        response,
+        Some(
+            PipeResponse::Error { .. }
+                | PipeResponse::Status {
+                    filtered_search: false,
+                    ..
+                }
+        )
+    ) && SEARCH.load(Ordering::Acquire);
+    let response = response.filter(|reply| {
+        !guard.incompatible_service
+            && matches!(reply,
+                PipeResponse::Status { state, .. } if matches!(state.as_str(), "ready" | "indexing")
+            )
+    });
     let Some(PipeResponse::Status {
         state,
         indexed_files,
@@ -283,6 +301,7 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
         usn_watching,
         error,
         service_version,
+        ..
     }) = response
     else {
         if guard.mode == "service" {
@@ -298,6 +317,12 @@ fn apply_probe(guard: &mut EngineState, response: Option<PipeResponse>) -> bool 
         }
         return false;
     };
+    // Keep serving local results while the replacement service warms up.
+    if state == "indexing"
+        && (guard.reconnecting || guard.state == "ready" && guard.mode != "service")
+    {
+        return false;
+    }
     guard.reconnecting = false;
     guard.volumes.clear();
     guard.mode = "service".to_owned();
@@ -321,16 +346,17 @@ fn probe_and_sync_service(eng: &SearchEngine, epoch: u64) -> bool {
     }
     let search = SEARCH.load(Ordering::Acquire);
     let folder_sizes = FOLDER_SIZES.load(Ordering::Acquire);
-    let response = match service_ipc::send_request(&PipeRequest::Session {
-        search,
-        folder_sizes,
-        idle: UI_IDLE.load(Ordering::Acquire),
-    }) {
-        Ok(PipeResponse::Error { .. }) if search => {
-            service_ipc::send_request(&PipeRequest::Status { folder_sizes }).ok()
+    let idle = UI_IDLE.load(Ordering::Acquire);
+    let request = if search {
+        PipeRequest::SearchSession { folder_sizes, idle }
+    } else {
+        PipeRequest::Session {
+            search,
+            folder_sizes,
+            idle,
         }
-        other => other.ok(),
     };
+    let response = service_ipc::send_request(&request).ok();
     let mut guard = eng.inner.write().unwrap_or_else(|e| e.into_inner());
     eng.generation.load(Ordering::Acquire) == epoch && apply_probe(&mut guard, response)
 }
@@ -373,7 +399,8 @@ fn snapshot(eng: &SearchEngine, installed: bool, update: bool) -> IndexStatus {
     let guard = eng.inner.read().unwrap_or_else(|e| e.into_inner());
     let service_connected = guard.mode == "service";
     let service_installed = service_connected || installed;
-    let service_update_available = service_connected && update;
+    let service_update_available =
+        service_installed && (guard.incompatible_service || service_connected && update);
     let (indexed_files, indexed_volumes) = if guard.mode == "service" {
         (guard.service_indexed_files, guard.service_volumes.clone())
     } else {
@@ -638,6 +665,7 @@ fn reset_index() {
     guard.volumes.clear();
     guard.apps.clear();
     guard.service_version = None;
+    guard.incompatible_service = false;
     guard.scan_ms = 0.0;
     guard.usn_watching = false;
     guard.error = None;
@@ -1281,6 +1309,7 @@ mod tests {
             usn_watching: true,
             error: None,
             service_version: Some(version.into()),
+            filtered_search: true,
         })
     }
 
@@ -1303,6 +1332,37 @@ mod tests {
         assert!(!state.reconnecting);
         assert_eq!(state.service_indexed_files, 125);
         assert_eq!(state.service_version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn local_search_survives_legacy_services_and_recovery_until_ready() {
+        let mut guard = EngineState {
+            state: "ready".into(),
+            mode: "fallback".into(),
+            ..Default::default()
+        };
+        guard.volumes.push(VolumeIndex::new("C:".into()));
+        let mut legacy = online("1.0.0", 10);
+        if let Some(PipeResponse::Status {
+            filtered_search, ..
+        }) = &mut legacy
+        {
+            *filtered_search = false;
+        }
+        assert!(!apply_probe(&mut guard, legacy));
+        assert!(guard.incompatible_service);
+        for status in ["error", "standby", "indexing"] {
+            let mut reply = online("1.0.0", 0);
+            if let Some(PipeResponse::Status { state, .. }) = &mut reply {
+                *state = status.into();
+            }
+            assert!(!apply_probe(&mut guard, reply));
+            assert_eq!(guard.volumes.len(), 1);
+            assert_eq!(guard.mode, "fallback");
+        }
+        assert!(apply_probe(&mut guard, online("1.0.0", 10)));
+        assert!(!guard.incompatible_service);
+        assert!(guard.volumes.is_empty());
     }
 
     #[test]

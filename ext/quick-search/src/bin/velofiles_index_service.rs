@@ -22,6 +22,10 @@ mod service_app {
         include!("service/maintenance_tests.rs");
     }
 
+    mod search_access {
+        include!("service/search_access.rs");
+    }
+
     use std::collections::HashMap;
     use std::fs::{File, OpenOptions};
     use std::io::{BufRead, BufReader, Write};
@@ -292,6 +296,7 @@ mod service_app {
                         }
                     }
 
+                    let failed = vols.is_empty();
                     let has_usn = vols.iter().any(|v| v.journal_id != 0);
                     let elapsed_ms =
                         (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
@@ -308,7 +313,7 @@ mod service_app {
                             }
                         }
                         guard.volumes = vols;
-                        guard.state = "ready".to_owned();
+                        guard.state = if failed { "error" } else { "ready" }.to_owned();
                         guard.scan_ms = elapsed_ms;
                         guard.usn_watching = has_usn || !non_ntfs_roots.is_empty();
                         guard.error = if errs.is_empty() {
@@ -316,6 +321,9 @@ mod service_app {
                         } else {
                             Some(errs.join("; "))
                         };
+                    }
+                    if failed {
+                        return;
                     }
                     let now = monotonic_ms(boot);
                     last_activity_ms.store(now, Ordering::Release);
@@ -401,6 +409,10 @@ mod service_app {
 
         fn handle_request(&self, req: PipeRequest, client: &File) -> PipeResponse {
             match req {
+                PipeRequest::SearchSession { folder_sizes, idle } => {
+                    self.session(client, true, folder_sizes, idle);
+                    self.status_reply()
+                }
                 PipeRequest::Session {
                     search,
                     folder_sizes,
@@ -589,14 +601,10 @@ mod service_app {
                     self.wake_if_standby(false);
                     self.sync_usn_if_stale(250);
                     let started = Instant::now();
-                    let parsed = parse_query(&query, &scope);
-                    let guard = self.corpus.read().unwrap_or_else(|e| e.into_inner());
-                    let total_indexed: u32 = guard.volumes.iter().map(|v| v.live_count).sum();
-                    let empty_mru: HashMap<String, u32> = HashMap::new();
-                    let (hits, queue_ms) = search_volumes_raw(
-                        &guard.volumes,
-                        &empty_mru,
-                        &parsed,
+                    let (hits, queue_ms, total_indexed) = self.visible_hits(
+                        client,
+                        &query,
+                        &scope,
                         &current_dir,
                         (limit as usize).clamp(1, 200),
                         &cancelled,

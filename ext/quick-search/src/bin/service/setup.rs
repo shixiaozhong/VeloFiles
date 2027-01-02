@@ -131,8 +131,8 @@ fn start(expected: Option<&str>) -> Result {
     if wait_until(|| {
         matches!(state(), Ok(Some(SERVICE_RUNNING)))
             && matches!(health(expected),
-                Ok(PipeResponse::Status { service_version, .. })
-                    if expected.is_none() || service_version.as_deref() == expected)
+                Ok(PipeResponse::Status { service_version, filtered_search, .. })
+                    if expected.is_none() || (filtered_search && service_version.as_deref() == expected))
     }) {
         Ok(())
     } else {

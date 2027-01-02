@@ -30,7 +30,7 @@ import {
   setFloatingLauncher,
   setGlobalHotkeyCombo,
   setGlobalHotkeyEnabled,
-  setQuickSearchEnabled,
+  enableBuiltInSearch,
   type DiskTreeMetric,
   type DiskTreeSort,
   type DiskTreeWorkerPreset,
@@ -78,15 +78,18 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
         <View class="gap-4">
           <SettingCard
             title={t("settings.launcher.title")}
-            description={t("settings.launcher.desc")}
-            right={
-              <Switch
-                checked={quickSearchEnabled()}
-                onCheckedChange={(checked) => setQuickSearchEnabled(checked)}
-                accessibilityLabel={t("settings.launcher.enableA11y")}
-              />
-            }
+            description={quickSearchEnabled() ? t("settings.launcher.desc") : t("settings.launcher.legacyOff")}
           >
+            <If when={!quickSearchEnabled()}>
+              <CompactButton
+                testID="index-enable-built-in"
+                accessibilityLabel={t("settings.launcher.enableBuiltIn")}
+                onPress={enableBuiltInSearch}
+                class="h-8 self-start justify-center border px-3"
+              >
+                <Text class="text-foreground">{t("settings.launcher.enableBuiltIn")}</Text>
+              </CompactButton>
+            </If>
             <IndexMaintenance />
           </SettingCard>
 

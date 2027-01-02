@@ -10,6 +10,7 @@ struct Demand {
 struct Sessions {
     clients: HashMap<u32, (Demand, bool, u64)>,
     current: Demand,
+    next_retry_ms: u64,
 }
 impl Sessions {
     fn update(&mut self, now: u64, client: Option<(u32, Demand, bool)>) -> (Demand, bool) {
@@ -43,6 +44,7 @@ impl SharedService {
             scan_ms: guard.scan_ms,
             usn_watching: guard.usn_watching,
             error: guard.error.clone(),
+            filtered_search: true,
             service_version: Some(quick_search::svc_runtime::BUNDLED_SERVICE_VERSION.to_owned()),
         }
     }
@@ -82,7 +84,13 @@ impl SharedService {
             self.ui_idle.store(idle, Ordering::Release);
         }
         self.want_sizes.store(next.sizes, Ordering::Release);
-        if old.search != next.search || self.is_standby.load(Ordering::Acquire) {
+        // Throttle retries across all clients. A failed scan must not pin a
+        // session to a permanently empty "ready" index.
+        let retry = change.is_some()
+            && now >= sessions.next_retry_ms
+            && self.corpus.read().unwrap_or_else(|e| e.into_inner()).state == "error";
+        if retry || old.search != next.search || self.is_standby.load(Ordering::Acquire) {
+            sessions.next_retry_ms = now.saturating_add(30_000);
             self.trigger_scan(Vec::new(), next.sizes, false, next.search);
         } else if old.sizes && !next.sizes {
             let mut guard = self.corpus.write().unwrap_or_else(|e| e.into_inner());

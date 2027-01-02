@@ -183,13 +183,16 @@ function stopStatusPoller() {
   refreshTimer = null;
 }
 
-// Keep a low-frequency watch while a service is installed. Use one outstanding
+// Keep watching local fallback too, so a newly available service updates the UI. Use one outstanding
 // probe at a time, and discard results after a rebuild, setup or teardown.
 const needsIndex = () => quickSearchEnabled() || autoCalculateFolderSizes();
 
-function scheduleServiceRefresh() {
-  if (!needsIndex() || !_indexStatus().serviceInstalled) return;
-  refreshTimer = setTimeout(refreshIndexStatus, 10_000);
+let retryDelay = 1_000;
+function scheduleServiceRefresh(failed = false) {
+  if (!needsIndex()) return;
+  const delay = failed ? retryDelay : _indexStatus().serviceInstalled ? 10_000 : 30_000;
+  retryDelay = failed ? Math.min(retryDelay * 2, 30_000) : 1_000;
+  refreshTimer = setTimeout(() => void refreshIndexStatus(), delay);
 }
 
 async function refreshIndexStatus(afterSetup = false) {
@@ -219,10 +222,12 @@ async function refreshIndexStatus(afterSetup = false) {
   } catch (err) {
     if (generation !== statusGeneration) return;
     logWarn("launcher", "Could not refresh search index status", err);
+    scheduleServiceRefresh(true);
+    return;
   } finally {
     if (generation === statusGeneration) refreshInFlight = false;
   }
-  scheduleServiceRefresh();
+  scheduleServiceRefresh(_indexStatus().state === "error");
 }
 
 function pollIndexUntilReady() {
@@ -236,33 +241,24 @@ function pollIndexUntilReady() {
     },
   });
   indexMonitor = task;
-  let receivedStatus = false;
-  let warned = false;
   async function poll() {
     if (task.disposed) return;
     try {
       const snap = await QuickSearch.statusAsync();
       if (task.disposed) return;
-      receivedStatus = true;
-      warned = false;
       _indexStatus.set(snap);
       if (snap.state !== "indexing") {
         _indexVersion.update((v) => v + 1);
         task.finish(snap.state === "error" ? "failed" : "completed");
-        scheduleServiceRefresh();
+        scheduleServiceRefresh(snap.state === "error" || snap.state === "idle");
         return;
       }
     } catch (err) {
       if (task.disposed) return;
-      if (!warned) {
-        logWarn("launcher", "Failed to read search index status", err);
-        warned = true;
-      }
-      if (!receivedStatus) {
-        task.finish("failed");
-        scheduleServiceRefresh();
-        return;
-      }
+      logWarn("launcher", "Failed to read search index status", err);
+      task.finish("failed");
+      scheduleServiceRefresh(true);
+      return;
     }
     if (!task.disposed) timer = setTimeout(poll, 300);
   }
@@ -474,6 +470,7 @@ export function syncQuickSearchLifecycle() {
 export function cleanupQuickSearchTimers() {
   lifecycleSyncGen++;
   previousMode = -1;
+  retryDelay = 1_000;
   serviceOperation++;
   _serviceUpdating.set(false);
   stopStatusPoller();

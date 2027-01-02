@@ -30,7 +30,7 @@ English · [简体中文](README.zh-CN.md)
 - **Tabs and dual panes** — Switch between folders in tabs or open two side by side to drag files between them.
 - **Windows address bar** — Press Ctrl+L and enter `..`, `%APPDATA%` or `shell:startup` to navigate. Enter `cmd` to open Command Prompt in the current folder or `notepad "meeting notes.txt"` to edit a file.
 - **File Shelf** — Collect files from different folders, then copy, move or compress them together.
-- **File search** — Find files by name or pinyin initials and filter by extension or tag. Enable indexing to search the whole drive.
+- **File search** — Find files by name or pinyin initials and filter by extension or tag. VeloFiles maintains the search index automatically.
 - **Quick Look** — Press Space to preview images, videos, PDFs or code. Use the arrow keys to move between files.
 - **Batch rename** — Replace text across filenames or number a set of photos. Preview the new names and check for conflicts before applying changes.
 - **Archive browsing** — Browse ZIP, 7z and RAR archives like folders. Drag out just the files you want to extract.
@@ -124,7 +124,7 @@ Get-FileHash .\VeloFiles-v*-windows-*-setup.exe -Algorithm SHA256
 
 The Windows installer sets up the index service and may ask for administrator approval. The portable build does not install a service on launch. Without the service or administrator access, search covers common user folders and folder sizes use recursive scans.
 
-Search and automatic folder sizes work independently. In **Settings → Search & Launcher → Index maintenance**, check the status and cache size, rebuild the index, clear saved snapshots or repair the service.
+Full-disk search is built in. Automatic folder sizes and the global hotkey remain optional. If you disabled search in an earlier version, Settings keeps that choice until you select **Enable built-in search**. In **Settings → Search & Launcher → Index maintenance**, check the status and cache size, rebuild the index, clear saved snapshots or repair the service.
 
 </details>
 

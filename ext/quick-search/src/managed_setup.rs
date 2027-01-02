@@ -76,8 +76,10 @@ fn upgrade() -> Option<()> {
     }
     let (version, compatible) = match send_request(&PipeRequest::Ping).ok()? {
         PipeResponse::Status {
-            service_version, ..
-        } => (service_version, true),
+            service_version,
+            filtered_search,
+            ..
+        } => (service_version, filtered_search),
         PipeResponse::Error { .. } => {
             // The original protocol has no passive status probe. Only
             // attach to a legacy search service when search was enabled.

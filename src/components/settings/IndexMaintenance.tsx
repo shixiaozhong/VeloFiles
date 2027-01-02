@@ -17,6 +17,11 @@ export function IndexMaintenance() {
   const confirm = signal(false);
   const failed = signal(false);
   const active = () => quickSearchEnabled() || autoCalculateFolderSizes();
+  const offline = () => {
+    const status = indexStatus();
+    return active() && status.serviceInstalled && !status.serviceConnected &&
+      !status.serviceUpdateAvailable && status.state === "ready";
+  };
   const locked = () => busy() || serviceUpdating();
   const summary = () => {
     if (!active()) return t("common.disabled");
@@ -66,6 +71,9 @@ export function IndexMaintenance() {
               size: busy() || used() === null ? "…" : formatBytes(used() ?? 0),
             })}
           </Text>
+          <If when={offline()}>
+            <Text variant="detail" class="text-muted-foreground">{t("launcher.offline")}</Text>
+          </If>
           <If when={indexStatus().serviceUpdateAvailable}>
             <Text variant="detail" class="text-muted-foreground">{t("launcher.repairHint")}</Text>
           </If>

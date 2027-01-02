@@ -245,7 +245,7 @@ test("opens Quick Launcher in a floating popup window, searches apps, evaluates 
   await app.waitFor("id:quick-launcher-modal", { state: "gone" });
 });
 
-test("toggles Quick Launcher add-on, floating window, and tray settings in Settings tab", async () => {
+test("keeps built-in search available while toggling the global shortcut, floating window and tray", async () => {
   const app = await open(APP_ENTRY, DESKTOP);
   await app.waitFor("App.tsx");
   await app.waitFor("id:search-scope-toggle");
@@ -265,15 +265,10 @@ test("toggles Quick Launcher add-on, floating window, and tray settings in Setti
   await app.press("label:Use floating launcher window");
   await app.press("label:Use floating launcher window");
 
-  await app.press("label:Enable Quick Launcher and Search");
-  await app.press("label:Close Settings tab");
-  await app.waitFor("id:settings-view", { state: "gone" });
-  expect(app.shows("id:search-scope-toggle")).toBe(false);
-
-  await app.press("label:Settings");
-  await app.waitFor("id:settings-view");
-  await app.press("id:settings-nav-launcher");
-  await app.press("label:Enable Quick Launcher and Search");
+  expect(app.shows("label:Enable Quick Launcher and Search")).toBe(false);
+  expect(app.shows("id:index-enable-built-in")).toBe(false);
+  await app.press("label:Enable global wake hotkey");
+  await app.press("label:Enable global wake hotkey");
   await app.press("label:Close Settings tab");
   await app.waitFor("id:settings-view", { state: "gone" });
   await app.waitFor("id:search-scope-toggle");
@@ -1342,6 +1337,7 @@ test("opens welcome onboarding guide on fresh packaged launch, steps through all
   await app.waitFor("id:onboarding-step-appearance");
   await app.press("id:onboarding-step-tab-tools");
   await app.waitFor("id:onboarding-step-tools");
+  expect(app.shows("id:onboarding-quick-search-switch")).toBe(false);
   await app.waitFor("id:onboarding-plugin-guide");
   expect(app.shows("text:PSD & Camera RAW Preview")).toBe(true);
   expect(app.shows("text:File Preview Extensions")).toBe(true);

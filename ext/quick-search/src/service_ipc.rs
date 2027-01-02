@@ -70,6 +70,11 @@ pub enum PipeRequest {
         folder_sizes: bool,
         idle: bool,
     },
+    /// Old servers reject this command without waking an unfiltered index.
+    SearchSession {
+        folder_sizes: bool,
+        idle: bool,
+    },
     Inspect,
     Ping,
     ClearCache,
@@ -111,6 +116,9 @@ pub enum PipeRequest {
         #[serde(default)]
         include_drives: Vec<String>,
     },
+    // A server can be replaced between the session probe and a query.
+    // Accept legacy clients but never send a query that an old server could serve.
+    #[serde(rename = "visible_search", alias = "search")]
     Search {
         query: String,
         scope: String,
@@ -158,6 +166,8 @@ pub enum PipeResponse {
         error: Option<String>,
         #[serde(default)]
         service_version: Option<String>,
+        #[serde(default)]
+        filtered_search: bool,
     },
     Search {
         items: Vec<PipeHit>,
@@ -845,6 +855,7 @@ mod tests {
             parsed,
             PipeResponse::Status {
                 service_version: None,
+                filtered_search: false,
                 ..
             }
         ));

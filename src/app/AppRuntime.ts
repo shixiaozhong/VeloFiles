@@ -2,7 +2,7 @@ import { observeWorkspace } from "../store/plugins/extensions/platform";
 import { activeExtensions, emit } from "../store/plugins/extensions/registry";
 import { features, reconcileFeatures, stopFeatures } from "../store/plugins/extensions/kernel";
 // App-level desktop runtime setup: lifecycle watchers, idle memory trim, system tray, and CLI/relaunch handling.
-import { accentColor as systemAccentColor, cleanup, effect, lifecycle, Notifications, platform } from "nsh";
+import { accentColor as systemAccentColor, cleanup, effect, lifecycle, Notifications, platform, signal } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { DiskTree } from "disk-tree";
 import { FileSystem } from "explorer-fs";
@@ -184,8 +184,11 @@ export function setupAppRuntime(options: {
   });
 
   // Keep search index & global hotkey synced even if main window is hidden in tray.
+  // Read legacy opt-outs before opening a service session, even on a tray launch.
+  const searchPrefsReady = signal(false);
+  void prefsHydrated.then(() => { if (!disposed) searchPrefsReady.set(true); });
   effect(() => {
-    syncQuickSearchLifecycle();
+    if (searchPrefsReady()) syncQuickSearchLifecycle();
   });
 
   // Notify VeloFilesIndexService to enter light sleep and trim main-process idle memory when hidden in tray.

@@ -47,6 +47,8 @@ pub mod svc_runtime {
         identify as refs_identify, query as refs_query, serve as serve_refs,
     };
     #[cfg(windows)]
+    pub use crate::mft::windows::as_client;
+    #[cfg(windows)]
     pub use crate::mft::{query as layout_query, serve as serve_layout};
     pub use crate::ntfs::load_volumes;
     pub use crate::ntfs::scan_with_sizes;
@@ -473,6 +475,11 @@ mod tests {
             limit: 40,
         };
         let raw = serde_json::to_string(&req).expect("serialize req");
+        assert!(raw.contains("visible_search"));
+        assert!(matches!(
+            serde_json::from_str::<PipeRequest>(&raw.replace("visible_search", "search")),
+            Ok(PipeRequest::Search { .. })
+        ));
         let parsed: PipeRequest = serde_json::from_str(&raw).expect("deserialize req");
         match parsed {
             PipeRequest::Search { query, limit, .. } => {
@@ -536,6 +543,7 @@ mod tests {
             scan_ms: 820.5,
             usn_watching: true,
             error: None,
+            filtered_search: true,
             service_version: Some(service_ipc::BUNDLED_SERVICE_VERSION.to_owned()),
         };
         let raw_resp = serde_json::to_string(&resp).expect("serialize resp");

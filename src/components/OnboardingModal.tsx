@@ -45,7 +45,6 @@ import {
   setIconStyle,
   setLanguagePreference,
   setLaunchAtLogin,
-  setQuickSearchEnabled,
   setShowFileExtensions,
   setThemePreference,
   setWindowBackdrop,
@@ -844,16 +843,10 @@ export function OnboardingModal() {
                           {t("settings.launcher.title")}
                         </Text>
                         <Text variant="detail" class="text-muted-foreground">
-                          {t("onboarding.tools.searchDesc")}
+                          {quickSearchEnabled() ? t("onboarding.tools.searchDesc") : t("settings.launcher.legacyOff")}
                         </Text>
                       </View>
                     </View>
-                    <Switch
-                      testID="onboarding-quick-search-switch"
-                      checked={quickSearchEnabled()}
-                      onCheckedChange={(checked) => setQuickSearchEnabled(checked)}
-                      accessibilityLabel={t("settings.launcher.enableA11y")}
-                    />
                   </View>
                 </View>
 

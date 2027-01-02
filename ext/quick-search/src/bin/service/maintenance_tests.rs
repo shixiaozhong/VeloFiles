@@ -8,6 +8,11 @@ use std::path::PathBuf;
 use windows::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
 
 fn exchange(svc: &Arc<SharedService>, req: PipeRequest) -> PipeResponse {
+    exchange_as(svc, req, 0)
+}
+
+fn exchange_as(svc: &Arc<SharedService>, req: PipeRequest, qos: u32) -> PipeResponse {
+    use std::os::windows::fs::OpenOptionsExt;
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let name = format!(
         r"\\.\pipe\velofiles-maintenance-{}-{}",
@@ -29,6 +34,7 @@ fn exchange(svc: &Arc<SharedService>, req: PipeRequest) -> PipeResponse {
     };
     assert!(!handle.is_invalid());
     let mut client = OpenOptions::new()
+        .custom_flags(qos)
         .read(true)
         .write(true)
         .open(&name)
@@ -456,3 +462,6 @@ mod search_snapshots;
 
 #[path = "session_tests.rs"]
 mod sessions;
+
+#[path = "search_access_tests.rs"]
+mod access;

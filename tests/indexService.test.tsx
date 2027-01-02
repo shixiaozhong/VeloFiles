@@ -146,28 +146,91 @@ test("portable launch does not elevate, repair is explicit and cache clearing re
   expect(starts).toBe(0);
 });
 
-test("disabling search discards an old status request without restarting indexing", async () => {
+test("Ctrl+K searches files without enabling a launcher or global shortcut", async () => {
+  const modes: string[] = [];
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "built-in-" + Date.now());
+  const name = "vf-built-in-result.txt";
+  const path = root + "\\" + name;
+  try {
+    FileSystem.writeTextFile(path, "result");
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "quick-search": {
+          "QuickSearch.configureIndex": (search: boolean, sizes: boolean) => {
+            modes.push(String(search) + "/" + String(sizes));
+          },
+          "QuickSearch.statusAsync": () => connected,
+          "QuickSearch.beginSearch": () => 1,
+          "QuickSearch.cancelSearch": () => {},
+          "QuickSearch.searchAsync": (query: string, scope: string) => ({
+            items: query === "vf-built-in" && scope === "files"
+              ? [{ id: path, name, path, parentDir: root, kind: "file", extension: "txt", score: 1 }]
+              : [],
+            totalIndexed: 1, elapsedMs: 1, queueMs: 0,
+          }),
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await app.keyboard.press("mod+k");
+    await app.waitFor("label:Search all disks…");
+    await app.type("id:search-input", "vf-built-in");
+    await app.waitFor("label:" + name);
+    expect(modes.join()).toBe("true/false");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("built-in search retries a failed first probe and recovers without setup", async () => {
+  let probes = 0;
   let starts = 0;
-  let resolveProbe: (status: IndexStatus) => void = () => {};
-  const pending = new Promise<IndexStatus>((resolve) => { resolveProbe = resolve; });
   const app = await open(APP_ENTRY, {
     ...DESKTOP,
     modules: {
       "quick-search": {
-        "QuickSearch.statusAsync": () => pending,
+        "QuickSearch.statusAsync": () => {
+          if (++probes === 1) throw new Error("offline");
+          return probes === 2 ? { ...connected, state: "idle" } : connected;
+        },
         "QuickSearch.startIndex": () => { starts++; return connected; },
-        "QuickSearch.stopIndex": null,
       },
     },
   });
   await app.waitFor("App.tsx");
   await app.press("label:Settings");
   await app.press("id:settings-nav-launcher");
-  await app.press("label:Enable Quick Launcher and Search");
-  await app.waitFor("id:index-advanced");
-  resolveProbe({ ...connected, state: "idle", mode: "idle" });
-  await app.wait(50);
-  expect(starts).toBe(0);
+  await app.waitFor("Service Active", { timeout: 6000 });
+  expect(starts).toBe(1);
+  expect(probes >= 3).toBe(true);
+});
+
+test("legacy opt-out never starts search before hydration and can be retired once", async () => {
+  const modes: boolean[] = [];
+  const key = "explorer.prefs.v1";
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: { [key]: JSON.stringify({ quickSearchEnabled: false }) },
+    modules: {
+      "quick-search": {
+        "QuickSearch.configureIndex": (search: boolean) => { modes.push(search); },
+        "QuickSearch.statusAsync": () => connected,
+      },
+    },
+  });
+  await app.waitFor("App.tsx");
+  await app.press("label:Settings");
+  await app.press("id:settings-nav-launcher");
+  await app.waitFor("id:index-enable-built-in");
+  expect(modes.join()).toBe("false");
+  expect(JSON.parse(app.storage()[key] ?? "{}").quickSearchEnabled).toBe(false);
+  await app.press("id:index-enable-built-in");
+  await app.waitFor("Floating launcher window");
+  expect(app.shows("id:index-enable-built-in")).toBe(false);
+  expect(modes.join()).toBe("false,true");
+  await app.waitUntil(() => JSON.parse(app.storage()[key] ?? "{}").quickSearchEnabled === undefined);
+  expect(JSON.parse(app.storage()[key]).globalHotkeyEnabled).toBe(false);
 });
 
 test("automatic folder sizes work independently when global search is disabled", async () => {
@@ -179,6 +242,7 @@ test("automatic folder sizes work independently when global search is disabled",
     FileSystem.writeTextFile(FileSystem.createDir(dir, "deep") + "\\example.txt", "12345678901");
     const app = await open(APP_ENTRY, {
       ...DESKTOP,
+      storage: { "explorer.prefs.v1": JSON.stringify({ quickSearchEnabled: false }) },
       modules: {
         "quick-search": {
           "QuickSearch.statusAsync": () => ({ ...connected, serviceUpdateAvailable: false }),
@@ -197,7 +261,7 @@ test("automatic folder sizes work independently when global search is disabled",
     await app.waitFor("App.tsx");
     await app.press("label:Settings");
     await app.press("id:settings-nav-launcher");
-    await app.press("label:Enable Quick Launcher and Search");
+    await app.waitFor("id:index-enable-built-in");
     await app.press("label:Close Settings tab");
     await app.waitFor("id:settings-view", { state: "gone" });
     await enterFolder(app, root);
@@ -214,7 +278,7 @@ test("automatic folder sizes work independently when global search is disabled",
     await enterFolder(app, root);
     await app.waitFor("211 B");
     expect(reads > 0).toBe(true);
-    expect(modes.includes("true/false")).toBe(true);
+    expect(modes.some((mode) => mode.startsWith("true/"))).toBe(false);
     expect(modes.includes("false/false")).toBe(true);
     expect(modes[modes.length - 1]).toBe("false/true");
   } finally {
