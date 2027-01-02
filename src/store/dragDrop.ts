@@ -114,7 +114,10 @@ export function externalFolderDestination(owner: object) {
 }
 
 export function hoverExternalFolder(owner: object, windowId: string, destPath: string, label: string) {
-  if (!externalDragInFlight()) return;
+  const drag = externalDragInFlight();
+  if (!drag) return;
+  // OLE tracks Ctrl even when the pointer is stationary. Publish only the folder policy.
+  OsShell.setExternalDragMoveTarget(nativeDragMode(drag.paths, destPath, false) === "move");
   externalHover.set({
     owner,
     windowId,
@@ -122,8 +125,14 @@ export function hoverExternalFolder(owner: object, windowId: string, destPath: s
   });
 }
 
+function clearExternalHover() {
+  if (!externalHover()) return;
+  OsShell.setExternalDragMoveTarget(false);
+  externalHover.set(null);
+}
+
 export function leaveExternalFolder(owner: object) {
-  if (externalHover()?.owner === owner) externalHover.set(null);
+  if (externalHover()?.owner === owner) clearExternalHover();
 }
 
 export function externalFilePreview() {
@@ -357,7 +366,7 @@ function handoffToExternalFileDrag(drag: ActiveFileDrag) {
     dragPromise = Promise.resolve(OsShell.startExternalFileDrag(paths));
   } catch {
     release();
-    externalHover.set(null);
+    clearExternalHover();
     lastExternalPointer = null;
     externalDragInFlight.set(null);
     recentExternalDrag = null;
@@ -375,7 +384,7 @@ function handoffToExternalFileDrag(drag: ActiveFileDrag) {
     .catch(() => null)
     .finally(() => {
       release();
-      externalHover.set(null);
+      clearExternalHover();
       lastExternalPointer = null;
       externalDragInFlight.set(null);
       dragRecord.finishedAt = Date.now();
@@ -777,7 +786,7 @@ export function finishPaneDrag(source: PaneDragSource, over: PaneDropZone) {
 }
 
 export function cleanupWindowDrags(winId: string) {
-  if (externalHover()?.windowId === winId) externalHover.set(null);
+  if (externalHover()?.windowId === winId) clearExternalHover();
   if (lastExternalPointer?.windowId === winId) lastExternalPointer = null;
   externalPointerListeners.delete(winId);
   if (_activeFileDrag()?.windowId === winId) cancelFileDrag();

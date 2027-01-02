@@ -2048,12 +2048,14 @@ test("external tab and Favorites drop hints require a folder and ignore a late l
 for (const control of [false, true]) {
   test(`native drag preview follows folder targets with Ctrl=${control}`, async () => {
     let finish = () => {};
+    let moveTarget = false;
     const app = await open("./fixtures/nativeFileDrag.tsx", {
       ...DESKTOP,
       modules: {
         "os-shell": {
           "OsShell.canContinueExternalDrag": true,
           "OsShell.externalDragPointer": { x: 0.5, y: 0.5, control },
+          "OsShell.setExternalDragMoveTarget": (enabled: boolean) => { moveTarget = enabled; },
           "OsShell.startExternalFileDrag": () => new Promise((resolve) => {
             finish = () => resolve({ effect: "none", cancelled: true });
           }),
@@ -2066,14 +2068,17 @@ for (const control of [false, true]) {
       await app.press(control ? "Folder" : "File");
       await app.waitFor(ghost);
       expect(app.texts(ghost)).toEqual([name + (control ? "Copy to samples" : "Move to samples")]);
+      expect(moveTarget).toBe(true); // Ctrl is applied independently by the OLE source.
       await app.press("Blank");
       expect(app.texts(ghost)).toEqual([name]);
+      expect(moveTarget).toBe(false); // source directory
       await app.press("Tab bar");
       await app.waitFor(ghost, { state: "gone" });
       expect(app.shows("id:folder-only-hint")).toBe(name === "models");
       await app.press("Drive");
       expect(app.shows("id:folder-only-hint")).toBe(false);
       expect(app.texts(ghost)).toEqual([name + "Copy to Backup"]);
+      expect(moveTarget).toBe(false); // another volume
       expect(app.shows("id:drive-highlight")).toBe(true);
     } finally {
       finish();
@@ -2087,6 +2092,7 @@ for (const control of [false, true]) {
 test("native drag preview updates position and Ctrl mode from onFileDragOver without polling", async () => {
   let finish = () => {};
   let polls = 0;
+  const targets: boolean[] = [];
   const app = await open("./fixtures/nativeFileDrag.tsx", {
     ...DESKTOP,
     modules: {
@@ -2096,6 +2102,7 @@ test("native drag preview updates position and Ctrl mode from onFileDragOver wit
           polls += 1;
           return null;
         },
+        "OsShell.setExternalDragMoveTarget": (enabled: boolean) => { targets.push(enabled); },
         "OsShell.startExternalFileDrag": () => new Promise((resolve) => {
           finish = () => resolve({ effect: "none", cancelled: true });
         }),
@@ -2116,10 +2123,12 @@ test("native drag preview updates position and Ctrl mode from onFileDragOver wit
     await app.waitUntil(() => app.texts(ghost)[0] === "model.3mfCopy to samples");
     await app.wait(60);
     expect(polls).toBe(pollsAfterOver);
+    expect(targets).toEqual([true]);
   } finally {
     finish();
   }
   await app.waitFor(ghost, { state: "gone" });
+  expect(targets).toEqual([true, false]); // cancelled without a leave event
 });
 
 test("tab path tooltips stay hidden during native file drag and return after release", async () => {

@@ -363,6 +363,14 @@ impl OsShell {
         None
     }
 
+    /// Whether our current OLE folder target would move the files with Ctrl released.
+    pub fn set_external_drag_move_target(enabled: bool) {
+        #[cfg(windows)]
+        drag_out::set_external_drag_move_target(enabled);
+        #[cfg(not(windows))]
+        let _ = enabled;
+    }
+
     /// Enables Explorer-style deferred activation (`WM_MOUSEACTIVATE` -> `MA_NOACTIVATE`) on
     /// VeloFiles windows so dragging a file from an inactive maximized VeloFiles window into a
     /// floating window above it does not raise VeloFiles over the target window.

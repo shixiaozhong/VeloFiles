@@ -133,6 +133,7 @@ pub(crate) fn is_hit_outside_drag_window(
 
 #[cfg(windows)]
 mod win {
+    use std::cell::Cell;
     use std::collections::HashMap;
     use std::ffi::OsStr;
     use std::mem::ManuallyDrop;
@@ -174,12 +175,12 @@ mod win {
     use windows::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, EnumChildWindows, EnumThreadWindows, EnumWindows, GA_ROOT, GW_OWNER,
         GWLP_WNDPROC, GetAncestor, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowTextW,
-        GetWindowThreadProcessId, HTCLIENT, HWND_TOP, IsWindow, IsWindowVisible, MA_NOACTIVATE,
-        PostMessageW, PostThreadMessageW, SMTO_ABORTIFHUNG, SMTO_NORMAL, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow,
-        SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WM_CANCELMODE, WM_CAPTURECHANGED, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NULL,
-        WM_WINDOWPOSCHANGING, WNDPROC, WindowFromPoint,
+        GetWindowThreadProcessId, HTCLIENT, HWND_TOP, IDC_ARROW, IsWindow, IsWindowVisible,
+        LoadCursorW, MA_NOACTIVATE, PostMessageW, PostThreadMessageW, SMTO_ABORTIFHUNG,
+        SMTO_NORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW,
+        SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WM_CANCELMODE,
+        WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+        WM_NCDESTROY, WM_NULL, WM_WINDOWPOSCHANGING, WNDPROC, WindowFromPoint,
     };
     use windows_core::{Error, HRESULT, PCWSTR, Result, implement};
 
@@ -199,6 +200,17 @@ mod win {
     static EXTERNAL_DRAG_SUPPRESS_ACTIVATE: AtomicBool = AtomicBool::new(false);
     /// OLE selects the drop window on the drag STA. The UI samples it during that drag.
     static OLE_TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
+    // The UI owns folder eligibility. The OLE thread applies Ctrl from QueryContinueDrag.
+    static MOVE_WITHOUT_CTRL: AtomicBool = AtomicBool::new(false);
+
+    pub fn set_external_drag_move_target(enabled: bool) {
+        MOVE_WITHOUT_CTRL.store(enabled, Ordering::Release);
+    }
+
+    fn clear_drag_target() {
+        set_external_drag_move_target(false);
+        OLE_TARGET_HWND.store(0, Ordering::Release);
+    }
 
     fn subclassed_hwnds() -> &'static Mutex<HashMap<isize, (isize, isize)>> {
         SUBCLASSED_HWNDS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -509,24 +521,32 @@ mod win {
             .find(|hwnd| windows.contains_key(&(hwnd.0 as isize)))
     }
 
+    fn own_drag_window() -> Option<(HWND, POINT)> {
+        let mut pt = POINT::default();
+        unsafe { GetCursorPos(&mut pt) }.ok()?;
+        let root = drag_preview_window(pt)?;
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(root, Some(&mut pid));
+            (pid == GetCurrentProcessId()).then_some((root, pt))
+        }
+    }
+
     pub fn external_drag_pointer() -> Option<super::ExternalDragPointer> {
         if !can_continue_external_drag() {
             return None;
         }
-        let mut pt = POINT::default();
-        unsafe { GetCursorPos(&mut pt) }.ok()?;
-        client_drag_pointer(drag_preview_window(pt)?, pt)
+        let (root, pt) = own_drag_window()?;
+        client_drag_pointer(root, pt)
     }
 
     fn client_drag_pointer(root: HWND, mut pt: POINT) -> Option<super::ExternalDragPointer> {
         use windows::Win32::Foundation::RECT;
         use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-        // OLE takes mouse capture. NSH reports target changes but no pointer moves.
+        // Fallback until the first NSH drag-over event arrives.
         unsafe {
-            let mut pid = 0;
-            GetWindowThreadProcessId(root, Some(&mut pid));
-            if pid != GetCurrentProcessId() || !ScreenToClient(root, &mut pt).as_bool() {
+            if !ScreenToClient(root, &mut pt).as_bool() {
                 return None;
             }
             let mut rect = RECT::default();
@@ -573,6 +593,7 @@ mod win {
     #[implement(IDropSource, IDropSourceNotify)]
     struct ExplorerDropSource {
         control_at_drop: Arc<OnceLock<bool>>,
+        control: Cell<bool>,
     }
 
     impl IDropSourceNotify_Impl for ExplorerDropSource_Impl {
@@ -582,7 +603,7 @@ mod win {
         }
 
         fn DragLeaveTarget(&self) -> Result<()> {
-            OLE_TARGET_HWND.store(0, Ordering::Release);
+            clear_drag_target();
             Ok(())
         }
     }
@@ -600,14 +621,28 @@ mod win {
             }
             // A physical key poll can already be ahead of the queued mouse event.
             // Take both button and Ctrl from the same OLE event.
+            let control = (grfkeystate.0 & MK_CONTROL.0) != 0;
+            self.control.set(control);
             if (grfkeystate.0 & MK_LBUTTON.0) == 0 {
-                let _ = self.control_at_drop.set(grfkeystate.0 & MK_CONTROL.0 != 0);
+                let _ = self.control_at_drop.set(control);
                 return DRAGDROP_S_DROP;
             }
             S_OK
         }
 
-        fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
+        fn GiveFeedback(&self, effect: DROPEFFECT) -> HRESULT {
+            // NSH reports Copy even for our same-volume moves. Remove the copy
+            // plus sign and let the existing "Move to …" badge describe the action.
+            // Only change the cursor, never the effect returned by DoDragDrop.
+            if effect == DROPEFFECT_COPY
+                && !self.control.get()
+                && MOVE_WITHOUT_CTRL.load(Ordering::Acquire)
+                && own_drag_window().is_some()
+                && let Ok(arrow) = unsafe { LoadCursorW(None, IDC_ARROW) }
+            {
+                unsafe { SetCursor(arrow) };
+                return S_OK;
+            }
             DRAGDROP_S_USEDEFAULTCURSORS
         }
     }
@@ -839,6 +874,7 @@ mod win {
                 let control_at_drop = Arc::new(OnceLock::new());
                 let drop_source: IDropSource = ExplorerDropSource {
                     control_at_drop: Arc::clone(&control_at_drop),
+                    control: Cell::new(false),
                 }
                 .into();
 
@@ -911,7 +947,7 @@ mod win {
 
                     let allowed =
                         DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0);
-                    OLE_TARGET_HWND.store(0, Ordering::Release);
+                    clear_drag_target();
                     let (dropped, performed) =
                         match SHDoDragDrop(None, &data_obj, Some(&drop_source), allowed) {
                             Ok(effect) => {
@@ -920,7 +956,7 @@ mod win {
                                 (did_drop, effect)
                             }
                             Err(_) => {
-                                OLE_TARGET_HWND.store(0, Ordering::Release);
+                                clear_drag_target();
                                 let mut fallback_effect = DROPEFFECT_NONE;
                                 let hr2 = DoDragDrop(
                                     &data_obj,
@@ -932,7 +968,7 @@ mod win {
                             }
                         };
 
-                    OLE_TARGET_HWND.store(0, Ordering::Release);
+                    clear_drag_target();
                     drag_done.store(true, Ordering::Release);
                     let synthetic_release =
                         watchdog.is_some_and(|handle| handle.join().unwrap_or(true));
@@ -969,6 +1005,10 @@ mod win {
         use super::*;
         use windows::Win32::System::Ole::ReleaseStgMedium;
         use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetCursor, GetDesktopWindow, IDC_WAIT, WS_POPUP,
+        };
+        use windows_core::{Interface, w};
 
         #[test]
         fn ole_drop_uses_ctrl_from_button_up_not_previous_hover_or_live_keyboard() {
@@ -979,6 +1019,7 @@ mod win {
                 let control_at_drop = Arc::new(OnceLock::new());
                 let source: IDropSource = ExplorerDropSource {
                     control_at_drop: Arc::clone(&control_at_drop),
+                    control: Cell::new(false),
                 }
                 .into();
                 unsafe {
@@ -990,21 +1031,17 @@ mod win {
             }
         }
 
-        #[test]
-        fn drag_preview_uses_ole_target_client_even_when_hit_testing_misses() {
-            use windows::Win32::Graphics::Gdi::ClientToScreen;
-            use windows::Win32::UI::WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, WS_POPUP,
-            };
-            use windows_core::{Interface, w};
-
+        fn with_ole_target(check: impl FnOnce(&IDropSource, &IDropSourceNotify, HWND)) {
+            // IDropSourceNotify publishes one active target to the UI thread.
+            static DRAG: Mutex<()> = Mutex::new(());
+            let _guard = DRAG.lock().unwrap();
             let source: IDropSource = ExplorerDropSource {
                 control_at_drop: Arc::new(OnceLock::new()),
+                control: Cell::new(false),
             }
             .into();
             let notify: IDropSourceNotify = source.cast().unwrap();
             unsafe {
-                // Hidden window, outside the origin, with a point near the tab strip.
                 let window = CreateWindowExW(
                     Default::default(),
                     w!("STATIC"),
@@ -1020,18 +1057,65 @@ mod win {
                     None,
                 )
                 .unwrap();
+                notify.DragEnterTarget(window).unwrap();
+                check(&source, &notify, window);
+                notify.DragLeaveTarget().unwrap();
+                assert_eq!(OLE_TARGET_HWND.load(Ordering::Acquire), 0);
+                DestroyWindow(window).unwrap();
+            }
+        }
+
+        #[test]
+        fn drag_preview_uses_ole_target_client_even_when_hit_testing_misses() {
+            use windows::Win32::Graphics::Gdi::ClientToScreen;
+
+            with_ole_target(|_, _, window| unsafe {
+                // Hidden window, outside the origin, with a point near the tab strip.
                 let mut pt = POINT { x: 400, y: 15 };
                 assert!(ClientToScreen(window, &mut pt).as_bool());
-                notify.DragEnterTarget(window).unwrap();
                 let root = drag_preview_window(pt).unwrap();
                 let pointer = client_drag_pointer(root, pt).unwrap();
                 assert_eq!((pointer.x, pointer.y), (0.5, 0.03));
                 pt.y -= 16;
                 assert!(client_drag_pointer(root, pt).is_none());
+            });
+        }
+
+        #[test]
+        fn move_cursor_follows_ctrl_only_on_accepted_own_folder_targets() {
+            with_ole_target(|source, notify, window| unsafe {
+                let default = DRAGDROP_S_USEDEFAULTCURSORS;
+                assert_eq!(source.QueryContinueDrag(false, MK_LBUTTON), S_OK);
+                assert_eq!(source.GiveFeedback(DROPEFFECT_COPY), default);
+                set_external_drag_move_target(true);
+                for effect in [DROPEFFECT_NONE, DROPEFFECT_MOVE, DROPEFFECT_LINK] {
+                    assert_eq!(source.GiveFeedback(effect), default);
+                }
+                let original = SetCursor(LoadCursorW(None, IDC_WAIT).unwrap());
+                let feedback = source.GiveFeedback(DROPEFFECT_COPY);
+                let cursor = GetCursor();
+                SetCursor(original);
+                assert_eq!(feedback, S_OK);
+                assert_eq!(cursor, LoadCursorW(None, IDC_ARROW).unwrap());
+
+                assert_eq!(
+                    source.QueryContinueDrag(false, MK_LBUTTON | MK_CONTROL),
+                    S_OK
+                );
+                assert_eq!(source.GiveFeedback(DROPEFFECT_COPY), default);
+                assert_eq!(source.QueryContinueDrag(false, MK_LBUTTON), S_OK);
+                assert_eq!(source.GiveFeedback(DROPEFFECT_COPY), S_OK);
+                SetCursor(original);
+
                 notify.DragLeaveTarget().unwrap();
-                assert_eq!(OLE_TARGET_HWND.load(Ordering::Acquire), 0);
-                DestroyWindow(window).unwrap();
-            }
+                notify.DragEnterTarget(window).unwrap();
+                assert_eq!(source.GiveFeedback(DROPEFFECT_COPY), default);
+                notify.DragLeaveTarget().unwrap();
+                notify.DragEnterTarget(GetDesktopWindow()).unwrap();
+                // Even a late UI update must not override another process's cursor.
+                set_external_drag_move_target(true);
+                assert_eq!(source.GiveFeedback(DROPEFFECT_COPY), default);
+            });
         }
 
         #[test]
@@ -1201,7 +1285,7 @@ pub fn is_control_key_down() -> bool {
 }
 
 #[cfg(windows)]
-pub use win::external_drag_pointer;
+pub use win::{external_drag_pointer, set_external_drag_move_target};
 
 #[cfg(not(windows))]
 pub fn is_control_key_down() -> bool {
