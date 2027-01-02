@@ -326,10 +326,9 @@ pub(crate) fn watch_non_ntfs_volume(
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
-        FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
-        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_INFORMATION,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
+        FILE_NOTIFY_CHANGE_FILE_NAME, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING, ReadDirectoryChangesW,
     };
     use windows::core::PCWSTR;
 
@@ -397,29 +396,14 @@ pub(crate) fn watch_non_ntfs_volume(
             }
         }
         let done = unsafe { GetOverlappedResult(handle, &ov, &mut returned, true) };
-        if done.is_err() || returned == 0 || should_stop() {
+        let buf_bytes = std::mem::size_of_val(&buf);
+        if done.is_err() || returned == 0 || (returned as usize) > buf_bytes || should_stop() {
             break;
         }
 
-        let mut changes = Vec::new();
-        let base = buf.as_ptr() as *const u8;
-        let mut offset = 0usize;
-        while offset < returned as usize {
-            let info = unsafe { &*(base.add(offset) as *const FILE_NOTIFY_INFORMATION) };
-            let name_len = (info.FileNameLength as usize) / 2;
-            let name_ptr = std::ptr::addr_of!(info.FileName) as *const u16;
-            let rel =
-                String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name_ptr, name_len) });
-            match info.Action {
-                FILE_ACTION_REMOVED | FILE_ACTION_RENAMED_OLD_NAME => changes.push((rel, false)),
-                FILE_ACTION_ADDED | FILE_ACTION_RENAMED_NEW_NAME => changes.push((rel, true)),
-                _ => {}
-            }
-            if info.NextEntryOffset == 0 {
-                break;
-            }
-            offset += info.NextEntryOffset as usize;
-        }
+        let slice =
+            unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), returned as usize) };
+        let changes = parse_file_notify_buffer(slice);
         on_change(changes);
     }
 
@@ -427,6 +411,67 @@ pub(crate) fn watch_non_ntfs_volume(
         let _ = CloseHandle(event);
         let _ = CloseHandle(handle);
     }
+}
+
+#[cfg(windows)]
+fn parse_file_notify_buffer(buf: &[u8]) -> Vec<(String, bool)> {
+    use std::mem::offset_of;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
+        FILE_ACTION_RENAMED_OLD_NAME, FILE_NOTIFY_INFORMATION,
+    };
+
+    const HEADER_BYTES: usize = offset_of!(FILE_NOTIFY_INFORMATION, FileName);
+    const _: () = assert!(HEADER_BYTES == 12);
+
+    let mut changes = Vec::new();
+    let mut offset = 0usize;
+    while offset < buf.len() {
+        if !offset.is_multiple_of(4) || offset + HEADER_BYTES > buf.len() {
+            break;
+        }
+        let next = u32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap()) as usize;
+        let action = u32::from_le_bytes(buf[offset + 4..offset + 8].try_into().unwrap());
+        let name_bytes =
+            u32::from_le_bytes(buf[offset + 8..offset + 12].try_into().unwrap()) as usize;
+        let name_start = offset + HEADER_BYTES;
+        let Some(name_end) = name_start.checked_add(name_bytes) else {
+            break;
+        };
+        if !name_bytes.is_multiple_of(2) || name_end > buf.len() {
+            break;
+        }
+        let utf16: Vec<u16> = buf[name_start..name_end]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        let rel = String::from_utf16_lossy(&utf16);
+        match action {
+            x if x == FILE_ACTION_REMOVED.0 || x == FILE_ACTION_RENAMED_OLD_NAME.0 => {
+                changes.push((rel, false));
+            }
+            x if x == FILE_ACTION_ADDED.0 || x == FILE_ACTION_RENAMED_NEW_NAME.0 => {
+                changes.push((rel, true));
+            }
+            _ => {}
+        }
+        if next == 0 {
+            break;
+        }
+        if !next.is_multiple_of(4) || next < HEADER_BYTES + name_bytes {
+            break;
+        }
+        let Some(next_offset) = offset.checked_add(next) else {
+            break;
+        };
+        if next_offset > buf.len() {
+            break;
+        }
+        offset = next_offset;
+    }
+    changes
 }
 
 #[cfg(windows)]
@@ -569,14 +614,18 @@ fn scan_ntfs_volume(drive_root: &str, active: &dyn Fn() -> bool) -> Result<Volum
                     break;
                 }
 
-                let name_off = offset + rec.FileNameOffset as usize;
+                let raw_name_off = rec.FileNameOffset as usize;
                 let name_bytes = rec.FileNameLength as usize;
-                if !name_off.is_multiple_of(2)
+                if raw_name_off < std::mem::offset_of!(USN_RECORD_V2, FileName)
+                    || !raw_name_off.is_multiple_of(2)
                     || !name_bytes.is_multiple_of(2)
-                    || name_off + name_bytes > offset + rec_len
+                    || raw_name_off
+                        .checked_add(name_bytes)
+                        .is_none_or(|end| end > rec_len)
                 {
                     break;
                 }
+                let name_off = offset + raw_name_off;
                 if name_bytes > 0 {
                     let utf16_len = name_bytes / 2;
                     let name_slice = unsafe {
@@ -837,7 +886,7 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                     None,
                 )
             };
-            if ok.is_err() || returned < 8 {
+            if ok.is_err() || returned < 8 || returned > buf_byte_len {
                 break;
             }
 
@@ -895,12 +944,13 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                         rec.ParentFileReferenceNumber,
                         is_dir.then_some(rec.FileReferenceNumber),
                     );
-                    let start = offset + rec.FileNameOffset as usize;
+                    let raw_start = rec.FileNameOffset as usize;
                     let bytes = rec.FileNameLength as usize;
                     if reason & USN_REASON_HARD_LINK_CHANGE != 0
-                        || start + bytes > offset + rec_len
+                        || raw_start < std::mem::offset_of!(USN_RECORD_V2, FileName)
+                        || raw_start.checked_add(bytes).is_none_or(|end| end > rec_len)
                         || bytes == 0
-                        || !start.is_multiple_of(2)
+                        || !raw_start.is_multiple_of(2)
                         || !bytes.is_multiple_of(2)
                     {
                         #[cfg(feature = "service-tests")]
@@ -908,6 +958,7 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                         vol.size_changes.reset();
                     } else {
                         let dir = is_dir.then(|| {
+                            let start = offset + raw_start;
                             let name = unsafe {
                                 std::slice::from_raw_parts(
                                     base_ptr.add(start) as *const u16,
@@ -950,15 +1001,19 @@ fn read_updates(vol: &mut VolumeIndex, mut replay: Option<&mut LayoutReplay<'_>>
                     vol.remove(frn);
                     applied += 1;
                 } else if (reason & (USN_REASON_FILE_CREATE | USN_REASON_RENAME_NEW_NAME)) != 0 {
-                    let name_off = offset + rec.FileNameOffset as usize;
+                    let raw_name_off = rec.FileNameOffset as usize;
                     let name_bytes = rec.FileNameLength as usize;
                     if name_bytes == 0
+                        || raw_name_off < std::mem::offset_of!(USN_RECORD_V2, FileName)
                         || !name_bytes.is_multiple_of(2)
-                        || !name_off.is_multiple_of(2)
-                        || name_off + name_bytes > offset + rec_len
+                        || !raw_name_off.is_multiple_of(2)
+                        || raw_name_off
+                            .checked_add(name_bytes)
+                            .is_none_or(|end| end > rec_len)
                     {
                         break;
                     }
+                    let name_off = offset + raw_name_off;
                     if name_bytes > 0 {
                         let utf16_len = name_bytes / 2;
                         let name_slice = unsafe {
@@ -1023,5 +1078,59 @@ pub fn load_volumes(
     {
         let _ = (force, active);
         drives.iter().map(|d| scan_with_sizes(d, sizes)).collect()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod notify_tests {
+    use super::parse_file_notify_buffer;
+    use windows::Win32::Storage::FileSystem::{FILE_ACTION_ADDED, FILE_ACTION_REMOVED};
+
+    fn encode_entry(next: u32, action: u32, name: &str) -> Vec<u8> {
+        let utf16: Vec<u16> = name.encode_utf16().collect();
+        let name_bytes = (utf16.len() * 2) as u32;
+        let mut out = Vec::new();
+        out.extend_from_slice(&next.to_le_bytes());
+        out.extend_from_slice(&action.to_le_bytes());
+        out.extend_from_slice(&name_bytes.to_le_bytes());
+        for unit in utf16 {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        out
+    }
+
+    #[test]
+    fn parse_file_notify_buffer_validates_bounds_and_alignment() {
+        let mut valid = encode_entry(20, FILE_ACTION_ADDED.0, "a.rs");
+        assert_eq!(valid.len(), 20);
+        valid.extend_from_slice(&encode_entry(0, FILE_ACTION_REMOVED.0, "b.rs"));
+        assert_eq!(
+            parse_file_notify_buffer(&valid),
+            vec![("a.rs".to_owned(), true), ("b.rs".to_owned(), false)]
+        );
+
+        // Truncated header or name bytes must stop safely.
+        assert!(parse_file_notify_buffer(&valid[..8]).is_empty());
+        assert!(parse_file_notify_buffer(&valid[..14]).is_empty());
+
+        // Odd FileNameLength must be rejected.
+        let mut odd = encode_entry(0, FILE_ACTION_ADDED.0, "ab");
+        odd[8..12].copy_from_slice(&3u32.to_le_bytes());
+        assert!(parse_file_notify_buffer(&odd).is_empty());
+
+        // Misaligned or short NextEntryOffset stops after first valid record instead of looping/OOB.
+        let bad_next = encode_entry(4, FILE_ACTION_ADDED.0, "ok.rs");
+        assert_eq!(
+            parse_file_notify_buffer(&bad_next),
+            vec![("ok.rs".to_owned(), true)]
+        );
+        let oob_next = encode_entry(9999, FILE_ACTION_ADDED.0, "ok.rs");
+        assert_eq!(
+            parse_file_notify_buffer(&oob_next),
+            vec![("ok.rs".to_owned(), true)]
+        );
     }
 }

@@ -49,24 +49,41 @@ begin
   end;
 end;
 
+function VeloFilesOwnsService(): Boolean;
+var
+  OwnerFile, Helper: String;
+  Owner: AnsiString;
+begin
+  Result := False;
+  OwnerFile := ExpandConstant('{commonappdata}\VeloFiles\VeloFilesIndexService.owner');
+  if not FileExists(OwnerFile) then Exit;
+  if not LoadStringFromFile(OwnerFile, Owner) then Exit;
+  Helper := ExpandConstant('{app}\nsh\assets\ext\quick-search\target\release\VeloFilesIndexService.exe');
+  Result := CompareText(Trim(String(Owner)), Helper) = 0;
+end;
+
 <event('CurStepChanged')>
 procedure VeloFilesIndexInstalled(Step: TSetupStep);
 begin
   if Step <> ssPostInstall then Exit;
   RegWriteStringValue(HKEY_CURRENT_USER, 'Software\VeloFiles\IndexSetup', 'Directory', ExpandConstant('{app}'));
-  RegWriteStringValue(HKEY_CURRENT_USER, 'Software\VeloFiles\IndexSetup', 'Attempt', '@RELEASE@');
-  VeloFilesIndexAction(True);
+  if VeloFilesIndexAction(True) or (not WizardSilent) then
+    RegWriteStringValue(HKEY_CURRENT_USER, 'Software\VeloFiles\IndexSetup', 'Attempt', '@RELEASE@');
 end;
 
 <event('CurUninstallStepChanged')>
 procedure VeloFilesIndexRemoving(Step: TUninstallStep);
 var
   Dir: String;
+  Owned, Removed: Boolean;
 begin
   if Step <> usUninstall then Exit;
-  if FileExists(ExpandConstant('{commonappdata}\VeloFiles\VeloFilesIndexService.owner')) then
-    VeloFilesIndexAction(False);
-  if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\VeloFiles\IndexSetup', 'Directory', Dir) then
-    if CompareText(Dir, ExpandConstant('{app}')) = 0 then
-      RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\VeloFiles\IndexSetup');
+  Owned := VeloFilesOwnsService();
+  Removed := True;
+  if Owned then
+    Removed := VeloFilesIndexAction(False);
+  if (not Owned) or Removed then
+    if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\VeloFiles\IndexSetup', 'Directory', Dir) then
+      if CompareText(Dir, ExpandConstant('{app}')) = 0 then
+        RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\VeloFiles\IndexSetup');
 end;

@@ -720,3 +720,113 @@ test("incomplete scans stay retryable and unopened volumes are not warmed", asyn
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("unrelated cursor advances keep indexed queries and avoid repeated incomplete rescans", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "cursor-rescan-" + Date.now());
+  try {
+    const alpha = FileSystem.createDir(root, "alpha");
+    const beta = FileSystem.createDir(root, "beta");
+    const denied = FileSystem.createDir(root, "denied-dir");
+    const drive = root.slice(0, 3).toLowerCase();
+    let cursorSeq = 1;
+    let invalidateAlpha = false;
+    let betaDeferredOnce = false;
+    let batchCalls = 0;
+    const scannedCounts = new Map<string, number>();
+    const jobs = new Map<number, string[]>();
+    const recordScan = (paths: string[]) => {
+      for (const p of paths) scannedCounts.set(p, (scannedCounts.get(p) ?? 0) + 1);
+      const id = FileSystem.startFolderSizeJob(paths);
+      jobs.set(id, paths);
+      return id;
+    };
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      storage: { "explorer.prefs.v1": JSON.stringify({ autoCalculateFolderSizes: true }) },
+      modules: {
+        "quick-search": {
+          "QuickSearch.statusAsync": () => ({
+            ...connected, serviceUpdateAvailable: false, indexedVolumes: [drive],
+          }),
+          "QuickSearch.folderSizeChanges": (_volume: string, cursor: string) => {
+            if (invalidateAlpha) {
+              invalidateAlpha = false;
+              cursorSeq++;
+              return { cursor: "c" + cursorSeq, reset: true, keys: [], subtrees: [], mftReady: true };
+            }
+            // Advance cursor on every poll to simulate unrelated volume writes.
+            cursorSeq++;
+            return { cursor: "c" + cursorSeq, reset: !cursor, keys: [], subtrees: [], mftReady: true };
+          },
+          "QuickSearch.folderSizeBatch": (_volume: string, paths: string[], extended: boolean) => {
+            batchCalls++;
+            const totals: { path: string; bytes: number; fileCount: number }[] = [];
+            const deferred: string[] = [];
+            for (const path of paths) {
+              if (path === alpha) {
+                totals.push({ path, bytes: 321, fileCount: 2 });
+              } else if (path === beta) {
+                if (!extended && !betaDeferredOnce) {
+                  betaDeferredOnce = true;
+                  deferred.push(path);
+                } else {
+                  totals.push({ path, bytes: 654, fileCount: 3 });
+                }
+              }
+            }
+            return {
+              totals,
+              deferred,
+              checks: paths.length,
+              rechecked: 0,
+              denied: paths.includes(denied) ? 1 : 0,
+              unavailable: 0,
+              checkMs: 1,
+            };
+          },
+        },
+        "explorer-fs": {
+          "FileSystem.startFolderSizeJob": recordScan,
+          "FileSystem.startIndexedFolderSizeJob": recordScan,
+          "FileSystem.pollFolderSizeJob": (id: number) => {
+            const paths = jobs.get(id) ?? [];
+            const newlyCompleted = paths.map((path) => ({
+              path,
+              bytes: 0,
+              fileCount: 0,
+              incomplete: path === denied,
+            }));
+            return {
+              jobId: id,
+              totalFolders: paths.length,
+              completedFolders: paths.length,
+              newlyCompleted,
+              cancelled: false,
+              done: true,
+            };
+          },
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("321 B");
+    await app.waitFor("654 B");
+    await app.waitFor("—");
+    // Unrelated cursor advance must not cause indexed folders to fall back to disk scanning.
+    expect(batchCalls >= 2).toBe(true);
+    expect(scannedCounts.get(alpha) ?? 0).toBe(0);
+    expect(scannedCounts.get(beta) ?? 0).toBe(0);
+    const deniedBefore = scannedCounts.get(denied) ?? 0;
+    expect(deniedBefore).toBe(1);
+
+    // Trigger an unrelated file write in alpha so the directory watcher/poll fires while staying in root.
+    FileSystem.writeTextFile(alpha + "\\touch.txt", "x");
+    await app.waitFor("321 B");
+    // Wait briefly for any reactive effect tick; denied-dir must not be rescanned while staying in root.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(scannedCounts.get(denied) ?? 0).toBe(deniedBefore);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

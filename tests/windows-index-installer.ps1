@@ -7,12 +7,14 @@ $ErrorActionPreference = 'Stop'
 $iscc = Resolve-IsccExecutable $Compiler
 if (!$iscc) { throw "Inno Setup 6 is required" }
 $id = [guid]::NewGuid().ToString('N')
-$work = (New-Item -ItemType Directory -Path (Join-Path $repoRoot ".nsh\phase8-acceptance\installer-$id")).FullName
+$work = (New-Item -ItemType Directory -Path (Join-Path $repoRoot ".nsh\index-installer-test-$id")).FullName
+try {
 $iss = Join-Path $work 'fixture.iss'
 $app = Join-Path $work 'Test App'
 $mockKey = "Software\VeloFilesIndexTest-$id"
 $log = Join-Path $work 'actions.txt'
 $utf8 = New-Object System.Text.UTF8Encoding($true)
+$helperPath = Join-Path $app 'nsh\assets\ext\quick-search\target\release\VeloFilesIndexService.exe'
 $source = @"
 [Setup]
 AppName=IndexTest$id
@@ -41,7 +43,7 @@ begin
     Exit;
 end;
 "@
-[IO.File]::WriteAllText((Join-Path $work 'sample.txt'),'test')
+[IO.File]::WriteAllText((Join-Path $work 'sample.txt'),$helperPath)
 # Compile alongside the existing Explorer cleanup with the same NSH
 # callback signatures. Never execute this unmodified setup.
 $complete = $source.Replace('compile-only','integration-compile-only')
@@ -90,3 +92,7 @@ Invoke-IndexFixture (Join-Path $app 'unins000.exe')
 if ((Get-Content $log) -join ',' -ne '--install-managed,--install-managed,--uninstall-managed') {throw 'Wrong hook order'}
 if ((Test-Path -LiteralPath "HKCU:\$mockKey") -or (Test-Path -LiteralPath (Join-Path $app 'sample.txt'))) {throw 'Fixture cleanup failed'}
 "PASS: compiled Inno hooks, simulated install/upgrade/uninstall, verified cleanup"
+} finally {
+  Remove-Item -LiteralPath "HKCU:\$mockKey" -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}

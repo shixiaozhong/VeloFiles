@@ -265,34 +265,52 @@ fn direct(
                     || (n == 4 && unsafe { *buf.as_ptr().cast::<u16>().add((end - 2) / 2) } == 46));
             if !dot {
                 count += 1;
-                if count > 65536 || info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+                if count > 65536 {
                     return None;
                 }
                 let child = info.FileId as u64;
                 if child == 0 || child == id {
                     return None;
                 }
+                let is_reparse = info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
                 if info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
-                    result.add_child(child);
-                } else {
-                    let file = by_id(hint, child, FILE_READ_ATTRIBUTES.0)?;
-                    let mut meta = BY_HANDLE_FILE_INFORMATION::default();
-                    unsafe { GetFileInformationByHandle(handle(&file), &mut meta) }.ok()?;
-                    let actual =
-                        (u64::from(meta.nFileIndexHigh) << 32) | u64::from(meta.nFileIndexLow);
-                    if actual != child
-                        || meta.dwVolumeSerialNumber != serial
-                        || meta.nNumberOfLinks != 1
-                        || meta.dwFileAttributes
-                            & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0)
-                            != 0
-                    {
-                        return None;
+                    // Preserve normal directory links even when a sibling entry is a
+                    // reparse point; mark this directory incomplete like initial MFT load.
+                    if is_reparse {
+                        result.incomplete = true;
                     }
-                    let bytes =
-                        (u64::from(meta.nFileSizeHigh) << 32) | u64::from(meta.nFileSizeLow);
-                    result.bytes = result.bytes.checked_add(bytes)?;
-                    result.files += 1;
+                    result.add_child(child);
+                } else if is_reparse {
+                    result.incomplete = true;
+                } else {
+                    let exact = by_id(hint, child, FILE_READ_ATTRIBUTES.0).and_then(|file| {
+                        let mut meta = BY_HANDLE_FILE_INFORMATION::default();
+                        unsafe { GetFileInformationByHandle(handle(&file), &mut meta) }.ok()?;
+                        let actual =
+                            (u64::from(meta.nFileIndexHigh) << 32) | u64::from(meta.nFileIndexLow);
+                        if actual != child
+                            || meta.dwVolumeSerialNumber != serial
+                            || meta.nNumberOfLinks != 1
+                            || meta.dwFileAttributes
+                                & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0)
+                                != 0
+                        {
+                            return None;
+                        }
+                        Some((u64::from(meta.nFileSizeHigh) << 32) | u64::from(meta.nFileSizeLow))
+                    });
+                    match exact.and_then(|bytes| {
+                        Some((
+                            result.bytes.checked_add(bytes)?,
+                            result.files.checked_add(1)?,
+                        ))
+                    }) {
+                        Some((bytes, files)) => {
+                            result.bytes = bytes;
+                            result.files = files;
+                        }
+                        None => result.incomplete = true,
+                    }
                 }
             }
             if next == 0 {

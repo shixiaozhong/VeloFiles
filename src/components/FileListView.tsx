@@ -493,6 +493,8 @@ export function FileListView(props: {
     return prepareIndexedFolderSizes(visible.split(",").filter(Boolean), other.split(",").filter(Boolean));
   });
   let previousIndexMode = false;
+  let previousPath = "";
+  let retryIncomplete = true;
   effect(() => {
     const enabled = autoCalculateFolderSizes();
     const useIndex = canUseIndex();
@@ -501,12 +503,29 @@ export function FileListView(props: {
     const list = entries();
     const channel = folderSizeChannel();
     const seq = ++folderSizeEffectSeq;
+    if (path !== previousPath || previousIndexMode !== useIndex) {
+      retryIncomplete = true;
+    }
+    previousPath = path;
     if (previousIndexMode !== useIndex) cancelAutomaticFolderSizes(channel);
     previousIndexMode = useIndex;
     if (enabled && !isVirtualView(path)) {
+      const normPath = path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+      const dirPrefix = normPath ? `${normPath}\\` : "";
+      const hasMatchingDirs = Boolean(dirPrefix) && list.some(
+        (e) => e.isDir && e.path.trim().replace(/\//g, "\\").toLowerCase().startsWith(dirPrefix),
+      );
+      const skipIncomplete = !retryIncomplete;
+      if (hasMatchingDirs) retryIncomplete = false;
       queueMicrotask(() => {
         if (paneScanDisposed || seq !== folderSizeEffectSeq) return;
-        calculateFolderSizes(list, { automatic: true, channel, useIndex, viewport: visibleFolderPaths });
+        calculateFolderSizes(list, {
+          automatic: true,
+          channel,
+          useIndex,
+          viewport: visibleFolderPaths,
+          skipIncomplete,
+        });
       });
     } else {
       cancelAutomaticFolderSizes(channel);

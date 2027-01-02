@@ -502,6 +502,89 @@ fn changes_propagate_exact_deltas_and_rewire_both_sides_of_a_move() {
     assert_eq!(cached(&t, 2), Some((8, 1)));
 }
 
+#[cfg(windows)]
+#[test]
+fn refresh_keeps_normal_children_beside_hard_links_and_junctions() {
+    use std::fs;
+    use std::os::windows::process::CommandExt;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let root_dir = std::env::temp_dir().join(format!("vf-mft-direct-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root_dir);
+    fs::create_dir(&root_dir).unwrap();
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(root_dir.clone());
+
+    let sub = root_dir.join("normal_sub");
+    let target = root_dir.join("target");
+    let junction = root_dir.join("junc");
+    fs::create_dir(&sub).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(sub.join("file.txt"), b"0123456789ab").unwrap();
+    fs::write(root_dir.join("link_a.txt"), b"hello").unwrap();
+    fs::hard_link(root_dir.join("link_a.txt"), root_dir.join("link_b.txt")).unwrap();
+    let status = Command::new("cmd.exe")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &junction.to_string_lossy(),
+            &target.to_string_lossy(),
+        ])
+        .creation_flags(0x0800_0000)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let parent_str = root_dir.to_string_lossy().into_owned();
+    let sub_str = sub.to_string_lossy().into_owned();
+    let drive = parent_str[..3].to_owned();
+    let Some((serial, pairs)) = windows::identify(&drive, &[parent_str, sub_str]) else {
+        // Temp dir may reside on a non-NTFS volume.
+        return;
+    };
+    if pairs.len() != 2 {
+        return;
+    }
+    let parent_id = pairs[0].0;
+    let sub_id = pairs[1].0;
+
+    let updates = windows::refresh(&drive, serial, &HashSet::from([parent_id, sub_id]), &|| {
+        true
+    })
+    .unwrap();
+    let parent_node = updates.get(&parent_id).unwrap();
+    assert!(parent_node.present);
+    assert!(parent_node.incomplete);
+    assert!(
+        parent_node.children().contains(&sub_id),
+        "normal subdirectory must remain attached beside hard links and junctions"
+    );
+    let sub_node = updates.get(&sub_id).unwrap();
+    assert!(sub_node.present);
+    assert!(!sub_node.incomplete);
+    assert_eq!((sub_node.bytes, sub_node.files), (12, 1));
+
+    let mut table = Table {
+        serial,
+        dirs: HashMap::from([
+            (parent_id, direct_node(0, 0, &[sub_id])),
+            (sub_id, direct_node(1, 1, &[])),
+        ]),
+    };
+    table.index().unwrap();
+    table.replace(updates).unwrap();
+    assert_eq!(cached(&table, parent_id), None);
+    assert_eq!(cached(&table, sub_id), Some((12, 1)));
+    assert_eq!(table.dirs.get(&sub_id).unwrap().parent, parent_id);
+}
+
 #[test]
 fn missing_directory_blocks_ancestors_and_can_recover() {
     let mut table = Table {
@@ -592,7 +675,8 @@ fn direct_refresh_uses_ids_and_does_not_recurse_or_accept_multiple_links() {
         (3, 1, vec![id])
     );
     assert_eq!(updated.bytes, 5);
-    assert!(!unsupported.present);
+    assert!(unsupported.present && unsupported.incomplete);
+    assert_eq!(unsupported.children(), &[id]);
 }
 
 #[cfg(windows)]
