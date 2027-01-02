@@ -114,7 +114,7 @@ const BASE_DARK: Record<string, string> = {
   warning: "#fce100",
 };
 
-// Arke-inspired softer slate-gray dark surfaces
+// Slate-gray surfaces for the dark theme
 export const DARK_GRAY_SURFACE: Record<string, string> = {
   background: "#26282c",
   foreground: "#f0f2f5",

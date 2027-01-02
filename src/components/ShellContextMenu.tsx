@@ -1,4 +1,4 @@
-// Windows Shell context menu integration (`More options ▸`, Arke-style pinned verbs,
+// Windows Shell context menu integration (`More options ▸`, pinned shell commands,
 // and `Shift + Right-Click` native classic Win32 context menu fallback).
 import type { ContextMenuEvent, JSX, StyleProp, ViewStyle } from "nsh";
 import { batch, cleanup, signal } from "nsh";

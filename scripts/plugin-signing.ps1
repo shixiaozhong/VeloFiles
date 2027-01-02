@@ -1,9 +1,14 @@
 # Shared by key provisioning and the release packager. Keep the seed off argv.
 function Build-PluginSigner {
   $root = Join-Path $PSScriptRoot "../sdk/signer"
-  & cargo build --locked --manifest-path (Join-Path $root "Cargo.toml") --bin sign_plugin --target-dir (Join-Path $root "target")
+  $targetDir = if (-not [string]::IsNullOrWhiteSpace($env:VELOFILES_SIGNER_TARGET_DIR)) {
+    $env:VELOFILES_SIGNER_TARGET_DIR
+  } else {
+    Join-Path $root "target"
+  }
+  & cargo build --locked --manifest-path (Join-Path $root "Cargo.toml") --bin sign_plugin --target-dir $targetDir
   if ($LASTEXITCODE -ne 0) { throw "Could not build the plugin signer." }
-  return (Resolve-Path -LiteralPath (Join-Path $root "target/debug/sign_plugin.exe")).Path
+  return (Resolve-Path -LiteralPath (Join-Path $targetDir "debug/sign_plugin.exe")).Path
 }
 
 function Read-PluginSigningSeed([string]$Path) {

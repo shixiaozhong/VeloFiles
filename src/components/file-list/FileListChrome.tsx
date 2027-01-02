@@ -123,13 +123,32 @@ function ColumnResizeHandle(props: {
 
 export function ColumnHeader(props: {
   pane: PaneId;
-  label: string;
   sortBy: SortKey;
+  label: string;
   col: DetailsColumnKey;
   width: () => number;
   alignEnd?: boolean;
 }) {
-  const active = () => paneSortKey(props.pane) === props.sortBy;
+  return (
+    <SortableColumnHeader
+      label={props.label}
+      col={props.col}
+      width={props.width}
+      alignEnd={props.alignEnd}
+      direction={paneSortKey(props.pane) === props.sortBy ? paneSortDir(props.pane) : undefined}
+      onSort={() => setSort(props.sortBy, props.pane)}
+    />
+  );
+}
+
+export function SortableColumnHeader(props: {
+  label: string;
+  direction?: "asc" | "desc";
+  onSort: () => void;
+  col: DetailsColumnKey;
+  width: () => number;
+  alignEnd?: boolean;
+}) {
   return (
     <View
       style={{ width: props.width() }}
@@ -137,16 +156,16 @@ export function ColumnHeader(props: {
     >
       <BaseButton
         accessibilityLabel={t("fileList.sortByColumn", { label: props.label })}
-        onPress={() => setSort(props.sortBy, props.pane)}
+        onPress={props.onSort}
         focusVisibleStyle={focusRing()}
         class={`h-7 w-full flex-row items-center gap-1 px-2 ${rowFeedback()} ${
           props.alignEnd ? "justify-end" : "justify-start"
         }`}
       >
         <Text variant="detail" class="truncate font-medium text-muted-foreground">{props.label}</Text>
-        <If when={active()}>
+        <If when={props.direction}>
           <Icon
-            name={paneSortDir(props.pane) === "asc" ? "chevron-up" : "chevron-down"}
+            name={props.direction === "asc" ? "chevron-up" : "chevron-down"}
             size={12}
             tone="muted"
           />

@@ -4,7 +4,7 @@ use crate::volume::VolumeIndex;
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
-#[path = "../../../shared/folder_size_key.rs"]
+#[path = "../../shared/folder_size_key.rs"]
 mod key;
 
 const MAX_KEYS: usize = 8192;

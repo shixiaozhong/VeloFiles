@@ -149,9 +149,12 @@ test("supports Ctrl+Z / Ctrl+Y undo and redo for rename and copy", async () => {
 
     await app.keyboard.press("mod+z");
     await app.waitFor("beta - Copy.txt", { state: "gone" });
+    // The directory watcher can report removal before the history operation completes.
+    await app.waitFor("Undid copy “beta - Copy.txt”");
 
     await app.keyboard.press("mod+y");
     await app.waitFor("beta - Copy.txt");
+    await app.waitFor("Redid copy “beta - Copy.txt”");
 
     // Replace the redo output with a different file at the same path.
     const copy = undoDir + "\\beta - Copy.txt";
@@ -1529,6 +1532,139 @@ test("partial batch delete counts selections and undoes only recycled paths", as
   }
 });
 
+test("partial batch delete confirms only oversized folders and keeps recycled items undoable", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "overflow-batch-" + Date.now());
+  try {
+    const moved = FileSystem.createFile(root, "small.txt");
+    const large = ["large-one", "large-two"].map((name) => FileSystem.createDir(root, name));
+    const calls: string[][] = [];
+    const error = "RECYCLE_TOO_LARGE:" + 17 * 1024 ** 3;
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.startTrashJob": () => {
+            FileSystem.deleteEntries([moved]);
+            return 1;
+          },
+          "OsShell.pollTrashJob": () => ({
+            jobId: 1, state: "error", totalItems: 3, processedItems: 1,
+            totalBytes: 0, processedBytes: 0, currentName: "", removedTopLevel: [moved],
+            failures: large.map((path) => ({ path, error })), error: "“" + large[0] + "”: " + error,
+          }),
+          "OsShell.releaseTrashJob": () => {},
+          "OsShell.listTrash": async () => [{
+            id: "small", originalPath: moved, originalDir: root, name: "small.txt",
+            storedPath: moved, size: 0, deletedMs: Date.now(), isDir: false,
+          }],
+          "OsShell.restoreTrashItem": async () => FileSystem.createFile(root, "small.txt"),
+        },
+        "explorer-fs": {
+          "FileSystem.startDeleteJob": (paths: string[]) => calls.push(paths),
+          "FileSystem.pollDeleteJob": () => ({
+            jobId: 1, state: "done", totalItems: 2, processedItems: 2,
+            totalBytes: 0, deletedBytes: 0, currentName: "", removedTopLevel: large, failures: [],
+          }),
+          "FileSystem.releaseDeleteJob": () => {},
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:small.txt");
+    let accept = false;
+    app.onDialog(() => accept ? "Delete permanently" : "Cancel");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("delete");
+    await app.waitUntil(() => app.dialogs().length === 1);
+    const prompt = app.dialogs()[0];
+    expect(prompt.title).toContain("Too large");
+    expect(prompt.message).toContain("Moved to the Recycle Bin: 1");
+    expect(prompt.message).toContain("17.0 GB");
+    expect(prompt.message).toContain("2 selected items");
+    for (const path of large) expect(prompt.message).toContain(path);
+    expect(prompt.message?.includes(moved)).toBe(false);
+    expect(calls.length).toBe(0);
+    await app.waitFor("label:small.txt", { state: "gone" });
+    await app.press("label:large-one");
+    await app.press("id:delete-failure-details");
+    await app.waitFor("id:delete-failed-permanently");
+    expect(app.texts().some((v) => v.includes("limit (17.0 GB)"))).toBe(true);
+    accept = true;
+    await app.press("id:delete-failed-permanently");
+    await app.waitFor("id:transfer-results", { state: "gone" });
+    expect(app.dialogs().length).toBe(2);
+    expect(calls).toEqual([large]);
+    await app.keyboard.press("mod+z");
+    await app.waitFor("Undid delete “small.txt”");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
+test("partial batch delete excludes locked items and rechecks folder identity after confirmation", async () => {
+  const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "overflow-mixed-" + Date.now());
+  try {
+    const locked = FileSystem.createFile(root, "locked.txt");
+    const large = FileSystem.createDir(root, "big-folder");
+    const replaced = FileSystem.createDir(root, "replaced");
+    const calls: string[][] = [];
+    const app = await open(APP_ENTRY, {
+      ...DESKTOP,
+      modules: {
+        "os-shell": {
+          "OsShell.startTrashJob": () => 1,
+          "OsShell.pollTrashJob": () => ({
+            jobId: 1, state: "error", totalItems: 3, processedItems: 0,
+            totalBytes: 0, processedBytes: 0, currentName: "", removedTopLevel: [],
+            failures: [
+              { path: locked, error: "Locked" },
+              { path: large, error: "RECYCLE_TOO_LARGE:100" },
+              { path: replaced, error: "RECYCLE_TOO_LARGE:200" },
+            ],
+            error: "Locked",
+          }),
+          "OsShell.releaseTrashJob": () => {},
+        },
+        "explorer-fs": {
+          "FileSystem.startDeleteJob": (paths: string[]) => calls.push(paths),
+          "FileSystem.pollDeleteJob": () => ({
+            jobId: 1, state: "done", totalItems: 1, processedItems: 1,
+            totalBytes: 0, deletedBytes: 0, currentName: "", removedTopLevel: [large], failures: [],
+          }),
+          "FileSystem.releaseDeleteJob": () => {},
+        },
+      },
+    });
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:locked.txt");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("delete");
+    await app.waitFor("id:delete-failure-details");
+    expect(app.dialogs().length).toBe(0);
+    await app.press("id:delete-failure-details");
+    await app.waitFor("id:delete-failed-permanently");
+    app.onDialog(() => {
+      FileSystem.renameEntry(replaced, "saved");
+      FileSystem.createDir(root, "replaced");
+      return "Delete permanently";
+    });
+    await app.press("id:delete-failed-permanently");
+    await app.waitUntil(() => calls.length === 1);
+    expect(app.dialogs()[0].message?.includes(locked)).toBe(false);
+    expect(app.dialogs()[0].message?.includes("100 B")).toBe(false);
+    expect(calls).toEqual([[large]]);
+    await app.waitUntil(() => app.accessibility("id:delete-failure-details")?.disabled === false);
+    await app.press("id:delete-failure-details");
+    await app.waitFor("The item has changed. Check it and select it again to delete it.");
+    expect(app.texts()).toContain(locked);
+    expect(app.shows("id:delete-failed-permanently")).toBe(false);
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});
+
 test("partial batch delete shows each reason and retries only remaining failures", async () => {
   const root = FileSystem.createDir(FileSystem.currentDir() + "\\.nsh", "retry-trash-" + Date.now());
   try {
@@ -1945,12 +2081,14 @@ test("external tab and Favorites drop hints require a folder and ignore a late l
 for (const control of [false, true]) {
   test(`native drag preview follows folder targets with Ctrl=${control}`, async () => {
     let finish = () => {};
+    let moveTarget = false;
     const app = await open("./fixtures/nativeFileDrag.tsx", {
       ...DESKTOP,
       modules: {
         "os-shell": {
           "OsShell.canContinueExternalDrag": true,
           "OsShell.externalDragPointer": { x: 0.5, y: 0.5, control },
+          "OsShell.setExternalDragMoveTarget": (enabled: boolean) => { moveTarget = enabled; },
           "OsShell.startExternalFileDrag": () => new Promise((resolve) => {
             finish = () => resolve({ effect: "none", cancelled: true });
           }),
@@ -1963,14 +2101,17 @@ for (const control of [false, true]) {
       await app.press(control ? "Folder" : "File");
       await app.waitFor(ghost);
       expect(app.texts(ghost)).toEqual([name + (control ? "Copy to samples" : "Move to samples")]);
+      expect(moveTarget).toBe(true); // Ctrl is applied independently by the OLE source.
       await app.press("Blank");
       expect(app.texts(ghost)).toEqual([name]);
+      expect(moveTarget).toBe(false); // source directory
       await app.press("Tab bar");
       await app.waitFor(ghost, { state: "gone" });
       expect(app.shows("id:folder-only-hint")).toBe(name === "models");
       await app.press("Drive");
       expect(app.shows("id:folder-only-hint")).toBe(false);
       expect(app.texts(ghost)).toEqual([name + "Copy to Backup"]);
+      expect(moveTarget).toBe(false); // another volume
       expect(app.shows("id:drive-highlight")).toBe(true);
     } finally {
       finish();
@@ -1984,6 +2125,7 @@ for (const control of [false, true]) {
 test("native drag preview updates position and Ctrl mode from onFileDragOver without polling", async () => {
   let finish = () => {};
   let polls = 0;
+  const targets: boolean[] = [];
   const app = await open("./fixtures/nativeFileDrag.tsx", {
     ...DESKTOP,
     modules: {
@@ -1993,6 +2135,7 @@ test("native drag preview updates position and Ctrl mode from onFileDragOver wit
           polls += 1;
           return null;
         },
+        "OsShell.setExternalDragMoveTarget": (enabled: boolean) => { targets.push(enabled); },
         "OsShell.startExternalFileDrag": () => new Promise((resolve) => {
           finish = () => resolve({ effect: "none", cancelled: true });
         }),
@@ -2013,10 +2156,12 @@ test("native drag preview updates position and Ctrl mode from onFileDragOver wit
     await app.waitUntil(() => app.texts(ghost)[0] === "model.3mfCopy to samples");
     await app.wait(60);
     expect(polls).toBe(pollsAfterOver);
+    expect(targets).toEqual([true]);
   } finally {
     finish();
   }
   await app.waitFor(ghost, { state: "gone" });
+  expect(targets).toEqual([true, false]); // cancelled without a leave event
 });
 
 test("tab path tooltips stay hidden during native file drag and return after release", async () => {
@@ -2038,10 +2183,10 @@ test("tab path tooltips stay hidden during native file drag and return after rel
   const tab = "role:tab[" + path.split(/[\\/]/).pop() + "]";
   await app.waitFor("label:App.tsx");
   await app.waitFor(tab);
+  // Enter the tab from the drag source, just as we do after release.
   await app.hover("label:App.tsx");
   await app.hover(tab);
-  await app.wait(700);
-  expect(app.texts()).toContain(path);
+  await app.waitUntil(() => app.texts().includes(path));
   try {
     await app.dragAndHold("label:App.tsx", { x: 0, y: 120 });
     await app.waitUntil(() => started);
@@ -2054,8 +2199,7 @@ test("tab path tooltips stay hidden during native file drag and return after rel
   }
   await app.hover("label:App.tsx");
   await app.hover(tab);
-  await app.wait(700);
-  expect(app.texts()).toContain(path);
+  await app.waitUntil(() => app.texts().includes(path));
 });
 
 test("native folder drag shows both folder hints before leaving the file pane", async () => {
@@ -2354,6 +2498,169 @@ test("supports slow-second-click inline rename while preserving double-click, mu
   } finally {
     FileSystem.deleteEntries([root]);
   }
+});
+
+async function openTrashList(names: string[], preferences: Record<string, unknown> = {}) {
+  const items: TrashItem[] = names.map((name, index) => ({
+    id: "trash-" + index,
+    name,
+    originalDir: "C:\\Docs",
+    originalPath: "C:\\Docs\\" + name,
+    storedPath: "C:\\Bin\\$R" + index,
+    isDir: false,
+    size: index,
+    deletedMs: names.length - index,
+  }));
+  const restored: string[][] = [];
+  const deleted: string[][] = [];
+  const app = await open(APP_ENTRY, {
+    ...DESKTOP,
+    storage: { "explorer.prefs.v1": JSON.stringify(preferences) },
+    modules: {
+      "os-shell": {
+        "OsShell.listTrash": async () => items,
+        "OsShell.restoreTrashItems": (ids: string[]) => { restored.push(ids); return ids.length; },
+        "OsShell.deleteTrashItems": (ids: string[]) => { deleted.push(ids); return ids.length; },
+      },
+    },
+  });
+  const row = (i: number) => "id:trash-list >> label:" + items[i].name;
+  await app.waitFor("App.tsx");
+  await app.press("label:Recycle Bin");
+  await app.waitFor("id:trash-list");
+  return { app, row, restored, deleted };
+}
+
+test("Recycle Bin details uses compact rows, resizable columns and a shared scroll offset", async () => {
+  const { app, row } = await openTrashList(["a", "b", "c"], { compactView: true });
+  const item = () => app.layout(row(1))!;
+  const handle = () => app.layout("id:col-resize-location")!;
+  const gutter = "id:pane-trash-row-gutter >> nth=1";
+  await app.waitFor(row(1));
+  expect(item().height).toBe(24);
+  expect(app.layout(gutter)!.width).toBeGreaterThanOrEqual(100);
+  await app.press(row(1));
+  await app.press(gutter);
+  expect(app.accessibility(row(1))?.selected).toBe(false);
+  const start = handle().x;
+  const width = item().width;
+  await app.drag("id:col-resize-location", { x: 70, y: 0 });
+  expect(handle().x - start).toBeGreaterThanOrEqual(65);
+  expect(item().width - width).toBeGreaterThanOrEqual(65);
+  await app.setViewport(960, 640);
+  await app.waitUntil(() => item().width < width);
+  await app.drag("id:col-resize-name", { x: 320, y: 0 });
+  const left = item().x;
+  const right = handle().x;
+  await app.scroll("id:pane-trash-details-scroll", 140);
+  await app.waitUntil(() => handle().x < right - 50);
+  expect(Math.abs((right - handle().x) - (left - item().x))).toBeLessThanOrEqual(1);
+});
+
+test("Recycle Bin details combines Ctrl and Shift selection and limits actions to filtered items", async () => {
+  const { app, row, restored } = await openTrashList(["a", "b", "match-1", "match-2", "match-3"]);
+  await app.press(row(0));
+  await app.keyboard.down("ctrl");
+  await app.press(row(2));
+  await app.keyboard.down("shift");
+  await app.press(row(4));
+  await app.keyboard.up("shift");
+  await app.keyboard.up("ctrl");
+  await app.waitFor("Restore (4)");
+  expect(app.accessibility(row(1))?.selected).toBe(false);
+  await app.type("id:trash-filter-input", "match-");
+  await app.waitFor("Restore (3)");
+  await app.press("id:trash-restore-btn");
+  await app.waitUntil(() => restored.length === 1);
+  expect(restored[0]).toEqual(["trash-2", "trash-3", "trash-4"]);
+});
+
+test("Recycle Bin details keyboard selection follows visible rows and confirms deletion", async () => {
+  const { app, row, deleted } = await openTrashList(["a", "b", "c", "d"]);
+  await app.press(row(1));
+  await app.keyboard.press("shift+down");
+  await app.waitFor("Restore (2)");
+  expect(app.accessibility(row(2))?.selected).toBe(true);
+  await app.keyboard.press("shift+end");
+  await app.waitFor("Restore (3)");
+  await app.keyboard.press("home");
+  expect(app.accessibility(row(0))?.selected).toBe(true);
+  await app.keyboard.press("mod+a");
+  await app.waitFor("Restore (4)");
+  await app.keyboard.press("escape");
+  expect(app.accessibility("id:trash-restore-btn")?.disabled).toBe(true);
+  await app.keyboard.press("mod+a");
+  let accept = false;
+  app.onDialog(() => accept ? "Delete permanently" : "Cancel");
+  await app.keyboard.press("delete");
+  await app.waitUntil(() => app.dialogs().length === 1);
+  expect(app.dialogs()[0].title).toContain("Permanently delete 4 items from Recycle Bin?");
+  expect(deleted).toEqual([]);
+  accept = true;
+  await app.keyboard.press("shift+delete");
+  await app.waitUntil(() => deleted.length === 1);
+  expect(app.dialogs().length).toBe(2);
+  expect(deleted[0]).toEqual(["trash-0", "trash-1", "trash-2", "trash-3"]);
+});
+
+test("Recycle Bin marquee selects from blank space and rows and respects modifiers", async () => {
+  const { app, row, restored } = await openTrashList(["a", "b", "c", "d", "e"]);
+  await app.waitFor(row(2));
+  await app.dragAndHold("id:trash-list", row(2));
+  await app.waitFor("id:pane-trash-marquee");
+  await app.waitFor("Restore (3)");
+  await app.drop();
+  await app.waitFor("id:pane-trash-marquee", { state: "gone" });
+  expect(app.accessibility(row(1))?.selected).toBe(false);
+  expect(app.accessibility(row(2))?.selected).toBe(true);
+  await app.press("id:trash-list");
+  expect(app.accessibility("id:trash-restore-btn")?.disabled).toBe(true);
+  await app.drag(row(1), row(3));
+  await app.waitFor("Restore (3)");
+  await app.keyboard.down("ctrl");
+  await app.drag(row(2), row(4));
+  await app.keyboard.up("ctrl");
+  await app.waitFor("Restore (2)");
+  expect(app.accessibility(row(1))?.selected).toBe(true);
+  expect(app.accessibility(row(4))?.selected).toBe(true);
+  await app.keyboard.down("shift");
+  await app.drag(row(3), row(2));
+  await app.keyboard.up("shift");
+  await app.waitFor("Restore (4)");
+  await app.press("id:trash-restore-btn");
+  await app.waitUntil(() => restored.length === 1);
+  expect(restored[0].slice().sort()).toEqual(["trash-1", "trash-2", "trash-3", "trash-4"]);
+});
+
+test("Recycle Bin marquee uses the sorted record IDs for repeated original paths", async () => {
+  const { app, row, restored } = await openTrashList(["same.txt", "b", "c", "d", "same.txt"]);
+  await app.press("label:Sort by Size");
+  await app.waitUntil(() => app.layout(row(3))!.y < app.layout(row(1))!.y);
+  await app.drag("id:trash-list", row(2));
+  await app.waitFor("Restore (3)");
+  await app.press("id:trash-restore-btn");
+  await app.waitUntil(() => restored.length === 1);
+  expect(restored[0].slice().sort()).toEqual(["trash-0", "trash-1", "trash-2"]);
+});
+
+test("Recycle Bin marquee follows the filtered list through edge scrolling", async () => {
+  const names = Array.from({ length: 160 }, (_, i) => "item-" + i + ".txt");
+  const { app, row } = await openTrashList(names);
+  await app.type("id:trash-filter-input", "item-1");
+  await app.waitFor(row(0), { state: "gone" });
+  await app.waitFor(row(11));
+  const list = app.layout("id:trash-list")!;
+  const start = app.layout(row(11))!;
+  await app.dragAndHold(row(11), {
+    x: 80, y: list.y + list.height - 2 - start.y - start.height / 2,
+  });
+  // item-11 through item-19, followed by item-100 through item-159.
+  await app.waitFor("Restore (69)", { timeout: 8000 });
+  await app.drop();
+  await app.waitFor("id:pane-trash-marquee", { state: "gone" });
+  expect(app.layout(row(11))).toBeNull();
+  expect(app.accessibility(row(159))?.selected).toBe(true);
+  expect(app.shows("Restore (69)")).toBe(true);
 });
 
 test("Recycle Bin requests icons by original extension and reads embedded icons from stored files", async () => {

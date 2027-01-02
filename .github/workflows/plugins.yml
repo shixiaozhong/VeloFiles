@@ -1,14 +1,30 @@
 name: Plugins
+
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: plugins-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NSH_VERSION: "0.12.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
-  test:
+  lint-and-sdk:
+    name: Lint, SDK & Native Workers (Windows)
     runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh/sdk-rust-target
     defaults:
       run:
         shell: pwsh
@@ -16,19 +32,182 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Restore plugin SDK Rust cache
+        id: sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/sdk-rust-target
+          key: ${{ runner.os }}-plugins-sdk-v2-${{ hashFiles('plugins/**/Cargo.lock', 'plugins/**/Cargo.toml', 'sdk/**/Cargo.lock', 'sdk/**/Cargo.toml', 'shared/**/Cargo.lock', 'shared/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-plugins-sdk-v2-
+
       - uses: native-shell/setup-nsh@v1
         with:
-          version: 0.12.0
+          version: ${{ env.NSH_VERSION }}
+
       - name: Check Rust formatting and clippy
         run: ./scripts/rust-lint.ps1 -Path plugins/*/Cargo.toml, sdk/rust/*/Cargo.toml, sdk/signer/Cargo.toml, shared/rules/native/Cargo.toml
+
       - name: Check SDK, contracts, translations and native workers
         run: ./tests/check.ps1
-      - name: Sign all packages using a disposable identity
-        run: ./tests/test-release.ps1 -Destination .nsh/signed
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem .nsh/sdk-rust-target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+      - name: Save plugin SDK Rust cache
+        if: ${{ !cancelled() && steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/sdk-rust-target
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+
+  windows-extensions:
+    name: Windows Extension Loader (Windows)
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh/ui-test/target
+      CARGO_PROFILE_RUNNER_LTO: "false"
+      CARGO_PROFILE_RUNNER_CODEGEN_UNITS: "16"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Windows extension loader Rust cache
+        id: loader-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/ui-test/target/debug
+            .nsh/ui-test/target/describe
+            .nsh/ui-test/target/runner/deps
+            .nsh/ui-test/target/runner/build
+            .nsh/ui-test/target/runner/.fingerprint
+          key: ${{ runner.os }}-plugins-ui-loader-v2-${{ env.NSH_VERSION }}-${{ hashFiles('ext/os-shell/Cargo.lock', 'ext/os-shell/Cargo.toml', 'scripts/package-nsh-windows.ps1') }}
+          restore-keys: |
+            ${{ runner.os }}-plugins-ui-loader-v2-${{ env.NSH_VERSION }}-
+
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
+
       - name: Test real Windows NSH extension loading
         run: ./tests/windows-extensions.ps1
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.loader-cache.outputs.cache-hit != 'true' && steps.loader-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem .nsh/ui-test/target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+      - name: Save Windows extension loader Rust cache
+        if: ${{ !cancelled() && steps.loader-cache.outputs.cache-hit != 'true' && steps.loader-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/ui-test/target/debug
+            .nsh/ui-test/target/describe
+            .nsh/ui-test/target/runner/deps
+            .nsh/ui-test/target/runner/build
+            .nsh/ui-test/target/runner/.fingerprint
+          key: ${{ steps.loader-cache.outputs.cache-primary-key }}
+
+  integration:
+    name: Signed Plugin Integration (Windows)
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh/integration/target
+      VELOFILES_PLUGIN_NATIVE_TARGET_DIR: ${{ github.workspace }}/.nsh/ci-plugin-native
+      VELOFILES_SIGNER_TARGET_DIR: ${{ github.workspace }}/.nsh/ci-signer-target
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore signed plugin native build cache
+        id: plugin-native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/ci-plugin-native/x86_64-pc-windows-msvc/release
+            .nsh/ci-signer-target/debug
+          key: ${{ runner.os }}-plugins-native-v2-${{ hashFiles('plugins/**/Cargo.lock', 'plugins/**/Cargo.toml', 'sdk/**/Cargo.lock', 'sdk/**/Cargo.toml', 'shared/**/Cargo.lock', 'shared/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-plugins-native-v2-
+
+      - name: Restore host integration Rust & NSH cache
+        id: integration-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .nsh/integration/target/debug
+            .nsh/integration/target/describe
+          key: ${{ runner.os }}-plugins-integration-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-plugins-integration-v2-${{ env.NSH_VERSION }}-
+
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
+
+      - name: Sign all packages using a disposable identity
+        run: ./tests/test-release.ps1 -Destination .nsh/signed
+
       - name: Exercise signed plugins against the current host
         run: ./tests/integration.ps1 -SignedStage .nsh/signed
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && ((steps.plugin-native-cache.outputs.cache-hit != 'true' && steps.plugin-native-cache.outputs.cache-primary-key != '') || (steps.integration-cache.outputs.cache-hit != 'true' && steps.integration-cache.outputs.cache-primary-key != '')) }}
+        run: Get-ChildItem .nsh/integration/target,.nsh/ci-plugin-native,.nsh/ci-signer-target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+      - name: Save signed plugin native build cache
+        if: ${{ !cancelled() && steps.plugin-native-cache.outputs.cache-hit != 'true' && steps.plugin-native-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/ci-plugin-native/x86_64-pc-windows-msvc/release
+            .nsh/ci-signer-target/debug
+          key: ${{ steps.plugin-native-cache.outputs.cache-primary-key }}
+
+      - name: Save host integration Rust & NSH cache
+        if: ${{ !cancelled() && steps.integration-cache.outputs.cache-hit != 'true' && steps.integration-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .nsh/integration/target/debug
+            .nsh/integration/target/describe
+          key: ${{ steps.integration-cache.outputs.cache-primary-key }}

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
-#[path = "../../../shared/folder_size_key.rs"]
+#[path = "../../shared/folder_size_key.rs"]
 mod key;
 use key::change_key;
 

@@ -11,10 +11,18 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  NSH_VERSION: "0.12.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
   check-and-test:
-    name: Check, Build & Test (Windows)
+    name: Check, Build & Unit Tests (Windows)
     runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     defaults:
       run:
         shell: pwsh
@@ -28,32 +36,33 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-          workspaces: |
-            ext/disk-tree
-            ext/explorer-fs
-            ext/file-preview
-            ext/plugin-host
-            ext/os-shell
-            ext/quick-search
-
-      - name: Cache NSH headless runner target
-        uses: actions/cache@v4
+      - name: Restore Rust & NSH build cache
+        id: build-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             target/debug
             target/describe
-          key: ${{ runner.os }}-nsh-target-0.12.0-${{ hashFiles('nsh.json', 'nsh.lock', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
+            .nsh/rust/.built
+            .nsh/rust/description.json
+            .nsh/rust-describe/.built
+            .nsh/rust-describe/description.json
+          key: ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-nsh-target-0.12.0-
+            ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
+            ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-
+
+      - name: Invalidate NSH build markers on fallback cache restore
+        if: ${{ steps.build-cache.outputs.cache-hit != 'true' }}
+        run: Remove-Item -LiteralPath '.nsh/rust/.built','.nsh/rust/description.json','.nsh/rust-describe/.built','.nsh/rust-describe/description.json' -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.12.0
+          version: ${{ env.NSH_VERSION }}
 
       - name: Type-check the explorer
         run: nsh check
@@ -63,9 +72,6 @@ jobs:
 
       - name: Check application boundaries
         run: ./tests/plugin-boundaries.ps1
-
-      - name: Verify startup, navigation and file operations without plugins
-        run: ./tests/core-only.ps1
 
       - name: Check Rust formatting and clippy
         run: ./scripts/rust-lint.ps1 -Path ext/*/Cargo.toml
@@ -94,18 +100,38 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Run headless desktop E2E tests
-        run: |
-          $e2eSuites = @('App.test.tsx') + @(Get-ChildItem tests -Filter '*.test.tsx' -File | Resolve-Path -Relative)
-          foreach ($suite in $e2eSuites) {
-            Write-Host "=== nsh test $suite ==="
-            nsh test $suite
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' && steps.build-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
-  check-windows-arm64:
-    name: Check & Build (Windows ARM64)
-    runs-on: windows-11-arm
+      - name: Save Rust & NSH build cache
+        if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' && steps.build-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/describe
+            .nsh/rust/.built
+            .nsh/rust/description.json
+            .nsh/rust-describe/.built
+            .nsh/rust-describe/description.json
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+  e2e-tests:
+    name: E2E Tests (Windows, ${{ matrix.shard }})
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - file-ops
+          - settings-and-views
+          - core-and-other
     defaults:
       run:
         shell: pwsh
@@ -117,23 +143,155 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
+      - name: Restore Rust & NSH build cache
+        id: e2e-cache
+        uses: actions/cache/restore@v4
         with:
-          key: arm64
-          cache-on-failure: true
-          workspaces: |
-            ext/disk-tree
-            ext/explorer-fs
-            ext/file-preview
-            ext/plugin-host
-            ext/os-shell
-            ext/quick-search
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/describe
+            .nsh/rust/.built
+            .nsh/rust/description.json
+            .nsh/rust-describe/.built
+            .nsh/rust-describe/description.json
+          key: ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
+            ${{ runner.os }}-ci-x64-v2-${{ env.NSH_VERSION }}-
+
+      - name: Invalidate NSH build markers on fallback cache restore
+        if: ${{ steps.e2e-cache.outputs.cache-hit != 'true' }}
+        run: Remove-Item -LiteralPath '.nsh/rust/.built','.nsh/rust/description.json','.nsh/rust-describe/.built','.nsh/rust-describe/description.json' -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Setup NSH CLI
         uses: native-shell/setup-nsh@v1
         with:
-          version: 0.12.0
+          version: ${{ env.NSH_VERSION }}
+
+      - name: Run headless desktop E2E tests (${{ matrix.shard }})
+        run: |
+          $pinned = @('fileOps.test.tsx', 'settingsAndLauncher.test.tsx', 'viewsAndTabs.test.tsx')
+          $e2eSuites = switch ('${{ matrix.shard }}') {
+            'file-ops' { @('tests/fileOps.test.tsx') }
+            'settings-and-views' { @('tests/settingsAndLauncher.test.tsx', 'tests/viewsAndTabs.test.tsx') }
+            'core-and-other' {
+              @('App.test.tsx') + @(
+                Get-ChildItem tests -Filter '*.test.tsx' -File |
+                  Where-Object { $_.Name -notin $pinned } |
+                  Sort-Object Name |
+                  Resolve-Path -Relative
+              )
+            }
+            default { throw "Unknown E2E shard: ${{ matrix.shard }}" }
+          }
+          if (-not $e2eSuites.Count) { throw "No E2E suites resolved for shard ${{ matrix.shard }}" }
+          foreach ($suite in $e2eSuites) {
+            if (-not (Test-Path -LiteralPath $suite -PathType Leaf)) {
+              throw "Missing E2E suite: $suite"
+            }
+            Write-Host "=== nsh test $suite ==="
+            nsh test $suite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+  core-only:
+    name: Core-Only Smoke Test (Windows)
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh/core-only/target
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore core-only Rust & NSH build cache
+        id: core-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/core-only/target/debug
+            .nsh/core-only/target/describe
+          key: ${{ runner.os }}-core-only-x64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-core-only-x64-v2-${{ env.NSH_VERSION }}-
+
+      - name: Setup NSH CLI
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
+
+      - name: Verify startup, navigation and file operations without plugins
+        run: ./tests/core-only.ps1
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.core-cache.outputs.cache-hit != 'true' && steps.core-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem .nsh/core-only/target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+      - name: Save core-only Rust & NSH build cache
+        if: ${{ !cancelled() && steps.core-cache.outputs.cache-hit != 'true' && steps.core-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            .nsh/core-only/target/debug
+            .nsh/core-only/target/describe
+          key: ${{ steps.core-cache.outputs.cache-primary-key }}
+
+  check-windows-arm64:
+    name: Check & Build (Windows ARM64)
+    runs-on: windows-11-arm
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore ARM64 Rust & NSH build cache
+        id: arm64-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/describe
+            .nsh/rust-describe/.built
+            .nsh/rust-describe/description.json
+          key: ${{ runner.os }}-ci-arm64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-arm64-v2-${{ env.NSH_VERSION }}-${{ hashFiles('nsh.json', 'nsh.lock', 'official-keys.json', 'plugin-registry.json', 'sdk/manifest.schema.json', 'ext/**/Cargo.lock', 'ext/**/Cargo.toml', 'sdk/rust/**/Cargo.toml') }}-
+            ${{ runner.os }}-ci-arm64-v2-${{ env.NSH_VERSION }}-
+
+      - name: Invalidate NSH build markers on fallback cache restore
+        if: ${{ steps.arm64-cache.outputs.cache-hit != 'true' }}
+        run: Remove-Item -LiteralPath '.nsh/rust-describe/.built','.nsh/rust-describe/description.json' -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Setup NSH CLI
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
 
       - name: Verify NSH CLI, Rust extensions & bundle on ARM64
         run: |
@@ -141,3 +299,21 @@ jobs:
           nsh check
           nsh build
           cargo check --manifest-path "ext/quick-search/Cargo.toml" --bin "VeloFilesIndexService"
+
+      - name: Trim PDB debug symbols before saving cache
+        if: ${{ !cancelled() && steps.arm64-cache.outputs.cache-hit != 'true' && steps.arm64-cache.outputs.cache-primary-key != '' }}
+        run: Get-ChildItem target -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+      - name: Save ARM64 Rust & NSH build cache
+        if: ${{ !cancelled() && steps.arm64-cache.outputs.cache-hit != 'true' && steps.arm64-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/describe
+            .nsh/rust-describe/.built
+            .nsh/rust-describe/description.json
+          key: ${{ steps.arm64-cache.outputs.cache-primary-key }}

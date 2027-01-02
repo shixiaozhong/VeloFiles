@@ -363,7 +363,7 @@ export const prefsHydrated: Promise<void> = Promise.all([
       }
       if (saved.detailsColumns && typeof saved.detailsColumns === "object") {
         const next: DetailsColumnWidths = { ...DEFAULT_DETAILS_COLUMN_WIDTHS };
-        for (const col of ["name", "modified", "kind", "size"] as const) {
+        for (const col of Object.keys(next) as (keyof DetailsColumnWidths)[]) {
           const val = saved.detailsColumns[col];
           if (typeof val === "number" && Number.isFinite(val)) {
             next[col] = clampColumnWidth(col, val);

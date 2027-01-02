@@ -649,7 +649,8 @@ test("localizes nested recovery and undo errors without dropping recovery paths"
     expect(rollback).toContain("目标“dest”已存在。");
     expect(localizeNativeError("Could not verify “copy”: File changed during verification"))
       .toContain("验证期间文件发生了变化");
-    expect(localizeNativeError("RECYCLE_TOO_LARGE:123")).toContain("回收站容量");
+    expect(localizeNativeError("RECYCLE_TOO_LARGE:123")).toContain("回收站容量上限（123 B）");
+    expect(localizeNativeError("RECYCLE_TOO_LARGE:0")).toBe("项目超过回收站容量限制，未执行永久删除。");
     expect(localizeNativeError("RECYCLE_UNAVAILABLE: unavailable")).toContain("未执行永久删除");
     expect(localizeNativeError("Cannot copy special file “pipe”.")).toContain("特殊文件");
     expect(localizeNativeError("Could not preserve link “logs”: Unsupported mount point"))

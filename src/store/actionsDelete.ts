@@ -8,7 +8,7 @@ import { AlertDialog } from "nsh/base";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
-import { formatBytes } from "../format";
+import { folderTitleFromPath, formatBytes } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { beforeDelete } from "./plugins/extensions/kernel";
@@ -37,6 +37,7 @@ export async function promptPermanentDeleteFallback(
   reason: RecycleFallbackReason,
   singleName: string | undefined,
   count: number,
+  failures?: { paths: string[]; recycled: number },
 ): Promise<boolean> {
   const isSingle = count === 1 && Boolean(singleName);
   let title: string;
@@ -59,9 +60,18 @@ export async function promptPermanentDeleteFallback(
       ? t("actions.recycleUnavailableOneDesc", { name: singleName! })
       : t("actions.recycleUnavailableManyDesc", { count });
   }
+  if (failures) {
+    const preview = failures.paths.slice(0, 3).join("\n");
+    const more = count > 3 ? "\n" + t("actions.moreFailures", { count: count - 3 }) : "";
+    const scope = failures.recycled
+      ? t("actions.onlyFailedItems", { count: failures.recycled })
+      : t("actions.failedItemsOnly");
+    description = [scope, description, preview + more].join("\n\n");
+  }
   const { action } = await AlertDialog.show({
     title,
     description,
+    closeOnEscape: true,
     actions: [
       { id: "cancel", label: t("common.cancel"), role: "cancel" },
       { id: "delete", label: t("common.deletePermanently"), role: "destructive" },
@@ -86,12 +96,31 @@ interface FailureDetails {
   identities: Promise<Map<string, string>>;
   busy: Signal<boolean>;
   total: number;
+  recycled: number;
 }
 
 // Keep paths and native diagnostics out of the generic task history. Clearing
 // a result also releases its retry data, without retaining a window or job.
 const details = new WeakMap<FinishedTask, FailureDetails>();
 export const deleteFailureDetails = (task: FinishedTask) => details.get(task);
+
+function fallbackItems(task: FinishedTask) {
+  if (task.kind !== "trash") return [];
+  return details.get(task)?.items().filter((item) => parseRecycleFallbackError(item.error)) ?? [];
+}
+
+export const permanentFallbackCount = (task: FinishedTask) => fallbackItems(task).length;
+
+function batchFallbackReason(items: FailedItem[]): RecycleFallbackReason {
+  const limits = new Set<number>();
+  for (const item of items) {
+    const reason = parseRecycleFallbackError(item.error);
+    if (reason?.kind !== "tooLarge") return { kind: "unavailable" };
+    limits.add(reason.limitBytes);
+  }
+  // Items on different drives may have different limits.
+  return { kind: "tooLarge", limitBytes: limits.size === 1 ? [...limits][0] : 0 };
+}
 
 // Capture only failed paths. A directory's timestamp changes during a partial
 // deletion, but its filesystem identity survives changes to its children.
@@ -116,6 +145,7 @@ function rememberFailures(
   paths: string[],
   failures: FailedItem[],
   entries?: FileEntry[],
+  recycled = 0,
 ) {
   if (!failures?.length) return;
   const requested = new Set(paths);
@@ -130,11 +160,12 @@ function rememberFailures(
       identities: retryIdentities(items).catch(() => new Map<string, string>()),
       busy: signal(false),
       total: paths.length,
+      recycled,
     });
   }
 }
 
-function updateFailures(task: FinishedTask, removed: string[], failures: FailedItem[]) {
+function updateFailures(task: FinishedTask, removed: string[], failures: FailedItem[], recycled = false) {
   const state = details.get(task);
   if (!state) return;
   const done = new Set(removed);
@@ -142,6 +173,7 @@ function updateFailures(task: FinishedTask, removed: string[], failures: FailedI
   const remaining = state.items()
     .filter((f) => !done.has(f.path))
     .map((f) => ({ ...f, error: reasons.get(f.path) ?? f.error }));
+  if (recycled) state.recycled += state.items().length - remaining.length;
   state.items.set(remaining);
   if (!remaining.length) dismissFinishedTask(task);
 }
@@ -151,16 +183,38 @@ function changedSinceDelete(original: FileEntry, current: FileEntry) {
   return !current.isDir && (current.size !== original.size || current.modifiedMs !== original.modifiedMs);
 }
 
-export async function retryDeleteFailures(task: FinishedTask, path?: string) {
+export function retryDeleteFailures(task: FinishedTask, path?: string) {
+  return processDeleteFailures(task, captureActionOrigin(), "retry", path);
+}
+
+export function permanentlyDeleteFailures(task: FinishedTask, origin = captureActionOrigin()) {
+  return processDeleteFailures(task, origin, "permanent");
+}
+
+async function processDeleteFailures(
+  task: FinishedTask,
+  origin: ActionOrigin,
+  action: "retry" | "permanent",
+  path?: string,
+) {
   const state = details.get(task);
   if (!state || state.busy() || !finishedTasks().includes(task)) return;
-  const selected = state.items().filter((f) => path === undefined || f.path === path);
+  const selected = action === "permanent"
+    ? fallbackItems(task)
+    : state.items().filter((f) => path === undefined || f.path === path);
   if (!selected.length) return;
-  const origin = captureActionOrigin();
   state.busy.set(true);
   try {
-    // A retry may happen long after the list changed. Never use the current selection.
+    // Capture identities before prompting, then recheck the exact same paths afterwards.
     const originalIds = await state.identities;
+    if (action === "permanent") {
+      const paths = selected.map((item) => item.path);
+      const confirmed = await promptPermanentDeleteFallback(
+        batchFallbackReason(selected), folderTitleFromPath(paths[0]), paths.length,
+        { paths, recycled: state.recycled },
+      );
+      if (!confirmed || !finishedTasks().includes(task)) return;
+    }
     const [current, currentIds] = await Promise.all([
       FileSystem.statEntries(selected.map((f) => f.path)),
       retryIdentities(selected),
@@ -186,7 +240,10 @@ export async function retryDeleteFailures(task: FinishedTask, path?: string) {
       updateFailures(task, [], blocked);
       showNotice(t("actions.retrySkipped", { count: blocked.length }), true, origin.ui);
     }
-    if (entries.length) await deleteTargets(entries, task.kind === "delete", origin, task);
+    if (entries.length) {
+      const mode = action === "permanent" ? "confirmedFallback" : task.kind === "delete" ? "delete" : "trash";
+      await deleteTargets(entries, mode, origin, task);
+    }
   } catch (err) {
     showNotice(err instanceof Error ? err.message : String(err), true, origin.ui);
   } finally {
@@ -244,6 +301,7 @@ export interface TrashJobOutcome {
   cancelled: boolean;
   removedTopLevel: string[];
   error: string | null;
+  failureTask?: FinishedTask;
 }
 
 async function confirmedTrashedPaths(paths: string[]): Promise<string[]> {
@@ -261,6 +319,11 @@ export async function runTrashJob(
   origin: ActionOrigin = captureActionOrigin(),
   context: DeleteContext = {},
 ): Promise<TrashJobOutcome> {
+  let failureTask: FinishedTask | undefined;
+  // Explorer batches with per-item diagnostics always use the verified failure list.
+  // Keep the whole-selection prompt for single items and callers without entries.
+  const useFailureList = (snap: { failures?: FailedItem[] }) =>
+    !!context.entries && paths.length > 1 && !!snap.failures?.length;
   const finalSnap = await withPaths({ write: paths, trash: "add" }, () =>
     runFileJob({
       kind: "trash",
@@ -273,8 +336,13 @@ export async function runTrashJob(
       poll: (id) => OsShell.pollTrashJob(id),
       bytes: (snap) => snap.processedBytes,
       retrying: (snap) => !!context.retry ||
-        (!snap.removedTopLevel?.length && !!parseRecycleFallbackError(snap.error)),
-      onFailure: (task, snap) => rememberFailures(task, paths, snap.failures, context.entries),
+        (!useFailureList(snap) && !snap.removedTopLevel?.length && !!parseRecycleFallbackError(snap.error)),
+      onFailure: (task, snap) => {
+        const removed = new Set(snap.removedTopLevel);
+        const failures = snap.failures?.filter((item) => !removed.has(item.path));
+        rememberFailures(task, paths, failures, context.entries, removed.size);
+        failureTask = task;
+      },
     }),
   );
   if (!finalSnap) {
@@ -284,28 +352,30 @@ export async function runTrashJob(
   const error = finalSnap.error ?? null;
   const removedTopLevel = finalSnap.removedTopLevel ??
     (cancelled || error ? await confirmedTrashedPaths(paths) : paths);
-  if (context.retry) updateFailures(context.retry, removedTopLevel, finalSnap.failures ?? []);
+  if (context.retry) updateFailures(context.retry, removedTopLevel, finalSnap.failures ?? [], true);
   // A whole-selection fallback is only safe if nothing was recycled.
-  const fallback = !removedTopLevel.length && parseRecycleFallbackError(error);
+  const fallback = !cancelled && !useFailureList(finalSnap) && !removedTopLevel.length && parseRecycleFallbackError(error);
   return {
     cancelled,
     removedTopLevel,
     error: fallback ? error : batchError(paths.length, removedTopLevel.length, error),
+    failureTask,
   };
 }
 
 export async function confirmDelete(overrideEntries?: FileEntry[], permanent = false) {
   const origin = captureActionOrigin();
-  return deleteTargets(overrideEntries ?? origin.tabs.selectedEntries(), permanent, origin);
+  return deleteTargets(overrideEntries ?? origin.tabs.selectedEntries(), permanent ? "delete" : "trash", origin);
 }
 
 async function deleteTargets(
   targets: FileEntry[],
-  permanent: boolean,
+  mode: "trash" | "delete" | "confirmedFallback",
   origin: ActionOrigin,
   retry?: FinishedTask,
 ) {
   const context = { entries: targets, retry };
+  const permanent = mode !== "trash";
   if (targets.length === 0) return;
   if (targets.some((e) => isArchiveView(e.path))) return;
 
@@ -318,9 +388,8 @@ async function deleteTargets(
   const isSingle = targets.length === 1;
   const targetLabel = isSingle ? targets[0].name : undefined;
 
-  // Move to Recycle Bin is reversible and runs immediately (matching Windows 11 Explorer);
-  // permanent deletion (Shift+Delete) always requires explicit confirmation.
-  if (permanent) {
+  // A trash failure was explicitly confirmed before verifying its identity.
+  if (mode === "delete") {
     const title = isSingle
       ? t("actions.deletePermOneTitle", { name: targets[0].name })
       : t("actions.deletePermManyTitle", { count: targets.length });
@@ -339,6 +408,7 @@ async function deleteTargets(
   let cancelled = false;
   let removedPaths: string[] = [];
   let deleteErr: string | null = null;
+  let partialFallback: FinishedTask | undefined;
   let trashedAtMs: number | undefined;
   const operation = beginOperation(permanent ? "delete" : "trash", { hidden: true });
   try {
@@ -355,8 +425,13 @@ async function deleteTargets(
       if (trashRes.error) {
         const fallback = parseRecycleFallbackError(trashRes.error);
         // Retrying a recycle failure must never switch to permanent deletion.
-        if (!fallback || retry) {
+        if (!fallback || retry || cancelled) {
           deleteErr = trashRes.error;
+          // A normal retry stays a retry. Mixed failures can be handled from Details.
+          if (!retry && !cancelled && trashRes.failureTask && paths.length > removedPaths.length
+            && permanentFallbackCount(trashRes.failureTask) === paths.length - removedPaths.length) {
+            partialFallback = trashRes.failureTask;
+          }
         } else {
           const allowPerm = await promptPermanentDeleteFallback(
             fallback,
@@ -397,6 +472,11 @@ async function deleteTargets(
         refreshChangedPaths(cancelled || deleteErr ? paths : removedPaths);
         if (!deletedPermanently && removedPaths.length > 0) bumpTrashVersion();
       });
+    }
+    if (partialFallback) {
+      // Commit the recycled paths (including undo) independently of the user's decision.
+      await permanentlyDeleteFailures(partialFallback, origin);
+      return;
     }
     if (deleteErr) throw new Error(deleteErr);
     if (cancelled) {

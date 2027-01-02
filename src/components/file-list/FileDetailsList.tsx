@@ -1,7 +1,7 @@
-import { rowShape, rowState } from "../../ui/chrome";
+import { rowShape } from "../../ui/chrome";
 // Virtualized Details view for FileListView with resizable columns, grouping, global search columns, and drag/drop.
 import type { ListRef } from "nsh";
-import { cleanup, effect, List, Scroll, View } from "nsh";
+import { View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { displayEntryName, formatBytes, formatDate, kindLabel } from "../../format";
 import { t } from "../../i18n";
@@ -9,7 +9,6 @@ import {
   autoCalculateFolderSizes,
   clearSelection,
   clearTypeAhead,
-  compactView,
   dualPaneEnabled,
   folderSizeFor,
   isArchiveView,
@@ -41,22 +40,22 @@ import {
   handleItemAuxClick,
   handleItemPress,
   TagDots,
-  type DetailsColumnLayout,
 } from "./fileListInteractions";
 import type { ViewabilityListener } from "./listVisibility";
-import {
-  createMarqueeController,
-  estimateDetailsContentHeight,
-  hitTestDetailsRows,
-  MarqueeOverlay,
-  wasMarqueeJustEnded,
-} from "./marqueeSelection";
+import { createDetailsLayout, DetailsCells, DetailsList, detailsRowClass } from "./DetailsList";
 import { collectEntriesInRange, prefetchListEntryIcons } from "./listPrefetch";
+
+function sizeLabel(entry: FileEntry) {
+  if (!entry.isDir) return formatBytes(entry.size);
+  if (!autoCalculateFolderSizes()) return "—";
+  const cached = folderSizeFor(entry.path, entry.modifiedMs);
+  if (cached) return formatBytes(cached.bytes);
+  return isFolderSizeCalculating(entry.path) ? "…" : "—";
+}
 
 export function FileDetailsList(props: {
   pane: PaneId;
   rows: IndexedDetailsListSource;
-  cols: DetailsColumnLayout;
   isSelected: (path: string) => boolean;
   isFocusCursor: (path: string) => boolean;
   isCut: (path: string) => boolean;
@@ -66,7 +65,6 @@ export function FileDetailsList(props: {
   entryMenuPaths: (entry: FileEntry) => string[];
   ensureEntrySelectedForMenu: (entry: FileEntry) => void;
   onListRef: (ref: ListRef | undefined) => void;
-  onViewportWidth: (w: number) => void;
   onScrollOffset: (offset: number) => void;
   onViewableItemsChange: ViewabilityListener;
   onToggleGroup: (groupId: string) => void;
@@ -75,58 +73,43 @@ export function FileDetailsList(props: {
 }) {
   const pane = () => props.pane;
   const state = () => paneState(pane());
-  let localListRef: ListRef | undefined;
-  cleanup(() => {
-    localListRef = undefined;
-    props.onListRef(undefined);
-  });
-
-  const marquee = createMarqueeController({
-    pane,
-    getListRef: () => localListRef,
-    hitTest: (rect, _width, range) => hitTestDetailsRows(props.rows, rect, range, props.cols.rowWidth),
-    estimateContentHeight: () => estimateDetailsContentHeight(props.rows, compactView()),
-  });
-
-  let lastPath = state().path;
-  effect(() => {
-    const nextPath = state().path;
-    if (nextPath === lastPath) return;
-    lastPath = nextPath;
-    marquee.resetScroll();
-  });
-
   const showLocationCols = () => paneIsGlobalSearch(pane()) || isProviderPath(state().path);
+  const layout = createDetailsLayout(() => showLocationCols() ? "search" : dualPaneEnabled() ? "dual" : "directory");
+  const cols = layout.cols;
 
   return (
-    <Scroll
-      horizontal
-      testID={`pane-${pane()}-details-scroll`}
-      class="flex-1 min-w-0"
-      contentClass="flex-col min-w-full h-full"
-      contentStyle={{ width: props.cols.rowWidth + 16 }}
-      onLayout={(e) => {
-        const w = e.bounds.size.width;
-        if (w > 0) {
-          props.onViewportWidth(w);
-        }
+    <DetailsList<DetailsListRow>
+      layout={layout}
+      target={{ pane }}
+      rows={props.rows}
+      groupCount={props.rows.groupCount}
+      onListRef={props.onListRef}
+      onViewableItemsChange={props.onViewableItemsChange}
+      onScrollOffset={props.onScrollOffset}
+      onBlankPress={() => {
+        clearTypeAhead();
+        setActivePane(pane());
+        clearSelection(pane());
+        requestPaneFocus();
       }}
-    >
-      <View class="flex-row items-center border-b border-border/70 bg-transparent px-2">
-        <View
-          style={{ width: props.cols.rowWidth }}
-          class="shrink-0 flex-row items-center px-2"
-        >
+      onPrefetch={({ first, last }) => {
+        const upcoming = collectEntriesInRange(props.rows, first, last, (row) =>
+          row.kind === "entry" ? row.entry : null,
+        );
+        prefetchListEntryIcons(upcoming, 16);
+      }}
+      header={
+        <>
           <ColumnHeader
             pane={pane()}
             label={t("common.name")}
             sortBy="name"
             col="name"
-            width={() => props.cols.name}
+            width={() => cols().name}
           />
           <If when={showLocationCols()}>
             <View
-              style={{ width: props.cols.location }}
+              style={{ width: cols().location }}
               class="h-7 shrink-0 flex-row items-center px-2"
             >
               <Text variant="detail" class="truncate text-muted-foreground">
@@ -139,7 +122,7 @@ export function FileDetailsList(props: {
             label={t("common.dateModified")}
             sortBy="modified"
             col="modified"
-            width={() => props.cols.modified}
+            width={() => cols().date}
           />
           <If when={!dualPaneEnabled() && !showLocationCols()}>
             <ColumnHeader
@@ -147,7 +130,7 @@ export function FileDetailsList(props: {
               label={t("common.type")}
               sortBy="kind"
               col="kind"
-              width={() => props.cols.kind}
+              width={() => cols().kind}
             />
           </If>
           <ColumnHeader
@@ -155,12 +138,12 @@ export function FileDetailsList(props: {
             label={t("common.size")}
             sortBy="size"
             col="size"
-            width={() => props.cols.size}
+            width={() => cols().size}
             alignEnd
           />
           <If when={showLocationCols()}>
             <View
-              style={{ width: props.cols.actions }}
+              style={{ width: cols().actions }}
               class="h-7 shrink-0 flex-row items-center justify-end pe-1"
             >
               <Text variant="detail" class="text-muted-foreground">
@@ -168,284 +151,179 @@ export function FileDetailsList(props: {
               </Text>
             </View>
           </If>
-        </View>
-        <View class="flex-1 min-w-0" />
-      </View>
-
-      <View
-        ref={(r) => marquee.setContainerRef(r)}
-        onLayout={(e) => marquee.onContainerLayout(e.bounds.size.width, e.bounds.size.height)}
-        onTouchStartCapture={marquee.onTouchStartCapture}
-        onMoveShouldSetResponder={marquee.onMoveShouldSetResponder}
-        onResponderTerminationRequest={marquee.onResponderTerminationRequest}
-        onResponderGrant={marquee.onResponderGrant}
-        onResponderMove={marquee.onResponderMove}
-        onResponderRelease={marquee.onResponderRelease}
-        onResponderTerminate={marquee.onResponderTerminate}
-        class="relative flex-1 min-w-0"
-      >
-      <List
-        ref={(r) => {
-          localListRef = r;
-          props.onListRef(r);
-        }}
-        testID={`pane-${pane()}-list`}
-        each={props.rows}
-        keyExtractor={(row) => row.id}
-        viewabilityConfig={{ itemVisibleThreshold: 1 }}
-        onViewableItemsChange={props.onViewableItemsChange}
-        estimatedItemSize={compactView() ? 24 : 28}
-        onPress={() => {
-          if (wasMarqueeJustEnded(pane())) return;
-          clearTypeAhead();
-          setActivePane(pane());
-          clearSelection(pane());
-          requestPaneFocus();
-        }}
-        onScroll={(e) => {
-          marquee.onScroll(e.offset.y, e.size.height, e.contentSize.height);
-          props.onScrollOffset(e.offset.y);
-        }}
-        onPrefetch={({ first, last }) => {
-          const upcoming = collectEntriesInRange(props.rows, first, last, (row) =>
-            row.kind === "entry" ? row.entry : null,
-          );
-          prefetchListEntryIcons(upcoming, 16);
-        }}
-        class="flex-1"
-        contentClass="px-2 py-0.5 gap-0"
-      >
-        {(row, index) => (
-          <If
-            when={
-              row().kind === "group"
-                ? (row() as Extract<DetailsListRow, { kind: "group" }>)
-                : undefined
-            }
-            else={
-              <If
-                when={
-                  row().kind === "entry"
-                    ? (row() as Extract<DetailsListRow, { kind: "entry" }>).entry
-                    : undefined
-                }
-              >
-                {(entry) => {
-                  const drop = createFolderDropTarget(
-                    allocateDropSlotId(pane(), "list"),
-                    () => props.entryDropDest(entry()),
-                    () => entry().name,
-                  );
-                  const dragged = () => isPathBeingDragged(entry().path);
-                  const renaming = () => isInlineRenaming(pane(), entry().path);
-                  return (
-                    <View
-                      ref={(r) => marquee.trackRow(r, index)}
-                      class="w-full flex-row items-center"
-                    >
-                      <ShellContextMenuHost
-                        pane={pane()}
-                        class="shrink-0"
-                        style={{ width: props.cols.rowWidth }}
-                        getTarget={() =>
-                          !isArchiveView(state().path)
-                            ? {
-                                paths: props.entryMenuPaths(entry()),
-                                background: false,
-                                context: entry().isDir ? "dir" : "file",
-                              }
-                            : null
-                        }
-                        onBeforeOpen={() => props.ensureEntrySelectedForMenu(entry())}
-                        renameEntry={() => entry()}
-                        trigger={(onContextMenu) => (
-                          <View
-                            onFileDragEnter={() => props.externalDrop.enter(entry())}
-                            onFileDragOver={props.externalDrop.over}
-                            onFileDragLeave={props.externalDrop.leave}
-                            onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
-                            onContextMenu={onContextMenu}
-                            dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
-                            canDrop={drop.canDrop}
-                            onDragEnter={drop.enter}
-                            onDragLeave={drop.leave}
-                            onDrop={drop.drop}
-                            accessible={!renaming()}
-                            focusable={!renaming()}
-                            role="option"
-                            accessibilityLabel={entry().name}
-                            accessibilityState={{ selected: props.isSelected(entry().path) }}
-                            onTouchStart={() => {
-                              if (renaming() || props.canDragEntries()) {
-                                marquee.markEntryTouchStart();
-                              }
-                            }}
-                            onPress={(e) => {
-                              if (!renaming()) handleItemPress(pane(), entry(), e);
-                            }}
-                            onAuxClick={(e) => {
-                              if (!renaming()) handleItemAuxClick(entry(), e);
-                            }}
-                            style={rowShape()}
-                            class={`${
-                              compactView() ? "h-6" : "h-7"
-                            } w-full flex-row items-center border px-2 focus-visible:outline-none ${
-                              rowState(props.isSelected(entry().path), props.isFocusCursor(entry().path),
-                                drop.hovered() || props.externalDrop.hovered(entry()))
-                            } ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
-                          >
-                            <View
-                              style={{ width: props.cols.name }}
-                              class="shrink-0 overflow-hidden flex-row items-center gap-2 pe-2"
-                            >
-                              <View class="w-4 shrink-0 items-center justify-center">
-                                <FileEntryIcon entry={entry()} size={16} />
-                              </View>
-                              <If
-                                when={renaming()}
-                                else={
-                                  <TruncatedText
-                                    text={displayEntryName(entry(), showFileExtensions())}
-                                    tooltipText={entry().name}
-                                    class="min-w-0 flex-1 overflow-hidden truncate text-foreground"
-                                  />
-                                }
-                              >
-                                <InlineRenameInput entry={entry()} variant="list" />
-                              </If>
-                              <TagDots path={entry().path} />
-                            </View>
-                            <If when={showLocationCols()}>
-                              <View
-                                style={{ width: props.cols.location }}
-                                class="shrink-0 overflow-hidden flex-row items-center px-2"
-                              >
-                                <TruncatedText
-                                  text={FileSystem.parentDir(entry().path) ?? ""}
-                                  variant="detail" class="min-w-0 flex-1 overflow-hidden truncate text-muted-foreground"
-                                />
-                              </View>
-                            </If>
-                            <Text
-                              style={{ width: props.cols.modified }}
-                              variant="detail" class="shrink-0 truncate px-2 text-muted-foreground tabular-nums"
-                            >
-                              {formatDate(entry().modifiedMs)}
-                            </Text>
-                            <If when={!dualPaneEnabled() && !showLocationCols()}>
-                              <Text
-                                style={{ width: props.cols.kind }}
-                                variant="detail" class="shrink-0 truncate px-2 text-muted-foreground"
-                              >
-                                {kindLabel(entry())}
-                              </Text>
-                            </If>
-                            <Text
-                              style={{ width: props.cols.size }}
-                              variant="detail" class="shrink-0 truncate px-2 text-right text-muted-foreground tabular-nums"
-                            >
-                              {entry().isDir
-                                ? (() => {
-                                    if (!autoCalculateFolderSizes()) return "—";
-                                    const cached = folderSizeFor(
-                                      entry().path,
-                                      entry().modifiedMs,
-                                    );
-                                    if (cached) return formatBytes(cached.bytes);
-                                    return isFolderSizeCalculating(entry().path) ? "…" : "—";
-                                  })()
-                                : formatBytes(entry().size)}
-                            </Text>
-                            <If when={showLocationCols()}>
-                              <View
-                                style={{ width: props.cols.actions }}
-                                class="shrink-0 flex-row items-center justify-end gap-0.5"
-                              >
-                                <IconButton
-                                  icon="folder-open"
-                                  size="xs"
-                                  tooltip={t("fileList.openFileLocation")}
-                                  accessibilityLabel={t("fileList.openLocationFor", {
-                                    name: entry().name,
-                                  })}
-                                  onPress={() => {
-                                    const parent = FileSystem.parentDir(entry().path);
-                                    if (parent) {
-                                      setActivePane(pane());
-                                      navigateAndSelect(parent, entry().path);
-                                    }
-                                  }}
-                                />
-                                <IconButton
-                                  icon="eye"
-                                  size="xs"
-                                  tooltip={t("common.quickLook")}
-                                  accessibilityLabel={t("fileList.previewFor", {
-                                    name: entry().name,
-                                  })}
-                                  onPress={() => {
-                                    selectOnly(entry().path, pane());
-                                    openQuickLook(entry());
-                                  }}
-                                />
-                              </View>
-                            </If>
-                          </View>
-                        )}
+        </>
+      }
+    >
+      {(row, marquee) => (
+        <If
+          when={
+            row().kind === "group"
+              ? (row() as Extract<DetailsListRow, { kind: "group" }>)
+              : undefined
+          }
+          else={
+            <If
+              when={
+                row().kind === "entry"
+                  ? (row() as Extract<DetailsListRow, { kind: "entry" }>).entry
+                  : undefined
+              }
+            >
+              {(entry) => {
+                const drop = createFolderDropTarget(
+                  allocateDropSlotId(pane(), "list"),
+                  () => props.entryDropDest(entry()),
+                  () => entry().name,
+                );
+                const dragged = () => isPathBeingDragged(entry().path);
+                const renaming = () => isInlineRenaming(pane(), entry().path);
+                return (
+                  <ShellContextMenuHost
+                    pane={pane()}
+                    class="shrink-0"
+                    style={{ width: cols().rowWidth }}
+                    getTarget={() =>
+                      !isArchiveView(state().path)
+                        ? {
+                            paths: props.entryMenuPaths(entry()),
+                            background: false,
+                            context: entry().isDir ? "dir" : "file",
+                          }
+                        : null
+                    }
+                    onBeforeOpen={() => props.ensureEntrySelectedForMenu(entry())}
+                    renameEntry={() => entry()}
+                    trigger={(onContextMenu) => (
+                      <View
+                        onFileDragEnter={() => props.externalDrop.enter(entry())}
+                        onFileDragOver={props.externalDrop.over}
+                        onFileDragLeave={props.externalDrop.leave}
+                        onFileDrop={(e) => props.externalDrop.drop(e.uris, entry())}
+                        onContextMenu={onContextMenu}
+                        dragValue={!renaming() && props.canDragEntries() ? entryDragValue(pane(), entry()) : undefined}
+                        canDrop={drop.canDrop}
+                        onDragEnter={drop.enter}
+                        onDragLeave={drop.leave}
+                        onDrop={drop.drop}
+                        accessible={!renaming()}
+                        focusable={!renaming()}
+                        role="option"
+                        accessibilityLabel={entry().name}
+                        accessibilityState={{ selected: props.isSelected(entry().path) }}
+                        onTouchStart={() => {
+                          if (renaming() || props.canDragEntries()) {
+                            marquee.markEntryTouchStart();
+                          }
+                        }}
+                        onPress={(e) => {
+                          if (!renaming()) handleItemPress(pane(), entry(), e);
+                        }}
+                        onAuxClick={(e) => {
+                          if (!renaming()) handleItemAuxClick(entry(), e);
+                        }}
+                        style={rowShape()}
+                        class={`${detailsRowClass(
+                          props.isSelected(entry().path), props.isFocusCursor(entry().path),
+                          drop.hovered() || props.externalDrop.hovered(entry()),
+                        )} ${props.isCut(entry().path) || dragged() ? "opacity-45" : ""}`}
                       >
-                        {(shell) => (
+                        <DetailsCells
+                          layout={layout}
+                          location={showLocationCols() ? FileSystem.parentDir(entry().path) ?? "" : undefined}
+                          date={formatDate(entry().modifiedMs)}
+                          kind={!dualPaneEnabled() && !showLocationCols() ? kindLabel(entry()) : undefined}
+                          size={sizeLabel(entry())}
+                        >
+                          <View class="w-4 shrink-0 items-center justify-center">
+                            <FileEntryIcon entry={entry()} size={16} />
+                          </View>
                           <If
-                            when={isArchiveView(state().path)}
+                            when={renaming()}
                             else={
-                              <EntryContextMenuItems
-                                pane={pane()}
-                                entry={entry}
-                                shell={shell}
+                              <TruncatedText
+                                text={displayEntryName(entry(), showFileExtensions())}
+                                tooltipText={entry().name}
+                                class="min-w-0 flex-1 overflow-hidden truncate text-foreground"
                               />
                             }
                           >
-                            <ArchiveEntryContextMenuItems
-                              pane={pane()}
-                              entry={entry}
-                            />
+                            <InlineRenameInput entry={entry()} variant="list" />
                           </If>
-                        )}
-                      </ShellContextMenuHost>
-                      <View
-                        testID={`pane-${pane()}-row-gutter`}
-                        onPress={() => {
-                          if (wasMarqueeJustEnded(pane())) return;
-                          clearTypeAhead();
-                          setActivePane(pane());
-                          clearSelection(pane());
-                          requestPaneFocus();
-                        }}
-                        class="flex-1 min-w-0 self-stretch"
-                      />
-                    </View>
-                  );
-                }}
-              </If>
-            }
-          >
-            {(grp) => (
-              <View ref={(r) => marquee.trackRow(r, index)}>
-                <GroupSectionHeader
-                  groupId={grp().groupId}
-                  label={grp().label}
-                  count={grp().count}
-                  collapsed={grp().collapsed}
-                  onToggle={() => props.onToggleGroup(grp().groupId)}
-                  onCollapseAll={props.onCollapseAllGroups}
-                  onExpandAll={props.onExpandAllGroups}
-                />
-              </View>
-            )}
-          </If>
-        )}
-      </List>
-      <MarqueeOverlay pane={pane()} rect={marquee.visualRect} />
-      </View>
-    </Scroll>
+                          <TagDots path={entry().path} />
+                        </DetailsCells>
+                        <If when={showLocationCols()}>
+                          <View
+                            style={{ width: cols().actions }}
+                            class="shrink-0 flex-row items-center justify-end gap-0.5"
+                          >
+                            <IconButton
+                              icon="folder-open"
+                              size="xs"
+                              tooltip={t("fileList.openFileLocation")}
+                              accessibilityLabel={t("fileList.openLocationFor", {
+                                name: entry().name,
+                              })}
+                              onPress={() => {
+                                const parent = FileSystem.parentDir(entry().path);
+                                if (parent) {
+                                  setActivePane(pane());
+                                  navigateAndSelect(parent, entry().path);
+                                }
+                              }}
+                            />
+                            <IconButton
+                              icon="eye"
+                              size="xs"
+                              tooltip={t("common.quickLook")}
+                              accessibilityLabel={t("fileList.previewFor", {
+                                name: entry().name,
+                              })}
+                              onPress={() => {
+                                selectOnly(entry().path, pane());
+                                openQuickLook(entry());
+                              }}
+                            />
+                          </View>
+                        </If>
+                      </View>
+                    )}
+                  >
+                    {(shell) => (
+                      <If
+                        when={isArchiveView(state().path)}
+                        else={
+                          <EntryContextMenuItems
+                            pane={pane()}
+                            entry={entry}
+                            shell={shell}
+                          />
+                        }
+                      >
+                        <ArchiveEntryContextMenuItems
+                          pane={pane()}
+                          entry={entry}
+                        />
+                      </If>
+                    )}
+                  </ShellContextMenuHost>
+                );
+              }}
+            </If>
+          }
+        >
+          {(grp) => (
+            <GroupSectionHeader
+              groupId={grp().groupId}
+              label={grp().label}
+              count={grp().count}
+              collapsed={grp().collapsed}
+              onToggle={() => props.onToggleGroup(grp().groupId)}
+              onCollapseAll={props.onCollapseAllGroups}
+              onExpandAll={props.onExpandAllGroups}
+            />
+          )}
+        </If>
+      )}
+    </DetailsList>
   );
 }

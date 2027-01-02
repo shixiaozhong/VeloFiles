@@ -1,5 +1,5 @@
 import { selectionBoxStyle } from "../../ui/chrome";
-// Rubber-band (marquee) drag selection controller, pure geometry hit-testers, and overlay for FileListView.
+// Shared drag selection, geometry hit tests and overlay for virtualized lists.
 import type {
   GestureResponderEvent,
   ListRef,
@@ -18,6 +18,7 @@ import {
   type PaneId,
 } from "../../store";
 import type { DetailsListRow, GridListRow } from "./FileListChrome";
+import type { TrashItem } from "os-shell";
 import type { CompactListColumn } from "./listSources";
 
 export interface Rect {
@@ -226,7 +227,7 @@ export function betweenRows(anchor: RowRange, cursor: RowRange): RowRange {
 }
 
 export function hitTestDetailsRows(
-  rows: RowCollection<DetailsListRow>,
+  rows: RowCollection<DetailsListRow | TrashItem>,
   rect: Rect,
   range: RowRange,
   rowWidth: number,
@@ -235,7 +236,8 @@ export function hitTestDetailsRows(
   if (rect.right <= 8 || rect.left >= 8 + rowWidth) return hits;
   for (let i = range.start; i < Math.min(rows.length, range.end); i++) {
     const row = rowAt(rows, i);
-    if (row.kind === "entry") hits.push(row.entry.path);
+    if (!("kind" in row)) hits.push(row.id);
+    else if (row.kind === "entry") hits.push(row.entry.path);
   }
   return hits;
 }
@@ -321,13 +323,16 @@ export function hitTestCompactListColumns(
   return hits;
 }
 
-export interface MarqueeControllerOptions {
-  pane: () => PaneId;
+export type MarqueeTarget =
+  | { pane: () => PaneId; selection?: never }
+  | { pane?: never; selection: { read: () => string[]; write: (ids: string[]) => void } };
+
+export type MarqueeControllerOptions = MarqueeTarget & {
   getListRef: () => ListRef | undefined;
   hitTest: (contentRect: Rect, viewportWidth: number, range: RowRange) => string[];
   estimateContentHeight: () => number;
   horizontal?: boolean;
-}
+};
 
 export function createMarqueeController(opts: MarqueeControllerOptions) {
   const visualRect = signal<MarqueeVisualRect | null>(null);
@@ -347,6 +352,7 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
   let touchStartMode: MarqueeMode = "replace";
 
   let active = false;
+  let lastEnd = 0;
   let sessionGen = 0;
   let anchorPageX = 0;
   let anchorPageY = 0;
@@ -435,6 +441,10 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
     }
     const hits = opts.hitTest(contentRect, viewportW, range);
     const merged = mergeMarqueeSelection(params.initial, hits, params.mode);
+    if (opts.selection) {
+      opts.selection.write(merged);
+      return;
+    }
     setSelection(merged, opts.pane(), {
       anchor: merged[0] ?? null,
       focus: merged[merged.length - 1] ?? null,
@@ -510,6 +520,12 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
     visualRect.set(null);
   };
 
+  const endGesture = () => {
+    lastEnd = Date.now();
+    if (opts.pane) markMarqueeEnded(opts.pane());
+    finish();
+  };
+
   const cancel = () => {
     sessionGen++;
     if (active) finish();
@@ -525,6 +541,7 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
 
   return {
     visualRect,
+    wasJustEnded: () => Date.now() - lastEnd < BLANK_PRESS_SUPPRESS_MS,
     trackRow(ref: ViewRef, index: () => number) {
       cells.set(ref, index);
       cleanup(() => cells.delete(ref));
@@ -561,7 +578,8 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
     cancel,
     onTouchStartCapture: (e: GestureResponderEvent) => {
       sessionGen++;
-      clearMarqueeEnded(opts.pane());
+      lastEnd = 0;
+      if (opts.pane) clearMarqueeEnded(opts.pane());
       entryPressed = false;
       touchStartPageX = e.pageX;
       touchStartPageY = e.pageY;
@@ -573,7 +591,7 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
             : "replace";
     },
     onMoveShouldSetResponder: (_e: GestureResponderEvent, g: ResponderGestureState) => {
-      if (entryPressed || inlineRename()) return false;
+      if (entryPressed || (opts.pane && inlineRename())) return false;
       if (Math.hypot(g.dx, g.dy) <= DRAG_ACTIVATION_PX) return false;
       // Avoid hijacking scrollbar drags on the overflow edge.
       if (hasOrigin && viewportW > 0 && viewportH > 0) {
@@ -599,8 +617,12 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
       currentPageY = e.pageY;
       startScrollTop = scrollTop;
       activeMode = touchStartMode;
-      initialSelection = [...paneState(opts.pane()).selectedPaths];
-      setActivePane(opts.pane());
+      if (opts.selection) {
+        initialSelection = [...opts.selection.read()];
+      } else {
+        initialSelection = [...paneState(opts.pane()).selectedPaths];
+        setActivePane(opts.pane());
+      }
 
       stopAutoScroll();
       autoScrollTimer = setInterval(stepAutoScroll, AUTO_SCROLL_INTERVAL_MS);
@@ -639,20 +661,18 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
         applySelectionForState({ ...snapshot, updateVisual: false });
         mounted = [];
       });
-      markMarqueeEnded(opts.pane());
-      finish();
-      requestPaneFocus();
+      endGesture();
+      if (opts.pane) requestPaneFocus();
     },
     onResponderTerminate: () => {
       if (!active) return;
-      markMarqueeEnded(opts.pane());
-      finish();
+      endGesture();
     },
   };
 }
 
 export function MarqueeOverlay(props: {
-  pane: PaneId;
+  pane: PaneId | "trash";
   rect: () => MarqueeVisualRect | null;
 }) {
   return (

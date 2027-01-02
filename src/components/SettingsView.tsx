@@ -1,7 +1,7 @@
 import { PluginViews } from "./ExtensionSlots";
 import { SearchField } from "../ui/SearchField";
 import { compactPress, focusRing, navigationStyle, panelStyle, rowFeedback } from "../ui/chrome";
-// Full-page Arke-style Settings tab (`settings://`) with left category navigation and live search.
+// The Settings tab (`settings://`) provides category navigation and live search.
 import type { ScrollRef } from "nsh";
 import { cleanup, effect, linkedSignal, Scroll, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";

@@ -357,12 +357,25 @@ test("hot-switches display language live in Settings between English and Simplif
   expect(app.texts()).toContain("回收站");
   expect(app.texts()).toContain("跟随系统");
 
+  // Dismissing a localized picker must leave the selection and Settings intact.
+  const picker = "id:color-style-dropdown";
+  await app.press(picker);
+  await app.waitFor("氛围");
+  await app.keyboard.press("escape");
+  await app.waitFor("氛围", { state: "gone" });
+  expect(app.shows(picker + " >> text:鲜明")).toBe(true);
+
   // Switch back to English live
   await app.press("id:lang-option-en");
   await app.waitFor("This PC");
   expect(app.texts()).toContain("Language");
   expect(app.texts()).toContain("Appearance");
   expect(app.texts()).toContain("Recycle Bin");
+
+  await app.press(picker);
+  await app.waitFor("Ambient");
+  await app.press("Ambient");
+  await app.waitFor(picker + " >> text:Ambient");
 
   // Switch to System (which resolves to en-US in this headless test)
   await app.press("id:lang-option-system");
@@ -1854,6 +1867,7 @@ test("switches design without losing appearance or file manager state", async ()
     // Switching a button recipe must not import a preset's default touch height.
     expect(app.layout("label:Dark Gray theme")!.height).toBe(32);
     expect(app.layout("id:accent-option-theme")!.height).toBe(32);
+    expect(app.layout("id:color-style-dropdown")!.height).toBe(32);
     expect(app.layout("id:accent-option-system")!.height).toBe(36);
     expect(app.layout("id:sidebar-settings")!.height).toBe(32);
     const body = app.spanStyle("text:Home");

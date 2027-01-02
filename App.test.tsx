@@ -11,7 +11,7 @@ import {
 } from "./src/store";
 import { DESKTOP, enterFolder, relaunchOnWindows } from "./tests/testHelpers";
 
-test("renders Arke-style explorer shell and lists current project files", async () => {
+test("shows the navigation sidebar and lists project files in Details view", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.waitFor("App.tsx");
   expect(app.texts()).toContain("Home");

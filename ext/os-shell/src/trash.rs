@@ -792,8 +792,7 @@ mod win_recycle {
     /// (zero extra kernel stat calls per child entry).
     /// - Returns `Ok(Some(bytes))` when measurement completed cleanly within budget.
     /// - Returns `Ok(None)` when `budget` elapsed on a very deep/large directory tree so the
-    ///   caller can immediately hand off to `IFileOperation` + `RecycleGuardSink` (which still
-    ///   hard-blocks silent permanent deletion and reports `COPYENGINE_E_RECYCLE_SIZE_TOO_BIG`).
+    ///   caller can hand off to the Shell and finish checking size only if recycling fails.
     /// - Returns `Err(TrashOutcome::Error("RECYCLE_TOO_LARGE:..."))` immediately once exceeded.
     pub(super) fn measure_volume_bytes(
         paths: &[PathBuf],
@@ -801,12 +800,12 @@ mod win_recycle {
         cancel: &AtomicBool,
         budget: std::time::Duration,
     ) -> Result<Option<u64>, TrashOutcome> {
-        use std::os::windows::fs::FileTypeExt;
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
-        let is_link = |meta: &std::fs::Metadata| {
-            let ft = meta.file_type();
-            ft.is_symlink() || ft.is_symlink_dir() || ft.is_symlink_file()
-        };
+        // Junctions can point outside the selected tree or back to an ancestor.
+        let is_link =
+            |meta: &std::fs::Metadata| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
 
         let mut acc: u64 = 0;
         let mut dir_stack: Vec<PathBuf> = Vec::new();
@@ -884,12 +883,42 @@ mod win_recycle {
         Ok(Some(acc))
     }
 
+    #[derive(Default)]
+    struct RecycleCheck {
+        limit: Option<u64>,
+        deferred: bool,
+    }
+
+    impl RecycleCheck {
+        fn unavailable(
+            &self,
+            path: &PathBuf,
+            cancel: &AtomicBool,
+            message: String,
+        ) -> TrashOutcome {
+            // The guard can abort before Windows reports why it would bypass the bin.
+            // Only pay for a full, cancellable scan on this failure path.
+            if self.deferred
+                && self.limit.is_some()
+                && let Err(outcome) = measure_volume_bytes(
+                    std::slice::from_ref(path),
+                    self.limit,
+                    cancel,
+                    std::time::Duration::MAX,
+                )
+            {
+                return outcome;
+            }
+            TrashOutcome::Error(format!("RECYCLE_UNAVAILABLE: {message}"))
+        }
+    }
+
     fn preflight_recycle_check(
         path: &PathBuf,
         ctx: &TrashJob,
-    ) -> Result<Option<u64>, TrashOutcome> {
+    ) -> Result<RecycleCheck, TrashOutcome> {
         let Some(policy) = query_volume_recycle_policy(path) else {
-            return Ok(None);
+            return Ok(RecycleCheck::default());
         };
         if policy.nuke_on_delete {
             return Err(TrashOutcome::Error(
@@ -899,19 +928,24 @@ mod win_recycle {
         }
         // Shell byte progress restarts per operation. Use item progress for
         // multi-selection and retain byte progress for an individual tree.
-        if ctx.total_items == 1 || policy.max_capacity_bytes.is_some() {
+        let mut check = RecycleCheck {
+            limit: policy.max_capacity_bytes,
+            deferred: false,
+        };
+        if ctx.total_items == 1 || check.limit.is_some() {
             let bytes = measure_volume_bytes(
                 std::slice::from_ref(path),
-                policy.max_capacity_bytes,
+                check.limit,
                 &ctx.cancel,
                 PREFLIGHT_SCAN_BUDGET,
             )?;
+            check.deferred = bytes.is_none();
             if ctx.total_items == 1 {
                 ctx.total_bytes
                     .store(bytes.unwrap_or_default(), Ordering::Relaxed);
             }
         }
-        Ok(policy.max_capacity_bytes)
+        Ok(check)
     }
 
     #[implement(IFileOperationProgressSink)]
@@ -1121,8 +1155,8 @@ mod win_recycle {
             Ok(p) => PathBuf::from(p.to_string_lossy().replace('/', "\\")),
             Err(e) => return TrashOutcome::Error(e.to_string()),
         };
-        let known_limit = match preflight_recycle_check(&abs, ctx) {
-            Ok(limit) => limit,
+        let check = match preflight_recycle_check(&abs, ctx) {
+            Ok(check) => check,
             Err(outcome) => return outcome,
         };
         if ctx.cancel.load(Ordering::Relaxed) {
@@ -1185,23 +1219,26 @@ mod win_recycle {
                 .unwrap_or(false);
             let _ = op.Unadvise(cookie);
 
-            if nuke_blocked.load(Ordering::SeqCst) {
-                return TrashOutcome::Error(
-                    "RECYCLE_UNAVAILABLE: Item cannot be moved to the Recycle Bin without permanent deletion."
-                        .to_owned(),
-                );
-            }
-
             // PerformOperations can succeed even when PostDeleteItem reported a failure.
             let item_error = failure.lock().ok().and_then(|hr| *hr);
-            if let Some(err) = item_error.or_else(|| perf_res.err().map(|e| e.code())) {
+            let operation_error = perf_res.err().map(|e| e.code());
+            if item_error == Some(COPYENGINE_E_RECYCLE_SIZE_TOO_BIG)
+                || operation_error == Some(COPYENGINE_E_RECYCLE_SIZE_TOO_BIG)
+            {
+                return TrashOutcome::Error(format!(
+                    "RECYCLE_TOO_LARGE:{}",
+                    check.limit.unwrap_or(0)
+                ));
+            }
+            if nuke_blocked.load(Ordering::SeqCst) {
+                return check.unavailable(
+                    &abs,
+                    &ctx.cancel,
+                    "Item cannot be moved to the Recycle Bin without permanent deletion.".into(),
+                );
+            }
+            if let Some(err) = item_error.or(operation_error) {
                 let code = err.0;
-                if err == COPYENGINE_E_RECYCLE_SIZE_TOO_BIG {
-                    return TrashOutcome::Error(format!(
-                        "RECYCLE_TOO_LARGE:{}",
-                        known_limit.unwrap_or(0)
-                    ));
-                }
                 if matches!(
                     err,
                     COPYENGINE_E_RECYCLE_BIN_NOT_FOUND
@@ -1209,10 +1246,11 @@ mod win_recycle {
                         | COPYENGINE_E_RECYCLE_UNKNOWN_ERROR
                         | COPYENGINE_E_RECYCLE_PATH_TOO_LONG
                 ) {
-                    return TrashOutcome::Error(format!(
-                        "RECYCLE_UNAVAILABLE: Recycle Bin unavailable (0x{:08X}).",
-                        code as u32
-                    ));
+                    return check.unavailable(
+                        &abs,
+                        &ctx.cancel,
+                        format!("Recycle Bin unavailable (0x{:08X}).", code as u32),
+                    );
                 }
                 return TrashOutcome::Error(format!("{} (0x{:08X})", err.message(), code as u32));
             }
@@ -1232,6 +1270,32 @@ mod win_recycle {
             }
             TrashOutcome::Done
         }
+    }
+
+    #[test]
+    fn deferred_size_check_distinguishes_overflow_from_unavailable_and_cancel() {
+        let root = std::env::temp_dir().join(format!("velofiles_deferred_{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("nested")).unwrap();
+        std::fs::write(root.join("nested/data"), [0; 40]).unwrap();
+        std::fs::write(root.join("more"), [0; 60]).unwrap();
+        let classify = |limit, cancelled| {
+            RecycleCheck {
+                limit,
+                deferred: true,
+            }
+            .unavailable(&root, &AtomicBool::new(cancelled), "blocked".into())
+        };
+        assert!(
+            matches!(classify(Some(99), false), TrashOutcome::Error(e) if e == "RECYCLE_TOO_LARGE:99")
+        );
+        for limit in [Some(100), None] {
+            assert!(
+                matches!(classify(limit, false), TrashOutcome::Error(e) if e == "RECYCLE_UNAVAILABLE: blocked")
+            );
+        }
+        assert!(matches!(classify(Some(99), true), TrashOutcome::Cancelled));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
