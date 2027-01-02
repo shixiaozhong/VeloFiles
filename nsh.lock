@@ -61,10 +61,10 @@
     },
     {
       "name": "shadcn-nsh",
-      "version": "0.32.0",
-      "source": "git+https://github.com/aningdev/shadcn-nsh?rev=22650879e1f3fb4027c2511ac91425d42cdb0bee",
-      "commit": "22650879e1f3fb4027c2511ac91425d42cdb0bee",
-      "dir": "github.com/aningdev/shadcn-nsh/22650879e1f3fb4027c2511ac91425d42cdb0bee",
+      "version": "0.34.0",
+      "source": "git+https://github.com/aningdev/shadcn-nsh?rev=23228df30548d5f4091907dc483360e3c13400c4",
+      "commit": "23228df30548d5f4091907dc483360e3c13400c4",
+      "dir": "github.com/aningdev/shadcn-nsh/23228df30548d5f4091907dc483360e3c13400c4",
       "exports": {
         "shadcn-nsh": "packages/ui/index.ts",
         "shadcn-nsh/accordion": "packages/ui/accordion.tsx",
@@ -159,6 +159,7 @@
         "shadcn-nsh/themes/heroui": "packages/theme/themes/heroui/index.ts",
         "shadcn-nsh/themes/material": "packages/theme/themes/material/index.ts",
         "shadcn-nsh/themes/native": "packages/theme/themes/native/index.ts",
+        "shadcn-nsh/themes/nes": "packages/theme/themes/nes/index.ts",
         "shadcn-nsh/themes/nsh-gallery": "packages/theme/themes/nsh-gallery/index.ts",
         "shadcn-nsh/themes/omarchy": "packages/theme/themes/omarchy/index.ts",
         "shadcn-nsh/themes/retroui": "packages/theme/themes/retroui/index.ts",
